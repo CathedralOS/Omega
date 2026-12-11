@@ -16,29 +16,29 @@ ownership are tracked independently.
 ## Atomic operations
 
 Atomics are dedicated core storage cells, not ordinary integers made implicitly
-atomic. `Atomic<T>` parameterizes an atomic cell by its resident value type `T`,
+atomic. `Atomic<Value>` parameterizes an atomic cell by its resident value type `Value`,
 which must have an admitted hardware atomic scalar carrier (`bool`, `i8`, `i16`,
 `i32`, `i64`, `u8`, `u16`, `u32`, or `u64`), optionally qualified by a domain
-(`T in D`, such as `Atomic<u32 in AtMost<100>>`). `AtomicBool`,
+(`Value in Domain`, such as `Atomic<u32 in AtMost<100>>`). `AtomicBool`,
 `AtomicI8`–`AtomicI64`, and `AtomicU8`–`AtomicU64` are unqualified shorthands
 for `Atomic<bool>`, `Atomic<i8>`–`Atomic<i64>`, and `Atomic<u8>`–`Atomic<u64>`.
 Non-hardware integer widths (such as `u23` or `u69`), aggregates, and other
 non-atomic types reject: arithmetic capability never creates hardware support,
 and Omega never widens a carrier or inserts hidden software locks.
 
-Standing invariants over an atomic cell's resident value belong on `T`'s domain,
+Standing invariants over an atomic cell's resident value belong on `Value`'s domain,
 never on an enclosing `data` declaration's `requires` clause:
 
 - Zero-initialization and construction must prove the initial value satisfies
-  `T`'s domain.
-- `load` returns `T` (preserving its domain); `store`, `swap`, and
-  `compare_exchange` take `T` and return displaced or prior values in `T`.
-- Read-modify-write `fetch_*` operations are permitted on `Atomic<T>` only when
-  the operation proves the resulting value stays in `T`'s domain for every
-  possible prior value in `T` (for example, `fetch_and(mask)` preserves
+  `Value`'s domain.
+- `load` returns `Value` (preserving its domain); `store`, `swap`, and
+  `compare_exchange` take `Value` and return displaced or prior values in `Value`.
+- Read-modify-write `fetch_*` operations are permitted on `Atomic<Value>` only when
+  the operation proves the resulting value stays in `Value`'s domain for every
+  possible prior value in `Value` (for example, `fetch_and(mask)` preserves
   `AtMost<100>`, while an unbounded `fetch_add` on `AtMost<100>` rejects in
   favor of a checked `compare_exchange` loop).
-- Borrowing an atomic field yields `@Atomic<T>`, preserving `T`'s domain so no
+- Borrowing an atomic field yields `@Atomic<Value>`, preserving `Value`'s domain so no
   callee can bypass the standing bound through an unconstrained `@AtomicU32`.
 
 Generic code uses one sealed core requirement per primitive operation, shared by
@@ -46,12 +46,12 @@ ordinary atomics and admitted accessors:
 
 | Requirement | Result |
 | --- | --- |
-| `AtomicLoad<T>` | Observed value. |
-| `AtomicStore<T>` | No value. |
-| `AtomicSwap<T>` | Displaced value. |
-| `AtomicCompareExchange<T>` / `AtomicCompareExchangeOnce<T>` | Observing decisive / single-attempt outcome. |
-| `AtomicTryExchange<T, Key>` / `AtomicTryExchangeOnce<T, Key>` | Non-observing decisive / single-attempt outcome. |
-| `AtomicFetchAdd<T>` and individual fetch requirements | Instruction-observed prior value. |
+| `AtomicLoad<Value>` | Observed value. |
+| `AtomicStore<Value>` | No value. |
+| `AtomicSwap<Value>` | Displaced value. |
+| `AtomicCompareExchange<Value>` / `AtomicCompareExchangeOnce<Value>` | Observing decisive / single-attempt outcome. |
+| `AtomicTryExchange<Value, Key>` / `AtomicTryExchangeOnce<Value, Key>` | Non-observing decisive / single-attempt outcome. |
+| `AtomicFetchAdd<Value>` and individual fetch requirements | Instruction-observed prior value. |
 
 [Access policies](../resources/access.md#atomic-compare-exchange-outcomes) define
 the exact outcome types, canonical cases, resident-custody rules, and

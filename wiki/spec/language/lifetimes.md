@@ -14,7 +14,7 @@ lifetimes. See [some packages](some_packages.md).
 
 Write lifetime binders with a leading tick in a declaration's `<>` list beside
 type, const, and static-machine parameters. Put a reference's lifetime before
-its access modifier: `@'buffer T`, `@'buffer mutable T`, or `@'buffer write T`.
+its access modifier: `@'buffer Value`, `@'buffer mutable Value`, or `@'buffer write Value`.
 Borrow-carrying data declares the lifetimes of its views:
 
 ```omega
@@ -132,13 +132,13 @@ argument, such as an outer shared slice view and shared views inside its
 elements—the call chooses their common shorter lifetime (the overlap in which
 every contributing input stays live). Every original loan remains active, and
 any returned view at that binder is bounded by every contributing input:
-returning or storing that result under one input's lifetime `'a` still rejects
-unless every other contributing input is proved to outlive `'a`.
+returning or storing that result under one input's lifetime `'source` still rejects
+unless every other contributing input is proved to outlive `'source`.
 
 Shortening applies only to covariant read-only positions. A lifetime that
 appears behind a writable referent (`@mutable` or `@write`), in a contravariant
 callback-parameter position, or pinned by an explicit static lifetime argument
-(`::<'a>`) requires an exact match and never shortens to an intersection.
+(`::<'source>`) requires an exact match and never shortens to an intersection.
 
 ## Carried-loan transport
 
@@ -167,9 +167,9 @@ takes the common intersection of every input lifetime assigned to it, outliving
 the body. Reassigning it to a view from another input lifetime ends the prior
 loan and installs the replacement's loan; reading, passing, and reborrowing the
 local inside the body stay valid on that common lifetime. Returning it or
-storing it under a specific lifetime `'a` still rejects unless every reaching
-assignment carries `'a`. A `mutable` local annotated with an explicit lifetime
-(`mutable cursor: @'a [u8]`) remains pinned to `'a`.
+storing it under a specific lifetime `'source` still rejects unless every reaching
+assignment carries `'source`. A `mutable` local annotated with an explicit lifetime
+(`mutable cursor: @'source [u8]`) remains pinned to `'source`.
 
 Transitions carry references only while their storage outlives the target path.
 Persistent fields keep field, case, and index provenance across control-flow

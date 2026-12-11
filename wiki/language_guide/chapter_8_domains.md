@@ -64,21 +64,21 @@ machine classify(value: u16) -> SmallResult {
 
 ## The cast lists every domain
 
-A cast accounts for every domain on the value: `+D` adds `D`, `-D` removes it,
-and `=D` keeps it.
+A cast accounts for every domain on the value: `+Domain` adds `Domain`, `-Domain` removes it,
+and `=Domain` keeps it.
 
 ```omega
-domain i32::Km;
+domain i32::Kilometers;
 domain i32::Positive requires self > 0;
 
-let trip: i32 in Km & Positive = 5 as +Km +Positive;
-let length: i32::Km = trip as =Km -Positive;
-let raw: i32 = length as -Km;
-let lost: i32::Km = trip as =Km; // Rejected: Positive is unaccounted for.
+let trip: i32 in Kilometers & Positive = 5 as +Kilometers +Positive;
+let length: i32::Kilometers = trip as =Kilometers -Positive;
+let raw: i32 = length as -Kilometers;
+let lost: i32::Kilometers = trip as =Kilometers; // Rejected: Positive is unaccounted for.
 ```
 
-`Km` has no predicate—it is a pure label that stops you mixing units. Put
-parentheses around a cast before an operator: `(length as -Km) + 1`. Record
+`Kilometers` has no predicate—it is a pure label that stops you mixing units. Put
+parentheses around a cast before an operator: `(length as -Kilometers) + 1`. Record
 omission (`..`) zero-fills a domain field only when `0` satisfies its
 `requires`.
 
@@ -87,11 +87,11 @@ omission (`..`) zero-fills a domain field only when `0` satisfies its
 Cast off domains on a mutable borrow to call a plain helper:
 
 ```omega
-machine reset(n: @mutable i32) ensures $n == 1 { $n = 1; }
+machine reset(value: @mutable i32) ensures $value == 1 { $value = 1; }
 
-mutable trip: i32 in Km & Positive = 5 as +Km +Positive;
-reset(@mutable trip as -Km -Positive);
-// trip is i32 in Km & Positive again.
+mutable trip: i32 in Kilometers & Positive = 5 as +Kilometers +Positive;
+reset(@mutable trip as -Kilometers -Positive);
+// trip is i32 in Kilometers & Positive again.
 ```
 
 When the loan ends, the domains return; `reset`'s `ensures` proves `Positive`
@@ -111,7 +111,7 @@ machine + Degrees::add(left: u32::Degrees, right: u32::Degrees) -> u32::Degrees 
 }
 ```
 
-Now `a + b` on `u32::Degrees` wraps at 360. The arithmetic policies in
+Now `left + right` on `u32::Degrees` wraps at 360. The arithmetic policies in
 [Chapter 5](chapter_5_expressions_evaluation.md#integer-arithmetic) (`Wrapping`,
 `Saturating`, `Trapping`) are domains of this kind. Combined domains need an
 operator matching their exact combined type; see
@@ -177,9 +177,9 @@ CellAccess satisfies AccessPolicy {
     }
 }
 
-public machine create(v: u32) -> Cell in Controlled { Cell { value: v } as +Controlled }
-public machine read(c: @Cell in Controlled) -> u32 { c.value }
-public machine write(c: @write Cell in Controlled, v: u32) { c.value = v; }
+public machine create(value: u32) -> Cell in Controlled { Cell { value: value } as +Controlled }
+public machine read(cell: @Cell in Controlled) -> u32 { cell.value }
+public machine write(cell: @write Cell in Controlled, value: u32) { cell.value = value; }
 ```
 
 ```omega
@@ -197,7 +197,7 @@ the [access reference](../spec/language/domains.md#domain-owned-read-and-write-a
 ## Domains with parameters
 
 ```omega
-domain<T, const U: Unit> T::Quantity<U>;
+domain<Value, const Measure: Unit> Value::Quantity<Measure>;
 domain<Frame> Point::Coordinates<Frame>;
 ```
 

@@ -50,21 +50,21 @@ subject:
 data Command {
     command_id: u64;
 
-    op: data Operation {
+    operation: data Operation {
         case GetUser(user_id: u64);
         case CountUsers;
     };
 }
 
-machine targets_one_user(op: @Command::Operation) -> bool {
-    match op {
+machine targets_one_user(operation: @Command::Operation) -> bool {
+    match operation {
         Command::Operation::GetUser { user_id as _ } -> true,
         Command::Operation::CountUsers -> false,
     }
 }
 
 machine inspect(command: @Command) -> bool {
-    targets_one_user(@command.op)
+    targets_one_user(@command.operation)
 }
 ```
 
@@ -83,12 +83,12 @@ tests its own fields and cannot embed a case pattern. Match a held sum as its
 own subject, alone or inside a tuple:
 
 ```omega
-match command.op {
+match command.operation {
     Command::Operation::GetUser { user_id } -> lookup(user_id),
     Command::Operation::CountUsers -> count(),
 }
 
-match (command.command_id, command.op) {
+match (command.command_id, command.operation) {
     (0, _) -> reject(),
     (_, Command::Operation::GetUser { user_id }) -> lookup(user_id),
     (_, Command::Operation::CountUsers) -> count(),
@@ -97,7 +97,7 @@ match (command.command_id, command.op) {
 
 Tuple dispatch preserves ordinary ownership and borrowing for each component:
 inspecting a non-copy field does not move it out of a borrowed parent. The
-parent's live predicates combine with the case fact on `command.op` just as in
+parent's live predicates combine with the case fact on `command.operation` just as in
 a direct match.
 
 Patterns have no `case` selector and records have no case-only component.
@@ -107,11 +107,11 @@ Patterns have no `case` selector and records have no case-only component.
 A field holding a sum is an ordinary projected place, governed by the standard
 fact, loan, and invariant rules without special cases.
 
-- **The case fact belongs to the place.** Matching or testing `command.op`
+- **The case fact belongs to the place.** Matching or testing `command.operation`
   establishes a fact about that exact field place. Outer bindings and valid
   facts stay live inside nested matches, and mutations invalidate facts under
   ordinary footprint rules.
-- **The holder's predicates combine with it.** Matching `command.op` on an
+- **The holder's predicates combine with it.** Matching `command.operation` on an
   established `Command` combines the selected case with `Command`'s default-
   and named-domain predicates, including case-dependent type equalities. It
   drops no constraint on sibling fields and creates no validity or authority
@@ -122,7 +122,7 @@ fact, loan, and invariant rules without special cases.
   about the enclosing record or sibling fields do not cross the call; a helper
   that needs one declares it, and the caller proves it.
 - **Lending the field keeps the holder's obligations.** Through
-  `@mutable command.op`, a helper can mutate the active payload or replace the
+  `@mutable command.operation`, a helper can mutate the active payload or replace the
   case. At handback, the lender must re-establish the enclosing record's
   predicates under
   [contract-based repair](dependent_values.md#contract-based-repair).
@@ -154,9 +154,9 @@ alternatives remain possible.
 For an existing `command: @Command`, the outer match above can be written:
 
 ```omega
-let Command { command_id as _, op as operation } = command;
+let Command { command_id as _, operation as action } = command;
 
-match operation {
+match action {
     Command::Operation::GetUser { user_id as _ } -> true,
     Command::Operation::CountUsers -> false,
 }

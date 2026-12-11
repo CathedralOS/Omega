@@ -131,7 +131,7 @@ flowchart LR
     A["1a. Load all files<br/>into src_bytes[]"] --> B["1b. Per-file Header Scan<br/>(ScratchArena resets per file)"]
     B --> C["1c. Resolve Imports<br/>(Import.alias → FileId)"]
     C --> D["1d. Resolve Header Types<br/>(raw name spans → TypeId)"]
-    D --> D5["1d.5 Evaluate Demanded consts<br/>(Pass 2+3+Psi-eval for [T; N] / Build)"]
+    D --> D5["1d.5 Evaluate Demanded consts<br/>(Pass 2+3+Psi-eval for [Element; COUNT] / Build)"]
     D5 --> E["1e. Compute Layouts<br/>(size, align, field byte_offset)"]
     E --> F["Freeze ProgramArena<br/>(read-only from here on)"]
 ```
@@ -152,10 +152,10 @@ For each `file_id` in `1..file_count`:
 - **1c (Imports):** Match each `Import` path to a file in the same package or a
   dependency package and write `target_file: FileId`. Fail immediately on a
   missing file.
-- **1d (Header Types):** Walk `Decl[1..D]` and resolve each written type in
+- **1d (Header Types):** Walk `Decl[1..decl_count]` and resolve each written type in
   `Param[]`, `Member[]`, and `return_type` into `Type[]`.
 - **1d.5 (Demanded `const` & Build Evaluation — MARK II Stage 04):** When an
-  array extent `[T; N]` or `Build` selection depends on a `const` expression or
+  array extent `[Element; COUNT]` or `Build` selection depends on a `const` expression or
   compile-time `machine` call, Pass 1 runs Pass 2 (Lower), Pass 3 (Check), and
   the Psi interpreter on that machine inside `ScratchArena`, records the result
   in `ProgramArena.ConstVal[]`, and resets `ScratchArena.pos = 0`.

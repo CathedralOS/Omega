@@ -7,9 +7,9 @@ compiles to direct code.
 ## Generic data and aliases
 
 ```omega
-data Optional<T> {
+data Optional<Value> {
     #0 case None;
-    #1 case Some(value: T);
+    #1 case Some(value: Value);
 }
 
 data ByteBuffer<const Capacity: u64> = Buffer<u8, Capacity>;
@@ -22,25 +22,25 @@ alias fixes arguments of an existing type without creating a new one.
 ## Generic machines
 
 ```omega
-machine identity<T>(value: T) -> T {
+machine identity<Value>(value: Value) -> Value {
     value
 }
 
 let number: u32 = identity::<u32>(42);
 ```
 
-The compiler infers `T` when it can; `::<u32>` states it explicitly. A body can
-only do with `T` what its header permits—copying needs `[copy]`:
+The compiler infers `Value` when it can; `::<u32>` states it explicitly. A body can
+only do with `Value` what its header permits—copying needs `[copy]`:
 
 ```omega
-machine first_item<T [copy], const N: u64>(buffer: @FixedBuffer<T, N>) -> T
-requires N > 0
+machine first_item<Element [copy], const CAPACITY: u64>(buffer: @FixedBuffer<Element, CAPACITY>) -> Element
+requires CAPACITY > 0
 {
     buffer.items[0]
 }
 ```
 
-Any other operation on `T` comes from a parameter.
+Any other operation on `Element` comes from a parameter.
 
 ## Passing an implementation or machine
 
@@ -69,7 +69,7 @@ Static code parameters all take the form `const Name: Type`:
 | --- | --- |
 | `CardKey` | Any machine matching the alias's signature and contract. |
 | `HookProcedure::call` | A machine bound to that trait requirement ([Chapter 14](chapter_14_traits.md#binding-a-machine-to-a-requirement)). |
-| `Ranked<T>` | An implementation of the trait. |
+| `Ranked<Element>` | An implementation of the trait. |
 | `machine` | A forwarded callback whose contract is inferred from its callee. |
 
 ## Compile-time and runtime value parameters
@@ -80,8 +80,8 @@ A `const` parameter is known at compile time and can size storage;
 together without compiling one copy per value:
 
 ```omega
-data FixedBuffer<T, const N: u64> {
-    items: [T; N];
+data FixedBuffer<Element, const CAPACITY: u64> {
+    items: [Element; CAPACITY];
 }
 
 data Index<Limit: u32>
@@ -97,11 +97,11 @@ otherwise.
 ## Restricting a type parameter
 
 ```omega
-requires T == u16 || T == u32 || T == u64
+requires Value == u16 || Value == u32 || Value == u64
 ```
 
-`T` must be one of those exact types. Operations common to all of them work
-directly; branching on `T == u32` unlocks `u32`-specific operations inside that
+`Value` must be one of those exact types. Operations common to all of them work
+directly; branching on `Value == u32` unlocks `u32`-specific operations inside that
 branch.
 
 ## Static or runtime?

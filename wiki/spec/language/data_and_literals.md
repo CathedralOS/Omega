@@ -19,7 +19,7 @@ fields with alternatives by storing a sum in a record field:
 ```omega
 data Command {
     command_id: u64;
-    op: Operation;
+    operation: Operation;
 
     data Operation {
         case GetUser(user_id: u64);
@@ -27,15 +27,15 @@ data Command {
     }
 }
 
-machine targets_one_user(op: @Command::Operation) -> bool { ... }
+machine targets_one_user(operation: @Command::Operation) -> bool { ... }
 
 let command: Command = Command {
     command_id: 17,
-    op: Command::Operation::GetUser { user_id: 42 },
+    operation: Command::Operation::GetUser { user_id: 42 },
 };
 ```
 
-Here `command.op` is an ordinary field and `Command::Operation` is an ordinary
+Here `command.operation` is an ordinary field and `Command::Operation` is an ordinary
 sum: code constructs, moves, borrows, returns, stores, and passes it as a
 generic argument like any other type.
 
@@ -56,7 +56,7 @@ nested declaration `data Type { ... }` inside the enclosing data declaration:
 data Command {
     command_id: u64;
 
-    op: data Operation {
+    operation: data Operation {
         case GetUser(user_id: u64);
         case CountUsers;
     };
@@ -85,9 +85,9 @@ static parameters, which become part of its identity under the rule for
 [nested machines](generics.md#applications-and-specialization):
 
 ```omega
-data Envelope<T> {
+data Envelope<Item> {
     body: data Body {
-        case Value(value: T);
+        case Value(value: Item);
         case Empty;
     };
 }
@@ -96,7 +96,7 @@ let body: Envelope<u32>::Body = Envelope::<u32>::Body::Value { value: 7 };
 ```
 
 `Envelope<u32>::Body` and `Envelope<bool>::Body` are distinct types even if the
-body never mentions `T`, and constructing one needs no `Envelope` value. Type
+body never mentions `Item`, and constructing one needs no `Envelope` value. Type
 identity never dictates representation; see
 [schema and layout](reflection.md#schema-and-layout). An owner's
 [`some` binder](some_packages.md#declaration-and-construction) is a per-value
@@ -104,16 +104,16 @@ witness rather than a type parameter, so it is not inherited; pass it explicitly
 to a parameter declared on the nested type:
 
 ```omega
-data Packet<'a, some S> {
-    payload: Payload<S>;
+data Packet<'lease, some Inner> {
+    payload: Payload<Inner>;
 
-    data Payload<U> {
-        value: @'a U;
+    data Payload<Target> {
+        value: @'lease Target;
     }
 }
 ```
 
-The nested type is `Packet<'a>::Payload<U>`. Pass runtime-value indices
+The nested type is `Packet<'lease>::Payload<Target>`. Pass runtime-value indices
 explicitly as well.
 
 A sum held in a field has the same layout freedoms and rules as any other field;
@@ -145,7 +145,7 @@ data Reading {
 }
 ```
 
-Write `#N case Name`, not `case #N Name`. Unnumbered cases use `case Name`, and
+Write `#ID case Name`, not `case #ID Name`. Unnumbered cases use `case Name`, and
 there is no shared `case { ... }` block. Cases are mutually exclusive schema
 members, not simultaneously present fields. Each declaration and each case
 payload has its own numbering scope, so a payload's `#1` neither names a case
@@ -233,12 +233,12 @@ of ranking by priority. See [dispatch](patterns.md) for pattern rules.
 Case values always require their carrier-qualified path. Expected types,
 imports, and local context never infer a case owner for a bare name: write
 `Light::On`, never `On`. Payload-bearing values require a qualified literal like
-`Command::Move { dx: 1, .. }` when omitted fields are zero-valid; bare
+`Command::Move { delta_x: 1, .. }` when omitted fields are zero-valid; bare
 `Command::Move` names the case domain, not a partially constructed value. This
 rule applies everywhere: locals, arguments, returns, comparisons, and nested
 expressions.
 
-Cases are nominal, not foreign integers, and `#N` is schema identity rather than
+Cases are nominal, not foreign integers, and `#ID` is schema identity rather than
 a runtime tag value. Foreign codes cross in their integer carrier and convert
 through checked mapping machines with an explicit unknown-code case; no raw
 integer silently builds a sum value.
@@ -263,7 +263,7 @@ conformance or synthesis under
 [Equatable](conformances.md#core-equality-acquisition). Adding a payload case
 requires that declaration rather than quietly switching tag equality to field
 equality. Value `==` keeps the chosen comparison in facts. Explicit
-`|proof|::Identity::<T>(left, right)` states
+`|proof|::Identity::<Value>(left, right)` states
 [proof-relevant identity](../proofs/contracts.md#data-identity-in-facts) without
 needing an executable equality machine. Structural equality exposes checked
 component comparisons; deriving identity needs the appropriate bridge law and
@@ -277,9 +277,9 @@ ordinary whole-value predicates in the data declaration's default-domain
 [predicate subjects](domains.md#declaration-and-membership):
 
 ```omega
-data Value<T>
-    requires ((self in Value::Integer) && T == i32)
-       || ((self in Value::Boolean) && T == bool)
+data Value<Stored>
+    requires ((self in Value::Integer) && Stored == i32)
+       || ((self in Value::Boolean) && Stored == bool)
 {
     case Integer(value: i32);
     case Boolean(value: bool);
@@ -287,24 +287,24 @@ data Value<T>
 
 data Interval
     requires (self in Interval::Empty)
-       || ((self in Interval::Range) && self.lo <= self.hi)
+       || ((self in Interval::Range) && self.low <= self.high)
 {
     case Empty;
-    case Range(lo: u64, hi: u64);
+    case Range(low: u64, high: u64);
 }
 ```
 
 Data `requires` clauses accept ordinary well-formed contract propositions:
 Boolean combinations, exact type equations, and value couplings referencing
 enclosing generic parameters, fields, `self`, and other in-scope contract names.
-Above, `self.lo` and `self.hi` are legal because the preceding conjunct
+Above, `self.low` and `self.high` are legal because the preceding conjunct
 establishes the Range case. Inactive payloads cannot be projected, and a
 predicate cannot assume the default domain it is proving to justify its own
 terms. A field's qualification constrains that field, not the enclosing sum's
 case. A `data requires` clause cannot write a scalar predicate directly against
 an atomic cell field (such as `value <= 100` for `value: AtomicU32`), because an
 atomic cell is a concurrently mutable storage cell rather than a scalar; put
-standing bounds on the atomic's domain-qualified value type (`Atomic<u32 in D>`)
+standing bounds on the atomic's domain-qualified value type (`Atomic<u32 in Domain>`)
 instead ([atomic operations](concurrency.md#atomic-operations)).
 
 This adds no case-local generics or hidden existential binders. A conformance
@@ -312,32 +312,32 @@ obligation never selects an implementation or creates evidence; ordinary
 [explicit selection](conformances.md) and
 [proof-term rules](../proofs/contracts.md) still apply.
 
-With Fields for record field validity, Payload(i) for case `i`'s payload
+With Fields for record field validity, Payload(case_index) for case `case_index`'s payload
 validity, and Predicate(self) for all data-level `requires` clauses, the full
 default-domain condition is:
 
 ```text
 record:  Fields AND Predicate(self)
 sum:     Predicate(self) AND
-             OR over cases i (active_case == i AND Payload(i))
+             OR over cases case_index (active_case == case_index AND Payload(case_index))
 ```
 
 A record holding a sum links the sum's case to its own fields and parameters by
 testing the field place:
 
 ```omega
-data Command<T>
-    requires ((self.op in Operation::GetUser) && T == User)
-       || ((self.op in Operation::CountUsers) && T == u64)
+data Command<Response>
+    requires ((self.operation in Operation::GetUser) && Response == User)
+       || ((self.operation in Operation::CountUsers) && Response == u64)
 {
     command_id: u64;
-    op: Operation;
+    operation: Operation;
 }
 ```
 
 A case predicate applies to any place and establishes a fact about that exact
-place. Matching `command.op` on an established `Command<T>` combines the matched
-case with `Command`'s predicates, giving the `GetUser` arm `T == User`. Put
+place. Matching `command.operation` on an established `Command<Response>` combines the matched
+case with `Command`'s predicates, giving the `GetUser` arm `Response == User`. Put
 constraints about the sum alone on the sum, and constraints tying it to holder
 fields on the holder.
 
@@ -349,8 +349,8 @@ the carrier.
 
 Construction proves the full default domain before yielding an established
 value. Matching combines that domain with the selected case under
-[arm-local fact rules](patterns.md): in Value<T>, matching Integer proves
-T == i32, and in Interval, matching Range proves self.lo <= self.hi. A type
+[arm-local fact rules](patterns.md): in Value<Stored>, matching Integer proves
+Stored == i32, and in Interval, matching Range proves self.low <= self.high. A type
 equation reveals an equality; it never reassigns a generic parameter,
 reinterprets bytes, or runs a runtime type test. Constructing `Integer` as
 `Value<bool>` rejects, and matching that combination yields a contradiction
@@ -395,17 +395,17 @@ to prove a type inhabited does not prove it empty.
 whose declared type is proved uninhabited fits wherever any type is expected: no
 value is produced or converted because normal completion never happens. An
 impossible postcondition rules out normal continuation without changing the
-expression's declared type: `let n: u32 = stop()` succeeds for a
+expression's declared type: `let count: u32 = stop()` succeeds for a
 `-> u32 ensures false` callee because the types match, whereas
-`let b: bool = stop()` rejects.
+`let flag: bool = stop()` rejects.
 
 **Coverage.** A case whose payload is proved uninhabited needs no arm under
 [coverage](patterns.md#coverage-and-domain-tests):
 
 ```omega
-data Outcome<T, E> {
-    case Ok(value: T);
-    case Err(error: E);
+data Outcome<Value, Error> {
+    case Ok(value: Value);
+    case Failure(error: Error);
 }
 
 machine take_value(outcome: Outcome<u32, Never>) -> u32 {
@@ -415,8 +415,8 @@ machine take_value(outcome: Outcome<u32, Never>) -> u32 {
 }
 ```
 
-A body generic over `E` must still handle `Err` unless its own contract proves
-`E` uninhabited; a caller instantiating `E` with `Never` does not exempt the
+A body generic over `Error` must still handle `Failure` unless its own contract proves
+`Error` uninhabited; a caller instantiating `Error` with `Never` does not exempt the
 generic body.
 
 ## Lexical profile
@@ -500,8 +500,8 @@ Constant interning is an unobservable optimization, not storage identity. See
 ## Qualified array elements
 
 In a fixed-array type, a domain written on the element type qualifies each
-element: `[u8 in D; 4]` holds four elements of type `u8 in D`, and indexing it
-yields `u8 in D`. In `[u8; 4] in D`, the domain qualifies the whole array, while
+element: `[u8 in Domain; 4]` holds four elements of type `u8 in Domain`, and indexing it
+yields `u8 in Domain`. In `[u8; 4] in Domain`, the domain qualifies the whole array, while
 each element has type `u8`. In both forms, the domain must admit the carrier it
 qualifies. Computing the array's extent keeps the qualification on the same
 carrier.

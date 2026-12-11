@@ -4,14 +4,14 @@ A proof in Omega is an ordinary machine: `requires` states the assumptions and
 `ensures` states the conclusion.
 
 ```omega
-machine distinct_indices(i: u64, j: u64)
-requires i < j
-ensures i != j
+machine distinct_indices(first_index: u64, second_index: u64)
+requires first_index < second_index
+ensures first_index != second_index
 {
 }
 ```
 
-The conclusion follows directly from `i < j`; changing it to `i == j` fails at
+The conclusion follows directly from `first_index < second_index`; changing it to `first_index == second_index` fails at
 compile time.
 
 ## Using a proof
@@ -44,15 +44,15 @@ A theorem can take another proof as a generic parameter. Name the contract with
 a `data` alias and declare the parameter in the header:
 
 ```omega
-data DistinctIfOrdered = machine(i: u64, j: u64)
-    requires i < j
-    ensures i != j;
+data DistinctIfOrdered = machine(first_index: u64, second_index: u64)
+    requires first_index < second_index
+    ensures first_index != second_index;
 
-machine use_order<Step: DistinctIfOrdered>(a: u64, b: u64)
-requires a < b
-ensures a != b
+machine use_order<Step: DistinctIfOrdered>(lower: u64, upper: u64)
+requires lower < upper
+ensures lower != upper
 {
-    Step(a, b);
+    Step(lower, upper);
 }
 
 machine example() {
@@ -61,8 +61,8 @@ machine example() {
 }
 ```
 
-`distinct_indices` proves the contract for all ordered pairs, and `Step(a, b)`
-applies it at `(a, b)`. See
+`distinct_indices` proves the contract for all ordered pairs, and `Step(lower, upper)`
+applies it at `(lower, upper)`. See
 [logical hypotheses](../spec/proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use).
 
 ## Proof by recursion
@@ -70,13 +70,13 @@ applies it at `(a, b)`. See
 Induction is a recursive machine with `terminates by`:
 
 ```omega
-machine countdown(n: u32) -> u32
-terminates by n
+machine countdown(remaining: u32) -> u32
+terminates by remaining
 ensures result == 0
 {
-    transition n {
+    transition remaining {
         0 -> 0,
-        _ -> countdown(n - 1)
+        _ -> countdown(remaining - 1)
     }
 }
 ```
@@ -126,13 +126,13 @@ An `[erased]` field carries proof evidence at compile time and disappears from
 the compiled program:
 
 ```omega
-data Certified<T> {
-    value: T;
-    proof [erased]: Valid<T>;
+data Certified<Value> {
+    value: Value;
+    proof [erased]: Valid<Value>;
 }
 ```
 
-Constructing `Certified<T>` requires the evidence, and runtime code cannot
+Constructing `Certified<Value>` requires the evidence, and runtime code cannot
 branch on `proof`.
 
 ## Equality and identity
@@ -144,8 +144,8 @@ being strictly the same, so one can substitute for the other—import
 ```omega
 use {omega}/language/core/proof/foundation.omg as proof;
 
-machine add_comm(a: T, b: T)
-ensures |proof|::Identity::<T>(add(a, b), add(b, a));
+machine add_commutative<Value>(left: Value, right: Value)
+ensures |proof|::Identity::<Value>(add(left, right), add(right, left));
 ```
 
 Equality and identity differ on floats: `0.0 == -0.0` is true even though the

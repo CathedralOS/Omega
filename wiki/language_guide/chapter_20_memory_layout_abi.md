@@ -49,7 +49,7 @@ machine consume(handle: @CLayout<WinHandle>) {
 }
 ```
 
-`WinHandle` stays layout-neutral. `CLayout<T>` is an ordinary library type;
+`WinHandle` stays layout-neutral. `CLayout<Value>` is an ordinary library type;
 layout families are libraries, not compiler built-ins. Converting between
 representations is an explicit, fallible `TryFrom`, never a silent cast. Slices
 are not an ABI either—bind the foreign shape (pointer plus count, or
@@ -81,7 +81,7 @@ entry in `build.omg`:
 
 ```omega
 boundary trait PosixFilesystemLinuxX86ByteViews: Calling<LinuxX86ByteViewCalling> {
-    machine read(fd: i32, buffer: @mutable [u8]) -> i64
+    machine read(file_descriptor: i32, buffer: @mutable [u8]) -> i64
         reaches FilesystemContentRead;
 }
 ```
@@ -160,16 +160,16 @@ data CounterDiskV2 {
 
 data CounterDisk {}
 
-machine counter_v1_to_v2(old: CounterDiskV1, out: @mutable CounterDiskV2)
+machine counter_v1_to_v2(previous: CounterDiskV1, output: @mutable CounterDiskV2)
     satisfies FormatMigration<CounterDisk, CounterDiskV1, CounterDiskV2>::migrate
 {
-    out.counter = old.counter as i64;
-    out.timestamp_seconds = 0;
+    output.counter = previous.counter as i64;
+    output.timestamp_seconds = 0;
 }
 ```
 
 A published format never changes: new versions are new types with explicit
-migration machines, and `retired #N;` reserves removed numbers. Decoding
+migration machines, and `retired #<id>;` reserves removed numbers. Decoding
 establishes only what the decoder checked and grants no authority
 ([codecs](../spec/layouts/codecs.md)).
 

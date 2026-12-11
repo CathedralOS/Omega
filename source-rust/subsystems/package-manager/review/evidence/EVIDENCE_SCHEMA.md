@@ -216,7 +216,7 @@ not imply its application, executable call, or native lowering works.
 | Nominal case membership | Recursive subject and qualified case classifier joined to the checked type and membership selection—distinct from equality, construction, or operator overloads. Recovery keeps identity without rebuilding foreign declarations or granting proofs. |
 | Index/range | Public-interface operator occurrence, builtin/declared meaning, collection, index/endpoints, and inclusive-end bit. |
 | Cast | Operand, target, arithmetic policy, qualified domain/arguments, and value/recast form; no private domain exposure in public contracts. |
-| `zero_value<T>()` | Qualified/alpha-normalized observed type, not layout bytes or a checker verdict. Quotients stay outside this contract. |
+| `zero_value<Value>()` | Qualified/alpha-normalized observed type, not layout bytes or a checker verdict. Quotients stay outside this contract. |
 | Collection length | Exact `length` selection on fixed array/slice after checking for an actual nominal field; package fields keep their owner. |
 | Unary `!` / `~` | Authored operator finalized to checked builtin meaning before projection. |
 | Byte predicates / builtin functions | Closed predicate or fixed root builtin slot/kind; same-spelled user declarations stay nominal; malformed receivers, static args, or joins fail. |

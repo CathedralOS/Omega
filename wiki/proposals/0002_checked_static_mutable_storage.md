@@ -24,7 +24,7 @@ shared-library exports under `foreign-shared-library-exports` while keeping
 that ban.)
 
 The open question is broader than DLLs: **should Omega support "provably safe"
-process-lifetime mutable globals (like an `Arc<RwLock<T>>` singleton or checked
+process-lifetime mutable globals (like an `Arc<RwLock<State>>` singleton or checked
 `static mutable`)?**
 
 Omega already has most of the soundness pieces needed:
@@ -61,7 +61,7 @@ allocator extents, or service instances own synchronized state (`RwLock`,
 
 Keep `static` out of source; let `build.omg` bind compiler-sized, zeroed `.bss`
 storage to a private `boundary trait` cell holding a synchronized type
-(`RwLock<T>` / `Atomic<T>`):
+(`RwLock<State>` / `Atomic<Value>`):
 
 ```text
 boundary trait SynthStateCell {

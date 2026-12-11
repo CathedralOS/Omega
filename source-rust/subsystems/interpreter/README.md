@@ -525,14 +525,14 @@ prefix—writeback grants none.
 `TerminalExecution::start_artifact` (the only start entry since `8e2dc8b8ade91`)
 accepts a host-authorized artifact and initialized fixed-array contents via
 `TerminalStructuralInputs.byte_arrays` keyed by argument and relative field
-path. Each entry must match an unqualified `FixedArray(u8, N)` with exactly `N`
+path. Each entry must match an unqualified `FixedArray(u8, LENGTH)` with exactly `LENGTH`
 bytes; duplicate referents, mistyped paths, and fabricated storage fail, and
 opaque roots imply no initialization. `structural_byte_array` inspects backing
 by referent ID and path.
 
 Ordinary helpers and installed checked providers can borrow whole arrays or
 admitted record-field arrays as mutable byte views, sharing the array binding
-across calls and block transfers with fixed length `N` and preserving untouched
+across calls and block transfers with fixed length `LENGTH` and preserving untouched
 elements across pauses. External calls stage the selected range (including from
 suspended frames); `bytes_mut` writes that fixed range and commits back to the
 captured array and offset without re-resolving places, keeping unread suffixes.

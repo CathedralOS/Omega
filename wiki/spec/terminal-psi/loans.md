@@ -21,7 +21,7 @@ Forming a loan captures a place, not a live selector expression, preserving dyna
 
 These are source-language checks, not a requirement to serialize and replay successful comparisons inside one compile. The lowered-form checker verifies them once on Terminal Psi using authored math and refinement reasoning.
 
-Logical place footprints, semantic `Content<Owner, A>` projections, and physical effect footprints are distinct subjects; linking them takes an explicit checked bridge, never structural resemblance.
+Logical place footprints, semantic `Content<Owner, Algebra>` projections, and physical effect footprints are distinct subjects; linking them takes an explicit checked bridge, never structural resemblance.
 
 ## Reborrow lineage and access
 

@@ -91,8 +91,8 @@ the program, and `omega --check` decides. The measured runs are in
 Questions that measured well: `bind::<element>` Choice over
 requirements plus an explicit `none` criterion; `type::<element>` Choice
 over code-supplied options (include the declared type, plausible
-distractors, and bound/domain variants); `covers_data::<req>` and
-`covers_prog::<req>` nouls; `copyable::<block>` noul. `covers_prog` reads
+distractors, and bound/domain variants); `covers_data::<requirement>` and
+`covers_prog::<requirement>` nouls; `copyable::<block>` noul. `covers_prog` reads
 `program_source` and proved most useful: on damaged variants it named the right
 requirement every time, including reordering no exit code reveals. Keep data
 and whole-program coverage as separate questions; asking the data question
@@ -103,13 +103,15 @@ Read a `none` verdict as "no stated requirement constrains this," not
 `none` means unneeded depends on whether the requirement list is complete,
 which code must judge. Drop an element only
 if its verdict is `none` AND no code references it; flag for review, never drop,
-an element code uses that no requirement justifies. Scratch temporaries (`idx`, `tmp`,
-unnamed accumulators) get inconsistent verdicts; treat them as advice only.
+an element code uses that no requirement justifies. Scratch temporaries (scratch
+indices, temporary locals, unnamed accumulators) get inconsistent verdicts; treat
+them as advice only.
 
 Where requirements come from, cheapest first: clauses extracted mechanically
-from existing programs (`domain X requires pred`, `ensures`, `requires`, `[lo..=hi]`
-bounds, `in Domain`, `[copy]` — free and already correctly labeled); single requirements
-written by hand; requirements the generator writes (risky: you trust its split).
+from existing programs (`domain DomainName requires predicate`, `ensures`, `requires`,
+`[lower..=upper]` bounds, `in Domain`, `[copy]` — free and already correctly labeled);
+single requirements written by hand; requirements the generator writes (risky: you
+trust its split).
 Type recovery measured best: given plain types, Jev restored the exact
 constrained types from clause text alone, which proofs need and the generator
 omitted.

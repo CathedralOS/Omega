@@ -13,11 +13,11 @@
   - Unsuffixed decimal literals round **once** (round-to-nearest, ties to even) to their target `f32` or `f64`. Suffixed literals keep their format and reject mismatched targets. `f32` and `f64` **never** convert implicitly to each other or to integers.
 - **Rounding, contraction & control state**:
   - Default mode uses round-to-nearest ties-to-even, gradual underflow (no FTZ/DAZ), and masked hardware exceptions.
-  - **No implicit FMA contraction**: never fuse `round(round(a * b) + c)` into `round(a * b + c)`. Explicit FMA uses its own op (`NearestIeeeFloatFusedMultiplyAdd`).
+  - **No implicit FMA contraction**: never fuse `round(round(first * second) + third)` into `round(first * second + third)`. Explicit FMA uses its own op (`NearestIeeeFloatFusedMultiplyAdd`).
 - **IEEE comparisons**:
   - Ordered comparisons (`<`, `<=`, `>`, `>=`) and `==` return `false` if either operand is NaN; `!=` returns `true` on NaN.
   - `-0.0 == +0.0` is `true`.
-  - **Soundness rule**: never fold integer order complements (`!(a < b) => a >= b`) or unconditional `x == x => true` on floats.
+  - **Soundness rule**: never fold integer order complements (`!(left < right) => left >= right`) or unconditional `value == value => true` on floats.
 - **Value qualifications & policies**:
   - `Finite` excludes NaN and `±Inf`; finite float ranges imply `Finite`.
   - `Unqualified`: quiet IEEE semantics (allows NaN/Inf).
@@ -35,12 +35,12 @@
   - Bit views (`|float|::to_bits`, `|float|::from_bits`): copy bits verbatim without quieting sNaN or altering payloads (`ScalarRepresentationView`).
 
 ### 1.2 Fixed-Width SIMD (`wiki/spec/language/simd.md` + `encoding.md` tags 142–143)
-- **Type model**: static type `Simd<T, N>` fixes lane count `N` and scalar lane type `T` up to 128 bits (`u8x16`/`i8x16`, `u16x8`/`i16x8`, `u32x4`/`i32x4`, `u64x2`/`i64x2`, `f32x4`, `f64x2`). Lane 0 is the first element in memory; Psi and native execution must match per lane.
+- **Type model**: static type `Simd<Element, LANE_COUNT>` fixes lane count `LANE_COUNT` and scalar lane type `Element` up to 128 bits (`u8x16`/`i8x16`, `u16x8`/`i16x8`, `u32x4`/`i32x4`, `u64x2`/`i64x2`, `f32x4`, `f64x2`). Lane 0 is the first element in memory; Psi and native execution must match per lane.
 - **Packed integer ops** (`simd.md` + `encoding.md` tags 142/143):
   - Wrapping add/sub at lane width (`u8x16`, `i16x8`, `i32x4`, `u32x4`).
-  - `min_i16x8` (signed 16-bit lane minimum), `gt_mask_i16x8` (`-1` if `lhs > rhs` else `0`), 128-bit `bit_and` and `bit_andnot` (`(!lhs) & rhs`), `abs_wrap_i16x8` (`-32768` wraps to `-32768`).
+  - `min_i16x8` (signed 16-bit lane minimum), `gt_mask_i16x8` (`-1` if `left > right` else `0`), 128-bit `bit_and` and `bit_andnot` (`(!left) & right`), `abs_wrap_i16x8` (`-32768` wraps to `-32768`).
   - Arithmetic right shift by constant `count < elem_bits` (`0..=15` for `i16x8`).
-  - Fixed two-input shuffle with constant lane indices in `0..2*N` (`0..7` left, `8..15` right for 8-lane vectors).
+  - Fixed two-input shuffle with constant lane indices in `0..2 * LANE_COUNT` (`0..7` left, `8..15` right for 8-lane vectors).
   - Widening `u8 -> i16` (4 or 8 bytes), saturating narrowing `i16 -> u8` (`<0 -> 0`, `>255 -> 255`), splat / constant vector, and horizontal `reduce_add`.
 - **Packed float ops**: `f32x4` and `f64x2` lane-wise `+`, `-`, `*`, `/`, splat, shuffle, extract/insert.
 - **Memory & alignment**:

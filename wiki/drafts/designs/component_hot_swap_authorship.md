@@ -8,9 +8,9 @@ must leave the editor's own messages on the terminal.
 
 | Build | Selection | Product |
 | --- | --- | --- |
-| Editor | `Build::select_provider::<Console, TerminalConsole>(b)` | Editor with a fixed Console for its own messages. |
-| Preview V1 | `Build::export_provider::<Console, TerminalConsole>(b)` | Independently built terminal provider image. |
-| Preview V2 | `Build::export_provider::<Console, QuietConsole>(b)` | Quiet provider image for the same target and requirement. |
+| Editor | `Build::select_provider::<Console, TerminalConsole>(builder)` | Editor with a fixed Console for its own messages. |
+| Preview V1 | `Build::export_provider::<Console, TerminalConsole>(builder)` | Independently built terminal provider image. |
+| Preview V2 | `Build::export_provider::<Console, QuietConsole>(builder)` | Quiet provider image for the same target and requirement. |
 
 A supplier may ship a target-specific implementation. The host authorizes the
 load and checks the supplied code, contracts, target, imports, and resources
@@ -46,8 +46,8 @@ registrations or sessions left when the assignment drops it.
 Extending the lifetime of one callable makes the swap illegal:
 
 ```omega
-let ops: @Console = Provider::get(@preview);
-let write = ops.write_line;
+let console_operations: @Console = Provider::get(@preview);
+let write = console_operations.write_line;
 preview = next;          // rejected: write still borrows the current provider
 write("too late");
 ```

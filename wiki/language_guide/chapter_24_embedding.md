@@ -41,7 +41,7 @@ script call -> typed adapter -> native host call
 
 ```sh
 omega run main.omg
-omega run app.psi
+omega run program.psi
 ```
 
 `omega run` lowers a Product to Psi (or loads a saved `.psi` artifact) and

@@ -46,17 +46,17 @@ another.
 This section uses kernel notation, not Omega source syntax:
 
 ```text
-A : Type u                     a mathematical type
-P : Strict v                   a strict logical proposition
-p : P, q : P                   proofs of the same proposition
-p ≡ q : P                      strict proof irrelevance
-w : Σ (x : A). B(x)             a witness package with an accessible first field
-Nonempty A = squash A          existence without ordinary witness extraction
-Id A x y                       proof-relevant mathematical identity
+Carrier : Type carrier_level                           a mathematical type
+Proposition : Strict proposition_level                 a strict logical proposition
+first_proof : Proposition, second_proof : Proposition  proofs of the same proposition
+first_proof ≡ second_proof : Proposition               strict proof irrelevance
+witness : Σ (value : Carrier). Family(value)           a witness package with an accessible first field
+Nonempty Carrier = squash Carrier                      existence without ordinary witness extraction
+Id Carrier left right                                  proof-relevant mathematical identity
 ```
 
-The sealed core declaration `|proof|::Identity::<T>(left, right)` exposes
-`Id T left right` explicitly under
+The sealed core declaration `|proof|::Identity::<Carrier>(left, right)` exposes
+`Id Carrier left right` explicitly under
 [data identity in facts](contracts.md#data-identity-in-facts). Value `==` keeps
 its selected comparison in every context; relating it to identity requires a
 checked bridge law, never a contextual conversion.

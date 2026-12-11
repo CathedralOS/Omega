@@ -202,10 +202,10 @@ Instead, a small set of toolchain ops take designated product operands:
 ```omega
 // Imports for the designated product operands in this example.
 use {platform}/entry.omg as abi;
-use main.omg as app;
+use main.omg as application;
 
-Build::bind(builder, |abi|::ProgramEntry, |app|::start);
-Build::bind_native::<WindowsAudioPlaybackIo::c_play_sound>(builder, windows_x86_64, native_locator);
+Build::bind(builder, |abi|::ProgramEntry, |application|::start);
+Build::bind_native::<WindowsAudioPlaybackIo::play_sound>(builder, windows_x86_64, native_locator);
 Build::select_provider::<|abi|::Console, TestConsole>(builder);
 Build::select_representation::<OpaqueHandle, LocalHandle>(builder);
 let allowed: [BoundaryServiceReference; 1] = [Build::service::<|abi|::Console>(builder)];
@@ -219,7 +219,7 @@ the site's package authority, exact target, and expected slot/requirement
 signature. `bind_native`, `select_provider`, `select_representation`,
 `service`, `exclude_service`, and `audit_service` run as admitted Build ops
 without running any product receiver, body, initializer, or provider. In
-particular, `Build::service::<S>(builder)` carries the service declaration
+particular, `Build::service::<Service>(builder)` carries the service declaration
 reference unresolved until the product's dependencies are admitted, so a single
 Build can register a dependency and list that dependency's own boundary service
 in its `max_reach` ceiling without a separate preparing stage. User-defined
@@ -476,8 +476,8 @@ host service into the running Build.
 ### Providers for an interpreted successor
 
 When a plan picks a [successor Build entry](declarations.md#project-role),
-`Build::select_provider::<R, Impl>(build, interpreter)` chooses the successor's
-implementation of `R`, resolving both operands in the successor's product
+`Build::select_provider::<Requirement, Implementation>(build, interpreter)` chooses the successor's
+implementation of `Requirement`, resolving both operands in the successor's product
 declarations and registered packages (the preparing Build's own calls and
 imports must already resolve in its own context).
 

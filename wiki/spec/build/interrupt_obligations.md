@@ -24,7 +24,7 @@ Freestanding kernels that enter Ring 3, capture Ring-3 trap/fault/IRQ or
 spaces (`CR3`) write those stubs as exact-control `asm machine` entries in
 checked x86/x86-64 `asm` using
 [privilege and trap-frame instructions](../language/assembly.md#privilege-and-trap-frame-instructions)
-(`iretq`, `sysret`, `mov cr3`, `mov reg, cr2`, `swapgs`, `wrmsr`,
+(`iretq`, `sysret`, `mov cr3`, `mov register, cr2`, `swapgs`, `wrmsr`,
 `fxsave64`/`fxrstor64`), discharging each instruction's checked reach, state,
 and innate linear obligations alongside any pending interrupt acknowledgement.
 Omega defines no compiler-hardcoded OS `TrapFrame`, `FXSAVE64`, or
@@ -103,7 +103,7 @@ delivery.
 
 `InterruptMaskGuard` and `InterruptAcknowledgement` are independent opaque
 linear boundary types, each with its own target-closed
-`OpaqueRepresentation<T, Representation>` selected before calling-policy
+`OpaqueRepresentation<Opaque, Representation>` selected before calling-policy
 evaluation. Representation choice affects neither linearity nor named
 discharge, and package code cannot inspect or reconstruct either private
 representation.

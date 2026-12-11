@@ -58,13 +58,13 @@ ad-hoc label (neither globally unique nor rename-stable).
 
 ## Assembly
 
-For `window-app`, the complete bundle tree is:
+For `window-application`, the complete bundle tree is:
 
 ```text
-window-app.app/
+window-application.app/
   Contents/
     Info.plist
-    MacOS/window-app
+    MacOS/window-application
 ```
 
 The plist sets package type `APPL`, `CFBundleExecutable` to the executable
@@ -95,7 +95,7 @@ insufficient.
 
 Expose the checked package root separately from
 `checked_native_executable_path()`, which returns the inner
-`Contents/MacOS/window-app`. Validate their structural relationship and
+`Contents/MacOS/window-application`. Validate their structural relationship and
 installed bytes rather than trusting either path independently. Consumers must
 use accessors instead of hardcoded names or directory walks. Failed publication
 exposes neither a package nor an executable path.

@@ -210,8 +210,8 @@ keep original identities on reused results:
 
 Inspect the full old/new diff and its consumer closure before judging reuse.
 Trace true/false branches, negation, and short-circuit paths with selected
-operator semantics (for builtin integer equality, a false `x == k` branch
-excludes `k` even without `!=`). Text search alone misses schema, default-field,
+operator semantics (for builtin integer equality, a false `value == constant` branch
+excludes `constant` even without `!=`). Text search alone misses schema, default-field,
 codec, lowering, and admission paths that execute even without the new feature,
 and compiler checks/lints inspect source regardless of runtime reachability.
 
@@ -309,7 +309,7 @@ Useful selectors: `mbx xtask sample-gate --programs-only` (skip probes/controls)
 fragments, comma-separated or repeated), and `--exact` (exact repo-relative
 paths such as `--exact --filter samples/cli/facts/core/float_comparison_route`,
 checking missing paths before building). Default concurrency runs one worker per
-CPU up to mbx's budget (`--jobs <n>` overrides), dividing the CPU budget across
+CPU up to mbx's budget (`--jobs <count>` overrides), dividing the CPU budget across
 each compiler's Rayon pool (respecting smaller `RAYON_NUM_THREADS`).
 `--out <file.json>` writes a structured report.
 

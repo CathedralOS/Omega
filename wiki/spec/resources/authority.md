@@ -166,7 +166,7 @@ issued value does not become a new issuer.
 A boundary-trait requirement may spell authorized issuance in three ways:
 
 - an `ensures` clause on the bare result;
-- the requirement's declared result type carrying `T in D` (where the signature
+- the requirement's declared result type carrying `Value in Domain` (where the signature
   constraint itself is the issuance witness); or
 - a selected case payload of the owned result carrier whose declared type
   carries the domain on the domain's own target carrier.
@@ -254,7 +254,7 @@ parameter position with verifier-reconstructed finite capacity. In both cases,
 the domain must authorize the requirement. This holds for every content-bearing
 domain, whether or not it declares an access policy or backing storage: there is
 no proof-only content minting route. Checked transformations operate on existing
-accounts; constructors, `as +D` casts, result annotations, implementing a
+accounts; constructors, `as +Domain` casts, result annotations, implementing a
 requirement, and ordinary calls cannot mint new capacity.
 
 Provider-backed introduction separates three obligations:

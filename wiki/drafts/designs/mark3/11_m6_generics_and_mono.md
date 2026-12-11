@@ -9,17 +9,17 @@
 
 ### 1.1 Generic Declarations & Binder Ordering
 - **Spec:** `wiki/spec/language/generics.md#applications-and-specialization`, `#value-binders-and-const-requirements`, `#typed-static-parameters`; `wiki/spec/language/lifetimes.md#binders-and-source-applications`.
-- Both `data` and `machine` accept angle-bracket generic lists: `<'a, T [copy], const N: u64>`.
+- Both `data` and `machine` accept angle-bracket generic lists: `<'a, Element [copy], const COUNT: u64>`.
 - **Ordering:** Lifetime binders (`'a`) precede type, const, and implementation parameters. Lifetimes are erased and **never** enter monomorphization keys (`lifetimes.md#binders-and-source-applications`).
-- **Value vs. `const` binders:** `const N: u64` must be known at compile time (usable in `[T; N]`, `u<N>`, `i<N>`, layouts, and expressions). Non-`const` binders (`N: u64`) allow runtime values and fail in static-only positions (`[T; N]`, `u<N>`).
-- **Trait bounds (M7 hook):** Omega passes trait implementations as explicit `const` parameters (`const Order: Ranked<T>`, `generics.md#typed-static-parameters`), not `T: Trait` colon bounds. M6 parses `const Name: Trait<...>` into `GPARAM_TRAIT_IMPL` and leaves resolution to M7.
+- **Value vs. `const` binders:** `const COUNT: u64` must be known at compile time (usable in `[Element; COUNT]`, `u<BITS>`, `i<BITS>`, layouts, and expressions). Non-`const` binders (`count: u64`) allow runtime values and fail in static-only positions (`[Element; COUNT]`, `u<BITS>`).
+- **Trait bounds (M7 hook):** Omega passes trait implementations as explicit `const` parameters (`const Order: Ranked<Element>`, `generics.md#typed-static-parameters`), not `Element: Trait` colon bounds. M6 parses `const Name: Trait<...>` into `GPARAM_TRAIT_IMPL` and leaves resolution to M7.
 - **Nested machines:** Machines nested inside a generic outer machine inherit its concrete substitution (`generics.md#applications-and-specialization`); separate outer instantiations never merge.
 
-### 1.2 Width-Indexed Integers (`u<N>` / `i<N>` and `uN` / `iN`)
+### 1.2 Width-Indexed Integers (`u<BITS>` / `i<BITS>` and `uN` / `iN`)
 - **Spec:** `wiki/spec/language/numeric_values.md#width-indexed-integers`, `wiki/spec/language/generics.md#integer-carrier-constraints`.
-- `u<N>` and `i<N>` take a positive (`N >= 1`) compile-time `u64` width. Decimal shorthands (`u1`, `i1`, `u13`, `u32`, `i24`) abbreviate `u<N>`/`i<N>`: `u32` and `u<32>` intern to the **exact same** `TypeEntry`.
+- `u<BITS>` and `i<BITS>` take a positive (`BITS >= 1`) compile-time `u64` width. Decimal shorthands (`u1`, `i1`, `u13`, `u32`, `i24`) abbreviate `u<BITS>`/`i<BITS>`: `u32` and `u<32>` intern to the **exact same** `TypeEntry`.
 - Pass 1 rejects zero widths (`u<0>`, `i<0>`) and runtime widths (`CHK_INVALID_WIDTH`).
-- Unsigned range is `[0, 2^N - 1]`; signed range is `[-2^(N-1), 2^(N-1) - 1]`. M6 stores `1 <= N <= 64` in one word (`byte_size`/`align`: `1` for `1..=8`, `2` for `9..=16`, `4` for `17..=32`, `8` for `33..=64`) and rejects `N > 64` with `CHK_WIDTH_OVER_LIMIT` (storage limit, not invalid width, per `numeric_values.md#storage-and-realization`).
+- Unsigned range is `[0, 2^BITS - 1]`; signed range is `[-2^(BITS-1), 2^(BITS-1) - 1]`. M6 stores `1 <= BITS <= 64` in one word (`byte_size`/`align`: `1` for `1..=8`, `2` for `9..=16`, `4` for `17..=32`, `8` for `33..=64`) and rejects `BITS > 64` with `CHK_WIDTH_OVER_LIMIT` (storage limit, not invalid width, per `numeric_values.md#storage-and-realization`).
 
 ### 1.3 Transparent Type Aliases (Spec Syntax Clarification)
 - **Spec:** `wiki/spec/language/generics.md#transparent-type-aliases`.
@@ -29,24 +29,24 @@
   data SmallBytes = ByteBuffer<64>;
   ```
 - Pass 1 expands aliases before comparing types, substituting exact declarations and checking arguments and constraints. An alias and its target are the **same type** (identical layout, ABI, multiplicity, and ownership).
-- Expansion must terminate: Pass 1 rejects direct, indirect, and growing cycles (`data Loop<T> = Loop<Box<T>>;`) with `CHK_ALIAS_CYCLE`.
+- Expansion must terminate: Pass 1 rejects direct, indirect, and growing cycles (`data Loop<Element> = Loop<Box<Element>>;`) with `CHK_ALIAS_CYCLE`.
 
 ### 1.4 Explicit Application & Call-Site Type Inference
 - **Spec:** `wiki/spec/language/generics.md#source-spelling`, `#applications-and-specialization`, `#inferring-operand-types-from-a-generic-result`.
-- **Type position:** `Foo<u64, 4>`, `u<13>`, `ByteBuffer<64>`.
-- **Expression position:** Turbofish `::<...>` (`id::<u64>(x)`, `|mod|::f::<u32>(x)`, `Pair::<u64, u8> { a: 1, b: 2 }`).
-- **Call-site inference:** When `id(x)` omits `::<...>`, Pass 2 matches formal parameter types against actual argument `TypeId`s (and expected return `TypeId` when known). Repeated parameter uses must agree on the normalized `TypeId` or `u64` constant; missing, ambiguous, or conflicting bindings fail (`CHK_GENERIC_INFER_FAIL`).
+- **Type position:** `Buffer<u64, 4>`, `u<13>`, `ByteBuffer<64>`.
+- **Expression position:** Turbofish `::<...>` (`identity::<u64>(value)`, `|module|::apply::<u32>(value)`, `Pair::<u64, u8> { first: 1, second: 2 }`).
+- **Call-site inference:** When `identity(value)` omits `::<...>`, Pass 2 matches formal parameter types against actual argument `TypeId`s (and expected return `TypeId` when known). Repeated parameter uses must agree on the normalized `TypeId` or `u64` constant; missing, ambiguous, or conflicting bindings fail (`CHK_GENERIC_INFER_FAIL`).
 
 ### 1.5 Bounds Syntax & Instantiation Checking (Spec Syntax Clarification)
 - **Spec:** `wiki/spec/language/ownership.md#property-declarations`, `wiki/spec/language/generics.md#static-type-equality`.
-- **Key rule:** Multiplicity bounds attach as **lowercase bracket properties on type parameters**, e.g. `data Box<T [copy]> [copy] { v: T; }` or `machine dup<T [copy]>(x: T) -> ...` (`copy` and `linear`). `ownership.md#property-declarations` forbids colon bounds (`T: copy`).
-- At instantiation, `T [copy]` requires `concrete_ty.copy_kind == COPY_COPY` and `T [linear]` requires `concrete_ty.copy_kind == COPY_LINEAR` (else `CHK_BOUND_FAILED`).
-- **Static type-equality clauses:** `requires T == u32 || T == u64` (`generics.md#static-type-equality`) checks the substituted `TypeId` against each target `TypeId` (else `CHK_TYPE_EQ_FAILED`).
+- **Key rule:** Multiplicity bounds attach as **lowercase bracket properties on type parameters**, e.g. `data Box<Element [copy]> [copy] { value: Element; }` or `machine duplicate<Element [copy]>(value: Element) -> ...` (`copy` and `linear`). `ownership.md#property-declarations` forbids colon bounds (`Element: copy`).
+- At instantiation, `Element [copy]` requires `concrete_ty.copy_kind == COPY_COPY` and `Element [linear]` requires `concrete_ty.copy_kind == COPY_LINEAR` (else `CHK_BOUND_FAILED`).
+- **Static type-equality clauses:** `requires Element == u32 || Element == u64` (`generics.md#static-type-equality`) checks the substituted `TypeId` against each target `TypeId` (else `CHK_TYPE_EQ_FAILED`).
 
 ### 1.6 Monomorphization Semantics
 - **Spec:** `wiki/spec/language/generics.md#closed-applications-and-canonical-identity`, `#finite-specialization-boundary`.
 - Each distinct tuple `(template_decl_id, concrete_type_args[], concrete_const_args[])` (lifetimes erased) produces **one** concrete `Decl` (`DECL_DATA` or `DECL_MACHINE`), one `TypeEntry` for `data`, and one lowered, checked, and emitted `FlatIR` for `machine`.
-- Depth cap `MAX_MONO_DEPTH = 16` and table cap `MAX_MONOS = 128` reject infinite polymorphic recursion (`f<T> -> f<Box<T>>`) with `CHK_MONO_DEPTH`.
+- Depth cap `MAX_MONO_DEPTH = 16` and table cap `MAX_MONOS = 128` reject infinite polymorphic recursion (`recurse<Element> -> recurse<Box<Element>>`) with `CHK_MONO_DEPTH`.
 
 ---
 

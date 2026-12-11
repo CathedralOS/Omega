@@ -29,9 +29,9 @@ reflection.
 Conversion includes dependent-function eta at one checked function type:
 
 ```text
-Γ ⊢ f : Π(x : A). B(x)             x is fresh for Γ and f
-────────────────────────────────────────────────────────
-Γ ⊢ (x ↦ f(x)) ≡ f : Π(x : A). B(x)
+Γ ⊢ function : Π(input : Domain). Codomain(input)    input is fresh for Γ and function
+──────────────────────────────────────────────────────────────────────────────────────
+Γ ⊢ (input ↦ function(input)) ≡ function : Π(input : Domain). Codomain(input)
 ```
 
 The premise requires the dependent function type to be well-formed. Both terms
@@ -41,7 +41,7 @@ admits and creates no new function types or elimination rules. For a strict
 function type, proof irrelevance already equates its inhabitants.
 
 Typedness is essential. This rule is a typed conversion judgment, not an
-unrestricted syntactic rewrite that strips any `x ↦ f(x)` wrapper. It does not
+unrestricted syntactic rewrite that strips any `input ↦ function(input)` wrapper. It does not
 grant function extensionality (equality from pointwise proofs), equality
 reflection, K/UIP, or any new mathematical assumption. Assumption closure stays
 independent of conversion. This rule introduces no source lambda, anonymous
@@ -57,23 +57,23 @@ judgment; success in another proof assistant does not count.
 
 | Former | Formation and introduction | Elimination and computation |
 | --- | --- | --- |
-| `Id` | For `A : Type u` and `x,y : A`, `Id A x y : Type u`; `refl x : Id A x x`. | Dependent identity elimination `J`, computing only on reflexivity. No K/UIP or identity-proof irrelevance. |
+| `Id` | For `Carrier : Type level` and `left, right : Carrier`, `Id Carrier left right : Type level`; `refl left : Id Carrier left left`. | Dependent identity elimination `J`, computing only on reflexivity. No K/UIP or identity-proof irrelevance. |
 | `Two` | `Two : Type 0`, with `zero, one : Two`. | Dependent case analysis, computing to the corresponding branch on each constructor. |
 
-For fixed `A` and `x : A`, identity elimination takes
-`C : (y : A) → Id A x y → Type w` and `d : C(x,refl x)`:
+For fixed `Carrier` and `source : Carrier`, identity elimination takes
+`Motive : (target : Carrier) → Id Carrier source target → Type motive_level` and `base : Motive(source, refl source)`:
 
 ```text
-J(C,d,y,p) : C(y,p)
-J(C,d,x,refl x) ≡ d
+J(Motive, base, target, equality) : Motive(target, equality)
+J(Motive, base, source, refl source) ≡ base
 ```
 
-For `C : Two → Type w`, `d0 : C(zero)` and `d1 : C(one)`:
+For `Motive : Two → Type motive_level`, `zero_branch : Motive(zero)` and `one_branch : Motive(one)`:
 
 ```text
-caseTwo(C,d0,d1,t) : C(t)
-caseTwo(C,d0,d1,zero) ≡ d0
-caseTwo(C,d0,d1,one)  ≡ d1
+caseTwo(Motive, zero_branch, one_branch, value) : Motive(value)
+caseTwo(Motive, zero_branch, one_branch, zero) ≡ zero_branch
+caseTwo(Motive, zero_branch, one_branch, one)  ≡ one_branch
 ```
 
 The kernel checks the motive's universe level independently. Both `Id` and `Two`
@@ -86,7 +86,7 @@ boxing.
 The kernel validates each declaration block before adding its families,
 constructors, and dependent induction principles (recursors) to the signature.
 One mechanism handles plain types, uniformly parameterized types such as
-`Seq<T>`, value-indexed families such as `Vector<Length, Total>`, and mutual
+`Seq<Element>`, value-indexed families such as `Vector<Length, Total>`, and mutual
 blocks. Every constructor must return its declared family with the uniform
 parameters and well-typed result indices. The kernel checks payload types,
 universe bounds, and strict positivity of every recursive occurrence across the

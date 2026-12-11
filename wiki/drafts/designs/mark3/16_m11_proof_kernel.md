@@ -4,10 +4,10 @@
 **Governing Spec:** `wiki/spec/proofs/foundation.md`, `wiki/spec/proofs/mathematical_bindings.md`, `wiki/spec/proofs/contracts.md`, `wiki/spec/proofs/inductive_profile.md`, `wiki/spec/language/numeric_values.md`, `wiki/spec/terminal-psi/mathematical_values.md`.
 
 > **Spec alignment note:** Omega adds **no** `theorem`, `forall`, `exists`, `implies`, `claim`, or `proposition` keywords (`mathematical_bindings.md#scope`, `contracts.md#machines-and-bundles`). Instead:
-> - **Theorems and lemmas** are resultless `machine` declarations with `requires`/`ensures` (and `terminates [by ...]` if recursive). **Math functions and predicates** are top-level `let f(x: A): R = expr;` definitions (`boundary let` for assumptions).
-> - **Strict propositions (`Prop`)** use `|proof|::Strict<v>` from `{omega}/language/core/proof/foundation.omg as proof;` (with `Level`, `Type`, `Squash`, `Box`, `Identity`).
-> - **Universal hypotheses** use generic parameters typed by callable aliases (`data H = machine(x: A) requires P(x) ensures Q(x);`) and dependent arrows `(x: A) -> B(x)`.
-> - **Existentials** use witness records (`data Witness<...> requires P(value) { value: A; }`), or `|proof|::Squash<Witness<...>>` to hide the witness.
+> - **Theorems and lemmas** are resultless `machine` declarations with `requires`/`ensures` (and `terminates [by ...]` if recursive). **Math functions and predicates** are top-level `let compute(input: DomainType): ResultType = expression;` definitions (`boundary let` for assumptions).
+> - **Strict propositions (`Prop`)** use `|proof|::Strict<level>` from `{omega}/language/core/proof/foundation.omg as proof;` (with `Level`, `Type`, `Squash`, `Box`, `Identity`).
+> - **Universal hypotheses** use generic parameters typed by callable aliases (`data Hypothesis = machine(input: DomainType) requires Premise(input) ensures Conclusion(input);`) and dependent arrows `(input: DomainType) -> ResultType(input)`.
+> - **Existentials** use witness records (`data Witness<...> requires Predicate(value) { value: DomainType; }`), or `|proof|::Squash<Witness<...>>` to hide the witness.
 
 ---
 
@@ -15,35 +15,35 @@
 
 ### 1.1 `[erased]` Bindings & Strict Erasure Boundary
 - **Spec:** `wiki/spec/proofs/contracts.md#explicit-erased-bindings`, `#identity-availability-and-erasure`; `wiki/spec/proofs/foundation.md#logical-proofs-and-mathematical-witnesses`, `#mathematical-values-are-not-executable-promises`.
-- **Syntax:** `[erased]` marks record fields (`proof [erased]: Valid<T>;`), machine parameters (`w [erased]: Int`), and locals (`let k [erased]: Int = embed(x);`).
+- **Syntax:** `[erased]` marks record fields (`proof [erased]: Valid<Value>;`), machine parameters (`witness [erased]: Int`), and locals (`let exact_count [erased]: Int = embed(count);`).
 - **Semantics:**
   - The checker tracks `[erased]` bindings for identity, ownership, multiplicity, and custody: erased affine/linear Type witnesses obey move/use rules; strict proofs are proof-irrelevant.
   - **Strict one-way boundary:** `[erased]` values may flow into `requires`/`ensures`, other `[erased]` bindings, `OP_LEMMA_CALL` arguments, and `OP_PROOF_ASSERT` goals. They **cannot** reach executable branches (`if`/`transition`/`match` scrutinees), runtime `OP_STORE` / `OP_FIELD_WRITE`, non-erased call args, or runtime `OP_RETURN` (else `CHK_ERASED_FLOW_TO_RUNTIME`).
-  - **Reverse direction:** Pure runtime values (and immutable borrows of stable data, `contracts.md#borrowed-proof-inputs`) may enter erased proofs; computational integers enter `Int` via `embed(x)`.
+  - **Reverse direction:** Pure runtime values (and immutable borrows of stable data, `contracts.md#borrowed-proof-inputs`) may enter erased proofs; computational integers enter `Int` via `embed(count)`.
   - **Zero runtime representation:** `[erased]` fields take **0 bytes** (omitted from record layouts and ABI). `[erased]` params take no Win64/SysV64 registers or stack slots; proof machines emit **0 bytes**.
 
 ### 1.2 Proof-Only Mathematical Types (`|proof|::Strict`, `Int`, `Nat`, `Rat`) & `embed`
 - **Spec:** `wiki/spec/proofs/contracts.md#total-arithmetic`; `wiki/spec/language/numeric_values.md#unbounded-computational-integers`, `#mathematical-division`; `wiki/spec/terminal-psi/mathematical_values.md#integer-terms`, `#computational-and-rational-arithmetic`.
 - **Types (all `TYF_ERASED`, 0 runtime bytes, proof-only):**
-  - `|proof|::Strict<v>` (`TY_PROP`): strict logical proposition (proof-irrelevant: `p ≡ q : P`).
+  - `|proof|::Strict<level>` (`TY_PROP`): strict logical proposition (proof-irrelevant: `first_proof ≡ second_proof : Proposition`).
   - `Int` (`TY_INT`): unbounded signed integer (`+`, `-`, `*` never overflow).
-  - `Nat` (`TY_NAT`): unbounded nonnegative integer (`>= 0`; `Nat - Nat` requires `rhs <= lhs`; `|nat|::saturating_sub` is total).
-  - `Rat` (`TY_RAT`): exact rational. Core `/` on `Nat`, `Int`, `Rat` requires `rhs != 0` and **always** returns `Rat` (never truncates).
+  - `Nat` (`TY_NAT`): unbounded nonnegative integer (`>= 0`; `Nat - Nat` requires `right <= left`; `|nat|::saturating_sub` is total).
+  - `Rat` (`TY_RAT`): exact rational. Core `/` on `Nat`, `Int`, `Rat` requires `divisor != 0` and **always** returns `Rat` (never truncates).
 - **Runtime exclusion:** Any non-erased param, field, local, return, or runtime expression of type `TY_PROP`/`TY_INT`/`TY_NAT`/`TY_RAT`—or non-erased `embed(...)`—fails with `CHK_MATH_TYPE_IN_RUNTIME`.
-- **`embed(x)`:** Maps any computational integer (`u8..u64`, `i8..i64`, `u<N>`, `i<N>`, `u`, `i`) into `TY_INT`, keeping its bounds (`[MIN, MAX]`, `>= 0` if unsigned). Narrowing `Int -> Nat` requires `x >= 0`.
+- **`embed(value)`:** Maps any computational integer (`u8..u64`, `i8..i64`, `u<BITS>`, `i<BITS>`, `u`, `i`) into `TY_INT`, keeping its bounds (`[MIN, MAX]`, `>= 0` if unsigned). Narrowing `Int -> Nat` requires `value >= 0`.
 
 ### 1.3 Proof Machines (Theorems/Lemmas), Named Mathematical `let`, & Lemma Citation
 - **Spec:** `wiki/spec/proofs/contracts.md#machines-and-bundles`, `#citation-and-induction`, `#data-identity-in-facts`; `wiki/spec/proofs/mathematical_bindings.md#named-mathematical-definitions`, `#logical-hypotheses-and-machine-use`.
 - **Proof machine ("theorem"/"lemma"):** Resultless `machine` (`ret_type == TY_UNIT`, `reaches none`, `crashes none`, no `@mutable` params) with `ensures` (or `[erased]`/`TYF_ERASED` params). Its body must prove every `ensures` from its `requires` (else `CHK_THEOREM_UNPROVED`).
-- **Named mathematical definitions:** Top-level `let name(p1: T1, ...): R = expr;` defines a pure math function/predicate (prefix calls allowed). `boundary let name(...): R;` declares an assumption (tracked in the assumption set; emits no runtime bits).
-- **Lemma citation (`foo(a, b);` inside a proof or contract-checked machine):** Proves `foo`'s `requires` by exact operand substitution (else `CHK_LEMMA_PRECOND`), then adds `foo`'s `ensures` to the proof state at **0 runtime cost** (`OP_LEMMA_CALL` with `INST_ERASED`). Never installs global rewrites.
-- **Identity:** `|proof|::Identity::<T>(a, b)` states intensional equality `Id T a b` (reflexive, congruent, field-wise for concrete records per `contracts.md#record-identity-from-field-identities`; for same-type computational integers, `a == b` converts both ways).
+- **Named mathematical definitions:** Top-level `let name(first: FirstType, ...): ResultType = expression;` defines a pure math function/predicate (prefix calls allowed). `boundary let name(...): ResultType;` declares an assumption (tracked in the assumption set; emits no runtime bits).
+- **Lemma citation (`lemma(left, right);` inside a proof or contract-checked machine):** Proves `lemma`'s `requires` by exact operand substitution (else `CHK_LEMMA_PRECOND`), then adds `lemma`'s `ensures` to the proof state at **0 runtime cost** (`OP_LEMMA_CALL` with `INST_ERASED`). Never installs global rewrites.
+- **Identity:** `|proof|::Identity::<Value>(left, right)` states intensional equality `Id Value left right` (reflexive, congruent, field-wise for concrete records per `contracts.md#record-identity-from-field-identities`; for same-type computational integers, `left == right` converts both ways).
 
 ### 1.4 Quantification (`Step: Alias`, `Witness`, `Squash`) & Induction
 - **Spec:** `wiki/spec/proofs/mathematical_bindings.md#logical-hypotheses-and-machine-use`, `#witnesses-existence-and-proof-construction`; `wiki/spec/proofs/contracts.md#citation-and-induction`; `wiki/spec/proofs/inductive_profile.md#native-inductive-declarations`.
-- **Universal hypotheses:** Generic parameter `H: Alias` where `data Alias = machine(x: A) requires P(x) ensures Q(x);` acts as `∀ x: A. P(x) => Q(x)`. Calling `H(t)` checks `P(t)` (`CHK_LEMMA_PRECOND`) and adds `Q(t)`. Passing theorem `thm` for `H` checks that `thm` proves `Alias`'s contract over fresh symbolic params (else `CHK_QUANTIFIER_FAIL`).
-- **Existential witnesses & `Squash`:** Constructing `Witness { value: v }` proves `P(v)` (else `CHK_QUANTIFIER_FAIL`). `|proof|::Squash<Witness<...>>` hides the witness; unpacking is allowed **only** for a `|proof|::Strict` goal, and witness escape into runtime code or a relevant `Type` fails with `CHK_QUANTIFIER_FAIL` / `CHK_ERASED_FLOW_TO_RUNTIME`.
-- **Induction (Natural & Structural Sum):** A recursive proof machine over `Nat` or a recursive `data`+`case` sum declares `terminates by <subject>`. Splitting on `n == 0` / `n > 0` (recursing on `n - 1`) or `match s { Sum::Base -> ..., Sum::Step { prev } -> rec(prev) }` proves the base case directly and verifies the inductive step: (1) recursive call premises hold, (2) strict descent via M10's `OP_RANK_CHECK` (or subterm `prev <_{struct} s`), and (3) `ensures` holds with the inductive hypothesis (else `CHK_INDUCTION_STEP_FAIL`).
+- **Universal hypotheses:** Generic parameter `Hypothesis: Alias` where `data Alias = machine(input: DomainType) requires Premise(input) ensures Conclusion(input);` acts as `∀ input: DomainType. Premise(input) => Conclusion(input)`. Calling `Hypothesis(term)` checks `Premise(term)` (`CHK_LEMMA_PRECOND`) and adds `Conclusion(term)`. Passing theorem `proof_machine` for `Hypothesis` checks that `proof_machine` proves `Alias`'s contract over fresh symbolic params (else `CHK_QUANTIFIER_FAIL`).
+- **Existential witnesses & `Squash`:** Constructing `Witness { value: witness_value }` proves `Predicate(witness_value)` (else `CHK_QUANTIFIER_FAIL`). `|proof|::Squash<Witness<...>>` hides the witness; unpacking is allowed **only** for a `|proof|::Strict` goal, and witness escape into runtime code or a relevant `Type` fails with `CHK_QUANTIFIER_FAIL` / `CHK_ERASED_FLOW_TO_RUNTIME`.
+- **Induction (Natural & Structural Sum):** A recursive proof machine over `Nat` or a recursive `data`+`case` sum declares `terminates by <subject>`. Splitting on `count == 0` / `count > 0` (recursing on `count - 1`) or `match subject { Sum::Base -> ..., Sum::Step { previous } -> recurse(previous) }` proves the base case directly and verifies the inductive step: (1) recursive call premises hold, (2) strict descent via M10's `OP_RANK_CHECK` (or subterm `previous <_{struct} subject`), and (3) `ensures` holds with the inductive hypothesis (else `CHK_INDUCTION_STEP_FAIL`).
 
 ---
 

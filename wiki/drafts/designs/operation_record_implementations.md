@@ -66,7 +66,7 @@ selection contexts because implementations were not values.
    before reuse. No partial guarantee is assumed, and fields never add hidden
    receivers or captured state.
 8. One schema serves both static and runtime uses. Static parameters like
-   `const Order: Ranked<T>` expose exact selections; runtime values carry
+   `const Order: Ranked<Element>` expose exact selections; runtime values carry
    callable descriptors under checked envelopes. Open generic callables cannot
    be materialized at runtime. Normalized field types record whether contracts
    are open, record refinements supply finite runtime bounds, omitted items are
@@ -95,9 +95,9 @@ selection contexts because implementations were not values.
 ## Sketch
 
 ```omega
-trait Codec<T> {
-    machine encode(value: @T, out: @mutable [u8]) -> u64;
-    machine decode(input: @[u8], out: @mutable T) -> bool;
+trait Codec<Item> {
+    machine encode(value: @Item, output: @mutable [u8]) -> u64;
+    machine decode(input: @[u8], output: @mutable Item) -> bool;
 }
 
 WireCodec satisfies Codec<Message> {
@@ -105,12 +105,12 @@ WireCodec satisfies Codec<Message> {
     Codec::decode = lib_b::decode;
 }
 
-machine save_static<T, const Format: Codec<T>>(value: @T, out: @mutable [u8]) -> u64 {
-    Format::encode(value, out)
+machine save_static<Item, const Format: Codec<Item>>(value: @Item, output: @mutable [u8]) -> u64 {
+    Format::encode(value, output)
 }
 
-machine save_dynamic<T>(format: @Codec<T>, value: @T, out: @mutable [u8]) -> u64 {
-    (format.encode)(value, out)
+machine save_dynamic<Item>(format: @Codec<Item>, value: @Item, output: @mutable [u8]) -> u64 {
+    (format.encode)(value, output)
 }
 ```
 

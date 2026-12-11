@@ -31,10 +31,10 @@
 - **Spec:** `wiki/spec/language/termination.md#ranking`; `wiki/spec/terminal-psi/control_flow.md#safety-and-progress`.
 - **Entry well-foundedness:** Every rank component `m_k` (`k ∈ 0..arity`) must be well-defined under entry `requires` (all Exact ops proved safe at entry, never via later body guards) and proved `m_k >= floor_k` (`0` by default, or `lower` from `in lower..=upper`), else `CHK_TERM_NONNEGATIVE`. Unsigned types (`u8..u64`) satisfy `m_k >= 0` automatically; signed types (`i8..i64`) require `lo >= 0`.
 - **View normalization:**
-  - `Descending` (default): `r = subject`.
-  - `IncreasingTo(limit)`: `r = limit - subject`; recursive edges must keep `limit_next == limit_cur`.
-  - `BoundedDistance` on `(cursor, limit)`: `r = saturating_sub(limit, cursor)` (`0` when `cursor >= limit`).
-  - `Slice::Length`: `r = subject.len`.
+  - `Descending` (default): `rank = subject`.
+  - `IncreasingTo(limit)`: `rank = limit - subject`; recursive edges must keep `next_limit == current_limit`.
+  - `BoundedDistance` on `(cursor, limit)`: `rank = saturating_sub(limit, cursor)` (`0` when `cursor >= limit`).
+  - `Slice::Length`: `rank = subject.length`.
 - **Edge comparison (entry rank `a = (a_0, ..., a_{K-1})` vs. callee rank on actuals `b = (b_0, ..., b_{K-1})`):**
   - **Strict descent (`b <_{lex} a`):** `∃ k ∈ 0..K` with `(∀ j < k: b_j <= a_j) ∧ (b_k < a_k)` (for `K = 1`: `b_0 < a_0`).
   - **Preserving step (`b <=_{lex} a`):** `b <_{lex} a` or `∀ j < K: b_j <= a_j`.

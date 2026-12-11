@@ -27,7 +27,7 @@ See [Chapter 17](chapter_17_drops_and_cleanup.md) for cleanup and
 
 ## Three kinds of borrow
 
-- **Shared (`@T`)** lets any number of readers inspect a value while blocking
+- **Shared (`@Value`)** lets any number of readers inspect a value while blocking
   writes. Use `$` to read the value behind a reference:
 
 ```omega
@@ -35,7 +35,7 @@ machine take(byte: u8) -> u8 { byte }
 machine read(view: @u8) -> u8 { take($view) }
 ```
 
-- **Mutable (`@mutable T`)** gives exclusive read/write access—no other route
+- **Mutable (`@mutable Value`)** gives exclusive read/write access—no other route
   may read or write that place while the borrow is live:
 
 ```omega
@@ -52,7 +52,7 @@ requires amount in 0..=100
   write through that reference
   ([owned-local mutability](../spec/language/ownership.md#owned-local-mutability)).
 
-- **Write-only (`@write T`)** lets a callee overwrite without reading existing
+- **Write-only (`@write Value`)** lets a callee overwrite without reading existing
   contents (it can still read a slice's `.length`, but cannot load elements or
   use `+=`):
 
@@ -88,14 +88,14 @@ Two mutable borrows into the same collection can coexist when the compiler can
 prove they do not overlap:
 
 ```omega
-let left: @mutable [i32] = @mutable items[start..mid];
-let right: @mutable [i32] = @mutable items[mid..end];
+let left: @mutable [i32] = @mutable items[start..midpoint];
+let right: @mutable [i32] = @mutable items[midpoint..end];
 
-let a: @mutable i32 = @mutable items[i];
-let b: @mutable i32 = @mutable items[j]; // requires i != j
+let first_slot: @mutable i32 = @mutable items[first_index];
+let second_slot: @mutable i32 = @mutable items[second_index]; // requires first_index != second_index
 ```
 
-Borrows lock onto their storage when created—changing `i` later does not move `a`.
+Borrows lock onto their storage when created—changing `first_index` later does not move `first_slot`.
 
 ## Taking a field out temporarily
 

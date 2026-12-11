@@ -30,12 +30,12 @@ entry omit the binding.
 
 ```omega
 // heartbeat/build.omg
-use main.omg as app;
+use main.omg as application;
 
 machine build(plan: @mutable Build) {
     Build::application(plan, "heartbeat");
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::main);
-    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::main);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |application|::main);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |application|::main);
 }
 
 // heartbeat/main.omg
@@ -61,18 +61,18 @@ machine build(plan: @mutable Build) {
 }
 
 // tool/startup.omg
-use main.omg as app;
+use main.omg as application;
 
 // linux_args denotes the library helper module for Linux arguments.
-public machine linux(args: @[@[u8]]) {
-    let help = |linux_args|::contains_user_argument(args, "--help");
-    |app|::main(help);
+public machine linux(arguments: @[@[u8]]) {
+    let help = |linux_args|::contains_user_argument(arguments, "--help");
+    |application|::main(help);
 }
 
 public machine windows() {
     let line: @[u16] = WindowsProcess::command_line();
     let help = WindowsCommandLine::contains_user_argument(line, utf16"--help");
-    |app|::main(help);
+    |application|::main(help);
 }
 
 // tool/main.omg
@@ -127,10 +127,10 @@ use {omega}/language/core/collections/byte_observation.omg as bytes;
 public boundary data Arguments;
 
 public boundary trait ProcessArguments {
-    machine count(args: @Arguments) -> u64;
+    machine count(arguments: @Arguments) -> u64;
 
-    machine argument<'a>(args: @'a Arguments, index: u64) -> @'a [u8]
-        requires index < ProcessArguments::count(args)
+    machine argument<'a>(arguments: @'a Arguments, index: u64) -> @'a [u8]
+        requires index < ProcessArguments::count(arguments)
         ensures |bytes|::no_nul(result);
 }
 ```
@@ -139,7 +139,7 @@ public boundary trait ProcessArguments {
 | --- | --- |
 | Static Linux x86-64 process entry | Captures initial `rsp` before the first push. Reads the argument count at `[rsp]`, with the first pointer slot at `rsp + 8`. |
 | One argument view for this invocation | Keeps the count and table pointer private. The loader contract guarantees stable shared access to those slots and each NUL-terminated string during startup. The stub uses this view to prepare the slices it lends to the startup machine. |
-| Slot `i` of that same view | Given a proved in-range index, reads the pointer at `table_base + 8*i`, scans to the first NUL, and returns a shared slice (without the NUL) tied to `args`'s lifetime. Empty arguments return a zero-length slice. |
+| Slot `entry_index` of that same view | Given a proved in-range index, reads the pointer at `table_base + 8 * entry_index`, scans to the first NUL, and returns a shared slice (without the NUL) tied to `arguments`'s lifetime. Empty arguments return a zero-length slice. |
 | Completion of this proposed CLI profile | Passes the startup machine's `i32` result to `exit_group`, since Linux processes have no caller to return to. |
 
 Trust stays limited to the installed entry and the selected `argument`
@@ -160,17 +160,17 @@ machine build(plan: @mutable Build) {
 
 // editor/startup.omg
 // paths and filesystem denote the system modules used below.
-use editor.omg as app;
+use editor.omg as editor;
 
-public machine start(args: @[@[u8]]) -> i32 blocks {
-    transition args.length {
-        2 -> block open_argument(args[1]),
+public machine start(arguments: @[@[u8]]) -> i32 blocks {
+    transition arguments.length {
+        2 -> block open_argument(arguments[1]),
         _ -> 64
     }
     machine open_argument(path: @[u8] in |paths|::Path) -> i32 blocks {
         transition path.length {
             0 -> 64,
-            _ -> block |app|::main(|app|::OpenDocument { path: path })
+            _ -> block |editor|::main(|editor|::OpenDocument { path: path })
         }
     }
 }
@@ -199,11 +199,11 @@ This proposed entry still needs compiler support.
 [Path predicate](../../../source/library/system/filesystem_host.omg) ·
 [Filesystem service](../../../source/library/system/filesystem.omg)
 
-Two counterexamples pin down the contract: given genuine `args`, an in-range
+Two counterexamples pin down the contract: given genuine `arguments`, an in-range
 index, and an unrelated address, the caller can read only the kernel's pointer
 in that slot — a forged count and table address cannot satisfy the opaque type.
 An out-of-range index fails the precondition before reading any slot, and the
-returned slice cannot outlive `args` or be written through.
+returned slice cannot outlive `arguments` or be written through.
 
 ### A Cathedral entry that receives a live firmware table
 

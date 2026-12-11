@@ -246,23 +246,23 @@ self-hosting frontend fits inside L3 cache (~20–30 MB) **if** the data layout
 stays compact. Lock these seven invariants in from the start rather than
 retrofitting them after porting:
 
-1. **Cold byte-offset spans only:** Store spans as `(start_byte: u32, len: u32)`
+1. **Cold byte-offset spans only:** Store spans as `(start_byte: u32, byte_length: u32)`
    in a separate cold parallel array (`expr_spans`, `stmt_spans`), never inline
-   inside `Ast` nodes. Compute `(line, col)` only when formatting a diagnostic
+   inside `Ast` nodes. Compute `(line, column)` only when formatting a diagnostic
    at the outermost I/O edge. Happy-path analysis and lowering never touch
    spans; keeping them inline wastes 30–50% of L1/L2 cache lines.
 2. **Fixed-size `Ast` nodes + flat `extra: Vec<u32>` child pool + interned
    `StringPool`:** Ban heap containers (`Vec`, `String`, `Box`) inside `Ast`
    nodes. Keep nodes fixed-size (~16–24 bytes), pack variable-length child lists
    (call arguments, match arms, record fields) contiguously into one flat
-   `extra: Vec<u32>` slice (`start, len`), and intern identifiers into a flat
+   `extra: Vec<u32>` slice (`start_offset, element_count`), and intern identifiers into a flat
    byte buffer returning `StrId = u32`.
 3. **Dense `u32` sentinel arrays over `HashMap`/`BTreeMap`:** For tables more
    than ~10% populated (`expr_syms`, `expr_types`), use a dense 4-byte
    `Vec<u32>` with `0 = NONE` rather than a hash or tree map (a 20%-populated
    `HashMap<u32, u32>` uses more RAM and causes random cache misses). For truly
    sparse tables (<10% populated, such as `coercions` or `consts`), use a flat
-   sorted `(ExprId, Val)` slice or flat open-addressed table — never `BTreeMap`.
+   sorted `(ExprId, Value)` slice or flat open-addressed table — never `BTreeMap`.
 4. **Thread-local ingest arenas (no shared locks):** During parallel per-file
    `00_ingest/00..01`, each worker writes into its own thread-local `Ast` chunk
    and local string table, merging and deduplicating once at the `00_ingest/02`

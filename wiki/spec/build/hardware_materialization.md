@@ -90,7 +90,7 @@ and clobbers, instruction requirements, regime changes, and control flow.
 
 Checked target `asm` admits x86/x86-64 machine-control, privilege-transition,
 address-space, and FPU-state instructions (`iretq`, `sysret`/`sysretq`,
-`mov cr3`, `mov reg, cr2`, `swapgs`, `wrmsr`, and `fxsave64`/`fxrstor64`) under
+`mov cr3`, `mov register, cr2`, `swapgs`, `wrmsr`, and `fxsave64`/`fxrstor64`) under
 explicit compiler-checked reach, state, and linear-obligation contracts rather
 than hardcoding an OS trap-frame layout in the deriver (see
 [privilege and trap-frame instructions](../language/assembly.md#privilege-and-trap-frame-instructions)).

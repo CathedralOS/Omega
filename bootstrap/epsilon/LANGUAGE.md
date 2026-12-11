@@ -281,7 +281,7 @@ by value.
 Every value type must be finite and nonrecursive; direct or indirect cycles
 through records, sums, arrays, or payloads reject. With no heap or recursive
 pointers, `D` stores dynamic structures in fixed arrays indexed by `i32` (for
-example `[Node; N]` with authored length `N`, cursors, and overflow handling).
+example `[Node; CAPACITY]` with authored length `CAPACITY`, cursors, and overflow handling).
 
 Array lengths require `NAT` in `1..2147483647`. Zero rejects as
 `InvalidArrayLength` at the length literal. Negative tokens fail parsing;
@@ -301,7 +301,7 @@ another `never` machine. Every block is checked even if unreachable. Any
 statement or terminal after a `never` call rejects as `InvalidTerminal` at its
 closing `;` or transition `}` (following state declarations are not successors).
 
-`@[T]` is an immutable bounded view allowed only in parameters and locals (and
+`@[Element]` is an immutable bounded view allowed only in parameters and locals (and
 passed downward). Storing a view in a field, payload, array, or return type
 rejects as `EscapingView` at the outermost forbidden `&`, suppressing errors
 nested inside that forbidden view. Views in valid parameter/local positions check
@@ -393,12 +393,12 @@ effects remain visible. In particular, an out-of-range `u8` payload traps as
 fields succeed.
 
 Array and view indexing evaluates base then index, trapping as `Bounds` outside
-`0..length-1`. Slicing `a[lo..hi]` requires `0 <= lo <= hi <= length` or traps
+`0..length-1`. Slicing `array[start..end]` requires `0 <= start <= end <= length` or traps
 as `Bounds`. `.len` returns `i32`.
 
 `.as_slice` is valid only on a complete fixed-array value that has an assignable
-place. It evaluates the receiver once and returns a non-place immutable `@[T]`
-view over `0..N` with no allocation, copy, or trap. A fixed array without a
+place. It evaluates the receiver once and returns a non-place immutable `@[Element]`
+view over `0..CAPACITY` with no allocation, copy, or trap. A fixed array without a
 place rejects as `InvalidPlace` at the receiver's start; any other complete
 receiver type (including an existing view) rejects as `TypeMismatch` at the
 postfix expression's start. Unresolved receivers add no `.as_slice` error. A
@@ -517,7 +517,7 @@ Falloff | ReturnNone | ReturnValue(type) | NoNormalReturn | StateTransfer(state)
 ```
 
 Resultless machines allow `Falloff`, `ReturnNone`, `NoNormalReturn`, and
-`StateTransfer`. Machines returning `T` allow matching `ReturnValue(T)`,
+`StateTransfer`. Machines returning `ResultType` allow matching `ReturnValue(ResultType)`,
 `NoNormalReturn`, and `StateTransfer`. `never` machines allow only
 `NoNormalReturn` and `StateTransfer`. Disallowed falloff rejects as
 `TypeMismatch` at the block's closing `}`. Every block (including unreachable
@@ -648,7 +648,7 @@ Epsilon separates three kinds of limits:
 
 Source-visible semantic bounds cover array lengths, `D`'s fixed buffers, `i32`/
 `u8` widths, default first-case sums, and explicit capacity checks in source.
-Changing `[Node; N]` creates a new `D` program, not a new language.
+Changing `[Node; CAPACITY]` creates a new `D` program, not a new language.
 
 Execution-profile bounds cover sealed stdin size, Alpha memory and call-stack
 limits, output buffer size, and optional step limits. They are documented per

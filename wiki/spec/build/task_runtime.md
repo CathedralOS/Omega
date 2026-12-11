@@ -6,7 +6,7 @@ separate activation.
 and `TaskRuntime::try_start` are path-invoked boundary requirements with no
 receiver value, backed by a Build selection. The machine argument is a
 compile-time machine symbol—not capture inference or a runtime function value.
-Core's `TaskWorker<Arguments, T>` takes the job and returns the result, allowing
+Core's `TaskWorker<Arguments, Result>` takes the job and returns the result, allowing
 suspension and blocking; wrappers calling their static worker publish the
 [operational dependencies](../language/effects.md#static-callback-operational-dependencies)
 of that call. The last static argument selects the compile-time
@@ -57,7 +57,7 @@ establish required reservation/backing and custody before execution, whereas
 `try_start` may decline and return unretained arguments and resources.
 Qualifications never mint storage. Startup and lifecycle calls must agree on
 runtime instance, activation ID, backing custody, and settlement; forged
-provider/activation fields establish no real task claim, and owning `Task<T>`
+provider/activation fields establish no real task claim, and owning `Task<Result>`
 alone grants no execution custody.
 
 The runtime also states its
@@ -80,9 +80,9 @@ sealed custody.
 | --- | --- |
 | Execution custody | Unique right to run and resume the activation: a runtime under its pinned provider contract, or source holding the linear execution claim. |
 | Physical storage | Accountable backing and lifetime for activation state. |
-| `Task<T>` ownership | Linear right and obligation to observe, cancel-request, transfer, or settle that activation. |
+| `Task<Result>` ownership | Linear right and obligation to observe, cancel-request, transfer, or settle that activation. |
 
-`Task<T>` need not hold or borrow the stack; its provider/activation ID and
+`Task<Result>` need not hold or borrow the stack; its provider/activation ID and
 lifecycle authority are distinct. Arena pools, hosted providers, remote
 executors, and inline runs can satisfy the same task contract with different
 storage layouts. Inline completion may shorten storage lifetime or embed a
@@ -92,7 +92,7 @@ result without settling the returned linear claim.
 
 The compiler monomorphizes the worker machine and derives an activation
 description recording its contract/entry, argument/outcome layouts, target
-calling plan, selected storage plan with whole-call-graph WCSU `StackPlan<M>`,
+calling plan, selected storage plan with whole-call-graph WCSU `StackPlan<Storage>`,
 canonical suspension crossings with live loans and backing, and cancellation or
 operational rules required by the start call. Argument, outcome, and resident
 frame types refer to the worker body's storage declarations, sized and aligned
@@ -127,8 +127,8 @@ Callers pick the plan at activation creation with a compile-time
 ```omega
 machine serve(request: Request) -> Reply suspends { ... }
 
-let a: Task<Reply> = TaskRuntime::start::<Reply, Request, serve, ActivationStorage::Fixed>(runtime_authority, move first);
-let b: Task<Reply> = TaskRuntime::start::<Reply, Request, serve, ActivationStorage::Split>(runtime_authority, move second);
+let fixed_task: Task<Reply> = TaskRuntime::start::<Reply, Request, serve, ActivationStorage::Fixed>(runtime_authority, move first);
+let split_task: Task<Reply> = TaskRuntime::start::<Reply, Request, serve, ActivationStorage::Split>(runtime_authority, move second);
 ```
 
 - The target machine never chooses: no machine declaration, `suspends` clause,
@@ -239,9 +239,9 @@ receipts nor routed source establishment.
 
 ## Transactional start
 
-`start<M>` returns `Task<T>` once capacity and admission obligations are met.
-`try_start<M>` handles dynamic capacity or environment uncertainty via
-`StartOutcome<T, Arguments>`: `Started(task)` or `Rejected(arguments, reason)`.
+`start<Storage>` returns `Task<Result>` once capacity and admission obligations are met.
+`try_start<Storage>` handles dynamic capacity or environment uncertainty via
+`StartOutcome<Result, Arguments>`: `Started(task)` or `Rejected(arguments, reason)`.
 Known static plan/provider mismatches reject at validation or admission rather
 than becoming runtime failures.
 
@@ -254,15 +254,15 @@ spending that capacity.
 
 ## Linear task claim
 
-`Task<T>` is linear. `TaskLifecycle::request_cancel(@task)` keeps the claim and
+`Task<Result>` is linear. `TaskLifecycle::request_cancel(@task)` keeps the claim and
 requests cancellation without proving execution stopped.
-`TaskLifecycle::finish(move task)` consumes it and returns `TaskOutcome<T>`:
+`TaskLifecycle::finish(move task)` consumes it and returns `TaskOutcome<Result>`:
 `Cancelled`, `Returned(value)`, or `Failed(receipt)`. Recoverable application
-errors live inside `T`; the outer sum covers lifecycle outcomes, while traps and
+errors live inside `Result`; the outer sum covers lifecycle outcomes, while traps and
 aborts stay declared crash routes. Generic containers keep each active payload's
 substituted linear debt.
 
-The core claim is `Task<T> in Task::Live<T>`, established on `start`'s owned
+The core claim is `Task<Result> in Task::Live<Result>`, established on `start`'s owned
 result and `try_start`'s `Started.task` payload. Constructing provider and
 activation fields yields only an unqualified carrier. Cancellation borrows the
 live claim and completion consumes it via explicit task parameters, keeping
@@ -291,7 +291,7 @@ activation/lease era, never replayed evidence.
 [Terminal suspension](../terminal-psi/calls_and_outcomes.md#suspension) owns the
 incomplete call and live frontier: parking establishes no result or cleanup
 edge, and resuming continues that invocation. Parked frames are compiler-owned
-and never addressable fields of `Task<T>`; the right to resume them is the
+and never addressable fields of `Task<Result>`; the right to resume them is the
 [execution claim](#owned-activations-and-typed-replies).
 
 Cancellation is cooperative, arriving through normal outcomes at declared
@@ -376,7 +376,7 @@ schedulers drive pending packages via checked callable fields under
 `emit` suspends on a typed endpoint, the consumer replies continue or stop, and
 stop runs normal producer control flow and cleanup. Suspended activations are
 never discarded—protocols without stop replies must drain or transfer their
-obligation, and closing may suspend. `Task<T>` stays the separate observation
+obligation, and closing may suspend. `Task<Result>` stays the separate observation
 and settlement claim, granting no execution custody.
 
 This foundation preserves loans, borrowed inputs, and backing across parks for
@@ -404,7 +404,7 @@ park; wait's suspension/blocking and
 [positive progress](../language/termination.md#opaque-progress-profiles) stay
 independent explicit premises.
 
-Foreign calls either declare admitted same-stack demand (`stack N bytes`) or run
+Foreign calls either declare admitted same-stack demand (`stack BYTE_COUNT bytes`) or run
 on a separately provisioned provider stack while callers account for the stub
 ([stack demand](../resources/storage.md), [entry stacks](../resources/entry_stacks.md)).
 Callback plans/registration own inbound runs and their restricted synchronous

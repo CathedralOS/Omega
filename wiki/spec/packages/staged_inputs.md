@@ -175,7 +175,7 @@ let allowed: [BoundaryServiceReference; 1] = [Build::service::<Sensor<17u32>>(bu
 _ = |dependency|::add(build, telemetry, @allowed[..]);
 ```
 
-`Build::service::<S>(build)` takes a designated product operand
+`Build::service::<Service>(build)` takes a designated product operand
 ([product-reference selection](../build/scoped_execution.md#selecting-product-declarations-without-executing-them)),
 reflecting the concrete boundary application in the Product's dependency scope
 without importing or executing the dependency's code in the Build. A single

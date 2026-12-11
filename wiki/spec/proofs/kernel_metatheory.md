@@ -12,42 +12,42 @@ The checking judgments are:
 
 | Judgment | Meaning |
 | --- | --- |
-| `Σ ⊢ ok` | declaration `i` checks under prefix `0..i` |
-| `Σ; Δ; Γ ⊢ t : T` | typing under signature `Σ`, level arity `Δ`, and context `Γ` |
-| `Σ; Δ; Γ ⊢ s ≡ t : T` | typed conversion at shared type `T` |
-| proof evidence `Σ; Δ; Γ ⊢ t : T` | signature check, context formation, then type checking |
+| `Σ ⊢ ok` | declaration `index` checks under prefix `0..index` |
+| `Σ; Δ; Γ ⊢ term : TypeTerm` | typing under signature `Σ`, level arity `Δ`, and context `Γ` |
+| `Σ; Δ; Γ ⊢ left ≡ right : SharedType` | typed conversion at shared type `SharedType` |
+| proof evidence `Σ; Δ; Γ ⊢ term : TypeTerm` | signature check, context formation, then type checking |
 | assumption closure | exact transitive assumption set over stored statements and bodies |
 
-Terms cover `Variable`, `Sort` (`Type u` relevant / `Strict u` irrelevant),
+Terms cover `Variable`, `Sort` (`Type level` relevant / `Strict level` irrelevant),
 `Pi`, `Lambda`, `Apply`, `Sigma`, `Pair`, `Fst`, `Snd`, `Two`, `TwoZero`,
 `TwoOne`, `CaseTwo`, `Id`, `Refl`, `IdElim`, the strict layer (`Empty`,
 `EmptyElim`, `Squash`, `SquashIntro`, `SquashElim`, `Box`, `BoxIntro`,
 `BoxElim`), and `Constant{declaration, levels}`. Universe levels are `Constant`,
-`Parameter(i)`, `Successor`, and `Maximum`—no `imax`, matching the predicative
+`Parameter(index)`, `Successor`, and `Maximum`—no `imax`, matching the predicative
 core. Native inductive type formers, constructors, and recursors are ordinary
 `Constant` references whose declaration kinds (`Inductive`, `Constructor`,
 `Recursor`) are validated as a contiguous block.
 
-Weak-head reduction `t ⟶ t'` charges one budget step per rule along head spines
+Weak-head reduction `term ⟶ reduced` charges one budget step per rule along head spines
 only:
 
-- δ: `c(ls) ⟶ body[ls]` for a definition constant `c`; assumptions, inductive
+- δ: `constant(levels) ⟶ body[levels]` for a definition constant `constant`; assumptions, inductive
   type formers, and constructors stay neutral.
-- β: `(λ.b) a ⟶ b[a]`.
-- π: `fst ⟨u,v⟩ ⟶ u`; `snd ⟨u,v⟩ ⟶ v`.
-- ι-Two: `caseTwo(C,d0,d1,zero) ⟶ d0`; `… one ⟶ d1`.
-- ι-Id: `J(C,d,y,refl A x) ⟶ d`.
-- ι-Ind: `I_m.rec(ls) params motives minors indices (C_c(ls') params fields) ⟶
-  minor_c fields ihs` in one step, where each recursive field `f` of type
-  `Π(x:D). I_j params idxs` contributes induction hypothesis
-  `λ(x:D). I_j.rec(ls) params motives minors idxs (f x)` (or
-  `I_j.rec(ls) params motives minors idxs f` when `r = 0`).
-- ι-unsq: `unsq P f (sq A a) ⟶ f a`; `sEmpty_rect` has no constructor to fire
+- β: `(λ. body) argument ⟶ body[argument]`.
+- π: `fst ⟨first, second⟩ ⟶ first`; `snd ⟨first, second⟩ ⟶ second`.
+- ι-Two: `caseTwo(Motive, zero_branch, one_branch, zero) ⟶ zero_branch`; `… one ⟶ one_branch`.
+- ι-Id: `J(Motive, base, target, refl Carrier source) ⟶ base`.
+- ι-Ind: `Inductive_family.rec(levels) parameters motives minors indices (Constructor_case(constructor_levels) parameters fields) ⟶
+  minor_case fields hypotheses` in one step, where each recursive field `field` of type
+  `Π(binder : Domain). Inductive_target parameters target_indices` contributes induction hypothesis
+  `λ(binder : Domain). Inductive_target.rec(levels) parameters motives minors target_indices (field binder)` (or
+  `Inductive_target.rec(levels) parameters motives minors target_indices field` when the field has arity 0).
+- ι-unsq: `unsq Target handler (sq Carrier value) ⟶ handler value`; `sEmpty_rect` has no constructor to fire
   on.
-- ι-unbox: `unbox P f (box A a) ⟶ f a`.
+- ι-unbox: `unbox Motive handler (box Proposition proof) ⟶ handler proof`.
 
-Public conversion first checks that `T` is a type, then checks `s : T` and
-`t : T`, sharing one context and the caller's single step budget. A malformed
+Public conversion first checks that `SharedType` is a type, then checks `left : SharedType` and
+`right : SharedType`, sharing one context and the caller's single step budget. A malformed
 shared type errors before operand checking, and an ill-typed operand always
 raises a typed error—even when reduction, reflexivity, or strict irrelevance
 would otherwise mask it. Internal typing continuations reuse their
@@ -58,10 +58,10 @@ Like type inference and type checking, public conversion requires a well-formed
 context and signature (which proof evidence verification checks first, as described
 under context validity below). It never accepts an unchecked context.
 
-Once the shared type `T` is verified to be a type, conversion `s ≡ t : T` runs
+Once the shared type `SharedType` is verified to be a type, conversion `left ≡ right : SharedType` runs
 in stages:
 
-1. **Strict proof irrelevance:** if `T`'s sort is `Strict`, both sides convert
+1. **Strict proof irrelevance:** if `SharedType`'s sort is `Strict`, both sides convert
    immediately—decided solely by the *shared type's* sort, never term shape.
 2. **Reflexivity and weak-head normalization:** try a reflexivity shortcut,
    weak-head normalize both sides, then try reflexivity again.
@@ -92,23 +92,23 @@ tagged family.
 
 ## Structural properties
 
-**Weakening.** If `Σ; Δ; Γ ⊢ t : T` and `Γ'` inserts a well-formed binding into
-`Γ`, then `Σ; Δ; Γ' ⊢ ↑t : ↑T` under the induced shift. By induction on the
+**Weakening.** If `Σ; Δ; Γ ⊢ term : TypeTerm` and `Γ'` inserts a well-formed binding into
+`Γ`, then `Σ; Δ; Γ' ⊢ ↑term : ↑TypeTerm` under the induced shift. By induction on the
 derivation: every rule reads variables through de Bruijn context lookup, which
 shifts stored bindings by `index + 1`, while signature and level arity do not
 depend on binders. Context extension is the single-binder case; de Bruijn
 shifting increments the cutoff under binders while keeping constants and level
 arguments fixed.
 
-**Term substitution.** If `Σ; Δ; Γ, x:A, Γ' ⊢ s : S` and `Σ; Δ; Γ ⊢ a : A`,
-then `Σ; Δ; Γ, Γ'[x:=a] ⊢ s[x:=a] : S[x:=a]`. By induction on `s`'s derivation:
-the variable case uses lookup plus weakening on `a`, and every other case
+**Term substitution.** If `Σ; Δ; Γ, binder : Domain, Γ' ⊢ body : ResultType` and `Σ; Δ; Γ ⊢ argument : Domain`,
+then `Σ; Δ; Γ, Γ'[binder := argument] ⊢ body[binder := argument] : ResultType[binder := argument]`. By induction on `body`'s derivation:
+the variable case uses lookup plus weakening on `argument`, and every other case
 follows by congruence because de Bruijn substitution distributes over all
 formers and shifts the argument by binder depth at each use, making variable
 capture impossible. This lemma discharges both β-preservation and
 dependent-codomain instantiation in application checking.
 
-**Level substitution.** Any judgment checked at level arity `n` holds at every
+**Level substitution.** Any judgment checked at level arity `arity` holds at every
 well-formed instantiation of its parameters. By induction on the derivation:
 level instantiation rewrites only `Sort` payloads and `Constant` level
 arguments, which typing rules only scope-check. A parametrically checked
@@ -122,29 +122,29 @@ closed under its level arity so any free variable is rejected.
 
 ## Preservation
 
-If `Σ; Δ; Γ ⊢ t : T` and `t ⟶ t'`, then `Σ; Δ; Γ ⊢ t' : T`, by cases on the
+If `Σ; Δ; Γ ⊢ term : TypeTerm` and `term ⟶ reduced`, then `Σ; Δ; Γ ⊢ reduced : TypeTerm`, by cases on the
 reduction step:
 
 - δ: the definition's body checked at its statement under the signature prefix,
   and level substitution preserves typing of the instantiated body.
 - β: inversion of application and lambda typing plus the substitution lemma.
 - π: inversion of componentwise pair checking.
-- ι-Two: each branch checked at `C zero` or `C one`, matching the eliminator's
+- ι-Two: each branch checked at `Motive zero` or `Motive one`, matching the eliminator's
   inferred type on that constructor.
-- ι-Id: typing `J` already verified `endpoint ≡ recorded` (which for `refl A x`
-  is `x`), so base `d : C x (refl A x)` has type `C y (refl A x)` up to
+- ι-Id: typing `J` already verified `endpoint ≡ recorded` (which for `refl Carrier source`
+  is `source`), so base `base : Motive source (refl Carrier source)` has type `Motive target (refl Carrier source)` up to
   conversion—the standard modulo-conversion shape for typed equality.
 - ι-Ind: inductive-block validation checks that each recursor's stored type
   converts to the kernel-computed eliminator type and that each constructor
   returns the target inductive at uniform parameters. When
-  `I_m.rec(ls) params motives minors indices (C_c(ls') params fields)` reduces,
-  recursor reduction applies `minor_c` to `fields` and the recursive induction
-  hypotheses, reaching `motive_m indices (C_c(ls') params fields)` by the
+  `Inductive_family.rec(levels) parameters motives minors indices (Constructor_case(constructor_levels) parameters fields)` reduces,
+  recursor reduction applies `minor_case` to `fields` and the recursive induction
+  hypotheses, reaching `motive_family indices (Constructor_case(constructor_levels) parameters fields)` by the
   substitution lemma.
-- ι-unsq: the eliminator has type `P`, and `f a : P` by application because
-  `f`'s domain converts to the squashed carrier and `a` checked at that carrier.
-- ι-unbox: the eliminator has type `P x` for scrutinee `x`; when `x = box A a`,
-  `f` of type `Π(a:A). P (box A a)` yields `f a : P (box A a)`.
+- ι-unsq: the eliminator has type `Target`, and `handler value : Target` by application because
+  `handler`'s domain converts to the squashed carrier and `value` checked at that carrier.
+- ι-unbox: the eliminator has type `Motive scrutinee` for scrutinee `scrutinee`; when `scrutinee = box Proposition proof`,
+  `handler` of type `Π(proof : Proposition). Motive (box Proposition proof)` yields `handler proof : Motive (box Proposition proof)`.
 
 ## Normalization
 
@@ -156,16 +156,16 @@ paper's section 4:
   covered by the paper's reducibility argument; strict irrelevance acts in
   conversion, not reduction.
 - `sEmpty`/`sEmpty_rect`, `Squash`/`sq`/`unsq`, `Box`/`box`/`unbox`: the strict
-  redexes (`unsq P f (sq a) → f a` and `unbox P f (box a) → f a`) fire only on
+  redexes (`unsq Target handler (sq value) → handler value` and `unbox Motive handler (box proof) → handler proof`) fire only on
   matching introductions as projection-shaped steps, while `sEmpty_rect` never
   fires because `sEmpty` has no constructors. Strict unit is derived
   (`sUnit := Π(_ : sEmpty). sEmpty`), adding no former.
 - `Two`/`caseTwo`: reduction fires only on the two constructors; `Two`'s
   reducibility candidate consists of its two constants.
-- `Id`/`J`: reduction fires only on `refl`; the candidate for `Id A x y`
-  interprets proofs as `refl` (when `x ≡ y`) or neutrals—the standard model of
+- `Id`/`J`: reduction fires only on `refl`; the candidate for `Id Carrier left right`
+  interprets proofs as `refl` (when `left ≡ right`) or neutrals—the standard model of
   intensional identity without K.
-- Native inductive types: `I_m.rec` fires only on a matching constructor `C_c`
+- Native inductive types: `Inductive_family.rec` fires only on a matching constructor `Constructor_case`
   of its block and recurses only on strict subterms validated strictly positive,
   with predicativity enforced by level ordering. Strong normalization follows
   from the standard reducibility-candidate construction for strictly positive
@@ -183,23 +183,23 @@ conversion decidable in principle.
 
 ## Conversion is a decision procedure
 
-**Termination.** On two terms checked at `T`, typed conversion terminates absent
-the step ceiling, by lexicographic measure on (structure of `T`'s weak-head
+**Termination.** On two terms checked at `SharedType`, typed conversion terminates absent
+the step ceiling, by lexicographic measure on (structure of `SharedType`'s weak-head
 normal form, compared terms):
 
 - Weak-head normalization terminates by the argument above.
 - Strict collapse, sorts, nullary constructors, and mismatched heads return
   immediately.
-- `Pi`/`Sigma` recursion descends into subterms of `T`.
-- Lambda-lambda and both eta rules at `Π(x:A).B`/`Σ` recurse at `B` or a
+- `Pi`/`Sigma` recursion descends into subterms of `SharedType`.
+- Lambda-lambda and both eta rules at `Π(input : Domain). Codomain`/`Σ` recurse at `Codomain` or a
   component, shrinking the *type* (which makes function eta terminate even
-  though `f x` is larger than `f`; typedness is essential because only the
+  though `function input` is larger than `function`; typedness is essential because only the
   shared type authorizes the descent, and a strict `Pi` already collapsed).
 - Neutral-spine cases and their type-inference calls recurse on strict subterms
   at inferred types.
 
 **Soundness.** Under a well-formed signature and context, typed conversion
-succeeding proves both operand typing judgments and implies `s ≡ t : T`
+succeeding proves both operand typing judgments and implies `left ≡ right : SharedType`
 declaratively: every branch implements either a declarative rule (strict
 irrelevance, congruence, pair eta, typed function eta, reflexivity) or weak-head
 reduction plus transitivity. Returning `false` on mismatched canonical heads is
@@ -254,24 +254,24 @@ kernel.
 Under the [unified native inductive profile](inductive_profile.md#native-inductive-declarations),
 plain recursive data, ADTs, value-indexed families, and mutually recursive
 blocks declare directly as contiguous blocks
-(`[I_0..I_{M-1}, C_0..C_{K-1}, I_0.rec..I_{M-1}.rec]`):
+(`[Inductive_0..Inductive_{family_count-1}, Constructor_0..Constructor_{constructor_count-1}, Inductive_0.rec..Inductive_{family_count-1}.rec]`):
 
-- **Formation:** each `I_m` checks under the signature prefix and ends in a
-  relevant `Type(u_m)`, sharing a uniform parameter prefix across the block.
-- **Constructors:** each `C_c` checks with the block's inductive type formers in
-  scope, enforcing universe predicativity (level ordering against `u_m`), strict
+- **Formation:** each `Inductive_family` checks under the signature prefix and ends in a
+  relevant `Type(family_level)`, sharing a uniform parameter prefix across the block.
+- **Constructors:** each `Constructor_case` checks with the block's inductive type formers in
+  scope, enforcing universe predicativity (level ordering against `family_level`), strict
   positivity of all recursive occurrences, and a return type of
-  `I_m params indices`.
-- **Recursor:** each `I_m.rec` must match the kernel-computed dependent
-  eliminator type, with motive in `Type(w)` (relevant only; strict targets route
+  `Inductive_family parameters indices`.
+- **Recursor:** each `Inductive_family.rec` must match the kernel-computed dependent
+  eliminator type, with motive in `Type(motive_level)` (relevant only; strict targets route
   through `Box`).
-- **Computation:** `I_m.rec(ls) params motives minors indices (C_c(ls') params
-  fields) ⟶ minor_c fields ihs` reduces *definitionally* in one step, including
+- **Computation:** `Inductive_family.rec(levels) parameters motives minors indices (Constructor_case(constructor_levels) parameters
+  fields) ⟶ minor_case fields hypotheses` reduces *definitionally* in one step, including
   for neutral arguments and ω-branching recursive fields.
 
 The [quotient](quotients.md#set-quotient-foundation) scheme keeps its admitted
-and derived declarations separate: the seven interface axioms (`Q`, `project`,
-`setQ`, `sound`, `effective`, `elim`, `beta`) are named assumptions with exact
+and derived declarations separate: the seven interface axioms (`Quotient`, `project`,
+`setQuotient`, `sound`, `effective`, `elim`, `beta`) are named assumptions with exact
 statements, while `transport`, `idTrans`, `transportConst`, and `lift` are
 checked definitions derived from them. Because `beta` is a relevant `Id` rather
 than a conversion rule, a quotient's representative cannot be extracted. No
@@ -311,10 +311,10 @@ Every proof evidence rule family translates cleanly:
   `Int` and `Nat` are native inductive declarations in the mathematical core
   with checked definitions for addition, subtraction, multiplication, binary
   numerals (`zero`, `double`, `odd`, `negate`), order (`<=`, `<`), and
-  `pow2` (`2^n` for `n >= 0`). Fixed scalar literal magnitudes use shared
+  `pow2` (`2^exponent` for `exponent >= 0`). Fixed scalar literal magnitudes use shared
   signed binary definitions over `zero`, `double`, `odd`, and `negate` (larger
   closed values keep opaque exact-value interning). Outward discreteness,
-  inward discreteness, open `a < b ⊢ a + 1 <= b`, `IntegerMultiplyOrder`, and
+  inward discreteness, open `left < right ⊢ left + 1 <= right`, `IntegerMultiplyOrder`, and
   `IntegerPowerOfTwoOrder` derive directly from checked theorems in the
   inductive integer theory without rule-instance axioms. The four float rules
   (`IeeeFloatOrderChain`, `FloatMeaningNormalization`,
@@ -333,26 +333,26 @@ Every proof evidence rule family translates cleanly:
   still reject). Correlated addition lower/upper bounds use addition
   monotonicity, subtraction cancellation, and equality transport (oriented by
   denoted identity since normalization can flip endpoints); when a correlated
-  difference collapsed to numeral `n`, an interned numeral-operation equation
-  `add n r = e` replaces applicative `add (sub e r) r`. Correlated subtraction
+  difference collapsed to numeral `numeral`, an interned numeral-operation equation
+  `add numeral right = sum` replaces applicative `add (sub sum right) right`. Correlated subtraction
   reuses this machinery with the two `add`/`sub` adjunctions
-  `add a c ≤ b → a ≤ sub b c` and `b ≤ add a c → sub b c ≤ a`, reversing a
-  closed sum's `add e r = n` equation where needed. No arithmetic law becomes
+  `add left offset ≤ right → left ≤ sub right offset` and `right ≤ add left offset → sub right offset ≤ left`, reversing a
+  closed sum's `add expression right = numeral` equation where needed. No arithmetic law becomes
   definitional conversion, other open operations stay opaque, and recursive
   evaluator preflights may revisit prefixes (shallow storage does not guarantee
   linear checking cost).
 - **Add/subtract definition and direct affine bounds.** Exact-add definition
-  bounds combine operand bounds via `a ≤ b → c ≤ d → add a c ≤ add b d`,
-  transport onto `out` via the cited `out = l + r` equality, and land on the
-  literal endpoint via `add lb rb = k`. Each operand reshapes its evidence: `≤`
-  stands, operand-to-literal `Equal` uses `eq_le` in either orientation, literal
+  bounds combine operand bounds via `first_low ≤ first_high → second_low ≤ second_high → add first_low second_low ≤ add first_high second_high`,
+  transport onto `result` via the cited `result = left + right` equality, and land on the
+  literal endpoint via `add left_bound right_bound = combined_bound`. Each operand reshapes its evidence: `≤`
+  stands, operand-to-literal `Equal` uses `EqualityToLessOrEqual` in either orientation, literal
   addends use `refl`, and `Truth` over an open addend uses an interned carrier
-  membership assumption `IntLe min' op'` or `IntLe op' max'` (quantifying over
+  membership assumption `IntLe carrier_min operand_term` or `IntLe operand_term carrier_max` (quantifying over
   all `Int` would be false). Unrepresentable bound literals keep the instance
   fallback. Direct `IntegerAffineBound` add projects both conjuncts from its `Σ`
   premise directly onto `add` (keeping the fallback if the endpoint sum
   overflows numerals); direct subtract flips the right operand's direction and
-  applies `a ≤ b → d ≤ c → sub a c ≤ sub b d` plus `sub lb rb = k`, covering
+  applies `first_low ≤ first_high → second_low ≤ second_high → sub first_low second_high ≤ sub first_high second_low` plus `sub left_bound right_bound = combined_bound`, covering
   `(Exact, Carrier)` boundaries and negative bounds on unsigned carriers.
 - **Rule-instance fallback.** Other rule families (other bound and
   correlated-root witnesses, transport through opaque operations, reversed
@@ -376,31 +376,31 @@ quotient of the named fixed carrier, declared once per carrier.
 
 | Operation | Law | Statement |
 | --- | --- | --- |
-| Order | `EqualityToLessOrEqual`, `LessThanToLessOrEqual` | `x = y → x ≤ y`; `x < y → x ≤ y` |
-| Order | the four transitivity laws | `x ≤ y → y ≤ z → x ≤ z`, and the same with `<` in either or both premises (a strict premise gives a strict conclusion) |
+| Order | `EqualityToLessOrEqual`, `LessThanToLessOrEqual` | `left = right → left ≤ right`; `left < right → left ≤ right` |
+| Order | the four transitivity laws | `first ≤ second → second ≤ third → first ≤ third`, and the same with `<` in either or both premises (a strict premise gives a strict conclusion) |
 | Order | the four substitution laws | an equality substitutes either side of a `<` or `≤` |
-| Order | `LessOrEqualAntisymmetry` | `a ≤ b → b ≤ a → a = b` |
-| Order | `LessThanIrreflexive` | `x < x → ⊥` |
+| Order | `LessOrEqualAntisymmetry` | `left ≤ right → right ≤ left → left = right` |
+| Order | `LessThanIrreflexive` | `value < value → ⊥` |
 | Numerals | `DoubleZero`, `NegateZero` | `double(0) = 0`; `negate(0) = 0` |
-| Numerals | `EvenBeforeOdd`, `OddBeforeNextEven`, `NegateOrder` | `double(x) < odd(x)`; `x < y → odd(x) < double(y)`; `x < y → negate(y) < negate(x)` |
-| Addition | `Monotone`, `MonotoneBoth` | `a ≤ b → a + c ≤ b + c`; `a ≤ b → c ≤ d → a + c ≤ b + d` |
-| Addition | `CancelSubtract` | `(b − c) + c = b` |
-| Addition | `ZeroRight`, `ZeroLeft` | `a + 0 = a`; `0 + a = a` |
-| Subtraction | `Zero`, `SelfZero` | `x − 0 = x`; `x − x = 0` |
-| Subtraction | `Antitone`, `LessOrEqualAntitone` | `a < b → x − b < x − a`; `a ≤ b → x − b ≤ x − a` |
-| Subtraction | `MonotoneAntitone` | `a ≤ b → d ≤ c → a − c ≤ b − d` |
-| Subtraction | `CancelAddLeft`, `CancelAddRight` | `a + c ≤ b → a ≤ b − c`; `b ≤ a + c → b − c ≤ a` |
-| Subtraction | `AddRightInverse`, `SubtractRightInverse` | `a + k = m → a = m − k`; `a − k = m → a = m + k` |
-| Multiplication | `DistributeAdd` | `s · (a + b) = s · a + s · b` |
-| Multiplication | `MonotonePositive`, `AntitoneNegative` | `a ≤ b → 1 ≤ r → a · r ≤ b · r`; `a ≤ b → r ≤ −1 → b · r ≤ a · r` |
-| Division | `DivideUpperPositive`, `DivideLowerPositive` | `0 ≤ n → 1 ≤ d → (n / d) · d ≤ n`; `n ≤ 0 → 1 ≤ d → n ≤ (n / d) · d` |
-| Division | `DivideUpperNegative`, `DivideLowerNegative` | `0 ≤ n → d ≤ −1 → (n / d) · d ≤ n`; `n ≤ 0 → d ≤ −1 → n ≤ (n / d) · d` |
-| Division | `QuotientUpperPositive`, `QuotientLowerPositive` | `1 ≤ k → a · k ≤ m → a ≤ m / k`; `1 ≤ k → m ≤ a · k → m / k ≤ a` |
-| Division | `QuotientUpperNegative`, `QuotientLowerNegative` | `k ≤ −1 → m ≤ a · k → a ≤ m / k`; `k ≤ −1 → a · k ≤ m → m / k ≤ a` |
-| Division | `DivisorCaseSplit` | every `d` satisfies one of `d ≤ −2`, `d = −1`, `d = 0`, `1 ≤ d` |
-| Casts | `CastIdentity` | `cast(x) = x`, declared once per widening or exact cast between two named fixed carriers |
-| Exact operations | `ExactOperationIdentity` | `op(x, y) = math_op(x, y)`, declared once per fixed-carrier exact division (and unsigned wrapping/saturating division), exact/wrapping/saturating remainder, or exact left shift (`x · 2^y`) |
-| Integer comparison | `IntegerComparison` | For `x, y : T`, evidence that builtin `equals_T(x,y)` returns true gives `Id T x y`, and conversely. Each direction names the same computational integer type and operation. |
+| Numerals | `EvenBeforeOdd`, `OddBeforeNextEven`, `NegateOrder` | `double(value) < odd(value)`; `left < right → odd(left) < double(right)`; `left < right → negate(right) < negate(left)` |
+| Addition | `Monotone`, `MonotoneBoth` | `left ≤ right → left + offset ≤ right + offset`; `first_low ≤ first_high → second_low ≤ second_high → first_low + second_low ≤ first_high + second_high` |
+| Addition | `CancelSubtract` | `(minuend − subtrahend) + subtrahend = minuend` |
+| Addition | `ZeroRight`, `ZeroLeft` | `value + 0 = value`; `0 + value = value` |
+| Subtraction | `Zero`, `SelfZero` | `value − 0 = value`; `value − value = 0` |
+| Subtraction | `Antitone`, `LessOrEqualAntitone` | `smaller < larger → minuend − larger < minuend − smaller`; `smaller ≤ larger → minuend − larger ≤ minuend − smaller` |
+| Subtraction | `MonotoneAntitone` | `first_low ≤ first_high → second_low ≤ second_high → first_low − second_high ≤ first_high − second_low` |
+| Subtraction | `CancelAddLeft`, `CancelAddRight` | `left + offset ≤ bound → left ≤ bound − offset`; `bound ≤ left + offset → bound − offset ≤ left` |
+| Subtraction | `AddRightInverse`, `SubtractRightInverse` | `value + offset = total → value = total − offset`; `value − offset = difference → value = difference + offset` |
+| Multiplication | `DistributeAdd` | `factor · (left + right) = factor · left + factor · right` |
+| Multiplication | `MonotonePositive`, `AntitoneNegative` | `left ≤ right → 1 ≤ factor → left · factor ≤ right · factor`; `left ≤ right → factor ≤ −1 → right · factor ≤ left · factor` |
+| Division | `DivideUpperPositive`, `DivideLowerPositive` | `0 ≤ dividend → 1 ≤ divisor → (dividend / divisor) · divisor ≤ dividend`; `dividend ≤ 0 → 1 ≤ divisor → dividend ≤ (dividend / divisor) · divisor` |
+| Division | `DivideUpperNegative`, `DivideLowerNegative` | `0 ≤ dividend → divisor ≤ −1 → (dividend / divisor) · divisor ≤ dividend`; `dividend ≤ 0 → divisor ≤ −1 → dividend ≤ (dividend / divisor) · divisor` |
+| Division | `QuotientUpperPositive`, `QuotientLowerPositive` | `1 ≤ divisor → bound · divisor ≤ dividend → bound ≤ dividend / divisor`; `1 ≤ divisor → dividend ≤ bound · divisor → dividend / divisor ≤ bound` |
+| Division | `QuotientUpperNegative`, `QuotientLowerNegative` | `divisor ≤ −1 → dividend ≤ bound · divisor → bound ≤ dividend / divisor`; `divisor ≤ −1 → bound · divisor ≤ dividend → dividend / divisor ≤ bound` |
+| Division | `DivisorCaseSplit` | every `divisor` satisfies one of `divisor ≤ −2`, `divisor = −1`, `divisor = 0`, `1 ≤ divisor` |
+| Casts | `CastIdentity` | `cast(value) = value`, declared once per widening or exact cast between two named fixed carriers |
+| Exact operations | `ExactOperationIdentity` | `operation(left, right) = math_operation(left, right)`, declared once per fixed-carrier exact division (and unsigned wrapping/saturating division), exact/wrapping/saturating remainder, or exact left shift (`left · 2^right`) |
+| Integer comparison | `IntegerComparison` | For `left, right : Integer`, evidence that builtin `equals_Integer(left, right)` returns true gives `Id Integer left right`, and conversely. Each direction names the same computational integer type and operation. |
 | Integer representation | `IntegerValueRoundTrip` | Reading the mathematical value of an integer represented in its original computational type returns that integer. Fixed-width types require both range bounds. Plain `u` requires nonnegativity, and every mathematical integer belongs to plain `i`. |
 
 Each law in this table is an explicit assumption recorded in assumption closure
@@ -421,27 +421,27 @@ rules (which need separate justification).
 
 | Reference rule | Kernel rule | Correspondence |
 | --- | --- | --- |
-| Empty context; context extension by a type; variable; weakening (Fig. 1) | de Bruijn context extension with a sort-checked binding; `Variable(i)` looks up and shifts its binding | Matches. Weakening is admissible through shifting rather than a primitive rule. |
-| `Type_i : Type_{i+1}` (Fig. 1); `sProp_i : Type_{i+1}` (§3.2) | `Type(u)` and `Strict(u)` both infer `Type (u+1)` | Matches, with universe-polymorphic levels and no `imax`. |
-| Π formation `Type_max(i,j)` with relevant codomain (Fig. 1, §3.2) | `Pi` with a `Type` codomain sort forms `Type (max)` for either domain sort | Matches. |
-| Π formation into `sProp_max(i,j)` when the codomain is strict (§3.2) | `Pi` with a `Strict` codomain sort forms `Strict (max)` | Matches the predicative variant; the impredicative variant is excluded. |
+| Empty context; context extension by a type; variable; weakening (Fig. 1) | de Bruijn context extension with a sort-checked binding; `Variable(index)` looks up and shifts its binding | Matches. Weakening is admissible through shifting rather than a primitive rule. |
+| `Type_level : Type_{level+1}` (Fig. 1); `sProp_level : Type_{level+1}` (§3.2) | `Type(level)` and `Strict(level)` both infer `Type (level+1)` | Matches, with universe-polymorphic levels and no `imax`. |
+| Π formation `Type_max(first_level, second_level)` with relevant codomain (Fig. 1, §3.2) | `Pi` with a `Type` codomain sort forms `Type (max)` for either domain sort | Matches. |
+| Π formation into `sProp_max(first_level, second_level)` when the codomain is strict (§3.2) | `Pi` with a `Strict` codomain sort forms `Strict (max)` | Matches the predicative variant; the impredicative variant is excluded. |
 | Abstraction and application (Fig. 1) | `Lambda` checks its body against the codomain; `Apply` substitutes the argument | Matches. |
 | Relevant Σ formation over two relevant components (Fig. 1) | `Sigma` forms `Type (max)` | Matches. |
 | Strict `Σs` over two strict components (§3.6) | `Sigma` with both component sorts `Strict` forms `Strict (max)` | Matches. The paper's note that projections and surjective pairing need no added rules holds here: `Fst`/`Snd` and pair eta are the relevant ones. |
 | Σ with one strict and one relevant component | `Sigma` forms `Type (max)` | Extension: neither Fig. 1 (both `Type`) nor §3.6 (both `sProp`) prints this rule. |
-| Pair introduction (Fig. 1) | `Pair` against `Sigma` checks the second component at the codomain instantiated by the first | Matches the intended rule. The printed premise `Γ, x:A ⊢ M : B` is a typo for `Γ ⊢ N : B{x := M}`. |
+| Pair introduction (Fig. 1) | `Pair` against `Sigma` checks the second component at the codomain instantiated by the first | Matches the intended rule (the paper's Fig. 1 has a printing typo that puts the first-component binder into the second premise's context instead of substituting the first component into the codomain). |
 | First and second projection (Fig. 1) | `Fst`, `Snd` | Matches. |
 | Conversion rule (Fig. 1) | Type checking compares inferred and expected types with typed conversion | Matches. |
 | β, projection computation, surjective pairing (Fig. 1) | β and π reductions; pair eta in both directions at a `Sigma` shared type | Matches. |
 | Congruence for every constructor (§3.1 text: "congruence rules for every constructor"; Fig. 1 prints "(congruence rules omitted)") | Head-matched typed recursion for every former, introduction and stuck eliminator | Matches. |
 | Definitional proof irrelevance at a strict type (§3.2) | Typed conversion accepts any two terms whose shared type has a `Strict` sort | Matches; the shared type decides, never the terms' shapes. |
-| `sEmpty : sProp_i` at every level, no premise (§3.3) | `Empty` infers `Strict 0` only | Restriction: only the `i = 0` instance. Without cumulativity, `sEmpty` is not a `Strict 1` proposition. |
-| `sEmpty_rect A e : A` into any `Univ_i` (§3.3) | `EmptyElim` forms a target of either sort and checks the scrutinee against `Empty` | Matches. |
+| `sEmpty : sProp_level` at every level, no premise (§3.3) | `Empty` infers `Strict 0` only | Restriction: only the `level = 0` instance. Without cumulativity, `sEmpty` is not a `Strict 1` proposition. |
+| `sEmpty_rect Target proof : Target` into any `Univ_level` (§3.3) | `EmptyElim` forms a target of either sort and checks the scrutinee against `Empty` | Matches. |
 | Derived `sUnit := sEmpty → sEmpty` (§3.3) | Derived, with no former | Matches. |
-| Squash formation from `Type_i` into `sProp_i`; `sq` (§3.4) | `Squash` requires a `Type` domain and forms `Strict` at its level; `SquashIntro` | Matches the primitive rule. The predicative encoding's `j < i` side condition belongs to the encoding, not to this primitive. |
-| `unsq P f x : P` with `P : sProp_j` (§3.4) | `SquashElim` requires a strict target and `f : A → P` | Matches; ι-unsq is the computation the irrelevance makes harmless. |
-| Box formation from `sProp_i` into `Type_i`; `box` (§3.5; printed `Prop_i`, `sProp_i` meant) | `Box` requires a `Strict` domain and forms `Type` at its level; `BoxIntro` | Matches. |
-| `unbox` with a motive into `Type_j` or `sProp_j`; `unbox P f (box a) ≡ f a` (§3.5) | `BoxElim` accepts a motive into either sort; ι-unbox | Matches. |
+| Squash formation from `Type_level` into `sProp_level`; `sq` (§3.4) | `Squash` requires a `Type` domain and forms `Strict` at its level; `SquashIntro` | Matches the primitive rule. The predicative encoding's `target_level < source_level` side condition belongs to the encoding, not to this primitive. |
+| `unsq Target handler scrutinee : Target` with `Target : sProp_target_level` (§3.4) | `SquashElim` requires a strict target and `handler : Carrier → Target` | Matches; ι-unsq is the computation the irrelevance makes harmless. |
+| Box formation from `sProp_level` into `Type_level`; `box` (§3.5; printed `Prop_level`, `sProp_level` meant) | `Box` requires a `Strict` domain and forms `Type` at its level; `BoxIntro` | Matches. |
+| `unbox` with a motive into `Type_motive_level` or `sProp_motive_level`; `unbox Motive handler (box proof) ≡ handler proof` (§3.5) | `BoxElim` accepts a motive into either sort; ι-unbox | Matches. |
 
 Beyond the reference figure, the kernel adds typed function eta, relevant
 identity, `Two`, and native inductive blocks, justified in earlier sections.
@@ -474,7 +474,7 @@ rejections rather than unsound acceptances.
 The strict layer consists of `sEmpty` (with ex falso into either sort),
 `Squash`/`sq`/`unsq` (existence without witness extraction; dependent
 elimination derives from irrelevance), `Box`/`box`/`unbox` (the converse
-embedding, whose non-dependent strict-motive case is `Box A → A`), and derived
+embedding, whose non-dependent strict-motive case is `Box Proposition → Proposition`), and derived
 `sUnit := Π(_ : sEmpty). sEmpty`. Because the shared type's sort governs
 definitional irrelevance, `Box`'s relevant payload keeps neutral proofs distinct
 from canonical `box`. `Squash` in [mathematical bindings](mathematical_bindings.md)

@@ -103,7 +103,7 @@ same word as EOF. Its byte/EOF interface therefore satisfies this contract only
 for successfully captured finite input; adapting a live fallible stream must
 preserve the host error before that distinction disappears.
 
-POSIX `read(fd, buffer, count)` on Linux/macOS and Windows
+POSIX `read(file_descriptor, buffer, count)` on Linux/macOS and Windows
 `ReadFile(handle, buffer, count, ...)` take a maximum byte count and may return
 fewer bytes than requested or less than a full line. A short read is not EOF;
 the adapter must inspect the target's actual status and keep reading as needed.

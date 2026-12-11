@@ -96,7 +96,7 @@ the file and line:
   `tests/fixtures/`.
 - **No weakened positive programs:** The worker must not make a fixture or
   sample pass by adding an after-the-fact check in the caller
-  (`transition x == 100`), changing the bound or operation, or simplifying the
+  (`transition count == 100`), changing the bound or operation, or simplifying the
   construct under test. Positive programs that run must bind `ProgramEntry` for
   every hosted target the compiler implements (`windows_x86_64`, `linux_x86_64`,
   `macos_arm64`, `macos_x86_64`, `linux_arm64`, and `windows_arm64`) and
@@ -106,7 +106,7 @@ the file and line:
   the fact, value range or contract the construct breaks, never in a caller
   check or unrelated syntax.
 - **No deprecated syntax in new or migrated `.omg` files:** Reject any diff
-  introducing `state` (instead of nested `machine`), `T [lo..hi]` scalar range
+  introducing `state` (instead of nested `machine`), `BaseType [lower..upper]` scalar range
   suffixes, or un-targeted `Build::select_provider`.
 
 ### Point 5: Algorithmic Complexity, Ratchet & Board Audit

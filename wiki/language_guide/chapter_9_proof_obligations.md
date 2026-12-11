@@ -26,11 +26,11 @@ Every Omega compiler automatically proves chains of comparisons and arithmetic
 whose operand bounds prevent overflow:
 
 ```omega
-machine get(items: @[u8], i: u64, n: u64) -> u8
-requires i < n
-requires n <= items.length
+machine get(items: @[u8], index: u64, limit: u64) -> u8
+requires index < limit
+requires limit <= items.length
 {
-    items[i]             // i < n <= items.length
+    items[index]         // index < limit <= items.length
 }
 
 machine area(count: u32, size: u32) -> u32

@@ -133,9 +133,9 @@ its required domain.
 Generic bodies prove establishment from their declared contracts and flow facts.
 They may rely on proved zero-validity, but cannot depend on a later
 specialization to justify an unchecked observation. Zeroing raw storage is
-always separate from establishing a value: for `Value<T>` in the case-constraint
-example, `T == i32` establishes the all-zero Integer value, whereas an
-unconstrained `T` does not and `Value<bool>` stays gated until validly
+always separate from establishing a value: for `Value<Stored>` in the case-constraint
+example, `Stored == i32` establishes the all-zero Integer value, whereas an
+unconstrained `Stored` does not and `Value<bool>` stays gated until validly
 constructed.
 
 Allowing [uninhabited domain declarations](domains.md#uninhabited-domains) never
@@ -153,7 +153,7 @@ obligations.
 <a id="mutable-receivers-and-declared-field-domains"></a>
 ### Mutable arguments and declared field domains
 
-An ordinary `value: @mutable T` parameter carries `T`'s declared field and
+An ordinary `value: @mutable Value` parameter carries `Value`'s declared field and
 default-domain obligations at call, entry, and return. The caller establishes
 them, the callee assumes them on entry, and the callee restores them before
 returning under ordinary invariant-window rules. Whether zero satisfies those
@@ -170,9 +170,9 @@ installed restrictions stay in force for their governed lifetime.
 
 #### Lent storage retains its declared domains
 
-A local declared `value: T in D` owes restoration of `D` just like a field
+A local declared `value: Value in Domain` owes restoration of `Domain` just like a field
 declared with that qualification. Lending it does not convert that debt into an
-expiring input fact. Any mutable loan—even a view whose displayed type drops `D`
+expiring input fact. Any mutable loan—even a view whose displayed type drops `Domain`
 via a [cast on the reference](domains.md#mutable-views)—keeps the storage's
 original obligations. Writes may open an invariant window, but the owner's
 required predicates must hold again before the qualified storage is observed as
@@ -206,7 +206,7 @@ remains owed, as long as exclusive custody and the restoration debt stay tied to
 that storage until handback. The caller forms that weaker view with a
 [cast on the mutable reference](domains.md#mutable-views), which may drop any
 domain the lender could re-add itself when the loan ends. The cast never cancels
-the debt: each removed domain must be re-established under its own `+D` rules
+the debt: each removed domain must be re-established under its own `+Domain` rules
 for the resulting contents.
 
 A helper's checked normal-completion guarantees can discharge the caller's
@@ -323,8 +323,8 @@ public machine set_time(entry: @mutable Entry, time: u64) {
 }
 // published frame: entry.at
 
-set_time(@mutable e, 5);
-use(e.owner);        // facts about e.owner survive
+set_time(@mutable entry, 5);
+use(entry.owner);    // facts about entry.owner survive
 ```
 
 Frames have no source syntax. A wider frame invalidates only facts about current
@@ -383,11 +383,11 @@ and each specialization substitutes the chosen callback's published frame:
 ```omega
 public data UpdateEntry = machine(entry: @mutable Entry, time: u64);
 
-public machine apply<const F: UpdateEntry>(entry: @mutable Entry, time: u64) {
-    F(entry, time);
+public machine apply<const Action: UpdateEntry>(entry: @mutable Entry, time: u64) {
+    Action(entry, time);
 }
 
-apply::<set_time>(@mutable e, 5);   // this application's frame is e.at
+apply::<set_time>(@mutable entry, 5);   // this application's frame is entry.at
 ```
 
 **Opaque calls.** Runtime callable values and boundary operations have no body

@@ -1,7 +1,7 @@
 # Explicit identity and consistent equality
 
 Ratified 2026-11-06: value `==` keeps its selected executable comparison in
-contracts, while `core::Identity<T>(a, b)` exposes kernel identity explicitly.
+contracts, while `core::Identity<Value>(left, right)` exposes kernel identity explicitly.
 Contracts then express the same comparison the body runs, and separate checked
 laws bridge the two without changing either's meaning.
 
@@ -12,7 +12,7 @@ Normative rules: [proof contracts](../../spec/proofs/contracts.md#data-identity-
 
 ## Implementation sequence
 
-1. Expose a sealed core declaration for `Identity<T>(a, b)` using the existing
+1. Expose a sealed core declaration for `Identity<Value>(left, right)` using the existing
    proof-relevant `Id` formation and elimination rules, exact type and universe
    parameters, and toolchain source checks. Naming it does not prove it. Add no
    keyword, no `===`, no runtime Boolean identity function, and no arbitrary
@@ -23,7 +23,7 @@ Normative rules: [proof contracts](../../spec/proofs/contracts.md#data-identity-
    including preconditions. Missing equality reports the missing operation and
    suggests explicit identity where helpful; never fall back to identity or
    invent a comparison for generic data.
-3. Implement the [two evidence traits that inherit `Equatable<T>`](../../spec/proofs/contracts.md#equality-bridges-and-comparison-facts).
+3. Implement the [two evidence traits that inherit `Equatable<Value>`](../../spec/proofs/contracts.md#equality-bridges-and-comparison-facts).
    Resolve inherited `equals` in theorems and via generic evidence parameters
    in caller contracts. Check proof eligibility for every conformance. Apply a
    law only to the exact equality row chosen at that use, matching its type

@@ -8,22 +8,22 @@ services it uses, and the build chooses what implements each one.
 
 ```omega
 boundary trait Readable {
-    machine read(path: [u8]::Utf8, out: @mutable Vec<u8>) -> ReadResult
+    machine read(path: [u8]::Utf8, output: @mutable Vec<u8>) -> ReadResult
         reaches Readable
         suspends?;
 }
 
-machine read_config(path: [u8]::Utf8, out: @mutable Vec<u8>) -> ReadResult
+machine read_configuration(path: [u8]::Utf8, output: @mutable Vec<u8>) -> ReadResult
     reaches Readable
     suspends?
 {
-    suspends? Readable::read(path, out)
+    suspends? Readable::read(path, output)
 }
 ```
 
 Call a boundary trait by path, like `Console::write_line`; there is no service
 handle to thread through your code. `reaches Readable` records that
-`read_config` uses that service.
+`read_configuration` uses that service.
 
 ## Select a provider
 
@@ -60,10 +60,10 @@ machine greet_bounded() reaches StandardOutput {
     Console::write_line("Hello");
 }
 
-machine pure_math(x: u32) -> u32 reaches none { ... }
+machine pure_math(value: u32) -> u32 reaches none { ... }
 ```
 
-`reaches A + B` allows either service; `reaches none` allows none. `Console`
+`reaches FirstService + SecondService` allows either service; `reaches none` allows none. `Console`
 splits reading (`StandardInput`) from writing (`StandardOutput`), so a filter
 declares `reaches StandardInput + StandardOutput`. Parameterized boundary
 traits are named with their arguments, such as `reaches Sensor<17u64>`
@@ -78,42 +78,42 @@ for each:
 ```omega
 boundary trait TimeObservation {}
 
-trait ClockOps<S> {
-    machine now(state: @mutable S) -> u64
+trait ClockOperations<State> {
+    machine now(state: @mutable State) -> u64
         reaches TimeObservation;
 }
 
 data NoState {}
 
-boundary trait WallClock: ClockOps<NoState> {}
-boundary trait SteadyClock: ClockOps<NoState> {}
+boundary trait WallClock: ClockOperations<NoState> {}
+boundary trait SteadyClock: ClockOperations<NoState> {}
 ```
 
 Code that calls `WallClock::now(@mutable none)` is tied to that slot. Code you
-want to test against a fake takes `ClockOps<S>` as a parameter instead:
+want to test against a fake takes `ClockOperations<State>` as a parameter instead:
 
 ```omega
 data Entry { at: u64; }
 
-machine stamp<S, const C: ClockOps<S>>(clock: @mutable S, entry: @mutable Entry) {
-    entry.at = C::now(clock);
+machine stamp<State, const Clock: ClockOperations<State>>(clock: @mutable State, entry: @mutable Entry) {
+    entry.at = Clock::now(clock);
 }
 
-data SimClock { ticks: u64; }
-Simulated satisfies ClockOps<SimClock> {
-    machine now(state: @mutable SimClock) -> u64 {
+data SimulatedClock { ticks: u64; }
+Simulated satisfies ClockOperations<SimulatedClock> {
+    machine now(state: @mutable SimulatedClock) -> u64 {
         state.ticks = state.ticks +% 1;
         state.ticks
     }
 }
 
-stamp::<NoState, WallClock>(@mutable none, @mutable entry);    // real clock
-stamp::<SimClock, Simulated>(@mutable sim, @mutable entry);    // fake
+stamp::<NoState, WallClock>(@mutable none, @mutable entry);                   // real clock
+stamp::<SimulatedClock, Simulated>(@mutable simulated_clock, @mutable entry); // fake
 ```
 
 A boundary trait can be passed wherever a trait it inherits is expected, so
-`WallClock` needs no wrapper. Because `ClockOps` sets `reaches TimeObservation`
-as a ceiling rather than a requirement, `stamp::<SimClock, Simulated>` reaches
+`WallClock` needs no wrapper. Because `ClockOperations` sets `reaches TimeObservation`
+as a ceiling rather than a requirement, `stamp::<SimulatedClock, Simulated>` reaches
 nothing.
 
 ## Forward reach and waiting through callbacks
@@ -123,16 +123,16 @@ A generic machine inherits whatever its callback reaches or waits on:
 ```omega
 public data ApplyValue = machine(value: u32);
 
-public machine apply<const F: ApplyValue>(value: u32) {
-    F(value);
+public machine apply<const Action: ApplyValue>(value: u32) {
+    Action(value);
 }
 
 public data SuspendingTransform = machine(value: u32) -> u32 suspends?;
 
-public machine transform<const F: SuspendingTransform>(value: u32) -> u32
+public machine transform<const Transform: SuspendingTransform>(value: u32) -> u32
     suspends?
 {
-    suspends? F(value)
+    suspends? Transform(value)
 }
 
 public machine local(value: u32) -> u32 { value }
@@ -189,9 +189,9 @@ See [foreign bindings](../spec/build/foreign_bindings.md),
 [callback registration](../spec/build/private_callbacks.md#registration-and-lifetime),
 and [Chapter 20](chapter_20_memory_layout_abi.md).
 
-Use `@mutable T` for ordinary mutation. When a native interface hands you only
-a raw `address`, `borrow_at::<T>` and `borrow_mutable_at::<T>` turn it into a
-checked borrow, and `upgrade_mutability::<T>` promotes a shared borrow:
+Use `@mutable Value` for ordinary mutation. When a native interface hands you only
+a raw `address`, `borrow_at::<Value>` and `borrow_mutable_at::<Value>` turn it into a
+checked borrow, and `upgrade_mutability::<Value>` promotes a shared borrow:
 
 ```omega
 use {omega}/language/core/memory/unsafe.omg as native;

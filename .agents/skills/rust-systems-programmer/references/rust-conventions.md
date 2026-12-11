@@ -4,11 +4,11 @@ Apply these preferences within [AGENTS.md](../../../../AGENTS.md) and its [repos
 
 ## Name the domain, not the mechanics
 
-- Use coherent, specific names for variables, parameters, fields, closures, and functions. No `i`, `idx`, or bare `index`; use `region_index`, `sample_index`, or `command_index`.
+- Use coherent, specific names for variables, parameters, fields, closures, and functions. No `i`, `idx`, or bare `index`; use `region_index`, `sample_index`, or `command_index`. Avoid single-letter variables and cryptic shorthand (`arr`, `dst`, `rem`, `val`, `cur`, `lim`, `buf`, `ptr`, `cnt`, `tmp`, `op`) in favor of full domain names.
 - Replace vague `data`, `temp`, and `flag` with what the value represents: `encoded_bytes`, `previous_sample`, `should_cancel`. Carry domain names through destructuring and match arms.
 - Distinguish addresses, offsets, byte counts, element counts, and capacities in names. Avoid exchanging them through ambiguous arguments.
 - Use `new` for construction, `get_<property>` for ordinary getters, `set_<property>` for mutation, and action names for work. Use predicates such as `is_empty`, `has_permission`, and `should_cancel`. Preserve a destination's established accessor style rather than creating competing APIs.
-- Use descriptive generic names such as `RefreshRegion` when they explain a role. Conventional type parameters are acceptable when their meaning is already clear.
+- Use descriptive generic names such as `RefreshRegion`, `Element`, or `Error` rather than single-letter type parameters (`T`, `U`, `E`) so each role is clear.
 
 ## Organize around responsibilities
 
@@ -94,7 +94,7 @@ substitution boundary. Judge the readable lifecycle, not the line count.
 
 ## Make ownership and failure visible
 
-Borrow inputs when the operation does not retain them. Prefer `&[T]`, `&str`, and `&mut [T]` when only their contents matter. Return owned results when ownership transfers. Keep invariant-bearing state private; plain request/response records may expose fields.
+Borrow inputs when the operation does not retain them. Prefer `&[Element]`, `&str`, and `&mut [Element]` when only their contents matter. Return owned results when ownership transfers. Keep invariant-bearing state private; plain request/response records may expose fields.
 
 Use early returns, `let ... else`, and explicit `match` arms to keep success paths readable. Short iterator chains are useful; use a named intermediate or loop when a chain hides state changes or failure handling.
 
@@ -106,7 +106,7 @@ For external offsets, sizes, and counts, validate bounds and conversions before 
 
 ## Keep synchronization and unsafe code local
 
-Choose ownership before synchronization. Use `Arc` only for shared ownership and a lock only for shared mutation; `Arc<RwLock<T>>` is an option, not a default wrapper. Reuse the project's channels and runtime. Use `OnceLock` for required one-time initialization when the supported Rust version permits it, not as a reason to introduce global state.
+Choose ownership before synchronization. Use `Arc` only for shared ownership and a lock only for shared mutation; `Arc<RwLock<State>>` is an option, not a default wrapper. Reuse the project's channels and runtime. Use `OnceLock` for required one-time initialization when the supported Rust version permits it, not as a reason to introduce global state.
 
 Keep critical sections small. Release guards before blocking sends, callbacks, I/O, or awaiting when the operation can safely run outside the lock; preserve the operation's consistency requirements. Choose atomic ordering for the actual synchronization contract, not by copying a progress counter elsewhere.
 
