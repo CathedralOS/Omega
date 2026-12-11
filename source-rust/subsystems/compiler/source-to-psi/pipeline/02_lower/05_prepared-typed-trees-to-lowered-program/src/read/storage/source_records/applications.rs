@@ -731,11 +731,17 @@ fn validate_applied_members(
     let constructor_matches =
         typed.data_constructor_definition(reference, template.symbol) == Some(selected);
     let is_trait_selected = typed.symbols.get(selected.symbol).kind == symbols::SymbolKind::Trait;
-    let mut seen_expected_fields = std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
-    let mut seen_expected_variants =
-        std::collections::HashSet::with_hasher(arena::BuildIndexHasher);
+    let mut seen_expected_fields: Vec<(u32, u32)> = Vec::new();
+    let mut seen_expected_variants: Vec<(u32, u32)> = Vec::new();
     let mut same_field = |expected: &DataField, actual: &DataField, owner, fast_owner_ok: bool| {
-        let first_seen = seen_expected_fields.insert(expected.symbol);
+        let key = (expected.symbol.arena_index(), expected.symbol.generation());
+        let first_seen = match seen_expected_fields.binary_search(&key) {
+            Ok(_) => false,
+            Err(index) => {
+                seen_expected_fields.insert(index, key);
+                true
+            }
+        };
         let constructor_ok = if fast_owner_ok
             && first_seen
             && constructor_matches
@@ -792,7 +798,14 @@ fn validate_applied_members(
                 (DataMember::Variant(expected), DataMember::Variant(actual)) => {
                     let expected_fields = typed.data_payload_fields(expected);
                     let actual_fields = typed.data_payload_fields(actual);
-                    let first_variant = seen_expected_variants.insert(expected.symbol);
+                    let variant_key = (expected.symbol.arena_index(), expected.symbol.generation());
+                    let first_variant = match seen_expected_variants.binary_search(&variant_key) {
+                        Ok(_) => false,
+                        Err(index) => {
+                            seen_expected_variants.insert(index, variant_key);
+                            true
+                        }
+                    };
                     let case_ok = if first_variant
                         && constructor_matches
                         && expected.symbol.is_valid()

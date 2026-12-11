@@ -157,16 +157,14 @@ impl Program<'_> {
             return Err(crate::reject(id, match_source, "empty contract match"));
         }
 
-        let mut seen = std::collections::HashSet::with_capacity_and_hasher(
-            captures.len(),
-            arena::BuildIndexHasher,
-        );
+        let mut seen = Vec::with_capacity(captures.len());
         let mut subjects = Vec::with_capacity(captures.len());
         let mut bindings = Vec::with_capacity(captures.len());
         for &capture in captures {
-            if !seen.insert(capture) || !table.contains_value_capture(capture) {
+            if seen.contains(&capture) || !table.contains_value_capture(capture) {
                 return Err(foreign_identity(id, "match without its contract subject"));
             }
+            seen.push(capture);
             let entry = table.value_capture(capture);
             if entry.owner != ValueCaptureOwner::Match || entry.definition != expression {
                 return Err(foreign_identity(id, "match without its contract subject"));
@@ -232,16 +230,14 @@ impl Program<'_> {
         if patterns.len() != captures.len() {
             return Ok(None);
         }
-        let mut seen = std::collections::HashSet::with_capacity_and_hasher(
-            captures.len(),
-            arena::BuildIndexHasher,
-        );
+        let mut seen = Vec::with_capacity(captures.len());
         let mut subjects = Vec::with_capacity(captures.len());
         let mut bindings = Vec::with_capacity(captures.len());
         for &capture in captures {
-            if !seen.insert(capture) || !table.contains_value_capture(capture) {
+            if seen.contains(&capture) || !table.contains_value_capture(capture) {
                 return Err(foreign_identity(id, "match without its contract subject"));
             }
+            seen.push(capture);
             let entry = table.value_capture(capture);
             if entry.owner != ValueCaptureOwner::Match || entry.definition != expression {
                 return Err(foreign_identity(id, "match without its contract subject"));

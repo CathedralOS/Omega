@@ -236,11 +236,11 @@ impl Program<'_> {
         matches: impl Fn(Region) -> bool,
     ) -> bool {
         let mut pending = vec![region];
-        let mut visited = std::collections::HashSet::<_, arena::BuildIndexHasher>::default();
+        let mut visited = vec![false; self.region_variables.len()];
         while let Some(region) = pending.pop() {
             match self.resolved(region) {
                 Region::Variable(variable) => {
-                    if !visited.insert(variable) {
+                    if std::mem::replace(&mut visited[variable as usize], true) {
                         continue;
                     }
                     let mut member = variable;

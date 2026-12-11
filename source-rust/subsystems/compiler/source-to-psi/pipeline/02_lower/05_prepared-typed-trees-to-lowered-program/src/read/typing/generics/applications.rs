@@ -60,6 +60,55 @@ pub(in crate::read) struct ApplicationArguments<'source> {
     )>,
 }
 
+pub(in crate::read) struct RetainedBindings<'source> {
+    entries: Vec<(
+        (u32, u32),
+        &'source crate::source_state::static_applications::StaticMachineBinding,
+    )>,
+}
+
+impl<'source> RetainedBindings<'source> {
+    fn key(symbol: SymbolHandle) -> (u32, u32) {
+        (symbol.arena_index(), symbol.generation())
+    }
+
+    pub(in crate::read) fn get(
+        &self,
+        symbol: &SymbolHandle,
+    ) -> Option<&&'source crate::source_state::static_applications::StaticMachineBinding> {
+        let key = Self::key(*symbol);
+        self.entries
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .ok()
+            .map(|index| &self.entries[index].1)
+    }
+
+    pub(in crate::read) fn contains_key(&self, symbol: &SymbolHandle) -> bool {
+        let key = Self::key(*symbol);
+        self.entries
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .is_ok()
+    }
+
+    fn insert(
+        &mut self,
+        symbol: SymbolHandle,
+        binding: &'source crate::source_state::static_applications::StaticMachineBinding,
+    ) -> Option<&'source crate::source_state::static_applications::StaticMachineBinding> {
+        let key = Self::key(symbol);
+        match self
+            .entries
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+        {
+            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, binding)),
+            Err(index) => {
+                self.entries.insert(index, (key, binding));
+                None
+            }
+        }
+    }
+}
+
 /// Source-only authentication is shared with static partition discovery,
 /// which runs before any checking machine or scalar input is allocated.
 pub(in crate::read) struct ApplicationBindings<'source> {
@@ -67,10 +116,7 @@ pub(in crate::read) struct ApplicationBindings<'source> {
     pub(in crate::read) parameters:
         arena::RootRows<'source, crate::source_state::data::TypeParameter>,
     pub(in crate::read) inherited: bool,
-    pub(in crate::read) bindings: arena::HandleKeyMap<
-        SymbolHandle,
-        &'source crate::source_state::static_applications::StaticMachineBinding,
-    >,
+    pub(in crate::read) bindings: RetainedBindings<'source>,
 }
 
 fn caller_origin(
@@ -233,7 +279,9 @@ impl<'source> Program<'source> {
                 "generic application has no complete exact binder tuple",
             ));
         }
-        let mut retained = arena::HandleKeyMap::<SymbolHandle, _>::default();
+        let mut retained = RetainedBindings {
+            entries: Vec::with_capacity(bindings.len()),
+        };
         for binding in bindings {
             if !typed.symbols.symbols().nodes().is_valid(binding.parameter) {
                 return Err(foreign(

@@ -9,7 +9,6 @@ use crate::source_state::SourceTypeApplication;
 use crate::source_state::data::TypeParameterKind;
 use crate::source_state::types::{TypeReferenceHandle, TypeReferenceNode};
 use semantic_vocabulary::{MachineId, Proposition, ScalarTerm, ScalarType};
-use std::collections::BTreeSet;
 use terminal_check_tables::Checked;
 
 impl Program<'_> {
@@ -75,7 +74,7 @@ impl Program<'_> {
             substitutions: Vec::new(),
         };
         let mut pending = vec![(operand(left), operand(right))];
-        let mut visited = BTreeSet::new();
+        let mut visited = Vec::new();
         let mut obligations = Vec::new();
         while let Some((left, right)) = pending.pop() {
             let (Some(left), Some(right)) =
@@ -138,9 +137,14 @@ impl Program<'_> {
             if !left_id.is_valid() || !right_id.is_valid() {
                 return Ok(None);
             }
-            if left_id == right_id || !visited.insert((left_id, right_id)) {
+            if left_id == right_id {
                 continue;
             }
+            let pair = (left_id, right_id);
+            let Err(insert_at) = visited.binary_search(&pair) else {
+                continue;
+            };
+            visited.insert(insert_at, pair);
             let table = &self.typed.type_reference_table;
             let (
                 TypeReferenceNode::Generic {

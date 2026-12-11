@@ -34,17 +34,17 @@ impl Program<'_> {
     ) -> Checked<Vec<(symbols::SymbolHandle, TypeReferenceHandle)>> {
         self.scope.clear();
         self.lifetime_owner = source;
-        let mut bound =
-            std::collections::HashSet::<symbols::SymbolHandle, arena::BuildIndexHasher>::default();
+        let mut bound = Vec::with_capacity(substitutions.len());
         let bindings = substitutions
             .iter()
             .map(|(parameter, actual)| {
-                if !bound.insert(*parameter) {
+                if bound.contains(parameter) {
                     return Err(crate::read::unavailable(
                         context,
                         "calling storage needs its complete repeated-binder application scopes",
                     ));
                 }
+                bound.push(*parameter);
                 if !self.typed.symbols.symbols().nodes().is_valid(*parameter)
                     || !self
                         .typed

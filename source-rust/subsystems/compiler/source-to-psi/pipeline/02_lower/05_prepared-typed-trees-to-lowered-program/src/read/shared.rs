@@ -13,20 +13,22 @@ pub(crate) fn shared_reading(typed: &TypedTrees) -> SharedReading {
     std::sync::Arc::new(SharedProgram {
         incomplete_scopes: {
             use crate::source_state::machine::MachineBodyStatus;
-            let mut incomplete_scopes = arena::HandleKeyMap::<SymbolHandle, _>::default();
+            let mut entries = Vec::new();
             for machine in typed.machines().iter() {
                 if machine.body_status != MachineBodyStatus::Deferred {
                     continue;
                 }
                 let mut scope = typed.symbols.get(machine.symbol).parent;
                 while let Some(enclosing) = typed.machine_by_symbol(scope) {
-                    if incomplete_scopes.insert(scope, ()).is_some() {
-                        break;
+                    let key = (scope.arena_index(), scope.generation());
+                    match entries.binary_search(&key) {
+                        Ok(_) => break,
+                        Err(index) => entries.insert(index, key),
                     }
                     scope = typed.symbols.get(enclosing.symbol).parent;
                 }
             }
-            incomplete_scopes
+            IncompleteScopes(entries)
         },
         layout_plans: {
             let mut plans: Vec<_> = typed
@@ -48,16 +50,84 @@ pub(crate) fn shared_reading(typed: &TypedTrees) -> SharedReading {
     })
 }
 
-pub(crate) type WidthParameterTypes = arena::HandleKeyMap<
-    (semantic_vocabulary::IntegerSign, symbols::SymbolHandle),
-    crate::source_state::types::TypeReferenceHandle,
->;
+pub(crate) struct IncompleteScopes(Vec<(u32, u32)>);
+
+impl IncompleteScopes {
+    pub(crate) fn contains_key(&self, symbol: &SymbolHandle) -> bool {
+        self.0
+            .binary_search(&(symbol.arena_index(), symbol.generation()))
+            .is_ok()
+    }
+}
+
+type WidthParameterKey = (semantic_vocabulary::IntegerSign, (u32, u32));
+
+#[derive(Default)]
+pub(crate) struct WidthParameterTypes {
+    entries: Vec<(
+        WidthParameterKey,
+        crate::source_state::types::TypeReferenceHandle,
+    )>,
+}
+
+pub(crate) struct WidthParameterEntry<'a> {
+    table: &'a mut WidthParameterTypes,
+    key: WidthParameterKey,
+    position: Result<usize, usize>,
+}
+
+impl<'a> WidthParameterEntry<'a> {
+    pub(crate) fn or_insert(
+        self,
+        reference: crate::source_state::types::TypeReferenceHandle,
+    ) -> &'a mut crate::source_state::types::TypeReferenceHandle {
+        match self.position {
+            Ok(index) => &mut self.table.entries[index].1,
+            Err(index) => {
+                self.table.entries.insert(index, (self.key, reference));
+                &mut self.table.entries[index].1
+            }
+        }
+    }
+}
+
+impl WidthParameterTypes {
+    fn key(sign: semantic_vocabulary::IntegerSign, symbol: SymbolHandle) -> WidthParameterKey {
+        (sign, (symbol.arena_index(), symbol.generation()))
+    }
+
+    pub(crate) fn entry(
+        &mut self,
+        (sign, symbol): (semantic_vocabulary::IntegerSign, SymbolHandle),
+    ) -> WidthParameterEntry<'_> {
+        let key = Self::key(sign, symbol);
+        let position = self
+            .entries
+            .binary_search_by_key(&key, |(existing, _)| *existing);
+        WidthParameterEntry {
+            table: self,
+            key,
+            position,
+        }
+    }
+
+    pub(crate) fn get(
+        &self,
+        (sign, symbol): &(semantic_vocabulary::IntegerSign, SymbolHandle),
+    ) -> Option<&crate::source_state::types::TypeReferenceHandle> {
+        let key = Self::key(*sign, *symbol);
+        self.entries
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+            .ok()
+            .map(|index| &self.entries[index].1)
+    }
+}
 
 pub(crate) struct SharedProgram {
     /// Plain integer source types indexed by the declaration that supplies
     /// the width. Each generic reading uses its own machine/value bindings.
     pub(crate) width_parameter_types: std::sync::OnceLock<WidthParameterTypes>,
-    pub(crate) incomplete_scopes: arena::HandleKeyMap<SymbolHandle, ()>,
+    pub(crate) incomplete_scopes: IncompleteScopes,
     pub(crate) layout_plans: Vec<(
         crate::source_state::type_identity::NormalizedTypeIdentity,
         usize,
@@ -73,9 +143,8 @@ pub(crate) struct SharedProgram {
     calling_catalogs: [std::sync::OnceLock<CallingCatalog>; 2],
     /// Commitment digests for boundary service traits, computed once per
     /// owning trait symbol and reused across boundary methods and witnesses.
-    service_declaration_commitments: std::sync::Mutex<
-        arena::HandleKeyMap<SymbolHandle, Result<[u8; 32], diagnostics::Diagnostic>>,
-    >,
+    service_declaration_commitments:
+        std::sync::Mutex<Vec<((u32, u32), Result<[u8; 32], diagnostics::Diagnostic>)>>,
     /// Authenticated `core::indexing` collection primitive declarations,
     /// indexed once per dependency scope (`Product`, `Build`) instead of
     /// scanning every machine on each array/byte indexing operation.
@@ -87,10 +156,10 @@ type CallingCatalog = Result<
     String,
 >;
 
-type SealedCollectionCatalog = arena::HandleKeyMap<
+type SealedCollectionCatalog = Vec<(
     language_core::sealed_intrinsics::CollectionPrimitive,
     Result<SymbolHandle, &'static str>,
->;
+)>;
 
 impl SharedProgram {
     pub(crate) fn exact_toolchain_sources(
@@ -142,13 +211,14 @@ impl SharedProgram {
         typed: &TypedTrees,
         owner: &crate::source_state::trait_definition::TraitDefinition,
     ) -> Result<[u8; 32], diagnostics::Diagnostic> {
+        let owner_key = (owner.symbol.arena_index(), owner.symbol.generation());
         {
             let guard = self
                 .service_declaration_commitments
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            if let Some(existing) = guard.get(&owner.symbol) {
-                return existing.clone();
+            if let Ok(index) = guard.binary_search_by_key(&owner_key, |(existing, _)| *existing) {
+                return guard[index].1.clone();
             }
         }
         let computed = (|| {
@@ -184,10 +254,13 @@ impl SharedProgram {
             .service_declaration_commitments
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard
-            .entry(owner.symbol)
-            .or_insert_with(|| computed.clone())
-            .clone()
+        match guard.binary_search_by_key(&owner_key, |(existing, _)| *existing) {
+            Ok(index) => guard[index].1.clone(),
+            Err(index) => {
+                guard.insert(index, (owner_key, computed.clone()));
+                computed
+            }
+        }
     }
 
     pub(crate) fn sealed_collection_declaration(
@@ -202,7 +275,7 @@ impl SharedProgram {
             source_provenance::DependencyScope::Build => 1,
         };
         let catalog = self.sealed_collections[slot].get_or_init(|| {
-            let mut entries = SealedCollectionCatalog::default();
+            let mut entries = SealedCollectionCatalog::new();
             for machine in typed.machines() {
                 // Specialized applications of a generic core indexing declaration
                 // inherit `sealed_callable` from their template but do not carry
@@ -229,7 +302,10 @@ impl SharedProgram {
                 {
                     continue;
                 }
-                if matches!(entries.get(&declared_primitive), Some(Err(_))) {
+                let existing = entries
+                    .iter()
+                    .position(|(known, _)| *known == declared_primitive);
+                if existing.is_some_and(|index| entries[index].1.is_err()) {
                     continue;
                 }
                 let outcome = match typed.compiler_primitive_schema(machine.symbol) {
@@ -237,7 +313,7 @@ impl SharedProgram {
                     Ok(Some((CompilerPrimitive::Collection(checked), _))) => {
                         if checked != declared_primitive {
                             Err("core indexing declaration schema differs from its primitive")
-                        } else if entries.contains_key(&declared_primitive) {
+                        } else if existing.is_some() {
                             Err("core indexing operation has duplicate authenticated declarations")
                         } else {
                             Ok(machine.symbol)
@@ -245,12 +321,19 @@ impl SharedProgram {
                     }
                     Ok(_) => Err("core indexing declaration lost exact catalog custody"),
                 };
-                entries.insert(declared_primitive, outcome);
+                match existing {
+                    Some(index) => entries[index].1 = outcome,
+                    None => entries.push((declared_primitive, outcome)),
+                }
             }
             entries
         });
-        match catalog.get(&primitive) {
-            Some(result) => *result,
+        match catalog
+            .iter()
+            .find(|(known, _)| *known == primitive)
+            .map(|(_, result)| *result)
+        {
+            Some(result) => result,
             None => {
                 Err("core indexing operation has no authenticated declaration in core::indexing")
             }

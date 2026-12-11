@@ -322,14 +322,17 @@ impl<'t> Program<'t> {
                             }))
                 })
                 .map(|parameter| parameter.symbol);
-            let mut known = self
+            let mut known: Vec<(u32, u32)> = self
                 .generic_binders
                 .iter()
-                .copied()
-                .map(|binder| (binder, ()))
-                .collect::<arena::HandleKeyMap<SymbolHandle, _>>();
+                .map(|binder| (binder.arena_index(), binder.generation()))
+                .collect();
+            known.sort_unstable();
+            known.dedup();
             for binder in binders {
-                if known.insert(binder, ()).is_none() {
+                let key = (binder.arena_index(), binder.generation());
+                if let Err(insert_at) = known.binary_search(&key) {
+                    known.insert(insert_at, key);
                     self.generic_binders.push(binder);
                 }
             }
