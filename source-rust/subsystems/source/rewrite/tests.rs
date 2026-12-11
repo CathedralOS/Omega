@@ -292,3 +292,46 @@ fn transaction_detects_concurrent_edits_and_recovers_interrupted_journals() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn transaction_rejects_control_char_paths_and_corrupted_manifest_entries() {
+    let dir = temp_dir("txn_manifest_guard");
+    std::fs::create_dir_all(&dir).unwrap();
+
+    // Target path containing a tab delimiter must be rejected before creating a journal.
+    let bad_path = dir.join("bad\tname.omg");
+    let path_error = commit_file_edits(
+        &dir,
+        &[FileRewriteCommit {
+            path: bad_path,
+            original_bytes: b"machine a() { }\n".to_vec(),
+            updated_text: "machine a() { }\n".to_owned(),
+        }],
+    )
+    .expect_err("control-character target path must fail");
+    assert!(path_error.contains("control or delimiter"), "{path_error}");
+    assert!(pending_recovery_journal(&dir).is_none());
+
+    // Rollback must reject path-traversal backup names and empty targets.
+    let journal = dir.join(".omega-rewrite-recovery");
+    std::fs::create_dir_all(&journal).unwrap();
+    let target = dir.join("main.omg");
+    std::fs::write(&target, "machine a() { }\n").unwrap();
+
+    for bad_manifest in [
+        format!("../escape.orig\t{}\n", target.display()),
+        format!("sub/backup.orig\t{}\n", target.display()),
+        "backup_000000.orig\t\n".to_owned(),
+        "missing_tab_line\n".to_owned(),
+    ] {
+        std::fs::write(journal.join("manifest.txt"), bad_manifest).unwrap();
+        let rollback_error = rollback_recovery_journal(&dir)
+            .expect_err("corrupted or unsafe manifest entry must fail rollback");
+        assert!(
+            rollback_error.contains("corrupted rewrite recovery manifest"),
+            "{rollback_error}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
