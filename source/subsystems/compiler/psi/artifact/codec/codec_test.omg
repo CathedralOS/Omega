@@ -1,6 +1,10 @@
 use {wire}/digest_encoder.omg as de;
 use {psi_publication_records}/checked_program_entry.omg as cpe;
 use closed_module.omg as cm;
+use {wire}/codec_bytes.omg as bytes;
+use {psi_artifact_wire}/loading_and_sections.omg as loading;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
+use inspection_records.omg as records;
 use envelope.omg as env;
 use entry_receipt.omg as er;
 
@@ -411,4 +415,70 @@ public machine test_entry_receipt_and_application_custody(
     let st_empty: u8 = |er|::attach_application_roots(@empty_c, @portable_m, true, |er|::ENTRY_OK, @portable_m, @empty_cbs[0u64..0u64], @mutable bufs.attached);
     require_ok(st_empty == |er|::ENTRY_OK);
     require_ok(bufs.attached.root_count == 0u64 && !bufs.attached.entry_receipt.present);
+}
+
+public machine test_inspection_reads_independent_records(
+    bufs: @mutable CodecTestBufs
+)
+    satisfies CodecTests::run
+    crashes? Trap
+    terminates?
+{
+    // Contains the module header and empty interned identity only. A record
+    // reader can advance to the first theorem table without closing a module.
+    let semantic: [u8; 21] = "PSITERM\0A\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
+    |de|::dde_bytes(@mutable bufs.enc, @semantic[..]);
+    let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
+    let identity: |loading|::TerminalPsiIdentity = |loading|::TerminalPsiIdentity { vocabulary_marker: 143, program_fingerprint: fp };
+    mutable opt: |loading|::PsiOptimizationExecutionRecord = |loading|::opt_exec_record_empty();
+    opt.input_semantic = identity;
+    opt.output_semantic = identity;
+    let encoded: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
+    require_ok(encoded.len <= 111);
+    let opt_len: u64 = match encoded.len <= 111 { true -> encoded.len, _ -> 0 };
+    // PublishedEntryMetadata from Rust's named-machine exporter.
+    let declaration: [u8; 21] = "\x01\x01\0\0\0\0\0\0\0\x04tick\0\0\0\0\0\0\0";
+    mutable evidence: [u8; 48];
+    require_ok(|bytes|::write_bytes(@mutable evidence[..], 0, "PSIOEVD\0\x01\0\x8F\0").ok);
+    require_ok(|bytes|::write_bytes(@mutable evidence[..], 12, @fp[..]).ok);
+    let publication: |env|::EnvelopeEncodeResult = |env|::encode_publication_section(@declaration[..], true, @evidence[..], @mutable bufs.pub_buf[..]);
+    require_ok(publication.status == |env|::ENV_OK && publication.written == 77);
+    let empty: @[u8] = @evidence[0..0];
+    let artifact: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
+        @semantic[..], @encoded.bytes[0..opt_len], false, empty, true, @bufs.pub_buf[0..77], @mutable bufs.buf_a[..]
+    );
+    require_ok(artifact.status == |env|::ENV_OK && artifact.written <= 512);
+    let n: u64 = match artifact.written <= 512 { true -> artifact.written, _ -> 0 };
+    let shape: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0..n], |cm|::default_load_limits());
+    let evidence_at: u64 = shape.slices.pub_evidence_start;
+    require_ok(shape.status == |env|::ENV_OK);
+    mutable slots: [|prefix|::IdentitySlot; 2];
+    require_ok(
+        match |records|::read(@bufs.buf_a[0..n], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
+            |records|::InspectionRecords::PendingModuleValidation { layout } -> (layout.next_semantic_table == 21 && layout.seal_count == 0),
+            _ -> false
+        }
+    );
+    match evidence_at <= 464 {
+        true -> {
+            // A seal count of one has no room even for its two IDs and fingerprint.
+            bufs.buf_a[evidence_at + 44] = 1;
+            require_ok(
+                match |records|::read(@bufs.buf_a[0..n], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
+                    |records|::InspectionRecords::InvalidEvidence -> true,
+                    _ -> false
+                }
+            );
+            bufs.buf_a[evidence_at + 44] = 0;
+            bufs.buf_a[evidence_at + 12] = bufs.buf_a[evidence_at + 12] ^ 1u8;
+            require_ok(
+                match |records|::read(@bufs.buf_a[0..n], |cm|::default_load_limits(), @mutable slots[..], @mutable bufs.buf_b[..]) {
+                    |records|::InspectionRecords::InvalidEvidence -> true,
+                    _ -> false
+                }
+            );
+        },
+        _ -> require_ok(false)
+    }
 }
