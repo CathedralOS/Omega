@@ -2,8 +2,7 @@ use import_queue_and_admitted.omg as iq;
 
 public trait SourceImportsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -27,7 +26,6 @@ machine require_true(
 public machine test_import_queue_and_generated_collisions()
     satisfies SourceImportsTests::run
     crashes? Trap
-    terminates?
 {
     // Pool: "generated.omg"(0..13) + "authored.omg"(13..25)
     let pool: [u8; 25] = "generated.omgauthored.omg";

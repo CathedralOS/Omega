@@ -116,9 +116,7 @@ machine encode_span_bytes(
     enc: @mutable |de|::DomainDigestEncoder,
     pool: @[u8],
     span: ByteSpan
-)
-    terminates?
-{
+) {
     match span.len <= pool.length && span.offset <= pool.length - span.len {
         true -> |de|::dde_bytes(enc, @pool[span.offset..span.offset + span.len]),
         false -> |de|::dde_u64(enc, 0u64)
@@ -132,9 +130,7 @@ public machine encode_dependency_edge(
     alias_pool: @[u8],
     max_reach_services: @[ByteSpan],
     service_pool: @[u8]
-)
-    terminates?
-{
+) {
     |de|::dde_raw(enc, @edge.requester.bytes[..]);
     let alias_span: ByteSpan = ByteSpan { offset: edge.alias_offset, len: edge.alias_len };
     encode_span_bytes(enc, alias_pool, alias_span);
@@ -148,16 +144,17 @@ machine encode_service_spans(
     enc: @mutable |de|::DomainDigestEncoder,
     spans: @[ByteSpan],
     pool: @[u8],
-    idx: u64
+    span_index: u64
 )
-    terminates?
+    requires span_index <= spans.length
+    terminates by spans.length - span_index
 {
-    transition idx < spans.length {
+    transition span_index < spans.length {
         false -> {
         },
         true -> {
-            encode_span_bytes(enc, pool, spans[idx]);
-            encode_service_spans(enc, spans, pool, idx + 1u64)
+            encode_span_bytes(enc, pool, spans[span_index]);
+            encode_service_spans(enc, spans, pool, span_index + 1u64)
         }
     }
 }
@@ -165,16 +162,17 @@ machine encode_service_spans(
 machine encode_package_digests(
     enc: @mutable |de|::DomainDigestEncoder,
     packages: @[|dg|::PackageKeyDigest],
-    idx: u64
+    package_index: u64
 )
-    terminates?
+    requires package_index <= packages.length
+    terminates by packages.length - package_index
 {
-    transition idx < packages.length {
+    transition package_index < packages.length {
         false -> {
         },
         true -> {
-            |de|::dde_raw(enc, @packages[idx].bytes[..]);
-            encode_package_digests(enc, packages, idx + 1u64)
+            |de|::dde_raw(enc, @packages[package_index].bytes[..]);
+            encode_package_digests(enc, packages, package_index + 1u64)
         }
     }
 }
@@ -185,16 +183,17 @@ machine encode_closure_edges(
     alias_pool: @[u8],
     empty_services: @[ByteSpan],
     service_pool: @[u8],
-    idx: u64
+    edge_index: u64
 )
-    terminates?
+    requires edge_index <= edges.length
+    terminates by edges.length - edge_index
 {
-    transition idx < edges.length {
+    transition edge_index < edges.length {
         false -> {
         },
         true -> {
-            encode_dependency_edge(enc, @edges[idx], alias_pool, empty_services, service_pool);
-            encode_closure_edges(enc, edges, alias_pool, empty_services, service_pool, idx + 1u64)
+            encode_dependency_edge(enc, @edges[edge_index], alias_pool, empty_services, service_pool);
+            encode_closure_edges(enc, edges, alias_pool, empty_services, service_pool, edge_index + 1u64)
         }
     }
 }
@@ -207,9 +206,7 @@ public machine encode_dependency_closure(
     packages: @[|dg|::PackageKeyDigest],
     edges: @[|dg|::PackageDependencyEdge],
     alias_pool: @[u8]
-)
-    terminates?
-{
+) {
     |de|::dde_raw(enc, @root.bytes[..]);
     |de|::dde_byte(enc, root_role);
     |de|::dde_u64(enc, packages.length);
@@ -227,9 +224,7 @@ public machine encode_metadata_index(
     source_content_commitment: @[u8; 32],
     rows: @[MetadataRowRecord],
     path_pool: @[u8]
-)
-    terminates?
-{
+) {
     |de|::dde_u32(enc, policy_version);
     |de|::dde_raw(enc, @source_content_commitment[..]);
     |de|::dde_u64(enc, rows.length);
@@ -240,15 +235,16 @@ machine encode_metadata_rows(
     enc: @mutable |de|::DomainDigestEncoder,
     rows: @[MetadataRowRecord],
     path_pool: @[u8],
-    idx: u64
+    row_index: u64
 )
-    terminates?
+    requires row_index <= rows.length
+    terminates by rows.length - row_index
 {
-    transition idx < rows.length {
+    transition row_index < rows.length {
         false -> {
         },
         true -> {
-            let row: MetadataRowRecord = rows[idx];
+            let row: MetadataRowRecord = rows[row_index];
             encode_span_bytes(enc, path_pool, row.path);
             match row.kind {
                 0u8 -> |de|::dde_byte(enc, META_ROW_DIRECTORY),
@@ -262,7 +258,7 @@ machine encode_metadata_rows(
                     |de|::dde_u64(enc, row.byte_length);
                 }
             };
-            encode_metadata_rows(enc, rows, path_pool, idx + 1u64)
+            encode_metadata_rows(enc, rows, path_pool, row_index + 1u64)
         }
     }
 }
@@ -273,9 +269,7 @@ public machine encode_component_description(
     record: @ComponentDescriptionRecord,
     suppliers: @[|dg|::PackageKeyDigest],
     desc_pool: @[u8]
-)
-    terminates?
-{
+) {
     |de|::dde_raw(enc, @record.package.bytes[..]);
     |de|::dde_u64(enc, record.vocabulary_marker);
     |de|::dde_raw(enc, @record.program_fingerprint[..]);

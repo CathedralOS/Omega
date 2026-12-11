@@ -24,18 +24,18 @@ impl PackageCompilationInputs {
         let mut digest = DomainDigestEncoder::new(INPUTS_DIGEST_DOMAIN);
         digest.raw(&self.root().digest());
         digest.byte(self.root_role().canonical_tag());
-        for (identity, _root) in self.packages() {
+        for (&identity, record) in &self.source.packages {
             digest.raw(&identity.digest());
-            self.hash_build_entries(identity, &mut digest);
-            digest.bytes(self.package_name(identity).unwrap_or_default().as_bytes());
-            match self.resolution(identity) {
+            record.build_entries.hash_into(&mut digest);
+            digest.bytes(record.canonical_name.as_bytes());
+            match record.resolution {
                 Some(resolution) => {
                     digest.byte(1);
                     digest.raw(&resolution);
                 }
                 None => digest.byte(0),
             }
-            match self.canonical_source_metadata(identity) {
+            match record.canonical_source_metadata.as_ref() {
                 Some(index) => {
                     digest.byte(1);
                     hash_metadata_index(&mut digest, index);

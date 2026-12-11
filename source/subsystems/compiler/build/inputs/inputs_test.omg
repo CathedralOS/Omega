@@ -8,8 +8,7 @@ use package_construction.omg as construct;
 
 public trait BuildInputsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -76,25 +75,24 @@ machine make_digest(
 machine bytes32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     bytes32_eq_at(a, b, 0u64)
 }
 
 machine bytes32_eq_at(
     a: @[u8; 32],
     b: @[u8; 32],
-    idx: u64
+    byte_index: u64
 ) -> bool
-    terminates?
+    requires byte_index <= 32u64
+    terminates by 32u64 - byte_index
 {
-    transition idx < 32u64 {
+    transition byte_index < 32u64 {
         false -> true,
         true -> {
-            transition a[idx] == b[idx] {
+            transition a[byte_index] == b[byte_index] {
                 false -> false,
-                true -> bytes32_eq_at(a, b, idx + 1u64)
+                true -> bytes32_eq_at(a, b, byte_index + 1u64)
             }
         }
     }
@@ -103,7 +101,6 @@ machine bytes32_eq_at(
 public machine test_snake_case_validation()
     satisfies BuildInputsTests::run
     crashes? Trap
-    terminates?
 {
     let valid_single: [u8; 1] = [97u8];
     let valid_word: [u8; 9] = [102u8, 111u8, 111u8, 95u8, 98u8, 97u8, 114u8, 95u8, 50u8];
@@ -126,7 +123,6 @@ public machine test_snake_case_validation()
 public machine test_closure_acceptance_and_refusals()
     satisfies BuildInputsTests::run
     crashes? Trap
-    terminates?
 {
     let p1: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
@@ -389,7 +385,6 @@ public machine test_closure_acceptance_and_refusals()
 public machine test_input_identity_framing()
     satisfies BuildInputsTests::run
     crashes? Trap
-    terminates?
 {
     let p1: |dg|::PackageKeyDigest = make_digest(1u8);
     let p2: |dg|::PackageKeyDigest = make_digest(2u8);
@@ -459,7 +454,6 @@ public machine test_input_identity_framing()
 public machine test_handoff_observation_and_provider_selections()
     satisfies BuildInputsTests::run
     crashes? Trap
-    terminates?
 {
     let package_a: |dg|::PackageKeyDigest = make_digest(10u8);
     let package_b: |dg|::PackageKeyDigest = make_digest(11u8);
@@ -527,7 +521,6 @@ public machine test_handoff_observation_and_provider_selections()
 public machine test_required_handoff_instances_and_bundle_validation()
     satisfies BuildInputsTests::run
     crashes? Trap
-    terminates?
 {
     let root_package: |dg|::PackageKeyDigest = make_digest(1u8);
     let dep_product_a: |dg|::PackageKeyDigest = make_digest(2u8);
@@ -794,7 +787,6 @@ public machine test_required_handoff_instances_and_bundle_validation()
 public machine test_compatible_nested_capture_cases()
     satisfies BuildInputsTests::run
     crashes? Trap
-    terminates?
 {
     let file_digest_one: |dg|::PackageKeyDigest = make_digest(41u8);
     let file_digest_two: |dg|::PackageKeyDigest = make_digest(42u8);
@@ -1019,7 +1011,6 @@ public machine test_compatible_nested_capture_cases()
 public machine test_package_construction_acceptance_and_refusals()
     satisfies BuildInputsTests::run
     crashes? Trap
-    terminates?
 {
     let app_digest: |dg|::PackageKeyDigest = make_digest(1u8);
     let dep_digest: |dg|::PackageKeyDigest = make_digest(2u8);
