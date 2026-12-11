@@ -1129,9 +1129,9 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     #[inline(always)]
-    pub(crate) fn at_contextual(&self, name: &str) -> bool {
+    pub(crate) fn current_word_spelling(&self) -> Option<&str> {
         if self.start >= self.end {
-            return false;
+            return None;
         }
         let is_word = match self.stream {
             TokenSource::Compact(compact) => {
@@ -1142,25 +1142,18 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                 TokenKind::Identifier | TokenKind::Keyword(_)
             ),
         };
-        is_word && self.stream.spelling_at(self.start) == name
+        is_word.then(|| self.stream.spelling_at(self.start))
+    }
+
+    #[inline(always)]
+    pub(crate) fn at_contextual(&self, name: &str) -> bool {
+        self.current_word_spelling() == Some(name)
     }
 
     pub(crate) fn at_contract_continuation_keyword(&self) -> bool {
-        if self.start >= self.end {
-            return false;
-        }
-        let is_word = match self.stream {
-            TokenSource::Compact(compact) => {
-                is_identifier_or_keyword_code(compact.kinds[self.start as usize])
-            }
-            TokenSource::Legacy(stream) => matches!(
-                stream.as_slice()[self.start as usize].kind,
-                TokenKind::Identifier | TokenKind::Keyword(_)
-            ),
-        };
-        is_word
-            && matches!(
-                self.stream.spelling_at(self.start),
+        matches!(
+            self.current_word_spelling(),
+            Some(
                 "terminates"
                     | "decreases"
                     | "reaches"
@@ -1171,7 +1164,7 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                     | "crashes"
                     | "boundary"
             )
-            && !self.clause_word_is_an_operand()
+        ) && !self.clause_word_is_an_operand()
     }
 
     /// These clause words are not reserved, so a parameter may carry
