@@ -1,0 +1,76 @@
+// Classify the exact edge prepared by declaration indexing. This identity
+// selects proof lowering. It carries no assertion about a projection's schema.
+use {compiler_foundation}/program.omg as arena;
+use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as tables;
+
+public machine has_core_content_edge(
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    machine_declaration: u64
+) -> bool
+    terminates?
+{
+    transition machine_declaration > 0 && machine_declaration < |arena|::MAX_DECLS && machine_declaration <= program.decl_count {
+        true -> inspect_machine(source, program, program.decls[machine_declaration]),
+        _ -> false
+    }
+
+    machine inspect_machine(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        declaration: |tables|::Decl
+    ) -> bool
+        terminates?
+    {
+        let origin: u64 = declaration.mono_origin_decl;
+        let authored: |tables|::Decl = match origin > 0 && origin < |arena|::MAX_DECLS && origin <= program.decl_count {
+            true -> program.decls[origin],
+            _ -> declaration
+        };
+        let requirement: u64 = authored.const_val;
+        transition authored.kind == |arena|::DECL_MACHINE && authored.parent_decl == 0 && authored.alias_type_len > 0 && authored.param_count == 1
+                && requirement > 0 && requirement < |arena|::MAX_DECLS && requirement <= program.decl_count {
+            true -> inspect_requirement(source, program, program.decls[requirement]),
+            _ -> false
+        }
+    }
+
+    machine inspect_requirement(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        requirement: |tables|::Decl
+    ) -> bool
+        terminates?
+    {
+        let trait_declaration: u64 = requirement.parent_decl;
+        transition requirement.kind == |arena|::DECL_MACHINE && trait_declaration > 0 && trait_declaration < |arena|::MAX_DECLS && trait_declaration <= program.decl_count
+                && |tables|::canon_span_eq_lit(source, requirement.name_start, requirement.name_len, "project") {
+            true -> inspect_trait(source, program, program.decls[trait_declaration]),
+            _ -> false
+        }
+    }
+
+    machine inspect_trait(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        declaration: |tables|::Decl
+    ) -> bool
+        terminates?
+    {
+        let file: u64 = declaration.file_id;
+        transition declaration.kind == |arena|::DECL_TRAIT && file > 0 && file < |arena|::MAX_FILES && program.mods.file_pkg_id[file] == |arena|::PKG_OMEGA
+                && |tables|::canon_span_eq_lit(source, declaration.name_start, declaration.name_len, "Content") {
+            true -> {
+                let module_file: |tables|::SourceFile = program.files[file];
+                |tables|::canon_span_eq_lit(source, module_file.path_start, module_file.path_len, "language/core/memory/content.omg") || |tables|::canon_span_eq_lit(
+                    source,
+                    module_file.path_start,
+                    module_file.path_len,
+                    "memory/content.omg"
+                )
+            },
+            _ -> false
+        }
+    }
+}

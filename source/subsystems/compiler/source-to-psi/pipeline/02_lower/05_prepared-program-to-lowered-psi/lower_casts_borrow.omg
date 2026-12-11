@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/content_projection.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_pratt_reduce.omg as lred;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
@@ -4019,7 +4020,14 @@ public machine emit_call_val_inst(
 ) -> |lcor|::ExprResult
     terminates?
 {
-    let vid: u64 = |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: rty, def_inst: next_inst_id, src_tok: pos }, pos);
+    let runtime_content_call: bool = ir.erased_mode == 0 && |content_projection|::has_core_content_edge(src, prog, callee_id);
+    let vid: u64 = match runtime_content_call {
+        true -> {
+            _ = |psi|::fail_machine_kind(ir, |arena|::CHK_MATH_TYPE_IN_RUNTIME, pos);
+            0
+        },
+        _ -> |psi|::push_val(ir, |psi|::Val { kind: |psi|::VAL_OP_RESULT, type_id: rty, def_inst: next_inst_id, src_tok: pos }, pos)
+    };
     let iid: u64 = match vid > 0 {
         true -> |psi|::push_inst(ir, |psi|::Inst { op: call_op, type_id: rty, dst: vid, arg0: callee_id, arg1: first_ca, imm: p_cnt, src_tok: pos }, pos),
         _ -> 0

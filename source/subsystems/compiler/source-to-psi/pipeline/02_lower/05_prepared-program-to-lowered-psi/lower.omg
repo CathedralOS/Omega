@@ -6,6 +6,7 @@ use {compiler_psi}/psi.omg;
 use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use representations/mono_fields.omg as mfld;
+use pipeline/01_analyze/04_typed-program-to-prepared-program/content_projection.omg;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/plan_eval.omg as peval;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
@@ -1072,7 +1073,9 @@ machine lower_machine_core(
         ir.decl_id = decl_id;
         ir.ret_type = rty;
         ir.ret_elem_type = ret_elem;
-        match decl_id < |arena|::MAX_DECLS && (prog.decl_proof_flags[decl_id] & |arena|::FLAG_IS_THEOREM) != 0 {
+        let content_body: bool = |content_projection|::has_core_content_edge(src, prog, decl_id);
+        let theorem_body: bool = decl_id < |arena|::MAX_DECLS && (prog.decl_proof_flags[decl_id] & |arena|::FLAG_IS_THEOREM) != 0;
+        match theorem_body || content_body {
             true -> {
                 ir.erased_mode = |psi|::INST_ERASED;
             },
@@ -1080,8 +1083,42 @@ machine lower_machine_core(
             }
         };
         transition seed_params(src, prog, mono, d.first_param, d.param_count, ir) {
-            true -> lex_body(src, prog, mono, prov, d.body_start, d.body_len, ts, ir),
+            true -> {
+                let lowered: bool = lex_body(src, prog, mono, prov, d.body_start, d.body_len, ts, ir);
+                transition lowered && content_body {
+                    true -> verify_content_instructions(ir, 1, d.name_start),
+                    _ -> lowered
+                }
+            },
             _ -> fail_if_unset_c(ir, 192, d.name_start)
+        }
+    }
+
+    // Erasure cannot hide a side effect, write through a reference, or
+    // transfer control to another block. Construction writes anonymous locals.
+    machine verify_content_instructions(
+        body: @mutable |psi|::TerminalMachine,
+        instruction_index: u64,
+        position: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            body.block_count != 1 -> |psi|::fail_machine(body, position),
+            instruction_index > body.inst_count -> true,
+            instruction_index < |psi|::MAX_INSTS -> {
+                let instruction: |psi|::Inst = body.insts[instruction_index];
+                let opcode: u8 = instruction.op;
+                let local_write: bool = (opcode == |psi|::OP_FIELD_WRITE || opcode == |psi|::OP_STORE || opcode == |psi|::OP_MAKE_CASE) && instruction.dst > 0
+                    && instruction.dst < |psi|::MAX_PLACES && body.places[instruction.dst].kind == |psi|::PLACE_LOCAL && body.places[instruction.dst].name_len == 0;
+                transition local_write || opcode == |psi|::OP_RETURN || opcode == |psi|::OP_CONST_INT || opcode == |psi|::OP_READ || opcode == |psi|::OP_DEREF_FIELD_READ
+                        || opcode == |psi|::OP_FIELD_READ || opcode == |psi|::OP_EMBED || opcode == |psi|::OP_MATH_BINOP || opcode == |psi|::OP_CAST
+                        || opcode == |psi|::OP_ASSUME || opcode == |psi|::OP_ASSERT_REQ {
+                    true -> verify_content_instructions(body, instruction_index + 1, position),
+                    _ -> |psi|::fail_machine(body, instruction.src_tok)
+                }
+            },
+            _ -> |psi|::fail_machine(body, position)
         }
     }
 
