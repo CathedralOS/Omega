@@ -106,6 +106,10 @@ impl DependencySet {
     }
 
     pub(super) fn insert(&mut self, dependency: Dependency) -> bool {
+        if self.0.last().is_some_and(|last| *last < dependency) {
+            self.0.push(dependency);
+            return true;
+        }
         match self.0.binary_search(&dependency) {
             Ok(_) => false,
             Err(pos) => {
@@ -159,13 +163,64 @@ pub(super) struct Facts(pub(super) Vec<(Fact, Dependencies)>);
 pub(super) fn combine_dependencies(left: &mut Dependencies, right: &Dependencies) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => {
-            let mut changed = false;
-            for dependency in right {
-                if left.0.binary_search(dependency).is_err() {
-                    changed |= left.insert(dependency.clone());
+            if right.0.is_empty() {
+                return false;
+            }
+            if left.0.is_empty() {
+                left.0 = right.0.clone();
+                return true;
+            }
+            let mut left_index = 0usize;
+            let mut right_index = 0usize;
+            while left_index < left.0.len() && right_index < right.0.len() {
+                match left.0[left_index].cmp(&right.0[right_index]) {
+                    std::cmp::Ordering::Less => left_index += 1,
+                    std::cmp::Ordering::Equal => {
+                        left_index += 1;
+                        right_index += 1;
+                    }
+                    std::cmp::Ordering::Greater => break,
                 }
             }
-            changed
+            if right_index == right.0.len() {
+                return false;
+            }
+            let mut merged = Vec::with_capacity(left.0.len() + right.0.len());
+            let mut left_iter = std::mem::take(&mut left.0).into_iter();
+            let mut right_iter = right.0.iter();
+            let mut next_left = left_iter.next();
+            let mut next_right = right_iter.next();
+            while let (Some(left_dep), Some(right_dep)) = (next_left.as_ref(), next_right) {
+                match left_dep.cmp(right_dep) {
+                    std::cmp::Ordering::Less => {
+                        if let Some(dep) = next_left.take() {
+                            merged.push(dep);
+                        }
+                        next_left = left_iter.next();
+                    }
+                    std::cmp::Ordering::Equal => {
+                        if let Some(dep) = next_left.take() {
+                            merged.push(dep);
+                        }
+                        next_left = left_iter.next();
+                        next_right = right_iter.next();
+                    }
+                    std::cmp::Ordering::Greater => {
+                        merged.push(right_dep.clone());
+                        next_right = right_iter.next();
+                    }
+                }
+            }
+            if let Some(dep) = next_left {
+                merged.push(dep);
+            }
+            merged.extend(left_iter);
+            if let Some(dep) = next_right {
+                merged.push(dep.clone());
+            }
+            merged.extend(right_iter.cloned());
+            left.0 = merged;
+            true
         }
         (left, None) => left.take().is_some(),
         (None, Some(_)) => false,
