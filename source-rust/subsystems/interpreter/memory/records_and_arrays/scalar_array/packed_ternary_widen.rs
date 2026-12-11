@@ -215,8 +215,8 @@ impl TerminalExecution<'_> {
                 })?;
                 let elements = accumulator
                     .into_iter()
-                    .zip(unsigned_bytes.chunks_exact(4))
-                    .zip(signed_bytes.chunks_exact(4))
+                    .zip(unsigned_bytes.as_chunks::<4>().0)
+                    .zip(signed_bytes.as_chunks::<4>().0)
                     .map(|((initial, unsigned_group), signed_group)| {
                         let value = unsigned_group.iter().zip(signed_group).fold(
                             initial as i32,

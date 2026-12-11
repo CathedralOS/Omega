@@ -1,13 +1,26 @@
 use super::Instruction;
 
 impl Instruction {
-    pub(super) const fn encode_zmm(self) -> Option<([u8; 15], u8)> {
+    pub(super) const fn encode_evex(self) -> Option<([u8; 15], u8)> {
         let (register, first_source, operand, map, prefix, opcode, memory) = match self {
             Self::Vfmadd231psZmm {
                 accumulator_zmm,
                 left_zmm,
                 right_zmm,
             } => (accumulator_zmm, left_zmm, right_zmm, 2, 1, 0xb8, false),
+            Self::EvexVpdpbusdYmm {
+                accumulator_ymm,
+                unsigned_bytes_ymm,
+                signed_bytes_ymm,
+            } => (
+                accumulator_ymm,
+                unsigned_bytes_ymm,
+                signed_bytes_ymm,
+                2,
+                1,
+                0x50,
+                false,
+            ),
             Self::VpdpbusdZmm {
                 accumulator_zmm,
                 unsigned_bytes_zmm,
@@ -45,7 +58,11 @@ impl Instruction {
         bytes[0] = 0x62;
         bytes[1] = (0xf0 | map) ^ ((register & 8) << 4) ^ ((operand & 8) << 2);
         bytes[2] = (0x7c | prefix) ^ (first_source << 3);
-        bytes[3] = 0x48;
+        bytes[3] = if matches!(self, Self::EvexVpdpbusdYmm { .. }) {
+            0x28
+        } else {
+            0x48
+        };
         bytes[4] = opcode;
         bytes[5] = ((register & 7) << 3) | (operand & 7);
         let mut length = 6;
@@ -61,8 +78,17 @@ impl Instruction {
         Some((bytes, length))
     }
 
-    pub(super) fn decode_zmm(bytes: &[u8]) -> Option<(Self, &[u8])> {
-        let [0x62, extensions, source, 0x48, opcode, operands, ..] = *bytes else {
+    pub(super) fn decode_evex(bytes: &[u8]) -> Option<(Self, &[u8])> {
+        let [
+            0x62,
+            extensions,
+            source,
+            vector_control @ (0x28 | 0x48),
+            opcode,
+            operands,
+            ..,
+        ] = *bytes
+        else {
             return None;
         };
         let register = ((!extensions >> 4) & 8) | ((operands >> 3) & 7);
@@ -73,6 +99,11 @@ impl Instruction {
                 accumulator_zmm: register,
                 left_zmm: first_source,
                 right_zmm: operand,
+            },
+            0x50 if vector_control == 0x28 => Self::EvexVpdpbusdYmm {
+                accumulator_ymm: register,
+                unsigned_bytes_ymm: first_source,
+                signed_bytes_ymm: operand,
             },
             0x50 => Self::VpdpbusdZmm {
                 accumulator_zmm: register,
@@ -99,7 +130,7 @@ impl Instruction {
             },
             _ => return None,
         };
-        let (canonical, length) = instruction.encode_zmm()?;
+        let (canonical, length) = instruction.encode_evex()?;
         Some((
             instruction,
             bytes.strip_prefix(&canonical[..usize::from(length)])?,
