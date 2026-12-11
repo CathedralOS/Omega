@@ -1,15 +1,29 @@
 use super::*;
 
-impl Denotation {
+fn mark_visited(visited: &mut Vec<u64>, index: u32) -> bool {
+    let slot = index as usize;
+    let word = slot >> 6;
+    let mask = 1u64 << (slot & 63);
+    if word >= visited.len() {
+        visited.resize(word + 1, 0);
+    }
+    if visited[word] & mask != 0 {
+        return false;
+    }
+    visited[word] |= mask;
+    true
+}
 
+impl Denotation {
     pub(super) fn normalize_transport_term(
         &mut self,
         mut stmt: TermHandle,
         rem: &mut u64,
     ) -> Result<Option<(TermHandle, Vec<Replacement>)>, BoundedDenotationError> {
         let mut reps = Vec::new();
+        let mut visited = Vec::new();
         loop {
-            let mut visited = BTreeSet::new();
+            visited.fill(0);
             let Some(eq) = self.find_transport_rewrite(stmt, rem, &mut visited)? else {
                 break;
             };
@@ -32,9 +46,9 @@ impl Denotation {
         &mut self,
         term: TermHandle,
         rem: &mut u64,
-        visited: &mut BTreeSet<u32>,
+        visited: &mut Vec<u64>,
     ) -> Result<Option<Equation>, BoundedDenotationError> {
-        if !visited.insert(term.arena_index()) {
+        if !mark_visited(visited, term.arena_index()) {
             return Ok(None);
         }
         let Some(r) = rem.checked_sub(1) else {
@@ -150,59 +164,36 @@ impl Denotation {
                     self.closed_math_value(a1),
                     self.closed_math_value(argument),
                 )
-                && self.math_literal(lo.clone())? == a0
-                && self.math_literal(mv.clone())? == a1
-                && self.math_literal(x.clone())? == argument
-                && let Some((_, target, evidence)) = self.wrap_range_numeral_eq(&lo, &mv, &x)?
             {
-                let int = self.integer_constant()?;
-                return Ok(Some(Equation {
-                    carrier: int,
-                    from: term,
-                    to: target,
-                    evidence,
-                }));
-            }
-        }
-        // Closed `int_wrap_range lo modulus x = x` when `lo <= x < lo + modulus`.
-        if let Term::Apply {
-            function: inner_fn,
-            argument: mid_arg,
-        } = self.arena.get(function)
-            && let Term::Apply {
-                function: head3,
-                argument: first_arg,
-            } = self.arena.get(inner_fn)
-            && let Term::Constant {
-                declaration: decl3, ..
-            } = self.arena.get(head3)
-            && self
-                .tables
-                .integer_theory
-                .div_ops()
-                .is_some_and(|ops| decl3 == ops.int_wrap_range)
-            && let (Some(lo_v), Some(mod_v), Some(x_v)) = (
-                self.closed_math_value(first_arg),
-                self.closed_math_value(mid_arg),
-                self.closed_math_value(argument),
-            )
-            && !mod_v.is_negative()
-            && !mod_v.is_zero()
-            && lo_v <= x_v
-        {
-            let hi_v = lo_v.add(&mod_v);
-            if x_v < hi_v
-                && let Some(evidence) = self.prove_closed_int_wrap_range_id(
-                    &lo_v, &mod_v, &x_v, first_arg, mid_arg, argument,
-                )?
-            {
-                let int = self.integer_constant()?;
-                return Ok(Some(Equation {
-                    carrier: int,
-                    from: term,
-                    to: argument,
-                    evidence,
-                }));
+                if self.math_literal(lo.clone())? == a0
+                    && self.math_literal(mv.clone())? == a1
+                    && self.math_literal(x.clone())? == argument
+                    && let Some((_, target, evidence)) = self.wrap_range_numeral_eq(&lo, &mv, &x)?
+                {
+                    let int = self.integer_constant()?;
+                    return Ok(Some(Equation {
+                        carrier: int,
+                        from: term,
+                        to: target,
+                        evidence,
+                    }));
+                }
+                // Closed `int_wrap_range lo modulus x = x` when `lo <= x < lo + modulus`.
+                if !mv.is_negative() && !mv.is_zero() && lo <= x {
+                    let hi_v = lo.add(&mv);
+                    if x < hi_v
+                        && let Some(evidence) =
+                            self.prove_closed_int_wrap_range_id(&lo, &mv, &x, a0, a1, argument)?
+                    {
+                        let int = self.integer_constant()?;
+                        return Ok(Some(Equation {
+                            carrier: int,
+                            from: term,
+                            to: argument,
+                            evidence,
+                        }));
+                    }
+                }
             }
         }
         let Term::Apply {

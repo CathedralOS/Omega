@@ -1,0 +1,218 @@
+public data IeeeMeaningKind [copy] {
+    case NaN;
+    case NegInf;
+    case PosInf;
+    case NegZero;
+    case Finite;
+}
+
+public data IeeeFloatParts [copy] {
+    raw_bits: u64;
+    kind: IeeeMeaningKind;
+    finite_negative: bool;
+    finite_magnitude: u64;
+}
+
+public data NumeralCtor [copy] {
+    case Zero;
+    case Double;
+    case Odd;
+    case Negate;
+}
+
+public data NumeralDecl [copy] {
+    ctor: NumeralCtor;
+    prev_slot: u64;
+}
+
+public data AdoptedNumeral [copy] {
+    valid: bool;
+    value: i64;
+}
+
+public machine classify_f32_parts(
+    bits: u32
+) -> IeeeFloatParts {
+    let raw: u64 = bits as u64;
+    let sign: bool = ((bits >> 31u8) & 1u32) != 0u32;
+    let exp_all_ones: bool = ((bits >> 23u8) & 255u32) == 255u32;
+    let frac_nonzero: bool = (bits & 8388607u32) != 0u32;
+    let mag: u64 = (bits & 2147483647u32) as u64;
+    match exp_all_ones {
+        true ->
+            match frac_nonzero {
+                true -> IeeeFloatParts {
+                        raw_bits: raw,
+                        kind: IeeeMeaningKind::NaN,
+                        finite_negative: false,
+                        finite_magnitude: 0u64
+                    },
+                false ->
+                    match sign {
+                        true -> IeeeFloatParts {
+                                raw_bits: raw,
+                                kind: IeeeMeaningKind::NegInf,
+                                finite_negative: false,
+                                finite_magnitude: 0u64
+                            },
+                        false -> IeeeFloatParts {
+                                raw_bits: raw,
+                                kind: IeeeMeaningKind::PosInf,
+                                finite_negative: false,
+                                finite_magnitude: 0u64
+                            }
+                    }
+            },
+        false ->
+            match mag == 0u64 {
+                true ->
+                    match sign {
+                        true -> IeeeFloatParts {
+                                raw_bits: raw,
+                                kind: IeeeMeaningKind::NegZero,
+                                finite_negative: false,
+                                finite_magnitude: 0u64
+                            },
+                        false -> IeeeFloatParts {
+                                raw_bits: raw,
+                                kind: IeeeMeaningKind::Finite,
+                                finite_negative: false,
+                                finite_magnitude: 0u64
+                            }
+                    },
+                false -> IeeeFloatParts {
+                        raw_bits: raw,
+                        kind: IeeeMeaningKind::Finite,
+                        finite_negative: sign,
+                        finite_magnitude: mag
+                    }
+            }
+    }
+}
+
+public machine classify_f64_parts(
+    bits: u64
+) -> IeeeFloatParts {
+    let sign: bool = ((bits >> 63u8) & 1u64) != 0u64;
+    let exp_all_ones: bool = ((bits >> 52u8) & 2047u64) == 2047u64;
+    let frac_nonzero: bool = (bits & 4503599627370495u64) != 0u64;
+    let mag: u64 = bits & 9223372036854775807u64;
+    match exp_all_ones {
+        true ->
+            match frac_nonzero {
+                true -> IeeeFloatParts {
+                        raw_bits: bits,
+                        kind: IeeeMeaningKind::NaN,
+                        finite_negative: false,
+                        finite_magnitude: 0u64
+                    },
+                false ->
+                    match sign {
+                        true -> IeeeFloatParts {
+                                raw_bits: bits,
+                                kind: IeeeMeaningKind::NegInf,
+                                finite_negative: false,
+                                finite_magnitude: 0u64
+                            },
+                        false -> IeeeFloatParts {
+                                raw_bits: bits,
+                                kind: IeeeMeaningKind::PosInf,
+                                finite_negative: false,
+                                finite_magnitude: 0u64
+                            }
+                    }
+            },
+        false ->
+            match mag == 0u64 {
+                true ->
+                    match sign {
+                        true -> IeeeFloatParts {
+                                raw_bits: bits,
+                                kind: IeeeMeaningKind::NegZero,
+                                finite_negative: false,
+                                finite_magnitude: 0u64
+                            },
+                        false -> IeeeFloatParts {
+                                raw_bits: bits,
+                                kind: IeeeMeaningKind::Finite,
+                                finite_negative: false,
+                                finite_magnitude: 0u64
+                            }
+                    },
+                false -> IeeeFloatParts {
+                        raw_bits: bits,
+                        kind: IeeeMeaningKind::Finite,
+                        finite_negative: sign,
+                        finite_magnitude: mag
+                    }
+            }
+    }
+}
+
+machine adopt_step(
+    decls: @[NumeralDecl],
+    vals: @mutable [AdoptedNumeral],
+    index: u64
+)
+    requires index <= decls.length && decls.length <= vals.length
+    terminates by decls.length - index
+{
+    match index == decls.length {
+        true -> {
+        },
+        false -> {
+            let d: NumeralDecl = decls[index];
+            let entry: AdoptedNumeral = match d.ctor {
+                NumeralCtor::Zero -> AdoptedNumeral { valid: true, value: 0i64 },
+                NumeralCtor::Double ->
+                    match d.prev_slot >= index {
+                        true -> AdoptedNumeral { valid: false, value: 0i64 },
+                        false -> {
+                            let prev: AdoptedNumeral = vals[d.prev_slot];
+                            match prev.valid && prev.value > 0i64 && prev.value <= 1000000000i64 {
+                                true -> AdoptedNumeral { valid: true, value: prev.value + prev.value },
+                                false -> AdoptedNumeral { valid: false, value: 0i64 }
+                            }
+                        }
+                    },
+                NumeralCtor::Odd ->
+                    match d.prev_slot >= index {
+                        true -> AdoptedNumeral { valid: false, value: 0i64 },
+                        false -> {
+                            let prev: AdoptedNumeral = vals[d.prev_slot];
+                            match prev.valid && prev.value >= 0i64 && prev.value <= 1000000000i64 {
+                                true -> AdoptedNumeral { valid: true, value: prev.value + prev.value + 1i64 },
+                                false -> AdoptedNumeral { valid: false, value: 0i64 }
+                            }
+                        }
+                    },
+                NumeralCtor::Negate ->
+                    match d.prev_slot >= index {
+                        true -> AdoptedNumeral { valid: false, value: 0i64 },
+                        false -> {
+                            let prev: AdoptedNumeral = vals[d.prev_slot];
+                            match prev.valid && prev.value > 0i64 && prev.value <= 1000000000i64 {
+                                true -> AdoptedNumeral { valid: true, value: -prev.value },
+                                false -> AdoptedNumeral { valid: false, value: 0i64 }
+                            }
+                        }
+                    }
+            };
+            vals[index] = entry;
+            adopt_step(decls, vals, index + 1u64)
+        }
+    }
+}
+
+public machine adopt_numerals(
+    decls: @[NumeralDecl],
+    vals: @mutable [AdoptedNumeral]
+) -> bool {
+    match decls.length > vals.length {
+        true -> false,
+        false -> {
+            adopt_step(decls, vals, 0u64);
+            true
+        }
+    }
+}

@@ -1,0 +1,176 @@
+use ieee_and_numerals.omg as ian;
+use transport_rewrite.omg as tr;
+
+public trait BoundedDenotationCoreTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_ieee_float_parts_and_numeral_adoption()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // f32: +0.0, -0.0, +Inf, -Inf, qNaN, -1.0 (0xbf80_0000 = 3212836864)
+    let pz: |ian|::IeeeFloatParts = |ian|::classify_f32_parts(0u32);
+    require_true(
+        match pz.kind {
+            |ian|::IeeeMeaningKind::Finite -> true,
+            _ -> false
+        }
+    );
+    require_true(!pz.finite_negative && pz.finite_magnitude == 0u64);
+
+    let nz: |ian|::IeeeFloatParts = |ian|::classify_f32_parts(2147483648u32);
+    require_true(
+        match nz.kind {
+            |ian|::IeeeMeaningKind::NegZero -> true,
+            _ -> false
+        }
+    );
+
+    let nan32: |ian|::IeeeFloatParts = |ian|::classify_f32_parts(2143289345u32);
+    require_true(
+        match nan32.kind {
+            |ian|::IeeeMeaningKind::NaN -> true,
+            _ -> false
+        }
+    );
+
+    let neg1: |ian|::IeeeFloatParts = |ian|::classify_f32_parts(3212836864u32);
+    require_true(
+        match neg1.kind {
+            |ian|::IeeeMeaningKind::Finite -> true,
+            _ -> false
+        }
+    );
+    require_true(neg1.finite_negative && neg1.finite_magnitude == 1065353216u64);
+
+    // f64: -Inf (0xfff0_0000_0000_0000 = 18442240474082181120)
+    let ninf64: |ian|::IeeeFloatParts = |ian|::classify_f64_parts(18442240474082181120u64);
+    require_true(
+        match ninf64.kind {
+            |ian|::IeeeMeaningKind::NegInf -> true,
+            _ -> false
+        }
+    );
+
+    // Numeral adoption:
+    // 0: Zero -> 0
+    // 1: Odd(0) -> 1
+    // 2: Double(1) -> 2
+    // 3: Odd(2) -> 5
+    // 4: Negate(3) -> -5
+    // 5: Double(0) -> invalid (Double requires strictly positive prev!)
+    let decls: [|ian|::NumeralDecl; 6] = [
+        |ian|::NumeralDecl { ctor: |ian|::NumeralCtor::Zero, prev_slot: 0u64 },
+        |ian|::NumeralDecl { ctor: |ian|::NumeralCtor::Odd, prev_slot: 0u64 },
+        |ian|::NumeralDecl { ctor: |ian|::NumeralCtor::Double, prev_slot: 1u64 },
+        |ian|::NumeralDecl { ctor: |ian|::NumeralCtor::Odd, prev_slot: 2u64 },
+        |ian|::NumeralDecl { ctor: |ian|::NumeralCtor::Negate, prev_slot: 3u64 },
+        |ian|::NumeralDecl { ctor: |ian|::NumeralCtor::Double, prev_slot: 0u64 }
+    ];
+    mutable vals: [|ian|::AdoptedNumeral; 6] = zero_value::<[|ian|::AdoptedNumeral; 6]>();
+    require_true(|ian|::adopt_numerals(@decls[..], @mutable vals[..]));
+    require_true(vals[0u64].valid && vals[0u64].value == 0i64);
+    require_true(vals[1u64].valid && vals[1u64].value == 1i64);
+    require_true(vals[2u64].valid && vals[2u64].value == 2i64);
+    require_true(vals[3u64].valid && vals[3u64].value == 5i64);
+    require_true(vals[4u64].valid && vals[4u64].value == -5i64);
+    require_true(!vals[5u64].valid);
+}
+
+public machine test_transport_bitset_dfs_and_split_atom()
+    satisfies BoundedDenotationCoreTests::run
+    crashes? Trap
+{
+    // Shared DAG:
+    // 0: Atom
+    // 1: Apply2(0, 0) (node 0 visited ONCE via flat bitset!)
+    // 2: WrapRangeInBounds(child=0, lo=0, modulus=256, x=42) -> rewrites to 0!
+    // 3: Apply2(1, 2)
+    let nodes: [|tr|::TermNode; 4] = [
+        |tr|::TermNode {
+            kind: |tr|::TermNodeKind::Atom,
+            child_a: 0u64,
+            child_b: 0u64,
+            lo: 0i64,
+            modulus: 0i64,
+            x: 0i64
+        },
+        |tr|::TermNode {
+            kind: |tr|::TermNodeKind::Apply2,
+            child_a: 0u64,
+            child_b: 0u64,
+            lo: 0i64,
+            modulus: 0i64,
+            x: 0i64
+        },
+        |tr|::TermNode {
+            kind: |tr|::TermNodeKind::WrapRangeInBounds,
+            child_a: 0u64,
+            child_b: 0u64,
+            lo: 0i64,
+            modulus: 256i64,
+            x: 42i64
+        },
+        |tr|::TermNode {
+            kind: |tr|::TermNodeKind::Apply2,
+            child_a: 1u64,
+            child_b: 2u64,
+            lo: 0i64,
+            modulus: 0i64,
+            x: 0i64
+        }
+    ];
+    mutable visited: [u64; 2] = zero_value::<[u64; 2]>();
+    mutable work_node: [u64; 16] = zero_value::<[u64; 16]>();
+    mutable work_phase: [u8; 16] = zero_value::<[u8; 16]>();
+    let hit: |tr|::RewriteHit = |tr|::find_transport_rewrite(@nodes[..], 3u64, @mutable visited[..], @mutable work_node[..], @mutable work_phase[..]);
+    require_true(hit.found);
+    require_true(hit.from_node == 2u64);
+    require_true(hit.to_node == 0u64);
+    // Visits nodes 3, 1, 0 (once!), 2 -> exactly 4 steps!
+    require_true(hit.steps_used == 4u64);
+
+    // Split atom: ctx has (a == true), (a == b), (c == d) -> first unfixed atom is b!
+    let ctx: [|tr|::CtxBoolEq; 3] = [
+        |tr|::CtxBoolEq {
+            is_two_carrier: true,
+            lhs_is_lit: false,
+            rhs_is_lit: true,
+            lhs_atom: 10u64,
+            rhs_atom: 0u64
+        },
+        |tr|::CtxBoolEq {
+            is_two_carrier: true,
+            lhs_is_lit: false,
+            rhs_is_lit: false,
+            lhs_atom: 10u64,
+            rhs_atom: 20u64
+        },
+        |tr|::CtxBoolEq {
+            is_two_carrier: true,
+            lhs_is_lit: false,
+            rhs_is_lit: false,
+            lhs_atom: 30u64,
+            rhs_atom: 40u64
+        }
+    ];
+    let sp: |tr|::SplitAtomResult = |tr|::pick_two_split_atom(@ctx[..], 99u64, true);
+    require_true(sp.found && sp.atom == 20u64);
+}
