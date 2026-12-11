@@ -53,14 +53,13 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
         else {
             return Ok(());
         };
+        let root_place = crate::boundary::values::StructuralRuntimePlace {
+            opaque_identity: root.opaque_identity,
+            path: root.path.clone(),
+        };
         let mut groups = Vec::new();
-        for cell in self
-            .keys()
-            .filter(|cell| cell.parent.opaque_identity == root.opaque_identity)
-        {
-            let Some(path) = cell.parent.path.strip_prefix(root.path.as_slice()) else {
-                continue;
-            };
+        for (cell, _) in crate::storage::structural_storage::cells(self, &root_place) {
+            let path = &cell.parent.path[root.path.len()..];
             let parent = crate::engine::custody::resolve_structural_path_type(
                 &execution.structural_types(),
                 root.structural_type,
@@ -74,7 +73,9 @@ impl ScalarStorageRows<StructuralScalarRuntimeField> {
             }
         }
         if groups.len() > 1 {
-            groups.sort_unstable();
+            if !groups.is_sorted() {
+                groups.sort_unstable();
+            }
             groups.dedup();
         }
         for (parent, key) in groups {

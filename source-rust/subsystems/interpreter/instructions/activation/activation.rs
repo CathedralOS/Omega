@@ -47,7 +47,9 @@ impl ParkSites {
                     )
                 })
                 .collect();
-            sites.sort_unstable_by_key(|site| site.0);
+            if !sites.is_sorted_by_key(|site| site.0) {
+                sites.sort_unstable_by_key(|site| site.0);
+            }
             sites
         });
         let index = sites

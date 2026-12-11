@@ -342,11 +342,40 @@ impl ArrayInitialization {
             if length == 0 {
                 return Ok(false);
             }
-            let mut indices = Vec::new();
-            for child in crate::storage::structural_storage::cells(&self.rows, &home)
+            let child_cells = crate::storage::structural_storage::cells(&self.rows, &home)
                 .map(|(key, _)| key)
-                .chain(crate::storage::structural_storage::cells(bytes, &home).map(|(key, _)| key))
-            {
+                .chain(crate::storage::structural_storage::cells(bytes, &home).map(|(key, _)| key));
+            if length <= 64 {
+                let mut seen_mask = 0u64;
+                for child in child_cells {
+                    if let Some(StructuralPathSegment::FixedIndex(element_index)) =
+                        child.path.get(home.path.len())
+                    {
+                        if *element_index >= length {
+                            return Err(malformed());
+                        }
+                        seen_mask |= 1u64 << *element_index;
+                    }
+                }
+                if u64::from(seen_mask.count_ones()) != length {
+                    return Ok(false);
+                }
+                for element_index in 0..length {
+                    let mut path = Vec::with_capacity(home.path.len() + 1);
+                    path.extend_from_slice(&home.path);
+                    path.push(StructuralPathSegment::FixedIndex(element_index));
+                    pending.push((
+                        StructuralRuntimePlace {
+                            opaque_identity: home.opaque_identity,
+                            path,
+                        },
+                        element,
+                    ));
+                }
+                continue;
+            }
+            let mut indices = Vec::new();
+            for child in child_cells {
                 if let Some(StructuralPathSegment::FixedIndex(index)) =
                     child.path.get(home.path.len())
                 {
@@ -357,7 +386,9 @@ impl ArrayInitialization {
                 }
             }
             if indices.len() > 1 {
-                indices.sort_unstable();
+                if !indices.is_sorted() {
+                    indices.sort_unstable();
+                }
                 indices.dedup();
             }
             if u64::try_from(indices.len()).ok() != Some(length) {

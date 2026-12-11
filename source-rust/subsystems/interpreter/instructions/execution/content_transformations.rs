@@ -79,10 +79,19 @@ impl TerminalExecution<'_> {
             let selected = ConstructorValue::resolve(self, parent)?;
             if let ConstructorValue::Access(value) = &selected
                 && (crate::engine::custody::has_live_loan(self.reference_referents.as_map(), value)
-                    || self.reference_referents.keys().any(|carrier| {
-                        carrier.opaque_identity == value.opaque_identity
-                            && structural_paths_may_overlap(&carrier.path, &value.path)
-                    }))
+                    || self
+                        .reference_referents
+                        .as_map()
+                        .range(
+                            crate::boundary::values::StructuralRuntimePlace {
+                                opaque_identity: value.opaque_identity,
+                                path: Vec::new(),
+                            }..,
+                        )
+                        .take_while(|(carrier, _)| carrier.opaque_identity == value.opaque_identity)
+                        .any(|(carrier, _)| {
+                            structural_paths_may_overlap(&carrier.path, &value.path)
+                        }))
             {
                 return Err(TerminalInterpretError::ContentTransformationMismatch(
                     "content parent retains a live loan or resident reference descriptor",
@@ -125,15 +134,9 @@ impl TerminalExecution<'_> {
                 }
                 actual.push(*identity);
             }
-            let frontier_start = terminal_psi::StructuralAffineDiscard {
-                place: parent.place,
-                path: Vec::new(),
-                structural_type: semantic_vocabulary::StructuralTypeId::new(1)
-                    .expect("1 is nonzero"),
-            };
             if self
                 .live_affine_frontier
-                .range(frontier_start..)
+                .range(crate::engine::custody::frontier_place_start(parent.place)..)
                 .take_while(|entry| entry.place == parent.place)
                 .any(|entry| structural_paths_may_overlap(&entry.path, &parent.path))
             {

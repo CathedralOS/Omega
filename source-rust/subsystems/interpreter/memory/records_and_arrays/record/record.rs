@@ -220,7 +220,9 @@ impl TerminalExecution<'_> {
             }
         }
         if value.projected_qualifications.len() > 1 {
-            value.projected_qualifications.sort();
+            if !value.projected_qualifications.is_sorted() {
+                value.projected_qualifications.sort();
+            }
             value.projected_qualifications.dedup();
         }
         storage.validate_projected_memberships(

@@ -647,7 +647,11 @@ impl TerminalExecution<'_> {
                 .map_err(|error| failure("receiving memberships", error))?
         };
         let mut frontier = self.live_affine_frontier.clone();
-        frontier.retain(|entry| entry.place != value.place);
+        crate::engine::custody::remove_frontier_entries_for_place(
+            &mut frontier,
+            value.place,
+            |_| true,
+        );
         self.restore_store_frontier(&mut frontier, destination, path, &hole, field_type)
             .map_err(|error| failure("restoration frontier", error))?;
         let mut claims = self.live_claims.clone();

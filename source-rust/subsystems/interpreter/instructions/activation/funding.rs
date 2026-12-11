@@ -41,7 +41,9 @@ impl<'a> FrameTable<'a> {
             indexed.push((frame.identity, ordinal, frame, peak));
         }
         // Match `BTreeMap::from_iter` last-wins semantics for duplicate identities.
-        indexed.sort_unstable_by_key(|&(id, ordinal, _, _)| (id, ordinal));
+        if !indexed.is_sorted_by_key(|&(id, ordinal, _, _)| (id, ordinal)) {
+            indexed.sort_unstable_by_key(|&(id, ordinal, _, _)| (id, ordinal));
+        }
         let mut ids = Vec::with_capacity(indexed.len());
         let mut frames = Vec::with_capacity(indexed.len());
         let mut sizes = Vec::with_capacity(indexed.len());
