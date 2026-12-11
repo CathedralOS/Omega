@@ -1,0 +1,1135 @@
+// Bounded package source-closure traversal, custody reconciliation, alias uniqueness
+// validation, cycle detection, and BFS shortest dependency explanation paths.
+// Mirrors `source-rust/subsystems/package-manager/dependencies/`:
+//   - `declarations/dependencies/read/aliases.rs`
+//   - `graph/reconcile/reconcile.rs`
+//   - `graph/reconcile/dependency_paths.rs`
+//   - `graph/reconcile/errors.rs`
+//   - `graph/reconcile/resolved_closure.rs`
+
+public const MAX_PACKAGES: u64 = 16u64;
+public const MAX_EDGES: u64 = 32u64;
+public const NONE_IDX: u64 = 18446744073709551615u64;
+
+public const PURPOSE_PRODUCT: u8 = 0u8;
+public const PURPOSE_BUILD: u8 = 1u8;
+
+public const ROLE_PACKAGE: u8 = 0u8;
+public const ROLE_APPLICATION: u8 = 1u8;
+
+// Alias uniqueness validation statuses (`aliases.rs`).
+public const ALIAS_OK: u8 = 0u8;
+public const ALIAS_ERR_COUNT_MISMATCH: u8 = 1u8;
+public const ALIAS_ERR_DUPLICATE: u8 = 2u8;
+
+// Reconciliation statuses (`errors.rs`).
+public const RECONCILE_OK: u8 = 0u8;
+public const RECONCILE_ERR_LIMIT_PACKAGES: u8 = 1u8;
+public const RECONCILE_ERR_LIMIT_REQUESTS: u8 = 2u8;
+public const RECONCILE_ERR_LIMIT_DEPTH: u8 = 3u8;
+public const RECONCILE_ERR_INVALID_ROLE: u8 = 4u8;
+public const RECONCILE_ERR_INVALID_ALIASES: u8 = 5u8;
+public const RECONCILE_ERR_CONFLICTING_CUSTODY: u8 = 6u8;
+public const RECONCILE_ERR_CYCLE: u8 = 7u8;
+
+public data AliasInput [copy] {
+    has_explicit: bool;
+    explicit_alias_id: u32;
+}
+
+public data AliasValidationResult [copy] {
+    status: u8;
+    first_occurrence: u64;
+    conflicting_occurrence: u64;
+    dup_alias_id: u32;
+}
+
+public data ClosureLimits [copy] {
+    max_packages: u64;
+    max_dependency_requests: u64;
+    max_depth: u64;
+}
+
+public data PackageCustodyInput [copy] {
+    key_id: u32;
+    package_name_id: u32;
+    role: u8;
+    custody_hash: u64;
+    edges_start: u64;
+    edges_len: u64;
+}
+
+public data DependencyEdgeInput [copy] {
+    purpose: u8;
+    has_explicit_alias: bool;
+    explicit_alias_id: u32;
+    resolved_custody_idx: u64;
+}
+
+public data ResolvedEdge [copy] {
+    requester_key: u32;
+    purpose: u8;
+    dependency_index: u64;
+    alias_id: u32;
+    target_key: u32;
+}
+
+public data AcceptedNode [copy] {
+    key_id: u32;
+    custody_hash: u64;
+    depth: u64;
+    edges_start: u64;
+    edges_len: u64;
+    has_conflict: bool;
+}
+
+public data ReconcileResult [copy] {
+    status: u8;
+    package_count: u64;
+    edge_count: u64;
+    conflict_key: u32;
+    first_dup_occ: u64;
+    second_dup_occ: u64;
+}
+
+public data PredecessorEntry [copy] {
+    present: bool;
+    requester_pos: u64;
+    edge_idx: u64;
+}
+
+public data PathExtractResult [copy] {
+    found: bool;
+    step_count: u64;
+}
+
+// ---- aliases.rs: requester-local dependency alias uniqueness ----
+
+machine resolve_alias_id(
+    inp: AliasInput,
+    selected_pkg_name: u32
+) -> u32 {
+    match inp.has_explicit {
+        true -> inp.explicit_alias_id,
+        false -> selected_pkg_name
+    }
+}
+
+machine find_prior_alias_loop(
+    inputs: @[AliasInput],
+    selected_names: @[u32],
+    idx: u64,
+    limit: u64,
+    target_alias: u32
+) -> u64
+    requires limit <= inputs.length && limit <= selected_names.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    transition idx >= limit {
+        true -> NONE_IDX,
+        false ->
+            match resolve_alias_id(inputs[idx], selected_names[idx]) == target_alias {
+                true -> idx,
+                false -> find_prior_alias_loop(inputs, selected_names, idx + 1u64, limit, target_alias)
+            }
+    }
+}
+
+machine validate_aliases_loop(
+    inputs: @[AliasInput],
+    selected_names: @[u32],
+    idx: u64,
+    count: u64
+) -> AliasValidationResult
+    requires count <= inputs.length && count <= selected_names.length
+    requires idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> AliasValidationResult {
+                status: ALIAS_OK,
+                first_occurrence: 0u64,
+                conflicting_occurrence: 0u64,
+                dup_alias_id: 0u32
+            },
+        false -> {
+            let alias_id: u32 = resolve_alias_id(inputs[idx], selected_names[idx]);
+            let prior: u64 = find_prior_alias_loop(inputs, selected_names, 0u64, idx, alias_id);
+            match prior != NONE_IDX {
+                true -> AliasValidationResult {
+                        status: ALIAS_ERR_DUPLICATE,
+                        first_occurrence: prior,
+                        conflicting_occurrence: idx,
+                        dup_alias_id: alias_id
+                    },
+                false -> validate_aliases_loop(inputs, selected_names, idx + 1u64, count)
+            }
+        }
+    }
+}
+
+public machine validate_alias_uniqueness(
+    inputs: @[AliasInput],
+    input_count: u64,
+    selected_names: @[u32],
+    selected_count: u64
+) -> AliasValidationResult
+    requires input_count <= inputs.length
+    requires selected_count <= selected_names.length
+{
+    match input_count != selected_count {
+        true ->
+            AliasValidationResult {
+                status: ALIAS_ERR_COUNT_MISMATCH,
+                first_occurrence: input_count,
+                conflicting_occurrence: selected_count,
+                dup_alias_id: 0u32
+            },
+        false ->
+            match input_count <= 1u64 {
+                true -> AliasValidationResult {
+                        status: ALIAS_OK,
+                        first_occurrence: 0u64,
+                        conflicting_occurrence: 0u64,
+                        dup_alias_id: 0u32
+                    },
+                false -> validate_aliases_loop(inputs, selected_names, 0u64, input_count)
+            }
+    }
+}
+
+// ---- reconcile.rs: bounded source-closure traversal & reconciliation ----
+
+machine find_node_by_key_loop(
+    nodes: @[AcceptedNode],
+    idx: u64,
+    count: u64,
+    key_id: u32
+) -> u64
+    requires count <= nodes.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> NONE_IDX,
+        false ->
+            match nodes[idx].key_id == key_id {
+                true -> idx,
+                false -> find_node_by_key_loop(nodes, idx + 1u64, count, key_id)
+            }
+    }
+}
+
+machine find_conflict_loop(
+    nodes: @[AcceptedNode],
+    idx: u64,
+    count: u64
+) -> u64
+    requires count <= nodes.length && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> NONE_IDX,
+        false ->
+            match nodes[idx].has_conflict {
+                true -> idx,
+                false -> find_conflict_loop(nodes, idx + 1u64, count)
+            }
+    }
+}
+
+// Kahn's algorithm cycle detection over `nodes[0..pkg_count]` and `edges[0..edge_count]`.
+machine compute_indegrees_loop(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    e_idx: u64,
+    edge_count: u64,
+    indeg: @mutable [u64; 16]
+)
+    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires edge_count <= edges.length && e_idx <= edge_count
+    terminates by edge_count - e_idx
+{
+    transition e_idx >= edge_count {
+        true -> {
+        },
+        false -> {
+            let t_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, edges[e_idx].target_key);
+            match t_pos < MAX_PACKAGES && indeg[t_pos] < MAX_EDGES {
+                true -> {
+                    indeg[t_pos] = indeg[t_pos] + 1u64;
+                },
+                false -> {
+                }
+            };
+            compute_indegrees_loop(nodes, pkg_count, edges, e_idx + 1u64, edge_count, indeg)
+        }
+    }
+}
+
+machine find_zero_indeg_loop(
+    indeg: @[u64; 16],
+    done: @[bool; 16],
+    idx: u64,
+    pkg_count: u64
+) -> u64
+    requires pkg_count <= MAX_PACKAGES && idx <= pkg_count
+    terminates by pkg_count - idx
+{
+    transition idx >= pkg_count {
+        true -> NONE_IDX,
+        false ->
+            match !done[idx] && indeg[idx] == 0u64 {
+                true -> idx,
+                false -> find_zero_indeg_loop(indeg, done, idx + 1u64, pkg_count)
+            }
+    }
+}
+
+machine dec_neighbors_loop(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    e_start: u64,
+    e_idx: u64,
+    e_len: u64,
+    indeg: @mutable [u64; 16]
+)
+    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires e_start <= edges.length && e_len <= edges.length - e_start && e_idx <= e_len
+    terminates by e_len - e_idx
+{
+    transition e_idx >= e_len {
+        true -> {
+        },
+        false -> {
+            let t_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, edges[e_start + e_idx].target_key);
+            match t_pos < MAX_PACKAGES && indeg[t_pos] > 0u64 {
+                true -> {
+                    indeg[t_pos] = indeg[t_pos] - 1u64;
+                },
+                false -> {
+                }
+            };
+            dec_neighbors_loop(nodes, pkg_count, edges, e_start, e_idx + 1u64, e_len, indeg)
+        }
+    }
+}
+
+machine kahn_pop_loop(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    indeg: @mutable [u64; 16],
+    done: @mutable [bool; 16],
+    remaining: u64
+) -> bool
+    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires remaining <= pkg_count
+    terminates by remaining
+{
+    transition remaining == 0u64 {
+        true -> false,
+        false -> {
+            let pick: u64 = find_zero_indeg_loop(indeg, done, 0u64, pkg_count);
+            match pick < pkg_count && pick < MAX_PACKAGES {
+                false -> true,
+                true -> {
+                    done[pick] = true;
+                    let es: u64 = nodes[pick].edges_start;
+                    let el: u64 = nodes[pick].edges_len;
+                    match es <= edges.length && el <= edges.length - es {
+                        true -> dec_neighbors_loop(nodes, pkg_count, edges, es, 0u64, el, indeg),
+                        false -> {
+                        }
+                    };
+                    kahn_pop_loop(nodes, pkg_count, edges, indeg, done, remaining - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine closure_has_cycle(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    edge_count: u64
+) -> bool
+    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires edge_count <= edges.length
+{
+    mutable indeg: [u64; 16];
+    mutable done: [bool; 16];
+    compute_indegrees_loop(nodes, pkg_count, edges, 0u64, edge_count, @mutable indeg);
+    kahn_pop_loop(nodes, pkg_count, edges, @mutable indeg, @mutable done, pkg_count)
+}
+
+// Per-requester scope alias validation over its emitted edges for a single `purpose`.
+machine find_dup_edge_alias_prior_loop(
+    edges: @[ResolvedEdge],
+    start: u64,
+    idx: u64,
+    limit: u64,
+    purpose: u8,
+    alias_id: u32
+) -> u64
+    requires start <= edges.length && limit <= edges.length - start && idx <= limit
+    terminates by limit - idx
+{
+    transition idx >= limit {
+        true -> NONE_IDX,
+        false -> {
+            let e: ResolvedEdge = edges[start + idx];
+            match e.purpose == purpose && e.alias_id == alias_id {
+                true -> e.dependency_index,
+                false -> find_dup_edge_alias_prior_loop(edges, start, idx + 1u64, limit, purpose, alias_id)
+            }
+        }
+    }
+}
+
+machine check_requester_aliases_loop(
+    edges: @[ResolvedEdge],
+    start: u64,
+    idx: u64,
+    len: u64
+) -> AliasValidationResult
+    requires start <= edges.length && len <= edges.length - start && idx <= len
+    terminates by len - idx
+{
+    transition idx >= len {
+        true -> AliasValidationResult {
+                status: ALIAS_OK,
+                first_occurrence: 0u64,
+                conflicting_occurrence: 0u64,
+                dup_alias_id: 0u32
+            },
+        false -> {
+            let e: ResolvedEdge = edges[start + idx];
+            let prior: u64 = match idx <= edges.length - start {
+                true -> find_dup_edge_alias_prior_loop(edges, start, 0u64, idx, e.purpose, e.alias_id),
+                false -> NONE_IDX
+            };
+            match prior != NONE_IDX {
+                true ->
+                    AliasValidationResult {
+                        status: ALIAS_ERR_DUPLICATE,
+                        first_occurrence: prior,
+                        conflicting_occurrence: e.dependency_index,
+                        dup_alias_id: e.alias_id
+                    },
+                false -> check_requester_aliases_loop(edges, start, idx + 1u64, len)
+            }
+        }
+    }
+}
+
+data StepState [copy] {
+    status: u8;
+    pkg_count: u64;
+    edge_count: u64;
+    req_count: u64;
+    q_tail: u64;
+    first_dup_occ: u64;
+    second_dup_occ: u64;
+}
+
+machine process_requester_edges_loop(
+    custodies: @[PackageCustodyInput],
+    dep_edges: @[DependencyEdgeInput],
+    req_node_idx: u64,
+    req_key: u32,
+    req_depth: u64,
+    in_start: u64,
+    in_idx: u64,
+    in_len: u64,
+    prod_occ: u64,
+    build_occ: u64,
+    limits: ClosureLimits,
+    nodes: @mutable [AcceptedNode; 16],
+    node_custody_idx: @mutable [u64; 16],
+    out_edges: @mutable [ResolvedEdge; 32],
+    queue: @mutable [u64; 16],
+    st: StepState
+) -> StepState
+    requires in_start <= dep_edges.length && in_len <= dep_edges.length - in_start && in_idx <= in_len
+    requires st.pkg_count <= MAX_PACKAGES && st.edge_count <= MAX_EDGES && st.q_tail <= MAX_PACKAGES
+    terminates by in_len - in_idx
+{
+    transition in_idx >= in_len {
+        true -> st,
+        false -> {
+            // Check request count ceiling before issuing work (matches `reconcile.rs:328-336`)
+            match st.req_count >= limits.max_dependency_requests {
+                true ->
+                    StepState {
+                        status: RECONCILE_ERR_LIMIT_REQUESTS,
+                        pkg_count: st.pkg_count,
+                        edge_count: st.edge_count,
+                        req_count: st.req_count,
+                        q_tail: st.q_tail,
+                        first_dup_occ: 0u64,
+                        second_dup_occ: 0u64
+                    },
+                false -> {
+                    // Check depth ceiling before issuing work (matches `reconcile.rs:337-343`)
+                    match req_depth >= limits.max_depth {
+                        true ->
+                            StepState {
+                                status: RECONCILE_ERR_LIMIT_DEPTH,
+                                pkg_count: st.pkg_count,
+                                edge_count: st.edge_count,
+                                req_count: st.req_count,
+                                q_tail: st.q_tail,
+                                first_dup_occ: 0u64,
+                                second_dup_occ: 0u64
+                            },
+                        false -> {
+                            let inp: DependencyEdgeInput = dep_edges[in_start + in_idx];
+                            match inp.resolved_custody_idx >= custodies.length {
+                                true ->
+                                    StepState {
+                                        status: RECONCILE_ERR_INVALID_ROLE,
+                                        pkg_count: st.pkg_count,
+                                        edge_count: st.edge_count,
+                                        req_count: st.req_count,
+                                        q_tail: st.q_tail,
+                                        first_dup_occ: 0u64,
+                                        second_dup_occ: 0u64
+                                    },
+                                false -> {
+                                    let child: PackageCustodyInput = custodies[inp.resolved_custody_idx];
+                                    match child.role != ROLE_PACKAGE {
+                                        true ->
+                                            StepState {
+                                                status: RECONCILE_ERR_INVALID_ROLE,
+                                                pkg_count: st.pkg_count,
+                                                edge_count: st.edge_count,
+                                                req_count: st.req_count,
+                                                q_tail: st.q_tail,
+                                                first_dup_occ: 0u64,
+                                                second_dup_occ: 0u64
+                                            },
+                                        false -> {
+                                            let dep_idx: u64 = match inp.purpose == PURPOSE_PRODUCT {
+                                                true -> prod_occ,
+                                                false -> build_occ
+                                            };
+                                            let next_prod: u64 = match inp.purpose == PURPOSE_PRODUCT && prod_occ < MAX_EDGES {
+                                                true -> prod_occ + 1u64,
+                                                false -> prod_occ
+                                            };
+                                            let next_build: u64 = match inp.purpose != PURPOSE_PRODUCT && build_occ < MAX_EDGES {
+                                                true -> build_occ + 1u64,
+                                                false -> build_occ
+                                            };
+                                            let alias_id: u32 = match inp.has_explicit_alias {
+                                                true -> inp.explicit_alias_id,
+                                                false -> child.package_name_id
+                                            };
+                                            match st.edge_count >= MAX_EDGES {
+                                                true ->
+                                                    StepState {
+                                                        status: RECONCILE_ERR_LIMIT_REQUESTS,
+                                                        pkg_count: st.pkg_count,
+                                                        edge_count: st.edge_count,
+                                                        req_count: st.req_count,
+                                                        q_tail: st.q_tail,
+                                                        first_dup_occ: 0u64,
+                                                        second_dup_occ: 0u64
+                                                    },
+                                                false -> {
+                                                    out_edges[st.edge_count] = ResolvedEdge {
+                                                        requester_key: req_key,
+                                                        purpose: inp.purpose,
+                                                        dependency_index: dep_idx,
+                                                        alias_id: alias_id,
+                                                        target_key: child.key_id
+                                                    };
+                                                    let existing: u64 = find_node_by_key_loop(@nodes[..], 0u64, st.pkg_count, child.key_id);
+                                                    match existing < st.pkg_count && existing < MAX_PACKAGES {
+                                                        true -> {
+                                                            match nodes[existing].custody_hash != child.custody_hash {
+                                                                true -> {
+                                                                    nodes[existing].has_conflict = true;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                            let nst: StepState = StepState {
+                                                                status: RECONCILE_OK,
+                                                                pkg_count: st.pkg_count,
+                                                                edge_count: st.edge_count + 1u64,
+                                                                req_count: st.req_count + 1u64,
+                                                                q_tail: st.q_tail,
+                                                                first_dup_occ: 0u64,
+                                                                second_dup_occ: 0u64
+                                                            };
+                                                            process_requester_edges_loop(
+                                                                custodies,
+                                                                dep_edges,
+                                                                req_node_idx,
+                                                                req_key,
+                                                                req_depth,
+                                                                in_start,
+                                                                in_idx + 1u64,
+                                                                in_len,
+                                                                next_prod,
+                                                                next_build,
+                                                                limits,
+                                                                nodes,
+                                                                node_custody_idx,
+                                                                out_edges,
+                                                                queue,
+                                                                nst
+                                                            )
+                                                        },
+                                                        false ->
+                                                            match st.pkg_count >= limits.max_packages || st.pkg_count >= MAX_PACKAGES || st.q_tail >= MAX_PACKAGES {
+                                                                true ->
+                                                                    StepState {
+                                                                        status: RECONCILE_ERR_LIMIT_PACKAGES,
+                                                                        pkg_count: st.pkg_count,
+                                                                        edge_count: st.edge_count,
+                                                                        req_count: st.req_count,
+                                                                        q_tail: st.q_tail,
+                                                                        first_dup_occ: 0u64,
+                                                                        second_dup_occ: 0u64
+                                                                    },
+                                                                false -> {
+                                                                    let new_idx: u64 = st.pkg_count;
+                                                                    nodes[new_idx] = AcceptedNode {
+                                                                        key_id: child.key_id,
+                                                                        custody_hash: child.custody_hash,
+                                                                        depth: req_depth + 1u64,
+                                                                        edges_start: 0u64,
+                                                                        edges_len: 0u64,
+                                                                        has_conflict: false
+                                                                    };
+                                                                    node_custody_idx[new_idx] = inp.resolved_custody_idx;
+                                                                    queue[st.q_tail] = new_idx;
+                                                                    let nst: StepState = StepState {
+                                                                        status: RECONCILE_OK,
+                                                                        pkg_count: new_idx + 1u64,
+                                                                        edge_count: st.edge_count + 1u64,
+                                                                        req_count: st.req_count + 1u64,
+                                                                        q_tail: st.q_tail + 1u64,
+                                                                        first_dup_occ: 0u64,
+                                                                        second_dup_occ: 0u64
+                                                                    };
+                                                                    process_requester_edges_loop(
+                                                                        custodies,
+                                                                        dep_edges,
+                                                                        req_node_idx,
+                                                                        req_key,
+                                                                        req_depth,
+                                                                        in_start,
+                                                                        in_idx + 1u64,
+                                                                        in_len,
+                                                                        next_prod,
+                                                                        next_build,
+                                                                        limits,
+                                                                        nodes,
+                                                                        node_custody_idx,
+                                                                        out_edges,
+                                                                        queue,
+                                                                        nst
+                                                                    )
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine bfs_reconcile_loop(
+    custodies: @[PackageCustodyInput],
+    dep_edges: @[DependencyEdgeInput],
+    limits: ClosureLimits,
+    nodes: @mutable [AcceptedNode; 16],
+    node_custody_idx: @mutable [u64; 16],
+    out_edges: @mutable [ResolvedEdge; 32],
+    queue: @mutable [u64; 16],
+    q_head: u64,
+    st: StepState
+) -> StepState
+    requires q_head <= MAX_PACKAGES
+    requires st.pkg_count <= MAX_PACKAGES && st.edge_count <= MAX_EDGES && st.q_tail <= MAX_PACKAGES
+    terminates by MAX_PACKAGES - q_head
+{
+    transition q_head >= st.q_tail || q_head >= MAX_PACKAGES {
+        true -> st,
+        false -> {
+            let req_node_idx: u64 = queue[q_head];
+            match req_node_idx >= st.pkg_count || req_node_idx >= MAX_PACKAGES {
+                true -> st,
+                false -> {
+                    let c_idx: u64 = node_custody_idx[req_node_idx];
+                    match c_idx >= custodies.length {
+                        true -> st,
+                        false -> {
+                            let req_c: PackageCustodyInput = custodies[c_idx];
+                            // Leaf fast path: 0 outgoing edges -> skip directly!
+                            match req_c.edges_len == 0u64 {
+                                true -> bfs_reconcile_loop(custodies, dep_edges, limits, nodes, node_custody_idx, out_edges, queue, q_head + 1u64, st),
+                                false ->
+                                    match req_c.edges_start <= dep_edges.length && req_c.edges_len <= dep_edges.length - req_c.edges_start {
+                                        false ->
+                                            StepState {
+                                                status: RECONCILE_ERR_LIMIT_REQUESTS,
+                                                pkg_count: st.pkg_count,
+                                                edge_count: st.edge_count,
+                                                req_count: st.req_count,
+                                                q_tail: st.q_tail,
+                                                first_dup_occ: 0u64,
+                                                second_dup_occ: 0u64
+                                            },
+                                        true -> {
+                                            let edge_start: u64 = st.edge_count;
+                                            let after: StepState = process_requester_edges_loop(
+                                                custodies,
+                                                dep_edges,
+                                                req_node_idx,
+                                                nodes[req_node_idx].key_id,
+                                                nodes[req_node_idx].depth,
+                                                req_c.edges_start,
+                                                0u64,
+                                                req_c.edges_len,
+                                                0u64,
+                                                0u64,
+                                                limits,
+                                                nodes,
+                                                node_custody_idx,
+                                                out_edges,
+                                                queue,
+                                                st
+                                            );
+                                            match after.status != RECONCILE_OK || after.edge_count < edge_start || after.edge_count > MAX_EDGES
+                                                    || after.pkg_count > MAX_PACKAGES || after.q_tail > MAX_PACKAGES {
+                                                true -> after,
+                                                false -> {
+                                                    let elen: u64 = after.edge_count - edge_start;
+                                                    let alias_res: AliasValidationResult = check_requester_aliases_loop(@out_edges[..], edge_start, 0u64, elen);
+                                                    match alias_res.status != ALIAS_OK {
+                                                        true ->
+                                                            StepState {
+                                                                status: RECONCILE_ERR_INVALID_ALIASES,
+                                                                pkg_count: after.pkg_count,
+                                                                edge_count: after.edge_count,
+                                                                req_count: after.req_count,
+                                                                q_tail: after.q_tail,
+                                                                first_dup_occ: alias_res.first_occurrence,
+                                                                second_dup_occ: alias_res.conflicting_occurrence
+                                                            },
+                                                        false -> {
+                                                            nodes[req_node_idx].edges_start = edge_start;
+                                                            nodes[req_node_idx].edges_len = elen;
+                                                            bfs_reconcile_loop(
+                                                                custodies,
+                                                                dep_edges,
+                                                                limits,
+                                                                nodes,
+                                                                node_custody_idx,
+                                                                out_edges,
+                                                                queue,
+                                                                q_head + 1u64,
+                                                                after
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reconcile_source_closure(
+    custodies: @[PackageCustodyInput],
+    root_custody_idx: u64,
+    dep_edges: @[DependencyEdgeInput],
+    limits: ClosureLimits,
+    nodes: @mutable [AcceptedNode; 16],
+    out_edges: @mutable [ResolvedEdge; 32]
+) -> ReconcileResult {
+    match limits.max_packages == 0u64 {
+        true ->
+            ReconcileResult {
+                status: RECONCILE_ERR_LIMIT_PACKAGES,
+                package_count: 0u64,
+                edge_count: 0u64,
+                conflict_key: 0u32,
+                first_dup_occ: 0u64,
+                second_dup_occ: 0u64
+            },
+        false ->
+            match root_custody_idx >= custodies.length {
+                true ->
+                    ReconcileResult {
+                        status: RECONCILE_ERR_INVALID_ROLE,
+                        package_count: 0u64,
+                        edge_count: 0u64,
+                        conflict_key: 0u32,
+                        first_dup_occ: 0u64,
+                        second_dup_occ: 0u64
+                    },
+                false -> {
+                    let root_c: PackageCustodyInput = custodies[root_custody_idx];
+                    nodes[0u64] = AcceptedNode {
+                        key_id: root_c.key_id,
+                        custody_hash: root_c.custody_hash,
+                        depth: 0u64,
+                        edges_start: 0u64,
+                        edges_len: 0u64,
+                        has_conflict: false
+                    };
+                    mutable node_custody_idx: [u64; 16];
+                    mutable queue: [u64; 16];
+                    node_custody_idx[0u64] = root_custody_idx;
+                    queue[0u64] = 0u64;
+                    let init_st: StepState = StepState {
+                        status: RECONCILE_OK,
+                        pkg_count: 1u64,
+                        edge_count: 0u64,
+                        req_count: 0u64,
+                        q_tail: 1u64,
+                        first_dup_occ: 0u64,
+                        second_dup_occ: 0u64
+                    };
+                    let fin: StepState = bfs_reconcile_loop(
+                        custodies,
+                        dep_edges,
+                        limits,
+                        nodes,
+                        @mutable node_custody_idx,
+                        out_edges,
+                        @mutable queue,
+                        0u64,
+                        init_st
+                    );
+                    match fin.status != RECONCILE_OK || fin.pkg_count > MAX_PACKAGES || fin.edge_count > MAX_EDGES {
+                        true ->
+                            ReconcileResult {
+                                status: fin.status,
+                                package_count: fin.pkg_count,
+                                edge_count: fin.edge_count,
+                                conflict_key: 0u32,
+                                first_dup_occ: fin.first_dup_occ,
+                                second_dup_occ: fin.second_dup_occ
+                            },
+                        false -> {
+                            let conflict_pos: u64 = find_conflict_loop(@nodes[..], 0u64, fin.pkg_count);
+                            match conflict_pos < fin.pkg_count && conflict_pos < MAX_PACKAGES {
+                                true ->
+                                    ReconcileResult {
+                                        status: RECONCILE_ERR_CONFLICTING_CUSTODY,
+                                        package_count: fin.pkg_count,
+                                        edge_count: fin.edge_count,
+                                        conflict_key: nodes[conflict_pos].key_id,
+                                        first_dup_occ: 0u64,
+                                        second_dup_occ: 0u64
+                                    },
+                                false ->
+                                    match closure_has_cycle(@nodes[..], fin.pkg_count, @out_edges[..], fin.edge_count) {
+                                        true ->
+                                            ReconcileResult {
+                                                status: RECONCILE_ERR_CYCLE,
+                                                package_count: fin.pkg_count,
+                                                edge_count: fin.edge_count,
+                                                conflict_key: 0u32,
+                                                first_dup_occ: 0u64,
+                                                second_dup_occ: 0u64
+                                            },
+                                        false ->
+                                            ReconcileResult {
+                                                status: RECONCILE_OK,
+                                                package_count: fin.pkg_count,
+                                                edge_count: fin.edge_count,
+                                                conflict_key: 0u32,
+                                                first_dup_occ: 0u64,
+                                                second_dup_occ: 0u64
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// ---- dependency_paths.rs: borrowed predecessor tree BFS shortest explanation paths ----
+
+machine clear_preds_loop(
+    preds: @mutable [PredecessorEntry; 16],
+    idx: u64
+)
+    requires idx <= MAX_PACKAGES
+    terminates by MAX_PACKAGES - idx
+{
+    transition idx >= MAX_PACKAGES {
+        true -> {
+        },
+        false -> {
+            preds[idx] = PredecessorEntry { present: false, requester_pos: 0u64, edge_idx: 0u64 };
+            clear_preds_loop(preds, idx + 1u64)
+        }
+    }
+}
+
+data BfsPathState [copy] {
+    q_tail: u64;
+    stopped: bool;
+}
+
+machine expand_node_edges_loop(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    req_pos: u64,
+    root_pos: u64,
+    has_stop: bool,
+    stop_pos: u64,
+    e_start: u64,
+    e_idx: u64,
+    e_len: u64,
+    preds: @mutable [PredecessorEntry; 16],
+    pending: @mutable [u64; 16],
+    st: BfsPathState
+) -> BfsPathState
+    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires e_start <= edges.length && e_len <= edges.length - e_start && e_idx <= e_len
+    requires st.q_tail <= MAX_PACKAGES
+    terminates by e_len - e_idx
+{
+    transition e_idx >= e_len || st.stopped {
+        true -> st,
+        false -> {
+            let t_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, edges[e_start + e_idx].target_key);
+            match t_pos >= pkg_count || t_pos >= MAX_PACKAGES || t_pos == root_pos || preds[t_pos].present {
+                true -> expand_node_edges_loop(nodes, pkg_count, edges, req_pos, root_pos, has_stop, stop_pos, e_start, e_idx + 1u64, e_len, preds, pending, st),
+                false -> {
+                    preds[t_pos] = PredecessorEntry {
+                        present: true,
+                        requester_pos: req_pos,
+                        edge_idx: e_start + e_idx
+                    };
+                    match has_stop && t_pos == stop_pos {
+                        true -> BfsPathState { q_tail: st.q_tail, stopped: true },
+                        false ->
+                            match st.q_tail < MAX_PACKAGES {
+                                true -> {
+                                    pending[st.q_tail] = t_pos;
+                                    expand_node_edges_loop(
+                                        nodes,
+                                        pkg_count,
+                                        edges,
+                                        req_pos,
+                                        root_pos,
+                                        has_stop,
+                                        stop_pos,
+                                        e_start,
+                                        e_idx + 1u64,
+                                        e_len,
+                                        preds,
+                                        pending,
+                                        BfsPathState { q_tail: st.q_tail + 1u64, stopped: false }
+                                    )
+                                },
+                                false -> st
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_preds_bfs_loop(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    root_pos: u64,
+    has_stop: bool,
+    stop_pos: u64,
+    preds: @mutable [PredecessorEntry; 16],
+    pending: @mutable [u64; 16],
+    q_head: u64,
+    st: BfsPathState
+)
+    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+    requires q_head <= MAX_PACKAGES && st.q_tail <= MAX_PACKAGES
+    terminates by MAX_PACKAGES - q_head
+{
+    transition q_head >= st.q_tail || q_head >= MAX_PACKAGES || st.stopped {
+        true -> {
+        },
+        false -> {
+            let req_pos: u64 = pending[q_head];
+            match req_pos >= pkg_count || req_pos >= MAX_PACKAGES {
+                true -> {
+                },
+                false -> {
+                    let es: u64 = nodes[req_pos].edges_start;
+                    let el: u64 = nodes[req_pos].edges_len;
+                    let next_st: BfsPathState = match es <= edges.length && el <= edges.length - es {
+                        true -> expand_node_edges_loop(nodes, pkg_count, edges, req_pos, root_pos, has_stop, stop_pos, es, 0u64, el, preds, pending, st),
+                        false -> st
+                    };
+                    match next_st.q_tail <= MAX_PACKAGES {
+                        true -> build_preds_bfs_loop(nodes, pkg_count, edges, root_pos, has_stop, stop_pos, preds, pending, q_head + 1u64, next_st),
+                        false -> {
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine build_dependency_request_paths(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    root_key: u32,
+    has_stop: bool,
+    stop_key: u32,
+    preds: @mutable [PredecessorEntry; 16]
+) -> bool
+    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+{
+    clear_preds_loop(preds, 0u64);
+    let root_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
+    match root_pos >= pkg_count || root_pos >= MAX_PACKAGES {
+        true -> false,
+        false -> {
+            let stop_pos: u64 = match has_stop {
+                true -> find_node_by_key_loop(nodes, 0u64, pkg_count, stop_key),
+                false -> NONE_IDX
+            };
+            match has_stop && stop_pos == root_pos {
+                true -> true,
+                false -> {
+                    mutable pending: [u64; 16];
+                    pending[0u64] = root_pos;
+                    build_preds_bfs_loop(
+                        nodes,
+                        pkg_count,
+                        edges,
+                        root_pos,
+                        has_stop && stop_pos < pkg_count,
+                        stop_pos,
+                        preds,
+                        @mutable pending,
+                        0u64,
+                        BfsPathState { q_tail: 1u64, stopped: false }
+                    );
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine walk_pred_chain_loop(
+    preds: @[PredecessorEntry; 16],
+    root_pos: u64,
+    cur: u64,
+    fuel: u64,
+    rev_edge_indices: @mutable [u64; 16],
+    step_count: u64
+) -> PathExtractResult
+    requires step_count <= MAX_PACKAGES && fuel <= MAX_PACKAGES
+    terminates by fuel
+{
+    transition cur == root_pos {
+        true -> PathExtractResult { found: true, step_count: step_count },
+        false ->
+            match fuel == 0u64 || cur >= MAX_PACKAGES || step_count >= MAX_PACKAGES {
+                true -> PathExtractResult { found: false, step_count: 0u64 },
+                false -> {
+                    let pe: PredecessorEntry = preds[cur];
+                    match !pe.present {
+                        true -> PathExtractResult { found: false, step_count: 0u64 },
+                        false -> {
+                            rev_edge_indices[step_count] = pe.edge_idx;
+                            walk_pred_chain_loop(preds, root_pos, pe.requester_pos, fuel - 1u64, rev_edge_indices, step_count + 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine reverse_path_steps_loop(
+    edges: @[ResolvedEdge],
+    rev_edge_indices: @[u64; 16],
+    idx: u64,
+    count: u64,
+    out_steps: @mutable [ResolvedEdge; 16]
+) -> bool
+    requires count <= MAX_PACKAGES && idx <= count
+    terminates by count - idx
+{
+    transition idx >= count {
+        true -> true,
+        false -> {
+            let e_idx: u64 = rev_edge_indices[count - 1u64 - idx];
+            match e_idx < edges.length {
+                true -> {
+                    out_steps[idx] = edges[e_idx];
+                    reverse_path_steps_loop(edges, rev_edge_indices, idx + 1u64, count, out_steps)
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine extract_dependency_path(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edges: @[ResolvedEdge],
+    preds: @[PredecessorEntry; 16],
+    root_key: u32,
+    target_key: u32,
+    out_steps: @mutable [ResolvedEdge; 16]
+) -> PathExtractResult
+    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+{
+    let root_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, root_key);
+    let target_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, target_key);
+    match root_pos >= pkg_count || target_pos >= pkg_count {
+        true -> PathExtractResult { found: false, step_count: 0u64 },
+        false -> {
+            mutable rev_indices: [u64; 16];
+            let res: PathExtractResult = walk_pred_chain_loop(preds, root_pos, target_pos, MAX_PACKAGES, @mutable rev_indices, 0u64);
+            match !res.found || res.step_count > MAX_PACKAGES {
+                true -> PathExtractResult { found: false, step_count: 0u64 },
+                false ->
+                    match reverse_path_steps_loop(edges, @rev_indices, 0u64, res.step_count, out_steps) {
+                        true -> res,
+                        false -> PathExtractResult { found: false, step_count: 0u64 }
+                    }
+            }
+        }
+    }
+}

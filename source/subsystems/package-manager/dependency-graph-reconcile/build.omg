@@ -1,0 +1,8 @@
+use dependency_graph_reconcile_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_dependency_graph_reconcile" };
+    _ = builder.tests.group::<|test|::DependencyGraphReconcileTests::run, |test|::with_reconcile_bufs>();
+}

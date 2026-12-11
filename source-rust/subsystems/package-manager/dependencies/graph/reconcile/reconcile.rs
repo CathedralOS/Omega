@@ -248,9 +248,15 @@ impl PendingSourceResolution {
 impl SourceClosureTraversal {
     fn advance<E>(mut self) -> Result<SourceClosureStep, PackageSourceClosureResolutionError<E>> {
         while let Some(requester_index) = self.pending.pop_front() {
+            let count = self.packages[requester_index]
+                .custody
+                .dependency_projections()
+                .authored_request_count();
+            if count == 0 {
+                continue;
+            }
             let requester = self.packages[requester_index].custody.clone();
             let depth = self.packages[requester_index].depth;
-            let count = requester.dependency_projections().authored_request_count();
             let requester = RequesterResolution {
                 traversal: self,
                 requester_index,
@@ -258,10 +264,7 @@ impl SourceClosureTraversal {
                 depth,
                 selected: Vec::with_capacity(count),
             };
-            if count != 0 {
-                return requester.advance();
-            }
-            self = requester.join()?;
+            return requester.advance();
         }
         self.finish().map(SourceClosureStep::Complete)
     }
@@ -278,36 +281,24 @@ impl SourceClosureTraversal {
         if !conflicts.is_empty() {
             return Err(PackageSourceClosureResolutionError::ConflictingCustody { conflicts });
         }
-        let nodes = self
-            .package_index
-            .iter()
-            .map(|&(_, package_idx)| {
-                let package = &self.packages[package_idx];
-                ResolvedPackageNode::new(
-                    ResolvedSourceIdentity::from_validated_parts(
-                        package.key.clone(),
-                        package.custody.resolution().clone(),
-                    ),
-                    package.dependencies.clone(),
-                )
-            })
-            .collect();
+        let mut package_slots: Vec<Option<AcceptedPackage>> =
+            self.packages.into_iter().map(Some).collect();
+        let package_count = self.package_index.len();
+        let mut nodes = Vec::with_capacity(package_count);
+        let mut custodies = Vec::with_capacity(package_count);
+        for (_, package_idx) in self.package_index {
+            let package = package_slots[package_idx]
+                .take()
+                .expect("package_index references each accepted package once");
+            let resolution = package.custody.resolution().clone();
+            nodes.push(ResolvedPackageNode::new(
+                ResolvedSourceIdentity::from_validated_parts(package.key, resolution),
+                package.dependencies,
+            ));
+            custodies.push(package.custody);
+        }
         let graph = ResolvedPackageClosure::new(self.root_key, self.root_role, nodes)
             .map_err(|errors| PackageSourceClosureResolutionError::InvalidClosure { errors })?;
-        let mut custody_slots: Vec<Option<PackageSourceCustody>> = self
-            .packages
-            .into_iter()
-            .map(|package| Some(package.custody))
-            .collect();
-        let custodies: Vec<_> = self
-            .package_index
-            .into_iter()
-            .map(|(_, package_idx)| {
-                custody_slots[package_idx]
-                    .take()
-                    .expect("package_index references each accepted package once")
-            })
-            .collect();
         Ok(ResolvedPackageSourceClosure {
             root_request: self.root_request,
             graph,
@@ -353,13 +344,20 @@ impl RequesterResolution {
 
     fn join<E>(mut self) -> Result<SourceClosureTraversal, PackageSourceClosureResolutionError<E>> {
         let requester_key = self.requester.key().clone();
+        let mut selected_package_names = Vec::with_capacity(self.selected.len());
         for purpose in DependencyPurpose::ALL {
-            let selected_package_names = self
-                .selected
-                .iter()
-                .filter(|dependency| dependency.purpose == purpose)
-                .map(|dependency| dependency.custody.key().name().clone())
-                .collect::<Vec<_>>();
+            selected_package_names.clear();
+            selected_package_names.extend(
+                self.selected
+                    .iter()
+                    .filter(|dependency| dependency.purpose == purpose)
+                    .map(|dependency| dependency.custody.key().name().clone()),
+            );
+            if selected_package_names.is_empty()
+                && self.requester.dependency_requests(purpose).is_empty()
+            {
+                continue;
+            }
             self.requester
                 .dependency_projections()
                 .validate_aliases(purpose, &selected_package_names)

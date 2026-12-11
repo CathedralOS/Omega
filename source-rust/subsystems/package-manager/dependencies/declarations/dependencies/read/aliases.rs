@@ -53,23 +53,29 @@ pub(super) fn validate_alias_uniqueness(
             selected_packages: selected_package_names.len(),
         });
     }
+    if authored_dependencies.len() <= 1 {
+        return Ok(());
+    }
 
-    let mut aliases: Vec<(AliasName, usize)> = Vec::with_capacity(authored_dependencies.len());
+    let mut aliases: Vec<(&str, usize)> = Vec::with_capacity(authored_dependencies.len());
     for (occurrence, (dependency, package_name)) in authored_dependencies
         .iter()
         .zip(selected_package_names)
         .enumerate()
     {
-        let alias = dependency.source.resolved_alias(package_name);
-        match aliases.binary_search_by(|(existing, _)| existing.cmp(&alias)) {
+        let alias_str = dependency
+            .source
+            .explicit_alias()
+            .map_or_else(|| package_name.as_str(), AliasName::as_str);
+        match aliases.binary_search_by(|(existing, _)| (*existing).cmp(alias_str)) {
             Ok(pos) => {
                 return Err(DependencyAliasError::DuplicateAlias {
-                    alias,
+                    alias: dependency.source.resolved_alias(package_name),
                     first_occurrence: aliases[pos].1,
                     conflicting_occurrence: occurrence,
                 });
             }
-            Err(insert_pos) => aliases.insert(insert_pos, (alias, occurrence)),
+            Err(insert_pos) => aliases.insert(insert_pos, (alias_str, occurrence)),
         }
     }
     Ok(())
