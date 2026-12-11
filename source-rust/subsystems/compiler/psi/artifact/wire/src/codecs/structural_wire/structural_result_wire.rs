@@ -17,6 +17,9 @@ pub(crate) fn validate_reference_sources(
     let Some(result) = machine.result.structural() else {
         return Ok(());
     };
+    if result.reference_sources.is_empty() {
+        return Ok(());
+    }
     validate_reference_source_order(result)?;
     let mut needs_package_replay = false;
     for reference in &result.reference_sources {
@@ -48,15 +51,15 @@ pub(crate) fn validate_reference_sources(
                     *carrier_type
                 }
             };
-            let endpoint =
-                crate::sections::semantic_module::module_foundation_validation::validate_reference_origin_family(
-                    module, root, source.path(),
-                )?;
             if *access != source.access() {
                 return crate::codec_error::malformed(
                     "reference result source has mismatched referent or access",
                 );
             }
+            let endpoint =
+                crate::sections::semantic_module::module_foundation_validation::validate_reference_origin_family(
+                    module, root, source.path(),
+                )?;
             if source.extent() == semantic_vocabulary::ReferenceOriginExtent::Projected
                 && *referent != endpoint
             {

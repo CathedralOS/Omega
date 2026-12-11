@@ -1,0 +1,8 @@
+use structural_result_wire_test.omg as srwtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_structural_result_wire" };
+    _ = builder.tests.group::<|srwtest|::StructuralResultWireTests::run>();
+}

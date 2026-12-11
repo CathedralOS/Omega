@@ -1,0 +1,110 @@
+use structural_result_wire.omg as srw;
+
+public trait StructuralResultWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_route_index_establishment_and_prefixes()
+    satisfies StructuralResultWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 96];
+
+    // RouteIndex u32 round-trip and > u32::MAX rejection.
+    let w_est: |srw|::WireCursor = |srw|::encode_establishment(@mutable buf[..], 0u64, |srw|::Establishment { domain: 11u64, route: 7u32 });
+    assert_true(w_est.code == |srw|::OK && w_est.offset == 16u64);
+    let d_est: |srw|::DecodeEstablishment = |srw|::decode_establishment(@buf[..], 0u64);
+    assert_true(d_est.code == |srw|::OK && d_est.offset == 16u64 && d_est.value.domain == 11u64 && d_est.value.route == 7u32);
+
+    // Out-of-range u64 route index rejects with ERR_ROUTE_INDEX_OUT_OF_RANGE.
+    _ = |srw|::write_u64_le(@mutable buf[..], 16u64, 4294967296u64);
+    let d_oor: |srw|::ReadU32 = |srw|::decode_route_index(@buf[..], 16u64);
+    assert_true(d_oor.code == |srw|::ERR_ROUTE_INDEX_OUT_OF_RANGE);
+
+    // OperationResultPrefix round-trip and invalid multiplicity check.
+    let pref: |srw|::OperationResultPrefix = |srw|::OperationResultPrefix {
+        slot_id: 3u64,
+        structural_type: 9u64,
+        multiplicity: |srw|::TAG_MULTIPLICITY_OPTIONAL
+    };
+    let w_p: |srw|::WireCursor = |srw|::encode_operation_result_prefix(@mutable buf[..], 24u64, pref);
+    assert_true(w_p.code == |srw|::OK && w_p.offset == 41u64);
+    let d_p: |srw|::DecodeOperationResultPrefix = |srw|::decode_operation_result_prefix(@buf[..], 24u64);
+    assert_true(d_p.code == |srw|::OK && d_p.offset == 41u64 && d_p.value.slot_id == 3u64 && d_p.value.structural_type == 9u64 && d_p.value.multiplicity == |srw|::TAG_MULTIPLICITY_OPTIONAL);
+
+    let bad_pref: |srw|::OperationResultPrefix = |srw|::OperationResultPrefix { slot_id: 3u64, structural_type: 9u64, multiplicity: 4u8 };
+    assert_true(|srw|::encode_operation_result_prefix(@mutable buf[..], 24u64, bad_pref).code == |srw|::ERR_INVALID_MULTIPLICITY);
+}
+
+public machine test_qualification_change_and_reference_source_rules()
+    satisfies StructuralResultWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // QualificationChangeHeader with 1 establishment fits cleanly in 40 + 16 = 56 bytes.
+    let hdr: |srw|::QualificationChangeHeader = |srw|::QualificationChangeHeader {
+        machine_id: 1u64,
+        edge_id: 2u64,
+        argument_ordinal: 0u32,
+        source_id: 3u64,
+        destination_id: 4u64,
+        establishment_count: 1u32
+    };
+    let w_h: |srw|::WireCursor = |srw|::encode_qualification_change_header(@mutable buf[..], 0u64, hdr);
+    assert_true(w_h.code == |srw|::OK && w_h.offset == 40u64);
+    let w_e: |srw|::WireCursor = |srw|::encode_establishment(@mutable buf[..], w_h.offset, |srw|::Establishment { domain: 5u64, route: 1u32 });
+    assert_true(w_e.code == |srw|::OK && w_e.offset == 56u64);
+    let d_h: |srw|::DecodeQualificationChangeHeader = |srw|::decode_qualification_change_header(@buf[..], 0u64);
+    assert_true(d_h.code == |srw|::OK && d_h.offset == 40u64 && d_h.value.establishment_count == 1u32);
+
+    // Oversized establishment_count fails bounded count check upfront.
+    let hdr_big: |srw|::QualificationChangeHeader = |srw|::QualificationChangeHeader {
+        machine_id: 1u64,
+        edge_id: 2u64,
+        argument_ordinal: 0u32,
+        source_id: 3u64,
+        destination_id: 4u64,
+        establishment_count: 10u32
+    };
+    _ = |srw|::encode_qualification_change_header(@mutable buf[..], 0u64, hdr_big);
+    assert_true(|srw|::decode_qualification_change_header(@buf[..], 0u64).code == |srw|::ERR_UNEXPECTED_END);
+
+    // Reference source validation outcomes.
+    let r_ok: |srw|::ReferenceSourceOutcome = |srw|::evaluate_reference_source_entry(true, true, 2u8, 2u8, |srw|::EXTENT_PROJECTED, 10u64, 10u64, false, 0u64);
+    assert_true(r_ok.code == |srw|::OK && !r_ok.needs_package_replay);
+
+    let r_replay: |srw|::ReferenceSourceOutcome = |srw|::evaluate_reference_source_entry(
+        true,
+        true,
+        2u8,
+        2u8,
+        |srw|::EXTENT_PROJECTED,
+        10u64,
+        99u64,
+        true,
+        10u64
+    );
+    assert_true(r_replay.code == |srw|::OK && r_replay.needs_package_replay);
+
+    let r_acc: |srw|::ReferenceSourceOutcome = |srw|::evaluate_reference_source_entry(true, true, 2u8, 3u8, |srw|::EXTENT_PROJECTED, 10u64, 10u64, false, 0u64);
+    assert_true(r_acc.code == |srw|::ERR_MISMATCHED_REFERENT_OR_ACCESS);
+
+    let r_leaf: |srw|::ReferenceSourceOutcome = |srw|::evaluate_reference_source_entry(false, true, 2u8, 2u8, |srw|::EXTENT_WHOLE, 10u64, 10u64, false, 0u64);
+    assert_true(r_leaf.code == |srw|::ERR_NOT_REFERENCE_LEAF);
+}
