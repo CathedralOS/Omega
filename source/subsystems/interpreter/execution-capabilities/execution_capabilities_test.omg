@@ -366,3 +366,48 @@ public machine test_execution_state_qualifications_and_step_loop()
     let yield_done: |esl|::FlowPostAction = |esl|::plan_operation_flow_post_action(|esl|::FLOW_YIELD_COMPLETE, false, false);
     require_true(yield_done.should_retire_access_views && yield_done.should_return_yield);
 }
+
+public machine test_flat_visited_machines_and_scalar_entry_conditions()
+    satisfies InterpreterExecutionCapabilitiesTests::run
+    crashes? Trap
+{
+    mutable visited: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let r1: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], 0u64, 30u64);
+    require_true(r1.inserted && r1.new_count == 1u64);
+    let r2: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], r1.new_count, 10u64);
+    require_true(r2.inserted && r2.new_count == 2u64);
+    let r3: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], r2.new_count, 20u64);
+    require_true(r3.inserted && r3.new_count == 3u64);
+
+    // Negative twin: duplicate insert is a no-op and sorted order stays [10, 20, 30].
+    let dup: |cap|::VisitedInsertResult = |cap|::insert_visited_machine_sorted(@mutable visited[..], r3.new_count, 20u64);
+    require_true(!dup.inserted && dup.new_count == 3u64);
+    require_true(visited[0u64] == 10u64 && visited[1u64] == 20u64 && visited[2u64] == 30u64);
+
+    let rows: [|cap|::ScalarEntryConditionRow; 4] = [
+        |cap|::ScalarEntryConditionRow {
+            application_id: 1u64,
+            entry_machine_id: 10u64,
+            has_condition: true
+        },
+        |cap|::ScalarEntryConditionRow {
+            application_id: 2u64,
+            entry_machine_id: 20u64,
+            has_condition: false
+        },
+        |cap|::ScalarEntryConditionRow {
+            application_id: 3u64,
+            entry_machine_id: 99u64,
+            has_condition: true
+        },
+        |cap|::ScalarEntryConditionRow {
+            application_id: 4u64,
+            entry_machine_id: 30u64,
+            has_condition: true
+        }
+    ];
+    mutable out_apps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let kept: u64 = |cap|::collect_reachable_scalar_entry_conditions(@rows[..], 4u64, @visited[..], dup.new_count, @mutable out_apps[..]);
+    require_true(kept == 2u64);
+    require_true(out_apps[0u64] == 1u64 && out_apps[1u64] == 4u64);
+}
