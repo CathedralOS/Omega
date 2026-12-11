@@ -17,8 +17,7 @@ public trait LoopFusionTests {
         cs: @mutable |cst|::CheckState,
         sc: @mutable |lf|::LoopFusionScratch
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public data LoopFusionTestFn = machine(
@@ -26,11 +25,10 @@ public data LoopFusionTestFn = machine(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     sc: @mutable |lf|::LoopFusionScratch
-) crashes? Trap terminates?;
+) crashes? Trap;
 
 public machine with_loop_fusion_arenas<const Test: LoopFusionTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable prog: |pops|::ProgramArena;
     mutable ir: |psi|::TerminalMachine;
@@ -63,9 +61,7 @@ machine add_place(
     ty: u16,
     elem_ty: u16,
     mut_flag: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi|::push_place(
         ir,
         |psi|::Place {
@@ -88,9 +84,7 @@ machine add_place(
 machine emit_raw(
     ir: @mutable |psi|::TerminalMachine,
     ins: |psi|::Inst
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi|::push_inst(ir, ins, 0)
 }
 
@@ -101,9 +95,7 @@ machine emit_val(
     arg0: u64,
     arg1: u64,
     imm: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let next_i: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> next_inst(ir),
         _ -> 0
@@ -115,9 +107,7 @@ machine emit_val(
 
 machine next_inst(
     ir: @|psi|::TerminalMachine
-) -> u64
-    terminates?
-{
+) -> u64 {
     match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1,
         _ -> 0
@@ -127,9 +117,7 @@ machine next_inst(
 machine term_imm(
     ir: @|psi|::TerminalMachine,
     blk_id: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition blk_id > 0 && blk_id < |psi|::MAX_BLOCKS {
         true -> rd_blk(ir, blk_id),
         _ -> 0
@@ -139,7 +127,6 @@ machine term_imm(
         blk_id: u64
     ) -> u64
         requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
     {
         let ti: u64 = ir.blocks[blk_id].term_inst;
         transition ti > 0 && ti < |psi|::MAX_INSTS {
@@ -152,7 +139,6 @@ machine term_imm(
         ti: u64
     ) -> u64
         requires ti < |psi|::MAX_INSTS
-        terminates?
     {
         ir.insts[ti].imm
     }
@@ -162,9 +148,7 @@ machine finish_block(
     ir: @mutable |psi|::TerminalMachine,
     blk_id: u64,
     first: u64
-)
-    terminates?
-{
+) {
     let last: u64 = ir.inst_count;
     let cnt: u64 = match last >= first && last < |psi|::MAX_INSTS {
         true -> last - first + 1,
@@ -185,7 +169,6 @@ machine finish_block(
         last: u64
     )
         requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
     {
         ir.blocks[blk_id] = |psi|::Block { first_inst: first, inst_count: cnt, term_inst: last };
         match blk_id > ir.block_count {
@@ -203,9 +186,7 @@ machine count_block_op_on_place(
     blk_id: u64,
     op: u8,
     place: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> run(ir, blk_id, op, place),
         _ -> 0
@@ -217,14 +198,16 @@ machine count_block_op_on_place(
         place: u64
     ) -> u64
         requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
     {
         let blk: |psi|::Block = ir.blocks[blk_id];
         let end_excl: u64 = match blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
             true -> blk.first_inst + blk.inst_count,
             _ -> 0
         };
-        scan(ir, blk.first_inst, end_excl, op, place, 0)
+        transition blk.first_inst <= |psi|::MAX_INSTS {
+            true -> scan(ir, blk.first_inst, end_excl, op, place, 0),
+            _ -> 0
+        }
     }
     machine scan(
         ir: @|psi|::TerminalMachine,
@@ -234,35 +217,34 @@ machine count_block_op_on_place(
         place: u64,
         acc: u64
     ) -> u64
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i < end_excl && i < |psi|::MAX_INSTS {
-            true -> step(ir, i, end_excl, op, place, acc),
+            true -> {
+                let next_acc: u64 = step(ir, i, op, place, acc);
+                scan(ir, i + 1, end_excl, op, place, next_acc)
+            },
             _ -> acc
         }
     }
     machine step(
         ir: @|psi|::TerminalMachine,
         i: u64,
-        end_excl: u64,
         op: u8,
         place: u64,
         acc: u64
     ) -> u64
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let ins: |psi|::Inst = ir.insts[i];
         let p_match: bool = match op == |psi|::OP_SLICE_WRITE || op == |psi|::OP_INDEX_WRITE {
             true -> ins.dst == place,
             _ -> ins.arg0 == place
         };
-        let next_acc: u64 = match ins.op == op && p_match && acc < |psi|::MAX_INSTS {
+        match ins.op == op && p_match && acc < |psi|::MAX_INSTS {
             true -> acc + 1,
             _ -> acc
-        };
-        transition {
-            _ -> scan(ir, i + 1, end_excl, op, place, next_acc)
         }
     }
 }
@@ -271,9 +253,7 @@ machine block_has_mul_using_val(
     ir: @|psi|::TerminalMachine,
     blk_id: u64,
     target_val: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition blk_id > 0 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
         true -> run(ir, blk_id, target_val),
         _ -> false
@@ -284,14 +264,16 @@ machine block_has_mul_using_val(
         target_val: u64
     ) -> bool
         requires blk_id < |psi|::MAX_BLOCKS
-        terminates?
     {
         let blk: |psi|::Block = ir.blocks[blk_id];
         let end_excl: u64 = match blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
             true -> blk.first_inst + blk.inst_count,
             _ -> 0
         };
-        scan(ir, blk.first_inst, end_excl, target_val)
+        transition blk.first_inst <= |psi|::MAX_INSTS {
+            true -> scan(ir, blk.first_inst, end_excl, target_val),
+            _ -> false
+        }
     }
     machine scan(
         ir: @|psi|::TerminalMachine,
@@ -299,27 +281,28 @@ machine block_has_mul_using_val(
         end_excl: u64,
         target_val: u64
     ) -> bool
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i < end_excl && i < |psi|::MAX_INSTS {
-            true -> step(ir, i, end_excl, target_val),
+            true -> {
+                transition step(ir, i, target_val) {
+                    true -> true,
+                    _ -> scan(ir, i + 1, end_excl, target_val)
+                }
+            },
             _ -> false
         }
     }
     machine step(
         ir: @|psi|::TerminalMachine,
         i: u64,
-        end_excl: u64,
         target_val: u64
     ) -> bool
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let ins: |psi|::Inst = ir.insts[i];
-        transition ins.op == |psi|::OP_MUL_TRAP && (ins.arg0 == target_val || ins.arg1 == target_val) {
-            true -> true,
-            _ -> scan(ir, i + 1, end_excl, target_val)
-        }
+        ins.op == |psi|::OP_MUL_TRAP && (ins.arg0 == target_val || ins.arg1 == target_val)
     }
 }
 
@@ -347,9 +330,7 @@ data BuiltTwoLoops [copy] {
 machine build_two_loop_cfg(
     ir: @mutable |psi|::TerminalMachine,
     mode: u8
-) -> BuiltTwoLoops
-    terminates?
-{
+) -> BuiltTwoLoops {
     |psi|::reset_terminal_machine(ir);
     ir.ok = true;
     ir.ret_type = |psi|::TY_UNIT;
@@ -465,7 +446,6 @@ machine t1_fuse_producer_consumer_ssa_forward(
 )
     satisfies LoopFusionTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     cs.ok = true;
@@ -493,7 +473,6 @@ machine t2_fuse_three_way_chain_arrays(
 )
     satisfies LoopFusionTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
@@ -613,7 +592,6 @@ machine t3_refuse_shifted_forward_stencil(
 )
     satisfies LoopFusionTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     cs.ok = true;
@@ -633,7 +611,6 @@ machine t4_refuse_shifted_backward_dep(
 )
     satisfies LoopFusionTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     cs.ok = true;
@@ -653,7 +630,6 @@ machine t5_refuse_mismatched_trip_count(
 )
     satisfies LoopFusionTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     cs.ok = true;
@@ -673,7 +649,6 @@ machine t6_refuse_call_trap_and_unchecked(
 )
     satisfies LoopFusionTests::run
     crashes? Trap
-    terminates?
 {
     // A: in-loop OP_CALL refuses fusion
     |arena|::reset_program(prog);
