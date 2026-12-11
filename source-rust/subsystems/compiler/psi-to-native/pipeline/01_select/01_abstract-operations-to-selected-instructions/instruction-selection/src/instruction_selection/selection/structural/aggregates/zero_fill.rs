@@ -106,7 +106,15 @@ pub(crate) fn emit_zero_chunks(
     if chunks.is_empty() {
         return Ok(());
     }
-    let zero_vec256 = if chunks.iter().any(|&(_, width)| width == 32) {
+    let (mut needs_vec256, mut needs_vec128, mut needs_gpr) = (false, false, false);
+    for &(_, width) in chunks {
+        match width {
+            32 => needs_vec256 = true,
+            16 => needs_vec128 = true,
+            _ => needs_gpr = true,
+        }
+    }
+    let zero_vec256 = if needs_vec256 {
         let (mat_zero_key, store_256_key) =
             vector256_zero_keys(builder).ok_or_else(SelectedInstructionError::custody)?;
         let reg = vector_zero_register(builder, mat_zero_key, 256)?;
@@ -120,7 +128,7 @@ pub(crate) fn emit_zero_chunks(
     } else {
         None
     };
-    let zero_vec128 = if chunks.iter().any(|&(_, width)| width == 16) {
+    let zero_vec128 = if needs_vec128 {
         let (mat_zero_key, store_128_key) =
             vector128_zero_keys(builder).ok_or_else(SelectedInstructionError::custody)?;
         let reg = vector_zero_register(builder, mat_zero_key, 128)?;
@@ -134,7 +142,7 @@ pub(crate) fn emit_zero_chunks(
     } else {
         None
     };
-    let zero_gpr = if chunks.iter().any(|&(_, width)| width < 16) {
+    let zero_gpr = if needs_gpr {
         let reg = transport_register(builder, place, 0)?;
         builder.emit_materialize_i64(IntegerValue::Unsigned(0), reg, provenance(row))?;
         Some(reg)
@@ -185,13 +193,22 @@ pub(crate) fn whole_home(
         return Ok(());
     }
     let max_width = vector_zero_max_width(builder);
-    if max_width >= 16 && byte_size <= INLINE_HOME_MAX_BYTES {
-        let chunks: Vec<(u32, u8)> = extent_copy::chunks_with_max(byte_size, max_width).collect();
-        return emit_zero_chunks(builder, row, place, pointer, &chunks, role);
-    }
-    if byte_size <= extent_copy::INLINE_MAX_BYTES {
-        let chunks: Vec<(u32, u8)> = extent_copy::chunks_with_max(byte_size, 8).collect();
-        return emit_zero_chunks(builder, row, place, pointer, &chunks, role);
+    let inline_max_width = if max_width >= 16 && byte_size <= INLINE_HOME_MAX_BYTES {
+        Some(max_width)
+    } else if byte_size <= extent_copy::INLINE_MAX_BYTES {
+        Some(8)
+    } else {
+        None
+    };
+    if let Some(chunk_max_width) = inline_max_width {
+        // Max inline chunks: 255B with 16B max => 15*16 + 8 + 4 + 2 + 1 = 19 chunks.
+        let mut chunks = [(0u32, 0u8); 20];
+        let mut len = 0usize;
+        for chunk in extent_copy::chunks_with_max(byte_size, chunk_max_width) {
+            chunks[len] = chunk;
+            len += 1;
+        }
+        return emit_zero_chunks(builder, row, place, pointer, &chunks[..len], role);
     }
     let count = transport_register(builder, place, 0)?;
     builder.emit_materialize_i64(
