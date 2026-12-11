@@ -43,6 +43,21 @@ impl super::AdmittedLoweringFacts {
             self.installed_interrupts.clone(),
             self.x86_features,
         )
+        .with_crypto_rounds(
+            if self.x86_features.contains(target::X86TargetFeature::AesNi)
+                || self.x86_features.contains(target::X86TargetFeature::ShaNi)
+            {
+                module
+                    .machines
+                    .iter()
+                    .filter_map(|machine| {
+                        Some((machine.id, machine.declaration.as_ref()?.crypto_round?))
+                    })
+                    .collect()
+            } else {
+                Vec::new()
+            },
+        )
     }
     /// An explicit audit retains the exact lowering that issued these records.
     /// Equal reached IDs from independent provider selections have distinct owners.

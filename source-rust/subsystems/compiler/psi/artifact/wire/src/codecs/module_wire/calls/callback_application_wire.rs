@@ -38,6 +38,7 @@ mod tests {
             published_contract: [3; 32],
             entry_admitted: true,
             body: terminal_psi::CheckedMachineDeclaration {
+                crypto_round: None,
                 semantic_declaration: Default::default(),
                 parameter_types: Vec::new(),
                 callable: Default::default(),

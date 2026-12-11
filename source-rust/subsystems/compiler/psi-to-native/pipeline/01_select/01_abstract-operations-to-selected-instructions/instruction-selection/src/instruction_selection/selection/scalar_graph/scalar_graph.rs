@@ -283,6 +283,9 @@ pub(crate) fn select_function(
         scaled_loads: input.scaled_loads,
         allow_vector128_copy: input.allow_vector128_copy,
         avx_vnni: input.avx_vnni,
+        crypto_rounds: input.crypto_rounds,
+        x86_aes_ni: input.x86_aes_ni,
+        x86_sha_ni: input.x86_sha_ni,
         x86_wide_compare_exchange: input.x86_wide_compare_exchange,
         remainder_masks: if input.remainder_mask {
             let mut masks: Vec<_> = source
@@ -1385,6 +1388,12 @@ pub(crate) struct Builder<'a> {
     pub(crate) scaled_loads: bool,
     pub(crate) allow_vector128_copy: bool,
     pub(crate) avx_vnni: bool,
+    pub(crate) crypto_rounds: &'a [(
+        semantic_vocabulary::MachineId,
+        terminal_psi::CheckedCryptoRound,
+    )],
+    pub(crate) x86_aes_ni: bool,
+    pub(crate) x86_sha_ni: bool,
     pub(crate) x86_wide_compare_exchange: bool,
     pub(crate) remainder_masks: Vec<(ValueId, u64)>,
     pub(crate) pending_provenance: SelectedInstructionProvenance,

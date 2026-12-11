@@ -23,6 +23,7 @@ fn module() -> TerminalModule {
         }),
         target: Some("macos_arm64".into()),
         realization: CheckedMachineDeclaration {
+            crypto_round: None,
             machine: NominalDeclarationIdentity::new(TerminalIdentityIndex(4)),
             state: NominalDeclarationIdentity::new(TerminalIdentityIndex(5)),
             semantic_declaration: TerminalIdentityIndex(6),

@@ -729,6 +729,7 @@ fn entry_table_provenance_admits_external_entries_and_rejects_unadmitted_routes(
     let unit_type = identities.intern("()");
 
     let make_checked_decl = |name: TerminalIdentityIndex| CheckedMachineDeclaration {
+        crypto_round: None,
         machine: NominalDeclarationIdentity::new(name),
         state: NominalDeclarationIdentity::new(name),
         semantic_declaration: name,

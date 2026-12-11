@@ -121,10 +121,17 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::PackedUdotU8x16ToU32x4
         | SelectedInstructionKind::PackedBitXorU64x2
         | SelectedInstructionKind::PackedClmulStepU64x2
+        | SelectedInstructionKind::PackedAesEncryptRound
+        | SelectedInstructionKind::PackedAesEncryptLastRound
+        | SelectedInstructionKind::PackedAesDecryptRound
+        | SelectedInstructionKind::PackedAesDecryptLastRound
+        | SelectedInstructionKind::PackedSha256Message1
+        | SelectedInstructionKind::PackedSha256Message2
         | SelectedInstructionKind::PackedAddF32x4
         | SelectedInstructionKind::PackedSubF32x4
         | SelectedInstructionKind::PackedMulF32x4
         | SelectedInstructionKind::PackedFmaF32x4
+        | SelectedInstructionKind::PackedSha256Rounds2
         | SelectedInstructionKind::PackedFmaF64x2
         | SelectedInstructionKind::PackedTableLookup2U8x16
         | SelectedInstructionKind::PackedAbsDiffI16x8

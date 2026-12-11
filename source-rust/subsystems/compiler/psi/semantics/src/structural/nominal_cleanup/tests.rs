@@ -35,6 +35,7 @@ fn release_may_decompose(package: &str) -> Result<(), &'static str> {
         "nominal(package-owner(32:{package}),path(release::entry))"
     ));
     let declaration = CheckedMachineDeclaration {
+        crypto_round: None,
         machine: NominalDeclarationIdentity::new(release),
         state: NominalDeclarationIdentity::new(state),
         semantic_declaration: semantic,
@@ -89,6 +90,7 @@ fn a_foreign_generic_helper_instantiated_in_the_owner_package_may_not_take_it_ap
         "nominal(package-owner(32:{OWNER}),path(helper_inst::entry))"
     ));
     let declaration = CheckedMachineDeclaration {
+        crypto_round: None,
         machine: NominalDeclarationIdentity::new(instantiated),
         state: NominalDeclarationIdentity::new(state),
         semantic_declaration: semantic,

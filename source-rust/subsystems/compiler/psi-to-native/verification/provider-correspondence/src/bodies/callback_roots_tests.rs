@@ -80,6 +80,7 @@ fn installed_module() -> TerminalModule {
         let text = format!("helper_{ordinal}");
         let name = identities.intern(&text);
         let declaration = terminal_psi::CheckedMachineDeclaration {
+            crypto_round: None,
             machine: terminal_psi::NominalDeclarationIdentity::new(name),
             state: terminal_psi::NominalDeclarationIdentity::new(name),
             semantic_declaration: name,

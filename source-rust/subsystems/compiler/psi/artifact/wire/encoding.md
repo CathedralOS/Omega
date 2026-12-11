@@ -2595,7 +2595,11 @@ The `omega.machine-template.v5` commitment binds the base template identity,
 complete telescope size and both dependencies.
 
 A checked machine declaration retains its published suspension and blocking
-Booleans after its 32-byte contract and before its specialization-presence flag.
+Booleans after its 32-byte contract. An extension byte follows those Booleans.
+Bit zero marks the existing specialization record. Bit one marks a crypto
+round tag stored after that record, if any. The tags 1 through 7 identify
+AES encrypt, AES last encrypt, AES decrypt, AES last decrypt, SHA-256 two
+rounds, SHA-256 message 1, and SHA-256 message 2, in that order.
 Closed machine bindings retain both requirement upper bounds and selected
 public ceilings. Admission checks the selected contracts and evaluates callback
 projections in capture-then-invocation order. Each call that can suspend

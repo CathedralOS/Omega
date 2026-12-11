@@ -774,6 +774,7 @@ fn component_bindings_own_their_independently_supplied_allocations() {
         execution: terminal_psi::CheckedBoundaryExecution::Provider,
         method_arguments: Vec::new(),
         source: terminal_psi::CheckedMachineDeclaration {
+            crypto_round: None,
             machine: nominal.clone(),
             state: nominal,
             semantic_declaration: name,
@@ -923,6 +924,7 @@ fn discarding_a_consumer_mid_call_settles_its_component_providers_host_operation
         execution: terminal_psi::CheckedBoundaryExecution::Provider,
         method_arguments: Vec::new(),
         source: terminal_psi::CheckedMachineDeclaration {
+            crypto_round: None,
             machine: nominal.clone(),
             state: nominal,
             semantic_declaration: name,

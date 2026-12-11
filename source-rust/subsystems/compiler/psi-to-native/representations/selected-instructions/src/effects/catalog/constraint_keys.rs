@@ -362,6 +362,21 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedBitXorU64x2 => return self.rows.packed_bit_xor_u64x2,
             MachineSemanticKind::PackedClmulStepU64x2 => return self.rows.packed_clmul_step_u64x2,
+            MachineSemanticKind::PackedAesEncryptRound => {
+                return self.rows.packed_aes_encrypt_round;
+            }
+            MachineSemanticKind::PackedAesEncryptLastRound => {
+                return self.rows.packed_aes_encrypt_last_round;
+            }
+            MachineSemanticKind::PackedAesDecryptRound => {
+                return self.rows.packed_aes_decrypt_round;
+            }
+            MachineSemanticKind::PackedAesDecryptLastRound => {
+                return self.rows.packed_aes_decrypt_last_round;
+            }
+            MachineSemanticKind::PackedSha256Message1 => return self.rows.packed_sha256_message1,
+            MachineSemanticKind::PackedSha256Message2 => return self.rows.packed_sha256_message2,
+            MachineSemanticKind::PackedSha256Rounds2 => return self.rows.packed_sha256_rounds2,
             MachineSemanticKind::PackedAddF32x4 => return self.rows.packed_add_f32x4,
             MachineSemanticKind::PackedSubF32x4 => return self.rows.packed_sub_f32x4,
             MachineSemanticKind::PackedMulF32x4 => return self.rows.packed_mul_f32x4,

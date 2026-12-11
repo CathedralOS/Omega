@@ -13,6 +13,7 @@ fn declared_body() -> crate::lowering::Elaboration {
     let callable = identities.intern("proof-model::entry");
     let integer = identities.intern("u32");
     let declaration = CheckedMachineDeclaration {
+        crypto_round: None,
         machine: NominalDeclarationIdentity::new(callable),
         state: NominalDeclarationIdentity::new(callable),
         semantic_declaration: callable,

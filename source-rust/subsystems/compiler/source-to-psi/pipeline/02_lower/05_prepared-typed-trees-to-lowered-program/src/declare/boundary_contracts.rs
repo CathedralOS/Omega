@@ -437,6 +437,7 @@ pub(super) fn top_level_boundary(
         .map(|source| source.specialization(identities));
     let method_arguments = header.method_arguments(identities);
     let source = CheckedMachineDeclaration {
+        crypto_round: None,
         machine: owner.clone(),
         state: NominalDeclarationIdentity::new(
             nominal(typed, sources, entry, identities).map_err(|reason| {
@@ -538,6 +539,7 @@ pub(crate) fn trait_requirement(
             None => (None, Vec::new()),
         };
     let source = CheckedMachineDeclaration {
+        crypto_round: None,
         machine: NominalDeclarationIdentity::new(owner_identity),
         state: NominalDeclarationIdentity::new(requirement_identity),
         semantic_declaration: semantic,

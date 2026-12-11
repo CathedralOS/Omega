@@ -38,6 +38,13 @@ macro_rules! declared_semantics {
             | Semantic::PackedUdotU8x16ToU32x4
             | Semantic::PackedBitXorU64x2
             | Semantic::PackedClmulStepU64x2
+            | Semantic::PackedAesEncryptRound
+            | Semantic::PackedAesEncryptLastRound
+            | Semantic::PackedAesDecryptRound
+            | Semantic::PackedAesDecryptLastRound
+            | Semantic::PackedSha256Message1
+            | Semantic::PackedSha256Message2
+            | Semantic::PackedSha256Rounds2
             | Semantic::PackedAddF32x4
             | Semantic::PackedCmpEqU8x16
             | Semantic::PackedCmpGtI8x16
@@ -262,6 +269,12 @@ pub(super) fn declaration(
         | Semantic::PackedUdotU8x16ToU32x4
         | Semantic::PackedBitXorU64x2
         | Semantic::PackedClmulStepU64x2
+        | Semantic::PackedAesEncryptRound
+        | Semantic::PackedAesEncryptLastRound
+        | Semantic::PackedAesDecryptRound
+        | Semantic::PackedAesDecryptLastRound
+        | Semantic::PackedSha256Message1
+        | Semantic::PackedSha256Message2
         | Semantic::PackedAddF32x4
         | Semantic::PackedCmpEqU8x16
         | Semantic::PackedCmpGtI8x16
@@ -384,6 +397,16 @@ pub(super) fn declaration(
                 crate::encoder_resolved(36, Some(42))
             } else if semantic == Semantic::PackedMulHighRoundScaleI16x8 {
                 crate::encoder_resolved(34, Some(40))
+            } else if matches!(
+                semantic,
+                Semantic::PackedAesEncryptRound
+                    | Semantic::PackedAesEncryptLastRound
+                    | Semantic::PackedAesDecryptRound
+                    | Semantic::PackedAesDecryptLastRound
+                    | Semantic::PackedSha256Message1
+                    | Semantic::PackedSha256Message2
+            ) {
+                crate::encoder_resolved(16, Some(23))
             } else if semantic == Semantic::PackedClmulStepU64x2 {
                 crate::encoder_resolved(28, Some(34))
             } else if matches!(
@@ -425,7 +448,10 @@ pub(super) fn declaration(
                 _ => crate::encoder_resolved(80, Some(124)),
             },
         ),
-        Semantic::PackedFmaF32x4 | Semantic::PackedFmaF64x2 | Semantic::PackedBitSelectF32x4 => (
+        Semantic::PackedSha256Rounds2
+        | Semantic::PackedFmaF32x4
+        | Semantic::PackedFmaF64x2
+        | Semantic::PackedBitSelectF32x4 => (
             MachineMemoryEffect::PackedTernary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2, 3],
@@ -436,7 +462,11 @@ pub(super) fn declaration(
                 c_pointer_operand: 2,
                 destination_pointer_operand: 3,
             },
-            crate::encoder_resolved(21, Some(40)),
+            if semantic == Semantic::PackedSha256Rounds2 {
+                crate::encoder_resolved(20, Some(28))
+            } else {
+                crate::encoder_resolved(21, Some(40))
+            },
         ),
         Semantic::PackedShuffleI16x8 => (
             MachineMemoryEffect::PackedBinary16BytesV1,

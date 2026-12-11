@@ -72,6 +72,14 @@ pub fn select_instructions(
         );
     bound.allow_opportunistic_vector_registers = allow_opportunistic_vector_registers;
     bound.allow_vector128_copy = allow_vector128_copy;
+    if target.target.architecture == target::Architecture::X86_64
+        && allow_opportunistic_vector_registers
+    {
+        let features = semantic.admission.x86_features();
+        bound.crypto_rounds = semantic.admission.crypto_rounds();
+        bound.x86_aes_ni = features.contains(target::X86TargetFeature::AesNi);
+        bound.x86_sha_ni = features.contains(target::X86TargetFeature::ShaNi);
+    }
     let selected = instruction_selection::select_bound_instructions(&bound, &register_environment)
         .map_err(OptimizedSelectionPipelineError::Selection)?;
     let custody = selected::selection_custody_core(&program, &register_environment, &bound);

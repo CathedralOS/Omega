@@ -693,6 +693,7 @@ mod tests {
             declaration: Some(CheckedBoundaryCallable {
                 service_declaration: [0; 32],
                 source: CheckedMachineDeclaration {
+                    crypto_round: None,
                     machine: NominalDeclarationIdentity::new(TerminalIdentityIndex::ABSENT),
                     state: NominalDeclarationIdentity::new(TerminalIdentityIndex::ABSENT),
                     semantic_declaration: TerminalIdentityIndex::ABSENT,

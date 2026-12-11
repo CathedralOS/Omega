@@ -1202,6 +1202,7 @@ mod tests {
                 declaration: Some(CheckedBoundaryCallable {
                     service_declaration: [0; 32],
                     source: CheckedMachineDeclaration {
+                        crypto_round: None,
                         machine: nominal.clone(),
                         state: nominal.clone(),
                         semantic_declaration: TerminalIdentityIndex(1),

@@ -30,6 +30,7 @@ fn only_declared_specializations_lose_authored_branch_diagnostics() {
     elaboration.module.identities = identities.build();
     elaboration.module.machines[1].contract.declaration =
         Some(terminal_psi::CheckedMachineDeclaration {
+            crypto_round: None,
             machine: nominal.clone(),
             state: nominal.clone(),
             semantic_declaration: selected,

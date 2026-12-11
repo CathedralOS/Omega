@@ -179,6 +179,7 @@ mod tests {
 
     fn declaration(table: &mut TerminalIdentityTableBuilder) -> CheckedMachineDeclaration {
         CheckedMachineDeclaration {
+            crypto_round: None,
             machine: NominalDeclarationIdentity::new(table.intern("package::Machine")),
             state: NominalDeclarationIdentity::new(table.intern("package::Machine::entry")),
             semantic_declaration: table.intern("entry-signature"),

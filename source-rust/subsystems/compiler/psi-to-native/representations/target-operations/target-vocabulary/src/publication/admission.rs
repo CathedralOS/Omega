@@ -15,6 +15,10 @@ pub struct EmissionAdmission {
     native_callbacks: AdmittedNativeCallbackCohort,
     installed_interrupts: AdmittedInstalledInterruptCohort,
     x86_features: target::X86FeatureSet,
+    crypto_rounds: Vec<(
+        semantic_vocabulary::MachineId,
+        terminal_psi::CheckedCryptoRound,
+    )>,
 }
 
 impl EmissionAdmission {
@@ -29,11 +33,32 @@ impl EmissionAdmission {
             native_callbacks,
             installed_interrupts,
             x86_features,
+            crypto_rounds: Vec::new(),
         }
     }
 
     pub const fn x86_features(&self) -> target::X86FeatureSet {
         self.x86_features
+    }
+
+    pub fn with_crypto_rounds(
+        mut self,
+        rounds: Vec<(
+            semantic_vocabulary::MachineId,
+            terminal_psi::CheckedCryptoRound,
+        )>,
+    ) -> Self {
+        self.crypto_rounds = rounds;
+        self
+    }
+
+    pub fn crypto_rounds(
+        &self,
+    ) -> &[(
+        semantic_vocabulary::MachineId,
+        terminal_psi::CheckedCryptoRound,
+    )] {
+        &self.crypto_rounds
     }
 
     pub const fn entry_facts(&self) -> &NativeEntryFacts {

@@ -110,6 +110,7 @@ fn fixture(
             .declarations
             .insert(terminal_psi::ProofScopeDeclaration::Callable(
                 terminal_psi::CheckedMachineDeclaration {
+                    crypto_round: None,
                     machine: terminal_psi::NominalDeclarationIdentity::new(identity),
                     state: terminal_psi::NominalDeclarationIdentity::new(identity),
                     semantic_declaration: identity,

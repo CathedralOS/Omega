@@ -670,6 +670,7 @@ mod policy_scope_tests {
         let context = MachineId::new(1).unwrap();
         let callable = TargetMachineCallable::Machine(context);
         let actual = CheckedMachineDeclaration {
+            crypto_round: None,
             machine: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
             state: NominalDeclarationIdentity::new(TerminalIdentityIndex(2)),
             semantic_declaration: TerminalIdentityIndex(3),

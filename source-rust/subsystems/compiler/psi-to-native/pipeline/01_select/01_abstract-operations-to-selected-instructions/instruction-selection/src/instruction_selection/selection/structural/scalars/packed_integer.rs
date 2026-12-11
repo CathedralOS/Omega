@@ -14,6 +14,201 @@ use semantic_vocabulary::{PackedIntegerBinaryOperation, PackedIntegerUnaryOperat
 use terminal_psi::StructuralAccess;
 use terminal_semantics::PackedArrayRole;
 
+/// Select a hardware replacement for a direct, read-only call with an owned result.
+pub(crate) fn emit_checked_crypto_round(
+    source: &NativeFunction<'_>,
+    row: &LegalizedScalarInstruction,
+    call: &legalized_operations::LegalizedScalarCall,
+    builder: &mut Builder<'_>,
+) -> Result<bool, SelectedInstructionError> {
+    use terminal_psi::CheckedCryptoRound as Round;
+
+    let Some(machine) = call.target.machine() else {
+        return Ok(false);
+    };
+    let Some((_, round)) = builder
+        .crypto_rounds
+        .iter()
+        .find(|(candidate, _)| *candidate == machine)
+    else {
+        return Ok(false);
+    };
+    let (kind, key, enabled) = match round {
+        Round::AesEncrypt => (
+            SelectedInstructionKind::PackedAesEncryptRound,
+            builder.constraints.keys.packed_aes_encrypt_round,
+            builder.x86_aes_ni,
+        ),
+        Round::AesEncryptLast => (
+            SelectedInstructionKind::PackedAesEncryptLastRound,
+            builder.constraints.keys.packed_aes_encrypt_last_round,
+            builder.x86_aes_ni,
+        ),
+        Round::AesDecrypt => (
+            SelectedInstructionKind::PackedAesDecryptRound,
+            builder.constraints.keys.packed_aes_decrypt_round,
+            builder.x86_aes_ni,
+        ),
+        Round::AesDecryptLast => (
+            SelectedInstructionKind::PackedAesDecryptLastRound,
+            builder.constraints.keys.packed_aes_decrypt_last_round,
+            builder.x86_aes_ni,
+        ),
+        Round::Sha256Rounds2 => (
+            SelectedInstructionKind::PackedSha256Rounds2,
+            builder.constraints.keys.packed_sha256_rounds2,
+            builder.x86_sha_ni,
+        ),
+        Round::Sha256Message1 => (
+            SelectedInstructionKind::PackedSha256Message1,
+            builder.constraints.keys.packed_sha256_message1,
+            builder.x86_sha_ni,
+        ),
+        Round::Sha256Message2 => (
+            SelectedInstructionKind::PackedSha256Message2,
+            builder.constraints.keys.packed_sha256_message2,
+            builder.x86_sha_ni,
+        ),
+    };
+    if !enabled {
+        return Ok(false);
+    }
+    let Some(result) = &call.structural_result else {
+        return Ok(false);
+    };
+    let lane_bits = if matches!(
+        round,
+        Round::AesEncrypt | Round::AesEncryptLast | Round::AesDecrypt | Round::AesDecryptLast
+    ) {
+        8
+    } else {
+        32
+    };
+    let input_count = if *round == Round::Sha256Rounds2 { 3 } else { 2 };
+    if call.arguments.len() != input_count
+        || call.suspension_crossing.is_some()
+        || !call.claim_transfers.is_empty()
+        || !call.requirement_obligations.is_empty()
+        || !call.crash_continuations.is_empty()
+        || !call.access_bindings.is_empty()
+        || !row.ownership.is_empty()
+        || !crypto_lane_record(source, result.structural_type, lane_bits)
+    {
+        return Ok(false);
+    }
+    let mut inputs = Vec::with_capacity(input_count);
+    for argument in &call.arguments {
+        let legalized_operations::LegalizedScalarArgument::Structural {
+            semantic,
+            target,
+            indices,
+        } = argument
+        else {
+            return Ok(false);
+        };
+        if semantic.access != StructuralAccess::SharedBorrow
+            || !crypto_lane_record(source, target.structural_type, lane_bits)
+            || !builder
+                .transport
+                .pointers
+                .iter()
+                .any(|(place, _)| *place == semantic.place)
+        {
+            return Ok(false);
+        }
+        inputs.push((semantic, indices.as_slice()));
+    }
+    let key = key.ok_or_else(invalid)?;
+    let result_shape = source
+        .geometry()
+        .shape(result.structural_type)
+        .map_err(|_| invalid())?;
+    let mut operands = Vec::with_capacity(input_count + 1);
+    for (argument, indices) in inputs {
+        let projected = leaf_copy::project_operand(source, row, builder, argument, indices)?;
+        let mut address = projected.pointer.ok_or_else(invalid)?;
+        if projected.byte_offset != 0 {
+            let adjusted = transport_register(builder, argument.place, projected.byte_offset)?;
+            transport_at_byte_offset(
+                builder,
+                address,
+                adjusted,
+                projected.byte_offset,
+                provenance(row),
+            )?;
+            address = adjusted;
+        }
+        memory(
+            builder,
+            row,
+            argument.place,
+            projected.byte_offset,
+            16,
+            SelectedMemoryAccessRole::ReadPlace,
+        )?;
+        operands.push(address);
+    }
+    let slot = builder.transport.push_structural_local_slot(
+        row.operation,
+        result.place,
+        16,
+        result_shape.alignment,
+    );
+    let destination = local_storage::address(builder, row, slot, 0, 16, false)?;
+    operands.push(destination);
+    memory(
+        builder,
+        row,
+        result.place,
+        0,
+        16,
+        SelectedMemoryAccessRole::WritePlace,
+    )?;
+    builder.emit(kind, key, &operands, provenance(row))?;
+    builder.transport.pointers.push((result.place, destination));
+    Ok(true)
+}
+
+fn crypto_lane_record(
+    source: &NativeFunction<'_>,
+    structural_type: semantic_vocabulary::StructuralTypeId,
+    lane_bits: u16,
+) -> bool {
+    use terminal_psi::{ArrayExtent, StructuralFieldType, StructuralTypeShape as Shape};
+    let geometry = source.geometry();
+    let shape = || {
+        let record = geometry.iter().find(|row| row.id == structural_type)?;
+        let Shape::Record { fields, .. } = &record.shape else {
+            return None;
+        };
+        let [values] = fields.as_slice() else {
+            return None;
+        };
+        let StructuralFieldType::Structural(array_type) = values.field_type else {
+            return None;
+        };
+        let array = geometry.iter().find(|row| row.id == array_type)?;
+        let Shape::FixedArray {
+            element,
+            length: ArrayExtent::Literal(length),
+        } = array.shape
+        else {
+            return None;
+        };
+        let lane = geometry.iter().find(|row| row.id == element)?;
+        Some(
+            length == u64::from(128 / lane_bits)
+                && matches!(
+                    lane.shape,
+                    Shape::PrimitiveScalar(semantic_vocabulary::ScalarType::Integer(integer))
+                        if integer.sign() == IntegerSign::Unsigned && integer.bits() == Some(lane_bits)
+                )
+                && geometry.shape(structural_type).ok()?.byte_size == 16,
+        )
+    };
+    shape() == Some(true)
+}
+
 pub(crate) fn emit(
     source: &NativeFunction<'_>,
     row: &LegalizedScalarInstruction,

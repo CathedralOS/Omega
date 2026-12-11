@@ -149,6 +149,7 @@ fn view_extent_table_provenance_admits_granted_suppliers_and_rejects_unrelated_e
             additional_input_qualifications: Vec::new(),
         };
     let make_checked_decl = |name: TerminalIdentityIndex| CheckedMachineDeclaration {
+        crypto_round: None,
         machine: NominalDeclarationIdentity::new(name),
         state: NominalDeclarationIdentity::new(name),
         semantic_declaration: name,
@@ -924,6 +925,7 @@ fn access_view_wrapper_machine_provenance_and_field_resolution_checks() {
         }
     };
     let make_checked_decl = |name: TerminalIdentityIndex| CheckedMachineDeclaration {
+        crypto_round: None,
         machine: NominalDeclarationIdentity::new(name),
         state: NominalDeclarationIdentity::new(name),
         semantic_declaration: name,

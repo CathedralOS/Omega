@@ -1040,6 +1040,109 @@ fn spec(
                 BINARY_MEM,
             ))
         }
+        Kind::PackedAesEncryptRound
+        | Kind::PackedAesEncryptLastRound
+        | Kind::PackedAesDecryptRound
+        | Kind::PackedAesDecryptLastRound
+        | Kind::PackedSha256Message1
+        | Kind::PackedSha256Message2 => {
+            use crate::x86_64_encoding::crypto::{CryptoInstruction, CryptoOperation};
+            let (family, operation) = match kind {
+                Kind::PackedAesEncryptRound => (
+                    Family::PackedAesEncryptRound,
+                    CryptoOperation::AesEncryptRound,
+                ),
+                Kind::PackedAesEncryptLastRound => (
+                    Family::PackedAesEncryptLastRound,
+                    CryptoOperation::AesEncryptLastRound,
+                ),
+                Kind::PackedAesDecryptRound => (
+                    Family::PackedAesDecryptRound,
+                    CryptoOperation::AesDecryptRound,
+                ),
+                Kind::PackedAesDecryptLastRound => (
+                    Family::PackedAesDecryptLastRound,
+                    CryptoOperation::AesDecryptLastRound,
+                ),
+                Kind::PackedSha256Message1 => (
+                    Family::PackedSha256Message1,
+                    CryptoOperation::Sha256Message1,
+                ),
+                Kind::PackedSha256Message2 => (
+                    Family::PackedSha256Message2,
+                    CryptoOperation::Sha256Message2,
+                ),
+                _ => unreachable!(),
+            };
+            let [left, right, result] = loop_regs::<3>(physical, alternative, family, operands, 3)?;
+            Ok(mem_spec(
+                vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: left,
+                    },
+                    Insn::LoadUnaligned {
+                        destination_xmm: 1,
+                        base: right,
+                    },
+                    Insn::Crypto(CryptoInstruction {
+                        operation,
+                        destination_xmm: 0,
+                        source_xmm: 1,
+                    }),
+                    Insn::StoreUnaligned {
+                        base: result,
+                        source_xmm: 0,
+                    },
+                ],
+                operands,
+                &["xmm0", "xmm1"],
+                BINARY_MEM,
+            ))
+        }
+        Kind::PackedSha256Rounds2 => {
+            use crate::x86_64_encoding::crypto::{CryptoInstruction, CryptoOperation};
+            let [delayed_state, working_state, message, result] = loop_regs::<4>(
+                physical,
+                alternative,
+                Family::PackedSha256Rounds2,
+                operands,
+                4,
+            )?;
+            Ok(mem_spec(
+                vec![
+                    Insn::LoadUnaligned {
+                        destination_xmm: 1,
+                        base: delayed_state,
+                    },
+                    Insn::LoadUnaligned {
+                        destination_xmm: 2,
+                        base: working_state,
+                    },
+                    Insn::LoadUnaligned {
+                        destination_xmm: 0,
+                        base: message,
+                    },
+                    Insn::Crypto(CryptoInstruction {
+                        operation: CryptoOperation::Sha256Rounds2,
+                        destination_xmm: 1,
+                        source_xmm: 2,
+                    }),
+                    Insn::StoreUnaligned {
+                        base: result,
+                        source_xmm: 1,
+                    },
+                ],
+                operands,
+                &["xmm0", "xmm1", "xmm2"],
+                MemEff::PackedTernary16BytesV1 {
+                    a_pointer_operand: 0,
+                    b_pointer_operand: 1,
+                    c_pointer_operand: 2,
+                    destination_pointer_operand: 3,
+                },
+            ))
+        }
         Kind::PackedClmulStepU64x2 => {
             let [left, right, dst] = loop_regs::<3>(
                 physical,

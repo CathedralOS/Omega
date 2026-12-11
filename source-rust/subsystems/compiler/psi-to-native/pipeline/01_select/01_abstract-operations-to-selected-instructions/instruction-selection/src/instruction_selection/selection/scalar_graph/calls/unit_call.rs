@@ -37,6 +37,11 @@ pub(crate) fn emit(
                 }
             })
         })?;
+    if super::super::structural::scalars::packed_integer::emit_checked_crypto_round(
+        source, operation, call, builder,
+    )? {
+        return Ok(());
+    }
     let key = super::super::call_arguments::validated_call_key(
         function,
         source,

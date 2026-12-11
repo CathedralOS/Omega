@@ -389,6 +389,7 @@ fn machine(id: MachineId, identity: terminal_psi::TerminalIdentityIndex) -> Term
         )],
         contract: MachineContract {
             declaration: Some(CheckedMachineDeclaration {
+                crypto_round: None,
                 machine: NominalDeclarationIdentity::new(identity),
                 state: NominalDeclarationIdentity::new(identity),
                 semantic_declaration: identity,

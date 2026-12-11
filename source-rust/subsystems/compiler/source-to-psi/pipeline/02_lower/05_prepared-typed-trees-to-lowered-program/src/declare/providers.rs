@@ -265,6 +265,7 @@ pub(super) fn declaration(
     )?;
     Ok((
         CheckedMachineDeclaration {
+            crypto_round: checked_crypto_round(typed, symbol),
             machine: NominalDeclarationIdentity::new(machine_identity),
             state: NominalDeclarationIdentity::new(state_identity),
             semantic_declaration: semantic,
@@ -281,6 +282,42 @@ pub(super) fn declaration(
         },
         prepared,
     ))
+}
+
+fn checked_crypto_round(
+    typed: &TypedTrees,
+    symbol: SymbolHandle,
+) -> Option<terminal_psi::CheckedCryptoRound> {
+    use terminal_psi::CheckedCryptoRound as Round;
+
+    // These commits authenticate the complete portable implementations,
+    // including the private helper bodies in each source file.
+    const AES_IMPLEMENTATION: [u8; 32] = [
+        0xac, 0xf2, 0x03, 0x52, 0x83, 0x29, 0xb4, 0x2c, 0x05, 0x7d, 0x8d, 0xa6, 0xa5, 0x1e, 0xb8,
+        0x3e, 0xc0, 0x14, 0xb4, 0xe0, 0x15, 0x31, 0x0f, 0xc0, 0x05, 0xa9, 0xe3, 0xa4, 0x96, 0xe0,
+        0xd6, 0x78,
+    ];
+    const SHA256_IMPLEMENTATION: [u8; 32] = [
+        0x7b, 0x32, 0x28, 0x93, 0x6e, 0x3e, 0x13, 0x45, 0xf8, 0x2a, 0xca, 0x79, 0x90, 0xe4, 0x0d,
+        0xeb, 0xb3, 0x04, 0x77, 0xf9, 0xf9, 0xf1, 0x7c, 0x0a, 0x5e, 0x27, 0x96, 0x4b, 0xa8, 0xd1,
+        0xe7, 0x25,
+    ];
+    let span = typed.symbols.symbol_source_span(symbol)?;
+    let file = typed.symbols.source_file(span)?;
+    let path = file.logical_filename().ok()?;
+    let name = typed.symbols.display_path(symbol, "::");
+    let (round, implementation) = match (path.as_str(), name.rsplit("::").next()?) {
+        ("simd/aes.omg", "aes_encrypt_round") => (Round::AesEncrypt, AES_IMPLEMENTATION),
+        ("simd/aes.omg", "aes_encrypt_last_round") => (Round::AesEncryptLast, AES_IMPLEMENTATION),
+        ("simd/aes.omg", "aes_decrypt_round") => (Round::AesDecrypt, AES_IMPLEMENTATION),
+        ("simd/aes.omg", "aes_decrypt_last_round") => (Round::AesDecryptLast, AES_IMPLEMENTATION),
+        ("simd/sha256.omg", "sha256_rounds2") => (Round::Sha256Rounds2, SHA256_IMPLEMENTATION),
+        ("simd/sha256.omg", "sha256_msg1") => (Round::Sha256Message1, SHA256_IMPLEMENTATION),
+        ("simd/sha256.omg", "sha256_msg2") => (Round::Sha256Message2, SHA256_IMPLEMENTATION),
+        _ => return None,
+    };
+    (wire::crypto::sha256::Sha256::digest(file.source.as_bytes()) == implementation)
+        .then_some(round)
 }
 
 /// What the declaration of `instance`, a machine stage 04 generated from the
