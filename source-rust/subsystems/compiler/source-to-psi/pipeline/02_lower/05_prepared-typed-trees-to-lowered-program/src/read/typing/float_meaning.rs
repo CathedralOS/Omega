@@ -169,7 +169,7 @@ impl Program<'_> {
             Some(Primitive::Application(operation)) => {
                 self.meaning_application(id, scope, operation, call, term_source, values, result)
             }
-            None => self.unfold_meaning(id, scope, call, values),
+            None => self.unfold_meaning(id, scope, machine, call, values),
         }
     }
 
@@ -254,30 +254,41 @@ impl Program<'_> {
             };
             Primitive::Projection(projection, ScalarType::IeeeFloat(format))
         } else {
-            let signature = parameters
-                .iter()
-                .map(|parameter| {
-                    let ty = self.meaning_type(parameter.type_reference).ok_or_else(|| {
-                        reject_unpositioned(id, "unknown float semantic parameter type")
-                    })?;
-                    match typed.core_vocabulary(ty) {
-                        Some(CoreVocabulary::FloatFormat) => Ok(Kind::Format),
-                        Some(CoreVocabulary::FloatMeaning) => Ok(Kind::Meaning),
-                        _ => typed
-                            .symbols
-                            .builtin_type_atom(ty)
-                            .and_then(|t| t.fixed_integer())
-                            .map(Kind::Integer)
-                            .ok_or_else(|| {
-                                reject_unpositioned(id, "unknown float semantic parameter carrier")
-                            }),
-                    }
-                })
-                .collect::<Checked<Vec<_>>>()?;
+            let parameter_kind = |type_reference| {
+                let ty = self.meaning_type(type_reference).ok_or_else(|| {
+                    reject_unpositioned(id, "unknown float semantic parameter type")
+                })?;
+                match typed.core_vocabulary(ty) {
+                    Some(CoreVocabulary::FloatFormat) => Ok(Kind::Format),
+                    Some(CoreVocabulary::FloatMeaning) => Ok(Kind::Meaning),
+                    _ => typed
+                        .symbols
+                        .builtin_type_atom(ty)
+                        .and_then(|t| t.fixed_integer())
+                        .map(Kind::Integer)
+                        .ok_or_else(|| {
+                            reject_unpositioned(id, "unknown float semantic parameter carrier")
+                        }),
+                }
+            };
+            let mut inline_signature = [Kind::Meaning; 8];
+            let mut heap_signature = Vec::new();
+            let signature: &[Kind] = if parameters.len() <= inline_signature.len() {
+                for (slot, parameter) in inline_signature.iter_mut().zip(parameters.iter()) {
+                    *slot = parameter_kind(parameter.type_reference)?;
+                }
+                &inline_signature[..parameters.len()]
+            } else {
+                heap_signature.reserve(parameters.len());
+                for parameter in parameters {
+                    heap_signature.push(parameter_kind(parameter.type_reference)?);
+                }
+                &heap_signature
+            };
             let op = FloatSemanticOperation::from_source_identity(
                 namespace,
                 name,
-                &signature,
+                signature,
                 Kind::Meaning,
             )
             .ok_or_else(|| {
@@ -469,11 +480,7 @@ impl Program<'_> {
                     "float meaning wrapper has no checked source body",
                 ));
             }
-            if program
-                .meaning_type(state.return_type)
-                .and_then(|symbol| typed.core_vocabulary(symbol))
-                != Some(CoreVocabulary::FloatMeaning)
-            {
+            if !program.returns_float_meaning(state.return_type) {
                 return Err(reject_unpositioned(
                     id,
                     "float meaning call returns a different declared type",
@@ -541,10 +548,10 @@ impl Program<'_> {
         &mut self,
         id: MachineId,
         scope: &ClauseScope<'_>,
+        machine: SymbolHandle,
         call: &TableCallExpression,
         values: &mut Vec<Value>,
     ) -> Checked<Slot> {
-        let machine = self.clause_call_machine(id, call)?;
         let mut unfolded = self.meaning_definition(id, call.target_symbol, machine)?;
         self.verify_meaning_wrapper(id, &unfolded)?;
         self.bind_call_arguments(id, scope, call, &mut unfolded.bound)?;
