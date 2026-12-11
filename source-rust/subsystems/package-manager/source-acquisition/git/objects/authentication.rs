@@ -40,7 +40,7 @@ const GIT_DIRECTORY_INDEX_THRESHOLD: usize = 8;
 #[derive(Debug, Default)]
 struct AuthenticatedGitDirectory<'a> {
     entries: Vec<(&'a [u8], AuthenticatedGitTreeNode<'a>)>,
-    entry_indices_by_name: Option<std::collections::HashMap<&'a [u8], usize>>,
+    entry_indices_by_name: Option<Vec<(&'a [u8], usize)>>,
 }
 
 impl<'a> AuthenticatedGitDirectory<'a> {
@@ -49,7 +49,10 @@ impl<'a> AuthenticatedGitDirectory<'a> {
             return Some(self.entries.len() - 1);
         }
         if let Some(indices) = &self.entry_indices_by_name {
-            return indices.get(name).copied();
+            return indices
+                .binary_search_by(|(entry_name, _)| entry_name.cmp(&name))
+                .ok()
+                .map(|slot| indices[slot].1);
         }
         self.entries
             .iter()
@@ -59,10 +62,15 @@ impl<'a> AuthenticatedGitDirectory<'a> {
     fn push_unique_entry(&mut self, name: &'a [u8], node: AuthenticatedGitTreeNode<'a>) -> bool {
         if let Some(indices) = &mut self.entry_indices_by_name {
             let next_index = self.entries.len();
-            match indices.entry(name) {
-                std::collections::hash_map::Entry::Occupied(_) => return false,
-                std::collections::hash_map::Entry::Vacant(slot) => {
-                    slot.insert(next_index);
+            if indices
+                .last()
+                .is_none_or(|(last_name, _)| *last_name < name)
+            {
+                indices.push((name, next_index));
+            } else {
+                match indices.binary_search_by(|(entry_name, _)| entry_name.cmp(&name)) {
+                    Ok(_) => return false,
+                    Err(insert_index) => indices.insert(insert_index, (name, next_index)),
                 }
             }
             self.entries.push((name, node));
@@ -73,9 +81,18 @@ impl<'a> AuthenticatedGitDirectory<'a> {
         }
         self.entries.push((name, node));
         if self.entries.len() > GIT_DIRECTORY_INDEX_THRESHOLD {
-            let mut indices = std::collections::HashMap::with_capacity(self.entries.len() * 2);
+            let mut indices = Vec::with_capacity(self.entries.len() * 2);
+            let mut is_sorted = true;
             for (entry_index, (entry_name, _)) in self.entries.iter().enumerate() {
-                indices.insert(*entry_name, entry_index);
+                if let Some((last_name, _)) = indices.last()
+                    && *last_name > *entry_name
+                {
+                    is_sorted = false;
+                }
+                indices.push((*entry_name, entry_index));
+            }
+            if !is_sorted {
+                indices.sort_unstable_by(|left, right| left.0.cmp(right.0));
             }
             self.entry_indices_by_name = Some(indices);
         }
@@ -362,4 +379,40 @@ fn git_tree_entry_order(
         }
     });
     left_next.cmp(&right_next)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{AuthenticatedGitDirectory, AuthenticatedGitTreeNode};
+
+    fn leaf(oid: &'static str) -> AuthenticatedGitTreeNode<'static> {
+        AuthenticatedGitTreeNode::Leaf {
+            mode: b"100644".as_slice(),
+            oid,
+        }
+    }
+
+    #[test]
+    fn authenticated_git_directory_sorted_index_handles_unsorted_inserts_and_duplicates() {
+        let mut dir = AuthenticatedGitDirectory::default();
+        let names: [&[u8]; 12] = [
+            b"m", b"c", b"z", b"a", b"f", b"b", b"j", b"d", b"k", b"g", b"e", b"x",
+        ];
+        for (idx, name) in names.iter().enumerate() {
+            assert!(
+                dir.push_unique_entry(name, leaf("0000")),
+                "unique entry {idx} should insert"
+            );
+        }
+        assert!(dir.entry_indices_by_name.is_some());
+        assert!(!dir.push_unique_entry(b"c", leaf("0000")));
+        assert!(!dir.push_unique_entry(b"x", leaf("0000")));
+        assert!(dir.push_unique_entry(b"zz", leaf("0000")));
+
+        for (expected_idx, name) in names.iter().enumerate() {
+            assert_eq!(dir.lookup_entry_index(name), Some(expected_idx));
+        }
+        assert_eq!(dir.lookup_entry_index(b"zz"), Some(names.len()));
+        assert_eq!(dir.lookup_entry_index(b"missing"), None);
+    }
 }

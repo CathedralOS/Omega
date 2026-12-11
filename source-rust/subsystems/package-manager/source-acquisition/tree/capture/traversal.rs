@@ -153,7 +153,7 @@ impl<T> Drop for WorkGuard<'_, T> {
 
 pub(super) struct OpenDirectoryHandles {
     root: Arc<CapabilityDirectory>,
-    entries: std::collections::HashMap<PathBuf, Arc<CapabilityDirectory>>,
+    entries: Vec<(PathBuf, Arc<CapabilityDirectory>)>,
 }
 
 impl OpenDirectoryHandles {
@@ -163,7 +163,7 @@ impl OpenDirectoryHandles {
     ) -> Result<Self, SourceResolveError> {
         Ok(Self {
             root: Arc::new(root_directory.try_clone().at(root_display)?),
-            entries: std::collections::HashMap::new(),
+            entries: Vec::new(),
         })
     }
 
@@ -175,8 +175,11 @@ impl OpenDirectoryHandles {
         if relative_path.as_os_str().is_empty() {
             return Ok(Arc::clone(&self.root));
         }
-        if let Some(existing) = self.entries.get(relative_path) {
-            return Ok(Arc::clone(existing));
+        if let Ok(existing_index) = self
+            .entries
+            .binary_search_by(|(existing_path, _)| existing_path.as_path().cmp(relative_path))
+        {
+            return Ok(Arc::clone(&self.entries[existing_index].1));
         }
         if self.entries.len() >= MAX_OPEN_DIRECTORIES {
             self.entries.clear();
@@ -188,8 +191,29 @@ impl OpenDirectoryHandles {
             .expect("nonempty directory relative path");
         let display_path = root_display.join(relative_path);
         let child = open_verified_child(&parent_directory, leaf, &display_path)?;
-        self.entries
-            .insert(relative_path.to_path_buf(), Arc::clone(&child));
+        if self
+            .entries
+            .last()
+            .is_none_or(|(last_path, _)| last_path.as_path() < relative_path)
+        {
+            self.entries
+                .push((relative_path.to_path_buf(), Arc::clone(&child)));
+        } else {
+            match self
+                .entries
+                .binary_search_by(|(existing_path, _)| existing_path.as_path().cmp(relative_path))
+            {
+                Ok(existing_index) => {
+                    self.entries[existing_index].1 = Arc::clone(&child);
+                }
+                Err(insert_index) => {
+                    self.entries.insert(
+                        insert_index,
+                        (relative_path.to_path_buf(), Arc::clone(&child)),
+                    );
+                }
+            }
+        }
         Ok(child)
     }
 }
