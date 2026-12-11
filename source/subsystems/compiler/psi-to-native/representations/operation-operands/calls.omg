@@ -100,9 +100,7 @@ public machine call_target_operand_type(
 public machine call_target_canonical_bytes(
     target: AbstractCallTarget,
     out: @mutable [u8]
-) -> CanonicalBytesResult
-    terminates?
-{
+) -> CanonicalBytesResult {
     match target.kind {
         0u8 ->
             match out.length < 9u64 {

@@ -45,7 +45,6 @@ machine fields_are_sorted(
     i: u64
 ) -> bool
     requires i <= entries.length
-    terminates?
 {
     match entries.length <= 1u64 {
         true -> true,
@@ -58,7 +57,7 @@ machine fields_are_sorted(
     ) -> bool
         requires entries.length >= 2u64
         requires idx <= entries.length
-        terminates?
+        terminates by entries.length - idx
     {
         transition idx < entries.length - 1u64 {
             true ->
@@ -76,7 +75,7 @@ machine sort_fields_insertion(
     i: u64
 )
     requires i <= entries.length
-    terminates?
+    terminates by entries.length - i
 {
     transition i < entries.length {
         true -> {
@@ -91,7 +90,7 @@ machine sort_fields_insertion(
         j: u64
     )
         requires j < entries.length
-        terminates?
+        terminates by j
     {
         transition j > 0u64 {
             true ->
@@ -117,7 +116,6 @@ machine fields_strictly_increasing(
     i: u64
 ) -> bool
     requires i <= entries.length
-    terminates?
 {
     match entries.length <= 1u64 {
         true -> true,
@@ -130,7 +128,7 @@ machine fields_strictly_increasing(
     ) -> bool
         requires entries.length >= 2u64
         requires idx <= entries.length
-        terminates?
+        terminates by entries.length - idx
     {
         transition idx < entries.length - 1u64 {
             true ->
@@ -147,9 +145,7 @@ machine fields_strictly_increasing(
 // (skipping sort when already sorted) and rejects duplicate `field_id`s.
 public machine instantiated_fields_canonicalize(
     entries: @mutable [InstantiatedFieldEntry]
-) -> bool
-    terminates?
-{
+) -> bool {
     match entries.length <= 1u64 {
         true -> true,
         _ -> {
@@ -167,22 +163,21 @@ public machine instantiated_fields_canonicalize(
 public machine instantiated_fields_get(
     entries: @[InstantiatedFieldEntry],
     field_id: u64
-) -> OptInstantiatedField
-    terminates?
-{
-    search(entries, field_id, 0u64, entries.length)
+) -> OptInstantiatedField {
+    search(entries, field_id, 0u64, entries.length, entries.length)
 
     machine search(
         entries: @[InstantiatedFieldEntry],
         target: u64,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> OptInstantiatedField
         requires lo <= hi
         requires hi <= entries.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 let key: u64 = entries[mid].field_id;
@@ -190,8 +185,8 @@ public machine instantiated_fields_get(
                     true -> OptInstantiatedField { some: true, entry: entries[mid] },
                     _ ->
                         match key < target {
-                            true -> search(entries, target, mid + 1u64, hi),
-                            _ -> search(entries, target, lo, mid)
+                            true -> search(entries, target, mid + 1u64, hi, remaining - 1u64),
+                            _ -> search(entries, target, lo, mid, remaining - 1u64)
                         }
                 }
             },

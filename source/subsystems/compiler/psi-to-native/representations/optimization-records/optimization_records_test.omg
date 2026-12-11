@@ -6,8 +6,7 @@ use identities.omg as id;
 
 public trait OptimizationRecordsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -29,7 +28,6 @@ machine require_true(
 machine test_budgets_refuse_zero_axis_and_encode()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
-    terminates?
 {
     let b0: |bg|::BudgetResult = |bg|::budget_new(0u64, 1u64, 1u64, 1u64, 1u64);
     let b1: |bg|::BudgetResult = |bg|::budget_new(1u64, 0u64, 1u64, 1u64, 1u64);
@@ -47,7 +45,6 @@ machine test_budgets_refuse_zero_axis_and_encode()
 machine test_extent_scaled_ceilings_grow_per_reference_extent()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
-    terminates?
 {
     let ref_ext: u64 = |bg|::OPTIMIZATION_REFERENCE_EXTENT;
     let b: |bg|::OptimizationWorkBudget = |bg|::budget_new(10u64, 20u64, 30u64, 4u64, 5u64).budget;
@@ -78,7 +75,6 @@ machine test_extent_scaled_ceilings_grow_per_reference_extent()
 machine test_usage_checks_every_budget_axis()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
-    terminates?
 {
     let b: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 2u64, 3u64, 4u64, 5u64).budget;
     let exact: |bg|::OptimizationWorkUsage = |bg|::OptimizationWorkUsage {
@@ -132,7 +128,6 @@ machine test_usage_checks_every_budget_axis()
 machine test_identity_domains_distinct_and_streamed_agrees()
     satisfies OptimizationRecordsTests::run
     crashes? Trap
-    terminates?
 {
     let d0: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_UNIT, "same");
     let d1: [u8; 32] = |id|::identity_from_canonical_bytes(|id|::DOMAIN_OPTIMIZATION_VALIDATOR, "same");

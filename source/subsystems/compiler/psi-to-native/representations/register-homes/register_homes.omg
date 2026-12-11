@@ -101,9 +101,7 @@ public machine virtual_register_home_eq(
 machine virtual_register_home_slice_eq(
     a: @[|rec|::VirtualRegisterHome],
     b: @[|rec|::VirtualRegisterHome]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -116,7 +114,7 @@ machine virtual_register_home_slice_eq(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -134,9 +132,7 @@ machine function_register_homes_eq(
     b: @|rec|::FunctionRegisterHomes,
     homes_a: @[|rec|::VirtualRegisterHome],
     homes_b: @[|rec|::VirtualRegisterHome]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.machine == b.machine && |rv|::range_valid(a.assignments, homes_a.length) && |rv|::range_valid(b.assignments, homes_b.length) {
         true -> virtual_register_home_slice_eq(@homes_a[a.assignments.start..a.assignments.end], @homes_b[b.assignments.start..b.assignments.end]),
         _ -> false
@@ -148,9 +144,7 @@ machine function_register_homes_slice_eq(
     b: @[|rec|::FunctionRegisterHomes],
     homes_a: @[|rec|::VirtualRegisterHome],
     homes_b: @[|rec|::VirtualRegisterHome]
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.length == b.length {
         true -> walk(a, b, homes_a, homes_b, 0u64),
         _ -> false
@@ -165,7 +159,7 @@ machine function_register_homes_slice_eq(
     ) -> bool
         requires i <= a.length
         requires a.length == b.length
-        terminates?
+        terminates by a.length - i
     {
         transition i < a.length {
             true ->
@@ -187,9 +181,7 @@ public machine register_home_plan_eq(
     funcs_b: @[|rec|::FunctionRegisterHomes],
     homes_a: @[|rec|::VirtualRegisterHome],
     homes_b: @[|rec|::VirtualRegisterHome]
-) -> bool
-    terminates?
-{
+) -> bool {
     match |man|::digest32_eq(@a.register_environment, @b.register_environment) && |man|::digest32_eq(@a.allocator_availability, @b.allocator_availability)
             && |rv|::range_valid(a.functions, funcs_a.length) && |rv|::range_valid(b.functions, funcs_b.length) {
         true ->
@@ -204,9 +196,7 @@ public machine register_home_plan_function(
     plan: @RegisterHomePlan,
     functions: @[|rec|::FunctionRegisterHomes],
     machine: u64
-) -> |rec|::OptIndex
-    terminates?
-{
+) -> |rec|::OptIndex {
     match |rv|::range_valid(plan.functions, functions.length) {
         true -> {
             let slice_len: u64 = plan.functions.end - plan.functions.start;
@@ -236,9 +226,7 @@ public machine count_modified_callee_saved_units(
     plan: @AllocatedCalleeSavedRequirementPlan,
     functions: @[FunctionAllocatedCalleeSavedRequirements],
     units_pool_len: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match |rv|::range_valid(plan.functions, functions.length) {
         true -> walk(@functions[plan.functions.start..plan.functions.end], units_pool_len, 0u64, 0u64),
         _ -> 0u64
@@ -251,7 +239,7 @@ public machine count_modified_callee_saved_units(
         acc: u64
     ) -> u64
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {

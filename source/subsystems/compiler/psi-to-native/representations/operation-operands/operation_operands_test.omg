@@ -8,8 +8,7 @@ use access_lifecycles.omg as al;
 
 public trait OperationOperandsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -33,7 +32,6 @@ machine require_true(
 public machine test_values_calls_and_integer_arithmetic()
     satisfies OperationOperandsTests::run
     crashes? Trap
-    terminates?
 {
     // Values & function result accessors.
     let res_scalar: |val|::AbstractFunctionResult = |val|::func_result_scalar(|val|::AbstractResult {
@@ -84,7 +82,6 @@ public machine test_values_calls_and_integer_arithmetic()
 public machine test_stores_references_and_lifecycles()
     satisfies OperationOperandsTests::run
     crashes? Trap
-    terminates?
 {
     // InstantiatedFieldTypes canonicalization + binary search + duplicate rejection.
     mutable fields: [|ss|::InstantiatedFieldEntry; 3] = [

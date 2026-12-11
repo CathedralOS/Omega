@@ -77,9 +77,7 @@ public data AllocationPublicationFacts [copy] {
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(a, b, 0u64)
 
     machine walk(
@@ -88,7 +86,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true ->
@@ -114,9 +112,7 @@ machine u8_range_eq(
     pool_a: @[u8],
     rb: |rv|::SliceRange,
     pool_b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match |rv|::range_valid(ra, pool_a.length) && |rv|::range_valid(rb, pool_b.length) {
         true -> |tp|::bytes_eq(@pool_a[ra.start..ra.end], @pool_b[rb.start..rb.end]),
         _ -> false
@@ -130,9 +126,7 @@ public machine manifest_eq(
     b: @PostAllocationOptimizationManifest,
     xforms_a: @[u8],
     xforms_b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     a.stage == b.stage && digest32_eq(@a.optimization_unit, @b.optimization_unit) && digest32_eq(@a.selection, @b.selection) && |bud|::budget_equals(
         a.budget_per_pass,
         b.budget_per_pass
@@ -165,8 +159,6 @@ public machine allocation_publication_facts_retain(
 public machine allocation_publication_facts_eq(
     a: @AllocationPublicationFacts,
     b: @AllocationPublicationFacts
-) -> bool
-    terminates?
-{
+) -> bool {
     a.manifest_handle == b.manifest_handle && digest32_eq(@a.selections_identity, @b.selections_identity) && |bud|::budget_equals(a.budget, b.budget)
 }

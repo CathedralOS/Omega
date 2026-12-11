@@ -8,8 +8,7 @@ use bound_framed_machine.omg as bfm;
 
 public trait BoundFramedMachineTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -74,7 +73,6 @@ machine sample_digest(
 public machine test_issuer_and_bound_function_body()
     satisfies BoundFramedMachineTests::run
     crashes? Trap
-    terminates?
 {
     let issuer: |iss|::BindingIssuer = |iss|::binder();
     require_true(|iss|::issuer_is_valid(issuer));
@@ -120,7 +118,6 @@ public machine test_issuer_and_bound_function_body()
 public machine test_bound_entries()
     satisfies BoundFramedMachineTests::run
     crashes? Trap
-    terminates?
 {
     let issuer: |iss|::BindingIssuer = |iss|::binder();
     let plan: |pr_be|::CallPlanSummary = |pr_be|::CallPlanSummary {

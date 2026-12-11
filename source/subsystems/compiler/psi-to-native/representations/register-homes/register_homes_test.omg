@@ -33,15 +33,13 @@ public trait RegisterHomesTests {
     machine run(
         bufs: @mutable RegisterHomesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data RegisterHomesTestFn = machine(bufs: @mutable RegisterHomesTestBufs) crashes? Trap terminates?;
+public data RegisterHomesTestFn = machine(bufs: @mutable RegisterHomesTestBufs) crashes? Trap;
 
 public machine with_register_homes_bufs<const Test: RegisterHomesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: RegisterHomesTestBufs;
     Test(@mutable bufs);
@@ -127,7 +125,6 @@ public machine test_allocator_availability_identity_binds_every_domain(
 )
     satisfies RegisterHomesTests::run
     crashes? Trap
-    terminates?
 {
     let base_plan: |con|::AllocatorAvailabilityPlan = sample_availability_plan(bufs);
     let baseline: [u8; 32] = |con|::allocator_availability_identity(@mutable bufs.enc, @base_plan, @bufs.view_pool[..], @bufs.class_pool[..]);
@@ -191,7 +188,6 @@ public machine test_literal_fold_policy_bitmask_operations(
 )
     satisfies RegisterHomesTests::run
     crashes? Trap
-    terminates?
 {
     let empty: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_empty();
     let exact_add: |lf|::LiteralFoldPolicy = |lf|::literal_fold_policy_single(|lf|::LITERAL_FOLD_EXACT_ADD_BIT);
@@ -254,7 +250,6 @@ public machine test_manifest_comparison_sees_every_recorded_decision(
 )
     satisfies RegisterHomesTests::run
     crashes? Trap
-    terminates?
 {
     let baseline: |man|::PostAllocationOptimizationManifest = sample_manifest();
     let copy_base: |man|::PostAllocationOptimizationManifest = sample_manifest();
@@ -345,7 +340,6 @@ public machine test_homes_lookup_and_fixed_view_copy_comparison(
 )
     satisfies RegisterHomesTests::run
     crashes? Trap
-    terminates?
 {
     bufs.funcs[0] = |rec|::FunctionRegisterHomes {
         machine: 10u64,
@@ -449,7 +443,6 @@ public machine test_register_home_plan_dense_sparse_and_handles(
 )
     satisfies RegisterHomesTests::run
     crashes? Trap
-    terminates?
 {
     bufs.homes[0] = |rec|::VirtualRegisterHome { virtual_register: 0u32, class_id: 0u16, view: 1u16 };
     bufs.homes[1] = |rec|::VirtualRegisterHome { virtual_register: 1u32, class_id: 0u16, view: 2u16 };
@@ -521,7 +514,6 @@ public machine test_legality_callee_saved_and_publication_plans(
 )
     satisfies RegisterHomesTests::run
     crashes? Trap
-    terminates?
 {
     bufs.legality_funcs[0] = |con|::FunctionAllocationLegality {
         machine: 1u64,
