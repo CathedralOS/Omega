@@ -1,4 +1,5 @@
 use boundary_results.omg as br;
+use byte_buffers.omg as bb;
 use crash_and_loans.omg as cal;
 use processor_state_and_supplies.omg as pss;
 
@@ -459,4 +460,94 @@ public machine test_boundary_result_custody_preflight_and_commit()
         @mutable visited_flags[..],
         16u64
     ) == |br|::RESULT_ERR_MALFORMED);
+}
+
+public machine test_byte_buffers_companion_admission_and_effective_access()
+    satisfies InterpreterEmbeddingBoundaryEffectsTests::run
+    crashes? Trap
+    terminates?
+{
+    let owned_view_ok: |bb|::ElementViewCompanionInput = |bb|::ElementViewCompanionInput {
+        parameter_access: |bb|::BUFFER_ACCESS_OWNED,
+        has_borrowed_storage_ceiling: false,
+        borrowed_storage_ceiling: 0u8,
+        view_access: |bb|::BUFFER_ACCESS_SHARED_BORROW,
+        parameter_multiplicity: |bb|::BUFFER_MULTIPLICITY_AFFINE,
+        owned_multiplicity_matches: true,
+        is_fixed_array_shape: false,
+        borrowed_array_memberships_match: false,
+        qualifications_match: false,
+        projected_qualifications_valid: false,
+        matches_descriptor_home: true
+    };
+    let borrowed_view_ceiling_ok: |bb|::ElementViewCompanionInput = |bb|::ElementViewCompanionInput {
+        parameter_access: |bb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        has_borrowed_storage_ceiling: true,
+        borrowed_storage_ceiling: |bb|::BUFFER_ACCESS_SHARED_BORROW,
+        view_access: |bb|::BUFFER_ACCESS_SHARED_BORROW,
+        parameter_multiplicity: |bb|::BUFFER_MULTIPLICITY_UNRESTRICTED,
+        owned_multiplicity_matches: false,
+        is_fixed_array_shape: true,
+        borrowed_array_memberships_match: true,
+        qualifications_match: false,
+        projected_qualifications_valid: false,
+        matches_descriptor_home: true
+    };
+    let borrowed_view_ceiling_mismatch: |bb|::ElementViewCompanionInput = |bb|::ElementViewCompanionInput {
+        parameter_access: |bb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        has_borrowed_storage_ceiling: true,
+        borrowed_storage_ceiling: |bb|::BUFFER_ACCESS_SHARED_BORROW,
+        view_access: |bb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        parameter_multiplicity: |bb|::BUFFER_MULTIPLICITY_UNRESTRICTED,
+        owned_multiplicity_matches: false,
+        is_fixed_array_shape: true,
+        borrowed_array_memberships_match: true,
+        qualifications_match: false,
+        projected_qualifications_valid: false,
+        matches_descriptor_home: true
+    };
+    require_true(|bb|::admit_element_view_companion(owned_view_ok));
+    require_true(|bb|::admit_element_view_companion(borrowed_view_ceiling_ok));
+    require_true(!|bb|::admit_element_view_companion(borrowed_view_ceiling_mismatch));
+
+    let write_only_field_ok: |bb|::ByteSequenceCompanionInput = |bb|::ByteSequenceCompanionInput {
+        parameter_access: |bb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        has_borrowed_storage_ceiling: true,
+        borrowed_storage_ceiling: |bb|::BUFFER_ACCESS_WRITE_ONLY_BORROW,
+        parameter_multiplicity: |bb|::BUFFER_MULTIPLICITY_UNRESTRICTED,
+        is_view_descriptor_parameter: false,
+        projected_qualifications_empty: true,
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_FIELD,
+        matches_descriptor_home: false,
+        mutable_referent_qualifications_match: true
+    };
+    let write_only_array_rejected: |bb|::ByteSequenceCompanionInput = |bb|::ByteSequenceCompanionInput {
+        parameter_access: |bb|::BUFFER_ACCESS_MUTABLE_BORROW,
+        has_borrowed_storage_ceiling: true,
+        borrowed_storage_ceiling: |bb|::BUFFER_ACCESS_WRITE_ONLY_BORROW,
+        parameter_multiplicity: |bb|::BUFFER_MULTIPLICITY_UNRESTRICTED,
+        is_view_descriptor_parameter: false,
+        projected_qualifications_empty: true,
+        binding_kind: |bb|::BYTE_BINDING_MUTABLE_ARRAY,
+        matches_descriptor_home: false,
+        mutable_referent_qualifications_match: true
+    };
+    let affine_view_descriptor_ok: |bb|::ByteSequenceCompanionInput = |bb|::ByteSequenceCompanionInput {
+        parameter_access: |bb|::BUFFER_ACCESS_OWNED,
+        has_borrowed_storage_ceiling: false,
+        borrowed_storage_ceiling: 0u8,
+        parameter_multiplicity: |bb|::BUFFER_MULTIPLICITY_AFFINE,
+        is_view_descriptor_parameter: true,
+        projected_qualifications_empty: true,
+        binding_kind: |bb|::BYTE_BINDING_IMMUTABLE,
+        matches_descriptor_home: true,
+        mutable_referent_qualifications_match: false
+    };
+    require_true(|bb|::admit_byte_sequence_companion(write_only_field_ok));
+    require_true(!|bb|::admit_byte_sequence_companion(write_only_array_rejected));
+    require_true(|bb|::admit_byte_sequence_companion(affine_view_descriptor_ok));
+
+    require_true(|bb|::should_skip_borrowed_storage_byte_loan(true, true, false));
+    require_true(!|bb|::should_skip_borrowed_storage_byte_loan(true, true, true));
+    require_true(!|bb|::should_skip_borrowed_storage_byte_loan(false, true, false));
 }

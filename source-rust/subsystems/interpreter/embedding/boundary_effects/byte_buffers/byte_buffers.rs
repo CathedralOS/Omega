@@ -164,13 +164,13 @@ impl BoundaryArguments {
             let Some(view) = view else {
                 continue;
             };
+            let descriptor_home = values.get(&parameter.place).ok_or(malformed())?;
             let admitted = if parameter.access == StructuralAccess::Owned {
                 let declaration = types.get(&parameter.structural_type).ok_or(malformed())?;
                 view.owned_multiplicity(declaration) == Some(parameter.multiplicity)
-                    && view
-                        .matches_descriptor_home(values.get(&parameter.place).ok_or(malformed())?)
+                    && view.matches_descriptor_home(descriptor_home)
             } else {
-                terminal_semantics::borrowed_storage_reference_ceiling(parameter, types.values())
+                terminal_semantics::borrowed_storage_reference_ceiling(parameter, types)
                     .unwrap_or(parameter.access)
                     == view.access()
                     && parameter.multiplicity == StructuralMultiplicity::Unrestricted
@@ -179,23 +179,18 @@ impl BoundaryArguments {
                         Some(StructuralTypeShape::FixedArray { .. })
                     ) {
                         crate::storage::scalar_array::borrowed_array_memberships_match(
-                            values.get(&parameter.place).ok_or(malformed())?,
+                            descriptor_home,
                             parameter,
                         )
                     } else {
-                        values
-                            .get(&parameter.place)
-                            .ok_or(malformed())?
-                            .qualifications
-                            == parameter.qualifications
+                        descriptor_home.qualifications == parameter.qualifications
                             && terminal_semantics::view_descriptor_projected_qualifications(
-                                types.values(),
+                                types,
                                 parameter.structural_type,
                                 &parameter.projected_qualifications,
                             )
                     }
-                    && view
-                        .matches_descriptor_home(values.get(&parameter.place).ok_or(malformed())?)
+                    && view.matches_descriptor_home(descriptor_home)
             };
             if !admitted || element_views.insert(parameter.place, view)?.is_some() {
                 return Err(malformed().in_argument_preparation("admit element-view companion"));
@@ -205,6 +200,9 @@ impl BoundaryArguments {
             let Some(binding) = binding else {
                 continue;
             };
+            let effective_access =
+                terminal_semantics::borrowed_storage_reference_ceiling(parameter, types)
+                    .unwrap_or(parameter.access);
             let access = match &binding {
                 ByteSequenceBinding::Immutable(view)
                     if parameter.access == StructuralAccess::Owned
@@ -225,13 +223,7 @@ impl BoundaryArguments {
                 ByteSequenceBinding::Representation(view)
                     if view.access() == StructuralAccess::MutableBorrow =>
                 {
-                    if terminal_semantics::borrowed_storage_reference_ceiling(
-                        parameter,
-                        types.values(),
-                    )
-                    .unwrap_or(parameter.access)
-                        == StructuralAccess::WriteOnlyBorrow
-                    {
+                    if effective_access == StructuralAccess::WriteOnlyBorrow {
                         StructuralAccess::WriteOnlyBorrow
                     } else {
                         StructuralAccess::MutableBorrow
@@ -242,12 +234,7 @@ impl BoundaryArguments {
                 }
                 ByteSequenceBinding::MutableField { .. }
                 | ByteSequenceBinding::MutableOwner { .. }
-                    if terminal_semantics::borrowed_storage_reference_ceiling(
-                        parameter,
-                        types.values(),
-                    )
-                    .unwrap_or(parameter.access)
-                        == StructuralAccess::WriteOnlyBorrow =>
+                    if effective_access == StructuralAccess::WriteOnlyBorrow =>
                 {
                     StructuralAccess::WriteOnlyBorrow
                 }
@@ -255,11 +242,9 @@ impl BoundaryArguments {
                 | ByteSequenceBinding::MutableOwner { .. }
                 | ByteSequenceBinding::MutableArray { .. } => StructuralAccess::MutableBorrow,
             };
-            if terminal_semantics::borrowed_storage_reference_ceiling(parameter, types.values())
-                .unwrap_or(parameter.access)
-                != access
+            if effective_access != access
                 || (parameter.multiplicity != StructuralMultiplicity::Unrestricted
-                    && !terminal_semantics::view_descriptor_parameter(parameter, types.values()))
+                    && !terminal_semantics::view_descriptor_parameter(parameter, types))
                 || !parameter.projected_qualifications.is_empty()
                 || match &binding {
                     ByteSequenceBinding::MutableField { referent, .. }
@@ -620,18 +605,12 @@ impl TerminalExecution<'_> {
         local_array_roots: &mut RuntimeRows<semantic_vocabulary::PlaceId, TerminalStructuralValue>,
     ) -> Result<Option<(TerminalStructuralValue, ByteSequenceBinding)>, TerminalInterpretError>
     {
-        if terminal_semantics::borrowed_storage_parameter(
-            parameter,
-            self.structural_types().values(),
-        ) && self
-            .structural_types()
-            .get(&parameter.structural_type)
-            .is_some_and(|row| terminal_semantics::stored_reference_access(&row.shape).is_some())
-            && terminal_semantics::borrowed_storage_reference_ceiling(
-                parameter,
-                self.structural_types().values(),
-            )
-            .is_none()
+        let types = self.structural_types();
+        if terminal_semantics::borrowed_storage_parameter(parameter, types)
+            && types.get(&parameter.structural_type).is_some_and(|row| {
+                terminal_semantics::stored_reference_access(&row.shape).is_some()
+            })
+            && terminal_semantics::borrowed_storage_reference_ceiling(parameter, types).is_none()
         {
             return Ok(None);
         }

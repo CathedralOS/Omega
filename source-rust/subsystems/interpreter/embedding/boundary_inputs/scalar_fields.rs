@@ -330,21 +330,14 @@ pub(crate) fn bind(
             continue;
         }
         let root = crate::engine::custody::verified_structural_place(structural_values, source)?;
-        if terminal_semantics::case_payload_carrier(
-            structural_types.values(),
-            root.structural_type,
-            path,
-        )
-        .is_some()
+        if terminal_semantics::case_payload_carrier(structural_types, root.structural_type, path)
+            .is_some()
         {
             continue;
         }
-        let carrier = terminal_semantics::record_field_carrier(
-            structural_types.values(),
-            root.structural_type,
-            path,
-        )
-        .ok_or(malformed())?;
+        let carrier =
+            terminal_semantics::record_field_carrier(structural_types, root.structural_type, path)
+                .ok_or(malformed())?;
         let mut parent = StructuralRuntimePlace::from(root);
         parent.path.extend(carrier.path);
         if !values.contains_key(&StructuralScalarRuntimeField::member(parent, field)) {

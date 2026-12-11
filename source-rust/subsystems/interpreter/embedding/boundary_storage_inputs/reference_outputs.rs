@@ -92,7 +92,7 @@ pub(crate) fn stage(
             })
             .map(|(leaf, case)| {
                 terminal_semantics::canonical_structural_storage_path(
-                    types.values(),
+                    types,
                     binding.referent.structural_type,
                     &leaf.path,
                 )
@@ -135,7 +135,7 @@ pub(crate) fn stage(
                 return Err(malformed());
             }
             let relative = terminal_semantics::canonical_structural_storage_path(
-                types.values(),
+                types,
                 selected.referent.structural_type,
                 &request.source.path,
             )
@@ -153,7 +153,7 @@ pub(crate) fn stage(
                     .filter_map(|leaf| match &leaf.kind {
                         StorageLeafKind::Case { case, .. } => {
                             let path = terminal_semantics::canonical_structural_storage_path(
-                                types.values(),
+                                types,
                                 selected.referent.structural_type,
                                 &leaf.path,
                             )?;
@@ -341,7 +341,7 @@ pub(crate) fn stage(
                     declaration,
                 } if *declaration == endpoint.id => {
                     let path = terminal_semantics::canonical_structural_storage_path(
-                        types.values(),
+                        types,
                         binding.referent.structural_type,
                         &leaf.path,
                     )?;

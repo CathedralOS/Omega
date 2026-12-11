@@ -1007,7 +1007,7 @@ fn capture_graph(
             return Err(malformed());
         }
         let relative = terminal_semantics::canonical_structural_storage_path(
-            execution.structural_types().values(),
+            execution.structural_types(),
             referent.structural_type,
             &leaf.path,
         )

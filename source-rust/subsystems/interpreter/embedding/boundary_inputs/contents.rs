@@ -287,7 +287,7 @@ impl TerminalExecution<'_> {
             return Ok(root.clone());
         }
         let path = terminal_semantics::canonical_structural_storage_path(
-            self.structural_types().values(),
+            self.structural_types(),
             root.structural_type,
             path,
         )
