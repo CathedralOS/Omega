@@ -31,12 +31,31 @@ public machine read(
     crashes? Abort
     reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
 {
+    mutable arguments: [u64; 1024];
+    blocks? read_with_arguments(path, limited, maximum, interpreter_buffer, parameters, operations, @mutable arguments[..])
+}
+
+public machine read_with_arguments(
+    path: @[u8] in |paths|::Path,
+    limited: bool,
+    maximum: u64,
+    interpreter_buffer: @mutable [u8],
+    parameters: @mutable [|scalar|::ScalarValue],
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64]
+) -> SavedInput
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |vm|::OsPageMemory + |fa|::FilesystemContentRead + |fa|::FilesystemContentWrite + |fa|::FilesystemMetadataMutation + |fa|::FilesystemNamespaceMutation + |fa|::FilesystemMetadataQuery
+{
     match blocks? |input|::read_file(path, limited, maximum) {
         |input|::ReadResult::Loaded { buffer, used } -> {
             let data: @[u8] = |run|::Run::as_slice::<u8 in |input|::FileBytes, u8>(@buffer);
             let result: SavedInput = match used <=
             data.length {
-                true -> classify(@data [0..used], limited, maximum, interpreter_buffer, parameters, operations), _ -> SavedInput::ReadError
+                true -> classify(@data [0..used], limited, maximum, interpreter_buffer, parameters, operations, arguments), _ -> SavedInput::ReadError
             }
             ;
             |input|::release(move buffer);
@@ -54,7 +73,8 @@ machine classify(
     maximum: u64,
     interpreter_buffer: @mutable [u8],
     parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation]
+    operations: @mutable [|scalar|::ScalarOperation],
+    arguments: @mutable [u64]
 ) -> SavedInput
     terminates?
 {
@@ -73,7 +93,7 @@ machine classify(
             limits.has_max_input_bytes = limited;
             limits.max_input_bytes = maximum;
             SavedInput::Saved {
-                inspection: |inspect|::read(data, limits, parameters, operations)
+                inspection: |inspect|::read_with_arguments(data, limits, parameters, operations, arguments)
             }
         }
     }

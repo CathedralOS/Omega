@@ -29,39 +29,80 @@ public machine read(
     terminates?
 {
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
+    mutable row: CheckedScalar;
     transition {
-        machine == 0 || first_table > bytes.length -> ScalarDeclarationResult::OtherShape,
-        // Proof, identity formation, scalar qualification, and quotient catalogs.
-        !empty_lists(bytes, @mutable pos, 5) || !empty_lists(bytes, @mutable pos, 2) || !empty_lists(bytes, @mutable pos, 8) || !empty_lists(bytes, @mutable pos, 3) ->
-            ScalarDeclarationResult::OtherShape,
-        // Folded-constant target and dependencies, scalar applications, and their conditions.
-        !byte_is(bytes, @mutable pos, 0) || !empty_lists(bytes, @mutable pos, 1) || !empty_lists(bytes, @mutable pos, 4) -> ScalarDeclarationResult::OtherShape,
-        !count_is(bytes, @mutable pos, 1) || !byte_is(bytes, @mutable pos, 2) -> ScalarDeclarationResult::OtherShape,
-        _ -> {
+        machine == 0 || first_table > bytes.length || !prelude(bytes, @mutable pos) -> ScalarDeclarationResult::OtherShape,
+        !count_is(bytes, @mutable pos, 1) || !checked_row(bytes, @mutable pos, identities, parameters, @mutable row) -> ScalarDeclarationResult::OtherShape,
+        !count_is(bytes, @mutable pos, 1) || !callable_header(bytes, @mutable pos, 1, row.callable) -> ScalarDeclarationResult::OtherShape,
+        !scope_plan(bytes, @mutable pos, machine) || !isolated_catalogs(bytes, @mutable pos, machine) -> ScalarDeclarationResult::OtherShape,
+        _ -> ScalarDeclarationResult::Located { layout: locate(row, machine, pos.offset) }
+    }
+}
+
+data CheckedScalar [copy] {
+    start: u64;
+    end: u64;
+    callable: u32;
+    result_type: u32;
+    parameter_count: u64;
+}
+
+machine locate(
+    row: CheckedScalar,
+    machine: u64,
+    start: u64
+) -> ScalarDeclarationLayout {
+    ScalarDeclarationLayout {
+        machine: machine,
+        result_type: row.result_type,
+        parameter_count: row.parameter_count,
+        declaration_start: row.start,
+        declaration_end: row.end,
+        machine_start: start
+    }
+}
+
+machine prelude(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> bool
+    terminates?
+{
+    // Proof, identity formation, scalar qualification and quotient catalogs.
+    empty_lists(bytes, pos, 5) && empty_lists(bytes, pos, 2) && empty_lists(bytes, pos, 8) && empty_lists(bytes, pos, 3)
+        // Folded-constant target and dependencies, scalar applications and their conditions.
+        && byte_is(bytes, pos, 0) && empty_lists(bytes, pos, 1) && empty_lists(bytes, pos, 4)
+}
+
+machine checked_row(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    identities: u64,
+    parameters: @mutable [u32],
+    row: @mutable CheckedScalar
+) -> bool
+    terminates?
+{
+    transition byte_is(bytes, pos, 2) {
+        false -> false,
+        true -> {
             let start: u64 = pos.offset;
             let decl: |declaration|::DecodeMachineDeclResult = |declaration|::decode_machine_declaration(bytes, start, parameters);
             let header: @|declaration|::CheckedMachineDeclaration = @decl.declaration;
-            pos.offset = decl.next_offset;
             transition {
-                decl.status != |declaration|::CALLABLE_OK || header.has_specialization -> ScalarDeclarationResult::OtherShape,
-                header.published_may_suspend || header.published_may_block -> ScalarDeclarationResult::OtherShape,
+                decl.status != |declaration|::CALLABLE_OK || header.has_specialization || header.published_may_suspend || header.published_may_block -> false,
                 !known(header.machine, identities) || !known(header.state, identities) || !known(header.semantic_declaration, identities) || !known(header.callable, identities) || !known(header.result_type, identities) ->
-                    ScalarDeclarationResult::OtherShape,
-                header.parameter_count > parameters.length || !known_parameters(parameters, identities, header.parameter_count, 0) ->
-                    ScalarDeclarationResult::OtherShape,
-                !callable_header(bytes, @mutable pos, header.callable) -> ScalarDeclarationResult::OtherShape,
-                !scope_plan(bytes, @mutable pos, machine) || !isolated_catalogs(bytes, @mutable pos, machine) -> ScalarDeclarationResult::OtherShape,
-                _ ->
-                    ScalarDeclarationResult::Located {
-                        layout: ScalarDeclarationLayout {
-                            machine: machine,
-                            result_type: header.result_type,
-                            parameter_count: header.parameter_count,
-                            declaration_start: start,
-                            declaration_end: decl.next_offset,
-                            machine_start: pos.offset
-                        }
-                    }
+                    false,
+                header.parameter_count > parameters.length || !known_parameters(parameters, identities, header.parameter_count, 0) -> false,
+                _ -> {
+                    pos.offset = decl.next_offset;
+                    row.start = start;
+                    row.end = decl.next_offset;
+                    row.callable = header.callable;
+                    row.result_type = header.result_type;
+                    row.parameter_count = header.parameter_count;
+                    true
+                }
             }
         }
     }
@@ -133,13 +174,14 @@ machine empty_lists(
 machine callable_header(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
+    index: u32,
     callable: u32
 ) -> bool
     terminates?
 {
     transition {
-        // One header for proof declaration 1, with the checked callable's identity.
-        !count_is(bytes, pos, 1) || !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, callable) -> false,
+        // The proof declaration and its checked callable must agree.
+        !count_is(bytes, pos, index) || !byte_is(bytes, pos, 1) || !count_is(bytes, pos, callable) -> false,
         !byte_is(bytes, pos, 1) -> false,
         _ -> {
             let package: |cursor|::TakeRangeResult = |cursor|::cursor_take(bytes, pos, 32);
@@ -366,4 +408,180 @@ machine piece(
         at >= text.length || i >= pattern.length || text[at] != pattern[i] -> false,
         _ -> piece(text, at + 1, pattern, i + 1)
     }
+}
+
+// Two checked declarations and the one authored scalar call connecting them.
+// The second machine begins at the first decoded body's next offset.
+public data DirectCallLayout [copy] {
+    first: ScalarDeclarationLayout;
+    second: ScalarDeclarationLayout;
+    caller: u64;
+    callee: u64;
+    block: u64;
+    operation: u64;
+}
+public data DirectCallResult {
+    case Located(layout: DirectCallLayout);
+    case OtherShape;
+}
+
+public machine read_direct_call(
+    bytes: @[u8],
+    first_table: u64,
+    identities: u64,
+    entry: u64,
+    parameters: @mutable [u32]
+) -> DirectCallResult
+    terminates?
+{
+    mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: first_table };
+    mutable first: CheckedScalar;
+    mutable second: CheckedScalar;
+    transition {
+        entry == 0 || first_table > bytes.length || !prelude(bytes, @mutable pos) || !count_is(bytes, @mutable pos, 2) -> DirectCallResult::OtherShape,
+        !checked_row(bytes, @mutable pos, identities, parameters, @mutable first) || !checked_row(bytes, @mutable pos, identities, parameters, @mutable second) ->
+            DirectCallResult::OtherShape,
+        first.callable == second.callable || !count_is(bytes, @mutable pos, 2) || !callable_header(bytes, @mutable pos, 1, first.callable) || !callable_header(bytes, @mutable pos, 2, second.callable) ->
+            DirectCallResult::OtherShape,
+        !count_is(bytes, @mutable pos, 2) -> DirectCallResult::OtherShape,
+        _ -> {
+            let m1: u64 = association(bytes, @mutable pos, 1);
+            let m2: u64 = association(bytes, @mutable pos, 2);
+            mutable call: DirectCallLayout;
+            transition {
+                m1 == 0 || m2 <= m1 || (entry != m1 && entry != m2) -> DirectCallResult::OtherShape,
+                !pair_plan(bytes, @mutable pos) || !call_summary(bytes, @mutable pos, 1, m1, m2, @mutable call) || !call_summary(bytes, @mutable pos, 2, m2, m1, @mutable call) ->
+                    DirectCallResult::OtherShape,
+                call.caller == 0 || !empty_lists(bytes, @mutable pos, 2) -> DirectCallResult::OtherShape,
+                !pair_catalogs(bytes, @mutable pos, m1, m2, @mutable call) -> DirectCallResult::OtherShape,
+                _ -> {
+                    call.first = locate(first, m1, pos.offset);
+                    call.second = locate(second, m2, 0);
+                    DirectCallResult::Located { layout: call }
+                }
+            }
+        }
+    }
+}
+machine association(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    declaration: u32
+) -> u64 {
+    transition count_is(bytes, pos, declaration) && byte_is(bytes, pos, 1) {
+        true -> |cursor|::cursor_u64(bytes, pos).value,
+        _ -> 0
+    }
+}
+machine pair_plan(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> bool
+    terminates?
+{
+    // Obligation and recipe flags, then the two selected machines without dependencies.
+    byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && count_is(bytes, pos, 2) && count_is(bytes, pos, 1) && empty_lists(bytes, pos, 3) && byte_is(
+        bytes,
+        pos,
+        1
+    ) && count_is(bytes, pos, 2) && empty_lists(bytes, pos, 3) && byte_is(bytes, pos, 1)
+        // No declaration dependencies. Declaration ordinals 1 and 2 are the selected set.
+        && count_is(bytes, pos, 0) && count_is(bytes, pos, 2) && count_is(bytes, pos, 1) && count_is(bytes, pos, 2)
+        // No obligation owners or candidate providers. Two call summaries follow.
+        && empty_lists(bytes, pos, 2) && count_is(bytes, pos, 2)
+}
+
+machine call_summary(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    owner: u32,
+    machine: u64,
+    other: u64,
+    call: @mutable DirectCallLayout
+) -> bool
+    terminates?
+{
+    transition count_is(bytes, pos, owner) {
+        false -> false,
+        true -> {
+            let n: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            let target: u32 = match owner == 1 {
+                true -> 2,
+                _ -> 1
+            };
+            transition {
+                !n.ok -> false,
+                n.value == 0 -> count_is(bytes, pos, 0),
+                n.value != 1 || call.caller != 0 -> false,
+                // Ordinary direct call, no binder, state, operator, static bindings or cleanup.
+                !count_is(bytes, pos, 0) || !count_is(bytes, pos, target) || !empty_lists(bytes, pos, 4) -> false,
+                _ -> {
+                    call.caller =
+                    machine;
+                    call.callee = other;
+                    true
+                }
+            }
+        }
+    }
+}
+
+machine behavior(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    owner: u64,
+    call: @mutable DirectCallLayout
+) -> bool {
+    transition {
+        !id_is(bytes, pos, owner) -> false,
+        owner != call.caller -> count_is(bytes, pos, 0),
+        !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) -> false,
+        _ -> {
+            let block: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            transition !block.ok || block.value == 0 || !byte_is(bytes, pos, 0) {
+                true -> false,
+                _ -> {
+                    let op: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+                    call.block = block.value;
+                    call.operation = op.value;
+                    op.ok && op.value != 0 && id_is(bytes, pos, call.callee)
+                }
+            }
+        }
+    }
+}
+
+machine pure_envelope(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    machine: u64
+) -> bool
+    terminates?
+{
+    byte_is(bytes, pos, 1) && id_is(bytes, pos, machine) && empty_lists(bytes, pos, 2) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(
+        bytes,
+        pos,
+        1
+    ) && count_is(bytes, pos, 0)
+}
+machine pair_catalogs(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    first: u64,
+    second: u64,
+    call: @mutable DirectCallLayout
+) -> bool
+    terminates?
+{
+    // Structural and program-interface rows through opaque representations.
+    empty_lists(bytes, pos, 4) && empty_lists(bytes, pos, 3) && empty_lists(bytes, pos, 4) && empty_lists(bytes, pos, 9) && count_is(bytes, pos, 2)
+        && behavior(bytes, pos, first, call) && behavior(bytes, pos, second, call)
+        // No providers, callable contracts or descriptors. Two named pure envelopes.
+        && empty_lists(bytes, pos, 3) && empty_lists(bytes, pos, 2) && count_is(bytes, pos, 2) && pure_envelope(bytes, pos, first) && pure_envelope(
+        bytes,
+        pos,
+        second
+    ) && empty_lists(bytes, pos, 2)
+        // Empty proof, suspension and crash rows through declaration contracts.
+        && empty_lists(bytes, pos, 16) && count_is(bytes, pos, 2)
 }

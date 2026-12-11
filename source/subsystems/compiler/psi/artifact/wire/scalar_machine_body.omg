@@ -6,6 +6,13 @@ use {psi_callable_encoding}/contracts.omg as contract;
 
 public const INTEGER_CONSTANT: u8 = 1;
 public const WRAPPING_INTEGER_ADD: u8 = 3;
+public const SCALAR_CALL: u8 = 33;
+
+public data DirectCallSite [copy] {
+    block: u64;
+    operation: u64;
+    callee: u64;
+}
 
 public data ScalarValue [copy] {
     id: u64;
@@ -17,6 +24,8 @@ public data ScalarOperation [copy] {
     result: ScalarValue;
     kind: u8;
     constant: u64;
+    callee: u64;
+    argument_count: u64;
     left: u64;
     right: u64;
 }
@@ -86,6 +95,8 @@ machine read_operations(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     rows: @mutable [ScalarOperation],
+    site: DirectCallSite,
+    arguments: @mutable [u64],
     count: u64,
     i: u64
 ) -> bool
@@ -107,14 +118,17 @@ machine read_operations(
                         result: result,
                         kind: kind.value,
                         constant: 0,
+                        callee: 0,
+                        argument_count: 0,
                         left: 0,
                         right: 0
                     };
                     transition {
-                        result.id == 0 || !operands(bytes, pos, @mutable op) || !byte_is(bytes, pos, 0) -> false,
+                        result.id == 0 || (site.operation == op.id) != (op.kind == SCALAR_CALL) || !operands(bytes, pos, @mutable op, site, arguments) || !byte_is(bytes, pos, 0) ->
+                            false,
                         _ -> {
                             rows[i] = op;
-                            read_operations(bytes, pos, rows, count, i + 1)
+                            read_operations(bytes, pos, rows, site, arguments, count, i + 1)
                         }
                     }
                 }
@@ -126,8 +140,12 @@ machine read_operations(
 machine operands(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
-    op: @mutable ScalarOperation
-) -> bool {
+    op: @mutable ScalarOperation,
+    site: DirectCallSite,
+    arguments: @mutable [u64]
+) -> bool
+    terminates?
+{
     transition {
         op.kind == INTEGER_CONSTANT -> {
             transition byte_is(bytes, pos, 2) {
@@ -147,7 +165,47 @@ machine operands(
             op.right = right.value;
             left.value != 0 && right.value != 0
         },
+        op.kind == SCALAR_CALL && site.operation == op.id && site.callee != 0 -> {
+            let target: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, pos);
+            op.callee = target.value;
+            op.argument_count = count.value as u64;
+            // Runtime arguments followed by erased values, erased proofs,
+            // requirement obligations and crash continuations.
+            target.ok && target.value == site.callee && count.ok && op.argument_count <= arguments.length && call_arguments(
+                bytes,
+                pos,
+                arguments,
+                op.argument_count,
+                0
+            ) && empty_lists(bytes, pos, 4)
+        },
         _ -> false
+    }
+}
+
+machine call_arguments(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    arguments: @mutable [u64],
+    count: u64,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == count -> true,
+        i >= arguments.length -> false,
+        _ -> {
+            let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            transition {
+                !value.ok || value.value == 0 -> false,
+                _ -> {
+                    arguments[i] = value.value;
+                    call_arguments(bytes, pos, arguments, count, i + 1)
+                }
+            }
+        }
     }
 }
 
@@ -168,6 +226,8 @@ machine block(
     bytes: @[u8],
     pos: @mutable |cursor|::Cursor,
     ops: @mutable [ScalarOperation],
+    site: DirectCallSite,
+    arguments: @mutable [u64],
     body: @mutable ScalarBodyResult
 ) -> bool
     terminates?
@@ -175,7 +235,7 @@ machine block(
     let entry: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
     body.entry_block = entry.value;
     transition {
-        entry.value == 0 || !count_is(bytes, pos, 1) -> false,
+        entry.value == 0 || (site.operation != 0 && site.block != entry.value) || !count_is(bytes, pos, 1) -> false,
         _ -> {
             let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
             transition {
@@ -185,7 +245,7 @@ machine block(
                     body.operation_count = count.value as u64;
                     transition {
                         !count.ok || body.operation_count > ops.length -> false,
-                        !read_operations(bytes, pos, ops, body.operation_count, 0) || !byte_is(bytes, pos, 2) -> false,
+                        !read_operations(bytes, pos, ops, site, arguments, body.operation_count, 0) || !byte_is(bytes, pos, 2) -> false,
                         _ -> {
                             let edge: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
                             let value: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
@@ -400,6 +460,25 @@ public machine read(
 ) -> ScalarBodyResult
     terminates?
 {
+    mutable unused: [u64; 1];
+    let none: DirectCallSite = DirectCallSite { block: 0, operation: 0, callee: 0 };
+    read_with_call(bytes, start, machine_id, decl_start, decl_end, parameter_types, parameters, operations, none, @mutable unused[0..0])
+}
+
+public machine read_with_call(
+    bytes: @[u8],
+    start: u64,
+    machine_id: u64,
+    decl_start: u64,
+    decl_end: u64,
+    parameter_types: @mutable [u32],
+    parameters: @mutable [ScalarValue],
+    operations: @mutable [ScalarOperation],
+    site: DirectCallSite,
+    arguments: @mutable [u64]
+) -> ScalarBodyResult
+    terminates?
+{
     mutable pos: |cursor|::Cursor = |cursor|::Cursor { offset: start };
     mutable body: ScalarBodyResult = ScalarBodyResult {
         ok: false,
@@ -416,14 +495,100 @@ public machine read(
         decl_start >= decl_end || decl_end > start || machine_id == 0 || id.value != machine_id -> body,
         // Any target, unattached, unranked, no places, claims, call formations,
         // loan completions, content identity reshuffles or partition compositions.
-        !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !empty_lists(bytes, @mutable pos, 6) -> body,
-        !block(bytes, @mutable pos, operations, @mutable body) -> body,
+        !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !byte_is(bytes, @mutable pos, 0) || !empty_lists(bytes, @mutable pos, 2) || !formations(bytes, @mutable pos, site) || !empty_lists(bytes, @mutable pos, 3) ->
+            body,
+        !block(bytes, @mutable pos, operations, site, arguments, @mutable body) -> body,
         !signature(bytes, @mutable pos, decl_start, decl_end, parameter_types, parameters, @mutable body) -> body,
         !check_values(@body, parameters, operations, 0) -> body,
+        site.operation != 0 && !known_op(operations, body.operation_count, site.operation) -> body,
         _ -> {
             body.ok = true;
             body.next_offset = pos.offset;
             body
         }
+    }
+}
+
+machine formations(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor,
+    site: DirectCallSite
+) -> bool {
+    transition {
+        site.operation == 0 -> count_is(bytes, pos, 0),
+        !count_is(bytes, pos, 1) || !byte_is(bytes, pos, 0) -> false,
+        _ -> {
+            let op: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, pos);
+            // Authored operation. No suspension/blocking acknowledgements,
+            // modalities both Never, boolean suspension position, no tail annotation.
+            op.ok && op.value == site.operation && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0) && byte_is(bytes, pos, 0)
+                && byte_is(bytes, pos, 0) && read_bool(bytes, pos) && byte_is(bytes, pos, 0)
+        }
+    }
+}
+machine read_bool(
+    bytes: @[u8],
+    pos: @mutable |cursor|::Cursor
+) -> bool {
+    let field: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, pos);
+    field.ok && field.value <= 1
+}
+
+// Bind the runtime call's argument use sites and result to the callee's checked
+// signature. The same argument scratch populated by read_with_call is required.
+public machine call_matches(
+    caller: ScalarBodyResult,
+    callee: ScalarBodyResult,
+    site: DirectCallSite,
+    caller_parameters: @[ScalarValue],
+    caller_ops: @[ScalarOperation],
+    callee_parameters: @[ScalarValue],
+    arguments: @[u64]
+) -> bool
+    terminates?
+{
+    transition {
+        !caller.ok || !callee.ok || site.operation == 0 || site.block != caller.entry_block -> false,
+        caller.parameter_count > caller_parameters.length || caller.operation_count > caller_ops.length || callee.parameter_count > callee_parameters.length ->
+            false,
+        _ -> find_call(caller, callee, site, caller_parameters, caller_ops, callee_parameters, arguments, 0)
+    }
+}
+machine find_call(
+    caller: ScalarBodyResult,
+    callee: ScalarBodyResult,
+    site: DirectCallSite,
+    params: @[ScalarValue],
+    ops: @[ScalarOperation],
+    expected: @[ScalarValue],
+    arguments: @[u64],
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == caller.operation_count || i >= ops.length -> false,
+        ops[i].id != site.operation -> find_call(caller, callee, site, params, ops, expected, arguments, i + 1),
+        ops[i].kind != SCALAR_CALL || ops[i].callee != site.callee || ops[i].result.width != callee.result.width -> false,
+        ops[i].argument_count != callee.parameter_count || callee.parameter_count > arguments.length -> false,
+        _ -> argument_widths(params, caller.parameter_count, ops, i, expected, arguments, callee.parameter_count, 0)
+    }
+}
+machine argument_widths(
+    params: @[ScalarValue],
+    used: u64,
+    ops: @[ScalarOperation],
+    at: u64,
+    expected: @[ScalarValue],
+    arguments: @[u64],
+    count: u64,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == count -> true,
+        i >= expected.length || i >= arguments.length || value_width(params, used, ops, at, arguments[i]) != expected[i].width -> false,
+        _ -> argument_widths(params, used, ops, at, expected, arguments, count, i + 1)
     }
 }

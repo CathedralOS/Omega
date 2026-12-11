@@ -1,5 +1,6 @@
 """Inspect a Rust-published Psi program through both ordinary command lines."""
 
+from functools import cache
 import argparse
 import os
 from pathlib import Path
@@ -9,17 +10,51 @@ import subprocess
 import tempfile
 from threading import Thread
 
+from saved_psi_calls import check_direct_calls
+
 
 def run(compiler, root, args, expected):
     result = subprocess.run(
         [compiler, *args], cwd=root, stdin=subprocess.DEVNULL, capture_output=True,
         text=True, timeout=120,
     )
-    if result.returncode != expected:
+    if result.returncode not in ((0, 1) if expected is None else (expected,)):
         raise AssertionError(f"{compiler} {args}: exit {result.returncode}\n{result.stdout}{result.stderr}")
-    if expected and result.stdout:
+    if result.returncode and result.stdout:
         raise AssertionError(f"refused inspection printed a partial program: {result.stdout}")
     return result.stdout
+
+
+@cache
+def fingerprint_function():
+    vectors = Path(__file__).resolve().parents[3] / "tests/bootstrap/conformance/vectors.py"
+    return runpy.run_path(str(vectors))["blake3_digest"]
+
+
+def republish(raw, new_payload):
+    """Rebind all three identities of an unoptimized, debug-free v4 fixture."""
+    if raw[:10] != b"PSIART\0\0\x04\0" or raw[26] != 0:
+        raise AssertionError("expected a debug-free v4 envelope")
+    semantic_size, opt_size = struct.unpack_from("<QQ", raw, 10)
+    opt = 35 + semantic_size
+    publication = opt + opt_size
+    evidence = publication + 8 + struct.unpack_from("<Q", raw, publication)[0]
+    if raw[evidence:evidence + 8] != b"PSIOEVD\0":
+        raise AssertionError("missing operation evidence")
+    digest = fingerprint_function()
+    domain = b"psi-terminal-semantic-fingerprint\0"
+    before = digest(domain + struct.pack("<Q", semantic_size) + raw[35:opt])
+    after = digest(domain + struct.pack("<Q", len(new_payload)) + new_payload)
+    result = bytearray(raw[:35] + new_payload + raw[opt:])
+    struct.pack_into("<Q", result, 10, len(new_payload))
+    delta = len(new_payload) - semantic_size
+    for old in (publication - 66, publication - 32, evidence + 12):
+        start = old + delta
+        if result[start:start + 32] != before:
+            raise AssertionError("unexpected reference fingerprint")
+        result[start:start + 32] = after
+    return result
+
 
 def fifo_inspection(root, data, inspected, receiver, maximum, expected):
     fifo = root / f"stream-{maximum}.psi"
@@ -40,7 +75,6 @@ def fifo_inspection(root, data, inspected, receiver, maximum, expected):
     if writer.is_alive():
         raise AssertionError("inspector did not consume its streamed input")
     return result
-
 
 
 def checks(producer, receiver, root):
@@ -132,30 +166,10 @@ def checks(producer, receiver, root):
         raise AssertionError("missing the independently encoded integer operation rows")
     add_at = payload.index(add)
     const_at = payload.index(const)
-    vectors = Path(__file__).resolve().parents[3] / "tests/bootstrap/conformance/vectors.py"
-    blake3 = runpy.run_path(str(vectors))["blake3_digest"]
-
-    domain = b"psi-terminal-semantic-fingerprint\0"
-    before = blake3(domain + struct.pack("<Q", len(payload)) + payload)
-
-    def with_semantic(new_payload):
-        result = bytearray(raw[:semantic] + new_payload + raw[opt:])
-        struct.pack_into("<Q", result, 10, len(new_payload))
-        after = blake3(domain + struct.pack("<Q", len(new_payload)) + new_payload)
-        delta = len(new_payload) - len(payload)
-        # This source has empty optimization selections. The unchanged input and
-        # output originally share their fingerprint with the zero-seal record.
-        for old in (publication - 66, publication - 32, evidence + 12):
-            start = old + delta
-            if result[start:start + 32] != before:
-                raise AssertionError("unexpected reference fingerprint")
-            result[start:start + 32] = after
-        return result
-
     def replace_semantic(offset, content):
         changed = bytearray(payload)
         changed[offset:offset + len(content)] = content
-        return with_semantic(changed)
+        return republish(raw, changed)
 
     controls["duplicate-operation-with-updated-fingerprints"] = replace_semantic(add_at, struct.pack("<Q", 1))
     terminator = struct.pack("<BQQI", 2, 1, 4, 0)
@@ -188,7 +202,7 @@ def checks(producer, receiver, root):
     expanded[end:end] = b"".join(struct.pack("<I", len(name)) + name for name in identifiers)
     struct.pack_into("<I", expanded, 22, count + len(identifiers))
     catalog = root / "large-identity-catalog.psi"
-    catalog.write_bytes(with_semantic(expanded))
+    catalog.write_bytes(republish(raw, expanded))
     expected = inspected(producer, catalog)
     if expected.splitlines()[:-1] != reference.splitlines()[:-1] or inspected(receiver, catalog) != expected:
         raise AssertionError("large identity catalog changed the rendered machine")
@@ -216,6 +230,8 @@ def checks(producer, receiver, root):
             if fifo_inspection(root, data, inspected, receiver, length, 0) != expected:
                 raise AssertionError("short reads changed the wide program's summary")
             fifo_inspection(root, data, inspected, receiver, length - 1, 1)
+
+    check_direct_calls(producer, receiver, root, sources, run, inspected, republish)
 
 
 def main():

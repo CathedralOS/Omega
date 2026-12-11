@@ -18,9 +18,12 @@ with two standalone companion applications (`construction/` and `ocreq/`).
 
 `omega psi inspect --artifact <file> [--max-psi-input-bytes <bytes>]` reads
 portable PSIART v3/v4 envelopes through EOF. The current Omega inspector supports
-one isolated, effect-free, single-block machine with unqualified fixed-width
-unsigned integer parameters and result, integer constants, wrapping addition,
-and a return. It checks the machine contract, references and types, optimization
+one isolated machine or two machines linked by one direct scalar call. Each
+machine has one effect-free block with a return, unqualified fixed-width unsigned
+integer parameters and result, and may use integer constants or wrapping addition.
+The reader binds the call target, arguments, and result to the two checked machine
+contracts. It matches the executable call with its authored site, scope call
+summary, and unoptimized behavior record. It checks references and types, optimization
 record, publication declaration owners, semantic fingerprint, and empty operation
 evidence roster before printing the program. Other semantic shapes, debug
 companions, nonempty evidence rosters, and observation profiles for portable
@@ -28,7 +31,7 @@ artifacts currently return a refusal. The older interpreter module format retain
 its own inspection and observation-profile reader.
 
 The scalar reader provides workspace for 4,096 interned identities, 1,024
-parameters, and 2,048 operations. An explicit input byte limit applies to the
+total parameters, 1,024 call arguments, and 2,048 total operations. An explicit input byte limit applies to the
 complete file. Cross-implementation coverage generates portable programs with
 Rust and compares the Omega summaries and refusal cases.
 

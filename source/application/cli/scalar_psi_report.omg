@@ -1,6 +1,7 @@
 use cli/live_runner_helpers.omg as output;
 use {omega}/language/core/authority/process_authority.omg;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_codec}/scalar_inspection.omg as inspect;
 use {wire}/digest_encoder.omg as digest;
 use {system}/console.omg;
 
@@ -16,9 +17,61 @@ public machine write(
     reaches |process_authority|::StandardOutput
     terminates?
 {
+    mutable unused: [u64; 1];
+    selected(machine);
+    write_machine(machine, body, parameters, operations, @unused[0..0]);
+    finish(fingerprint)
+}
+
+public machine write_pair(
+    entry: u64,
+    first: |inspect|::MachineSummary,
+    second: |inspect|::MachineSummary,
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    fingerprint: @[u8; 32]
+) -> bool
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
+    let p: u64 = first.body.parameter_count;
+    let o: u64 = first.body.operation_count;
+    transition {
+        p > params.length || o > ops.length -> false,
+        second.body.parameter_count > params.length - p || second.body.operation_count > ops.length - o -> false,
+        _ -> {
+            selected(entry);
+            write_machine(first.id, first.body, @params[0..p], @ops[0..o], arguments);
+            write_machine(second.id, second.body, @params[p..params.length], @ops[o..ops.length], arguments);
+            finish(fingerprint);
+            true
+        }
+    }
+}
+
+machine selected(
+    machine: u64
+)
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
     |console|::Console::write("psi selected_machine=artifact entry=Some(Machine(MachineId(");
     |output|::write_u64(machine);
     |console|::Console::write_line(")))");
+}
+
+machine write_machine(
+    machine: u64,
+    body: |scalar|::ScalarBodyResult,
+    parameters: @[|scalar|::ScalarValue],
+    operations: @[|scalar|::ScalarOperation],
+    arguments: @[u64]
+)
+    requires body.parameter_count <= parameters.length, body.operation_count <= operations.length
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
     |console|::Console::write("machine id=machine:");
     |output|::write_u64(machine);
     |console|::Console::write_line(" attachment=none result=scalar services=[]");
@@ -29,13 +82,21 @@ public machine write(
     |console|::Console::write_line("] erased_scalars=[] erased_proofs=[]");
     locator("block_signature", machine, body.entry_block);
     |console|::Console::write_line(" runtime_scalars=[] erased_scalars=[] erased_proofs=[]");
-    print_operations(@operations[0..body.operation_count], machine, body.entry_block, 0);
+    print_operations(@operations[0..body.operation_count], machine, body.entry_block, arguments, 0);
     locator("terminator", machine, body.entry_block);
     |console|::Console::write(" kind=Return { edge: EdgeId(");
     |output|::write_u64(body.return_edge);
     |console|::Console::write("), value: ValueId(");
     |output|::write_u64(body.return_value);
     |console|::Console::write_line("), cleanup_actions: [] }");
+}
+
+machine finish(
+    fingerprint: @[u8; 32]
+)
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
     mutable hex: [u8; 64];
     _ = |digest|::hex_encode(@fingerprint[..], @mutable hex[..]);
     |console|::Console::write("psi program_fingerprint=");
@@ -87,6 +148,7 @@ machine print_operations(
     ops: @[|scalar|::ScalarOperation],
     machine: u64,
     block: u64,
+    arguments: @[u64],
     i: u64
 )
     reaches |process_authority|::StandardOutput
@@ -97,11 +159,18 @@ machine print_operations(
             locator("operation", machine, block);
             |console|::Console::write(" id=operation:");
             |output|::write_u64(ops[i].id);
-            match ops[i].kind == 1 {
-                true -> {
+            match ops[i].kind {
+                |scalar|::INTEGER_CONSTANT -> {
                     |console|::Console::write(" kind=IntegerConstant { value: Unsigned(");
                     |output|::write_u64(ops[i].constant);
                     |console|::Console::write_line(") }");
+                },
+                |scalar|::SCALAR_CALL -> {
+                    |console|::Console::write(" kind=Call { callee: MachineId(");
+                    |output|::write_u64(ops[i].callee);
+                    |console|::Console::write("), arguments: [");
+                    print_call_arguments(arguments, ops[i].argument_count, 0);
+                    |console|::Console::write_line("], erased_arguments: [], erased_proof_arguments: [], requirement_obligations: [], crash_continuations: [] }");
                 },
                 _ -> {
                     |console|::Console::write(" kind=WrappingIntegerAdd { left: ValueId(");
@@ -111,7 +180,32 @@ machine print_operations(
                     |console|::Console::write_line(") }");
                 }
             };
-            print_operations(ops, machine, block, i + 1)
+            print_operations(ops, machine, block, arguments, i + 1)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine print_call_arguments(
+    args: @[u64],
+    count: u64,
+    i: u64
+)
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
+    transition i < count && i < args.length {
+        true -> {
+            match i != 0 {
+                true -> |console|::Console::write(", "),
+                _ -> {
+                }
+            };
+            |console|::Console::write("ValueId(");
+            |output|::write_u64(args[i]);
+            |console|::Console::write(")");
+            print_call_arguments(args, count, i + 1)
         },
         _ -> {
         }
