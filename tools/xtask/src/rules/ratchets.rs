@@ -326,11 +326,11 @@ fn is_status_heading(line: &str) -> bool {
 fn count_status_phrases(text: &str) -> usize {
     let mut count = text.lines().filter(|l| is_status_heading(l)).count();
     let words = tokenize_words_with_positions(text);
-    let mut idx = 0;
-    while idx < words.len() {
-        let w0 = words[idx].2.as_str();
-        let w1 = words.get(idx + 1).map(|(_, _, w)| w.as_str());
-        let w2 = words.get(idx + 2).map(|(_, _, w)| w.as_str());
+    let mut word_index = 0;
+    while word_index < words.len() {
+        let current_word = words[word_index].2.as_str();
+        let next_word = words.get(word_index + 1).map(|(_, _, w)| w.as_str());
+        let third_word = words.get(word_index + 2).map(|(_, _, w)| w.as_str());
 
         let between = |a: usize, b: usize| -> bool {
             text[words[a].1..words[b].0]
@@ -339,17 +339,19 @@ fn count_status_phrases(text: &str) -> usize {
         };
 
         // Check `re-verified`: tokenized as `re` `-` `verified`
-        if w0 == "re"
-            && w1 == Some("verified")
-            && text.get(words[idx].1..words[idx + 1].0) == Some("-")
+        if current_word == "re"
+            && next_word == Some("verified")
+            && text.get(words[word_index].1..words[word_index + 1].0) == Some("-")
         {
             count += 1;
-            idx += 2;
+            word_index += 2;
             continue;
         }
 
-        let matched_len = if idx + 1 < words.len() && between(idx, idx + 1) {
-            match (w0, w1.unwrap_or(""), w2) {
+        let matched_word_count = if word_index + 1 < words.len()
+            && between(word_index, word_index + 1)
+        {
+            match (current_word, next_word.unwrap_or(""), third_word) {
                 ("not", "yet", _) | ("no", "longer", _) => 2,
                 (
                     "now",
@@ -360,26 +362,26 @@ fn count_status_phrases(text: &str) -> usize {
                 ) => 2,
                 ("exits" | "exit" | "returns" | "return", num, Some("on" | "in"))
                     if num.chars().all(|c| c.is_ascii_digit())
-                        && idx + 2 < words.len()
-                        && between(idx + 1, idx + 2) =>
+                        && word_index + 2 < words.len()
+                        && between(word_index + 1, word_index + 2) =>
                 {
                     3
                 }
                 ("enforced" | "claimed", "today", _) => 2,
                 ("is" | "are", "still", Some("open"))
-                    if idx + 2 < words.len() && between(idx + 1, idx + 2) =>
+                    if word_index + 2 < words.len() && between(word_index + 1, word_index + 2) =>
                 {
                     3
                 }
                 ("remain" | "remains", "open" | "unfinished" | "unimplemented", _) => 2,
                 ("remain", "migration", _) | ("migration", "work", _) => 2,
                 ("not", "a", Some("claim"))
-                    if idx + 2 < words.len() && between(idx + 1, idx + 2) =>
+                    if word_index + 2 < words.len() && between(word_index + 1, word_index + 2) =>
                 {
                     3
                 }
                 ("does", "not", Some("claim"))
-                    if idx + 2 < words.len() && between(idx + 1, idx + 2) =>
+                    if word_index + 2 < words.len() && between(word_index + 1, word_index + 2) =>
                 {
                     3
                 }
@@ -390,11 +392,11 @@ fn count_status_phrases(text: &str) -> usize {
             0
         };
 
-        if matched_len > 0 {
+        if matched_word_count > 0 {
             count += 1;
-            idx += matched_len;
+            word_index += matched_word_count;
         } else {
-            idx += 1;
+            word_index += 1;
         }
     }
     count

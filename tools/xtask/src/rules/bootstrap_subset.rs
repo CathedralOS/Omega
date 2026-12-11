@@ -237,12 +237,12 @@ fn is_identifier(text: &str) -> bool {
     (first.is_ascii_alphabetic() || first == b'_') && bytes.all(is_ident_byte)
 }
 
-fn is_statement_or_item_start(tokens: &[Token], idx: usize) -> bool {
-    if idx == 0 {
+fn is_statement_or_item_start(tokens: &[Token], token_index: usize) -> bool {
+    if token_index == 0 {
         return true;
     }
     matches!(
-        tokens[idx - 1].text.as_str(),
+        tokens[token_index - 1].text.as_str(),
         ";" | "{" | "}" | "public" | "boundary"
     )
 }
@@ -250,159 +250,169 @@ fn is_statement_or_item_start(tokens: &[Token], idx: usize) -> bool {
 pub(super) fn check_source_text(rel_path: &str, text: &str) -> Vec<String> {
     let tokens = lex_omega_for_subset(text);
     let mut violations = Vec::new();
-    let mut i = 0usize;
+    let mut token_index = 0usize;
 
-    while i < tokens.len() {
-        let tok = &tokens[i];
-        let next = tokens.get(i + 1).map(|t| t.text.as_str());
-        let next2 = tokens.get(i + 2).map(|t| t.text.as_str());
-        let next3 = tokens.get(i + 3).map(|t| t.text.as_str());
+    while token_index < tokens.len() {
+        let token = &tokens[token_index];
+        let following_token_text = tokens.get(token_index + 1).map(|t| t.text.as_str());
+        let second_following_token_text = tokens.get(token_index + 2).map(|t| t.text.as_str());
+        let third_following_token_text = tokens.get(token_index + 3).map(|t| t.text.as_str());
 
         // Top-level declaration guards (depth == 0, item start)
-        if tok.depth == 0 && is_statement_or_item_start(&tokens, i) {
-            match tok.text.as_str() {
-                "boundary" if next == Some("trait") => {
+        if token.depth == 0 && is_statement_or_item_start(&tokens, token_index) {
+            match token.text.as_str() {
+                "boundary" if following_token_text == Some("trait") => {
                     violations.push(format!(
                         "{rel_path}:{}: `boundary trait` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
-                        tok.line
+                        token.line
                     ));
-                    i += 2;
+                    token_index += 2;
                     continue;
                 }
-                "boundary" if next == Some("data") => {
+                "boundary" if following_token_text == Some("data") => {
                     violations.push(format!(
                         "{rel_path}:{}: `boundary data` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
-                        tok.line
+                        token.line
                     ));
-                    i += 2;
+                    token_index += 2;
                     continue;
                 }
-                "trait" if next.is_some_and(|n| is_identifier(n) || n == "<") => {
+                "trait" if following_token_text.is_some_and(|n| is_identifier(n) || n == "<") => {
                     violations.push(format!(
                         "{rel_path}:{}: `trait` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
-                        tok.line
+                        token.line
                     ));
-                    i += 2;
+                    token_index += 2;
                     continue;
                 }
                 "conformance" => {
                     violations.push(format!(
                         "{rel_path}:{}: `conformance` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
-                        tok.line
+                        token.line
                     ));
-                    i += 1;
+                    token_index += 1;
                     continue;
                 }
                 "domain" => {
                     violations.push(format!(
                         "{rel_path}:{}: `domain` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
-                        tok.line
+                        token.line
                     ));
-                    i += 1;
+                    token_index += 1;
                     continue;
                 }
-                "alias" if next.is_some_and(is_identifier) => {
+                "alias" if following_token_text.is_some_and(is_identifier) => {
                     violations.push(format!(
                         "{rel_path}:{}: `alias` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
-                        tok.line
+                        token.line
                     ));
-                    i += 2;
+                    token_index += 2;
                     continue;
                 }
-                "lemma" | "axiom" | "theorem" | "proof" if next.is_some_and(is_identifier) => {
+                "lemma" | "axiom" | "theorem" | "proof"
+                    if following_token_text.is_some_and(is_identifier) =>
+                {
                     violations.push(format!(
                         "{rel_path}:{}: `{}` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
-                        tok.line, tok.text
+                        token.line, token.text
                     ));
-                    i += 2;
-                    continue;
-                }
-                "data" if next.is_some_and(is_identifier) && next2 == Some("<") => {
-                    violations.push(format!(
-                        "{rel_path}:{}: generic/lifetime `data {}<...>` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
-                        tok.line,
-                        next.unwrap_or_default()
-                    ));
-                    i += 3;
+                    token_index += 2;
                     continue;
                 }
                 "data"
-                    if next.is_some_and(is_identifier)
-                        && next2 == Some("=")
-                        && next3 == Some("machine") =>
+                    if following_token_text.is_some_and(is_identifier)
+                        && second_following_token_text == Some("<") =>
+                {
+                    violations.push(format!(
+                        "{rel_path}:{}: generic/lifetime `data {}<...>` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
+                        token.line,
+                        following_token_text.unwrap_or_default()
+                    ));
+                    token_index += 3;
+                    continue;
+                }
+                "data"
+                    if following_token_text.is_some_and(is_identifier)
+                        && second_following_token_text == Some("=")
+                        && third_following_token_text == Some("machine") =>
                 {
                     violations.push(format!(
                         "{rel_path}:{}: callable alias `data {} = machine...` is outside the self-host subset ({SUBSET_CONTRACT})",
-                        tok.line,
-                        next.unwrap_or_default()
+                        token.line,
+                        following_token_text.unwrap_or_default()
                     ));
-                    i += 4;
+                    token_index += 4;
                     continue;
                 }
                 _ => {}
             }
 
             // Conformance form: `Type satisfies Trait ...` at top level.
-            if is_identifier(&tok.text)
-                && next == Some("satisfies")
-                && next2.is_some_and(is_identifier)
+            if is_identifier(&token.text)
+                && following_token_text == Some("satisfies")
+                && second_following_token_text.is_some_and(is_identifier)
             {
                 violations.push(format!(
                     "{rel_path}:{}: conformance `{} satisfies {}` is outside the self-host subset ({SUBSET_CONTRACT})",
-                    tok.line,
-                    tok.text,
-                    next2.unwrap_or_default()
+                    token.line,
+                    token.text,
+                    second_following_token_text.unwrap_or_default()
                 ));
-                i += 3;
+                token_index += 3;
                 continue;
             }
         }
 
         // Any-depth guards (apply to free and nested declarations/expressions)
-        if tok.text == "machine"
-            && is_statement_or_item_start(&tokens, i)
-            && next.is_some_and(is_identifier)
-            && next2 == Some("<")
+        if token.text == "machine"
+            && is_statement_or_item_start(&tokens, token_index)
+            && following_token_text.is_some_and(is_identifier)
+            && second_following_token_text == Some("<")
         {
             violations.push(format!(
                 "{rel_path}:{}: generic/lifetime `machine {}<...>` declaration is outside the self-host subset ({SUBSET_CONTRACT})",
-                tok.line,
-                next.unwrap_or_default()
+                token.line,
+                following_token_text.unwrap_or_default()
             ));
-            i += 3;
+            token_index += 3;
             continue;
         }
 
-        if tok.text == "assembly" && next == Some("{") {
+        if token.text == "assembly" && following_token_text == Some("{") {
             violations.push(format!(
                 "{rel_path}:{}: inline `assembly {{ ... }}` is outside the self-host subset ({SUBSET_CONTRACT})",
-                tok.line
+                token.line
             ));
-            i += 2;
+            token_index += 2;
             continue;
         }
 
-        if tok.text == "Build" && next == Some("::") && next2 == Some("enable_unsafe") {
+        if token.text == "Build"
+            && following_token_text == Some("::")
+            && second_following_token_text == Some("enable_unsafe")
+        {
             violations.push(format!(
                 "{rel_path}:{}: `Build::enable_unsafe` is outside the self-host subset ({SUBSET_CONTRACT})",
-                tok.line
+                token.line
             ));
-            i += 3;
+            token_index += 3;
             continue;
         }
 
-        if tok.text == "Unsafe"
+        if token.text == "Unsafe"
             && tokens
-                .get(i.saturating_sub(1))
-                .is_some_and(|prev| prev.text == "reaches" || prev.text == "::")
+                .get(token_index.saturating_sub(1))
+                .is_some_and(|previous_token| {
+                    previous_token.text == "reaches" || previous_token.text == "::"
+                })
         {
             violations.push(format!(
                 "{rel_path}:{}: `Unsafe` reach is outside the self-host subset ({SUBSET_CONTRACT})",
-                tok.line
+                token.line
             ));
         }
 
-        i += 1;
+        token_index += 1;
     }
 
     violations
