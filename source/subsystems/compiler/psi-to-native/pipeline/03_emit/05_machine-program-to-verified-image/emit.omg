@@ -1,5 +1,6 @@
 use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
+use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_foundation}/flat_ir.omg as fir;
 use {compiler_foundation}/check_state.omg as chk;
 use representations/regalloc_plan.omg as ra;
@@ -178,8 +179,12 @@ machine emit_make_case(
         terminates?
     {
         let base: u64 = |xops|::place_off(ir, pid);
+        let fields: u64 = match fc > 0 {
+            true -> case_payload_fields(prog, |fir|::strip_domains(prog, ir.places[pid].type_id), tag as u64, fc),
+            _ -> 0
+        };
         transition base > 0 && base <= 33554432 {
-            true -> write_tag(prog, ir, plan, out, vb, base, first_a, fc, tag),
+            true -> write_tag(prog, ir, plan, out, vb, base, first_a, fc, tag, fields),
             _ -> false
         }
     }
@@ -192,7 +197,8 @@ machine emit_make_case(
         base: u64,
         first_a: u64,
         fc: u64,
-        tag: u8
+        tag: u8,
+        fields: u64
     ) -> bool
         requires vb <= 16777216, base <= 33554432
         terminates?
@@ -202,7 +208,7 @@ machine emit_make_case(
             tag
         );
         transition ok_t {
-            true -> walk(prog, ir, plan, out, vb, base, first_a, 0, fc),
+            true -> walk(prog, ir, plan, out, vb, base, first_a, 0, fc, fields),
             _ -> false
         }
     }
@@ -215,13 +221,14 @@ machine emit_make_case(
         base: u64,
         first_a: u64,
         k: u64,
-        fc: u64
+        fc: u64,
+        fields: u64
     ) -> bool
         requires vb <= 16777216, base <= 33554432
         terminates?
     {
         transition k < fc && first_a < 512 && k < 128 && first_a + k < 512 {
-            true -> step(prog, ir, plan, out, vb, base, first_a, k, first_a + k, fc),
+            true -> step(prog, ir, plan, out, vb, base, first_a, k, first_a + k, fc, fields),
             _ -> (k >= fc)
         }
     }
@@ -235,15 +242,20 @@ machine emit_make_case(
         first_a: u64,
         k: u64,
         slot: u64,
-        fc: u64
+        fc: u64,
+        fields: u64
     ) -> bool
         requires vb <= 16777216, base <= 33554432, k < 128, slot < 512
         terminates?
     {
         let vid: u64 = ir.call_args[slot];
-        let f_off: u64 = ir.call_arg_offs[slot];
-        transition vid > 0 && vid < |fir|::MAX_VALS && f_off < base {
-            true -> store_one(prog, ir, plan, out, vb, base, first_a, k, fc, vid, base - f_off),
+        let explicit: u64 = ir.call_arg_offs[slot];
+        let f_off: u64 = match explicit == 0 && fields > 0 && fields < |arena|::MAX_MEMBERS && k < |arena|::MAX_MEMBERS - fields {
+            true -> prog.members[fields + k].byte_offset,
+            _ -> explicit
+        };
+        transition vid > 0 && vid < |fir|::MAX_VALS && f_off > 0 && f_off < base {
+            true -> store_one(prog, ir, plan, out, vb, base, first_a, k, fc, vid, base - f_off, fields),
             _ -> false
         }
     }
@@ -258,7 +270,8 @@ machine emit_make_case(
         k: u64,
         fc: u64,
         vid: u64,
-        eff_off: u64
+        eff_off: u64,
+        fields: u64
     ) -> bool
         requires vb <= 16777216, base <= 33554432, eff_off > 0, eff_off <= 33554432, k < 128, vid < |fir|::MAX_VALS
         terminates?
@@ -301,8 +314,36 @@ machine emit_make_case(
                 }
         };
         transition ok_st {
-            true -> walk(prog, ir, plan, out, vb, base, first_a, k + 1, fc),
+            true -> walk(prog, ir, plan, out, vb, base, first_a, k + 1, fc, fields),
             _ -> false
+        }
+    }
+
+    machine case_payload_fields(
+        prog: @|pops|::ProgramArena,
+        ty: u16,
+        tag: u64,
+        count: u64
+    ) -> u64
+        terminates?
+    {
+        let did: u64 = |fir|::data_decl_id(ty);
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> {
+                let first: u64 = prog.decls[did].first_member;
+                transition (prog.decls[did].flags & |arena|::FLAG_IS_SUM) != 0 && tag < prog.decls[did].member_count && first > 0 && first < |arena|::MAX_VARIANTS
+                        && tag < |arena|::MAX_VARIANTS - first {
+                    true -> {
+                        let row: |ptab|::Variant = prog.variants[first + tag];
+                        match (row.tag as u64) == tag && row.field_count == count {
+                            true -> row.first_field,
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
         }
     }
 }
