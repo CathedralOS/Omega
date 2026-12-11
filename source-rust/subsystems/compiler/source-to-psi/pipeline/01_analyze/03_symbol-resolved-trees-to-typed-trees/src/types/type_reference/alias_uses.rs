@@ -47,25 +47,27 @@ pub(crate) fn retain_application(
     reference: SourceSpan,
 ) -> Result<typed::types::TypeReferenceHandle, Diagnostic> {
     use typed::types::TypeReferenceNode;
-    let (declaration, arguments, lifetime_arguments) =
+    let declaration = match target.type_reference_table.type_reference(application) {
+        TypeReferenceNode::Generic { base_symbol, .. } => *base_symbol,
+        TypeReferenceNode::Named { symbol, .. } => *symbol,
+        _ => {
+            return Err(
+                Diagnostic::error("type alias application lost its declaration head")
+                    .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid),
+            );
+        }
+    };
+    check_declaration(source, declaration, declaration_source, reference)?;
+    let (arguments, lifetime_arguments) =
         match target.type_reference_table.type_reference(application) {
             TypeReferenceNode::Generic {
-                base_symbol,
                 arguments,
                 lifetime_arguments,
                 ..
-            } => (*base_symbol, *arguments, lifetime_arguments.clone()),
-            TypeReferenceNode::Named { symbol, .. } => {
-                (*symbol, arena::HandleSpan::empty(), Vec::new())
-            }
-            _ => {
-                return Err(
-                    Diagnostic::error("type alias application lost its declaration head")
-                        .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid),
-                );
-            }
+            } => (*arguments, lifetime_arguments.clone()),
+            TypeReferenceNode::Named { .. } => (arena::HandleSpan::empty(), Vec::new()),
+            _ => unreachable!("declaration head checked above"),
         };
-    check_declaration(source, declaration, declaration_source, reference)?;
     let supplied_operand_owner = target
         .type_reference_table
         .operand_lifetime_owner(application);
@@ -92,20 +94,52 @@ pub(crate) fn check_applications(
     completed_references: usize,
 ) -> Result<(), Diagnostic> {
     use typed_trees::static_operand_binding::{Stop, type_argument_meets_bounds};
-    let mut pending = Vec::new();
-    let aliases = program.type_aliases();
-    for application in program
+    let mut applications = program
         .type_reference_table
         .type_alias_applications_after(completed_references)
-    {
-        let site = application.reference;
-        let alias = aliases
+        .peekable();
+    if applications.peek().is_none() {
+        return Ok(());
+    }
+    let mut pending = Vec::new();
+    let aliases = program.type_aliases();
+    let alias_index: Option<Vec<((u32, u32), usize)>> = if aliases.len() > 8 {
+        let mut entries: Vec<_> = aliases
             .iter()
-            .find(|alias| alias.symbol == application.declaration)
-            .ok_or_else(|| {
-                crate::unavailable_judgment("selected type alias declaration")
-                    .with_source_span(site)
-            })?;
+            .enumerate()
+            .map(|(alias_position, alias)| {
+                (
+                    (alias.symbol.arena_index(), alias.symbol.generation()),
+                    alias_position,
+                )
+            })
+            .collect();
+        entries.sort_unstable_by_key(|(key, _)| *key);
+        Some(entries)
+    } else {
+        None
+    };
+    let mut const_parameters = Vec::new();
+    for application in applications {
+        let site = application.reference;
+        let alias = match &alias_index {
+            Some(entries) => entries
+                .binary_search_by_key(
+                    &(
+                        application.declaration.arena_index(),
+                        application.declaration.generation(),
+                    ),
+                    |(key, _)| *key,
+                )
+                .ok()
+                .map(|entry_position| &aliases[entries[entry_position].1]),
+            None => aliases
+                .iter()
+                .find(|alias| alias.symbol == application.declaration),
+        }
+        .ok_or_else(|| {
+            crate::unavailable_judgment("selected type alias declaration").with_source_span(site)
+        })?;
         let formals = program
             .data_type_parameters
             .span(alias.type_parameters)
@@ -151,17 +185,21 @@ pub(crate) fn check_applications(
                 .with_refusal_kind(TypingRefusalKind::TypeAliasApplicationInvalid)
                 .with_source_span(site)
         })?;
-        let mut const_parameters = None;
+        let mut const_parameters_populated = false;
         for (position, (formal, actual)) in formals.iter().zip(actuals).enumerate() {
             if matches!(formal.kind, typed::data::TypeParameterKind::Const { .. }) {
-                let parameters = const_parameters.get_or_insert_with(|| formals.to_vec());
+                if !const_parameters_populated {
+                    const_parameters.clear();
+                    const_parameters.extend(formals.iter().cloned());
+                    const_parameters_populated = true;
+                }
                 if let Some(request) =
                     super::const_arguments::closed_applications::alias_const_argument_request(
                         program,
                         alias.symbol,
                         formal,
                         *actual,
-                        parameters,
+                        &const_parameters,
                         actuals,
                     )
                     .map_err(|error| error.with_source_span(site))?

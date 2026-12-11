@@ -12,12 +12,22 @@ pub(crate) fn retain_arithmetic_result_type(
 ) {
     let mut current = reference;
     let mut domain = None;
-    let mut visited = Vec::new();
+    let mut visited_inline = [reference; 8];
+    let mut visited_inline_len = 0usize;
+    let mut visited_overflow = Vec::new();
     let carrier = loop {
-        if !types.contains_type_reference(current) || visited.contains(&current) {
+        if !types.contains_type_reference(current)
+            || visited_inline[..visited_inline_len].contains(&current)
+            || visited_overflow.contains(&current)
+        {
             return;
         }
-        visited.push(current);
+        if visited_inline_len < visited_inline.len() {
+            visited_inline[visited_inline_len] = current;
+            visited_inline_len += 1;
+        } else {
+            visited_overflow.push(current);
+        }
         match types.type_reference(current) {
             TypeReferenceNode::Constrained {
                 base_type,

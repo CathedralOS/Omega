@@ -1,0 +1,231 @@
+// Stage 03 domain constraint subject classification and arithmetic result carrier retention.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/types/type_reference/{constraints.rs,arithmetic_results.rs}.
+
+public const TYPE_REFERENCE_ABSENT: u32 = 4294967295u32;
+
+public const CONSTRAINT_SUBJECT_DECLARED: u32 = 0u32;
+public const CONSTRAINT_SUBJECT_VALUE_FINITE: u32 = 1u32;
+public const CONSTRAINT_SUBJECT_OMEGA_LAYOUT: u32 = 2u32;
+
+public const TYPE_NODE_NAMED_NUMERIC: u32 = 0u32;
+public const TYPE_NODE_NAMED_OTHER: u32 = 1u32;
+public const TYPE_NODE_CONSTRAINED: u32 = 2u32;
+public const TYPE_NODE_OTHER: u32 = 3u32;
+
+public const CONSTRAINT_KIND_ARITHMETIC_POLICY: u32 = 0u32;
+public const CONSTRAINT_KIND_OTHER: u32 = 1u32;
+
+public const ARITHMETIC_POLICY_NONE: u32 = 0u32;
+public const ARITHMETIC_POLICY_EXACT: u32 = 1u32;
+public const ARITHMETIC_POLICY_WRAPPING: u32 = 2u32;
+public const ARITHMETIC_POLICY_SATURATING: u32 = 3u32;
+
+public data ArithmeticTypeNode [copy] {
+    node_kind: u32;
+    symbol_identifier: u32;
+    base_type_node: u32;
+    constraint_start: u32;
+    constraint_count: u32;
+}
+
+public data ArithmeticConstraintNode [copy] {
+    constraint_kind: u32;
+    arithmetic_policy: u32;
+}
+
+public data ArithmeticCarrierResolution [copy] {
+    is_numeric_carrier: bool;
+    carrier_symbol: u32;
+    base_type_node: u32;
+    effective_policy: u32;
+    should_wrap_original_reference: bool;
+    should_wrap_base_carrier: bool;
+}
+
+machine bytes_match_finite(
+    name_bytes: @[u8]
+) -> bool {
+    transition name_bytes.length == 6u64 {
+        false -> false,
+        true -> {
+            name_bytes[0u64] == 70u8 && name_bytes[1u64] == 105u8 && name_bytes[2u64] == 110u8 && name_bytes[3u64] == 105u8 && name_bytes[4u64] == 116u8
+                && name_bytes[5u64] == 101u8
+        }
+    }
+}
+
+machine bytes_match_omega_layout(
+    name_bytes: @[u8]
+) -> bool {
+    transition name_bytes.length == 11u64 {
+        false -> false,
+        true -> {
+            name_bytes[0u64] == 79u8 && name_bytes[1u64] == 109u8 && name_bytes[2u64] == 101u8 && name_bytes[3u64] == 103u8 && name_bytes[4u64] == 97u8
+                && name_bytes[5u64] == 76u8 && name_bytes[6u64] == 97u8 && name_bytes[7u64] == 121u8 && name_bytes[8u64] == 111u8 && name_bytes[9u64] == 117u8
+                && name_bytes[10u64] == 116u8
+        }
+    }
+}
+
+// Classify a lowered domain constraint name + argument count into Value(Finite),
+// OmegaLayout, or Declared.
+public machine classify_domain_constraint_subject(
+    name_bytes: @[u8],
+    argument_count: u32
+) -> u32 {
+    match argument_count == 0u32 && bytes_match_finite(name_bytes) {
+        true -> CONSTRAINT_SUBJECT_VALUE_FINITE,
+        false ->
+            match argument_count == 1u32 && bytes_match_omega_layout(name_bytes) {
+                true -> CONSTRAINT_SUBJECT_OMEGA_LAYOUT,
+                false -> CONSTRAINT_SUBJECT_DECLARED
+            }
+    }
+}
+
+machine empty_arithmetic_resolution(
+) -> ArithmeticCarrierResolution {
+    ArithmeticCarrierResolution {
+        is_numeric_carrier: false,
+        carrier_symbol: TYPE_REFERENCE_ABSENT,
+        base_type_node: TYPE_REFERENCE_ABSENT,
+        effective_policy: ARITHMETIC_POLICY_NONE,
+        should_wrap_original_reference: false,
+        should_wrap_base_carrier: false
+    }
+}
+
+// Peel single-policy Constrained wrappers down to a Named numeric carrier with
+// inline cycle detection and decide which arithmetic result wrappers must be retained.
+public machine resolve_arithmetic_result_carrier(
+    type_nodes: @[ArithmeticTypeNode],
+    constraint_nodes: @[ArithmeticConstraintNode],
+    root_type_node: u32,
+    cast_policy: u32
+) -> ArithmeticCarrierResolution
+    terminates?
+{
+    mutable visited_nodes: [u32; 8];
+    peel_carrier(type_nodes, constraint_nodes, root_type_node, root_type_node, cast_policy, ARITHMETIC_POLICY_NONE, @mutable visited_nodes[..], 0u64)
+
+    machine slice_contains_u32(
+        entries: @[u32],
+        entry_count: u64,
+        target: u32,
+        entry_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition entry_index >= entry_count || entry_index >= entries.length {
+            true -> false,
+            false ->
+                match entries[entry_index] == target {
+                    true -> true,
+                    false -> slice_contains_u32(entries, entry_count, target, entry_index +% 1u64)
+                }
+        }
+    }
+
+    machine scan_constraints_for_single_policy(
+        constraint_nodes: @[ArithmeticConstraintNode],
+        constraint_offset: u64,
+        remaining_count: u64,
+        existing_policy: u32
+    ) -> u32
+        terminates?
+    {
+        transition remaining_count == 0u64 {
+            true -> existing_policy,
+            false -> {
+                transition constraint_offset >= constraint_nodes.length {
+                    true -> TYPE_REFERENCE_ABSENT,
+                    false -> {
+                        let constraint: ArithmeticConstraintNode = constraint_nodes[constraint_offset];
+                        match constraint.constraint_kind == CONSTRAINT_KIND_ARITHMETIC_POLICY && existing_policy == ARITHMETIC_POLICY_NONE {
+                            true ->
+                                scan_constraints_for_single_policy(
+                                    constraint_nodes,
+                                    constraint_offset +% 1u64,
+                                    remaining_count - 1u64,
+                                    constraint.arithmetic_policy
+                                ),
+                            false -> TYPE_REFERENCE_ABSENT
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine peel_carrier(
+        type_nodes: @[ArithmeticTypeNode],
+        constraint_nodes: @[ArithmeticConstraintNode],
+        root_type_node: u32,
+        current_type_node: u32,
+        cast_policy: u32,
+        found_policy: u32,
+        visited_nodes: @mutable [u32],
+        visited_count: u64
+    ) -> ArithmeticCarrierResolution
+        terminates?
+    {
+        let current_slot: u64 = current_type_node as u64;
+        transition current_slot >= type_nodes.length || visited_count >= visited_nodes.length {
+            true -> empty_arithmetic_resolution(),
+            false ->
+                match slice_contains_u32(@visited_nodes[..], visited_count, current_type_node, 0u64) {
+                    true -> empty_arithmetic_resolution(),
+                    false -> {
+                        visited_nodes[visited_count] = current_type_node;
+                        let node: ArithmeticTypeNode = type_nodes[current_slot];
+                        match node.node_kind {
+                            0u32 -> {
+                                let effective_policy: u32 = match cast_policy != ARITHMETIC_POLICY_NONE {
+                                    true -> cast_policy,
+                                    false ->
+                                        match found_policy != ARITHMETIC_POLICY_NONE {
+                                            true -> found_policy,
+                                            false -> ARITHMETIC_POLICY_EXACT
+                                        }
+                                };
+                                let wrap_original: bool = cast_policy != ARITHMETIC_POLICY_NONE && cast_policy != ARITHMETIC_POLICY_EXACT && found_policy == ARITHMETIC_POLICY_NONE
+                                    && root_type_node != current_type_node;
+                                let wrap_base: bool = effective_policy != ARITHMETIC_POLICY_EXACT;
+                                ArithmeticCarrierResolution {
+                                    is_numeric_carrier: true,
+                                    carrier_symbol: node.symbol_identifier,
+                                    base_type_node: current_type_node,
+                                    effective_policy: effective_policy,
+                                    should_wrap_original_reference: wrap_original,
+                                    should_wrap_base_carrier: wrap_base
+                                }
+                            },
+                            2u32 -> {
+                                let next_policy: u32 = scan_constraints_for_single_policy(
+                                    constraint_nodes,
+                                    node.constraint_start as u64,
+                                    node.constraint_count as u64,
+                                    found_policy
+                                );
+                                match next_policy == TYPE_REFERENCE_ABSENT {
+                                    true -> empty_arithmetic_resolution(),
+                                    false ->
+                                        peel_carrier(
+                                            type_nodes,
+                                            constraint_nodes,
+                                            root_type_node,
+                                            node.base_type_node,
+                                            cast_policy,
+                                            next_policy,
+                                            visited_nodes,
+                                            visited_count +% 1u64
+                                        )
+                                }
+                            },
+                            _ -> empty_arithmetic_resolution()
+                        }
+                    }
+                }
+        }
+    }
+}
