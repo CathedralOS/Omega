@@ -1025,12 +1025,12 @@ public machine reconstruct_dependency_path(
         cur: u64,
         out: @mutable [u64],
         wi: u64,
-        rem: u64
+        target_steps: u64
     ) -> u64
-        requires t.package_count <= MAX_CLOSURE_NODES && cur < t.package_count && wi <= out.length
-        terminates by rem
+        requires t.package_count <= MAX_CLOSURE_NODES && cur < t.package_count && wi <= target_steps && target_steps <= out.length
+        terminates by target_steps - wi
     {
-        transition cur == t.root_idx || rem == 0u64 {
+        transition cur == t.root_idx || wi >= target_steps {
             true -> wi,
             false -> {
                 let p_req: u64 = t.parent_req[cur];
@@ -1039,7 +1039,7 @@ public machine reconstruct_dependency_path(
                     true -> wi,
                     false -> {
                         out[wi] = p_edge;
-                        fill_rev(t, p_req, out, wi + 1u64, rem - 1u64)
+                        fill_rev(t, p_req, out, wi + 1u64, target_steps)
                     }
                 }
             }
