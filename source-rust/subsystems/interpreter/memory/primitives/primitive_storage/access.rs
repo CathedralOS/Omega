@@ -181,16 +181,10 @@ impl TerminalExecution<'_> {
                 if *index >= length {
                     return Err(malformed());
                 }
-                let leaf_count = match self.structural_declaration(element)?.shape {
+                let types = self.structural_types();
+                let leaf_count = match types.declaration(&element)?.shape {
                     terminal_psi::StructuralTypeShape::PrimitiveScalar(_) => 1,
-                    _ => {
-                        terminal_semantics::scalar_array_leaf_shape(
-                            self.structural_types().values(),
-                            element,
-                        )
-                        .ok_or(malformed())?
-                        .1
-                    }
+                    _ => types.scalar_array_leaf_shape(element).ok_or(malformed())?.1,
                 };
                 leaf_offset = leaf_offset
                     .checked_add(index.checked_mul(leaf_count).ok_or(malformed())?)

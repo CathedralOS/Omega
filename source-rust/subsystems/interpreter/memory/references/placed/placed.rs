@@ -430,13 +430,12 @@ impl TerminalExecution<'_> {
                 {
                     continue;
                 }
-                let (scalar, count) = terminal_semantics::scalar_array_leaf_shape(
-                    self.structural_types().values(),
-                    root,
-                )
-                .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
-                    "placed RAM initialization requires a supported scalar storage tree",
-                ))?;
+                let (scalar, count) = self
+                    .structural_types()
+                    .scalar_array_leaf_shape(root)
+                    .ok_or(TerminalInterpretError::UnsupportedSemanticVariant(
+                        "placed RAM initialization requires a supported scalar storage tree",
+                    ))?;
                 let AccessStorage::Ram {
                     home:
                         AccessRamHome::Frame {

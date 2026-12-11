@@ -188,10 +188,7 @@ impl TerminalExecution<'_> {
         };
         // Aggregate arrays without an established view keep their existing
         // structural argument presentation.
-        if fixed_array_formal
-            && terminal_semantics::scalar_array_leaf_shape(types.values(), collection_type)
-                .is_none()
-        {
+        if fixed_array_formal && types.scalar_array_leaf_shape(collection_type).is_none() {
             return Ok(None);
         }
         if referent.structural_type != collection_type

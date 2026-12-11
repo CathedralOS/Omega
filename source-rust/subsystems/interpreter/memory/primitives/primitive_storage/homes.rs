@@ -930,11 +930,9 @@ impl TerminalExecution<'_> {
             if array.structural_type != home.structural_type {
                 return Err(malformed());
             }
-            return Ok(terminal_semantics::scalar_array_leaf_shape(
-                types.values(),
-                array.structural_type,
-            )
-            .is_some_and(|(_, count)| count == 0 && array.is_empty()));
+            return Ok(types
+                .scalar_array_leaf_shape(array.structural_type)
+                .is_some_and(|(_, count)| count == 0 && array.is_empty()));
         }
         let value = values.get(&home.place).ok_or(malformed())?;
         if value.structural_type != home.structural_type {

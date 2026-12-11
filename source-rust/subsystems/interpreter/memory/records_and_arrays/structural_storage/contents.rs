@@ -19,7 +19,6 @@ use terminal_psi::{
     StructuralAccess, StructuralFieldDeclaration, StructuralFieldType, StructuralPathSegment,
     StructuralTypeShape,
 };
-use terminal_semantics::scalar_array_leaf_shape;
 
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub enum TerminalStorageContents {
@@ -393,7 +392,8 @@ fn collect(
         } => {
             let types = execution.structural_types();
             if selected_path.is_none_or(|selected| selected == path.as_slice())
-                && scalar_array_leaf_shape(types.values(), root)
+                && types
+                    .scalar_array_leaf_shape(root)
                     .is_some_and(|(_, count)| count == 0)
             {
                 leaves.leaves.push(StorageLeaf {

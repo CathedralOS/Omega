@@ -1,0 +1,267 @@
+// Scalar-array snapshot, qualification, resident-install, and leaf-coordinate rules.
+//
+// Mirrors `scalar_array.rs` (`prepare_scalar_array_argument`, `validate_scalar_array_contents_qualifications`,
+// `scalar_array_snapshot`, `stored_scalar_array_copy`, `PackedScalarArrayValue::prepare_resident_install`)
+// and `structural_storage/contents.rs` empty scalar-array leaf admission.
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+
+public const MULTIPLICITY_UNRESTRICTED: u64 = 0u64;
+public const MULTIPLICITY_ONCE: u64 = 1u64;
+
+public const SNAPSHOT_ROUTE_DIRECT_BINDING: u64 = 0u64;
+public const SNAPSHOT_ROUTE_STORED_COPY: u64 = 1u64;
+public const SNAPSHOT_ROUTE_EMPTY_STORED_COPY: u64 = 2u64;
+public const SNAPSHOT_ROUTE_MALFORMED: u64 = 3u64;
+
+public data DomainDeclaration [copy] {
+    domain_identity: u64;
+    carrier_type: u64;
+}
+
+public data ScalarArrayArgumentCheck [copy] {
+    parameter_access: u64;
+    argument_access: u64;
+    parameter_multiplicity: u64;
+    parameter_place: u64;
+}
+
+public data DirectSnapshotCheck [copy] {
+    has_empty_argument_path: bool;
+    has_direct_array_binding: bool;
+    binding_structural_type: u64;
+    expected_structural_type: u64;
+    expected_leaf_count: u64;
+    expected_scalar_type: u64;
+    place_is_claimed: bool;
+    has_competing_structural_value: bool;
+}
+
+public data ResidentInstallCheck [copy] {
+    previous_is_resident: bool;
+    previous_resident_identity: u64;
+    previous_scalar_type: u64;
+    previous_scalar_value: u64;
+    incoming_is_resident: bool;
+    incoming_resident_identity: u64;
+    incoming_scalar_type: u64;
+    incoming_scalar_value: u64;
+}
+
+machine u64_slice_contains(
+    entries: @[u64],
+    target_value: u64,
+    entry_index: u64
+) -> bool
+    requires entry_index <= entries.length
+    terminates by entries.length - entry_index
+{
+    match entry_index < entries.length {
+        false -> false,
+        true ->
+            match entries[entry_index] == target_value {
+                true -> true,
+                false -> u64_slice_contains(entries, target_value, entry_index + 1u64)
+            }
+    }
+}
+
+public machine scalar_array_argument_header_admitted(
+    argument_check: ScalarArrayArgumentCheck,
+    entry_claim_inputs: @[u64],
+    content_entry_claim_roots: @[u64]
+) -> bool {
+    argument_check.parameter_access == ACCESS_OWNED && argument_check.argument_access == ACCESS_OWNED && argument_check.parameter_multiplicity == MULTIPLICITY_UNRESTRICTED
+        && !u64_slice_contains(entry_claim_inputs, argument_check.parameter_place, 0u64) && !u64_slice_contains(
+        content_entry_claim_roots,
+        argument_check.parameter_place,
+        0u64
+    )
+}
+
+machine all_scalar_types_match(
+    element_scalar_types: @[u64],
+    expected_scalar_type: u64,
+    element_index: u64
+) -> bool
+    requires element_index <= element_scalar_types.length
+    terminates by element_scalar_types.length - element_index
+{
+    match element_index < element_scalar_types.length {
+        false -> true,
+        true ->
+            match element_scalar_types[element_index] == expected_scalar_type {
+                false -> false,
+                true -> all_scalar_types_match(element_scalar_types, expected_scalar_type, element_index + 1u64)
+            }
+    }
+}
+
+machine domain_matches_carrier(
+    domain_declarations: @[DomainDeclaration],
+    target_domain: u64,
+    structural_type: u64,
+    declaration_index: u64
+) -> bool
+    requires declaration_index <= domain_declarations.length
+    terminates by domain_declarations.length - declaration_index
+{
+    match declaration_index < domain_declarations.length {
+        false -> false,
+        true -> {
+            let declaration: DomainDeclaration = domain_declarations[declaration_index];
+            match declaration.domain_identity == target_domain && declaration.carrier_type == structural_type {
+                true -> true,
+                false -> domain_matches_carrier(domain_declarations, target_domain, structural_type, declaration_index + 1u64)
+            }
+        }
+    }
+}
+
+machine all_qualifications_match_carrier(
+    qualifications: @[u64],
+    domain_declarations: @[DomainDeclaration],
+    structural_type: u64,
+    qualification_index: u64
+) -> bool
+    requires qualification_index <= qualifications.length
+    terminates by qualifications.length - qualification_index
+{
+    match qualification_index < qualifications.length {
+        false -> true,
+        true ->
+            match domain_matches_carrier(domain_declarations, qualifications[qualification_index], structural_type, 0u64) {
+                false -> false,
+                true -> all_qualifications_match_carrier(qualifications, domain_declarations, structural_type, qualification_index + 1u64)
+            }
+    }
+}
+
+public machine validate_scalar_array_contents_qualifications(
+    structural_type: u64,
+    expected_scalar_type: u64,
+    expected_leaf_count: u64,
+    element_scalar_types: @[u64],
+    qualifications: @[u64],
+    domain_declarations: @[DomainDeclaration]
+) -> bool {
+    element_scalar_types.length == expected_leaf_count && all_scalar_types_match(element_scalar_types, expected_scalar_type, 0u64) && all_qualifications_match_carrier(
+        qualifications,
+        domain_declarations,
+        structural_type,
+        0u64
+    )
+}
+
+public machine classify_scalar_array_snapshot_route(
+    snapshot_check: DirectSnapshotCheck,
+    binding_element_scalar_types: @[u64],
+    resolved_path_type_matches: bool,
+    empty_array_initialized: bool
+) -> u64 {
+    match snapshot_check.has_empty_argument_path && snapshot_check.has_direct_array_binding {
+        true -> {
+            let binding_valid: bool = snapshot_check.binding_structural_type == snapshot_check.expected_structural_type && binding_element_scalar_types.length == snapshot_check.expected_leaf_count
+                && all_scalar_types_match(binding_element_scalar_types, snapshot_check.expected_scalar_type, 0u64) && !snapshot_check.place_is_claimed
+                && !snapshot_check.has_competing_structural_value;
+            match binding_valid {
+                true -> SNAPSHOT_ROUTE_DIRECT_BINDING,
+                false -> SNAPSHOT_ROUTE_MALFORMED
+            }
+        },
+        false ->
+            match resolved_path_type_matches {
+                false -> SNAPSHOT_ROUTE_MALFORMED,
+                true ->
+                    match snapshot_check.expected_leaf_count == 0u64 {
+                        true ->
+                            match empty_array_initialized {
+                                true -> SNAPSHOT_ROUTE_EMPTY_STORED_COPY,
+                                false -> SNAPSHOT_ROUTE_MALFORMED
+                            },
+                        false -> SNAPSHOT_ROUTE_STORED_COPY
+                    }
+            }
+    }
+}
+
+public machine resident_install_admitted(
+    install_check: ResidentInstallCheck
+) -> bool {
+    let resident_identity_compatible: bool = !install_check.previous_is_resident || install_check.previous_resident_identity == install_check.incoming_resident_identity;
+    install_check.incoming_is_resident && install_check.previous_scalar_type == install_check.incoming_scalar_type && install_check.previous_scalar_value == install_check.incoming_scalar_value
+        && resident_identity_compatible
+}
+
+public machine empty_scalar_array_leaf_admitted(
+    has_selected_path: bool,
+    selected_path_matches_current: bool,
+    is_scalar_array: bool,
+    leaf_count: u64
+) -> bool {
+    (!has_selected_path || selected_path_matches_current) && is_scalar_array && leaf_count == 0u64
+}
+
+machine divide_u64_exact(
+    numerator: u64,
+    denominator: u64
+) -> u64
+    requires denominator > 0u64
+{
+    numerator / denominator
+}
+
+machine remainder_u64_exact(
+    numerator: u64,
+    denominator: u64
+) -> u64
+    requires denominator > 0u64
+{
+    numerator % denominator
+}
+
+machine decompose_leaf_coordinates_step(
+    dimensions: @[u64],
+    output_coordinates: @mutable [u64],
+    dimension_index: u64,
+    remaining_leaf_offset: u64,
+    current_stride: u64
+) -> bool
+    requires dimension_index <= dimensions.length
+    terminates by dimensions.length - dimension_index
+{
+    match dimension_index < dimensions.length {
+        false -> true,
+        true -> {
+            let dimension_length: u64 = dimensions[dimension_index];
+            match dimension_length == 0u64 || dimension_index >= output_coordinates.length {
+                true -> false,
+                false -> {
+                    let next_stride: u64 = divide_u64_exact(current_stride, dimension_length);
+                    match next_stride > 0u64 {
+                        false -> false,
+                        true -> {
+                            output_coordinates[dimension_index] = divide_u64_exact(remaining_leaf_offset, next_stride);
+                            let next_remainder: u64 = remainder_u64_exact(remaining_leaf_offset, next_stride);
+                            decompose_leaf_coordinates_step(dimensions, output_coordinates, dimension_index + 1u64, next_remainder, next_stride)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine decompose_scalar_array_leaf_coordinates(
+    dimensions: @[u64],
+    total_leaf_count: u64,
+    leaf_index: u64,
+    output_coordinates: @mutable [u64]
+) -> bool {
+    match dimensions.length == output_coordinates.length && leaf_index < total_leaf_count && total_leaf_count > 0u64 {
+        false -> false,
+        true -> decompose_leaf_coordinates_step(dimensions, output_coordinates, 0u64, leaf_index, total_leaf_count)
+    }
+}

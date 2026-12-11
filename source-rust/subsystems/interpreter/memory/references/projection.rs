@@ -445,11 +445,9 @@ impl TerminalExecution<'_> {
                     types.declaration(&value.structural_type)?.shape,
                     StructuralTypeShape::FixedArray { .. }
                 )
-                && terminal_semantics::scalar_array_leaf_shape(
-                    types.values(),
-                    value.structural_type,
-                )
-                .is_none()
+                && types
+                    .scalar_array_leaf_shape(value.structural_type)
+                    .is_none()
             {
                 // Aggregate elements keep their original structural identities.
                 // Resolve the rest of the path in the loan's backing coordinates.

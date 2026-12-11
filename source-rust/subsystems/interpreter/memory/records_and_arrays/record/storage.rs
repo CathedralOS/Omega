@@ -90,11 +90,10 @@ impl<'execution> ConstructorValue<'execution> {
         Option<crate::storage::primitive_storage::PrimitiveStorageWrites>,
         TerminalInterpretError,
     > {
-        if terminal_semantics::scalar_array_leaf_shape(
-            execution.structural_types().values(),
-            self.structural_type(),
-        )
-        .is_some_and(|(_, count)| count == 0)
+        if execution
+            .structural_types()
+            .scalar_array_leaf_shape(self.structural_type())
+            .is_some_and(|(_, count)| count == 0)
         {
             return Ok(None);
         }
@@ -129,8 +128,7 @@ impl<'execution> ConstructorValue<'execution> {
         let (scalar_type, count) = match types.declaration(&root)?.shape {
             StructuralTypeShape::PrimitiveScalar(scalar_type) => (scalar_type, 1),
             StructuralTypeShape::FixedArray { .. } => {
-                let Some(shape) = terminal_semantics::scalar_array_leaf_shape(types.values(), root)
-                else {
+                let Some(shape) = types.scalar_array_leaf_shape(root) else {
                     return Ok(None);
                 };
                 shape
@@ -1010,9 +1008,9 @@ impl ConstructorStorage {
                 length: terminal_psi::ArrayExtent::Literal(length),
             } => {
                 let types = execution.structural_types();
-                let (scalar_type, leaf_count) =
-                    terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)
-                        .ok_or(malformed())?;
+                let (scalar_type, leaf_count) = types
+                    .scalar_array_leaf_shape(structural_type)
+                    .ok_or(malformed())?;
                 if u64::try_from(elements.len()).ok() != Some(leaf_count) {
                     return Err(malformed());
                 }
@@ -1057,9 +1055,7 @@ impl ConstructorStorage {
                     let element_count = if element_is_scalar {
                         1
                     } else {
-                        terminal_semantics::scalar_array_leaf_shape(types.values(), element)
-                            .ok_or(malformed())?
-                            .1
+                        types.scalar_array_leaf_shape(element).ok_or(malformed())?.1
                     };
                     let mut home_path = Vec::with_capacity(destination.path.len() + 1);
                     home_path.extend_from_slice(&destination.path);
