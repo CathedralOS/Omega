@@ -26,15 +26,13 @@ public trait MeasurementsTests {
     machine run(
         bufs: @mutable MeasurementsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data MeasurementsTestFn = machine(bufs: @mutable MeasurementsTestBufs) crashes? Trap terminates?;
+public data MeasurementsTestFn = machine(bufs: @mutable MeasurementsTestBufs) crashes? Trap;
 
 public machine with_measurements_bufs<const Test: MeasurementsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: MeasurementsTestBufs;
     Test(@mutable bufs);
@@ -62,9 +60,7 @@ machine bytes_eq(
     a: @[u8],
     len: u64,
     b: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match len <= a.length && len == b.length {
         true -> loop_cmp(a, b, len, 0u64),
         _ -> false
@@ -74,15 +70,15 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         len: u64,
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires len <= a.length && len <= b.length && i <= len
-        terminates?
+        requires len <= a.length && len <= b.length && byte_index <= len
+        terminates by len - byte_index
     {
-        match i < len {
+        match byte_index < len {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_cmp(a, b, len, i + 1u64),
+                match a[byte_index] == b[byte_index] {
+                    true -> loop_cmp(a, b, len, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -95,7 +91,6 @@ machine test_repeated_phase_measurements_aggregate_without_reordering(
 )
     satisfies MeasurementsTests::run
     crashes? Trap
-    terminates?
 {
     |ct|::timings_init_enabled(@mutable bufs.a);
     |ct|::timings_add_completed(@mutable bufs.a, |ms|::STAGE_PARSE_FILES, 7u64);
@@ -116,7 +111,6 @@ machine test_disabled_collection_retains_nothing(
 )
     satisfies MeasurementsTests::run
     crashes? Trap
-    terminates?
 {
     |ct|::timings_init_disabled(@mutable bufs.a);
     require_true(!|ct|::timings_is_enabled(@bufs.a));
@@ -130,7 +124,6 @@ machine test_shared_work_extends_local_without_enabling_disabled(
 )
     satisfies MeasurementsTests::run
     crashes? Trap
-    terminates?
 {
     |ct|::timings_init_enabled(@mutable bufs.a);
     |ct|::timings_add_completed_with_counts(@mutable bufs.a, |ms|::STAGE_LOAD_FILES, 7u64, true, 2u64, @KIND_FILES[..], true, 120u64, @KIND_BYTES[..]);
@@ -163,7 +156,6 @@ machine test_boundary_counts_preserve_partial_updates_and_drop_mismatched_kinds(
 )
     satisfies MeasurementsTests::run
     crashes? Trap
-    terminates?
 {
     let empty: [u8; 1] = [0u8];
     |ct|::timings_init_enabled(@mutable bufs.a);
@@ -195,7 +187,6 @@ machine test_stage_labels_and_work_counters(
 )
     satisfies MeasurementsTests::run
     crashes? Trap
-    terminates?
 {
     let n1: u64 = |ms|::stage_write_label(|ms|::STAGE_CHECKED_TARGET_PREPARATION, @mutable bufs.scratch[..], 0u64);
     require_true(bytes_eq(@bufs.scratch[..], n1, @LABEL_CHECKED_TARGET[..]));

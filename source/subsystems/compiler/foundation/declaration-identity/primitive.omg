@@ -193,7 +193,6 @@ public machine prim_format_name(
     out: @mutable [u8]
 ) -> u64
     reaches none
-    terminates?
 {
     transition {
         ty.tag == PRIM_BOOL -> |bi|::atom_identity(|bi|::atom_simple(|bi|::ATOM_BOOL), out),

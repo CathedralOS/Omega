@@ -233,7 +233,6 @@ machine copy_pool_slice(
     dst_pos: u64
 ) -> u64
     requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos
-    terminates?
 {
     copy_loop(src_off, src_len, out, dst_pos, 0u64);
     dst_pos + src_len
@@ -243,15 +242,15 @@ machine copy_pool_slice(
         src_len: u64,
         out: @mutable [u8],
         dst_pos: u64,
-        i: u64
+        byte_index: u64
     )
-        requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos && i <= src_len
-        terminates?
+        requires src_off <= 945u64 && src_len <= 945u64 - src_off && dst_pos <= out.length && src_len <= out.length - dst_pos && byte_index <= src_len
+        terminates by src_len - byte_index
     {
-        match i < src_len {
+        match byte_index < src_len {
             true -> {
-                out[dst_pos + i] = STAGE_POOL[src_off + i];
-                copy_loop(src_off, src_len, out, dst_pos, i + 1u64)
+                out[dst_pos + byte_index] = STAGE_POOL[src_off + byte_index];
+                copy_loop(src_off, src_len, out, dst_pos, byte_index + 1u64)
             },
             _ -> {
             }
@@ -264,9 +263,7 @@ machine write_pool_checked(
     src_len: u64,
     out: @mutable [u8],
     dst_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match src_off <= 945u64 && src_len <= 945u64 - src_off {
         true ->
             match dst_pos <= out.length && src_len <= out.length - dst_pos {
@@ -298,18 +295,16 @@ public machine stage_write_label(
     stage_id: u16,
     out: @mutable [u8],
     dst_pos: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match stage_id >= 1u16 && stage_id <= STAGE_COUNT {
         true -> {
-            let idx: u64 = stage_id as u64;
-            let no: u64 = STAGE_NAME_OFF[idx] as u64;
-            let nl: u64 = STAGE_NAME_LEN[idx] as u64;
-            let io: u64 = STAGE_IN_OFF[idx] as u64;
-            let il: u64 = STAGE_IN_LEN[idx] as u64;
-            let oo: u64 = STAGE_OUT_OFF[idx] as u64;
-            let ol: u64 = STAGE_OUT_LEN[idx] as u64;
+            let stage_index: u64 = stage_id as u64;
+            let no: u64 = STAGE_NAME_OFF[stage_index] as u64;
+            let nl: u64 = STAGE_NAME_LEN[stage_index] as u64;
+            let io: u64 = STAGE_IN_OFF[stage_index] as u64;
+            let il: u64 = STAGE_IN_LEN[stage_index] as u64;
+            let oo: u64 = STAGE_OUT_OFF[stage_index] as u64;
+            let ol: u64 = STAGE_OUT_LEN[stage_index] as u64;
             let needed: u64 = nl + 2u64 + il + 4u64 + ol;
             match dst_pos <= out.length && needed <= out.length - dst_pos {
                 true -> {
@@ -337,7 +332,6 @@ machine pool_eq_slice(
     buf_off: u64
 ) -> bool
     requires src_off <= 945u64 && src_len <= 945u64 - src_off && buf_off <= buf.length && src_len <= buf.length - buf_off
-    terminates?
 {
     cmp_loop(src_off, src_len, buf, buf_off, 0u64)
 
@@ -346,15 +340,15 @@ machine pool_eq_slice(
         src_len: u64,
         buf: @[u8],
         buf_off: u64,
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires src_off <= 945u64 && src_len <= 945u64 - src_off && buf_off <= buf.length && src_len <= buf.length - buf_off && i <= src_len
-        terminates?
+        requires src_off <= 945u64 && src_len <= 945u64 - src_off && buf_off <= buf.length && src_len <= buf.length - buf_off && byte_index <= src_len
+        terminates by src_len - byte_index
     {
-        match i < src_len {
+        match byte_index < src_len {
             true ->
-                match STAGE_POOL[src_off + i] == buf[buf_off + i] {
-                    true -> cmp_loop(src_off, src_len, buf, buf_off, i + 1u64),
+                match STAGE_POOL[src_off + byte_index] == buf[buf_off + byte_index] {
+                    true -> cmp_loop(src_off, src_len, buf, buf_off, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -367,9 +361,7 @@ machine pool_eq_checked(
     src_len: u64,
     buf: @[u8],
     buf_off: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match src_off <= 945u64 && src_len <= 945u64 - src_off {
         true ->
             match buf_off <= buf.length && src_len <= buf.length - buf_off {
@@ -407,18 +399,16 @@ public machine stage_matches_label(
     buf: @[u8],
     buf_off: u64,
     buf_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match stage_id >= 1u16 && stage_id <= STAGE_COUNT {
         true -> {
-            let idx: u64 = stage_id as u64;
-            let no: u64 = STAGE_NAME_OFF[idx] as u64;
-            let nl: u64 = STAGE_NAME_LEN[idx] as u64;
-            let io: u64 = STAGE_IN_OFF[idx] as u64;
-            let il: u64 = STAGE_IN_LEN[idx] as u64;
-            let oo: u64 = STAGE_OUT_OFF[idx] as u64;
-            let ol: u64 = STAGE_OUT_LEN[idx] as u64;
+            let stage_index: u64 = stage_id as u64;
+            let no: u64 = STAGE_NAME_OFF[stage_index] as u64;
+            let nl: u64 = STAGE_NAME_LEN[stage_index] as u64;
+            let io: u64 = STAGE_IN_OFF[stage_index] as u64;
+            let il: u64 = STAGE_IN_LEN[stage_index] as u64;
+            let oo: u64 = STAGE_OUT_OFF[stage_index] as u64;
+            let ol: u64 = STAGE_OUT_LEN[stage_index] as u64;
             let expected: u64 = nl + 2u64 + il + 4u64 + ol;
             match buf_len == expected && buf_off <= buf.length && expected <= buf.length - buf_off {
                 true -> check_after_name(no, nl, io, il, oo, ol, buf, buf_off),
@@ -437,9 +427,7 @@ public machine stage_matches_label(
         ol: u64,
         buf: @[u8],
         buf_off: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         match buf_off <= buf.length && nl <= buf.length - buf_off && pool_eq_checked(no, nl, buf, buf_off) {
             true -> check_after_colon(io, il, oo, ol, buf, buf_off + nl),
             _ -> false
@@ -453,9 +441,7 @@ public machine stage_matches_label(
         ol: u64,
         buf: @[u8],
         sep1: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         match sep1 <= buf.length && 2u64 <= buf.length - sep1 && match_colon_space(buf, sep1) {
             true -> check_after_input(io, il, oo, ol, buf, sep1 + 2u64),
             _ -> false
@@ -469,9 +455,7 @@ public machine stage_matches_label(
         ol: u64,
         buf: @[u8],
         in_pos: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         match in_pos <= buf.length && il <= buf.length - in_pos && pool_eq_checked(io, il, buf, in_pos) {
             true -> check_after_arrow(oo, ol, buf, in_pos + il),
             _ -> false
@@ -483,9 +467,7 @@ public machine stage_matches_label(
         ol: u64,
         buf: @[u8],
         sep2: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         match sep2 <= buf.length && 4u64 <= buf.length - sep2 && match_arrow(buf, sep2) {
             true -> pool_eq_checked(oo, ol, buf, sep2 + 4u64),
             _ -> false

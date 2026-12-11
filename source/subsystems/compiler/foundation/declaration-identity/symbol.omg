@@ -243,7 +243,6 @@ machine text_spans_eq(
     lb: u64
 ) -> bool
     reaches none
-    terminates?
 {
     transition la == lb && sa <= buf_a.length && la <= buf_a.length - sa && sb <= buf_b.length && lb <= buf_b.length - sb {
         true -> walk(buf_a, sa, buf_b, sb, la, 0u64),
@@ -255,32 +254,20 @@ machine text_spans_eq(
         buf_b: @[u8],
         sb: u64,
         len: u64,
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires sa <= buf_a.length, len <= buf_a.length - sa, sb <= buf_b.length, len <= buf_b.length - sb
+        requires sa <= buf_a.length, len <= buf_a.length - sa, sb <= buf_b.length, len <= buf_b.length - sb, byte_index <= len
         reaches none
-        terminates?
+        terminates by len - byte_index
     {
-        transition i < len {
-            true -> step(buf_a, sa, buf_b, sb, len, i),
+        transition byte_index < len {
+            true -> {
+                transition buf_a[sa + byte_index] == buf_b[sb + byte_index] {
+                    true -> walk(buf_a, sa, buf_b, sb, len, byte_index + 1u64),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step(
-        buf_a: @[u8],
-        sa: u64,
-        buf_b: @[u8],
-        sb: u64,
-        len: u64,
-        i: u64
-    ) -> bool
-        requires sa <= buf_a.length, len <= buf_a.length - sa, sb <= buf_b.length, len <= buf_b.length - sb, i < len
-        reaches none
-        terminates?
-    {
-        transition buf_a[sa + i] == buf_b[sb + i] {
-            true -> walk(buf_a, sa, buf_b, sb, len, i + 1u64),
-            _ -> false
         }
     }
 }
@@ -294,7 +281,6 @@ public machine symbol_name_eq(
     buf_b: @[u8]
 ) -> bool
     reaches none
-    terminates?
 {
     transition {
         is_retained_source_spelling(a.storage_kind) && is_retained_source_spelling(b.storage_kind) ->
