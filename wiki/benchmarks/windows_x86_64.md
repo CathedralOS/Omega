@@ -6,19 +6,19 @@ history keeps earlier revisions.
 
 ## Measured environment
 
-- **Date:** 2026-12-09
-- **Source revision:** `37f9add148a`
+- **Date:** 2026-12-10
+- **Source revision:** `c6231d52ae0`
 - **Host:** Intel Core i9-12900K (16 cores / 24 logical CPUs, 128 GiB RAM), Windows 11 Pro (`10.0.26200`, Build `26200`, `x86_64`)
 - **Build profile:** `mbx build --release -p omega` (`mbx 1.29.2-omega.3`, outside timed runs)
-- **Release `omega.exe` SHA-256:** `0b06f3449711a303db0d251d0018c05e43e0f26639e515ca3a7a33dec63dbb89` (`169,268,736` bytes)
-- **Rust `Psi 00` lexer comparator SHA-256:** `d6457108aaa47a5b6e6dd834d0d161a9a76fc8a40692873cda3111e94bf0669b` (`lexing_lexer_timing`, `2,564,608` bytes)
-- **Conditions:** `suite/v1` and `runtime/v1` ran sequentially with no concurrent repo builds; host is a developer workstation (not an isolated lab). Squalr carveout is carried forward from `24dc7dba30f`. Raw TSVs and binaries stay in ignored `build/bench-out/`.
+- **Release `omega.exe` SHA-256:** `84252c354c49ce697437aebaf817d38cd6b3277115af9b02eebabf7a2776418f` (`168,038,400` bytes)
+- **Rust `Psi 00` lexer comparator SHA-256:** `d56d2535ba7570ef3856c20c54fdad5cccf8393e7fdf7e2f0b90a1c59d4e4e71` (`lexing_lexer_timing`, `3,137,536` bytes)
+- **Conditions:** `suite/v1`, `runtime/v1`, and Squalr ran sequentially with no concurrent repo builds; host is a developer workstation (not an isolated lab). Raw TSVs and binaries stay in ignored `build/bench-out/`.
 
 ---
 
 ## Profile: `Omega in Rust` (`source-rust/`)
 
-- **Compiler build wall time:** `5m 56s` (`356.2 s`, `mbx build --release -p omega`)
+- **Compiler build wall time:** `5m 39s` (`339.0 s`, `mbx build --release -p omega`)
 
 ### Cost (`suite/v1 --mode build --runs 3`)
 
@@ -26,22 +26,22 @@ history keeps earlier revisions.
 
 | Workload | Status | Wall (ms) | CPU (ms) | Peak RSS (MiB) | Top stages (instrumented pass) |
 | --- | --- | ---: | ---: | ---: | --- |
-| `floor` | PASS | 488.1 | 546.9 | 281.0 | `Psi 05` 26.0 ms (5.3%), `Psi 02` 23.2 ms (4.8%), `Psi 06` 22.3 ms (4.6%) |
-| `filesystem` | PASS | 3,758.2 | 9,031.2 | 900.2 | `Psi 04` 783.2 ms (20.8%), `Psi 05` 620.3 ms (16.5%), `Psi 06` 440.8 ms (11.7%) |
-| `compiler_snapshot` | PASS | 1,062.2 | 5,046.9 | 474.2 | `Psi 06` 249.2 ms (23.5%), `Psi 05` 130.2 ms (12.3%), `Psi 02` 113.6 ms (10.7%) |
-| `numerical` | PASS | 1,794.0 | 3,937.5 | 591.4 | `Psi 06` 178.0 ms (9.9%), `Psi 05` 151.8 ms (8.5%), `Psi 04` 90.4 ms (5.0%) |
-| `proof_heavy` | PASS | 1,063.6 | 2,140.6 | 419.5 | `Psi 06` 107.6 ms (10.1%), `Psi 05` 53.5 ms (5.0%), `Psi 02` 31.2 ms (2.9%) |
-| `generics_heavy` | PASS | 597.0 | 1,015.6 | 323.0 | `Psi 06` 70.1 ms (11.7%), `Psi 05` 41.0 ms (6.9%), `Psi 02` 26.1 ms (4.4%) |
-| `codegen_heavy` | PASS | 1,745.0 | 4,234.4 | 587.5 | `Psi 06` 191.0 ms (10.9%), `Psi 05` 164.6 ms (9.4%), `Psi 04` 81.2 ms (4.7%) |
-| `scale_files_1x` | PASS | 575.1 | 812.5 | 312.0 | `Psi 06` 79.7 ms (13.9%), `Psi 05` 27.2 ms (4.7%), `Psi 02` 26.5 ms (4.6%) |
-| `scale_files_4x` | PASS | 551.2 | 687.5 | 307.9 | `Psi 06` 75.9 ms (13.8%), `Psi 05` 27.0 ms (4.9%), `Psi 02` 26.8 ms (4.9%) |
-| `scale_files_16x` | PASS | 551.3 | 796.9 | 306.6 | `Psi 06` 72.4 ms (13.1%), `Psi 05` 28.0 ms (5.1%), `Psi 02` 26.8 ms (4.9%) |
-| `scale_joins_1x` | PASS | 529.0 | 625.0 | 293.5 | `Psi 06` 49.7 ms (9.4%), `Psi 05` 27.0 ms (5.1%), `Psi 02` 24.8 ms (4.7%) |
-| `scale_joins_4x` | PASS | 538.5 | 578.1 | 316.6 | `Psi 06` 49.8 ms (9.2%), `Psi 05` 30.2 ms (5.6%), `Psi 02` 24.7 ms (4.6%) |
-| `scale_joins_16x` | PASS | 714.7 | 1,671.9 | 467.9 | `Psi 06` 135.4 ms (18.9%), `Psi 05` 29.8 ms (4.2%), `Psi 02` 25.9 ms (3.6%) |
+| `floor` | PASS | 349.8 | 421.9 | 271.0 | `Psi 02` 22.2 ms (6.3%), `Psi 05` 18.4 ms (5.3%), `Native 01` 10.9 ms (3.1%) |
+| `filesystem` | PASS | 3,566.3 | 9,546.9 | 882.1 | `Psi 04` 709.7 ms (19.9%), `Psi 05` 653.5 ms (18.3%), `Native 06` 482.1 ms (13.5%) |
+| `compiler_snapshot` | PASS | 197.6 | 218.8 | 175.1 | `Psi 02` 6.6 ms (3.3%), `Psi 03` 3.0 ms (1.5%), `Psi 04` 2.3 ms (1.2%) |
+| `numerical` | PASS | 1,357.6 | 4,000.0 | 628.8 | `Psi 06` 166.7 ms (12.3%), `Psi 05` 149.9 ms (11.0%), `Psi 02` 53.4 ms (3.9%) |
+| `proof_heavy` | PASS | 690.2 | 1,515.6 | 418.3 | `Psi 06` 103.5 ms (15.0%), `Psi 05` 51.0 ms (7.4%), `Psi 02` 28.9 ms (4.2%) |
+| `generics_heavy` | PASS | 466.5 | 1,078.1 | 336.1 | `Psi 06` 47.7 ms (10.2%), `Psi 05` 40.1 ms (8.6%), `Psi 02` 25.3 ms (5.4%) |
+| `codegen_heavy` | PASS | 1,329.9 | 4,625.0 | 632.7 | `Psi 06` 176.1 ms (13.2%), `Psi 05` 137.5 ms (10.3%), `Psi 02` 48.0 ms (3.6%) |
+| `scale_files_1x` | PASS | 393.5 | 609.4 | 324.3 | `Psi 02` 24.3 ms (6.2%), `Psi 06` 21.2 ms (5.4%), `Psi 05` 17.8 ms (4.5%) |
+| `scale_files_4x` | PASS | 393.4 | 718.8 | 325.7 | `Psi 02` 23.9 ms (6.1%), `Psi 06` 21.1 ms (5.4%), `Psi 05` 17.2 ms (4.4%) |
+| `scale_files_16x` | PASS | 393.5 | 750.0 | 317.6 | `Psi 02` 22.9 ms (5.8%), `Psi 06` 20.4 ms (5.2%), `Psi 05` 17.8 ms (4.5%) |
+| `scale_joins_1x` | PASS | 375.3 | 406.2 | 306.6 | `Psi 02` 22.3 ms (5.9%), `Psi 05` 17.7 ms (4.7%), `Psi 06` 12.4 ms (3.3%) |
+| `scale_joins_4x` | PASS | 409.0 | 765.6 | 326.8 | `Psi 06` 23.8 ms (5.8%), `Psi 02` 22.5 ms (5.5%), `Psi 05` 18.2 ms (4.4%) |
+| `scale_joins_16x` | PASS | 584.6 | 1,640.6 | 456.8 | `Psi 06` 147.3 ms (25.2%), `Psi 02` 28.8 ms (4.9%), `Psi 05` 23.4 ms (4.0%) |
 
 **Superlinear scaling flags (`> 5.0x` on a `4x` step):**
-- `scale_joins` (`1x -> 4x -> 16x`, 4 -> 16 -> 64 live locals across joins): none (`0` superlinear flags; `Native 07: allocate` was `1.8 -> 3.4 -> 8.7 ms`, `1.9x -> 2.6x`).
+- `scale_joins` (`1x -> 4x -> 16x`, 4 -> 16 -> 64 live locals across joins): `Psi 06: check` (`12.4 -> 23.8 -> 147.3 ms`, `1.9x -> 6.1x`, flagged `>5.0x` on `4x -> 16x`). `Native 07: allocate` stayed linear (`1.9 -> 3.5 -> 10.4 ms`, `1.8x -> 2.9x`).
 - `scale_files`: none (`0` superlinear flags across `1x -> 4x` and `4x -> 16x`).
 
 ### Payoff (`runtime/v1 --runs 5`)
@@ -50,32 +50,32 @@ history keeps earlier revisions.
 
 | Kernel | Verify | Kernel (ms) | Wall (ms) | Peak RSS (MiB) | Binary (KiB) | Throughput | Checksum |
 | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
-| `omega_lexer` (Omega-in-Omega) | AGREE | 104.3 | 158.3 | 4.3 | 117.5 | **594.8 MiB/s** (118.9 M tok/s) | `12868985339300746390` |
-| `rust_psi00_lexer` (Rust `Psi 00` comparator) | SKIP | 68.0 | 155.7 | 7.7 | 2,504.5 | **911.7 MiB/s** (293.7 M tok/s) | `12766003771389675526` |
-| `numerical` | AGREE | 44.4 | 99.7 | 3.5 | 9.5 | **144.0 M steps/s** | `4220119318516040904` |
-| `aggregate_memory` | AGREE | 31.4 | 84.6 | 3.5 | 10.0 | **81.3 M records/s** | `407038399449500783` |
-| `call_heavy` | AGREE | 61.2 | 114.4 | 3.5 | 9.5 | **83.6 M dispatches/s** | `14097135984413816762` |
-| `simd` | AGREE | 4.1 | 57.2 | 3.5 | 9.5 | **2,468.6 M lanes/s** | `9325280819600760624` |
-| `prism_dsp` | AGREE | 0.9 | 56.0 | 3.5 | 21.0 | **4,334.3 M ops/s** | `11857269905083354669` |
+| `omega_lexer` (Omega-in-Omega) | AGREE | 105.5 | 189.9 | 4.4 | 110.5 | **588.3 MiB/s** (117.6 M tok/s) | `12868985339300746390` |
+| `rust_psi00_lexer` (Rust `Psi 00` comparator) | SKIP | 68.9 | 193.4 | 7.6 | 3,064.0 | **900.3 MiB/s** (290.0 M tok/s) | `12766003771389675526` |
+| `numerical` | AGREE | 45.3 | 124.6 | 3.5 | 9.0 | **141.2 M steps/s** | `4220119318516040904` |
+| `aggregate_memory` | AGREE | 33.3 | 112.7 | 3.5 | 9.0 | **76.9 M records/s** | `407038399449500783` |
+| `call_heavy` | AGREE | 59.2 | 139.5 | 3.5 | 8.5 | **86.5 M dispatches/s** | `14097135984413816762` |
+| `simd` | AGREE | 4.0 | 81.6 | 3.5 | 9.0 | **2,592.4 M lanes/s** | `9325280819600760624` |
+| `prism_dsp` | AGREE | 1.0 | 88.5 | 3.5 | 18.5 | **4,045.0 M ops/s** | `11857269905083354669` |
 
-- **Lexer parity:** `omega_lexer` reaches **65.2% (0.65x)** of Rust `Psi 00`'s byte throughput (`594.8` vs `911.7 MiB/s` on 65.07 MB) at `4.3 MiB` vs `7.7 MiB` peak RSS and `117.5 KiB` native PE size. (Rust counts whitespace/comment tokens separately.)
+- **Lexer parity:** `omega_lexer` reaches **65.3% (0.65x)** of Rust `Psi 00`'s byte throughput (`588.3` vs `900.3 MiB/s` on 65.07 MB) at `4.4 MiB` vs `7.6 MiB` peak RSS and `110.5 KiB` native PE size. (Rust counts whitespace/comment tokens separately.)
 
 ### App Benchmarks: Squalr (`squalr-engine-scanning`, Omega vs. Rust)
 
-6 real `squalr-engine-scanning` scan kernels built and executed natively on `windows_x86_64` in both Omega (`CathedralOS/Squalr-Omega` at `ae6c629`, measured at `24dc7dba30f`) and upstream Rust (`Squalr/Squalr` at pinned commit `568aa7589b68`, `nightly-2026-02-07 --release`, `RAYON_NUM_THREADS=1`). Medians are over 3 runs after 1 warmup run; all 6 workloads verified exact match counts and FNV-1a address/value checksums (**6/6 BIT-EXACT**).
+6 real `squalr-engine-scanning` scan kernels built and executed natively on `windows_x86_64` in both Omega (`CathedralOS/Squalr-Omega` at `ae6c629`, measured at `c6231d52ae0`) and upstream Rust (`Squalr/Squalr` at pinned commit `568aa7589b68`, `nightly-2026-02-07 --release`, `RAYON_NUM_THREADS=1`). Medians are over 3 runs after 1 warmup run; all 6 workloads verified exact match counts and FNV-1a address/value checksums (**6/6 BIT-EXACT**).
 
-- **Clean build wall time:** `6.8 s` (Omega `omega --target windows_x86_64`) vs `25.6 s` (Rust clean `CARGO_TARGET_DIR`, `cargo +nightly-2026-02-07 build --release -p squalr-engine-scanning --bin squalr_bench_rust`) — **3.8x** faster
-- **Native PE binary size:** `76.0 KiB` (`77,824` bytes) vs `980.0 KiB` (`1,003,520` bytes) — **12.9x** smaller
+- **Clean build wall time:** `6.9 s` (Omega `omega --target windows_x86_64`) vs `35.3 s` (Rust clean `CARGO_TARGET_DIR`, `cargo +nightly-2026-02-07 build --release -p squalr-engine-scanning --bin squalr_bench_rust`) — **5.1x** faster
+- **Native PE binary size:** `69.0 KiB` (`70,656` bytes) vs `980.0 KiB` (`1,003,520` bytes) — **14.2x** smaller
 - **Peak working set (Win32 `GetProcessMemoryInfo`):** `3.9 MiB` vs `4.8 MiB`
 
 | Workload | Verify | Matches | Omega (MiB/s) | Rust (MiB/s) | Share | Omega (ms) | Rust (ms) | Checksum (FNV-1a) |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| Byte Array Boyer-Moore | BIT-EXACT | 25,600 | **3,219.1** | 2,732.3 | 117.8% | 31.06 | 36.60 | `336097170023527205` |
-| Byte Array Masked | BIT-EXACT | 7,680 | **688.3** | 556.2 | 123.8% | 43.59 | 53.94 | `3031459206005545765` |
-| Element Scan u32 (Scalar) | BIT-EXACT | 102,400 | **3,538.6** | 3,029.8 | 116.8% | 28.26 | 33.01 | `15672750662771237669` |
-| Element Scan u32 (Vector) | BIT-EXACT | 102,400 | **12,708.6** | 11,657.5 | 109.0% | 7.87 | 8.58 | `15672750662771237669` |
-| Pointer Scan (Binary 128) | BIT-EXACT | 32,768 | **1,051.7** | 1,152.7 | 91.2% | 121.71 | 111.04 | `14117460274232697637` |
-| Pointer Scan (Linear 4) | BIT-EXACT | 1,024 | **21,981.0** | 14,621.9 | 150.3% | 5.82 | 8.75 | `5858831575567069989` |
+| Byte Array Boyer-Moore | BIT-EXACT | 25,600 | **3,535.7** | 2,791.7 | 126.7% | 28.28 | 35.82 | `336097170023527205` |
+| Byte Array Masked | BIT-EXACT | 7,680 | **765.1** | 568.6 | 134.6% | 39.21 | 52.76 | `3031459206005545765` |
+| Element Scan u32 (Scalar) | BIT-EXACT | 102,400 | **3,599.5** | 3,018.9 | 119.2% | 27.78 | 33.12 | `15672750662771237669` |
+| Element Scan u32 (Vector) | BIT-EXACT | 102,400 | **11,786.5** | 11,709.9 | 100.7% | 8.48 | 8.54 | `15672750662771237669` |
+| Pointer Scan (Binary 128) | BIT-EXACT | 32,768 | **1,073.1** | 1,177.3 | 91.1% | 119.28 | 108.72 | `14117460274232697637` |
+| Pointer Scan (Linear 4) | BIT-EXACT | 1,024 | **24,239.7** | 14,712.5 | 164.8% | 5.28 | 8.70 | `5858831575567069989` |
 
 ---
 
@@ -103,11 +103,12 @@ mbx xtask bench suite --mode build --runs 3 --out-dir build\bench-out
 # 2. Payoff: runtime/v1 (builds the 6 kernels and runs with the Rust Psi 00 lexer comparator)
 mbx xtask bench runtime --runs 5 --out-dir build\bench-out --rust-lexer <path-to-lexing_lexer_timing.exe>
 
-# 3. Collect suite/v1 + runtime/v1 into dashboard data and validate
+# 3. Collect suite/v1 + runtime/v1 + Squalr into dashboard data and validate
 mbx xtask bench collect `
   --omega target\release\omega.exe `
   --data-file wiki\benchmarks\data\windows_x86_64--intel-i9-12900k-16c-128g.json `
   --compile-tsv build\bench-out\suite_build.tsv `
   --runtime-tsv build\bench-out\runtime.tsv `
-  --build-wall-s 356.2
+  --app-json <path-to-squalr_app.json> `
+  --build-wall-s 339.0
 ```
