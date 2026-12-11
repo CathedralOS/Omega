@@ -116,6 +116,8 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
     self.compiler.dependency_reach.active = 0;
     self.compiler.build.product_parse_failed = 0;
     self.compiler.build.unapplied_optimization = -1;
+    self.compiler.build.external_test_trait.end = 0;
+    self.compiler.build.invalid_test_group = -1;
     self.compiler.build.pending_test_group = -1;
     self.has_builds = 0;
     self.build_count = 0;
@@ -340,6 +342,12 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
         }
     }
     machine pending_build(requester: i32) {
+        transition self.compiler.build.invalid_test_group >= 0 {
+            true -> refusal(1, self.compiler.build.invalid_test_group, 0)
+            _ -> pending_group(requester)
+        }
+    }
+    machine pending_group(requester: i32) {
         transition self.compiler.build.pending_test_group >= 0 {
             true -> refusal(2, self.compiler.build.pending_test_group, 0)
             _ -> pending_optimization(requester)
@@ -373,11 +381,20 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
     }
     machine result() {
         transition self.compiler.status {
-            OmegaScalarCompilationStatus::Complete -> publish(self.compiler.tape.bytes[0..self.compiler.tape.payload_length()], 0)
+            OmegaScalarCompilationStatus::Complete -> complete()
             OmegaScalarCompilationStatus::Reject -> refusal(1, self.compiler.outcome_coordinate, 0)
             OmegaScalarCompilationStatus::Incomplete -> refusal(2, self.compiler.outcome_coordinate, 0)
             OmegaScalarCompilationStatus::ResourceFailure -> refusal(3, self.compiler.outcome_coordinate, 0)
             _ -> self.console.exit_process(4)
+        }
+    }
+    machine complete() {
+        // Subject ordinary traits already report their real Product outcome.
+        // A Build-only dependency reference cannot disappear during demand
+        // pruning and turn missing trait checking into a published tape.
+        transition self.compiler.build.external_test_trait.end > 0 {
+            true -> refusal(2, self.compiler.build.external_test_trait.start, 0)
+            _ -> publish(self.compiler.tape.bytes[0..self.compiler.tape.payload_length()], 0)
         }
     }
     machine refusal(code: i32, coordinate: i32, index: i32) {
