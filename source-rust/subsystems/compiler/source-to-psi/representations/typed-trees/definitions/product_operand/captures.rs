@@ -62,15 +62,18 @@ impl TypedTrees {
         let definition = self
             .conformance_by_symbol(declaration)
             .ok_or_else(|| unserved("selected provider lost its implementation declaration"))?;
-        if !tuple.lifetime_arguments.is_empty()
-            || self.conformance_type_parameters(definition).len() != tuple.arguments.len()
-        {
+        let parameters_slice = self.conformance_type_parameters(definition);
+        if !tuple.lifetime_arguments.is_empty() || parameters_slice.len() != tuple.arguments.len() {
             return Err(unserved(
                 "selected provider arguments differ from its declared parameters",
             ));
         }
         let arguments = tuple.arguments.clone();
-        let parameters = self.conformance_type_parameters(definition).to_vec();
+        let parameters = if parameters_slice.is_empty() {
+            Vec::new()
+        } else {
+            parameters_slice.to_vec()
+        };
         let mut operands = Vec::with_capacity(parameters.len());
         let mut type_arguments = Vec::new();
         let mut const_arguments = Vec::new();

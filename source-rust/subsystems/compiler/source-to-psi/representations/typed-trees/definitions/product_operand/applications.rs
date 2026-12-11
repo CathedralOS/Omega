@@ -180,12 +180,21 @@ impl TypedTrees {
         if role != Some(ProductOperandRole::RootGrantSubject) {
             return Ok(role);
         }
-        if self.conformance_by_symbol(declaration).is_some() {
-            Ok(Some(ProductOperandRole::Provider))
-        } else if self.trait_machine_signature(declaration).is_some() {
-            Ok(Some(ProductOperandRole::Requirement))
-        } else {
-            Err("root grant application names neither a provider nor a boundary requirement")
+        match declaration
+            .is_valid()
+            .then(|| self.symbols.get(declaration).kind)
+        {
+            Some(symbols::SymbolKind::Conformance)
+                if self.conformance_by_symbol(declaration).is_some() =>
+            {
+                Ok(Some(ProductOperandRole::Provider))
+            }
+            Some(symbols::SymbolKind::State)
+                if self.trait_machine_signature(declaration).is_some() =>
+            {
+                Ok(Some(ProductOperandRole::Requirement))
+            }
+            _ => Err("root grant application names neither a provider nor a boundary requirement"),
         }
     }
 
@@ -216,7 +225,7 @@ impl TypedTrees {
             .scope
             .scope(self)
             .ok_or("Product requirement application lost its declaring trait scope")?;
-        if !self.requirement_application_matches_contract_scope(application.declaration, &scope) {
+        if !self.closed_application_matches_contract_scope(&closed, &scope) {
             return Err("Product requirement application changed its declaring trait scope");
         }
         Ok(closed)
@@ -229,13 +238,15 @@ impl TypedTrees {
         owner: SymbolHandle,
         role: ProductOperandRole,
     ) -> Option<Handle<ProductOperandApplication>> {
+        let env_ptr = environment.map(std::ptr::from_ref);
         self.product_operand_applications
             .iter()
             .find_map(|(handle, application)| {
+                let app_env = application.environment.as_deref();
                 (application.owner == owner
                     && application.role == Some(role)
                     && application.operand == *operand
-                    && application.environment.as_deref() == environment)
+                    && (app_env.map(std::ptr::from_ref) == env_ptr || app_env == environment))
                     .then_some(handle)
             })
     }
