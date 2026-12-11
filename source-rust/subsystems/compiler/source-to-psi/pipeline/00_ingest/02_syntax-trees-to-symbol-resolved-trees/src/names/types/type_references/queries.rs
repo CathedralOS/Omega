@@ -50,7 +50,10 @@ pub(in crate::names) fn call_target_for_type_reference(
     target: &DiagnosticName,
 ) -> SymbolHandle {
     let type_symbol = type_reference_symbol(child_type_references, type_reference);
-    if type_symbol.is_valid() && symbols.get(type_symbol).kind == SymbolKind::Trait {
+    if !type_symbol.is_valid() {
+        return SymbolHandle::invalid();
+    }
+    if symbols.get(type_symbol).kind == SymbolKind::Trait {
         return machine
             .lexical_requirements
             .select_in(symbols, type_symbol, target.as_str());
@@ -61,7 +64,7 @@ pub(in crate::names) fn call_target_for_type_reference(
         return direct_child;
     }
 
-    if type_symbol.is_valid() && matches!(symbols.get(type_symbol).kind, SymbolKind::Data) {
+    if matches!(symbols.get(type_symbol).kind, SymbolKind::Data) {
         return machine.attached_call_target(symbols, type_symbol, target);
     }
 

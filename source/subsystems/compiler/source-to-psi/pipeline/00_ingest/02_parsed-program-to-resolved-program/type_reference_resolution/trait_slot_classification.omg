@@ -1,0 +1,211 @@
+// Stage 02 packed trait parameter slot classification, role-separated type/value
+// symbol lookup, and alias provenance reference merge decisions.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/types/type_references/assignment.rs.
+
+public const TYPE_REF_ABSENT: u32 = 4294967295u32;
+
+public const SLOT_FLAG_NONE: u8 = 0u8;
+public const SLOT_FLAG_IMPLEMENTATION: u8 = 1u8;
+public const SLOT_FLAG_PROPOSITION: u8 = 2u8;
+public const SLOT_FLAG_MACHINE_IDENTITY: u8 = 4u8;
+
+public const PARAM_KIND_TYPE: u32 = 0u32;
+public const PARAM_KIND_SOME_TYPE: u32 = 1u32;
+public const PARAM_KIND_IMPLEMENTATION: u32 = 2u32;
+public const PARAM_KIND_CONST: u32 = 3u32;
+public const PARAM_KIND_VALUE: u32 = 4u32;
+public const PARAM_KIND_PROOF: u32 = 5u32;
+public const PARAM_KIND_MACHINE: u32 = 6u32;
+public const PARAM_KIND_PROPOSITION: u32 = 7u32;
+
+public const ALIAS_REFS_USE_OUTER: u32 = 0u32;
+public const ALIAS_REFS_USE_PROVENANCE: u32 = 1u32;
+public const ALIAS_REFS_MERGE_BOTH: u32 = 2u32;
+
+public data TraitSlotRangeRow [copy] {
+    trait_symbol: u32;
+    slot_start: u32;
+    slot_count: u32;
+}
+
+public data TraitSlotRangeResult [copy] {
+    found: bool;
+    slot_start: u32;
+    slot_count: u32;
+}
+
+public data TypeParameterRoleRow [copy] {
+    symbol: u32;
+    name_hash: u64;
+    parameter_kind: u32;
+    const_names_trait: bool;
+    value_is_universe_sort: bool;
+}
+
+// Pack all three trait argument slot categories (implementation, proposition,
+// machine-declaration identity) into one compact bitmask byte per parameter.
+public machine classify_trait_parameter_slot_flags(
+    parameter_kind: u32,
+    const_names_trait: bool
+) -> u8 {
+    let implementation_bit: u8 = match parameter_kind == PARAM_KIND_IMPLEMENTATION || (parameter_kind == PARAM_KIND_CONST && const_names_trait) {
+        true -> SLOT_FLAG_IMPLEMENTATION,
+        false -> SLOT_FLAG_NONE
+    };
+    let proposition_bit: u8 = match parameter_kind == PARAM_KIND_PROPOSITION {
+        true -> SLOT_FLAG_PROPOSITION,
+        false -> SLOT_FLAG_NONE
+    };
+    let machine_bit: u8 = match parameter_kind == PARAM_KIND_MACHINE || parameter_kind == PARAM_KIND_PROOF {
+        true -> SLOT_FLAG_MACHINE_IDENTITY,
+        false -> SLOT_FLAG_NONE
+    };
+    implementation_bit | proposition_bit | machine_bit
+}
+
+// Binary search a flat table of sorted trait slot ranges by `trait_symbol`.
+public machine lookup_trait_slot_range(
+    ranges: @[TraitSlotRangeRow],
+    trait_symbol: u32
+) -> TraitSlotRangeResult
+    terminates?
+{
+    transition trait_symbol == TYPE_REF_ABSENT || ranges.length == 0u64 {
+        true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
+        false -> search_range(ranges, trait_symbol, 0u64, ranges.length)
+    }
+
+    machine search_range(
+        ranges: @[TraitSlotRangeRow],
+        trait_symbol: u32,
+        low: u64,
+        high: u64
+    ) -> TraitSlotRangeResult
+        terminates?
+    {
+        transition low >= high || high > ranges.length {
+            true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
+            false -> {
+                let middle: u64 = low +% ((high - low) >> 1u64);
+                transition middle >= ranges.length {
+                    true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
+                    false -> {
+                        let row: TraitSlotRangeRow = ranges[middle];
+                        match row.trait_symbol == trait_symbol {
+                            true -> TraitSlotRangeResult {
+                                    found: true,
+                                    slot_start: row.slot_start,
+                                    slot_count: row.slot_count
+                                },
+                            false ->
+                                match row.trait_symbol < trait_symbol {
+                                    true -> search_range(ranges, trait_symbol, middle +% 1u64, high),
+                                    false -> search_range(ranges, trait_symbol, low, middle)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine parameter_introduces_type(
+    row: TypeParameterRoleRow
+) -> bool {
+    match row.parameter_kind {
+        0u32 -> true,
+        1u32 -> true,
+        4u32 -> row.value_is_universe_sort,
+        _ -> false
+    }
+}
+
+public machine parameter_introduces_value(
+    row: TypeParameterRoleRow
+) -> bool {
+    row.parameter_kind == PARAM_KIND_CONST || row.parameter_kind == PARAM_KIND_VALUE
+}
+
+// Resolve a name in type position: scan local binders from innermost outward,
+// admitting only type-introducing binders so const/value/machine binders never
+// hide builtin or top-level types.
+public machine resolve_type_role_symbol(
+    local_parameters: @[TypeParameterRoleRow],
+    target_name_hash: u64,
+    top_level_fallback: u32
+) -> u32
+    terminates?
+{
+    scan_reverse(local_parameters, target_name_hash, local_parameters.length, top_level_fallback)
+
+    machine scan_reverse(
+        local_parameters: @[TypeParameterRoleRow],
+        target_name_hash: u64,
+        remaining_count: u64,
+        top_level_fallback: u32
+    ) -> u32
+        terminates?
+    {
+        transition remaining_count == 0u64 || remaining_count > local_parameters.length {
+            true -> top_level_fallback,
+            false -> {
+                let parameter_index: u64 = remaining_count - 1u64;
+                let row: TypeParameterRoleRow = local_parameters[parameter_index];
+                match row.name_hash == target_name_hash && parameter_introduces_type(row) {
+                    true -> row.symbol,
+                    false -> scan_reverse(local_parameters, target_name_hash, parameter_index, top_level_fallback)
+                }
+            }
+        }
+    }
+}
+
+// Resolve a value named inside a type (array extent, integer width, universe level):
+// scan local binders admitting only value-introducing binders (`const` or `value`),
+// falling back to top-level const/conformance/machine lookup.
+public machine resolve_value_in_type_role_symbol(
+    local_parameters: @[TypeParameterRoleRow],
+    target_name_hash: u64,
+    top_level_fallback: u32
+) -> u32
+    terminates?
+{
+    scan_forward(local_parameters, target_name_hash, 0u64, top_level_fallback)
+
+    machine scan_forward(
+        local_parameters: @[TypeParameterRoleRow],
+        target_name_hash: u64,
+        parameter_index: u64,
+        top_level_fallback: u32
+    ) -> u32
+        terminates?
+    {
+        transition parameter_index >= local_parameters.length {
+            true -> top_level_fallback,
+            false -> {
+                let row: TypeParameterRoleRow = local_parameters[parameter_index];
+                match row.name_hash == target_name_hash && parameter_introduces_value(row) {
+                    true -> row.symbol,
+                    false -> scan_forward(local_parameters, target_name_hash, parameter_index +% 1u64, top_level_fallback)
+                }
+            }
+        }
+    }
+}
+
+// Zero-copy selection for combining outer definition references with an alias's
+// provenance definition references during alias expansion.
+public machine select_alias_definition_reference_mode(
+    outer_reference_count: u32,
+    provenance_reference_count: u32
+) -> u32 {
+    match provenance_reference_count == 0u32 {
+        true -> ALIAS_REFS_USE_OUTER,
+        false ->
+            match outer_reference_count == 0u32 {
+                true -> ALIAS_REFS_USE_PROVENANCE,
+                false -> ALIAS_REFS_MERGE_BOTH
+            }
+    }
+}

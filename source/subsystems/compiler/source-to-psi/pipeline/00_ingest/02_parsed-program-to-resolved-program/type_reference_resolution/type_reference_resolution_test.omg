@@ -1,0 +1,205 @@
+use trait_slot_classification.omg;
+use type_reference_queries.omg;
+
+public trait Stage02TypeReferenceResolutionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u8(
+    actual: u8,
+    expected: u8
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Packed 3-bit trait slot classification and binary search over sorted slot ranges.
+public machine test_packed_trait_slot_flags_and_binary_search()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u8(
+        |trait_slot_classification|::classify_trait_parameter_slot_flags(|trait_slot_classification|::PARAM_KIND_CONST, true),
+        |trait_slot_classification|::SLOT_FLAG_IMPLEMENTATION
+    );
+    assert_equal_u8(
+        |trait_slot_classification|::classify_trait_parameter_slot_flags(|trait_slot_classification|::PARAM_KIND_CONST, false),
+        |trait_slot_classification|::SLOT_FLAG_NONE
+    );
+    assert_equal_u8(
+        |trait_slot_classification|::classify_trait_parameter_slot_flags(|trait_slot_classification|::PARAM_KIND_PROPOSITION, false),
+        |trait_slot_classification|::SLOT_FLAG_PROPOSITION
+    );
+    assert_equal_u8(
+        |trait_slot_classification|::classify_trait_parameter_slot_flags(|trait_slot_classification|::PARAM_KIND_PROOF, false),
+        |trait_slot_classification|::SLOT_FLAG_MACHINE_IDENTITY
+    );
+
+    mutable ranges: [|trait_slot_classification|::TraitSlotRangeRow; 3];
+    ranges[0u64] = |trait_slot_classification|::TraitSlotRangeRow { trait_symbol: 10u32, slot_start: 0u32, slot_count: 2u32 };
+    ranges[1u64] = |trait_slot_classification|::TraitSlotRangeRow { trait_symbol: 25u32, slot_start: 2u32, slot_count: 3u32 };
+    ranges[2u64] = |trait_slot_classification|::TraitSlotRangeRow { trait_symbol: 40u32, slot_start: 5u32, slot_count: 1u32 };
+
+    let found: |trait_slot_classification|::TraitSlotRangeResult = |trait_slot_classification|::lookup_trait_slot_range(@ranges[..], 25u32);
+    assert_equal_bool(found.found, true);
+    assert_equal_u32(found.slot_start, 2u32);
+    assert_equal_u32(found.slot_count, 3u32);
+
+    let missing: |trait_slot_classification|::TraitSlotRangeResult = |trait_slot_classification|::lookup_trait_slot_range(@ranges[..], 26u32);
+    assert_equal_bool(missing.found, false);
+}
+
+// 2. Role-separated lookup keeps const/value binders from hiding builtin types and vice versa.
+public machine test_type_and_value_role_separation_in_type_position()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable parameters: [|trait_slot_classification|::TypeParameterRoleRow; 3];
+    // `const u32: Player` must NOT hide builtin `u32` (symbol 900) in type position.
+    parameters[0u64] = |trait_slot_classification|::TypeParameterRoleRow {
+        symbol: 100u32,
+        name_hash: 32u64,
+        parameter_kind: |trait_slot_classification|::PARAM_KIND_CONST,
+        const_names_trait: false,
+        value_is_universe_sort: false
+    };
+    // `value A: core::Type<u>` DOES introduce a type in type position.
+    parameters[1u64] = |trait_slot_classification|::TypeParameterRoleRow {
+        symbol: 101u32,
+        name_hash: 65u64,
+        parameter_kind: |trait_slot_classification|::PARAM_KIND_VALUE,
+        const_names_trait: false,
+        value_is_universe_sort: true
+    };
+    // Innermost `type A` shadows outer `value A`.
+    parameters[2u64] = |trait_slot_classification|::TypeParameterRoleRow {
+        symbol: 102u32,
+        name_hash: 65u64,
+        parameter_kind: |trait_slot_classification|::PARAM_KIND_TYPE,
+        const_names_trait: false,
+        value_is_universe_sort: false
+    };
+
+    assert_equal_u32(|trait_slot_classification|::resolve_type_role_symbol(@parameters[..], 32u64, 900u32), 900u32);
+    assert_equal_u32(|trait_slot_classification|::resolve_type_role_symbol(@parameters[..], 65u64, 901u32), 102u32);
+    assert_equal_u32(|trait_slot_classification|::resolve_value_in_type_role_symbol(@parameters[..], 32u64, 902u32), 100u32);
+    assert_equal_u32(|trait_slot_classification|::resolve_value_in_type_role_symbol(@parameters[..], 65u64, 903u32), 101u32);
+}
+
+// 3. Type-reference shell unwrapping and invalid-carrier short-circuiting during call target dispatch.
+public machine test_type_reference_shell_unwrapping_and_call_target_dispatch()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: Reference -> Node 1: Slice -> Node 2: Constrained -> Node 3: Generic(base=77)
+    mutable nodes: [|type_reference_queries|::TypeReferenceQueryNode; 4];
+    nodes[0u64] = |type_reference_queries|::TypeReferenceQueryNode {
+        node_kind: |type_reference_queries|::TYPE_NODE_SHELL_WRAPPER,
+        symbol: |type_reference_queries|::QUERY_ABSENT,
+        inner_node: 1u32
+    };
+    nodes[1u64] = |type_reference_queries|::TypeReferenceQueryNode {
+        node_kind: |type_reference_queries|::TYPE_NODE_SHELL_WRAPPER,
+        symbol: |type_reference_queries|::QUERY_ABSENT,
+        inner_node: 2u32
+    };
+    nodes[2u64] = |type_reference_queries|::TypeReferenceQueryNode {
+        node_kind: |type_reference_queries|::TYPE_NODE_SHELL_WRAPPER,
+        symbol: |type_reference_queries|::QUERY_ABSENT,
+        inner_node: 3u32
+    };
+    nodes[3u64] = |type_reference_queries|::TypeReferenceQueryNode {
+        node_kind: |type_reference_queries|::TYPE_NODE_GENERIC,
+        symbol: 77u32,
+        inner_node: |type_reference_queries|::QUERY_ABSENT
+    };
+
+    let unwrapped: u32 = |type_reference_queries|::unwrap_type_reference_carrier_symbol(@nodes[..], 0u32, 16u32);
+    assert_equal_u32(unwrapped, 77u32);
+
+    // Invalid carrier short-circuits to QUERY_ABSENT even when fallback arguments are valid.
+    assert_equal_u32(
+        |type_reference_queries|::select_call_target_for_carrier(
+            |type_reference_queries|::QUERY_ABSENT,
+            |type_reference_queries|::CARRIER_KIND_DATA,
+            10u32,
+            20u32,
+            30u32
+        ),
+        |type_reference_queries|::QUERY_ABSENT
+    );
+    // Trait carrier dispatches to lexical requirement target.
+    assert_equal_u32(|type_reference_queries|::select_call_target_for_carrier(77u32, |type_reference_queries|::CARRIER_KIND_TRAIT, 10u32, 20u32, 30u32), 10u32);
+    // Data carrier prefers direct state child and falls back to attached Data target.
+    assert_equal_u32(
+        |type_reference_queries|::select_call_target_for_carrier(
+            77u32,
+            |type_reference_queries|::CARRIER_KIND_DATA,
+            10u32,
+            |type_reference_queries|::QUERY_ABSENT,
+            30u32
+        ),
+        30u32
+    );
+}
+
+// 4. Cleanup entry binary search and zero-copy alias definition-reference mode selection.
+public machine test_cleanup_entry_binary_search_and_alias_reference_merge_modes()
+    satisfies Stage02TypeReferenceResolutionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|type_reference_queries|::CleanupEntryMapRow; 3];
+    entries[0u64] = |type_reference_queries|::CleanupEntryMapRow { entry_state_symbol: 100u32, machine_symbol: 500u32 };
+    entries[1u64] = |type_reference_queries|::CleanupEntryMapRow { entry_state_symbol: 200u32, machine_symbol: 600u32 };
+    entries[2u64] = |type_reference_queries|::CleanupEntryMapRow { entry_state_symbol: 300u32, machine_symbol: 700u32 };
+
+    assert_equal_u32(|type_reference_queries|::remap_cleanup_entry_to_machine(@entries[..], 200u32), 600u32);
+    assert_equal_u32(|type_reference_queries|::remap_cleanup_entry_to_machine(@entries[..], 250u32), 250u32);
+
+    assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 0u32), |trait_slot_classification|::ALIAS_REFS_USE_OUTER);
+    assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(0u32, 2u32), |trait_slot_classification|::ALIAS_REFS_USE_PROVENANCE);
+    assert_equal_u32(|trait_slot_classification|::select_alias_definition_reference_mode(3u32, 2u32), |trait_slot_classification|::ALIAS_REFS_MERGE_BOTH);
+}
