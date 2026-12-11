@@ -22,6 +22,7 @@ public const VF_FLOAT: u8 = 8;
 public const VF_PIN_STACK: u8 = 16;
 public const VF_SIMD_2SLOT: u8 = 32;
 public const VF_COLD_SPLIT: u8 = 64;
+public const VF_REMAT_PACKED_ZERO: u8 = 128;
 
 public machine bit_u32(
     r: u8
@@ -1729,7 +1730,7 @@ public machine assign_val_spill_slots(
         terminates?
     {
         let f: u8 = val_flags[v];
-        let needs: bool = val_def[v] > 0 && (val_reg[v] == REG_NONE || (f & VF_COLD_SPLIT) != 0) && (f & (VF_FUSED_CMP | VF_FOLDED_ALL)) == 0;
+        let needs: bool = val_def[v] > 0 && (val_reg[v] == REG_NONE || (f & VF_COLD_SPLIT) != 0) && (f & (VF_FUSED_CMP | VF_FOLDED_ALL | VF_REMAT_PACKED_ZERO)) == 0;
         let bty: u16 = |fir|::strip_domains(prog, ir.vals[v].type_id);
         let di: u64 = ir.vals[v].def_inst;
         let is_pk_v: bool = di > 0 && di < |fir|::MAX_INSTS && ir.insts[di].op == |fir|::OP_SIMD_PACKED && (ir.insts[di].imm & 255) != 59;

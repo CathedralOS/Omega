@@ -1,6 +1,6 @@
 /*
 Natural-loop depth analysis and conditional cold-call discounting for stage 02_allocate/03.
-1:1 Omega port of `compute_loop_block_depths` + `discount_conditional_cold_call_blocks`
+1:1 Omega port of `compute_loop_topology` + `discount_conditional_cold_call_blocks`
 from Rust `candidates.rs` (#10761): discounts the effective loop depth by 1 for
 call-containing blocks inside loops that do not dominate any back-edge latch, and
 accumulates loop-depth weighted use scores for every Val.
@@ -28,7 +28,7 @@ public machine loop_depth_weight(
     }
 }
 
-machine blk_succ0(
+public machine blk_succ0(
     ir: @|fir|::FlatIR,
     bc: u64,
     bi: u64
@@ -55,7 +55,7 @@ machine blk_succ0(
     }
 }
 
-machine blk_succ1(
+public machine blk_succ1(
     ir: @|fir|::FlatIR,
     bc: u64,
     bi: u64
@@ -330,6 +330,287 @@ machine dominates_any_latch(
     }
 }
 
+public data LoopExits {
+    first: [u16; 512];
+    second: [u16; 512];
+}
+
+// Irreducible cycles have no dominating header. Give their SCC-only
+// members a depth of one and charge exits from the component.
+data LoopComponents {
+    indices: [u16; 512];
+    low: [u16; 512];
+    active: [bool; 512];
+    stack: [u16; 512];
+    component: [u16; 512];
+    size: [u16; 512];
+    depth: u64;
+    next_index: u16;
+    frames: [u16; 512];
+    next_edge: [u8; 512];
+    frame_count: u64;
+}
+
+machine record_scc_loops(
+    ir: @|fir|::FlatIR,
+    count: u64,
+    depths: @mutable [u8; 512],
+    exits: @mutable LoopExits
+)
+    requires count < 512
+    terminates?
+{
+    mutable state: LoopComponents;
+    walk_components(ir, count, 1, @mutable state);
+    mark_component_loops(ir, count, 1, @state, depths, exits);
+}
+
+machine walk_components(
+    ir: @|fir|::FlatIR,
+    count: u64,
+    block_id: u64,
+    state: @mutable LoopComponents
+)
+    requires count < 512
+    terminates?
+{
+    transition block_id <= count && block_id < 512 {
+        true -> {
+            match state.indices[block_id] == 0u16 {
+                true -> {
+                    enter_component(block_id, state);
+                    walk_component_frames(ir, count, state);
+                },
+                _ -> {
+                }
+            };
+            transition {
+                _ -> walk_components(ir, count, block_id + 1, state)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine enter_component(
+    block_id: u64,
+    state: @mutable LoopComponents
+)
+    requires block_id < 512
+{
+    let top: u64 = state.depth;
+    let frame: u64 = state.frame_count;
+    let index: u16 = state.next_index;
+    match top < 512 && frame < 512 && index < 511u16 {
+        true -> {
+            let stamp: u16 = index + 1u16;
+            state.next_index = stamp;
+            state.indices[block_id] = stamp;
+            state.low[block_id] = stamp;
+            state.active[block_id] = true;
+            state.stack[top] = block_id as u16;
+            state.depth = top + 1;
+            state.frames[frame] = block_id as u16;
+            state.next_edge[frame] = 0u8;
+            state.frame_count = frame + 1;
+        },
+        _ -> {
+        }
+    };
+}
+
+machine walk_component_frames(
+    ir: @|fir|::FlatIR,
+    count: u64,
+    state: @mutable LoopComponents
+)
+    requires count < 512
+    terminates?
+{
+    let frames: u64 = state.frame_count;
+    transition frames > 0 && frames <= 512 {
+        true -> step_component_frame(ir, count, frames - 1, state),
+        _ -> {
+        }
+    }
+}
+
+machine step_component_frame(
+    ir: @|fir|::FlatIR,
+    count: u64,
+    frame: u64,
+    state: @mutable LoopComponents
+)
+    requires count < 512, frame < 512
+    terminates?
+{
+    let block_id: u64 = state.frames[frame] as u64;
+    match block_id > 0 && block_id < 512 {
+        true -> {
+            let edge: u8 = state.next_edge[frame];
+            match edge < 2u8 {
+                true -> {
+                    state.next_edge[frame] = edge + 1u8;
+                    let target: u64 = match edge == 0u8 {
+                        true -> blk_succ0(ir, count, block_id),
+                        _ -> blk_succ1(ir, count, block_id)
+                    };
+                    scan_component_edge(block_id, target, state);
+                },
+                _ -> finish_component_frame(block_id, frame, state)
+            };
+        },
+        _ -> {
+            state.frame_count = 0;
+        }
+    };
+    transition {
+        _ -> walk_component_frames(ir, count, state)
+    }
+}
+
+machine scan_component_edge(
+    source: u64,
+    target: u64,
+    state: @mutable LoopComponents
+)
+    requires source < 512
+{
+    match target > 0 && target < 512 {
+        true -> {
+            let reached: u16 = state.indices[target];
+            match {
+                reached == 0u16 -> enter_component(target, state),
+                state.active[target] && reached < state.low[source] -> {
+                    state.low[source] = reached;
+                },
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+}
+
+machine finish_component_frame(
+    block_id: u64,
+    frame: u64,
+    state: @mutable LoopComponents
+)
+    requires block_id < 512, frame < 512
+    terminates?
+{
+    let low: u16 = state.low[block_id];
+    state.frame_count = frame;
+    match low == state.indices[block_id] {
+        true -> pop_component(block_id, state),
+        _ -> {
+        }
+    };
+    match frame > 0u64 {
+        true -> {
+            let parent: u64 = state.frames[frame - 1u64] as u64;
+            match parent > 0 && parent < 512 && low < state.low[parent] {
+                true -> {
+                    state.low[parent] = low;
+                },
+                _ -> {
+                }
+            };
+        },
+        _ -> {
+        }
+    };
+}
+
+machine pop_component(
+    root: u64,
+    state: @mutable LoopComponents
+)
+    requires root < 512
+    terminates?
+{
+    let depth: u64 = state.depth;
+    transition depth > 0 && depth <= 512 {
+        true -> {
+            let at: u64 = depth - 1;
+            let block_id: u64 = state.stack[at] as u64;
+            state.depth = at;
+            match block_id > 0 && block_id < 512 {
+                true -> {
+                    state.active[block_id] = false;
+                    state.component[block_id] = root as u16;
+                    let size: u16 = state.size[root];
+                    match size < 511u16 {
+                        true -> {
+                            state.size[root] = size + 1u16;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            transition block_id == root {
+                true -> {
+                },
+                _ -> pop_component(root, state)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
+machine mark_component_loops(
+    ir: @|fir|::FlatIR,
+    count: u64,
+    block_id: u64,
+    state: @LoopComponents,
+    depths: @mutable [u8; 512],
+    exits: @mutable LoopExits
+)
+    requires count < 512
+    terminates?
+{
+    transition block_id <= count && block_id < 512 {
+        true -> {
+            let root: u64 = state.component[block_id] as u64;
+            let first: u64 = blk_succ0(ir, count, block_id);
+            let second: u64 = blk_succ1(ir, count, block_id);
+            match depths[block_id] == 0u8 && root > 0 && root < 512 && (state.size[root] > 1u16 || first == block_id || second == block_id) {
+                true -> {
+                    depths[block_id] = 1u8;
+                    match first > 0 && first < 512 && (state.component[first] as u64) != root {
+                        true -> {
+                            exits.first[block_id] = 1u16;
+                        },
+                        _ -> {
+                        }
+                    };
+                    match second > 0 && second < 512 && (state.component[second] as u64) != root {
+                        true -> {
+                            exits.second[block_id] = 1u16;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            transition {
+                _ -> mark_component_loops(ir, count, block_id + 1, state, depths, exits)
+            }
+        },
+        _ -> {
+        }
+    }
+}
+
 public machine compute_loop_depths_and_weights(
     prog: @|pops|::ProgramArena,
     ir: @|fir|::FlatIR,
@@ -340,13 +621,15 @@ public machine compute_loop_depths_and_weights(
     block_loop_depth: @mutable [u8; 512],
     block_is_cold_call: @mutable [u8; 512],
     cold_call_blocks_discounted: @mutable u8,
-    val_loop_weight: @mutable [u32; 1024]
+    val_loop_weight: @mutable [u32; 1024],
+    exits: @mutable LoopExits
 )
     terminates?
 {
     let bc: u64 = ir.block_count;
+    clear_exits(exits, 1, bc);
     match bc > 0 && bc < 512 && backedge_count > 0 {
-        true -> run_ld(prog, ir, arch, self_sret, has_self_tail, bc, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted),
+        true -> run_ld(prog, ir, arch, self_sret, has_self_tail, bc, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted, exits),
         _ -> {
         }
     };
@@ -361,7 +644,8 @@ public machine compute_loop_depths_and_weights(
         bc: u64,
         block_loop_depth: @mutable [u8; 512],
         block_is_cold_call: @mutable [u8; 512],
-        cold_call_blocks_discounted: @mutable u8
+        cold_call_blocks_discounted: @mutable u8,
+        exits: @mutable LoopExits
     )
         requires bc > 0, bc < 512
         terminates?
@@ -371,7 +655,17 @@ public machine compute_loop_depths_and_weights(
         clear_ld_arrs(@mutable idom, @mutable is_latch, 0, bc);
         idom[1] = 1;
         solve_idom(ir, bc, 0, @mutable idom);
-        walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, 1, @idom, @mutable is_latch, block_loop_depth);
+        mutable headers: [u8; 512];
+        mark_natural_headers(ir, bc, 1, @idom, @mutable headers);
+        match has_self_tail != 0 {
+            true -> {
+                headers[1] = 1;
+            },
+            _ -> {
+            }
+        };
+        walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, 1, @idom, @headers, @mutable is_latch, block_loop_depth, exits);
+        record_scc_loops(ir, bc, block_loop_depth, exits);
         walk_dcc(prog, ir, arch, self_sret, bc, 1, @idom, @is_latch, block_loop_depth, block_is_cold_call, cold_call_blocks_discounted);
     }
     machine clear_ld_arrs(
@@ -500,6 +794,45 @@ public machine compute_loop_depths_and_weights(
         };
         diff
     }
+    // One natural loop per header. Seed the predecessor walk with every
+    // dominated latch so edges leaving sibling loops are counted separately.
+    machine mark_natural_headers(
+        ir: @|fir|::FlatIR,
+        count: u64,
+        block_id: u64,
+        idom: @[u16; 512],
+        headers: @mutable [u8; 512]
+    )
+        requires count < 512
+        terminates?
+    {
+        transition block_id <= count && block_id < 512 {
+            true -> {
+                let first: u64 = blk_succ0(ir, count, block_id);
+                let second: u64 = blk_succ1(ir, count, block_id);
+                match first > 0 && first < 512 && idom_dominates(idom, first, block_id) {
+                    true -> {
+                        headers[first] = 1;
+                    },
+                    _ -> {
+                    }
+                };
+                match second > 0 && second < 512 && idom_dominates(idom, second, block_id) {
+                    true -> {
+                        headers[second] = 1;
+                    },
+                    _ -> {
+                    }
+                };
+                transition {
+                    _ -> mark_natural_headers(ir, count, block_id + 1, idom, headers)
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+
     machine walk_nl(
         prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
@@ -507,82 +840,123 @@ public machine compute_loop_depths_and_weights(
         self_sret: bool,
         has_self_tail: u8,
         bc: u64,
-        u: u64,
+        header: u64,
         idom: @[u16; 512],
+        headers: @[u8; 512],
         is_latch: @mutable [u8; 512],
-        block_loop_depth: @mutable [u8; 512]
+        block_loop_depth: @mutable [u8; 512],
+        exits: @mutable LoopExits
     )
         requires bc < 512
         terminates?
     {
-        transition u <= bc && u < 512 {
-            true -> step_nl(prog, ir, arch, self_sret, has_self_tail, bc, u, idom, is_latch, block_loop_depth),
+        transition header <= bc && header < 512 {
+            true -> {
+                match headers[header] != 0 {
+                    true -> add_nat_loop(prog, ir, arch, self_sret, has_self_tail, bc, header, idom, is_latch, block_loop_depth, exits),
+                    _ -> {
+                    }
+                };
+                transition {
+                    _ -> walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, header + 1, idom, headers, is_latch, block_loop_depth, exits)
+                }
+            },
             _ -> {
             }
         }
     }
-    machine step_nl(
+
+    machine add_nat_loop(
         prog: @|pops|::ProgramArena,
         ir: @|fir|::FlatIR,
         arch: u8,
         self_sret: bool,
         has_self_tail: u8,
         bc: u64,
-        u: u64,
+        header: u64,
         idom: @[u16; 512],
         is_latch: @mutable [u8; 512],
-        block_loop_depth: @mutable [u8; 512]
+        block_loop_depth: @mutable [u8; 512],
+        exits: @mutable LoopExits
     )
-        requires bc < 512, u < 512
+        requires bc < 512, header < 512
         terminates?
     {
-        let s0: u64 = blk_succ0(ir, bc, u);
-        let s1: u64 = blk_succ1(ir, bc, u);
-        let _m0: bool = match s0 > 0 && s0 < 512 && idom_dominates(idom, s0, u) {
-            true -> add_nat_loop(ir, bc, s0, u, is_latch, block_loop_depth),
-            _ -> true
-        };
-        let _m1: bool = match s1 > 0 && s1 < 512 && s1 != s0 && idom_dominates(idom, s1, u) {
-            true -> add_nat_loop(ir, bc, s1, u, is_latch, block_loop_depth),
-            _ -> true
-        };
-        let _ms: bool = match has_self_tail != 0 && block_has_self_tail(prog, ir, arch, self_sret, u) && idom_dominates(idom, 1, u) {
-            true -> add_nat_loop(ir, bc, 1, u, is_latch, block_loop_depth),
-            _ -> true
-        };
-        transition {
-            _ -> walk_nl(prog, ir, arch, self_sret, has_self_tail, bc, u + 1, idom, is_latch, block_loop_depth)
-        }
-    }
-    machine add_nat_loop(
-        ir: @|fir|::FlatIR,
-        bc: u64,
-        header: u64,
-        latch: u64,
-        is_latch: @mutable [u8; 512],
-        block_loop_depth: @mutable [u8; 512]
-    ) -> bool
-        requires bc < 512, header < 512, latch < 512
-        terminates?
-    {
-        is_latch[latch] = 1;
         mutable in_loop: [u8; 512];
         mutable work: [u16; 512];
         mutable wlen: u64 = 0;
         clr_u8_512(@mutable in_loop, 0, bc);
         in_loop[header] = 1;
-        match in_loop[latch] == 0 {
+        let has_latch: bool = seed_latches(
+            prog,
+            ir,
+            arch,
+            self_sret,
+            has_self_tail,
+            bc,
+            header,
+            1,
+            false,
+            idom,
+            is_latch,
+            @mutable in_loop,
+            @mutable work,
+            @mutable wlen
+        );
+        match has_latch {
             true -> {
-                in_loop[latch] = 1;
-                work[0] = latch as u16;
-                wlen = 1;
+                expand_nat_loop(ir, bc, @mutable in_loop, @mutable work, @mutable wlen);
+                record_loop(ir, bc, 1, @in_loop, block_loop_depth, exits);
             },
             _ -> {
             }
         };
-        expand_nat_loop(ir, bc, @mutable in_loop, @mutable work, @mutable wlen);
-        bump_loop_depths(bc, 1, @in_loop, block_loop_depth);
-        true
+    }
+
+    machine seed_latches(
+        prog: @|pops|::ProgramArena,
+        ir: @|fir|::FlatIR,
+        arch: u8,
+        self_sret: bool,
+        has_self_tail: u8,
+        bc: u64,
+        header: u64,
+        block_id: u64,
+        found: bool,
+        idom: @[u16; 512],
+        is_latch: @mutable [u8; 512],
+        in_loop: @mutable [u8; 512],
+        work: @mutable [u16; 512],
+        wlen: @mutable u64
+    ) -> bool
+        requires bc < 512
+        terminates?
+    {
+        transition block_id <= bc && block_id < 512 {
+            true -> {
+                let edge: bool = blk_succ0(ir, bc, block_id) == header || blk_succ1(ir, bc, block_id) == header || (header == 1 && has_self_tail != 0
+                    && block_has_self_tail(prog, ir, arch, self_sret, block_id));
+                let latch: bool = edge && idom_dominates(idom, header, block_id);
+                match latch {
+                    true -> {
+                        is_latch[block_id] = 1;
+                        match in_loop[block_id] == 0 && $wlen < 512 {
+                            true -> {
+                                _ = do_push_nl(block_id, in_loop, work, wlen);
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                transition {
+                    _ -> seed_latches(prog, ir, arch, self_sret, has_self_tail, bc, header, block_id + 1, found || latch, idom, is_latch, in_loop, work, wlen)
+                }
+            },
+            _ -> found
+        }
     }
     machine clr_u8_512(
         arr: @mutable [u8; 512],
@@ -698,37 +1072,77 @@ public machine compute_loop_depths_and_weights(
         $wlen = $wlen + 1;
         true
     }
-    machine bump_loop_depths(
+    machine record_loop(
+        ir: @|fir|::FlatIR,
         bc: u64,
-        b: u64,
+        block_id: u64,
         in_loop: @[u8; 512],
-        block_loop_depth: @mutable [u8; 512]
+        depth: @mutable [u8; 512],
+        exits: @mutable LoopExits
     )
         requires bc < 512
         terminates?
     {
-        transition b <= bc && b < 512 {
-            true -> step_bld(bc, b, in_loop, block_loop_depth),
+        transition block_id <= bc && block_id < 512 {
+            true -> {
+                match in_loop[block_id] != 0 {
+                    true -> {
+                        let d: u8 = depth[block_id];
+                        let first: u64 = blk_succ0(ir, bc, block_id);
+                        let second: u64 = blk_succ1(ir, bc, block_id);
+                        match d < 15 {
+                            true -> {
+                                depth[block_id] = d + 1;
+                            },
+                            _ -> {
+                            }
+                        };
+                        let exit0: u16 = exits.first[block_id];
+                        let exit1: u16 = exits.second[block_id];
+                        match first > 0 && first < 512 && in_loop[first] == 0 && exit0 < 511 {
+                            true -> {
+                                exits.first[block_id] = exit0 + 1;
+                            },
+                            _ -> {
+                            }
+                        };
+                        match second > 0 && second < 512 && in_loop[second] == 0 && exit1 < 511 {
+                            true -> {
+                                exits.second[block_id] = exit1 + 1;
+                            },
+                            _ -> {
+                            }
+                        };
+                    },
+                    _ -> {
+                    }
+                };
+                transition {
+                    _ -> record_loop(ir, bc, block_id + 1, in_loop, depth, exits)
+                }
+            },
             _ -> {
             }
         }
     }
-    machine step_bld(
-        bc: u64,
-        b: u64,
-        in_loop: @[u8; 512],
-        block_loop_depth: @mutable [u8; 512]
+
+    machine clear_exits(
+        exits: @mutable LoopExits,
+        block_id: u64,
+        count: u64
     )
-        requires bc < 512, b < 512
         terminates?
     {
-        let d: u8 = block_loop_depth[b];
-        block_loop_depth[b] = match in_loop[b] != 0 && d < 15 {
-            true -> (d + 1),
-            _ -> d
-        };
-        transition {
-            _ -> bump_loop_depths(bc, b + 1, in_loop, block_loop_depth)
+        transition block_id <= count && block_id < 512 {
+            true -> {
+                exits.first[block_id] = 0;
+                exits.second[block_id] = 0;
+                transition {
+                    _ -> clear_exits(exits, block_id + 1, count)
+                }
+            },
+            _ -> {
+            }
         }
     }
     machine walk_dcc(

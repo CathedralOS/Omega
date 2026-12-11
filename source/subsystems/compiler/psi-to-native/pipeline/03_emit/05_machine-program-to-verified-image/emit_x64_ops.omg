@@ -1224,6 +1224,39 @@ public machine emit_xmm0_rbp_movdqu(
 }
 
 // Emit `F3 [REX.R] 0F <op> ModRM(xmm, [rbp - off])` (`op=111` movdqu load, `op=127` movdqu store).
+public machine emit_packed_zero(
+    out: @mutable |obuf|::OutputBuffer,
+    xmm: u8
+) -> bool
+    requires xmm < 16u8
+    terminates?
+{
+    // VPXOR xmm, xmm, xmm. XMM8-XMM15 need the three-byte VEX prefix.
+    let vex: u8 = ((15u8 - xmm) << 3u8) | 1u8;
+    let modrm: u8 = 192u8 | ((xmm & 7u8) << 3u8) | (xmm & 7u8);
+    let prefix: bool = match xmm < 8u8 {
+        true -> push_u8(out, 197u8) && push_u8(out, 128u8 | vex),
+        _ -> push_u8(out, 196u8) && push_u8(out, 65u8) && push_u8(out, vex)
+    };
+    prefix && push_u8(out, 239u8) && push_u8(out, modrm)
+}
+
+public machine load_packed_val(
+    out: @mutable |obuf|::OutputBuffer,
+    plan: @|ra|::RegAllocPlan,
+    vb: u64,
+    vid: u64,
+    xmm: u8
+) -> bool
+    requires vb <= 16777216, vid <= |fir|::MAX_VALS
+    terminates?
+{
+    transition |ra|::rematerializes_packed_zero(plan, vid) && xmm < 16u8 {
+        true -> emit_packed_zero(out, xmm),
+        _ -> emit_xmm_rbp_movdqu(out, xmm, 111u8, val_off(plan, vb, vid))
+    }
+}
+
 public machine emit_xmm_rbp_movdqu(
     out: @mutable |obuf|::OutputBuffer,
     xmm: u8,

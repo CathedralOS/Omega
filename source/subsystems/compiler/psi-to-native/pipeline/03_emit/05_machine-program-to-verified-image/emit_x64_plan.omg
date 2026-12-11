@@ -184,12 +184,7 @@ public machine emit_store(
             let sdi: u64 = ir.vals[src_v].def_inst;
             let is_pk_v: bool = sdi > 0 && sdi < |fir|::MAX_INSTS && ir.insts[sdi].op == |fir|::OP_SIMD_PACKED && (ir.insts[sdi].imm & 255) != 59;
             match |fir|::is_simd_type(ty) || is_pk_v {
-                true ->
-                    (|xops|::emit_xmm0_rbp_movdqu(out, 111, |xops|::val_off(plan, vb, src_v)) && |xops|::emit_xmm0_rbp_movdqu(
-                        out,
-                        127,
-                        |xops|::place_off(ir, dst_p)
-                    )),
+                true -> (|xops|::load_packed_val(out, plan, vb, src_v, 0u8) && |xops|::emit_xmm0_rbp_movdqu(out, 127, |xops|::place_off(ir, dst_p))),
                 _ ->
                     match ty == |fir|::TY_U64 || ty == |fir|::TY_I64 || ty == |fir|::TY_BORROW || ty == |fir|::TY_BORROW_MUT || ty == |fir|::TY_U64_WRAP {
                         true -> |xops|::emit_qword_mov2(out, |xops|::val_off(plan, vb, src_v), |xops|::place_off(ir, dst_p)),
@@ -4427,7 +4422,11 @@ public machine emit_simd_op(
     terminates?
 {
     transition ins.op {
-        98 -> emit_splat(out, plan, vb, ins),
+        98 ->
+            match |ra|::rematerializes_packed_zero(plan, ins.dst) {
+                true -> true,
+                _ -> emit_splat(out, plan, vb, ins)
+            },
         99 -> emit_sload(ir, out, plan, vb, ins),
         100 -> emit_sstore(ir, out, plan, vb, ins),
         101 -> emit_sbin(out, plan, vb, ins),
@@ -4578,7 +4577,7 @@ public machine emit_simd_op(
                 (
                     match sr != |ra|::REG_NONE {
                         true -> true,
-                        _ -> |xops|::emit_xmm_rbp_movdqu(out, 5u8, 111, |xops|::val_off(plan, vb, ins.arg1))
+                        _ -> |xops|::load_packed_val(out, plan, vb, ins.arg1, 5u8)
                     } && |xops|::emit_xmm_rbp_movdqu(out, xs, 127, |xops|::place_off(ir, ins.dst))
                 ),
             _ -> false
@@ -5068,8 +5067,10 @@ public machine emit_simd_packed(
     let pk: u64 = ins.imm & 255;
     let aux: u64 = ins.imm >> 8;
     let shape: u64 = pk_shape(pk);
-    transition vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS {
-        true -> check_shape(ir, out, plan, vb, ins, pk, aux, shape),
+    transition {
+        |ra|::rematerializes_packed_zero(plan, ins.dst) -> true,
+        vb <= 16777216 && ins.dst > 0 && ins.dst <= |fir|::MAX_VALS && ins.arg0 > 0 && ins.arg0 <= |fir|::MAX_VALS ->
+            check_shape(ir, out, plan, vb, ins, pk, aux, shape),
         _ -> false
     }
 
@@ -5186,6 +5187,7 @@ public machine emit_simd_packed(
         };
         let ok0: bool = match {
             r0 != |ra|::REG_NONE -> true,
+            |ra|::rematerializes_packed_zero(plan, ins.arg0) -> |xops|::emit_packed_zero(out, 5u8),
             is_inline_vec(ir, ins.arg0) -> |xops|::emit_xmm_rbp_movdqu(out, 5u8, 111, |xops|::val_off(plan, vb, ins.arg0)),
             _ ->
                 (|xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, ins.arg0)) && |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15)
@@ -5220,8 +5222,9 @@ public machine emit_simd_packed(
         requires vb <= 16777216, ins.dst <= |fir|::MAX_VALS, ins.arg0 <= |fir|::MAX_VALS
         terminates?
     {
-        let ok0: bool = match is_inline_vec(ir, ins.arg0) {
-            true ->
+        let ok0: bool = match {
+            |ra|::rematerializes_packed_zero(plan, ins.arg0) -> |xops|::emit_packed_zero(out, 0u8),
+            is_inline_vec(ir, ins.arg0) ->
                 match pk == 32 {
                     true -> |xops|::emit_sse_rbp(out, 243, 126, |xops|::val_off(plan, vb, ins.arg0)), // vmovq: movq xmm0, [a0]
                     _ -> |xops|::emit_sse_rbp(out, 243, 111, |xops|::val_off(plan, vb, ins.arg0)) // movdqu xmm0, [a0]
@@ -5262,8 +5265,9 @@ public machine emit_simd_packed(
         requires vb <= 16777216, a1 <= |fir|::MAX_VALS
         terminates?
     {
-        transition is_inline_vec(ir, a1) {
-            true -> |xops|::emit_sse_rbp_x1(out, 243, 111, |xops|::val_off(plan, vb, a1)),
+        transition {
+            |ra|::rematerializes_packed_zero(plan, a1) -> |xops|::emit_packed_zero(out, 1u8),
+            is_inline_vec(ir, a1) -> |xops|::emit_sse_rbp_x1(out, 243, 111, |xops|::val_off(plan, vb, a1)),
             _ ->
                 (|xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, a1)) && |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15) && |xops|::push_u8(
                     out,
@@ -5281,8 +5285,9 @@ public machine emit_simd_packed(
         requires vb <= 16777216, a2 <= |fir|::MAX_VALS
         terminates?
     {
-        transition is_inline_vec(ir, a2) {
-            true -> |xops|::emit_sse_rbp_x2(out, 243, 111, |xops|::val_off(plan, vb, a2)),
+        transition {
+            |ra|::rematerializes_packed_zero(plan, a2) -> |xops|::emit_packed_zero(out, 2u8),
+            is_inline_vec(ir, a2) -> |xops|::emit_sse_rbp_x2(out, 243, 111, |xops|::val_off(plan, vb, a2)),
             _ ->
                 (|xops|::emit_rbp_byte(out, 139, |xops|::val_off(plan, vb, a2)) && |xops|::push_u8(out, 243) && |xops|::push_u8(out, 15) && |xops|::push_u8(
                     out,
