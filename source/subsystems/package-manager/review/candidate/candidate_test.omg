@@ -1,0 +1,361 @@
+use review_set.omg as rs;
+use semantic_bindings.omg as sb;
+
+public data ReviewCandidateBufs {
+    closure: |rs|::SourceCustodyClosure;
+    review_set: |rs|::CompilerIssuedPackageReviewSet;
+    table: |sb|::ConsumerSemanticBindingsTable;
+    inputs: [|sb|::ConsumerScopedSemanticBindingReviewInput; 16];
+    derived: [|sb|::ConsumerScopedSemanticBindingReviewInput; 16];
+}
+
+public trait ReviewCandidateTests {
+    machine run(
+        bufs: @mutable ReviewCandidateBufs
+    )
+        crashes? Trap;
+}
+
+public data ReviewCandidateTestFn = machine(bufs: @mutable ReviewCandidateBufs) crashes? Trap;
+
+public machine with_review_candidate_bufs<const Test: ReviewCandidateTestFn>()
+    crashes? Trap
+{
+    mutable bufs: ReviewCandidateBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_custody_verification_and_review_set_lookup(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    // Package 10: captured in memory (`snapshot_valid = false` is skipped), selection valid.
+    // Package 20: persistent snapshot, valid snapshot + valid selection.
+    // Package 30: persistent snapshot, invalid snapshot.
+    // Package 40: captured in memory, invalid selection evidence.
+    bufs.closure.count = 4u64;
+    bufs.closure.entries[0u64] = |rs|::SourceCustodyEntry {
+        package_id: 10u32,
+        has_captured_source: true,
+        snapshot_valid: false,
+        selection_evidence_valid: true
+    };
+    bufs.closure.entries[1u64] = |rs|::SourceCustodyEntry {
+        package_id: 20u32,
+        has_captured_source: false,
+        snapshot_valid: true,
+        selection_evidence_valid: true
+    };
+    bufs.closure.entries[2u64] = |rs|::SourceCustodyEntry {
+        package_id: 30u32,
+        has_captured_source: false,
+        snapshot_valid: false,
+        selection_evidence_valid: true
+    };
+    bufs.closure.entries[3u64] = |rs|::SourceCustodyEntry {
+        package_id: 40u32,
+        has_captured_source: true,
+        snapshot_valid: true,
+        selection_evidence_valid: false
+    };
+
+    let ok_scope: [u32; 2] = [10u32, 20u32];
+    let ok_res: |rs|::CustodyVerifyResult = |rs|::verify_selected_source_custody(@bufs.closure, 10u32, @ok_scope[..], |rs|::PHASE_AFTER_COMPILATION);
+    assert_true(ok_res.status == |rs|::CUSTODY_OK);
+
+    let snap_scope: [u32; 2] = [10u32, 30u32];
+    let snap_res: |rs|::CustodyVerifyResult = |rs|::verify_selected_source_custody(@bufs.closure, 10u32, @snap_scope[..], |rs|::PHASE_AFTER_COMPILATION);
+    assert_true(snap_res.status == |rs|::CUSTODY_ERR_SOURCE_SNAPSHOT);
+    assert_true(snap_res.compiling_package == 10u32 && snap_res.source_package == 30u32);
+
+    let sel_scope: [u32; 2] = [20u32, 40u32];
+    let sel_res: |rs|::CustodyVerifyResult = |rs|::verify_selected_source_custody(@bufs.closure, 10u32, @sel_scope[..], |rs|::PHASE_AFTER_COMPILATION);
+    assert_true(sel_res.status == |rs|::CUSTODY_ERR_SOURCE_SELECTION);
+    assert_true(sel_res.source_package == 40u32);
+
+    let miss_scope: [u32; 1] = [99u32];
+    let miss_res: |rs|::CustodyVerifyResult = |rs|::verify_selected_source_custody(@bufs.closure, 10u32, @miss_scope[..], |rs|::PHASE_AFTER_COMPILATION);
+    assert_true(miss_res.status == |rs|::CUSTODY_ERR_MISSING_CUSTODY && miss_res.source_package == 99u32);
+
+    // Review set lookup by package and purpose.
+    bufs.review_set.count = 2u64;
+    bufs.review_set.reviews[0u64].package_id = 10u32;
+    bufs.review_set.reviews[0u64].context = |rs|::PackageCheckedContext {
+        purpose: |rs|::PURPOSE_PRODUCT,
+        target_id: 1u32,
+        has_build_execution_profile: true,
+        build_execution_profile_id: 2u32
+    };
+    bufs.review_set.reviews[1u64].package_id = 10u32;
+    bufs.review_set.reviews[1u64].context = |rs|::PackageCheckedContext {
+        purpose: |rs|::PURPOSE_BUILD,
+        target_id: 2u32,
+        has_build_execution_profile: true,
+        build_execution_profile_id: 2u32
+    };
+    assert_true(|rs|::review_set_count_for(@bufs.review_set, 10u32) == 2u64);
+    assert_true(|rs|::review_set_count_for(@bufs.review_set, 20u32) == 0u64);
+    let occ: |rs|::OptReviewIndex = |rs|::review_set_occurrence(@bufs.review_set, 10u32, |rs|::PURPOSE_BUILD);
+    assert_true(occ.found && occ.index == 1u64);
+}
+
+public machine test_semantic_bindings_by_consumer_validation_and_grouping(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    bufs.closure.count = 2u64;
+    bufs.closure.entries[0u64] = |rs|::SourceCustodyEntry {
+        package_id: 10u32,
+        has_captured_source: true,
+        snapshot_valid: true,
+        selection_evidence_valid: true
+    };
+    bufs.closure.entries[1u64] = |rs|::SourceCustodyEntry {
+        package_id: 20u32,
+        has_captured_source: true,
+        snapshot_valid: true,
+        selection_evidence_valid: true
+    };
+
+    let roster: [|sb|::OccurrenceRosterEntry; 3] = [
+        |sb|::OccurrenceRosterEntry { package_id: 10u32, purpose: |rs|::PURPOSE_PRODUCT },
+        |sb|::OccurrenceRosterEntry { package_id: 10u32, purpose: |rs|::PURPOSE_BUILD },
+        |sb|::OccurrenceRosterEntry { package_id: 20u32, purpose: |rs|::PURPOSE_PRODUCT }
+    ];
+
+    let prod_ctx: |rs|::PackageCheckedContext = |rs|::PackageCheckedContext {
+        purpose: |rs|::PURPOSE_PRODUCT,
+        target_id: 100u32,
+        has_build_execution_profile: true,
+        build_execution_profile_id: 200u32
+    };
+    let build_ctx: |rs|::PackageCheckedContext = |rs|::PackageCheckedContext {
+        purpose: |rs|::PURPOSE_BUILD,
+        target_id: 200u32,
+        has_build_execution_profile: true,
+        build_execution_profile_id: 200u32
+    };
+
+    // Unsorted consumer inputs should sort into canonical (consumer, purpose) groups.
+    bufs.inputs[0u64] = |sb|::ConsumerScopedSemanticBindingReviewInput {
+        consumer: 20u32,
+        checked_context: prod_ctx,
+        binding: |rs|::SemanticBindingEntry {
+            role: |rs|::ROLE_CONSOLE,
+            provider_id: 7u32,
+            permission_count: 0u32,
+            permission_hash: 0u64
+        }
+    };
+    bufs.inputs[1u64] = |sb|::ConsumerScopedSemanticBindingReviewInput {
+        consumer: 10u32,
+        checked_context: build_ctx,
+        binding: |rs|::SemanticBindingEntry {
+            role: |rs|::ROLE_CONSOLE,
+            provider_id: 8u32,
+            permission_count: 0u32,
+            permission_hash: 0u64
+        }
+    };
+    bufs.inputs[2u64] = |sb|::ConsumerScopedSemanticBindingReviewInput {
+        consumer: 10u32,
+        checked_context: prod_ctx,
+        binding: |rs|::SemanticBindingEntry {
+            role: |rs|::ROLE_PROCESS_EXIT,
+            provider_id: 5u32,
+            permission_count: 1u32,
+            permission_hash: 11u64
+        }
+    };
+    bufs.inputs[3u64] = |sb|::ConsumerScopedSemanticBindingReviewInput {
+        consumer: 10u32,
+        checked_context: prod_ctx,
+        binding: |rs|::SemanticBindingEntry {
+            role: |rs|::ROLE_CONSOLE,
+            provider_id: 6u32,
+            permission_count: 1u32,
+            permission_hash: 22u64
+        }
+    };
+
+    let ok_res: |sb|::SemanticBindingsResult = |sb|::semantic_bindings_by_consumer(
+        @bufs.closure,
+        100u32,
+        true,
+        200u32,
+        @roster[..],
+        @bufs.inputs[0u64..4u64],
+        @mutable bufs.table
+    );
+    assert_true(ok_res.status == |sb|::BIND_OK);
+    assert_true(bufs.table.group_count == 3u64);
+    assert_true(bufs.table.groups[0u64].consumer == 10u32 && bufs.table.groups[0u64].purpose == |rs|::PURPOSE_PRODUCT);
+    assert_true(bufs.table.groups[0u64].binding_count == 2u64);
+    assert_true(bufs.table.groups[1u64].consumer == 10u32 && bufs.table.groups[1u64].purpose == |rs|::PURPOSE_BUILD);
+    assert_true(bufs.table.groups[1u64].binding_count == 1u64);
+    assert_true(bufs.table.groups[2u64].consumer == 20u32 && bufs.table.groups[2u64].purpose == |rs|::PURPOSE_PRODUCT);
+
+    // Duplicate (consumer, purpose, role) must be rejected.
+    bufs.inputs[4u64] = |sb|::ConsumerScopedSemanticBindingReviewInput {
+        consumer: 10u32,
+        checked_context: prod_ctx,
+        binding: |rs|::SemanticBindingEntry {
+            role: |rs|::ROLE_CONSOLE,
+            provider_id: 99u32,
+            permission_count: 0u32,
+            permission_hash: 0u64
+        }
+    };
+    let dup_res: |sb|::SemanticBindingsResult = |sb|::semantic_bindings_by_consumer(
+        @bufs.closure,
+        100u32,
+        true,
+        200u32,
+        @roster[..],
+        @bufs.inputs[0u64..5u64],
+        @mutable bufs.table
+    );
+    assert_true(dup_res.status == |sb|::BIND_ERR_DUPLICATE_ROLE && dup_res.consumer == 10u32 && dup_res.role == |rs|::ROLE_CONSOLE);
+
+    // Absent consumer must fail with BIND_ERR_CONSUMER_ABSENT.
+    bufs.inputs[0u64].consumer = 77u32;
+    let abs_res: |sb|::SemanticBindingsResult = |sb|::semantic_bindings_by_consumer(
+        @bufs.closure,
+        100u32,
+        true,
+        200u32,
+        @roster[..],
+        @bufs.inputs[0u64..1u64],
+        @mutable bufs.table
+    );
+    assert_true(abs_res.status == |sb|::BIND_ERR_CONSUMER_ABSENT && abs_res.consumer == 77u32);
+
+    // Context mismatch (wrong Build target_id) must fail with BIND_ERR_CONTEXT_MISMATCH.
+    bufs.inputs[0u64].consumer = 10u32;
+    bufs.inputs[0u64].checked_context = |rs|::PackageCheckedContext {
+        purpose: |rs|::PURPOSE_BUILD,
+        target_id: 100u32,
+        has_build_execution_profile: true,
+        build_execution_profile_id: 200u32
+    };
+    let mis_res: |sb|::SemanticBindingsResult = |sb|::semantic_bindings_by_consumer(
+        @bufs.closure,
+        100u32,
+        true,
+        200u32,
+        @roster[..],
+        @bufs.inputs[0u64..1u64],
+        @mutable bufs.table
+    );
+    assert_true(mis_res.status == |sb|::BIND_ERR_CONTEXT_MISMATCH && mis_res.consumer == 10u32);
+}
+
+public machine test_candidate_semantic_binding_inputs_root_product_policy(
+    bufs: @mutable ReviewCandidateBufs
+)
+    satisfies ReviewCandidateTests::run
+    crashes? Trap
+{
+    let prod_ctx: |rs|::PackageCheckedContext = |rs|::PackageCheckedContext {
+        purpose: |rs|::PURPOSE_PRODUCT,
+        target_id: 1u32,
+        has_build_execution_profile: true,
+        build_execution_profile_id: 2u32
+    };
+    let build_ctx: |rs|::PackageCheckedContext = |rs|::PackageCheckedContext {
+        purpose: |rs|::PURPOSE_BUILD,
+        target_id: 2u32,
+        has_build_execution_profile: true,
+        build_execution_profile_id: 2u32
+    };
+
+    // Review 0: Root Product — settles FilesystemHostService cohort permissions and preserves Console permissions.
+    // Review 1: Root Build — terminal-authority permissions MUST be cleared.
+    // Review 2: Non-root Product — terminal-authority permissions MUST be cleared.
+    bufs.review_set.count = 3u64;
+    bufs.review_set.reviews[0u64].package_id = 10u32;
+    bufs.review_set.reviews[0u64].context = prod_ctx;
+    bufs.review_set.reviews[0u64].candidate_count = 2u64;
+    bufs.review_set.reviews[0u64].candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+        binding: |rs|::SemanticBindingEntry {
+            role: |rs|::ROLE_FILESYSTEM_HOST_SERVICE,
+            provider_id: 50u32,
+            permission_count: 1u32,
+            permission_hash: 111u64
+        },
+        has_settled_permissions: true,
+        settled_permission_count: 3u32,
+        settled_permission_hash: 999u64
+    };
+    bufs.review_set.reviews[0u64].candidates[1u64] = |rs|::SemanticBindingReviewCandidate {
+        binding: |rs|::SemanticBindingEntry {
+            role: |rs|::ROLE_CONSOLE,
+            provider_id: 51u32,
+            permission_count: 2u32,
+            permission_hash: 222u64
+        },
+        has_settled_permissions: false,
+        settled_permission_count: 0u32,
+        settled_permission_hash: 0u64
+    };
+
+    bufs.review_set.reviews[1u64].package_id = 10u32;
+    bufs.review_set.reviews[1u64].context = build_ctx;
+    bufs.review_set.reviews[1u64].candidate_count = 1u64;
+    bufs.review_set.reviews[1u64].candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+        binding: |rs|::SemanticBindingEntry {
+            role: |rs|::ROLE_TIME_HOST_SERVICE,
+            provider_id: 52u32,
+            permission_count: 4u32,
+            permission_hash: 444u64
+        },
+        has_settled_permissions: false,
+        settled_permission_count: 0u32,
+        settled_permission_hash: 0u64
+    };
+
+    bufs.review_set.reviews[2u64].package_id = 20u32;
+    bufs.review_set.reviews[2u64].context = prod_ctx;
+    bufs.review_set.reviews[2u64].candidate_count = 1u64;
+    bufs.review_set.reviews[2u64].candidates[0u64] = |rs|::SemanticBindingReviewCandidate {
+        binding: |rs|::SemanticBindingEntry {
+            role: |rs|::ROLE_CONSOLE,
+            provider_id: 53u32,
+            permission_count: 5u32,
+            permission_hash: 555u64
+        },
+        has_settled_permissions: false,
+        settled_permission_count: 0u32,
+        settled_permission_hash: 0u64
+    };
+
+    let res: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs(@bufs.review_set, 10u32, @mutable bufs.derived[..]);
+    assert_true(res.status == |sb|::BIND_OK && res.count == 4u64);
+    assert_true(bufs.derived[0u64].binding.permission_count == 3u32 && bufs.derived[0u64].binding.permission_hash == 999u64);
+    assert_true(bufs.derived[1u64].binding.permission_count == 2u32 && bufs.derived[1u64].binding.permission_hash == 222u64);
+    assert_true(bufs.derived[2u64].binding.permission_count == 0u32 && bufs.derived[2u64].binding.permission_hash == 0u64);
+    assert_true(bufs.derived[3u64].binding.permission_count == 0u32 && bufs.derived[3u64].binding.permission_hash == 0u64);
+
+    // Unsettled cohort permissions on Root Product must fail with BIND_ERR_INVALID_CANDIDATE.
+    bufs.review_set.reviews[0u64].candidates[0u64].has_settled_permissions = false;
+    let bad: |sb|::CandidateInputsResult = |sb|::candidate_semantic_binding_inputs(@bufs.review_set, 10u32, @mutable bufs.derived[..]);
+    assert_true(bad.status == |sb|::BIND_ERR_INVALID_CANDIDATE && bad.consumer == 10u32 && bad.role == |rs|::ROLE_FILESYSTEM_HOST_SERVICE);
+}
