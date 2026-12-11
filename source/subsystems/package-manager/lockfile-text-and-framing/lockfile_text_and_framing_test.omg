@@ -1,0 +1,382 @@
+use text_framing.omg as tf;
+use lock_acceptance_and_budget.omg as lab;
+
+public trait LockfileTextAndFramingTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_framed_writer_doubling_and_reader_roundtrip()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap
+    terminates?
+{
+    // Build "sec 3\nabc\n" via FramedWriter (10 bytes total) with section_terminator=true.
+    mutable w: |tf|::FramedWriter = |tf|::writer_new(64u64, true);
+    let hdr: [u8; 32] = [
+        115u8,
+        101u8,
+        99u8,
+        32u8,
+        51u8,
+        10u8, // "sec 3\n"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let payload: [u8; 32] = [
+        97u8,
+        98u8,
+        99u8,
+        10u8, // "abc\n"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|tf|::writer_append(@mutable w, @hdr, 6u64) == |tf|::FRM_OK);
+    assert_true(|tf|::writer_append(@mutable w, @payload, 4u64) == |tf|::FRM_OK);
+    assert_true(w.len == 10u64);
+    assert_true(w.capacity == 12u64);
+    assert_true(w.realloc_count == 2u64);
+
+    let label: [u8; 32] = [
+        115u8,
+        101u8,
+        99u8, // "sec"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    mutable r: |tf|::FramedReader = |tf|::reader_new(w.len, true);
+    let sec: |tf|::SliceOutcome = |tf|::reader_section(@mutable r, @w.buf, @label, 3u64, 16u64);
+    assert_true(sec.status == |tf|::FRM_OK);
+    assert_true(sec.start == 6u64 && sec.len == 3u64);
+    assert_true(|tf|::reader_finish(r) == |tf|::FRM_OK);
+
+    // Noncanonical leading zero "sec 03\n" rejected with ERR_NONCANONICAL_COUNT.
+    mutable w_bad: |tf|::FramedWriter = |tf|::writer_new(64u64, false);
+    let bad_num: [u8; 32] = [
+        115u8,
+        101u8,
+        99u8,
+        32u8,
+        48u8,
+        51u8,
+        10u8, // "sec 03\n"
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    assert_true(|tf|::writer_append(@mutable w_bad, @bad_num, 7u64) == |tf|::FRM_OK);
+    mutable r_bad: |tf|::FramedReader = |tf|::reader_new(w_bad.len, false);
+    assert_true(|tf|::reader_count(@mutable r_bad, @w_bad.buf, @label, 3u64, 16u64).status == |tf|::ERR_NONCANONICAL_COUNT);
+
+    // Tight writer byte limit stops append cleanly.
+    mutable w_tight: |tf|::FramedWriter = |tf|::writer_new(4u64, false);
+    assert_true(|tf|::writer_append(@mutable w_tight, @hdr, 6u64) == |tf|::ERR_BYTE_LIMIT);
+}
+
+public machine test_acceptance_row_schema_and_ordering()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |lab|::AcceptanceStreamRow = |lab|::AcceptanceStreamRow {
+        kind: 0u64,
+        key_id: 0u64,
+        meaning_len: 1u64,
+        meaning_ends_with_lf: true
+    };
+    let good_rows: [|lab|::AcceptanceStreamRow; 16] = [
+        |lab|::AcceptanceStreamRow {
+            kind: 1u64,
+            key_id: 10u64,
+            meaning_len: 12u64,
+            meaning_ends_with_lf: true
+        },
+        |lab|::AcceptanceStreamRow {
+            kind: 1u64,
+            key_id: 20u64,
+            meaning_len: 15u64,
+            meaning_ends_with_lf: true
+        },
+        |lab|::AcceptanceStreamRow {
+            kind: 8u64,
+            key_id: 5u64,
+            meaning_len: 8u64,
+            meaning_ends_with_lf: true
+        },
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0
+    ];
+
+    // Valid schema 9 succeeds with exact owned_bytes = 3 * 64 + 120 = 312.
+    let ok_res: |lab|::AcceptanceReadOutcome = |lab|::validate_acceptance_rows_stream(9u64, 120u64, @good_rows, 3u64, 16u64, 1024u64);
+    assert_true(ok_res.status == |lab|::TEXT_OK);
+    assert_true(ok_res.row_count == 3u64 && ok_res.owned_bytes == 312u64);
+
+    // Superseded schema version 8 rejected.
+    assert_true(|lab|::validate_acceptance_rows_stream(8u64, 120u64, @good_rows, 3u64, 16u64, 1024u64).status == |lab|::ERR_UNSUPPORTED_VERSION);
+
+    // Framing pre-check rejects when text_len < row_count * 22.
+    assert_true(|lab|::validate_acceptance_rows_stream(9u64, 40u64, @good_rows, 3u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+
+    // Retired row kind (>= 9) rejected.
+    let retired_rows: [|lab|::AcceptanceStreamRow; 16] = [
+        |lab|::AcceptanceStreamRow {
+            kind: 9u64,
+            key_id: 10u64,
+            meaning_len: 12u64,
+            meaning_ends_with_lf: true
+        },
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0
+    ];
+    assert_true(|lab|::validate_acceptance_rows_stream(9u64, 60u64, @retired_rows, 1u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+
+    // Unordered rows rejected.
+    let unordered_rows: [|lab|::AcceptanceStreamRow; 16] = [
+        good_rows[1],
+        good_rows[0],
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0
+    ];
+    assert_true(|lab|::validate_acceptance_rows_stream(9u64, 100u64, @unordered_rows, 2u64, 16u64, 1024u64).status == |lab|::ERR_INVALID_FRAMING);
+}
+
+public machine test_lock_budget_and_cached_occurrence_writer()
+    satisfies LockfileTextAndFramingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |lab|::LockTextBudget = |lab|::LockTextBudget {
+        remaining_owned_bytes: 1000u64,
+        remaining_packages: 10u64,
+        remaining_dependency_requests: 20u64,
+        remaining_policy_elements: 15u64,
+        remaining_decisions: 8u64
+    };
+    assert_true(|lab|::budget_entries(@mutable b, 2u64, 64u64) == |lab|::TEXT_OK);
+    assert_true(|lab|::budget_charge_source(@mutable b, 200u64, 4u64, 3u64, 5u64) == |lab|::TEXT_OK);
+    assert_true(|lab|::budget_charge_baseline(@mutable b, 300u64, 6u64) == |lab|::TEXT_OK);
+    assert_true(|lab|::budget_charge_decisions(@mutable b, 100u64, 4u64) == |lab|::TEXT_OK);
+    assert_true(b.remaining_owned_bytes == 272u64);
+    assert_true(b.remaining_packages == 6u64);
+    assert_true(b.remaining_dependency_requests == 12u64);
+    assert_true(b.remaining_policy_elements == 9u64);
+    assert_true(b.remaining_decisions == 4u64);
+    // Exceeding remaining decisions fails with ERR_COUNT_LIMIT_EXCEEDED.
+    assert_true(|lab|::budget_charge_decisions(@mutable b, 10u64, 5u64) == |lab|::ERR_COUNT_LIMIT_EXCEEDED);
+
+    // 4 occurrences across 2 packages (Product + Build for pkg 100, then Product + Build for pkg 300).
+    // With cached identity, only 3 packages scanned (100, 200, 300) -> 3 hashes instead of 5!
+    let pkg_ids: [u64; 16] = [
+        100u64,
+        200u64,
+        300u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let occ_pkgs: [u64; 16] = [
+        100u64,
+        100u64,
+        300u64,
+        300u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let m: |lab|::OccurrenceMatchOutcome = |lab|::match_occurrences_to_packages(@pkg_ids, 3u64, @occ_pkgs, 4u64);
+    assert_true(m.status == |lab|::TEXT_OK);
+    assert_true(m.matched_count == 4u64);
+    assert_true(m.identity_hashes == 3u64);
+
+    // Missing package fails with ERR_OCCURRENCE_COVERAGE.
+    let bad_occs: [u64; 16] = [
+        100u64,
+        999u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|lab|::match_occurrences_to_packages(@pkg_ids, 3u64, @bad_occs, 2u64).status == |lab|::ERR_OCCURRENCE_COVERAGE);
+}

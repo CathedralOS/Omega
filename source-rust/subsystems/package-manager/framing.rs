@@ -51,17 +51,25 @@ impl<E: Clone + 'static> Writer<E> {
             return Err(error.clone());
         }
         let errors = &self.framing.errors;
-        if self
+        let Some(required) = self
             .output
             .len()
             .checked_add(text.len())
-            .is_none_or(|count| count > self.maximum)
-        {
+            .filter(|count| *count <= self.maximum)
+        else {
             return Err(errors.byte_limit.clone());
+        };
+        if required > self.output.capacity() {
+            let target = self
+                .output
+                .capacity()
+                .saturating_mul(2)
+                .max(required)
+                .min(self.maximum);
+            self.output
+                .try_reserve_exact(target - self.output.len())
+                .map_err(|_| errors.allocation.clone())?;
         }
-        self.output
-            .try_reserve_exact(text.len())
-            .map_err(|_| errors.allocation.clone())?;
         self.output.push_str(text);
         Ok(())
     }
@@ -147,15 +155,21 @@ impl<'text, E: Clone + 'static> Reader<'text, E> {
     pub(crate) fn count(&mut self, label: &str, maximum: usize) -> Result<usize, E> {
         let number = self.field(label)?;
         let errors = self.errors();
-        if number.len() > 20
-            || (number.len() > 1 && number.starts_with('0'))
-            || !number.bytes().all(|byte| byte.is_ascii_digit())
-        {
+        if number.len() > 20 || (number.len() > 1 && number.starts_with('0')) {
             return Err(errors.noncanonical_count.clone());
         }
-        let number = number
-            .parse::<usize>()
-            .map_err(|_| errors.count_overflow.clone())?;
+        let mut parsed = Some(0usize);
+        for byte in number.bytes() {
+            if !byte.is_ascii_digit() {
+                return Err(errors.noncanonical_count.clone());
+            }
+            parsed = parsed.and_then(|value| {
+                value
+                    .checked_mul(10)
+                    .and_then(|value| value.checked_add(usize::from(byte - b'0')))
+            });
+        }
+        let number = parsed.ok_or_else(|| errors.count_overflow.clone())?;
         if number > maximum {
             return Err(errors.count_limit.clone());
         }

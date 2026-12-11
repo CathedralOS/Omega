@@ -41,19 +41,18 @@ impl PackageLock {
             drop(source);
             writer.row("occurrences", target.occurrences.len())?;
             budget.entries::<PackagePolicyOccurrence>(target.occurrences.len())?;
+            let packages = target.source.packages();
             let mut index = 0;
+            let mut cached_identity = packages.first().map(|package| package.key().identity());
             for occurrence in &target.occurrences {
                 let policy = occurrence.acceptance();
                 let context = occurrence.context();
-                while target
-                    .source
-                    .packages()
-                    .get(index)
-                    .is_some_and(|package| package.key().identity() != policy.package())
-                {
+                let expected = policy.package();
+                while cached_identity.is_some_and(|identity| identity != expected) {
                     index += 1;
+                    cached_identity = packages.get(index).map(|package| package.key().identity());
                 }
-                if index == target.source.packages().len() {
+                if cached_identity.is_none() {
                     return Err(Error::OccurrenceCoverage);
                 }
                 let execution = context
@@ -62,7 +61,7 @@ impl PackageLock {
                     .unwrap_or("none");
                 writer.row(
                     "occurrence",
-                    format!(
+                    format_args!(
                         "{index} {} {execution} {}",
                         context.purpose().name(),
                         context.target().identity().as_str()

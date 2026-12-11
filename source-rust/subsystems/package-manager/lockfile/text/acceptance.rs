@@ -18,7 +18,7 @@ pub(in crate::lockfile) fn write(policy: &PackagePolicyAcceptance) -> Result<Str
     writer.row("rows", policy.rows.len())?;
     for row in &policy.rows {
         writer.row("row", row.kind.as_str())?;
-        writer.row("key", crate::Hex(&row.key).to_string())?;
+        writer.row("key", crate::Hex(&row.key))?;
         writer.section("meaning", &row.text)?;
     }
     writer.append("end_acceptance\n")?;
