@@ -36,20 +36,20 @@ public machine bit_pos_u64(
 }
 
 public machine bit_pos_lt(
-    a: BitPos,
-    b: BitPos
+    left: BitPos,
+    right: BitPos
 ) -> bool {
-    match a.hi < b.hi {
+    match left.hi < right.hi {
         true -> true,
-        _ -> a.hi == b.hi && a.lo < b.lo
+        _ -> left.hi == right.hi && left.lo < right.lo
     }
 }
 
 public machine bit_pos_eq(
-    a: BitPos,
-    b: BitPos
+    left: BitPos,
+    right: BitPos
 ) -> bool {
-    a.hi == b.hi && a.lo == b.lo
+    left.hi == right.hi && left.lo == right.lo
 }
 
 public machine field_bits_ungrouped(
@@ -81,114 +81,162 @@ public machine field_bits_grouped(
     }
 }
 
-machine span_gt(
-    a: FieldBits,
-    b: FieldBits
+machine span_greater_than(
+    left: FieldBits,
+    right: FieldBits
 ) -> bool {
-    match bit_pos_lt(b.start, a.start) {
+    match bit_pos_lt(right.start, left.start) {
         true -> true,
-        _ -> bit_pos_eq(a.start, b.start) && bit_pos_lt(b.end, a.end)
+        _ -> bit_pos_eq(left.start, right.start) && bit_pos_lt(right.end, left.end)
+    }
+}
+
+machine spans_are_sorted(
+    bits: @[FieldBits]
+) -> bool {
+    transition bits.length <= 1u64 {
+        true -> true,
+        _ -> check_pair(bits, 0u64)
+    }
+
+    machine check_pair(
+        bits: @[FieldBits],
+        span_index: u64
+    ) -> bool
+        requires span_index <= bits.length
+        terminates by bits.length - span_index
+    {
+        transition span_index < bits.length {
+            false -> true,
+            true -> {
+                let next_index: u64 = span_index + 1u64;
+                transition next_index < bits.length {
+                    false -> true,
+                    true -> {
+                        transition span_greater_than(bits[span_index], bits[next_index]) {
+                            true -> false,
+                            _ -> check_pair(bits, next_index)
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
 machine sift_down_bits(
     bits: @mutable [FieldBits],
-    start: u64,
-    end: u64
+    root_index: u64,
+    end_index: u64
 )
-    requires end <= bits.length, start < end
-    terminates?
+    requires end_index <= bits.length, root_index < end_index
 {
-    transition start < 4611686018427387904u64 {
-        true -> {
-            let left: u64 = start + start + 1u64;
-            transition left < end {
-                true -> {
-                    let right: u64 = left + 1u64;
-                    let best: u64 = pick_larger(bits, start, left, right, end);
-                    transition best != start {
-                        true -> {
-                            let tmp: FieldBits = bits[start];
-                            bits[start] = bits[best];
-                            bits[best] = tmp;
-                            sift_down_bits(bits, best, end)
-                        },
-                        _ -> {
+    sift_step(bits, root_index, end_index, end_index - root_index)
+
+    machine sift_step(
+        bits: @mutable [FieldBits],
+        current_index: u64,
+        end_index: u64,
+        remaining_steps: u64
+    )
+        requires end_index <= bits.length, current_index < end_index
+        terminates by remaining_steps
+    {
+        transition remaining_steps > 0u64 && current_index < 4611686018427387904u64 {
+            true -> {
+                let left_child: u64 = current_index + current_index + 1u64;
+                transition left_child < end_index {
+                    true -> {
+                        let right_child: u64 = left_child + 1u64;
+                        let largest_index: u64 = pick_larger(bits, current_index, left_child, right_child, end_index);
+                        transition largest_index > current_index {
+                            true -> {
+                                let swapped_span: FieldBits = bits[current_index];
+                                bits[current_index] = bits[largest_index];
+                                bits[largest_index] = swapped_span;
+                                sift_step(bits, largest_index, end_index, remaining_steps - 1u64)
+                            },
+                            _ -> {
+                            }
                         }
+                    },
+                    _ -> {
                     }
-                },
-                _ -> {
                 }
+            },
+            _ -> {
             }
-        },
-        _ -> {
         }
     }
 
     machine pick_larger(
         bits: @[FieldBits],
-        root: u64,
-        left: u64,
-        right: u64,
-        end: u64
+        current_index: u64,
+        left_child: u64,
+        right_child: u64,
+        end_index: u64
     ) -> u64
-        requires end <= bits.length, root < end, left < end
-        ensures result < end
+        requires end_index <= bits.length, current_index < end_index, left_child < end_index
+        ensures result < end_index
     {
-        let best1: u64 = match span_gt(bits[left], bits[root]) {
-            true -> left,
-            _ -> root
+        let best_after_left: u64 = match span_greater_than(bits[left_child], bits[current_index]) {
+            true -> left_child,
+            _ -> current_index
         };
-        match right < end {
-            true -> check_right(bits, best1, right, end),
-            _ -> best1
+        match right_child < end_index {
+            true -> check_right(bits, best_after_left, right_child, end_index),
+            _ -> best_after_left
         }
     }
 
     machine check_right(
         bits: @[FieldBits],
-        best1: u64,
-        right: u64,
-        end: u64
+        best_so_far: u64,
+        right_child: u64,
+        end_index: u64
     ) -> u64
-        requires end <= bits.length, best1 < end, right < end
-        ensures result < end
+        requires end_index <= bits.length, best_so_far < end_index, right_child < end_index
+        ensures result < end_index
     {
-        match span_gt(bits[right], bits[best1]) {
-            true -> right,
-            _ -> best1
+        match span_greater_than(bits[right_child], bits[best_so_far]) {
+            true -> right_child,
+            _ -> best_so_far
         }
     }
 }
 
 machine sort_field_bits(
     bits: @mutable [FieldBits]
-)
-    terminates?
-{
-    let n: u64 = bits.length;
-    transition n <= 1u64 {
+) {
+    let span_count: u64 = bits.length;
+    transition span_count <= 1u64 {
         true -> {
         },
         _ -> {
-            heapify(bits, n, n / 2u64);
-            extract(bits, n - 1u64);
+            transition spans_are_sorted(bits) {
+                true -> {
+                },
+                _ -> {
+                    heapify(bits, span_count, span_count / 2u64);
+                    extract(bits, span_count - 1u64);
+                }
+            }
         }
     }
 
     machine heapify(
         bits: @mutable [FieldBits],
-        n: u64,
-        rem: u64
+        span_count: u64,
+        remaining_roots: u64
     )
-        requires n <= bits.length, rem <= n
-        terminates?
+        requires span_count <= bits.length, remaining_roots <= span_count
+        terminates by remaining_roots
     {
-        transition rem > 0u64 {
+        transition remaining_roots > 0u64 {
             true -> {
-                let idx: u64 = rem - 1u64;
-                sift_down_bits(bits, idx, n);
-                heapify(bits, n, idx)
+                let root_index: u64 = remaining_roots - 1u64;
+                sift_down_bits(bits, root_index, span_count);
+                heapify(bits, span_count, root_index)
             },
             _ -> {
             }
@@ -197,18 +245,18 @@ machine sort_field_bits(
 
     machine extract(
         bits: @mutable [FieldBits],
-        last: u64
+        last_index: u64
     )
-        requires last < bits.length
-        terminates?
+        requires last_index < bits.length
+        terminates by last_index
     {
-        transition last > 0u64 {
+        transition last_index > 0u64 {
             true -> {
-                let tmp: FieldBits = bits[0u64];
-                bits[0u64] = bits[last];
-                bits[last] = tmp;
-                sift_down_bits(bits, 0u64, last);
-                extract(bits, last - 1u64)
+                let swapped_span: FieldBits = bits[0u64];
+                bits[0u64] = bits[last_index];
+                bits[last_index] = swapped_span;
+                sift_down_bits(bits, 0u64, last_index);
+                extract(bits, last_index - 1u64)
             },
             _ -> {
             }
@@ -218,50 +266,68 @@ machine sort_field_bits(
 
 public machine conflicting_fields(
     bits: @mutable [FieldBits]
-) -> ConflictResult
-    terminates?
-{
-    sort_field_bits(bits);
-    outer_loop(bits, 0u64)
-
-    machine outer_loop(
-        bits: @[FieldBits],
-        i: u64
-    ) -> ConflictResult
-        requires i <= bits.length
-        terminates?
-    {
-        transition i < bits.length {
-            true -> inner_loop(bits, i, bits[i], i + 1u64),
-            _ -> ConflictResult { found: false, first: 0u64, second: 0u64 }
+) -> ConflictResult {
+    transition bits.length <= 1u64 {
+        true -> ConflictResult { found: false, first: 0u64, second: 0u64 },
+        _ -> {
+            sort_field_bits(bits);
+            scan_first_span(bits, 0u64)
         }
     }
 
-    machine inner_loop(
+    machine scan_first_span(
         bits: @[FieldBits],
-        i: u64,
-        a: FieldBits,
-        j: u64
+        first_index: u64
     ) -> ConflictResult
-        requires i < bits.length, j <= bits.length
-        terminates?
+        requires first_index <= bits.length
+        terminates by bits.length - first_index
     {
-        transition j < bits.length {
+        transition first_index < bits.length {
+            false -> ConflictResult { found: false, first: 0u64, second: 0u64 },
             true -> {
-                let b: FieldBits = bits[j];
-                transition bit_pos_lt(b.start, a.end) {
-                    true -> {
-                        let non_empty_b: bool = bit_pos_lt(b.start, b.end);
-                        let same_group: bool = a.has_group && b.has_group && a.group == b.group;
-                        transition non_empty_b && (a.field == b.field || !same_group) {
-                            true -> ConflictResult { found: true, first: a.field, second: b.field },
-                            _ -> inner_loop(bits, i, a, j + 1u64)
+                let first_span: FieldBits = bits[first_index];
+                transition !bit_pos_lt(first_span.start, first_span.end) {
+                    true -> scan_first_span(bits, first_index + 1u64),
+                    _ -> {
+                        let conflict: ConflictResult = scan_second_span(bits, first_span, first_index + 1u64);
+                        transition conflict.found {
+                            true -> conflict,
+                            _ -> scan_first_span(bits, first_index + 1u64)
                         }
-                    },
-                    _ -> outer_loop(bits, i + 1u64)
+                    }
                 }
-            },
-            _ -> outer_loop(bits, i + 1u64)
+            }
+        }
+    }
+
+    machine scan_second_span(
+        bits: @[FieldBits],
+        first_span: FieldBits,
+        second_index: u64
+    ) -> ConflictResult
+        requires second_index <= bits.length
+        terminates by bits.length - second_index
+    {
+        transition second_index < bits.length {
+            false -> ConflictResult { found: false, first: 0u64, second: 0u64 },
+            true -> {
+                let second_span: FieldBits = bits[second_index];
+                transition bit_pos_lt(second_span.start, first_span.end) {
+                    false -> ConflictResult { found: false, first: 0u64, second: 0u64 },
+                    true -> {
+                        let second_non_empty: bool = bit_pos_lt(second_span.start, second_span.end);
+                        let same_group: bool = first_span.has_group && second_span.has_group && first_span.group == second_span.group;
+                        transition second_non_empty && (first_span.field == second_span.field || !same_group) {
+                            true -> ConflictResult {
+                                    found: true,
+                                    first: first_span.field,
+                                    second: second_span.field
+                                },
+                            _ -> scan_second_span(bits, first_span, second_index + 1u64)
+                        }
+                    }
+                }
+            }
         }
     }
 }

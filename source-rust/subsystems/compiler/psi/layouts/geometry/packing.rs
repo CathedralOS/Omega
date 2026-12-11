@@ -26,15 +26,17 @@ pub fn conventional_sum_geometry(
     valid_alignment(tag.byte_alignment)?;
     let (common_field_offsets, common) = pack_fields_at(common_fields, tag.byte_size)?;
     let payload_byte_offset = align_up(common.byte_size, payload_alignment)?;
-    let mut end = common.byte_size;
+    let mut max_end_offset = common.byte_size;
     let mut case_field_offsets = Vec::with_capacity(case_ends.len());
-    let mut start = 0;
-    for stop in case_ends {
-        let (offsets, geometry) =
-            pack_fields_at(all_fields[start..stop].iter().copied(), payload_byte_offset)?;
-        end = end.max(geometry.byte_size);
+    let mut case_start = 0;
+    for case_end in case_ends {
+        let (offsets, geometry) = pack_fields_at(
+            all_fields[case_start..case_end].iter().copied(),
+            payload_byte_offset,
+        )?;
+        max_end_offset = max_end_offset.max(geometry.byte_size);
         case_field_offsets.push(offsets);
-        start = stop;
+        case_start = case_end;
     }
     let byte_alignment = tag
         .byte_alignment
@@ -44,7 +46,7 @@ pub fn conventional_sum_geometry(
         tag_byte_offset: 0,
         tag,
         storage: StorageGeometry {
-            byte_size: align_up(end, byte_alignment)?,
+            byte_size: align_up(max_end_offset, byte_alignment)?,
             byte_alignment,
         },
         common_field_offsets,
@@ -60,7 +62,6 @@ pub fn conventional_sum_geometry(
 pub fn zero_sentinel_sum_geometry(
     payload: StorageGeometry,
 ) -> Result<ConventionalSumGeometry, AggregateGeometryError> {
-    valid_alignment(payload.byte_alignment)?;
     let storage = StorageGeometry {
         byte_size: align_up(payload.byte_size, payload.byte_alignment)?,
         byte_alignment: payload.byte_alignment,
@@ -82,14 +83,13 @@ fn pack_fields_at(
     base: u64,
 ) -> Result<(Vec<u64>, StorageGeometry), AggregateGeometryError> {
     let fields = fields.into_iter();
-    let mut end = base;
+    let mut current_end_offset = base;
     let mut alignment = 1;
     let mut offsets = Vec::with_capacity(fields.size_hint().0);
     for field in fields {
-        valid_alignment(field.byte_alignment)?;
-        end = align_up(end, field.byte_alignment)?;
-        offsets.push(end);
-        end = end
+        current_end_offset = align_up(current_end_offset, field.byte_alignment)?;
+        offsets.push(current_end_offset);
+        current_end_offset = current_end_offset
             .checked_add(field.byte_size)
             .ok_or(AggregateGeometryError::SizeOverflow)?;
         alignment = alignment.max(field.byte_alignment);
@@ -97,7 +97,7 @@ fn pack_fields_at(
     Ok((
         offsets,
         StorageGeometry {
-            byte_size: align_up(end, alignment)?,
+            byte_size: align_up(current_end_offset, alignment)?,
             byte_alignment: alignment,
         },
     ))

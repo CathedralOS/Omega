@@ -17,13 +17,20 @@ pub fn conflicting_fields<F: Copy + Eq>(bits: &mut [FieldBits<F>]) -> Option<(F,
     if !bits.is_sorted_by_key(|span| (span.start, span.end)) {
         bits.sort_unstable_by_key(|span| (span.start, span.end));
     }
-    for (index, a) in bits.iter().enumerate() {
-        if a.start >= a.end {
+    for (first_index, first_span) in bits.iter().enumerate() {
+        if first_span.start >= first_span.end {
             continue;
         }
-        for b in bits[index + 1..].iter().take_while(|b| b.start < a.end) {
-            if b.start < b.end && (a.field == b.field || a.group.is_none() || a.group != b.group) {
-                return Some((a.field, b.field));
+        for second_span in bits[first_index + 1..]
+            .iter()
+            .take_while(|second_span| second_span.start < first_span.end)
+        {
+            if second_span.start < second_span.end
+                && (first_span.field == second_span.field
+                    || first_span.group.is_none()
+                    || first_span.group != second_span.group)
+            {
+                return Some((first_span.field, second_span.field));
             }
         }
     }
@@ -47,6 +54,11 @@ mod tests {
         let high = span(16, 24, 3, Some(0));
         assert_eq!(
             conflicting_fields(&mut [high, wide, low, span(2, 2, 4, None)]),
+            None
+        );
+        // Already-sorted inputs take the no-sort fast path and still skip empty spans.
+        assert_eq!(
+            conflicting_fields(&mut [low, wide, span(2, 2, 4, None), high]),
             None
         );
         assert_eq!(
