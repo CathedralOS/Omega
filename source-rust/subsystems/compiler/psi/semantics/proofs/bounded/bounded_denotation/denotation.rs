@@ -1602,23 +1602,27 @@ impl Denotation {
                 .ok_or(BoundedDenotationError::Unsupported(
                     "float meaning source type",
                 ))?;
-        let pos = if let Some(&p) = self.tables.projections.get(&format) {
-            p
-        } else {
-            let raw = self.carrier(source.scalar_type())?;
-            let meaning = self.meaning_carrier(format)?;
-            let ty = self.pi(raw, meaning);
-            let v0 = self.var(0);
-            let snd_v0 = self.snd(v0);
-            let body = self.lam(raw, snd_v0);
-            let p = self.position()?;
-            self.declarations.push(Declaration::definition(0, ty, body));
-            self.tables.projections.insert(format, p);
-            p
-        };
-        let project = self.constant(pos);
-        let raw = self.scalar_term(source)?;
-        let term = self.arena.apply_arguments(project, &[raw]);
+        let projection_declaration_index =
+            if let Some(&declaration_index) = self.tables.projections.get(&format) {
+                declaration_index
+            } else {
+                let source_carrier = self.carrier(source.scalar_type())?;
+                let meaning_carrier = self.meaning_carrier(format)?;
+                let projection_type = self.pi(source_carrier, meaning_carrier);
+                let bound_source_value = self.var(0);
+                let projected_meaning = self.snd(bound_source_value);
+                let body = self.lam(source_carrier, projected_meaning);
+                let declaration_index = self.position()?;
+                self.declarations
+                    .push(Declaration::definition(0, projection_type, body));
+                self.tables.projections.insert(format, declaration_index);
+                declaration_index
+            };
+        let projection_function = self.constant(projection_declaration_index);
+        let source_term = self.scalar_term(source)?;
+        let term = self
+            .arena
+            .apply_arguments(projection_function, &[source_term]);
         self.tables.projected_terms.insert(source.clone(), term);
         Ok(term)
     }
