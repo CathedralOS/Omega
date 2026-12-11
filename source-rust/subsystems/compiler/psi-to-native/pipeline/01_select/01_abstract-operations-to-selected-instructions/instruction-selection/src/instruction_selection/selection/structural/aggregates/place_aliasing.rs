@@ -581,6 +581,11 @@ impl PlaceAliasingFacts {
                         );
                     }
                     Kind::NormalizedForeignCall(call) => {
+                        // Frame planning verifies the ABI result in its exact local
+                        // slot, even when all later uses could consume fragments.
+                        if let Some(home) = call.result.structural_home() {
+                            needs_memory_home.push(home.place());
+                        }
                         for arg in &call.structural_arguments {
                             mutated.push(arg.place);
                             other_mutated.push(arg.place);

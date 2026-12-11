@@ -1,4 +1,4 @@
-//! The matching-host library and Psi embedding executable used by retained-storage samples.
+//! Matching-host libraries and the Psi embedding executable for foreign storage samples.
 use super::{GateMode, SampleProject, execution, host_target, producer};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -11,6 +11,8 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum HostFixture {
+    ArrayDivision,
+    NestedDivision,
     NestedRecordBacking,
     RetainedMutableBorrow,
     RetainedSharedBorrow,
@@ -19,6 +21,8 @@ pub(super) enum HostFixture {
 impl HostFixture {
     fn family(self) -> &'static str {
         match self {
+            Self::ArrayDivision => "foreign_scalar_record_result/arrays",
+            Self::NestedDivision => "foreign_scalar_record_result/nested",
             Self::NestedRecordBacking => "foreign_nested_record_backing",
             Self::RetainedMutableBorrow => "foreign_retained_mutable_borrow",
             Self::RetainedSharedBorrow => "foreign_retained_shared_borrow",
