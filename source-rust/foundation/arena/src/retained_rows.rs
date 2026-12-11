@@ -131,6 +131,9 @@ impl<T> RetainedRows<T> {
     where
         T: Eq,
     {
+        if prefix.is_empty() {
+            return true;
+        }
         if self.len() < prefix.len() {
             return false;
         }
@@ -154,19 +157,26 @@ impl<T> RetainedRows<T> {
         else {
             return;
         };
-        let mut order = Vec::with_capacity(self.len() - 1);
-        let mut removed = vec![self.order[first_removed]];
-        order.extend_from_slice(&self.order[..first_removed]);
         // Keep the owner unchanged if a predicate unwinds. Only after every
-        // decision do we publish the roster and retire its removed records.
-        for handle in &self.order[first_removed + 1..] {
-            if keep(self.row(*handle)) {
-                order.push(*handle);
+        // decision do we update the roster and retire its removed records.
+        let mut removed = vec![self.order[first_removed]];
+        let mut kept_tail = Vec::new();
+        for &handle in &self.order[first_removed + 1..] {
+            if keep(self.row(handle)) {
+                kept_tail.push(handle);
             } else {
-                removed.push(*handle);
+                removed.push(handle);
             }
         }
-        self.order = Arc::new(order);
+        if let Some(order) = Arc::get_mut(&mut self.order) {
+            order.truncate(first_removed);
+            order.extend_from_slice(&kept_tail);
+        } else {
+            let mut order = Vec::with_capacity(first_removed + kept_tail.len());
+            order.extend_from_slice(&self.order[..first_removed]);
+            order.extend_from_slice(&kept_tail);
+            self.order = Arc::new(order);
+        }
         for handle in removed {
             assert!(self.records.free(handle));
         }
@@ -188,7 +198,9 @@ impl<T> RetainedRows<T> {
         }
     }
     pub fn clear(&mut self) {
-        *self = Self::default();
+        if !self.is_empty() {
+            *self = Self::default();
+        }
     }
     pub fn resize_with(&mut self, length: usize, mut create: impl FnMut() -> T) {
         if length <= self.len() {
@@ -587,5 +599,35 @@ mod tests {
         rows.truncate(0);
         assert!(rows.is_empty());
         assert_eq!(snapshot.len(), 5);
+    }
+
+    #[test]
+    fn unique_retain_reuses_roster_arc_and_empty_fast_paths_avoid_work() {
+        let mut rows = RetainedRows::from(vec![10u32, 20, 30, 40, 50]);
+        let initial_ptr = Arc::as_ptr(&rows.order);
+
+        // Unique tail-drop truncates existing Arc<Vec> in place.
+        rows.retain(|&value| value <= 30);
+        assert_eq!(Arc::as_ptr(&rows.order), initial_ptr);
+        assert_eq!(rows.iter().copied().collect::<Vec<_>>(), vec![10, 20, 30]);
+
+        // Unique middle-drop compacts existing Arc<Vec> in place.
+        rows.retain(|&value| value != 20);
+        assert_eq!(Arc::as_ptr(&rows.order), initial_ptr);
+        assert_eq!(rows.iter().copied().collect::<Vec<_>>(), vec![10, 30]);
+
+        // Shared fork allocates exact-sized replacement roster without touching predecessor.
+        let fork = rows.clone();
+        rows.retain(|&value| value == 10);
+        assert_ne!(Arc::as_ptr(&rows.order), Arc::as_ptr(&fork.order));
+        assert_eq!(rows.iter().copied().collect::<Vec<_>>(), vec![10]);
+        assert_eq!(fork.iter().copied().collect::<Vec<_>>(), vec![10, 30]);
+
+        // Empty prefix fast path & clear-on-empty no-op.
+        let mut empty = RetainedRows::<u32>::default();
+        let empty_ptr = Arc::as_ptr(&empty.order);
+        assert!(fork.starts_with_shared(&empty));
+        empty.clear();
+        assert_eq!(Arc::as_ptr(&empty.order), empty_ptr);
     }
 }

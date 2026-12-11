@@ -184,6 +184,53 @@ public machine roster_binary_search(
     }
 }
 
+machine partition_point_loop(
+    records: @[RowEntry],
+    order: @[|h|::Handle],
+    low: u64,
+    high: u64,
+    threshold: u64
+) -> u64
+    requires low <= high && high <= order.length
+    terminates by high - low
+{
+    match low < high {
+        true -> {
+            let mid: u64 = low + ((high - low) / 2u64);
+            let value: u64 = resolve_row_value(records, order[mid]);
+            match value < threshold {
+                true -> {
+                    let next_low: u64 = mid + 1u64;
+                    transition high - next_low < high - low {
+                        true -> partition_point_loop(records, order, next_low, high, threshold),
+                        _ -> next_low
+                    }
+                },
+                false -> {
+                    transition mid - low < high - low {
+                        true -> partition_point_loop(records, order, low, mid, threshold),
+                        _ -> mid
+                    }
+                }
+            }
+        },
+        false -> low
+    }
+}
+
+// Mirrors `RetainedRows::partition_point`: first index whose row value is `>= threshold`.
+public machine roster_partition_point(
+    records: @[RowEntry],
+    order: @[|h|::Handle],
+    len: u64,
+    threshold: u64
+) -> u64 {
+    match len <= order.length {
+        true -> partition_point_loop(records, order, 0u64, len, threshold),
+        false -> 0u64
+    }
+}
+
 machine starts_with_shared_loop(
     left_records: @[RowEntry],
     left_order: @[|h|::Handle],
@@ -244,24 +291,57 @@ public machine roster_starts_with_shared(
     right_len: u64,
     comparisons: @mutable u64
 ) -> bool {
-    match left_len < right_len {
-        true -> false,
-        false -> {
-            let shared_all: bool = left_roster_id != 0u64 && left_roster_id == right_roster_id && left_records_id != 0u64 && left_records_id == right_records_id;
-            match shared_all {
-                true -> true,
-                false ->
-                    match right_len <= left_order.length {
-                        true ->
-                            match right_len <= right_order.length {
-                                true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, right_len, 0u64, comparisons),
+    match right_len == 0u64 {
+        true -> true,
+        false ->
+            match left_len < right_len {
+                true -> false,
+                false -> {
+                    let shared_all: bool = left_roster_id != 0u64 && left_roster_id == right_roster_id && left_records_id != 0u64 && left_records_id == right_records_id;
+                    match shared_all {
+                        true -> true,
+                        false ->
+                            match right_len <= left_order.length {
+                                true ->
+                                    match right_len <= right_order.length {
+                                        true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, right_len, 0u64, comparisons),
+                                        false -> false
+                                    },
                                 false -> false
-                            },
-                        false -> false
+                            }
                     }
+                }
             }
-        }
     }
+}
+
+// Mirrors `RetainedRows::eq_shared`.
+public machine roster_eq_shared(
+    left_roster_id: u64,
+    left_records_id: u64,
+    left_records: @[RowEntry],
+    left_order: @[|h|::Handle],
+    left_len: u64,
+    right_roster_id: u64,
+    right_records_id: u64,
+    right_records: @[RowEntry],
+    right_order: @[|h|::Handle],
+    right_len: u64,
+    comparisons: @mutable u64
+) -> bool {
+    left_len == right_len && roster_starts_with_shared(
+        left_roster_id,
+        left_records_id,
+        left_records,
+        left_order,
+        left_len,
+        right_roster_id,
+        right_records_id,
+        right_records,
+        right_order,
+        right_len,
+        comparisons
+    )
 }
 
 machine retire_tail_loop(
@@ -376,7 +456,13 @@ public machine roster_retain_excluding(
                         let next_kept: u64 = $kept;
                         match next_kept < order.length {
                             true -> {
-                                order[next_kept] = row_handle;
+                                match next_kept != row_index {
+                                    true -> {
+                                        order[next_kept] = row_handle;
+                                    },
+                                    false -> {
+                                    }
+                                };
                                 $kept = next_kept + 1u64;
                             },
                             false -> {
