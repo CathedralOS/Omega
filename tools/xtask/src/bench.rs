@@ -766,21 +766,20 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
         .join("tools/bench/runtime/corpus")
         .canonicalize()
         .map_err(|e| format!("missing tools/bench/runtime/corpus: {e}"))?;
-    let wave6_source_mounts: &[&str] = &[
-        "source/subsystems/compiler/source-to-psi",
-        "source/subsystems/compiler/foundation",
-        "source/subsystems/compiler/math-kernel",
-        "source/subsystems/compiler/psi",
-        "source/subsystems/source",
-        "source/foundation",
-    ];
-    let mut wave6_host_dirs = Vec::with_capacity(wave6_source_mounts.len());
-    for rel in wave6_source_mounts {
-        let abs = root
-            .join(rel)
-            .canonicalize()
-            .map_err(|e| format!("missing {rel}: {e}"))?;
-        wave6_host_dirs.push((*rel, abs));
+
+    // Verify `omega_lexer` native/Psi agreement directly on the host so the nested
+    // ProgramLaunch sandbox never has to stage the full self-host compiler tree.
+    let mut omega_lexer_verified = false;
+    if !args.skip_verify && selected_kernels.contains(&"omega_lexer") {
+        let lex_bin = bins_abs.join(format!("bench_runtime_omega_lexer{}", exe_suffix()));
+        if !lex_bin.is_file() {
+            return Err(format!(
+                "missing kernel binary `{}` (omit --skip-kernel-build to build it)",
+                lex_bin.display()
+            ));
+        }
+        verify_omega_lexer_on_host(root, &omega, &corpus_dir, &lex_bin)?;
+        omega_lexer_verified = true;
     }
 
     let mut cmd = Command::new(&omega);
@@ -796,30 +795,20 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
             &mount_spec(&runtime_dir, "/tools/bench/runtime"),
             "--run-directories-readonly",
             &mount_spec(&corpus_dir, "/corpus"),
+            "--run-directories-readwrite",
+            &mount_spec(&out_dir_abs, "/out"),
+            "--run-allow",
+            "ProgramLaunch",
+            "--run-program",
+            "/tools/omega",
+            omega.to_str().ok_or("non-UTF-8 omega path")?,
+            "--run-program-read",
+            "corpus",
+            "--run-program-read",
+            "tools/bench/runtime",
+            "--run-program-timeout",
+            &timeout,
         ]);
-    for (rel, abs) in &wave6_host_dirs {
-        cmd.args([
-            "--run-directories-readonly",
-            &mount_spec(abs, &format!("/{rel}")),
-        ]);
-    }
-    cmd.args([
-        "--run-directories-readwrite",
-        &mount_spec(&out_dir_abs, "/out"),
-        "--run-allow",
-        "ProgramLaunch",
-        "--run-program",
-        "/tools/omega",
-        omega.to_str().ok_or("non-UTF-8 omega path")?,
-        "--run-program-read",
-        "corpus",
-        "--run-program-read",
-        "tools/bench/runtime",
-    ]);
-    for (rel, _) in &wave6_host_dirs {
-        cmd.args(["--run-program-read", *rel]);
-    }
-    cmd.args(["--run-program-timeout", &timeout]);
 
     if let Some(rust_bin) = &staged_rust_lexer {
         cmd.args([
@@ -872,12 +861,80 @@ fn run_runtime(root: &Path, args: &BenchArgs) -> Result<PathBuf, String> {
     if args.skip_verify {
         cmd.arg("--skip-verify");
     }
+    if omega_lexer_verified {
+        cmd.arg("--omega-lexer-verified");
+    }
     if args.skip_rust_lexer {
         cmd.arg("--skip-rust-lexer");
     }
 
     run_status(&mut cmd, "tools/bench runtime/v1")?;
     Ok(tsv_host)
+}
+
+fn verify_omega_lexer_on_host(
+    root: &Path,
+    omega: &Path,
+    corpus_dir: &Path,
+    native_bin: &Path,
+) -> Result<(), String> {
+    let manifest = root.join("tools/bench/runtime/omega_lexer/build.omg");
+    let psi_out = Command::new(omega)
+        .current_dir(root)
+        .env("OMEGA_LIBRARY_ROOT", root.join("source/library"))
+        .stdin(Stdio::null())
+        .args([
+            "run",
+            "--psi-work-budget",
+            PSI_WORK_BUDGET,
+            "--run-directories-readonly",
+            &mount_spec(corpus_dir, "/corpus"),
+        ])
+        .arg(&manifest)
+        .args(["--", "1", "/corpus/compiler_snapshot/build.omg"])
+        .output()
+        .map_err(|e| format!("spawn omega run for omega_lexer verify: {e}"))?;
+    if !psi_out.status.success() {
+        let err = String::from_utf8_lossy(&psi_out.stderr);
+        return Err(format!(
+            "omega_lexer Psi verification failed ({}):\n{}",
+            psi_out.status,
+            err.lines().take(12).collect::<Vec<_>>().join("\n")
+        ));
+    }
+    let nat_out = Command::new(native_bin)
+        .current_dir(root)
+        .stdin(Stdio::null())
+        .args([
+            "1",
+            "tools/bench/runtime/corpus/compiler_snapshot/build.omg",
+        ])
+        .output()
+        .map_err(|e| format!("spawn native omega_lexer verify: {e}"))?;
+    if !nat_out.status.success() {
+        return Err(format!(
+            "omega_lexer native verification failed ({})",
+            nat_out.status
+        ));
+    }
+    let psi_res = String::from_utf8_lossy(&psi_out.stdout)
+        .lines()
+        .find(|l| l.starts_with("RESULT "))
+        .map(str::trim)
+        .map(str::to_owned)
+        .ok_or("omega_lexer Psi output missing RESULT line")?;
+    let nat_res = String::from_utf8_lossy(&nat_out.stdout)
+        .lines()
+        .find(|l| l.starts_with("RESULT "))
+        .map(str::trim)
+        .map(str::to_owned)
+        .ok_or("omega_lexer native output missing RESULT line")?;
+    if psi_res != nat_res {
+        return Err(format!(
+            "omega_lexer native/Psi RESULT mismatch:\n  psi:    {psi_res}\n  native: {nat_res}"
+        ));
+    }
+    Ok(())
 }
 
 fn run_bench_diff(root: &Path, args: &BenchArgs, subcmd: &str) -> Result<(), String> {

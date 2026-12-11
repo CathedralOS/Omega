@@ -457,7 +457,7 @@ W\tscale_files_16x\twindows_x86_64\tbuild\t3\tPASS\t140000000\t140000000\t125829
         let root = repo_root().expect("repo root");
         let path = root.join("wiki/benchmarks/data/windows_x86_64--intel-i9-12900k-16c-128g.json");
         let metrics = load_metrics(&path, "omega-in-rust").expect("parse committed host JSON");
-        assert!(metrics.contains_key("compiler_snapshot"));
+        assert!(metrics.contains_key("floor"));
         let report = evaluate_gate(&metrics, &metrics, &GateConfig::default()).unwrap();
         assert!(report.failures.is_empty(), "{}", report.table);
     }
