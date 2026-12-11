@@ -1,0 +1,8 @@
+use compile_reporting_and_metrics_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compile_reporting_and_metrics" };
+    _ = builder.tests.group::<|tests|::CompileReportingAndMetricsTests::run>();
+}

@@ -462,61 +462,84 @@ fn print_timings_tsv_header() {
     eprintln!("{TIMINGS_TSV_HEADER}");
 }
 
-fn format_rate(units_per_second: f64) -> String {
+fn write_rate(formatter: &mut std::fmt::Formatter<'_>, units_per_second: f64) -> std::fmt::Result {
     if units_per_second >= 100_000_000.0 {
-        format!("{:.0}M", units_per_second / 1_000_000.0)
+        write!(formatter, "{:.0}M", units_per_second / 1_000_000.0)
     } else if units_per_second >= 1_000_000.0 {
-        format!("{:.1}M", units_per_second / 1_000_000.0)
+        write!(formatter, "{:.1}M", units_per_second / 1_000_000.0)
     } else if units_per_second >= 10_000.0 {
-        format!("{:.0}k", units_per_second / 1_000.0)
+        write!(formatter, "{:.0}k", units_per_second / 1_000.0)
     } else if units_per_second >= 1_000.0 {
-        format!("{:.1}k", units_per_second / 1_000.0)
+        write!(formatter, "{:.1}k", units_per_second / 1_000.0)
     } else {
-        format!("{:.0}", units_per_second)
+        write!(formatter, "{:.0}", units_per_second)
     }
 }
 
-fn format_boundary_summary(phase: &PhaseTiming) -> Option<String> {
-    let flow = match (
-        phase.input_units,
-        phase.input_kind,
-        phase.output_units,
-        phase.output_kind,
-    ) {
-        (Some(input), Some(in_kind), Some(output), Some(out_kind)) => {
-            format!("{input} {in_kind} -> {output} {out_kind}")
+fn has_boundary_summary(phase: &PhaseTiming) -> bool {
+    (phase.input_units.is_some() && phase.input_kind.is_some())
+        || (phase.output_units.is_some() && phase.output_kind.is_some())
+}
+
+fn boundary_summary(phase: &PhaseTiming) -> impl std::fmt::Display + '_ {
+    std::fmt::from_fn(move |formatter| {
+        match (
+            phase.input_units,
+            phase.input_kind,
+            phase.output_units,
+            phase.output_kind,
+        ) {
+            (Some(input), Some(in_kind), Some(output), Some(out_kind)) => {
+                write!(formatter, "{input} {in_kind} -> {output} {out_kind}")?;
+            }
+            (Some(input), Some(in_kind), _, _) => {
+                write!(formatter, "{input} {in_kind}")?;
+            }
+            (_, _, Some(output), Some(out_kind)) => {
+                write!(formatter, "-> {output} {out_kind}")?;
+            }
+            _ => return Ok(()),
         }
-        (Some(input), Some(in_kind), _, _) => format!("{input} {in_kind}"),
-        (_, _, Some(output), Some(out_kind)) => format!("-> {output} {out_kind}"),
-        _ => return None,
-    };
-    if let (Some(input), Some(in_kind)) = (phase.input_units, phase.input_kind)
-        && input > 0
-        && phase.microseconds > 0
+        if let (Some(input), Some(in_kind)) = (phase.input_units, phase.input_kind)
+            && input > 0
+            && phase.microseconds > 0
+        {
+            let rate = (input as f64) * 1_000_000.0 / (phase.microseconds as f64);
+            formatter.write_str(", ")?;
+            write_rate(formatter, rate)?;
+            write!(formatter, " {in_kind}/s")?;
+        }
+        Ok(())
+    })
+}
+
+fn sanitize_tsv_field(value: &str) -> std::borrow::Cow<'_, str> {
+    if value
+        .bytes()
+        .any(|byte| matches!(byte, b'\t' | b'\n' | b'\r'))
     {
-        let rate = (input as f64) * 1_000_000.0 / (phase.microseconds as f64);
-        Some(format!("{flow}, {} {in_kind}/s", format_rate(rate)))
+        std::borrow::Cow::Owned(value.replace(['\t', '\n', '\r'], " "))
     } else {
-        Some(flow)
+        std::borrow::Cow::Borrowed(value)
     }
 }
 
-fn sanitize_tsv_field(value: &str) -> String {
-    if value.contains(['\t', '\n', '\r']) {
-        value.replace(['\t', '\n', '\r'], " ")
-    } else {
-        value.to_owned()
-    }
+fn opt_u64_or_dash(value: Option<u64>) -> impl std::fmt::Display {
+    std::fmt::from_fn(move |formatter| match value {
+        Some(units) => write!(formatter, "{units}"),
+        None => formatter.write_str("-"),
+    })
 }
 
 fn print_phases(scope: &str, timings: &CompileTimings) {
     for phase in timings.phases() {
-        if let Some(summary) = format_boundary_summary(phase) {
+        if has_boundary_summary(phase) {
             eprintln!(
-                "{:>10.3} ms  {scope} / {}  [n={}]  ({summary})",
+                "{:>10.3} ms  {scope} / {}  [n={}]  ({})",
                 phase.microseconds as f64 / 1_000.0,
                 phase.phase,
-                phase.measurements
+                phase.measurements,
+                boundary_summary(phase)
             );
         } else {
             eprintln!(
@@ -533,13 +556,9 @@ fn print_phases_tsv(scope: &str, timings: &CompileTimings) {
     let scope = sanitize_tsv_field(scope);
     for phase in timings.phases() {
         let stage = sanitize_tsv_field(&phase.phase);
-        let input_units = phase
-            .input_units
-            .map_or_else(|| "-".to_owned(), |units| units.to_string());
+        let input_units = opt_u64_or_dash(phase.input_units);
         let input_kind = phase.input_kind.unwrap_or("-");
-        let output_units = phase
-            .output_units
-            .map_or_else(|| "-".to_owned(), |units| units.to_string());
+        let output_units = opt_u64_or_dash(phase.output_units);
         let output_kind = phase.output_kind.unwrap_or("-");
         eprintln!(
             "{scope}\t{stage}\t{}\t{}\t{input_units}\t{input_kind}\t{output_units}\t{output_kind}",
@@ -630,26 +649,34 @@ fn read_process_resource_stats() -> ProcessResourceStats {
 fn print_process_stats(started: Instant, source_bytes: u64) {
     let elapsed_secs = started.elapsed().as_secs_f64();
     let res = read_process_resource_stats();
-    let mut parts = Vec::new();
+    let mut line = String::new();
+    let push_sep = |buf: &mut String| {
+        if !buf.is_empty() {
+            buf.push(' ');
+        }
+    };
     if source_bytes > 0 {
         if elapsed_secs > 0.0 {
             let mb_per_s = (source_bytes as f64) / (1_000_000.0 * elapsed_secs);
-            parts.push(format!("source_bytes={source_bytes} ({mb_per_s:.2} MB/s)"));
+            let _ = write!(line, "source_bytes={source_bytes} ({mb_per_s:.2} MB/s)");
         } else {
-            parts.push(format!("source_bytes={source_bytes}"));
+            let _ = write!(line, "source_bytes={source_bytes}");
         }
     }
     if let Some(kib) = res.peak_rss_kib {
-        parts.push(format!("peak_rss_kib={kib}"));
+        push_sep(&mut line);
+        let _ = write!(line, "peak_rss_kib={kib}");
     }
     if let Some(minflt) = res.minor_faults {
-        parts.push(format!("minor_faults={minflt}"));
+        push_sep(&mut line);
+        let _ = write!(line, "minor_faults={minflt}");
     }
     if let Some(majflt) = res.major_faults {
-        parts.push(format!("major_faults={majflt}"));
+        push_sep(&mut line);
+        let _ = write!(line, "major_faults={majflt}");
     }
-    if !parts.is_empty() {
-        eprintln!("Process stats: {}", parts.join(" "));
+    if !line.is_empty() {
+        eprintln!("Process stats: {line}");
     }
 }
 
@@ -685,15 +712,18 @@ fn format_psi_opt_summary(artifact: &terminal_codec::CanonicalTerminalArtifact) 
     } else {
         "enabled"
     };
-    let pass_names = if passes.is_empty() {
-        "none".to_owned()
-    } else {
-        passes
-            .iter()
-            .map(|pass| pass.name())
-            .collect::<Vec<_>>()
-            .join(",")
-    };
+    let pass_names = std::fmt::from_fn(move |formatter| {
+        if passes.is_empty() {
+            return formatter.write_str("none");
+        }
+        for (index, pass) in passes.iter().enumerate() {
+            if index > 0 {
+                formatter.write_str(",")?;
+            }
+            formatter.write_str(pass.name())?;
+        }
+        Ok(())
+    });
     let changed = opt.input_semantic() != opt.output_semantic();
     format!(
         "psi-opt opt={state} passes={pass_names} count={} changed={changed} optimization_bytes={} input_semantic={} output_semantic={} execution_identity={:?}",
@@ -729,17 +759,19 @@ fn format_published_summary(artifact: &terminal_codec::CanonicalTerminalArtifact
 }
 
 fn assumption_text(row: &installation_conditions::InstallationEnvironmentAssumption) -> String {
+    let sha256_hex = std::fmt::from_fn(|formatter| {
+        for byte in row.environment_description_sha256() {
+            write!(formatter, "{byte:02x}")?;
+        }
+        Ok(())
+    });
     format!(
-        "Caller assumption (not proof or observation): {}; entry {:?}; installation {:?}; target {}; Psi {}; environment SHA-256 {}; source {}; caller {}",
+        "Caller assumption (not proof or observation): {}; entry {:?}; installation {:?}; target {}; Psi {}; environment SHA-256 {sha256_hex}; source {}; caller {}",
         row.description(),
         row.entry(),
         row.installation(),
         row.profile().target_name(),
         row.psi().program_fingerprint,
-        row.environment_description_sha256()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect::<String>(),
         row.source_provenance(),
         row.caller_provenance()
     )
