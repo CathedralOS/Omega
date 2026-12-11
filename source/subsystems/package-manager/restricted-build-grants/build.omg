@@ -1,0 +1,10 @@
+use {omega}/build/dependency.omg;
+use restricted_build_grants_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_restricted_build_grants" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../foundation/wire" }));
+    _ = builder.tests.group::<|test|::RestrictedBuildGrantsTests::run, |test|::with_grant_bufs>();
+}

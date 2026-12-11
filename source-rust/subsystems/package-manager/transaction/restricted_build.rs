@@ -15,6 +15,10 @@ type Key = [u8; 32];
 pub(super) type Requests = Vec<(Key, String)>;
 
 pub(super) fn upsert_request(rows: &mut Requests, key: Key, text: String) {
+    if rows.last().is_some_and(|(last, _)| *last < key) {
+        rows.push((key, text));
+        return;
+    }
     match rows.binary_search_by_key(&key, |(existing, _)| *existing) {
         Ok(position) => rows[position].1 = text,
         Err(position) => rows.insert(position, (key, text)),
@@ -50,25 +54,25 @@ pub(crate) fn dependency_subject(
     let lineage =
         crate::review::render_build_lineage(origin.lineage, super::state::LIMITS.maximum_bytes)
             .map_err(|why| failure(why.to_string()))?;
-    let member = match origin.navigation {
+    let description = match origin.navigation {
         crate::resolution::source::PackageSourceNavigation::Root => {
             frame(&mut digest, b"root");
-            String::new()
+            format!("{} dependency {}", purpose.name(), lineage.trim_end())
         }
         crate::resolution::source::PackageSourceNavigation::Member(path) => {
             frame(&mut digest, b"member");
             frame(&mut digest, path.as_str().as_bytes());
-            format!(" member {:?}", path.as_str())
+            format!(
+                "{} dependency {} member {:?}",
+                purpose.name(),
+                lineage.trim_end(),
+                path.as_str()
+            )
         }
     };
     Ok(package_compilation::RestrictedBuildSubject::Dependency {
         digest: digest.finalize().into(),
-        description: format!(
-            "{} dependency {}{}",
-            purpose.name(),
-            lineage.trim_end(),
-            member
-        ),
+        description,
     })
 }
 
