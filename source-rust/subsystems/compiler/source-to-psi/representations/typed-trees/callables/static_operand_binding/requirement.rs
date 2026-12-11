@@ -53,10 +53,8 @@ pub fn prepare_requirement_in_scope(
         .scope(program)
         .filter(|scope| scope.declaration.symbol == owner.symbol)
         .ok_or(unserved("applied requirement changes its declaring trait"))?;
-    let parameters = program
-        .state_signature_type_parameters(requirement)
-        .to_vec();
-    if parameters.is_empty() && scope.keeps_declared_signatures(program) {
+    let param_count = program.state_signature_type_parameters(requirement).len();
+    if param_count == 0 && scope.keeps_declared_signatures(program) {
         return Ok(None);
     }
     if !program
@@ -67,50 +65,48 @@ pub fn prepare_requirement_in_scope(
             "a requirement application still has its own lifetime arguments",
         ));
     }
-    if parameters.len() != arguments.len() {
+    if param_count != arguments.len() {
         return Err(unserved(
             "a requirement application needs one argument for each declared binder",
         ));
     }
-    if program
+    let source_app = program
         .expression_table
-        .static_machine_application(application)
-        .registration_operation
-        != target
-    {
+        .static_machine_application(application);
+    if source_app.registration_operation != target {
         return Err(unserved(
             "a requirement application names a different registration operation",
         ));
     }
+    let lexical_owner = source_app.lexical_owner;
     let first_type = program.type_reference_table.type_reference_count();
     let trait_arguments = program
         .materialize_trait_application_arguments(environment)
         .map_err(unserved)?;
-    let lexical_owner = program
-        .expression_table
-        .static_machine_application(application)
-        .lexical_owner;
     if program
         .require_owned_application_operands(&trait_arguments, lexical_owner)
         .is_err()
     {
         return Ok(None);
     }
-    let supplying_owner = program
-        .expression_table
-        .static_machine_application(application)
-        .lexical_owner;
+    let parameters = if param_count == 0 {
+        Vec::new()
+    } else {
+        let (_, requirement) = program
+            .trait_machine_signature(target)
+            .ok_or(unserved("applied requirement lost its declaration"))?;
+        program
+            .state_signature_type_parameters(requirement)
+            .to_vec()
+    };
     let mut operands = Vec::with_capacity(parameters.len());
     for (parameter, argument) in parameters.iter().zip(arguments) {
-        operands.push(Operand::read(
-            program,
-            parameter,
-            argument,
-            supplying_owner,
-        )?);
+        operands.push(Operand::read(program, parameter, argument, lexical_owner)?);
     }
-    Operand::require_nominal_callbacks(program, &parameters, &operands, supplying_owner)?;
-    Operand::require_static_records(program, &parameters, &operands, supplying_owner)?;
+    if !parameters.is_empty() {
+        Operand::require_nominal_callbacks(program, &parameters, &operands, lexical_owner)?;
+        Operand::require_static_records(program, &parameters, &operands, lexical_owner)?;
+    }
     bind(program, application, &operands)?;
     let table = &mut program.expression_table;
     table
