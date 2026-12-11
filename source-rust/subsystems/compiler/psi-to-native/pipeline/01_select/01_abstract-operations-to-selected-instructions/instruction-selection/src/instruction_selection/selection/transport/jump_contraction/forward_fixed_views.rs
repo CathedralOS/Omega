@@ -74,27 +74,62 @@ fn inst_clobbers_view(
         || view_overlaps_units(physical, view, &inst.implicit_defs)
 }
 
+#[derive(Clone, Default)]
+enum VregFixedViews {
+    #[default]
+    Empty,
+    One(RegisterViewId),
+    Many(Vec<RegisterViewId>),
+}
+
+impl VregFixedViews {
+    fn push(&mut self, view: RegisterViewId) {
+        match self {
+            Self::Empty => *self = Self::One(view),
+            Self::One(existing) => {
+                if *existing != view {
+                    *self = Self::Many(vec![*existing, view]);
+                }
+            }
+            Self::Many(views) => {
+                if !views.contains(&view) {
+                    views.push(view);
+                }
+            }
+        }
+    }
+
+    fn as_slice(&self) -> &[RegisterViewId] {
+        match self {
+            Self::Empty => &[],
+            Self::One(view) => std::slice::from_ref(view),
+            Self::Many(views) => views.as_slice(),
+        }
+    }
+}
+
 fn record_vreg_fixed_view(
-    table: &mut [Vec<RegisterViewId>],
+    table: &mut [VregFixedViews],
     reg: VirtualRegisterId,
     view: RegisterViewId,
 ) {
-    if let Some(views) = table.get_mut(reg.0 as usize)
-        && !views.contains(&view)
-    {
+    if let Some(views) = table.get_mut(reg.0 as usize) {
         views.push(view);
     }
 }
 
 fn vreg_overlaps_view(
     physical: &ValidatedPhysicalRegisterModel,
-    table: &[Vec<RegisterViewId>],
+    table: &[VregFixedViews],
     reg: VirtualRegisterId,
     view: RegisterViewId,
 ) -> bool {
-    table
-        .get(reg.0 as usize)
-        .is_some_and(|views| views.iter().any(|&v| views_overlap(physical, v, view)))
+    table.get(reg.0 as usize).is_some_and(|views| {
+        views
+            .as_slice()
+            .iter()
+            .any(|&v| views_overlap(physical, v, view))
+    })
 }
 
 pub(crate) fn forward_fixed_views(
@@ -125,7 +160,7 @@ pub(crate) fn forward_fixed_views(
     let mut max_non_term_use_idx: Vec<Option<usize>> = vec![None; vreg_count];
     let mut single_fixed_use: Vec<Option<(usize, usize, RegisterViewId)>> = vec![None; vreg_count];
     let mut use_ambiguous = vec![false; vreg_count];
-    let mut vreg_fixed_views: Vec<Vec<RegisterViewId>> = vec![Vec::new(); vreg_count];
+    let mut vreg_fixed_views: Vec<VregFixedViews> = vec![VregFixedViews::Empty; vreg_count];
 
     for vreg in &function.virtual_registers {
         if let Some(view) = vreg.entry_fixed_view {
@@ -312,14 +347,16 @@ pub(crate) fn forward_fixed_views(
     }
 
     let mut rewrites: Vec<Rewrite> = Vec::new();
+    let mut fixed_sources: Vec<FixedSource> = Vec::new();
+    let mut aliases: Vec<FixedAlias> = Vec::new();
 
     for (b_idx, block) in function.blocks.iter().enumerate() {
         let block_len = block.instructions.len();
         if block_len < 2 {
             continue;
         }
-        let mut fixed_sources: Vec<FixedSource> = Vec::new();
-        let mut aliases: Vec<FixedAlias> = Vec::new();
+        fixed_sources.clear();
+        aliases.clear();
 
         if entry_has_no_preds && entry_idx == Some(b_idx) {
             for vreg in &function.virtual_registers {
@@ -481,7 +518,7 @@ pub(crate) fn forward_fixed_views(
                             fixed_sources.retain(|s| s.reg != def_reg);
                         }
                         if let Some(views) = vreg_fixed_views.get(def_reg.0 as usize) {
-                            for &fv in views {
+                            for &fv in views.as_slice() {
                                 if forwarded_view != Some(fv) {
                                     aliases.retain(|a| !views_overlap(physical, a.fixed_view, fv));
                                     fixed_sources
@@ -567,10 +604,12 @@ pub(crate) fn forward_fixed_views(
     let mut any_removed = false;
 
     let mut pos = 0usize;
+    let mut remove_indices: Vec<bool> = Vec::new();
     while pos < candidate_dead_copies.len() {
         let b_idx = candidate_dead_copies[pos].0;
         let block_len = function.blocks[b_idx].instructions.len();
-        let mut remove_indices = vec![false; block_len];
+        remove_indices.clear();
+        remove_indices.resize(block_len, false);
         let mut block_removed = false;
         while pos < candidate_dead_copies.len() && candidate_dead_copies[pos].0 == b_idx {
             let copy_idx = candidate_dead_copies[pos].1;
@@ -620,12 +659,14 @@ pub(crate) fn forward_fixed_views(
     }
 
     if !settlement_remaps.is_empty() {
+        settlement_remaps.sort_unstable_by_key(|(block_id, _)| *block_id);
         let contracts = std::sync::Arc::make_mut(&mut function.contracts);
         for settlement in &mut contracts.boundary_settlements {
-            if let Some((_, prefix)) = settlement_remaps
-                .iter()
-                .find(|(block_id, _)| *block_id == settlement.block)
-                && let Some(&mapped) = prefix.get(settlement.instruction_index as usize)
+            if let Ok(pos) =
+                settlement_remaps.binary_search_by_key(&settlement.block, |(block_id, _)| *block_id)
+                && let Some(&mapped) = settlement_remaps[pos]
+                    .1
+                    .get(settlement.instruction_index as usize)
             {
                 settlement.instruction_index = mapped;
             }
