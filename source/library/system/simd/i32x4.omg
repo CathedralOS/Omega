@@ -508,3 +508,14 @@ public machine dot_add_i8x16_lanes(
     asm { vsdot_add values, a.values, b.values, acc.values }
     |simd|::Lanes { values: values }
 }
+
+// Add each group of four unsigned-by-signed byte products, wrapping at 32 bits.
+public machine dot_add_u8_i8_x16(
+    acc: @|simd|::Lanes<i32, 4>,
+    a: @[u8; 16],
+    b: @[i8; 16]
+) -> |simd|::Lanes<i32, 4> {
+    mutable values: [i32; 4];
+    asm { vusdot_add values, a, b, acc.values }
+    |simd|::Lanes { values: values }
+}

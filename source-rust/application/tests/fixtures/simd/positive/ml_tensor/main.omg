@@ -1,0 +1,103 @@
+use {omega}/language/core/float/float.omg as flt;
+use {system}/simd/f32x8.omg as f32x8;
+use {system}/simd/i32x4.omg as i32x4;
+use {system}/simd/i32x8.omg as i32x8;
+use {system}/simd/simd.omg as simd;
+
+public machine main() crashes? Trap {
+    let acc: |simd|::Lanes<i32, 8> = |i32x8|::load(@[2147483647i32, -2147483648i32, 10i32, -20i32, 30i32, -40i32, 50i32, -60i32]);
+    let a: [i8; 32] = [
+        -128i8, -128i8, -128i8, -128i8, 127i8, 127i8, 127i8, 127i8,
+        1i8, 2i8, 3i8, 4i8, -1i8, -2i8, -3i8, -4i8,
+        0i8, 1i8, 0i8, 1i8, 100i8, -100i8, 100i8, -100i8,
+        64i8, 63i8, 62i8, 61i8, -128i8, 127i8, -1i8, 1i8
+    ];
+    let b: [i8; 32] = [
+        -128i8, -128i8, -128i8, -128i8, 127i8, 127i8, 127i8, 127i8,
+        4i8, 3i8, 2i8, 1i8, -128i8, 127i8, -1i8, 1i8,
+        11i8, 12i8, 13i8, 14i8, 1i8, 2i8, 3i8, 4i8,
+        -2i8, -3i8, -4i8, -5i8, -128i8, 127i8, -1i8, 1i8
+    ];
+    let u: [u8; 32] = [
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+        0u8, 1u8, 127u8, 128u8, 129u8, 254u8, 255u8, 0u8,
+        255u8, 0u8, 255u8, 0u8, 128u8, 128u8, 128u8, 128u8,
+        127u8, 127u8, 127u8, 127u8, 255u8, 1u8, 2u8, 3u8
+    ];
+    let a4: [u8; 16] = [
+        255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8, 255u8,
+        0u8, 1u8, 127u8, 128u8, 129u8, 254u8, 255u8, 0u8
+    ];
+    let b4: [i8; 16] = [
+        -128i8, -128i8, -128i8, -128i8, 127i8, 127i8, 127i8, 127i8,
+        4i8, 3i8, 2i8, 1i8, -128i8, 127i8, -1i8, 1i8
+    ];
+    let acc4: |simd|::Lanes<i32, 4> = |i32x8|::low(@acc);
+    let signed: |simd|::Lanes<i32, 8> = |i32x8|::dot_add_i8x32(@acc, @a, @b);
+    let mixed: |simd|::Lanes<i32, 8> = |i32x8|::dot_add_u8_i8_x32(@acc, @u, @b);
+    let mixed4: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_u8_i8_x16(@acc4, @a4, @b4);
+
+    let halves: |simd|::Lanes<u16, 8> = |simd|::Lanes { values: [1u16, 32768u16, 1023u16, 1024u16, 31744u16, 64512u16, 31745u16, 65109u16] };
+    let widened: |simd|::Lanes<f32, 8> = |f32x8|::from_f16x8(@halves);
+    let narrow_input: |simd|::Lanes<f32, 8> = |f32x8|::load(@[
+        |flt|::from_bits(855638016u32),
+        |flt|::from_bits(855638017u32),
+        |flt|::from_bits(947904512u32),
+        |flt|::from_bits(1065357312u32),
+        |flt|::from_bits(1065365504u32),
+        |flt|::from_bits(1199566847u32),
+        |flt|::from_bits(1199566848u32),
+        |flt|::from_bits(4286586880u32)
+    ]);
+    let narrowed: |simd|::Lanes<u16, 8> = |f32x8|::to_f16x8(@narrow_input);
+    let neg_zero: f32 = |flt|::from_bits(2147483648u32);
+    let qnan: f32 = |flt|::from_bits(2143289344u32);
+    let min_input: |simd|::Lanes<f32, 8> =
+        |f32x8|::load(@[0.0f32, qnan, 6.0f32, 4.0f32, neg_zero, 7.0f32, qnan, 8.0f32]);
+    let max_input: |simd|::Lanes<f32, 8> =
+        |f32x8|::load(@[neg_zero, qnan, -6.0f32, -4.0f32, 0.0f32, -7.0f32, qnan, -8.0f32]);
+    let ok: bool = |flt|::to_bits(|f32x8|::reduce_min(@min_input)) == 2147483648u32
+        && |flt|::to_bits(|f32x8|::reduce_max(@max_input)) == 0u32
+        && signed.values[0] == -2147418113i32
+        && signed.values[1] == -2147419132i32
+        && signed.values[2] == 30i32
+        && signed.values[3] == -147i32
+        && signed.values[4] == 56i32
+        && signed.values[5] == -240i32
+        && signed.values[6] == -820i32
+        && signed.values[7] == 32455i32
+        && mixed.values[0] == 2147353087i32
+        && mixed.values[1] == -2147354108i32
+        && mixed.values[2] == 395i32
+        && mixed.values[3] == 15471i32
+        && mixed.values[4] == 6150i32
+        && mixed.values[5] == 1240i32
+        && mixed.values[6] == -1728i32
+        && mixed.values[7] == -32572i32
+        && mixed4.values[0] == 2147353087i32
+        && mixed4.values[1] == -2147354108i32
+        && mixed4.values[2] == 395i32
+        && mixed4.values[3] == 15471i32
+        && |flt|::to_bits(widened.values[0]) == 864026624u32
+        && |flt|::to_bits(widened.values[1]) == 2147483648u32
+        && |flt|::to_bits(widened.values[2]) == 947896320u32
+        && |flt|::to_bits(widened.values[3]) == 947912704u32
+        && |flt|::to_bits(widened.values[4]) == 2139095040u32
+        && |flt|::to_bits(widened.values[5]) == 4286578688u32
+        && |flt|::to_bits(widened.values[6]) == 2143297536u32
+        && |flt|::to_bits(widened.values[7]) == 4291469312u32
+        && narrowed.values[0] == 0u16
+        && narrowed.values[1] == 1u16
+        && narrowed.values[2] == 1024u16
+        && narrowed.values[3] == 15360u16
+        && narrowed.values[4] == 15362u16
+        && narrowed.values[5] == 31743u16
+        && narrowed.values[6] == 31744u16
+        && narrowed.values[7] == 65025u16;
+    transition ok {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}

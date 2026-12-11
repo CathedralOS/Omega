@@ -8259,3 +8259,16 @@ fn castagnoli_vectors_and_parallel_bit_masks_match_psi() {
     let source = include_str!("../../fixtures/simd/positive/crc32c_and_bit_masks/main.omg");
     assert_silent_return_under_each_selection(source);
 }
+
+#[test]
+fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
+    let source = include_str!("../../fixtures/simd/positive/ml_tensor/main.omg");
+    assert_silent_return_under_each_selection(source);
+    let scratch = project_source(source);
+    let (output, report) = observations::run(
+        &scratch,
+        &["build", "--target", "linux_arm64"],
+        &["build.omg"],
+    );
+    assert!(output.status.success(), "{report}");
+}

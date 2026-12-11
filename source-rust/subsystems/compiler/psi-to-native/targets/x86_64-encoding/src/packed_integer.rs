@@ -373,6 +373,11 @@ pub enum Instruction {
         left_xmm: u8,
         right_xmm: u8,
     },
+    Vpmaddubsw {
+        destination_xmm: u8,
+        left_xmm: u8,
+        right_xmm: u8,
+    },
     Vpmulhw {
         destination_xmm: u8,
         left_xmm: u8,
@@ -815,6 +820,14 @@ pub enum Instruction {
         source_xmm: u8,
     },
     Vsqrtpd {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    Vcvtph2ps {
+        destination_xmm: u8,
+        source_xmm: u8,
+    },
+    Vcvtps2ph {
         destination_xmm: u8,
         source_xmm: u8,
     },

@@ -154,6 +154,7 @@ machine_semantic_kinds! {
     { fixed PackedStore128 },
     { fixed PackedUdotAddU8x16ToU32x4 },
     { fixed PackedSdotAddI8x16ToI32x4 },
+    { fixed PackedUsdotAddU8I8x16ToI32x4 },
     { fixed PackedLoad64ZeroExtend },
     { fixed PackedStore64 },
     { fixed PackedLoad32ZeroExtend },
@@ -193,6 +194,8 @@ machine_semantic_kinds! {
     { fixed PackedSqrtF32x4Reg },
     { fixed PackedSqrtF64x2Reg },
     { fixed PackedConvertI32x4ToF32x4Reg },
+    { fixed PackedConvertF16x4ToF32x4Reg },
+    { fixed PackedConvertF32x4ToF16x4Reg },
     { fixed PackedConvertF32x4ToI32x4SaturatingReg },
     { fixed PackedAlignRightBytesU8x16Reg },
     { fixed PackedShiftLeftI16x8Reg },
@@ -459,6 +462,7 @@ machine_semantic_kinds! {
     { fixed PackedWidenMulAddU8x8ToU16x8Reg },
     { fixed PackedUdotAddU8x16ToU32x4Reg },
     { fixed PackedSdotAddI8x16ToI32x4Reg },
+    { fixed PackedUsdotAddU8I8x16ToI32x4Reg },
     { fixed PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg },
     { fixed PackedCmpGeU16x8Reg },
     { fixed PackedCmpGtU16x8Reg },
@@ -822,6 +826,7 @@ pub enum MachineAlternativeFamily {
     PackedStore128,
     PackedUdotAddU8x16ToU32x4,
     PackedSdotAddI8x16ToI32x4,
+    PackedUsdotAddU8I8x16ToI32x4,
     PackedLoad64ZeroExtend,
     PackedStore64,
     PackedLoad32ZeroExtend,
@@ -861,6 +866,8 @@ pub enum MachineAlternativeFamily {
     PackedSqrtF32x4Reg,
     PackedSqrtF64x2Reg,
     PackedConvertI32x4ToF32x4Reg,
+    PackedConvertF16x4ToF32x4Reg,
+    PackedConvertF32x4ToF16x4Reg,
     PackedConvertF32x4ToI32x4SaturatingReg,
     PackedAlignRightBytesU8x16Reg,
     PackedShiftLeftI16x8Reg,
@@ -1127,6 +1134,7 @@ pub enum MachineAlternativeFamily {
     PackedWidenMulAddU8x8ToU16x8Reg,
     PackedUdotAddU8x16ToU32x4Reg,
     PackedSdotAddI8x16ToI32x4Reg,
+    PackedUsdotAddU8I8x16ToI32x4Reg,
     PackedRoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturatingReg,
     PackedCmpGeU16x8Reg,
     PackedCmpGtU16x8Reg,
@@ -1356,7 +1364,11 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedUdotAddU8x16ToU32x4 => Self::PackedUdotAddU8x16ToU32x4,
             MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg => Self::PackedUdotAddU8x16ToU32x4Reg,
             MachineSemanticKind::PackedSdotAddI8x16ToI32x4 => Self::PackedSdotAddI8x16ToI32x4,
+            MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4 => Self::PackedUsdotAddU8I8x16ToI32x4,
             MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg => Self::PackedSdotAddI8x16ToI32x4Reg,
+            MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4Reg => {
+                Self::PackedUsdotAddU8I8x16ToI32x4Reg
+            }
             MachineSemanticKind::PackedSubI16x8 => Self::PackedSubI16x8,
             MachineSemanticKind::PackedShuffleI16x8 => Self::PackedShuffleI16x8,
             MachineSemanticKind::PackedShuffleGeneralI16x8 => Self::PackedShuffleGeneralI16x8,
@@ -1443,6 +1455,8 @@ impl From<MachineSemanticKind> for MachineAlternativeFamily {
             MachineSemanticKind::PackedSqrtF32x4Reg => Self::PackedSqrtF32x4Reg,
             MachineSemanticKind::PackedSqrtF64x2Reg => Self::PackedSqrtF64x2Reg,
             MachineSemanticKind::PackedConvertI32x4ToF32x4Reg => Self::PackedConvertI32x4ToF32x4Reg,
+            MachineSemanticKind::PackedConvertF16x4ToF32x4Reg => Self::PackedConvertF16x4ToF32x4Reg,
+            MachineSemanticKind::PackedConvertF32x4ToF16x4Reg => Self::PackedConvertF32x4ToF16x4Reg,
             MachineSemanticKind::PackedConvertF32x4ToI32x4SaturatingReg => {
                 Self::PackedConvertF32x4ToI32x4SaturatingReg
             }

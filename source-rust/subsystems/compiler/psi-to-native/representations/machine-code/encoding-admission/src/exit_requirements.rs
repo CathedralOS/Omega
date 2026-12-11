@@ -1021,7 +1021,8 @@ fn validate_non_return_effects(
             | SelectedInstructionKind::PackedBitSelectF32x4
             | SelectedInstructionKind::PackedTableLookup2U8x16
             | SelectedInstructionKind::PackedUdotAddU8x16ToU32x4
-            | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4,
+            | SelectedInstructionKind::PackedSdotAddI8x16ToI32x4
+            | SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4,
             MachineEncodedMemoryEffect::PackedTernary16BytesV1 {
                 a_pointer_operand: 0,
                 b_pointer_operand: 1,

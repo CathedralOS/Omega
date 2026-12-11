@@ -599,6 +599,8 @@ fn encoded_effects(
         | Semantic::PackedSqrtF32x4Reg
         | Semantic::PackedSqrtF64x2Reg
         | Semantic::PackedConvertI32x4ToF32x4Reg
+        | Semantic::PackedConvertF16x4ToF32x4Reg
+        | Semantic::PackedConvertF32x4ToF16x4Reg
         | Semantic::CopyI64
         | Semantic::ZeroExtendU8
         | Semantic::ZeroExtendU16
@@ -734,7 +736,8 @@ fn encoded_effects(
         Semantic::PackedClmulXorU64x2Reg
         | Semantic::PackedTableLookup2U8x16Reg
         | Semantic::PackedUdotAddU8x16ToU32x4Reg
-        | Semantic::PackedSdotAddI8x16ToI32x4Reg => {
+        | Semantic::PackedSdotAddI8x16ToI32x4Reg
+        | Semantic::PackedUsdotAddU8I8x16ToI32x4Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             effects.implicit_unit_clobbers = cached.xmm0_5.clone();
             effects
@@ -1130,6 +1133,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSqrtF32x4Reg
         | Semantic::PackedSqrtF64x2Reg
         | Semantic::PackedConvertI32x4ToF32x4Reg => crate::encoder_resolved(4, Some(5)),
+        Semantic::PackedConvertF16x4ToF32x4Reg => Size::ExactBytes(5),
+        Semantic::PackedConvertF32x4ToF16x4Reg => Size::ExactBytes(6),
         Semantic::PackedConvertF32x4ToI32x4SaturatingReg => crate::encoder_resolved(50, Some(56)),
         Semantic::PackedMinF32x4Reg
         | Semantic::PackedMaxF32x4Reg
@@ -1176,6 +1181,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::PackedTableLookup2U8x16Reg => crate::encoder_resolved(80, Some(120)),
         Semantic::PackedUdotAddU8x16ToU32x4Reg => crate::encoder_resolved(48, Some(72)),
         Semantic::PackedSdotAddI8x16ToI32x4Reg => crate::encoder_resolved(64, Some(96)),
+        Semantic::PackedUsdotAddU8I8x16ToI32x4Reg => crate::encoder_resolved(36, Some(64)),
         Semantic::PackedShuffleGeneralI16x8Reg => crate::encoder_resolved(84, Some(101)),
         Semantic::PackedMulI16x8Reg
         | Semantic::PackedBitOrU8x16Reg

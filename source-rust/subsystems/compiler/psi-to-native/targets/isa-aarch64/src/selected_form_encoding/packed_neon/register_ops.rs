@@ -960,6 +960,58 @@ pub(super) fn encode(
                 Trap::NeverV1,
             ))
         }
+        Kind::PackedConvertF16x4ToF32x4Reg | Kind::PackedConvertF32x4ToF16x4Reg => {
+            let widen = kind == Kind::PackedConvertF16x4ToF32x4Reg;
+            let family = if widen {
+                Fam::PackedConvertF16x4ToF32x4Reg
+            } else {
+                Fam::PackedConvertF32x4ToF16x4Reg
+            };
+            check_alt(physical, alternative, family)?;
+            let &[src, dst] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let src = resolve_vec(physical, src)?;
+            let dst = resolve_vec(physical, dst)?;
+            let conversion = if widen { 0x0e21_7800 } else { 0x0e21_6800 };
+            let words = [
+                0xd53b_4409, // mrs x9, fpcr
+                0xd51b_441f, // msr fpcr, xzr: IEEE half, nearest-even, no flushing
+                neon_rr(conversion, dst, src),
+                0xd51b_4409, // msr fpcr, x9
+            ];
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0],
+                vec![1],
+                &["x9"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
+        Kind::PackedUsdotAddU8I8x16ToI32x4Reg => {
+            check_alt(physical, alternative, Fam::PackedUsdotAddU8I8x16ToI32x4Reg)?;
+            let &[a_id, b_id, acc_id, dst_id] = operands else {
+                return Err(Error::OperandCountMismatch);
+            };
+            let a = resolve_vec(physical, a_id)?;
+            let b = resolve_vec(physical, b_id)?;
+            let acc = resolve_vec(physical, acc_id)?;
+            let dst = resolve_vec(physical, dst_id)?;
+            let mut free = (26..=31).filter(|q| ![a, b, acc].contains(q));
+            let scratch = std::array::from_fn(|_| free.next().expect("three scratch registers"));
+            let words = super::mixed_dot_words(a, b, acc, dst, scratch);
+            Ok(make_encoded(
+                &words,
+                operands,
+                vec![0, 1, 2],
+                vec![3],
+                &["q26", "q27", "q28", "q29", "q30", "q31"],
+                MemEff::NoneV1,
+                Trap::NeverV1,
+            ))
+        }
         Kind::PackedUdotAddU8x16ToU32x4Reg | Kind::PackedSdotAddI8x16ToI32x4Reg => {
             let signed = kind == Kind::PackedSdotAddI8x16ToI32x4Reg;
             let fam = if signed {

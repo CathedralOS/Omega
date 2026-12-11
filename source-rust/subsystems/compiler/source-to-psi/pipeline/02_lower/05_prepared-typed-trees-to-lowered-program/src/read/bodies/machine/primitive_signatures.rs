@@ -258,6 +258,10 @@ impl<'t> Program<'t> {
             ) && signature.parameters.len() == 3
                 && signature.parameters[0] == signature.parameters[1]
                 && signature.result.as_ref() == Some(&signature.parameters[2]))
+            || (primitive
+                == language_core::sealed_intrinsics::PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4
+                && signature.parameters.len() == 3
+                && signature.result.as_ref() == Some(&signature.parameters[2]))
             || signature
                 .parameters
                 .windows(2)
@@ -439,6 +443,9 @@ impl<'t> Program<'t> {
                         | language_core::sealed_intrinsics::PackedIntegerPrimitive::SdotAddI8x16ToI32x4
                 ) && inputs == 3
                     && signature.parameters[0] == signature.parameters[1]
+                    && signature.result.as_ref() == Some(&signature.parameters[2]))
+                || (primitive == language_core::sealed_intrinsics::PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4
+                    && inputs == 3
                     && signature.result.as_ref() == Some(&signature.parameters[2]))
                 || signature.parameters[..inputs]
                     .windows(2)

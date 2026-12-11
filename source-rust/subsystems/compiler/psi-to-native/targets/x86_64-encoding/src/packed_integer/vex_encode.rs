@@ -200,6 +200,11 @@ impl Instruction {
                 left_xmm,
                 right_xmm,
             } => reg_bin(1, 0xd5, destination_xmm, left_xmm, right_xmm),
+            Self::Vpmaddubsw {
+                destination_xmm,
+                left_xmm,
+                right_xmm,
+            } => reg_bin(2, 0x04, destination_xmm, left_xmm, right_xmm),
             Self::Vpmulhw {
                 destination_xmm,
                 left_xmm,
@@ -1037,6 +1042,36 @@ impl Instruction {
                 rm: source_xmm,
                 mem_disp: None,
                 imm8: None,
+            }),
+            Self::Vcvtph2ps {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                is_256: false,
+                map: 2,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x13,
+                reg: destination_xmm,
+                rm: source_xmm,
+                mem_disp: None,
+                imm8: None,
+            }),
+            Self::Vcvtps2ph {
+                destination_xmm,
+                source_xmm,
+            } => Some(VexSpec {
+                is_256: false,
+                map: 3,
+                pp: 1,
+                w: false,
+                vvvv: 0,
+                opcode: 0x1d,
+                reg: source_xmm,
+                rm: destination_xmm,
+                mem_disp: None,
+                imm8: Some(0), // Round nearest, ties to even.
             }),
             Self::Vcvtdq2ps {
                 destination_xmm,

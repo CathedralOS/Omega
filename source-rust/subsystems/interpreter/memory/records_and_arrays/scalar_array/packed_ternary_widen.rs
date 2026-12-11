@@ -152,7 +152,8 @@ impl TerminalExecution<'_> {
                 )?;
                 self.scalar_array_values.publish(result.place, snapshot)
             }
-            PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => {
+            PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4
+            | PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => {
                 let third_check = |ty| {
                     terminal_semantics::packed_integer_ternary_array_type(
                         types.values(),
@@ -161,14 +162,22 @@ impl TerminalExecution<'_> {
                         PackedArrayRole::ThirdInput,
                     )
                 };
-                let av: [i64; 16] = self.packed_input_i64_lanes(a, input_check)?;
-                let bv: [i64; 16] = self.packed_input_i64_lanes(b, input_check)?;
+                let right_check = |ty| {
+                    terminal_semantics::packed_integer_ternary_array_type(
+                        types.values(),
+                        ty,
+                        op,
+                        PackedArrayRole::RightInput,
+                    )
+                };
+                let av: [i16; 16] = self.packed_input_lanes(a, input_check)?;
+                let bv: [i16; 16] = self.packed_input_lanes(b, right_check)?;
                 let cv: [i64; 4] = self.packed_input_i64_lanes(c, third_check)?;
                 let elements = (0..4).map(|lane| {
                     let base = lane * 4;
                     let mut sum = cv[lane] as i32;
                     for k in 0..4 {
-                        let prod = i32::from(av[base + k] as i8) * i32::from(bv[base + k] as i8);
+                        let prod = i32::from(av[base + k]) * i32::from(bv[base + k]);
                         sum = sum.wrapping_add(prod);
                     }
                     Ok(TerminalScalarValue::Integer {
@@ -964,6 +973,8 @@ impl TerminalExecution<'_> {
                 | StoreLeF32x4
                 | LoadLeF64x2
                 | StoreLeF64x2
+                | ConvertF16x4ToF32x4
+                | ConvertF32x4ToF16x4
         ) {
             return None;
         }
@@ -994,6 +1005,35 @@ impl TerminalExecution<'_> {
             )
         };
         let values: Vec<TerminalScalarValue> = match op {
+            ConvertF16x4ToF32x4 => {
+                let lanes: [u64; 4] = self.packed_input_u64_lanes(source, |ty| {
+                    let semantic_vocabulary::ScalarType::Integer(integer) = input_check(ty)? else {
+                        return None;
+                    };
+                    Some(integer)
+                })?;
+                lanes
+                    .into_iter()
+                    .map(|lane| {
+                        TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(half_to_single(
+                            lane as u16,
+                        )))
+                    })
+                    .collect()
+            }
+            ConvertF32x4ToF16x4 => {
+                let semantic_vocabulary::ScalarType::Integer(result_int) = result_scalar else {
+                    return Err(malformed());
+                };
+                let lanes = self.packed_input_f32_vec(source, 4, input_check)?;
+                lanes
+                    .into_iter()
+                    .map(|lane| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Unsigned(u128::from(single_to_half(lane.to_bits()))),
+                    })
+                    .collect()
+            }
             AbsF32x4 => {
                 let a = self.packed_input_f32_vec(source, 4, input_check)?;
                 a.into_iter()
@@ -1615,5 +1655,80 @@ pub(super) fn ieee_max_num_f64(a: f64, b: f64) -> f64 {
         a
     } else {
         b
+    }
+}
+
+// Convert IEEE encodings directly so the result is independent of host rounding and denormal modes.
+fn half_to_single(bits: u16) -> u32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exponent = u32::from((bits >> 10) & 31);
+    let fraction = u32::from(bits & 1023);
+    match (exponent, fraction) {
+        (0, 0) => sign,
+        (0, fraction) => {
+            let top = 31 - fraction.leading_zeros();
+            sign | ((103 + top) << 23) | ((fraction << (23 - top)) & 0x7f_ffff)
+        }
+        (31, 0) => sign | 0x7f80_0000,
+        (31, fraction) => sign | 0x7fc0_0000 | (fraction << 13),
+        _ => sign | ((exponent + 112) << 23) | (fraction << 13),
+    }
+}
+
+fn single_to_half(bits: u32) -> u16 {
+    let sign = ((bits >> 16) as u16) & 0x8000;
+    let exponent = ((bits >> 23) & 255) as i32 - 127;
+    let fraction = bits & 0x7f_ffff;
+    let round_even = |value: u32, shift: u32| {
+        let halfway = 1 << (shift - 1);
+        let retained = value >> shift;
+        (value + halfway - 1 + (retained & 1)) >> shift
+    };
+    let magnitude = match exponent {
+        128 if fraction != 0 => 0x7e00 | (fraction >> 13),
+        16.. => 0x7c00,
+        -14..=15 => (((exponent + 15) as u32) << 10) + round_even(fraction, 13),
+        -25..=-15 => round_even(0x80_0000 | fraction, (-exponent - 1) as u32),
+        _ => 0,
+    };
+    sign | magnitude as u16
+}
+
+#[cfg(test)]
+mod half_tests {
+    use super::{half_to_single, single_to_half};
+
+    #[test]
+    fn binary16_round_trip_preserves_values_and_quiets_nan() {
+        for bits in 0..=u16::MAX {
+            let expected = if bits & 0x7fff > 0x7c00 {
+                bits | 0x0200
+            } else {
+                bits
+            };
+            assert_eq!(single_to_half(half_to_single(bits)), expected, "{bits:04x}");
+        }
+    }
+
+    #[test]
+    fn binary16_nearest_even_at_subnormal_normal_and_overflow_boundaries() {
+        for (input, expected) in [
+            (0x3300_0000, 0x0000),
+            (0x3300_0001, 0x0001),
+            (0xb300_0000, 0x8000),
+            (0x3380_0000, 0x0001),
+            (0x387f_e000, 0x0400),
+            (0x3f80_1000, 0x3c00),
+            (0x3f80_3000, 0x3c02),
+            (0x477f_efff, 0x7bff),
+            (0x477f_f000, 0x7c00),
+            (0xff80_0000, 0xfc00),
+            (0xff80_2000, 0xfe01),
+        ] {
+            assert_eq!(single_to_half(input), expected, "{input:08x}");
+        }
+        assert_eq!(half_to_single(0x0001), 0x3380_0000);
+        assert_eq!(half_to_single(0x8000), 0x8000_0000);
+        assert_eq!(half_to_single(0xfe01), 0xffc0_2000);
     }
 }

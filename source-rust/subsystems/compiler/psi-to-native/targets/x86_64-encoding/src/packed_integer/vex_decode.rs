@@ -659,6 +659,20 @@ impl Instruction {
                     },
                     after_modrm,
                 ),
+                (2, 1, false, 0x13) if vvvv == 0 => (
+                    Self::Vcvtph2ps {
+                        destination_xmm: reg,
+                        source_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (3, 1, false, 0x1d) if vvvv == 0 && after_modrm.first() == Some(&0) => (
+                    Self::Vcvtps2ph {
+                        destination_xmm: rm,
+                        source_xmm: reg,
+                    },
+                    &after_modrm[1..],
+                ),
                 (1, 0, false, 0x5b) if vvvv == 0 => (
                     Self::Vcvtdq2ps {
                         destination_xmm: reg,
@@ -722,6 +736,14 @@ impl Instruction {
                 ),
                 (1, 1, false, 0xd5) => (
                     Self::Vpmullw {
+                        destination_xmm: reg,
+                        left_xmm: vvvv,
+                        right_xmm: rm,
+                    },
+                    after_modrm,
+                ),
+                (2, 1, false, 0x04) => (
+                    Self::Vpmaddubsw {
                         destination_xmm: reg,
                         left_xmm: vvvv,
                         right_xmm: rm,

@@ -1645,6 +1645,8 @@ pub(super) fn spec(
         | Kind::PackedSqrtF32x4Reg
         | Kind::PackedSqrtF64x2Reg
         | Kind::PackedConvertI32x4ToF32x4Reg
+        | Kind::PackedConvertF16x4ToF32x4Reg
+        | Kind::PackedConvertF32x4ToF16x4Reg
         | Kind::PackedShiftRightArithmeticI16x8Reg { .. }
         | Kind::PackedShiftLeftU32x4Reg { .. }
         | Kind::PackedShiftRightArithmeticI32x4Reg { .. }

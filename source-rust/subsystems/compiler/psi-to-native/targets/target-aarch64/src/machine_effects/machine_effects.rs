@@ -362,6 +362,7 @@ fn declaration(
                 | MachineSemanticKind::PackedTableLookup2U8x16
                 | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
                 | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
+                | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4
         ) {
             MachineMemoryEffect::PackedTernary16BytesV1
         } else if matches!(
@@ -523,6 +524,7 @@ fn declaration(
                 | MachineSemanticKind::PackedTableLookup2U8x16
                 | MachineSemanticKind::PackedUdotAddU8x16ToU32x4
                 | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
+                | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4
                 | MachineSemanticKind::PackedAbsDiffI16x8
                 | MachineSemanticKind::PackedMulI16x8
                 | MachineSemanticKind::PackedTblU8x16
@@ -1342,7 +1344,8 @@ fn encoded_effects(
         | S::PackedBitSelectF32x4
         | S::PackedTableLookup2U8x16
         | S::PackedUdotAddU8x16ToU32x4
-        | S::PackedSdotAddI8x16ToI32x4 => {
+        | S::PackedSdotAddI8x16ToI32x4
+        | S::PackedUsdotAddU8I8x16ToI32x4 => {
             let mut effects = memory(
                 vec![0, 1, 2, 3],
                 vec![],
@@ -1356,6 +1359,11 @@ fn encoded_effects(
             let mut clobbers = units("q0")?;
             clobbers.extend(units("q1")?);
             clobbers.extend(units("q2")?);
+            if semantic == S::PackedUsdotAddU8I8x16ToI32x4 {
+                clobbers.extend(units("q3")?);
+                clobbers.extend(units("q4")?);
+                clobbers.extend(units("q5")?);
+            }
             if matches!(
                 semantic,
                 S::PackedUdotAddU8x16ToU32x4 | S::PackedSdotAddI8x16ToI32x4
@@ -1642,6 +1650,22 @@ fn encoded_effects(
         | S::PackedWidenMulAddU8x8ToU16x8Reg => {
             let mut effects = plain(vec![0, 1, 2], vec![3]);
             effects.implicit_unit_clobbers = units("q31")?;
+            effects
+        }
+        S::PackedConvertF16x4ToF32x4Reg | S::PackedConvertF32x4ToF16x4Reg => {
+            let mut effects = plain(vec![0], vec![1]);
+            effects.implicit_unit_clobbers = units("x9")?;
+            effects
+        }
+        S::PackedUsdotAddU8I8x16ToI32x4Reg => {
+            let mut effects = plain(vec![0, 1, 2], vec![3]);
+            let mut clobbers = Vec::new();
+            for name in ["q26", "q27", "q28", "q29", "q30", "q31"] {
+                clobbers.extend(units(name)?);
+            }
+            clobbers.sort_unstable();
+            clobbers.dedup();
+            effects.implicit_unit_clobbers = clobbers;
             effects
         }
         S::PackedUdotAddU8x16ToU32x4Reg | S::PackedSdotAddI8x16ToI32x4Reg => {
@@ -2089,6 +2113,12 @@ fn size(semantic: MachineSemanticKind, has_dotprod: bool) -> MachineSizeKnowledg
         MachineSemanticKind::ZeroBytes => MachineSizeKnowledge::ExactBytes(124),
         MachineSemanticKind::PackedLoad128Pair | MachineSemanticKind::PackedStore128Pair => {
             MachineSizeKnowledge::ExactBytes(4)
+        }
+        MachineSemanticKind::PackedConvertF16x4ToF32x4Reg
+        | MachineSemanticKind::PackedConvertF32x4ToF16x4Reg => MachineSizeKnowledge::ExactBytes(16),
+        MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4 => MachineSizeKnowledge::ExactBytes(56),
+        MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4Reg => {
+            MachineSizeKnowledge::ExactBytes(40)
         }
         MachineSemanticKind::PackedUdotAddU8x16ToU32x4
         | MachineSemanticKind::PackedSdotAddI8x16ToI32x4 => {

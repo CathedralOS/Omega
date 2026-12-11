@@ -113,6 +113,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedTableLookup2U8x16
             | Semantic::PackedUdotAddU8x16ToU32x4
             | Semantic::PackedSdotAddI8x16ToI32x4
+            | Semantic::PackedUsdotAddU8I8x16ToI32x4
             | Semantic::PackedAbsDiffI16x8
             | Semantic::PackedMulHighRoundScaleI16x8
             | Semantic::PackedMulI16x8
@@ -403,7 +404,8 @@ pub(super) fn declaration(
         ),
         Semantic::PackedTableLookup2U8x16
         | Semantic::PackedUdotAddU8x16ToU32x4
-        | Semantic::PackedSdotAddI8x16ToI32x4 => (
+        | Semantic::PackedSdotAddI8x16ToI32x4
+        | Semantic::PackedUsdotAddU8I8x16ToI32x4 => (
             MachineMemoryEffect::PackedTernary16BytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2, 3],
@@ -417,6 +419,7 @@ pub(super) fn declaration(
             match semantic {
                 Semantic::PackedTableLookup2U8x16 => crate::encoder_resolved(96, Some(140)),
                 Semantic::PackedUdotAddU8x16ToU32x4 => crate::encoder_resolved(64, Some(100)),
+                Semantic::PackedUsdotAddU8I8x16ToI32x4 => crate::encoder_resolved(48, Some(96)),
                 _ => crate::encoder_resolved(80, Some(124)),
             },
         ),

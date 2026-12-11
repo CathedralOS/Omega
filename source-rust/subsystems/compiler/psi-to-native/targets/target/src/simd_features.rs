@@ -73,6 +73,14 @@ pub const fn packed_primitive_features(
     let pmull = Aarch64FeatureSet::from_feature(Arm::Pmull);
 
     match primitive {
+        P::ConvertF16x4ToF32x4 | P::ConvertF32x4ToF16x4 => SimdTargetFeatureRequirement {
+            x86_64: X86FeatureSet::from_feature(X86::F16c),
+            aarch64: neon,
+        },
+        P::UsdotAddU8I8x16ToI32x4 => SimdTargetFeatureRequirement {
+            x86_64: avx,
+            aarch64: neon,
+        },
         // Baseline 128-bit integer and binary32 arithmetic / bitwise / unpack / compare / pack.
         P::WrappingAddI16x8
         | P::WrappingSubI16x8

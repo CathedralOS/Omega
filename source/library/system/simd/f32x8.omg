@@ -405,3 +405,46 @@ public machine reduce_sum(
     asm { hsum_f32x8 out, input.values }
     out[0]
 }
+
+public machine reduce_min(input: @|simd|::Lanes<f32, 8>) -> f32 {
+    let lo: |simd|::Lanes<f32, 4> = low(input);
+    let hi: |simd|::Lanes<f32, 4> = high(input);
+    let paired: |simd|::Lanes<f32, 4> = |f32x4|::min(@lo, @hi);
+    |f32x4|::reduce_min(@paired)
+}
+
+public machine reduce_max(input: @|simd|::Lanes<f32, 8>) -> f32 {
+    let lo: |simd|::Lanes<f32, 4> = low(input);
+    let hi: |simd|::Lanes<f32, 4> = high(input);
+    let paired: |simd|::Lanes<f32, 4> = |f32x4|::max(@lo, @hi);
+    |f32x4|::reduce_max(@paired)
+}
+
+// Widen eight IEEE binary16 encodings, quieting signaling NaNs.
+public machine from_f16x8(input: @|simd|::Lanes<u16, 8>) -> |simd|::Lanes<f32, 8> {
+    let lo: [u16; 4] = [input.values[0], input.values[1], input.values[2], input.values[3]];
+    let hi: [u16; 4] = [input.values[4], input.values[5], input.values[6], input.values[7]];
+    mutable lo_values: [f32; 4];
+    mutable hi_values: [f32; 4];
+    asm { vcvtph2ps lo_values, lo }
+    asm { vcvtph2ps hi_values, hi }
+    let lo_out: |simd|::Lanes<f32, 4> = |simd|::Lanes { values: lo_values };
+    let hi_out: |simd|::Lanes<f32, 4> = |simd|::Lanes { values: hi_values };
+    from_halves(@lo_out, @hi_out)
+}
+
+// Narrow to IEEE binary16 encodings with round-to-nearest, ties-to-even.
+public machine to_f16x8(input: @|simd|::Lanes<f32, 8>) -> |simd|::Lanes<u16, 8> {
+    let lo: |simd|::Lanes<f32, 4> = low(input);
+    let hi: |simd|::Lanes<f32, 4> = high(input);
+    mutable lo_values: [u16; 4];
+    mutable hi_values: [u16; 4];
+    asm { vcvtps2ph lo_values, lo.values }
+    asm { vcvtps2ph hi_values, hi.values }
+    |simd|::Lanes {
+        values: [
+            lo_values[0], lo_values[1], lo_values[2], lo_values[3],
+            hi_values[0], hi_values[1], hi_values[2], hi_values[3]
+        ]
+    }
+}

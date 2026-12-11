@@ -1775,6 +1775,13 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 583] = [
     (MachineAlternativeFamily::PackedUnpackHighBytesU8x32Reg, 705),
     (MachineAlternativeFamily::PackedUnpackLowBytesU8x16Reg, 706),
     (MachineAlternativeFamily::PackedUnpackHighBytesU8x16Reg, 707),
+    (MachineAlternativeFamily::PackedUsdotAddU8I8x16ToI32x4, 709),
+    (
+        MachineAlternativeFamily::PackedUsdotAddU8I8x16ToI32x4Reg,
+        710,
+    ),
+    (MachineAlternativeFamily::PackedConvertF16x4ToF32x4Reg, 711),
+    (MachineAlternativeFamily::PackedConvertF32x4ToF16x4Reg, 712),
     (MachineAlternativeFamily::ShiftedAluI64, 604),
     (MachineAlternativeFamily::ShiftedAluI32, 698),
     (MachineAlternativeFamily::HostedReadByte, 32),

@@ -507,11 +507,13 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedLoad128 => return self.rows.packed_load_128,
             MachineSemanticKind::PackedStore128 => return self.rows.packed_store_128,
             MachineSemanticKind::PackedUdotAddU8x16ToU32x4
-            | MachineSemanticKind::PackedSdotAddI8x16ToI32x4 => {
+            | MachineSemanticKind::PackedSdotAddI8x16ToI32x4
+            | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4 => {
                 return self.rows.packed_dot_add_u8x16_to_u32x4;
             }
             MachineSemanticKind::PackedUdotAddU8x16ToU32x4Reg
-            | MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg => {
+            | MachineSemanticKind::PackedSdotAddI8x16ToI32x4Reg
+            | MachineSemanticKind::PackedUsdotAddU8I8x16ToI32x4Reg => {
                 return self.rows.packed_dot_add_u8x16_to_u32x4_reg;
             }
             MachineSemanticKind::PackedLoad64ZeroExtend => {
@@ -602,7 +604,9 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedAbsI32x4Reg => return self.rows.packed_abs_i32x4_reg,
             MachineSemanticKind::PackedSqrtF32x4Reg => return self.rows.packed_sqrt_f32x4_reg,
             MachineSemanticKind::PackedSqrtF64x2Reg => return self.rows.packed_sqrt_f64x2_reg,
-            MachineSemanticKind::PackedConvertI32x4ToF32x4Reg => {
+            MachineSemanticKind::PackedConvertF16x4ToF32x4Reg
+            | MachineSemanticKind::PackedConvertF32x4ToF16x4Reg
+            | MachineSemanticKind::PackedConvertI32x4ToF32x4Reg => {
                 return self.rows.packed_convert_i32x4_to_f32x4_reg;
             }
             MachineSemanticKind::PackedConvertF32x4ToI32x4SaturatingReg => {
