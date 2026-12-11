@@ -179,14 +179,25 @@ impl<'request> NativeScopePreparation<'request> {
             |closed| closed.geometry().as_ref(),
         );
         for resolved in geometry {
-            let declaration = structural_types
-                .iter_mut()
-                .find(|row| row.id == resolved.id)
-                .ok_or_else(|| {
-                    ArtifactLoweringError::TargetContext(
-                        "selected layout lost its executable structural declaration".into(),
-                    )
-                })?;
+            let direct_slot = usize::try_from(resolved.id.get())
+                .ok()
+                .and_then(|value| value.checked_sub(1));
+            let declaration = if let Some(slot) = direct_slot
+                && structural_types
+                    .get(slot)
+                    .is_some_and(|row| row.id == resolved.id)
+            {
+                &mut structural_types[slot]
+            } else {
+                structural_types
+                    .iter_mut()
+                    .find(|row| row.id == resolved.id)
+                    .ok_or_else(|| {
+                        ArtifactLoweringError::TargetContext(
+                            "selected layout lost its executable structural declaration".into(),
+                        )
+                    })?
+            };
             *declaration = resolved.clone();
         }
         let plan = crate::abstract_lowering::operations::lower_selected_module(
@@ -306,23 +317,24 @@ impl NativeScopePreparation<'_> {
         scalar_providers: &[crate::abstract_lowering::SelectedProviderAdapter],
         evidence: Option<&terminal_codec::EncodedOperationEvidence>,
     ) -> Result<VerifiedNativeArtifactInput, ArtifactLoweringError> {
-        let artifact = self.authorization.artifact();
-        if recipes
-            .iter()
-            .any(|recipe| recipe.terminal() != artifact.view().identity())
-        {
-            return Err(ArtifactLoweringError::TargetContext(
-                "private entry RAM recipe belongs to another Terminal artifact".into(),
-            ));
+        if recipes.is_empty() {
+            return self.lower(&[], scalar_providers, evidence);
         }
-        if !recipes.is_empty()
-            && recipes
-                .iter()
-                .any(|recipe| recipe.layouts() != self.layouts.as_ref())
-        {
-            return Err(ArtifactLoweringError::TargetContext(
-                "private entry RAM recipe belongs to another target or selected geometry".into(),
-            ));
+        let artifact = self.authorization.artifact();
+        let expected_terminal = artifact.view().identity();
+        let expected_layouts = self.layouts.as_ref();
+        for recipe in recipes {
+            if recipe.terminal() != expected_terminal {
+                return Err(ArtifactLoweringError::TargetContext(
+                    "private entry RAM recipe belongs to another Terminal artifact".into(),
+                ));
+            }
+            if recipe.layouts() != expected_layouts {
+                return Err(ArtifactLoweringError::TargetContext(
+                    "private entry RAM recipe belongs to another target or selected geometry"
+                        .into(),
+                ));
+            }
         }
         let establishments = recipes
             .iter()
