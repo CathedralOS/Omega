@@ -1,0 +1,8 @@
+use conformance_blocks_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_conformance_blocks" };
+    _ = builder.tests.group::<|conformance_blocks_test|::ConformanceBlocksTests::run, |conformance_blocks_test|::with_conformance_blocks_workspace>();
+}

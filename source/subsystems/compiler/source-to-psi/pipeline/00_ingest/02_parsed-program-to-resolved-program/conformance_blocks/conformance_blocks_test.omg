@@ -1,0 +1,396 @@
+use flat_symbol_map.omg as symbol_map;
+use conformance_routing.omg as routing;
+
+public data ConformanceBlocksWorkspace [copy] {
+    trait_entries: [|symbol_map|::FlatSymbolEntry; 16];
+    trait_buckets: [u32; 32];
+    parameter_entries: [|symbol_map|::FlatSymbolEntry; 32];
+    parameter_buckets: [u32; 64];
+    work_stack: [|symbol_map|::SymbolHandle; 32];
+    visited_traits: [|symbol_map|::SymbolHandle; 16];
+    closure_rows: [|routing|::RequirementCatalogRow; 32];
+    hidden_name_ids: [u32; 16];
+}
+
+public trait ConformanceBlocksTests {
+    machine run(
+        workspace: @mutable ConformanceBlocksWorkspace
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data ConformanceBlocksTestFunction = machine(workspace: @mutable ConformanceBlocksWorkspace) crashes? Trap terminates?;
+
+public machine with_conformance_blocks_workspace<const Test: ConformanceBlocksTestFunction>()
+    crashes? Trap
+    terminates?
+{
+    mutable workspace: ConformanceBlocksWorkspace;
+    Test(@mutable workspace);
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match condition {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_symbol(
+    arena_index: u32,
+    generation: u32
+) -> |symbol_map|::SymbolHandle
+    reaches none
+    terminates?
+{
+    |symbol_map|::SymbolHandle { arena_index: arena_index, generation: generation }
+}
+
+public machine test_flat_symbol_map_insert_lookup_and_keep_first(
+    workspace: @mutable ConformanceBlocksWorkspace
+)
+    satisfies ConformanceBlocksTests::run
+    crashes? Trap
+    terminates?
+{
+    let cleared_count: u64 = |symbol_map|::flat_symbol_map_clear(@mutable workspace.trait_buckets[..]);
+
+    let symbol_a: |symbol_map|::SymbolHandle = make_symbol(10u32, 1u32);
+    let symbol_b: |symbol_map|::SymbolHandle = make_symbol(10u32, 2u32);
+    let symbol_c: |symbol_map|::SymbolHandle = make_symbol(42u32, 1u32);
+
+    let missing: |symbol_map|::FlatSymbolLookup = |symbol_map|::flat_symbol_map_lookup(
+        @workspace.trait_entries[..],
+        cleared_count,
+        @workspace.trait_buckets[..],
+        symbol_a
+    );
+    require_true(!missing.found);
+
+    // Keep-first insertion ignores a second insert for the same handle, while
+    // distinguishing handles that share an arena index with different generations.
+    let step_one: |symbol_map|::FlatSymbolInsertOutcome = |symbol_map|::flat_symbol_map_insert_if_absent(
+        @mutable workspace.trait_entries[..],
+        cleared_count,
+        @mutable workspace.trait_buckets[..],
+        symbol_a,
+        101u64
+    );
+    require_true(step_one.inserted);
+    let step_two: |symbol_map|::FlatSymbolInsertOutcome = |symbol_map|::flat_symbol_map_insert_if_absent(
+        @mutable workspace.trait_entries[..],
+        step_one.entry_count,
+        @mutable workspace.trait_buckets[..],
+        symbol_a,
+        999u64
+    );
+    require_true(step_two.inserted);
+    let step_three: |symbol_map|::FlatSymbolInsertOutcome = |symbol_map|::flat_symbol_map_insert_if_absent(
+        @mutable workspace.trait_entries[..],
+        step_two.entry_count,
+        @mutable workspace.trait_buckets[..],
+        symbol_b,
+        202u64
+    );
+    require_true(step_three.inserted && step_three.entry_count == 2u64);
+
+    let found_a: |symbol_map|::FlatSymbolLookup = |symbol_map|::flat_symbol_map_lookup(
+        @workspace.trait_entries[..],
+        step_three.entry_count,
+        @workspace.trait_buckets[..],
+        symbol_a
+    );
+    let found_b: |symbol_map|::FlatSymbolLookup = |symbol_map|::flat_symbol_map_lookup(
+        @workspace.trait_entries[..],
+        step_three.entry_count,
+        @workspace.trait_buckets[..],
+        symbol_b
+    );
+    require_true(found_a.found && found_a.mapped_value == 101u64);
+    require_true(found_b.found && found_b.mapped_value == 202u64);
+
+    // Overwrite insert updates existing entries in place without growing entry_count.
+    let step_four: |symbol_map|::FlatSymbolInsertOutcome = |symbol_map|::flat_symbol_map_insert(
+        @mutable workspace.trait_entries[..],
+        step_three.entry_count,
+        @mutable workspace.trait_buckets[..],
+        symbol_a,
+        303u64
+    );
+    require_true(step_four.inserted);
+    let step_five: |symbol_map|::FlatSymbolInsertOutcome = |symbol_map|::flat_symbol_map_insert(
+        @mutable workspace.trait_entries[..],
+        step_four.entry_count,
+        @mutable workspace.trait_buckets[..],
+        symbol_c,
+        404u64
+    );
+    require_true(step_five.inserted && step_five.entry_count == 3u64);
+
+    let updated_a: |symbol_map|::FlatSymbolLookup = |symbol_map|::flat_symbol_map_lookup(
+        @workspace.trait_entries[..],
+        step_five.entry_count,
+        @workspace.trait_buckets[..],
+        symbol_a
+    );
+    let found_c: |symbol_map|::FlatSymbolLookup = |symbol_map|::flat_symbol_map_lookup(
+        @workspace.trait_entries[..],
+        step_five.entry_count,
+        @workspace.trait_buckets[..],
+        symbol_c
+    );
+    require_true(updated_a.found && updated_a.mapped_value == 303u64);
+    require_true(found_c.found && found_c.mapped_value == 404u64);
+}
+
+public machine test_trait_catalog_diamond_and_cycle_closure_and_hidden_names(
+    workspace: @mutable ConformanceBlocksWorkspace
+)
+    satisfies ConformanceBlocksTests::run
+    crashes? Trap
+    terminates?
+{
+    // Inheritance diamond with a back-edge cycle:
+    // Base (req 10, name 1, params 1) -> Leaf (cycle guard)
+    // Left (req 20, name 2, params 2) -> Base
+    // Right (req 30, name 3, params 0) -> Base
+    // Leaf (req 40, name 4, params 3) -> Left, Right
+    let base_trait: |symbol_map|::SymbolHandle = make_symbol(1u32, 1u32);
+    let left_trait: |symbol_map|::SymbolHandle = make_symbol(2u32, 1u32);
+    let right_trait: |symbol_map|::SymbolHandle = make_symbol(3u32, 1u32);
+    let leaf_trait: |symbol_map|::SymbolHandle = make_symbol(4u32, 1u32);
+
+    let req_base: |symbol_map|::SymbolHandle = make_symbol(10u32, 1u32);
+    let req_left: |symbol_map|::SymbolHandle = make_symbol(20u32, 1u32);
+    let req_right: |symbol_map|::SymbolHandle = make_symbol(30u32, 1u32);
+    let req_leaf: |symbol_map|::SymbolHandle = make_symbol(40u32, 1u32);
+
+    let traits: [|routing|::TraitCatalogRow; 4] = [
+        |routing|::TraitCatalogRow {
+            trait_symbol: base_trait,
+            parent_start: 0u64,
+            parent_count: 1u64,
+            requirement_start: 0u64,
+            requirement_count: 1u64
+        },
+        |routing|::TraitCatalogRow {
+            trait_symbol: left_trait,
+            parent_start: 1u64,
+            parent_count: 1u64,
+            requirement_start: 1u64,
+            requirement_count: 1u64
+        },
+        |routing|::TraitCatalogRow {
+            trait_symbol: right_trait,
+            parent_start: 2u64,
+            parent_count: 1u64,
+            requirement_start: 2u64,
+            requirement_count: 1u64
+        },
+        |routing|::TraitCatalogRow {
+            trait_symbol: leaf_trait,
+            parent_start: 3u64,
+            parent_count: 2u64,
+            requirement_start: 3u64,
+            requirement_count: 1u64
+        }
+    ];
+    let all_parents: [|symbol_map|::SymbolHandle; 5] = [leaf_trait, base_trait, base_trait, left_trait, right_trait];
+    let all_requirements: [|routing|::RequirementCatalogRow; 4] = [
+        |routing|::RequirementCatalogRow {
+            declaring_trait: base_trait,
+            requirement_symbol: req_base,
+            requirement_name_id: 1u32,
+            parameter_count: 1u64,
+            is_default: false
+        },
+        |routing|::RequirementCatalogRow {
+            declaring_trait: left_trait,
+            requirement_symbol: req_left,
+            requirement_name_id: 2u32,
+            parameter_count: 2u64,
+            is_default: true
+        },
+        |routing|::RequirementCatalogRow {
+            declaring_trait: right_trait,
+            requirement_symbol: req_right,
+            requirement_name_id: 3u32,
+            parameter_count: 0u64,
+            is_default: false
+        },
+        |routing|::RequirementCatalogRow {
+            declaring_trait: leaf_trait,
+            requirement_symbol: req_leaf,
+            requirement_name_id: 4u32,
+            parameter_count: 3u64,
+            is_default: false
+        }
+    ];
+
+    let build_outcome: |routing|::TraitCatalogBuildOutcome = |routing|::build_trait_catalog_indices(
+        @traits[..],
+        @all_requirements[..],
+        @mutable workspace.trait_entries[..],
+        @mutable workspace.trait_buckets[..],
+        @mutable workspace.parameter_entries[..],
+        @mutable workspace.parameter_buckets[..]
+    );
+    require_true(build_outcome.built && build_outcome.trait_entry_count == 4u64 && build_outcome.parameter_entry_count == 4u64);
+
+    // Parameter counts match catalog rows, unknown requirement returns 0.
+    require_true(|routing|::lookup_requirement_parameter_count(
+        @workspace.parameter_entries[..],
+        build_outcome.parameter_entry_count,
+        @workspace.parameter_buckets[..],
+        req_left
+    ) == 2u64);
+    require_true(|routing|::lookup_requirement_parameter_count(
+        @workspace.parameter_entries[..],
+        build_outcome.parameter_entry_count,
+        @workspace.parameter_buckets[..],
+        make_symbol(999u32, 1u32)
+    ) == 0u64);
+
+    // Pre-order closure from Leaf visits Leaf -> Left -> Base -> Right once each.
+    let cyclic_closure_count: u64 = |routing|::collect_requirement_closure(
+        leaf_trait,
+        @traits[..],
+        @all_parents[..],
+        @all_requirements[..],
+        @workspace.trait_entries[..],
+        build_outcome.trait_entry_count,
+        @workspace.trait_buckets[..],
+        @mutable workspace.work_stack[..],
+        @mutable workspace.visited_traits[..],
+        @mutable workspace.closure_rows[..]
+    );
+    require_true(cyclic_closure_count == 4u64);
+    require_true(|symbol_map|::symbol_handles_equal(workspace.closure_rows[0u64].requirement_symbol, req_leaf));
+    require_true(|symbol_map|::symbol_handles_equal(workspace.closure_rows[1u64].requirement_symbol, req_left));
+    require_true(|symbol_map|::symbol_handles_equal(workspace.closure_rows[2u64].requirement_symbol, req_base));
+    require_true(|symbol_map|::symbol_handles_equal(workspace.closure_rows[3u64].requirement_symbol, req_right));
+
+    // Acyclic surface for Left sees {Left (name 2), Base (name 1)}.
+    let acyclic_parents: [|symbol_map|::SymbolHandle; 5] = [
+        |symbol_map|::invalid_symbol_handle(),
+        base_trait,
+        base_trait,
+        left_trait,
+        right_trait
+    ];
+    let left_surface_count: u64 = |routing|::collect_requirement_closure(
+        left_trait,
+        @traits[..],
+        @acyclic_parents[..],
+        @all_requirements[..],
+        @workspace.trait_entries[..],
+        build_outcome.trait_entry_count,
+        @workspace.trait_buckets[..],
+        @mutable workspace.work_stack[..],
+        @mutable workspace.visited_traits[..],
+        @mutable workspace.closure_rows[..]
+    );
+    require_true(left_surface_count == 2u64);
+
+    // Conformance rows carry names [1, 2, 3, 4, 3]; hidden beyond Left's surface {2, 1} are [3, 4] deduplicated.
+    let conformance_names: [u32; 5] = [1u32, 2u32, 3u32, 4u32, 3u32];
+    let hidden_name_count: u64 = |routing|::collect_default_body_hidden_names(
+        @conformance_names[..],
+        @workspace.closure_rows[..],
+        left_surface_count,
+        @mutable workspace.hidden_name_ids[..]
+    );
+    require_true(hidden_name_count == 2u64);
+    require_true(workspace.hidden_name_ids[0u64] == 3u32);
+    require_true(workspace.hidden_name_ids[1u64] == 4u32);
+}
+
+public machine test_conformance_plan_binding_and_named_requirement_resolution(
+    workspace: @mutable ConformanceBlocksWorkspace
+)
+    satisfies ConformanceBlocksTests::run
+    crashes? Trap
+    terminates?
+{
+    let req_compare: |symbol_map|::SymbolHandle = make_symbol(100u32, 1u32);
+    let state_compare: |symbol_map|::SymbolHandle = make_symbol(200u32, 1u32);
+    let req_other: |symbol_map|::SymbolHandle = make_symbol(101u32, 1u32);
+    let state_other: |symbol_map|::SymbolHandle = make_symbol(201u32, 1u32);
+
+    let routes: [|routing|::RequirementRoute; 2] = [
+        |routing|::RequirementRoute {
+            requirement_symbol: req_compare,
+            realization_state: state_compare,
+            parameter_count: 2u64
+        },
+        |routing|::RequirementRoute {
+            requirement_symbol: req_other,
+            realization_state: state_other,
+            parameter_count: 1u64
+        }
+    ];
+
+    // Exact arity matches and routes to realization_state.
+    let direct_binding: |routing|::RoutedCallBinding = |routing|::resolve_conformance_plan_binding(
+        @routes[..],
+        |routing|::AuthoredCallSite {
+            target_symbol: req_compare,
+            has_requirement_application: false,
+            argument_count: 2u64
+        }
+    );
+    require_true(direct_binding.matched);
+    require_true(|symbol_map|::symbol_handles_equal(direct_binding.selected_state, state_compare));
+    require_true(|symbol_map|::symbol_handles_equal(direct_binding.original_requirement, req_compare));
+
+    // Selector call (`parameter_count + 1` arguments) does not bind to this block's row.
+    let selector_binding: |routing|::RoutedCallBinding = |routing|::resolve_conformance_plan_binding(
+        @routes[..],
+        |routing|::AuthoredCallSite {
+            target_symbol: req_compare,
+            has_requirement_application: false,
+            argument_count: 3u64
+        }
+    );
+    require_true(!selector_binding.matched);
+
+    // Explicit requirement application also stays unrouted.
+    let applied_binding: |routing|::RoutedCallBinding = |routing|::resolve_conformance_plan_binding(
+        @routes[..],
+        |routing|::AuthoredCallSite {
+            target_symbol: req_compare,
+            has_requirement_application: true,
+            argument_count: 2u64
+        }
+    );
+    require_true(!applied_binding.matched);
+
+    // Named implementation lookup: unique, missing, and ambiguous rows.
+    let named_rows: [|routing|::NamedImplementationRow; 3] = [
+        |routing|::NamedImplementationRow { requirement_name_id: 7u32, requirement_symbol: req_compare },
+        |routing|::NamedImplementationRow { requirement_name_id: 8u32, requirement_symbol: req_other },
+        |routing|::NamedImplementationRow {
+            requirement_name_id: 8u32,
+            requirement_symbol: make_symbol(102u32, 1u32)
+        }
+    ];
+    let unique_lookup: |routing|::NamedRequirementLookup = |routing|::resolve_named_requirement(@named_rows[..], 7u32);
+    let missing_lookup: |routing|::NamedRequirementLookup = |routing|::resolve_named_requirement(@named_rows[..], 9u32);
+    let ambiguous_lookup: |routing|::NamedRequirementLookup = |routing|::resolve_named_requirement(@named_rows[..], 8u32);
+
+    require_true(unique_lookup.outcome == |routing|::NAMED_REQUIREMENT_UNIQUE);
+    require_true(|symbol_map|::symbol_handles_equal(unique_lookup.requirement_symbol, req_compare));
+    require_true(missing_lookup.outcome == |routing|::NAMED_REQUIREMENT_MISSING);
+    require_true(ambiguous_lookup.outcome == |routing|::NAMED_REQUIREMENT_AMBIGUOUS);
+
+    workspace.hidden_name_ids[0u64] = 0u32;
+}

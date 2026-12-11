@@ -1,0 +1,644 @@
+/*
+Stage 00_ingest/02_parsed-program-to-resolved-program/conformance_blocks/conformance_routing.omg:
+1:1 Omega port of closed conformance block routing, trait requirement closure,
+default-body hidden-name computation, and named implementation requirement lookup from
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/conformance_blocks.rs`.
+*/
+
+use flat_symbol_map.omg as symbol_map;
+
+public const NAMED_REQUIREMENT_MISSING: u8 = 0u8;
+public const NAMED_REQUIREMENT_UNIQUE: u8 = 1u8;
+public const NAMED_REQUIREMENT_AMBIGUOUS: u8 = 2u8;
+
+public data TraitCatalogRow [copy] {
+    trait_symbol: |symbol_map|::SymbolHandle;
+    parent_start: u64;
+    parent_count: u64;
+    requirement_start: u64;
+    requirement_count: u64;
+}
+
+public data RequirementCatalogRow [copy] {
+    declaring_trait: |symbol_map|::SymbolHandle;
+    requirement_symbol: |symbol_map|::SymbolHandle;
+    requirement_name_id: u32;
+    parameter_count: u64;
+    is_default: bool;
+}
+
+public data TraitCatalogBuildOutcome [copy] {
+    built: bool;
+    trait_entry_count: u64;
+    parameter_entry_count: u64;
+}
+
+public data RequirementRoute [copy] {
+    requirement_symbol: |symbol_map|::SymbolHandle;
+    realization_state: |symbol_map|::SymbolHandle;
+    parameter_count: u64;
+}
+
+public data AuthoredCallSite [copy] {
+    target_symbol: |symbol_map|::SymbolHandle;
+    has_requirement_application: bool;
+    argument_count: u64;
+}
+
+public data RoutedCallBinding [copy] {
+    matched: bool;
+    selected_state: |symbol_map|::SymbolHandle;
+    original_requirement: |symbol_map|::SymbolHandle;
+}
+
+public data NamedImplementationRow [copy] {
+    requirement_name_id: u32;
+    requirement_symbol: |symbol_map|::SymbolHandle;
+}
+
+public data NamedRequirementLookup [copy] {
+    outcome: u8;
+    requirement_symbol: |symbol_map|::SymbolHandle;
+}
+
+machine index_requirements_loop(
+    requirements: @[RequirementCatalogRow],
+    requirement_index: u64,
+    parameter_entries: @mutable [|symbol_map|::FlatSymbolEntry],
+    parameter_entry_count: u64,
+    parameter_buckets: @mutable [u32]
+) -> |symbol_map|::FlatSymbolInsertOutcome
+    requires requirement_index <= requirements.length && parameter_entry_count <= parameter_entries.length
+    ensures result.entry_count <= parameter_entries.length
+    reaches none
+    terminates by requirements.length - requirement_index
+{
+    match requirement_index < requirements.length {
+        true -> {
+            let requirement: RequirementCatalogRow = requirements[requirement_index];
+            let step_outcome: |symbol_map|::FlatSymbolInsertOutcome = |symbol_map|::flat_symbol_map_insert_if_absent(
+                parameter_entries,
+                parameter_entry_count,
+                parameter_buckets,
+                requirement.requirement_symbol,
+                requirement.parameter_count
+            );
+            match step_outcome.inserted {
+                true -> index_requirements_loop(requirements, requirement_index + 1u64, parameter_entries, step_outcome.entry_count, parameter_buckets),
+                _ -> step_outcome
+            }
+        },
+        _ -> |symbol_map|::FlatSymbolInsertOutcome { inserted: true, entry_count: parameter_entry_count }
+    }
+}
+
+machine index_traits_loop(
+    traits: @[TraitCatalogRow],
+    trait_index: u64,
+    trait_entries: @mutable [|symbol_map|::FlatSymbolEntry],
+    trait_entry_count: u64,
+    trait_buckets: @mutable [u32]
+) -> |symbol_map|::FlatSymbolInsertOutcome
+    requires trait_index <= traits.length && trait_entry_count <= trait_entries.length
+    ensures result.entry_count <= trait_entries.length
+    reaches none
+    terminates by traits.length - trait_index
+{
+    match trait_index < traits.length {
+        true -> {
+            let trait_row: TraitCatalogRow = traits[trait_index];
+            let step_outcome: |symbol_map|::FlatSymbolInsertOutcome = |symbol_map|::flat_symbol_map_insert_if_absent(
+                trait_entries,
+                trait_entry_count,
+                trait_buckets,
+                trait_row.trait_symbol,
+                trait_index
+            );
+            match step_outcome.inserted {
+                true -> index_traits_loop(traits, trait_index + 1u64, trait_entries, step_outcome.entry_count, trait_buckets),
+                _ -> step_outcome
+            }
+        },
+        _ -> |symbol_map|::FlatSymbolInsertOutcome { inserted: true, entry_count: trait_entry_count }
+    }
+}
+
+// Build both `TraitCatalog::by_symbol` and `TraitCatalog::requirement_parameters`
+// flat symbol maps using keep-first semantics matching Rust `TraitCatalog::build`.
+public machine build_trait_catalog_indices(
+    traits: @[TraitCatalogRow],
+    requirements: @[RequirementCatalogRow],
+    trait_entries: @mutable [|symbol_map|::FlatSymbolEntry],
+    trait_buckets: @mutable [u32],
+    parameter_entries: @mutable [|symbol_map|::FlatSymbolEntry],
+    parameter_buckets: @mutable [u32]
+) -> TraitCatalogBuildOutcome
+    ensures result.trait_entry_count <= trait_entries.length && result.parameter_entry_count <= parameter_entries.length
+    reaches none
+{
+    let initial_trait_count: u64 = |symbol_map|::flat_symbol_map_clear(trait_buckets);
+    let initial_parameter_count: u64 = |symbol_map|::flat_symbol_map_clear(parameter_buckets);
+    let trait_outcome: |symbol_map|::FlatSymbolInsertOutcome = index_traits_loop(traits, 0u64, trait_entries, initial_trait_count, trait_buckets);
+    match trait_outcome.inserted {
+        true -> {
+            let parameter_outcome: |symbol_map|::FlatSymbolInsertOutcome = index_requirements_loop(
+                requirements,
+                0u64,
+                parameter_entries,
+                initial_parameter_count,
+                parameter_buckets
+            );
+            TraitCatalogBuildOutcome {
+                built: parameter_outcome.inserted,
+                trait_entry_count: trait_outcome.entry_count,
+                parameter_entry_count: parameter_outcome.entry_count
+            }
+        },
+        _ -> TraitCatalogBuildOutcome {
+                built: false,
+                trait_entry_count: trait_outcome.entry_count,
+                parameter_entry_count: 0u64
+            }
+    }
+}
+
+public machine lookup_requirement_parameter_count(
+    parameter_entries: @[|symbol_map|::FlatSymbolEntry],
+    parameter_entry_count: u64,
+    parameter_buckets: @[u32],
+    requirement_symbol: |symbol_map|::SymbolHandle
+) -> u64
+    requires parameter_entry_count <= parameter_entries.length
+    reaches none
+{
+    let lookup: |symbol_map|::FlatSymbolLookup = |symbol_map|::flat_symbol_map_lookup(
+        parameter_entries,
+        parameter_entry_count,
+        parameter_buckets,
+        requirement_symbol
+    );
+    match lookup.found {
+        true -> lookup.mapped_value,
+        _ -> 0u64
+    }
+}
+
+machine visited_contains_trait(
+    visited_traits: @[|symbol_map|::SymbolHandle],
+    visited_count: u64,
+    visited_index: u64,
+    target_trait: |symbol_map|::SymbolHandle
+) -> bool
+    requires visited_count <= visited_traits.length && visited_index <= visited_count
+    reaches none
+    terminates by visited_count - visited_index
+{
+    match visited_index < visited_count {
+        true -> {
+            match |symbol_map|::symbol_handles_equal(visited_traits[visited_index], target_trait) {
+                true -> true,
+                _ -> visited_contains_trait(visited_traits, visited_count, visited_index + 1u64, target_trait)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine closure_contains_requirement(
+    closure_rows: @[RequirementCatalogRow],
+    closure_count: u64,
+    closure_index: u64,
+    declaring_trait: |symbol_map|::SymbolHandle,
+    requirement_symbol: |symbol_map|::SymbolHandle
+) -> bool
+    requires closure_count <= closure_rows.length && closure_index <= closure_count
+    reaches none
+    terminates by closure_count - closure_index
+{
+    match closure_index < closure_count {
+        true -> {
+            let existing: RequirementCatalogRow = closure_rows[closure_index];
+            match |symbol_map|::symbol_handles_equal(existing.declaring_trait, declaring_trait) && |symbol_map|::symbol_handles_equal(
+                    existing.requirement_symbol,
+                    requirement_symbol
+                ) {
+                true -> true,
+                _ -> closure_contains_requirement(closure_rows, closure_count, closure_index + 1u64, declaring_trait, requirement_symbol)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine append_trait_requirements_loop(
+    all_requirements: @[RequirementCatalogRow],
+    requirement_index: u64,
+    requirement_end: u64,
+    closure_rows: @mutable [RequirementCatalogRow],
+    closure_count: u64
+) -> u64
+    requires requirement_end <= all_requirements.length && requirement_index <= requirement_end && closure_count <= closure_rows.length
+    ensures result <= closure_rows.length
+    reaches none
+    terminates by requirement_end - requirement_index
+{
+    match requirement_index < requirement_end {
+        true -> {
+            let candidate: RequirementCatalogRow = all_requirements[requirement_index];
+            let already_present: bool = closure_contains_requirement(closure_rows, closure_count, 0u64, candidate.declaring_trait, candidate.requirement_symbol);
+            match already_present {
+                true -> append_trait_requirements_loop(all_requirements, requirement_index + 1u64, requirement_end, closure_rows, closure_count),
+                _ -> {
+                    match closure_count < closure_rows.length {
+                        true -> {
+                            closure_rows[closure_count] = candidate;
+                            append_trait_requirements_loop(all_requirements, requirement_index + 1u64, requirement_end, closure_rows, closure_count + 1u64)
+                        },
+                        _ -> closure_count
+                    }
+                }
+            }
+        },
+        _ -> closure_count
+    }
+}
+
+machine push_parents_reverse_loop(
+    all_parents: @[|symbol_map|::SymbolHandle],
+    parent_start: u64,
+    remaining_parents: u64,
+    work_stack: @mutable [|symbol_map|::SymbolHandle],
+    stack_depth: u64
+) -> u64
+    requires parent_start <= all_parents.length && remaining_parents <= all_parents.length - parent_start && stack_depth <= work_stack.length
+    ensures result <= work_stack.length
+    reaches none
+    terminates by remaining_parents
+{
+    match remaining_parents > 0u64 {
+        true -> {
+            let parent_offset: u64 = remaining_parents - 1u64;
+            let parent_index: u64 = parent_start + parent_offset;
+            match stack_depth < work_stack.length && parent_index < all_parents.length {
+                true -> {
+                    work_stack[stack_depth] = all_parents[parent_index];
+                    push_parents_reverse_loop(all_parents, parent_start, parent_offset, work_stack, stack_depth + 1u64)
+                },
+                _ -> stack_depth
+            }
+        },
+        _ -> stack_depth
+    }
+}
+
+machine run_requirement_closure_stack(
+    traits: @[TraitCatalogRow],
+    all_parents: @[|symbol_map|::SymbolHandle],
+    all_requirements: @[RequirementCatalogRow],
+    trait_entries: @[|symbol_map|::FlatSymbolEntry],
+    trait_entry_count: u64,
+    trait_buckets: @[u32],
+    work_stack: @mutable [|symbol_map|::SymbolHandle],
+    stack_depth: u64,
+    visited_traits: @mutable [|symbol_map|::SymbolHandle],
+    visited_count: u64,
+    closure_rows: @mutable [RequirementCatalogRow],
+    closure_count: u64,
+    remaining_steps: u64
+) -> u64
+    requires trait_entry_count <= trait_entries.length
+        && stack_depth <= work_stack.length
+        && visited_count <= visited_traits.length
+        && closure_count <= closure_rows.length
+    ensures result <= closure_rows.length
+    reaches none
+    terminates by remaining_steps
+{
+    match remaining_steps > 0u64 && stack_depth > 0u64 {
+        true -> {
+            let top_index: u64 = stack_depth - 1u64;
+            let trait_symbol: |symbol_map|::SymbolHandle = work_stack[top_index];
+            let valid_symbol: bool = |symbol_map|::symbol_handle_is_valid(trait_symbol);
+            let already_visited: bool = visited_contains_trait(visited_traits, visited_count, 0u64, trait_symbol);
+            match valid_symbol && !already_visited && visited_count < visited_traits.length {
+                true -> {
+                    visited_traits[visited_count] = trait_symbol;
+                    let next_visited_count: u64 = visited_count + 1u64;
+                    let trait_lookup: |symbol_map|::FlatSymbolLookup = |symbol_map|::flat_symbol_map_lookup(
+                        trait_entries,
+                        trait_entry_count,
+                        trait_buckets,
+                        trait_symbol
+                    );
+                    match trait_lookup.found && trait_lookup.mapped_value < traits.length {
+                        true -> {
+                            let trait_row: TraitCatalogRow = traits[trait_lookup.mapped_value];
+                            let next_closure_count: u64 = match trait_row.requirement_start <= all_requirements.length && trait_row.requirement_count <= all_requirements.length - trait_row.requirement_start {
+                                true ->
+                                    append_trait_requirements_loop(
+                                        all_requirements,
+                                        trait_row.requirement_start,
+                                        trait_row.requirement_start + trait_row.requirement_count,
+                                        closure_rows,
+                                        closure_count
+                                    ),
+                                _ -> closure_count
+                            };
+                            let next_stack_depth: u64 = match trait_row.parent_start <= all_parents.length && trait_row.parent_count <= all_parents.length - trait_row.parent_start {
+                                true -> push_parents_reverse_loop(all_parents, trait_row.parent_start, trait_row.parent_count, work_stack, top_index),
+                                _ -> top_index
+                            };
+                            run_requirement_closure_stack(
+                                traits,
+                                all_parents,
+                                all_requirements,
+                                trait_entries,
+                                trait_entry_count,
+                                trait_buckets,
+                                work_stack,
+                                next_stack_depth,
+                                visited_traits,
+                                next_visited_count,
+                                closure_rows,
+                                next_closure_count,
+                                remaining_steps - 1u64
+                            )
+                        },
+                        _ ->
+                            run_requirement_closure_stack(
+                                traits,
+                                all_parents,
+                                all_requirements,
+                                trait_entries,
+                                trait_entry_count,
+                                trait_buckets,
+                                work_stack,
+                                top_index,
+                                visited_traits,
+                                next_visited_count,
+                                closure_rows,
+                                closure_count,
+                                remaining_steps - 1u64
+                            )
+                    }
+                },
+                _ ->
+                    run_requirement_closure_stack(
+                        traits,
+                        all_parents,
+                        all_requirements,
+                        trait_entries,
+                        trait_entry_count,
+                        trait_buckets,
+                        work_stack,
+                        top_index,
+                        visited_traits,
+                        visited_count,
+                        closure_rows,
+                        closure_count,
+                        remaining_steps - 1u64
+                    )
+            }
+        },
+        _ -> closure_count
+    }
+}
+
+// Collect the depth-first pre-order requirement closure for `root_trait`, deduplicating
+// visited traits (handling diamonds and cycles) and `(declaring_trait, requirement_symbol)`
+// pairs in exact 1:1 order with Rust `collect_requirement_closure`.
+public machine collect_requirement_closure(
+    root_trait: |symbol_map|::SymbolHandle,
+    traits: @[TraitCatalogRow],
+    all_parents: @[|symbol_map|::SymbolHandle],
+    all_requirements: @[RequirementCatalogRow],
+    trait_entries: @[|symbol_map|::FlatSymbolEntry],
+    trait_entry_count: u64,
+    trait_buckets: @[u32],
+    work_stack: @mutable [|symbol_map|::SymbolHandle],
+    visited_traits: @mutable [|symbol_map|::SymbolHandle],
+    closure_rows: @mutable [RequirementCatalogRow]
+) -> u64
+    requires trait_entry_count <= trait_entries.length
+    ensures result <= closure_rows.length
+    reaches none
+{
+    match work_stack.length > 0u64 {
+        true -> {
+            work_stack[0u64] = root_trait;
+            let step_budget: u64 = match traits.length < 4294967295u64 && all_parents.length < 4294967295u64 {
+                true -> traits.length + all_parents.length + 1u64,
+                _ -> 4294967295u64
+            };
+            run_requirement_closure_stack(
+                traits,
+                all_parents,
+                all_requirements,
+                trait_entries,
+                trait_entry_count,
+                trait_buckets,
+                work_stack,
+                1u64,
+                visited_traits,
+                0u64,
+                closure_rows,
+                0u64,
+                step_budget
+            )
+        },
+        _ -> 0u64
+    }
+}
+
+machine surface_contains_name_id(
+    surface_rows: @[RequirementCatalogRow],
+    surface_count: u64,
+    surface_index: u64,
+    target_name_id: u32
+) -> bool
+    requires surface_count <= surface_rows.length && surface_index <= surface_count
+    reaches none
+    terminates by surface_count - surface_index
+{
+    match surface_index < surface_count {
+        true -> {
+            match surface_rows[surface_index].requirement_name_id == target_name_id {
+                true -> true,
+                _ -> surface_contains_name_id(surface_rows, surface_count, surface_index + 1u64, target_name_id)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine name_list_contains_id(
+    name_ids: @[u32],
+    name_count: u64,
+    name_index: u64,
+    target_name_id: u32
+) -> bool
+    requires name_count <= name_ids.length && name_index <= name_count
+    reaches none
+    terminates by name_count - name_index
+{
+    match name_index < name_count {
+        true -> {
+            match name_ids[name_index] == target_name_id {
+                true -> true,
+                _ -> name_list_contains_id(name_ids, name_count, name_index + 1u64, target_name_id)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine collect_hidden_names_loop(
+    conformance_name_ids: @[u32],
+    name_index: u64,
+    surface_rows: @[RequirementCatalogRow],
+    surface_count: u64,
+    hidden_name_ids: @mutable [u32],
+    hidden_name_count: u64
+) -> u64
+    requires name_index <= conformance_name_ids.length && surface_count <= surface_rows.length && hidden_name_count <= hidden_name_ids.length
+    ensures result <= hidden_name_ids.length
+    reaches none
+    terminates by conformance_name_ids.length - name_index
+{
+    match name_index < conformance_name_ids.length {
+        true -> {
+            let candidate_name_id: u32 = conformance_name_ids[name_index];
+            let in_surface: bool = surface_contains_name_id(surface_rows, surface_count, 0u64, candidate_name_id);
+            let already_hidden: bool = name_list_contains_id(hidden_name_ids, hidden_name_count, 0u64, candidate_name_id);
+            match !in_surface && !already_hidden && hidden_name_count < hidden_name_ids.length {
+                true -> {
+                    hidden_name_ids[hidden_name_count] = candidate_name_id;
+                    collect_hidden_names_loop(conformance_name_ids, name_index + 1u64, surface_rows, surface_count, hidden_name_ids, hidden_name_count + 1u64)
+                },
+                _ -> collect_hidden_names_loop(conformance_name_ids, name_index + 1u64, surface_rows, surface_count, hidden_name_ids, hidden_name_count)
+            }
+        },
+        _ -> hidden_name_count
+    }
+}
+
+// Compute the deduplicated list of conformance requirement names outside a default
+// body's declaring trait surface (1:1 port of `DefaultBodyScope::new`).
+public machine collect_default_body_hidden_names(
+    conformance_name_ids: @[u32],
+    surface_rows: @[RequirementCatalogRow],
+    surface_count: u64,
+    hidden_name_ids: @mutable [u32]
+) -> u64
+    requires surface_count <= surface_rows.length
+    ensures result <= hidden_name_ids.length
+    reaches none
+{
+    collect_hidden_names_loop(conformance_name_ids, 0u64, surface_rows, surface_count, hidden_name_ids, 0u64)
+}
+
+machine find_matching_route_loop(
+    routes: @[RequirementRoute],
+    route_index: u64,
+    call_site: AuthoredCallSite
+) -> RoutedCallBinding
+    requires route_index <= routes.length
+    reaches none
+    terminates by routes.length - route_index
+{
+    match route_index < routes.length {
+        true -> {
+            let route: RequirementRoute = routes[route_index];
+            let symbol_matches: bool = |symbol_map|::symbol_handles_equal(route.requirement_symbol, call_site.target_symbol);
+            let is_selector_call: bool = call_site.argument_count > route.parameter_count && call_site.argument_count - route.parameter_count == 1u64;
+            match symbol_matches && !is_selector_call {
+                true -> RoutedCallBinding {
+                        matched: true,
+                        selected_state: route.realization_state,
+                        original_requirement: route.requirement_symbol
+                    },
+                _ -> find_matching_route_loop(routes, route_index + 1u64, call_site)
+            }
+        },
+        _ ->
+            RoutedCallBinding {
+                matched: false,
+                selected_state: |symbol_map|::invalid_symbol_handle(),
+                original_requirement: |symbol_map|::invalid_symbol_handle()
+            }
+    }
+}
+
+// Route an authored call inside a conformance member body through the block's
+// requirement rows (1:1 port of `ConformanceRoutingPlan::binding`).
+// Calls with an explicit requirement application or selector arity (`parameter_count + 1`)
+// do not bind to this block's row.
+public machine resolve_conformance_plan_binding(
+    routes: @[RequirementRoute],
+    call_site: AuthoredCallSite
+) -> RoutedCallBinding
+    reaches none
+{
+    match call_site.has_requirement_application {
+        true ->
+            RoutedCallBinding {
+                matched: false,
+                selected_state: |symbol_map|::invalid_symbol_handle(),
+                original_requirement: |symbol_map|::invalid_symbol_handle()
+            },
+        _ -> find_matching_route_loop(routes, 0u64, call_site)
+    }
+}
+
+machine named_requirement_scan_loop(
+    rows: @[NamedImplementationRow],
+    row_index: u64,
+    member_name_id: u32,
+    found_first: bool,
+    selected_requirement: |symbol_map|::SymbolHandle
+) -> NamedRequirementLookup
+    requires row_index <= rows.length
+    reaches none
+    terminates by rows.length - row_index
+{
+    match row_index < rows.length {
+        true -> {
+            let row: NamedImplementationRow = rows[row_index];
+            match row.requirement_name_id == member_name_id {
+                true -> {
+                    match found_first {
+                        true -> NamedRequirementLookup {
+                                outcome: NAMED_REQUIREMENT_AMBIGUOUS,
+                                requirement_symbol: |symbol_map|::invalid_symbol_handle()
+                            },
+                        _ -> named_requirement_scan_loop(rows, row_index + 1u64, member_name_id, true, row.requirement_symbol)
+                    }
+                },
+                _ -> named_requirement_scan_loop(rows, row_index + 1u64, member_name_id, found_first, selected_requirement)
+            }
+        },
+        _ -> {
+            match found_first {
+                true -> NamedRequirementLookup {
+                        outcome: NAMED_REQUIREMENT_UNIQUE,
+                        requirement_symbol: selected_requirement
+                    },
+                _ -> NamedRequirementLookup {
+                        outcome: NAMED_REQUIREMENT_MISSING,
+                        requirement_symbol: |symbol_map|::invalid_symbol_handle()
+                    }
+            }
+        }
+    }
+}
+
+// Resolve a named implementation call/value (`Impl::member`) against that
+// implementation's rows (1:1 port of `named_requirement`).
+public machine resolve_named_requirement(
+    rows: @[NamedImplementationRow],
+    member_name_id: u32
+) -> NamedRequirementLookup
+    reaches none
+{
+    named_requirement_scan_loop(rows, 0u64, member_name_id, false, |symbol_map|::invalid_symbol_handle())
+}
