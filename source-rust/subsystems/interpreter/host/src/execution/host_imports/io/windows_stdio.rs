@@ -12,7 +12,7 @@
 
 use std::io::Read;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use calling_conventions::{CallSignature, ValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
@@ -55,43 +55,48 @@ enum WindowsStdIoOperation {
 }
 
 impl WindowsStdIoOperation {
-    fn from_binding(
-        binding: &NormalizedForeignCallBinding,
-    ) -> Result<Option<Self>, TerminalRuntimeError> {
-        let Some(locator) = binding.foreign_import_locator() else {
-            return Ok(None);
-        };
-        let target = locator.target();
+    fn from_binding(binding: &NormalizedForeignCallBinding) -> Option<Self> {
+        let locator = binding.foreign_import_locator()?;
         if !matches!(
-            target,
+            locator.target(),
             TargetProfile::WindowsX64 | TargetProfile::WindowsArm64
         ) {
-            return Ok(None);
+            return None;
         }
-        for (export, operation) in [
-            (b"GetStdHandle".as_slice(), Self::GetStdHandle),
-            (b"GetLastError".as_slice(), Self::GetLastError),
-            (b"ReadFile".as_slice(), Self::ReadFile),
-            (b"WriteFile".as_slice(), Self::WriteFile),
-        ] {
-            let offered = target::normalize_foreign_locator(
-                ForeignLocatorCandidate::PeByName {
-                    library: b"kernel32.dll".to_vec(),
-                    export: export.to_vec(),
-                },
-                target,
-            )
-            .map_err(|_| {
-                TerminalRuntimeError::InvalidProvision(
-                    "Windows stdio import has an invalid locator",
-                )
-            })?;
-            if offered == *locator {
-                return Ok(Some(operation));
-            }
+        let ForeignLocatorCandidate::PeByName { library, export } = locator.locator() else {
+            return None;
+        };
+        if library.as_slice() != b"kernel32.dll" {
+            return None;
         }
-        Ok(None)
+        match export.as_slice() {
+            b"GetStdHandle" => Some(Self::GetStdHandle),
+            b"GetLastError" => Some(Self::GetLastError),
+            b"ReadFile" => Some(Self::ReadFile),
+            b"WriteFile" => Some(Self::WriteFile),
+            _ => None,
+        }
     }
+}
+
+fn canonical_stdio_service_identities() -> &'static [(&'static str, String); 3] {
+    static STDIO_SERVICE_IDENTITIES: OnceLock<[(&'static str, String); 3]> = OnceLock::new();
+    STDIO_SERVICE_IDENTITIES.get_or_init(|| {
+        [
+            (
+                "StandardInput",
+                terminal_psi::core_marker_service_application("StandardInput"),
+            ),
+            (
+                "StandardOutput",
+                terminal_psi::core_marker_service_application("StandardOutput"),
+            ),
+            (
+                "StandardError",
+                terminal_psi::core_marker_service_application("StandardError"),
+            ),
+        ]
+    })
 }
 
 fn service_is_allowed_stdio(
@@ -108,9 +113,14 @@ fn service_is_allowed_stdio(
     else {
         return false;
     };
-    allowed_paths
-        .iter()
-        .any(|name| identity == terminal_psi::core_marker_service_application(name))
+    let canonical_table = canonical_stdio_service_identities();
+    allowed_paths.iter().any(|name| {
+        canonical_table
+            .iter()
+            .find(|(known_name, _)| known_name == name)
+            .map(|(_, canonical_identity)| identity == canonical_identity.as_str())
+            .unwrap_or_else(|| identity == terminal_psi::core_marker_service_application(name))
+    })
 }
 
 fn reaches_only_stdio(
@@ -181,7 +191,7 @@ impl<'input> WindowsStdIoImport<'input> {
         last_error: Arc<AtomicU32>,
         allow_get_last_error: bool,
     ) -> Result<Option<Self>, TerminalRuntimeError> {
-        let Some(operation) = WindowsStdIoOperation::from_binding(binding)? else {
+        let Some(operation) = WindowsStdIoOperation::from_binding(binding) else {
             return Ok(None);
         };
         match operation {
@@ -222,14 +232,13 @@ impl<'input> WindowsStdIoImport<'input> {
         let u64_scalar = ScalarType::Integer(u64_type);
         let i32_scalar = ScalarType::Integer(i32_type);
         let u32_scalar = ScalarType::Integer(u32_type);
-        let signature = TerminalImportSignature::from(declaration);
 
         let native_signature = match operation {
             WindowsStdIoOperation::GetStdHandle => {
-                if signature.scalar_parameters != [i32_scalar]
-                    || !signature.structural_parameters.is_empty()
+                if declaration.scalar_parameters != [i32_scalar]
+                    || !declaration.structural_parameters.is_empty()
                     || declaration.parameter_order != [BoundaryParameterKind::Scalar]
-                    || signature.result != BoundaryMachineResult::Scalar(i64_scalar.into())
+                    || declaration.result != BoundaryMachineResult::Scalar(i64_scalar.into())
                 {
                     return Err(invalid());
                 }
@@ -239,10 +248,10 @@ impl<'input> WindowsStdIoImport<'input> {
                 }
             }
             WindowsStdIoOperation::GetLastError => {
-                if !signature.scalar_parameters.is_empty()
-                    || !signature.structural_parameters.is_empty()
+                if !declaration.scalar_parameters.is_empty()
+                    || !declaration.structural_parameters.is_empty()
                     || !declaration.parameter_order.is_empty()
-                    || signature.result != BoundaryMachineResult::Scalar(u32_scalar.into())
+                    || declaration.result != BoundaryMachineResult::Scalar(u32_scalar.into())
                 {
                     return Err(invalid());
                 }
@@ -257,7 +266,8 @@ impl<'input> WindowsStdIoImport<'input> {
                     WindowsStdIoOperation::WriteFile => StructuralAccess::SharedBorrow,
                     _ => unreachable!(),
                 };
-                let [buf_formal, count_formal] = signature.structural_parameters.as_slice() else {
+                let [buf_formal, count_formal] = declaration.structural_parameters.as_slice()
+                else {
                     return Err(invalid());
                 };
                 let buf_shape = program
@@ -281,7 +291,7 @@ impl<'input> WindowsStdIoImport<'input> {
                     && count_formal.multiplicity == StructuralMultiplicity::Unrestricted
                     && count_formal.qualifications.is_empty()
                     && count_formal.projected_qualifications.is_empty();
-                if signature.scalar_parameters != [i64_scalar, u64_scalar]
+                if declaration.scalar_parameters != [i64_scalar, u64_scalar]
                     || declaration.parameter_order
                         != [
                             BoundaryParameterKind::Scalar,
@@ -291,7 +301,7 @@ impl<'input> WindowsStdIoImport<'input> {
                         ]
                     || !buf_valid
                     || !count_valid
-                    || signature.result != BoundaryMachineResult::Scalar(i32_scalar.into())
+                    || declaration.result != BoundaryMachineResult::Scalar(i32_scalar.into())
                 {
                     return Err(invalid());
                 }
@@ -306,6 +316,7 @@ impl<'input> WindowsStdIoImport<'input> {
                 }
             }
         };
+        let signature = TerminalImportSignature::from(declaration);
 
         super::super::admit_exact_foreign_call(
             &signature,

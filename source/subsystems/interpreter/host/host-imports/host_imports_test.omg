@@ -4,6 +4,7 @@ use native_provider_shapes.omg as nps;
 use clock_and_wasm_host.omg as cwh;
 use program_launch_policy.omg as plp;
 use descriptor_io_and_process.omg as dip;
+use filesystem_and_stdio.omg as fsio;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -545,4 +546,113 @@ public machine test_descriptor_io_and_process_cmdline_encoding()
     require_true(r0a.is_valid && r0a.start_offset == 0u64 && r0a.bytes_read == 6u64);
     require_true(r0b.is_valid && r0b.start_offset == 6u64 && r0b.bytes_read == 4u64);
     require_true(r1a.is_valid && r1a.start_offset == 0u64 && r1a.bytes_read == 4u64);
+}
+
+public machine test_filesystem_guest_descriptors_and_windows_stdio()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Guest descriptor table: POSIX lowest-FD reuse, uncertain tombstones, standard stream guard, AT_FDCWD.
+    mutable slots: [|fsio|::GuestDescriptorSlot; 4] = [
+        |fsio|::GuestDescriptorSlot {
+            state: |fsio|::DESCRIPTOR_SLOT_EMPTY,
+            native_descriptor: -1i64
+        },
+        |fsio|::GuestDescriptorSlot {
+            state: |fsio|::DESCRIPTOR_SLOT_EMPTY,
+            native_descriptor: -1i64
+        },
+        |fsio|::GuestDescriptorSlot {
+            state: |fsio|::DESCRIPTOR_SLOT_EMPTY,
+            native_descriptor: -1i64
+        },
+        |fsio|::GuestDescriptorSlot {
+            state: |fsio|::DESCRIPTOR_SLOT_EMPTY,
+            native_descriptor: -1i64
+        }
+    ];
+    mutable table_state: |fsio|::GuestDescriptorTableState = |fsio|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
+    let a0: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 40i64);
+    table_state = a0.table_state;
+    let a1: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 41i64);
+    table_state = a1.table_state;
+    let a2: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 42i64);
+    table_state = a2.table_state;
+    require_true(a0.succeeded && a0.guest_descriptor == 3i64);
+    require_true(a1.succeeded && a1.guest_descriptor == 4i64);
+    require_true(a2.succeeded && a2.guest_descriptor == 5i64);
+
+    // Failed close marks descriptor 4 uncertain; succeeded close frees descriptor 3 for lowest-FD reuse.
+    |fsio|::mark_guest_descriptor_uncertain(@mutable slots[..], table_state.active_length, 4i64);
+    table_state = |fsio|::close_guest_descriptor_succeeded(@mutable slots[..], table_state, 3i64);
+    let a3: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 55i64);
+    table_state = a3.table_state;
+    require_true(a3.succeeded && a3.guest_descriptor == 3i64);
+
+    // Uncertain slot 4 is NOT reused and rejects resolution.
+    let a4: |fsio|::GuestDescriptorAcquireResult = |fsio|::acquire_guest_descriptor(@mutable slots[..], table_state, 56i64);
+    table_state = a4.table_state;
+    require_true(a4.succeeded && a4.guest_descriptor == 6i64);
+
+    let r_open: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(@slots[..], table_state.active_length, 3i64, false);
+    require_true(r_open.status == |fsio|::DESCRIPTOR_RESOLVE_OK && r_open.native_descriptor == 55i64);
+    let r_uncertain: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(@slots[..], table_state.active_length, 4i64, false);
+    require_true(r_uncertain.status == |fsio|::DESCRIPTOR_RESOLVE_UNCERTAIN);
+    let r_stdio: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(@slots[..], table_state.active_length, 1i64, false);
+    require_true(r_stdio.status == |fsio|::DESCRIPTOR_RESOLVE_STANDARD_STREAM_FORBIDDEN);
+    let r_cwd_allowed: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(
+        @slots[..],
+        table_state.active_length,
+        |fsio|::DARWIN_AT_FDCWD,
+        true
+    );
+    require_true(r_cwd_allowed.status == |fsio|::DESCRIPTOR_RESOLVE_OK && r_cwd_allowed.native_descriptor == |fsio|::DARWIN_AT_FDCWD);
+    let r_cwd_disallowed: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(
+        @slots[..],
+        table_state.active_length,
+        |fsio|::DARWIN_AT_FDCWD,
+        false
+    );
+    require_true(r_cwd_disallowed.status == |fsio|::DESCRIPTOR_RESOLVE_OK && r_cwd_disallowed.native_descriptor == -1i64);
+    let r_unknown: |fsio|::GuestDescriptorResolveResult = |fsio|::resolve_guest_descriptor_argument(@slots[..], table_state.active_length, 99i64, false);
+    require_true(r_unknown.status == |fsio|::DESCRIPTOR_RESOLVE_OK && r_unknown.native_descriptor == -1i64);
+
+    // 2. O_CREAT without mode guard, modeled stream predicate, and bitmask path-NUL check.
+    require_true(|fsio|::validate_open_without_mode_flags(2i64));
+    require_true(!|fsio|::validate_open_without_mode_flags(|fsio|::DARWIN_O_CREAT_FLAG | 2i64));
+    require_true(|fsio|::is_modeled_standard_stream_call(true, 2i64));
+    require_true(!|fsio|::is_modeled_standard_stream_call(true, 3i64));
+    require_true(!|fsio|::is_modeled_standard_stream_call(false, 1i64));
+
+    let terminated_path: [u8; 4] = [47u8, 97u8, 0u8, 0u8];
+    let unterminated_path: [u8; 3] = [47u8, 97u8, 98u8];
+    let path_mask: u64 = 1u64 | (1u64 << 2u64);
+    require_true(|fsio|::validate_path_argument_terminated(path_mask, 0u64, @terminated_path[..]));
+    require_true(!|fsio|::validate_path_argument_terminated(path_mask, 2u64, @unterminated_path[..]));
+    require_true(|fsio|::validate_path_argument_terminated(path_mask, 1u64, @unterminated_path[..]));
+
+    // 3. Windows stdio sentinel handles, overlapped/length validation, and IO error classification.
+    let h_in: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(|fsio|::WINDOWS_STD_INPUT_HANDLE);
+    let h_out: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(|fsio|::WINDOWS_STD_OUTPUT_HANDLE);
+    let h_err: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(|fsio|::WINDOWS_STD_ERROR_HANDLE);
+    let h_bad: |fsio|::WindowsStandardHandleResult = |fsio|::resolve_windows_standard_handle(-13i64);
+    require_true(h_in.sentinel_handle == |fsio|::SENTINEL_HANDLE_STDIN && h_in.last_error == |fsio|::WINDOWS_ERROR_NONE);
+    require_true(h_out.sentinel_handle == |fsio|::SENTINEL_HANDLE_STDOUT && h_out.last_error == |fsio|::WINDOWS_ERROR_NONE);
+    require_true(h_err.sentinel_handle == |fsio|::SENTINEL_HANDLE_STDERR && h_err.last_error == |fsio|::WINDOWS_ERROR_NONE);
+    require_true(h_bad.sentinel_handle == 0i64 && h_bad.last_error == |fsio|::WINDOWS_ERROR_INVALID_PARAMETER);
+
+    require_true(|fsio|::validate_windows_read_file_request(|fsio|::SENTINEL_HANDLE_STDIN, 0u64, 128u64) == |fsio|::WINDOWS_IO_ADMIT);
+    require_true(|fsio|::validate_windows_read_file_request(|fsio|::SENTINEL_HANDLE_STDIN, 16u64, 128u64) == |fsio|::WINDOWS_IO_REJECT_OVERLAPPED);
+    require_true(|fsio|::validate_windows_read_file_request(|fsio|::SENTINEL_HANDLE_STDOUT, 0u64, 128u64) == |fsio|::WINDOWS_IO_FAIL_INVALID_HANDLE);
+    require_true(|fsio|::validate_windows_read_file_request(|fsio|::SENTINEL_HANDLE_STDIN, 0u64, |fsio|::MAX_WINDOWS_TRANSFER_BYTES + 1u64) == |fsio|::WINDOWS_IO_REJECT_LENGTH);
+
+    let w_out: |fsio|::WindowsWriteRequestDecision = |fsio|::validate_windows_write_file_request(|fsio|::SENTINEL_HANDLE_STDOUT, 0u64, 64u64);
+    require_true(w_out.status == |fsio|::WINDOWS_IO_ADMIT && w_out.stream_descriptor == 1i64);
+    let w_err: |fsio|::WindowsWriteRequestDecision = |fsio|::validate_windows_write_file_request(|fsio|::SENTINEL_HANDLE_STDERR, 0u64, 64u64);
+    require_true(w_err.status == |fsio|::WINDOWS_IO_ADMIT && w_err.stream_descriptor == 2i64);
+    let w_in: |fsio|::WindowsWriteRequestDecision = |fsio|::validate_windows_write_file_request(|fsio|::SENTINEL_HANDLE_STDIN, 0u64, 64u64);
+    require_true(w_in.status == |fsio|::WINDOWS_IO_FAIL_INVALID_HANDLE && w_in.last_error == |fsio|::WINDOWS_ERROR_INVALID_HANDLE);
+    require_true(|fsio|::classify_windows_read_io_error(|fsio|::IO_ERROR_KIND_BROKEN_PIPE) == |fsio|::WINDOWS_ERROR_BROKEN_PIPE);
+    require_true(|fsio|::classify_windows_read_io_error(|fsio|::IO_ERROR_KIND_OTHER) == |fsio|::WINDOWS_ERROR_ACCESS_DENIED);
 }
