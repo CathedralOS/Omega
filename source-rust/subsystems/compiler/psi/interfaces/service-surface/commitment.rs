@@ -78,7 +78,16 @@ impl ServiceSurface {
             }
         }
         encoder.len(self.methods.len());
-        if self.methods.len() <= 1 {
+        let compare_methods = |left: &ServiceMethod, right: &ServiceMethod| {
+            left.name.cmp(&right.name).then_with(|| {
+                self.identity_text(left.requirement_identity)
+                    .cmp(self.identity_text(right.requirement_identity))
+            })
+        };
+        if self
+            .methods
+            .is_sorted_by(|left, right| compare_methods(left, right) != std::cmp::Ordering::Greater)
+        {
             for method in &self.methods {
                 encoder.service_method(method, &self.identities);
                 method_suffix(method, encoder.output);
@@ -90,12 +99,7 @@ impl ServiceSurface {
             }
         } else {
             let mut methods = self.methods.iter().collect::<Vec<_>>();
-            methods.sort_by(|left, right| {
-                left.name.cmp(&right.name).then_with(|| {
-                    self.identity_text(left.requirement_identity)
-                        .cmp(self.identity_text(right.requirement_identity))
-                })
-            });
+            methods.sort_by(|left, right| compare_methods(left, right));
             for method in &methods {
                 encoder.service_method(method, &self.identities);
                 method_suffix(method, encoder.output);
@@ -175,22 +179,25 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
         }
 
         self.len(method.entry_claims.len());
-        if method.entry_claims.len() <= 1 {
+        let compare_entry_claims = |left: &ServiceEntryClaim, right: &ServiceEntryClaim| {
+            left.parameter_index
+                .cmp(&right.parameter_index)
+                .then_with(|| {
+                    identities
+                        .text(left.carrier_identity)
+                        .cmp(identities.text(right.carrier_identity))
+                })
+                .then_with(|| left.domain.cmp(&right.domain))
+        };
+        if method.entry_claims.is_sorted_by(|left, right| {
+            compare_entry_claims(left, right) != std::cmp::Ordering::Greater
+        }) {
             for claim in &method.entry_claims {
                 self.entry_claim(claim, identities);
             }
         } else {
             let mut entry_claims = method.entry_claims.iter().collect::<Vec<_>>();
-            entry_claims.sort_by(|left, right| {
-                left.parameter_index
-                    .cmp(&right.parameter_index)
-                    .then_with(|| {
-                        identities
-                            .text(left.carrier_identity)
-                            .cmp(identities.text(right.carrier_identity))
-                    })
-                    .then_with(|| left.domain.cmp(&right.domain))
-            });
+            entry_claims.sort_by(|left, right| compare_entry_claims(left, right));
             for claim in entry_claims {
                 self.entry_claim(claim, identities);
             }
@@ -210,7 +217,10 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
             self.string(identities.text(method.result_type_identity));
         }
         self.len(method.result_claims.len());
-        if method.result_claims.len() <= 1 {
+        if method
+            .result_claims
+            .is_sorted_by(|left, right| left.domain <= right.domain)
+        {
             for claim in &method.result_claims {
                 self.string(&claim.domain);
                 self.carry_policy(claim.effective_carry);
@@ -226,14 +236,17 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
         self.len(method.domain_memberships.len());
         for membership in &method.domain_memberships {
             let input = match membership.subject {
-                ServiceMembershipSubject::Input(index) => Some((4, index)),
-                ServiceMembershipSubject::NormalInput(index) => Some((5, index)),
+                ServiceMembershipSubject::Input(parameter_index) => Some((4, parameter_index)),
+                ServiceMembershipSubject::NormalInput(parameter_index) => {
+                    Some((5, parameter_index))
+                }
                 ServiceMembershipSubject::NormalResult => None,
             };
             self.len(membership.path.len() + usize::from(input.is_some()));
-            if let Some((tag, index)) = input {
+            if let Some((tag, parameter_index)) = input {
                 self.byte(tag);
-                self.output.service_contract_bytes(&index.to_le_bytes());
+                self.output
+                    .service_contract_bytes(&parameter_index.to_le_bytes());
             }
             for projection in &membership.path {
                 self.byte(service_member_tag(projection));
@@ -242,8 +255,9 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
                     | ServiceMembershipProjection::Case(name) => {
                         self.string(name);
                     }
-                    ServiceMembershipProjection::FixedIndex(index) => {
-                        self.output.service_contract_bytes(&index.to_le_bytes());
+                    ServiceMembershipProjection::FixedIndex(fixed_index) => {
+                        self.output
+                            .service_contract_bytes(&fixed_index.to_le_bytes());
                     }
                 }
             }
@@ -273,9 +287,10 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
                                 self.byte(1);
                                 self.string(name);
                             }
-                            Step::FixedIndex(index) => {
+                            Step::FixedIndex(fixed_index) => {
                                 self.byte(2);
-                                self.output.service_contract_bytes(&index.to_le_bytes());
+                                self.output
+                                    .service_contract_bytes(&fixed_index.to_le_bytes());
                             }
                             Step::Case(name) => {
                                 self.byte(3);
@@ -295,18 +310,21 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
         self.bool(method.terminates_guarantee);
 
         self.len(method.termination_premises.len());
-        if method.termination_premises.len() <= 1 {
+        let compare_premises = |left: &ServiceProgressPremise, right: &ServiceProgressPremise| {
+            left.profile
+                .cmp(&right.profile)
+                .then_with(|| left.subject.cmp(&right.subject))
+                .then_with(|| left.subject_projections.cmp(&right.subject_projections))
+        };
+        if method.termination_premises.is_sorted_by(|left, right| {
+            compare_premises(left, right) != std::cmp::Ordering::Greater
+        }) {
             for premise in &method.termination_premises {
                 self.termination_premise(premise, identities);
             }
         } else {
             let mut premises = method.termination_premises.iter().collect::<Vec<_>>();
-            premises.sort_by(|left, right| {
-                left.profile
-                    .cmp(&right.profile)
-                    .then_with(|| left.subject.cmp(&right.subject))
-                    .then_with(|| left.subject_projections.cmp(&right.subject_projections))
-            });
+            premises.sort_by(|left, right| compare_premises(left, right));
             for premise in premises {
                 self.termination_premise(premise, identities);
             }
@@ -334,26 +352,32 @@ impl<Output: ServiceContractSink> ContractEncoder<'_, Output> {
     ) {
         self.string(&premise.profile);
         match premise.subject {
-            ServiceProgressSubject::Parameter(index) => {
+            ServiceProgressSubject::Parameter(parameter_index) => {
                 self.byte(1);
-                self.len(index);
+                self.len(parameter_index);
             }
         }
         self.strings(&premise.subject_projections);
         self.len(premise.establishment_routes.len());
-        if premise.establishment_routes.len() <= 1 {
-            for route in &premise.establishment_routes {
-                self.establishment_route(route, identities);
-            }
-        } else {
-            let mut routes = premise.establishment_routes.iter().collect::<Vec<_>>();
-            routes.sort_by(|left, right| {
+        let compare_routes =
+            |left: &ServiceProgressEstablishmentRoute,
+             right: &ServiceProgressEstablishmentRoute| {
                 left.kind.cmp(&right.kind).then_with(|| {
                     identities
                         .text(left.requirement_identity)
                         .cmp(identities.text(right.requirement_identity))
                 })
-            });
+            };
+        if premise
+            .establishment_routes
+            .is_sorted_by(|left, right| compare_routes(left, right) != std::cmp::Ordering::Greater)
+        {
+            for route in &premise.establishment_routes {
+                self.establishment_route(route, identities);
+            }
+        } else {
+            let mut routes = premise.establishment_routes.iter().collect::<Vec<_>>();
+            routes.sort_by(|left, right| compare_routes(left, right));
             for route in routes {
                 self.establishment_route(route, identities);
             }
@@ -461,5 +485,98 @@ mod declared_type_tests {
         assert_ne!(signature(&[&first], "unit"), signature(&[&second], "unit"));
         assert!(declared_type_signature([""].into_iter(), "unit").is_err());
         assert!(declared_type_signature(std::iter::empty::<&str>(), "").is_err());
+    }
+
+    #[test]
+    fn declaration_commitment_matches_between_sorted_fast_path_and_unsorted_inputs() {
+        use super::*;
+
+        let mut sorted = ServiceSurface::default();
+        sorted.trait_name = sorted.identities.intern("Service::Io");
+        let req_alpha = sorted.identities.intern("Service::Io::alpha");
+        let req_beta = sorted.identities.intern("Service::Io::beta");
+        let carrier_a = sorted.identities.intern("CarrierA");
+        let carrier_b = sorted.identities.intern("CarrierB");
+        let route_a = sorted.identities.intern("Route::a");
+        let route_b = sorted.identities.intern("Route::b");
+
+        let method_alpha = ServiceMethod {
+            name: "alpha".to_owned(),
+            requirement_owner: "Service::Io".to_owned(),
+            requirement_identity: req_alpha,
+            entry_claims: vec![
+                ServiceEntryClaim {
+                    parameter_index: 0,
+                    carrier_identity: carrier_a,
+                    domain: "Dom::A".to_owned(),
+                    predicate_presence: language_core::DomainPredicatePresence::Present,
+                    effective_carry: language_core::CarryPolicy::default(),
+                    authority_flow: ServiceEntryAuthorityFlow::Accepts,
+                },
+                ServiceEntryClaim {
+                    parameter_index: 1,
+                    carrier_identity: carrier_b,
+                    domain: "Dom::B".to_owned(),
+                    predicate_presence: language_core::DomainPredicatePresence::Absent,
+                    effective_carry: language_core::CarryPolicy::default(),
+                    authority_flow: ServiceEntryAuthorityFlow::Accepts,
+                },
+            ],
+            result_claims: vec![
+                ServiceResultClaim {
+                    domain: "Res::A".to_owned(),
+                    effective_carry: language_core::CarryPolicy::default(),
+                },
+                ServiceResultClaim {
+                    domain: "Res::B".to_owned(),
+                    effective_carry: language_core::CarryPolicy::default(),
+                },
+            ],
+            termination_premises: vec![
+                ServiceProgressPremise {
+                    profile: "a".to_owned(),
+                    subject: ServiceProgressSubject::Parameter(0),
+                    subject_projections: vec![],
+                    establishment_routes: vec![
+                        ServiceProgressEstablishmentRoute {
+                            kind: ServiceProgressEstablishmentRouteKind::CheckedRequirement,
+                            requirement_identity: route_a,
+                        },
+                        ServiceProgressEstablishmentRoute {
+                            kind: ServiceProgressEstablishmentRouteKind::BoundaryRequirement,
+                            requirement_identity: route_b,
+                        },
+                    ],
+                },
+                ServiceProgressPremise {
+                    profile: "b".to_owned(),
+                    subject: ServiceProgressSubject::Parameter(1),
+                    subject_projections: vec![],
+                    establishment_routes: vec![],
+                },
+            ],
+            ..ServiceMethod::default()
+        };
+        let method_beta = ServiceMethod {
+            name: "beta".to_owned(),
+            requirement_owner: "Service::Io".to_owned(),
+            requirement_identity: req_beta,
+            ..ServiceMethod::default()
+        };
+        sorted.methods = vec![method_alpha, method_beta];
+
+        let mut unsorted = sorted.clone();
+        unsorted.methods.reverse();
+        unsorted.methods[1].entry_claims.reverse();
+        unsorted.methods[1].result_claims.reverse();
+        unsorted.methods[1].termination_premises.reverse();
+        unsorted.methods[1].termination_premises[1]
+            .establishment_routes
+            .reverse();
+
+        assert_eq!(
+            sorted.declaration_commitment(),
+            unsorted.declaration_commitment()
+        );
     }
 }

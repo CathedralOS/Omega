@@ -32,11 +32,11 @@ pub mod identities {
     const fn hash_identity_text(text: &str) -> u64 {
         let bytes = text.as_bytes();
         let mut hash: u64 = 0xcbf29ce484222325;
-        let mut index = 0;
-        while index < bytes.len() {
-            hash ^= bytes[index] as u64;
+        let mut byte_index = 0;
+        while byte_index < bytes.len() {
+            hash ^= bytes[byte_index] as u64;
             hash = hash.wrapping_mul(0x100000001b3);
-            index += 1;
+            byte_index += 1;
         }
         hash
     }
@@ -55,9 +55,9 @@ pub mod identities {
     }
 
     impl ProviderIdentityTable {
-        fn probe_bucket(&self, text: &str) -> Option<ProviderIdentityId> {
+        fn probe_bucket_with_hash(&self, text: &str, hash: u64) -> Option<ProviderIdentityId> {
             let mask = self.buckets.len().checked_sub(1)?;
-            let mut slot = (hash_identity_text(text) as usize) & mask;
+            let mut slot = (hash as usize) & mask;
             loop {
                 let raw = self.buckets[slot];
                 if raw == 0 {
@@ -70,9 +70,9 @@ pub mod identities {
             }
         }
 
-        fn insert_bucket(buckets: &mut [u32], text: &str, raw: u32) {
+        fn insert_bucket_with_hash(buckets: &mut [u32], hash: u64, raw: u32) {
             let mask = buckets.len() - 1;
-            let mut slot = (hash_identity_text(text) as usize) & mask;
+            let mut slot = (hash as usize) & mask;
             while buckets[slot] != 0 {
                 slot = (slot + 1) & mask;
             }
@@ -85,14 +85,19 @@ pub mod identities {
             }
             let capacity = (next_len * 2).next_power_of_two().max(16);
             let mut buckets = vec![0u32; capacity];
-            for (index, existing) in self.texts.iter().enumerate() {
-                Self::insert_bucket(&mut buckets, existing, index as u32 + 1);
+            for (text_index, existing) in self.texts.iter().enumerate() {
+                Self::insert_bucket_with_hash(
+                    &mut buckets,
+                    hash_identity_text(existing),
+                    text_index as u32 + 1,
+                );
             }
             self.buckets = buckets;
         }
 
         pub fn intern(&mut self, text: &str) -> ProviderIdentityId {
-            if let Some(identity) = self.probe_bucket(text) {
+            let hash = hash_identity_text(text);
+            if let Some(identity) = self.probe_bucket_with_hash(text, hash) {
                 return identity;
             }
             let identity = ProviderIdentityId::from_slot(self.texts.len());
@@ -100,13 +105,13 @@ pub mod identities {
             let previous_capacity = self.buckets.len();
             self.ensure_bucket_capacity(self.texts.len());
             if self.buckets.len() == previous_capacity {
-                Self::insert_bucket(&mut self.buckets, text, identity.index());
+                Self::insert_bucket_with_hash(&mut self.buckets, hash, identity.index());
             }
             identity
         }
 
         pub fn id_at(&self, text: &str) -> Option<ProviderIdentityId> {
-            self.probe_bucket(text)
+            self.probe_bucket_with_hash(text, hash_identity_text(text))
         }
 
         pub fn text(&self, identity: ProviderIdentityId) -> &str {
@@ -418,7 +423,7 @@ impl ServiceSurface {
         {
             return Err("receiver roster root omits or adds an original schema requirement");
         }
-        for (position, application) in self.receiver_applications.iter().enumerate() {
+        for (application_index, application) in self.receiver_applications.iter().enumerate() {
             if self.identity_text(application.trait_name).is_empty()
                 || application
                     .argument_identities
@@ -444,24 +449,14 @@ impl ServiceSurface {
             {
                 return Err("receiver requirement roster is duplicated or not canonical");
             }
-            if self.receiver_applications[..position]
+            if self.receiver_applications[..application_index]
                 .iter()
                 .any(|previous| {
                     previous.trait_package_identity == application.trait_package_identity
-                        && self.identity_text(previous.trait_name)
-                            == self.identity_text(application.trait_name)
-                        && identity_sequence_eq(
-                            &previous.argument_identities,
-                            &self.identities,
-                            &application.argument_identities,
-                            &self.identities,
-                        )
-                        && identity_sequence_eq(
-                            &previous.lifetime_argument_identities,
-                            &self.identities,
-                            &application.lifetime_argument_identities,
-                            &self.identities,
-                        )
+                        && previous.trait_name == application.trait_name
+                        && previous.argument_identities == application.argument_identities
+                        && previous.lifetime_argument_identities
+                            == application.lifetime_argument_identities
                 })
             {
                 return Err("receiver application is repeated within one whole schema");
@@ -576,13 +571,13 @@ impl std::hash::Hash for ServiceDomainMembership {
         // The original result encoding starts with the Vec's path length.
         // No allocated non-zero-sized path can have usize::MAX entries.
         match self.subject {
-            ServiceMembershipSubject::Input(index) => {
+            ServiceMembershipSubject::Input(parameter_index) => {
                 state.write_usize(usize::MAX);
-                state.write_u32(index);
+                state.write_u32(parameter_index);
             }
-            ServiceMembershipSubject::NormalInput(index) => {
+            ServiceMembershipSubject::NormalInput(parameter_index) => {
                 state.write_usize(usize::MAX - 1);
-                state.write_u32(index);
+                state.write_u32(parameter_index);
             }
             ServiceMembershipSubject::NormalResult => {}
         }
@@ -619,8 +614,10 @@ impl ServiceDomainMembership {
 
     pub fn has_subject(&self, parameters: usize, has_result: bool) -> bool {
         match self.subject {
-            ServiceMembershipSubject::Input(index)
-            | ServiceMembershipSubject::NormalInput(index) => (index as usize) < parameters,
+            ServiceMembershipSubject::Input(parameter_index)
+            | ServiceMembershipSubject::NormalInput(parameter_index) => {
+                (parameter_index as usize) < parameters
+            }
             ServiceMembershipSubject::NormalResult => has_result,
         }
     }

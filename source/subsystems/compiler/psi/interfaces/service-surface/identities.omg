@@ -48,7 +48,6 @@ machine pool_eq(
     text: @[u8]
 ) -> bool
     requires start <= pool.length && len <= pool.length - start
-    terminates?
 {
     match text.length == len {
         true -> cmp_loop(pool, start, text, 0u64),
@@ -59,15 +58,15 @@ machine pool_eq(
         pool: @[u8],
         start: u64,
         text: @[u8],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires start <= pool.length && text.length <= pool.length - start && i <= text.length
-        terminates?
+        requires start <= pool.length && text.length <= pool.length - start && byte_index <= text.length
+        terminates by text.length - byte_index
     {
-        transition i < text.length {
+        transition byte_index < text.length {
             true ->
-                match pool[start + i] == text[i] {
-                    true -> cmp_loop(pool, start, text, i + 1u64),
+                match pool[start + byte_index] == text[byte_index] {
+                    true -> cmp_loop(pool, start, text, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -78,48 +77,36 @@ machine pool_eq(
 public machine provider_table_find(
     table: @ProviderIdentityTable,
     text: @[u8]
-) -> ProviderIdentityId
-    terminates?
-{
-    let n: u64 = match table.count <= MAX_PROVIDER_IDENTITIES {
+) -> ProviderIdentityId {
+    let entry_count: u64 = match table.count <= MAX_PROVIDER_IDENTITIES {
         true -> table.count,
         _ -> MAX_PROVIDER_IDENTITIES
     };
-    scan(table, text, 0u64, n)
+    scan(table, text, 0u64, entry_count)
 
     machine scan(
         table: @ProviderIdentityTable,
         text: @[u8],
-        i: u64,
-        n: u64
+        slot_index: u64,
+        entry_count: u64
     ) -> ProviderIdentityId
-        requires i <= n && n <= MAX_PROVIDER_IDENTITIES
-        terminates?
+        requires slot_index <= entry_count && entry_count <= MAX_PROVIDER_IDENTITIES
+        terminates by entry_count - slot_index
     {
-        transition i < n {
-            true -> check_slot(table, text, i, n),
+        transition slot_index < entry_count {
+            true -> {
+                let start: u64 = table.starts[slot_index];
+                let len: u64 = table.lens[slot_index];
+                match start <= MAX_PROVIDER_POOL_BYTES && len <= MAX_PROVIDER_POOL_BYTES - start {
+                    true ->
+                        match pool_eq(@table.pool[..], start, len, text) {
+                            true -> ProviderIdentityId { raw: (slot_index + 1u64) as u32 },
+                            _ -> scan(table, text, slot_index + 1u64, entry_count)
+                        },
+                    _ -> scan(table, text, slot_index + 1u64, entry_count)
+                }
+            },
             _ -> provider_id_invalid()
-        }
-    }
-
-    machine check_slot(
-        table: @ProviderIdentityTable,
-        text: @[u8],
-        i: u64,
-        n: u64
-    ) -> ProviderIdentityId
-        requires i < n && n <= MAX_PROVIDER_IDENTITIES
-        terminates?
-    {
-        let start: u64 = table.starts[i];
-        let len: u64 = table.lens[i];
-        match start <= MAX_PROVIDER_POOL_BYTES && len <= MAX_PROVIDER_POOL_BYTES - start {
-            true ->
-                match pool_eq(@table.pool[..], start, len, text) {
-                    true -> ProviderIdentityId { raw: (i + 1u64) as u32 },
-                    _ -> scan(table, text, i + 1u64, n)
-                },
-            _ -> scan(table, text, i + 1u64, n)
         }
     }
 }
@@ -129,9 +116,7 @@ public machine provider_table_find(
 public machine provider_table_intern(
     table: @mutable ProviderIdentityTable,
     text: @[u8]
-) -> ProviderIdentityId
-    terminates?
-{
+) -> ProviderIdentityId {
     let existing: ProviderIdentityId = provider_table_find(table, text);
     match provider_id_is_valid(existing) {
         true -> existing,
@@ -141,22 +126,20 @@ public machine provider_table_intern(
     machine append_new(
         table: @mutable ProviderIdentityTable,
         text: @[u8]
-    ) -> ProviderIdentityId
-        terminates?
-    {
+    ) -> ProviderIdentityId {
         let slot: u64 = table.count;
-        let p_len: u64 = table.pool_len;
-        match slot < MAX_PROVIDER_IDENTITIES && p_len <= MAX_PROVIDER_POOL_BYTES && text.length <= MAX_PROVIDER_POOL_BYTES - p_len {
+        let pool_len: u64 = table.pool_len;
+        match slot < MAX_PROVIDER_IDENTITIES && pool_len <= MAX_PROVIDER_POOL_BYTES && text.length <= MAX_PROVIDER_POOL_BYTES - pool_len {
             false -> provider_id_invalid(),
             true -> {
-                let wr: |cb|::WriteResult = |cb|::write_bytes(@mutable table.pool[..], p_len, text);
-                match wr.ok {
+                let write_result: |cb|::WriteResult = |cb|::write_bytes(@mutable table.pool[..], pool_len, text);
+                match write_result.ok {
                     false -> provider_id_invalid(),
                     true -> {
-                        table.starts[slot] = p_len;
+                        table.starts[slot] = pool_len;
                         table.lens[slot] = text.length;
                         table.count = slot + 1u64;
-                        table.pool_len = p_len + text.length;
+                        table.pool_len = pool_len + text.length;
                         ProviderIdentityId { raw: (slot + 1u64) as u32 }
                     }
                 }
