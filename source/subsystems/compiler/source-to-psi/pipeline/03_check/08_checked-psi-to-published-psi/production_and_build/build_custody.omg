@@ -1,0 +1,701 @@
+/*
+    Stage 08 Build receiver verification, companion call-site validation, and provider custody.
+
+    Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/build/`
+    (`receiver.rs`, `bindings.rs`) over flat zero-allocation tables.
+*/
+
+public const BUILD_CUSTODY_OK: u32 = 0u32;
+public const BUILD_ERR_NOT_FREE_MACHINE: u32 = 1u32;
+public const BUILD_ERR_ENTRY_STATE_ABSENT: u32 = 2u32;
+public const BUILD_ERR_PARAMETER_COUNT_MISMATCH: u32 = 3u32;
+public const BUILD_ERR_NOT_MUTABLE_EXECUTABLE_BORROW: u32 = 4u32;
+public const BUILD_ERR_NOT_TOOLCHAIN_BUILD_PLAN: u32 = 5u32;
+public const BUILD_ERR_INVOCATION_ROOT_MISMATCH: u32 = 6u32;
+public const BUILD_ERR_STRUCTURAL_RECEIVER_MISMATCH: u32 = 7u32;
+public const BUILD_ERR_SOURCE_RECORD_NOT_UNIQUE: u32 = 8u32;
+public const BUILD_ERR_SOURCE_RECORD_DECLARATION_MISMATCH: u32 = 9u32;
+public const BUILD_ERR_STORAGE_IDENTITY_MISMATCH: u32 = 10u32;
+public const BUILD_ERR_DECLARATION_IDENTITY_MISMATCH: u32 = 11u32;
+public const BUILD_ERR_UNDECLARED_BOUNDARY_CALL: u32 = 12u32;
+public const BUILD_ERR_DUPLICATE_COMPANION_SITE: u32 = 13u32;
+public const BUILD_ERR_COMPANION_MISSING_EMITTED_CALL: u32 = 14u32;
+public const BUILD_ERR_DISTRIBUTION_MISSING_PROVIDER: u32 = 15u32;
+
+public const SYMBOL_PARENT_OTHER: u32 = 0u32;
+public const SYMBOL_PARENT_ROOT: u32 = 1u32;
+public const SYMBOL_PARENT_MODULE: u32 = 2u32;
+
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u32 = 0u32;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u32 = 1u32;
+public const STRUCTURAL_ACCESS_OWNED: u32 = 2u32;
+
+public const QUERY_OP_ENTRY: u32 = 0u32;
+public const QUERY_OP_SCHEMA: u32 = 1u32;
+public const QUERY_OP_PROVIDER: u32 = 2u32;
+public const QUERY_OP_SCHEMA_PATH: u32 = 3u32;
+public const QUERY_OP_PROVIDER_PATH: u32 = 4u32;
+public const QUERY_OP_PARAMETER: u32 = 5u32;
+public const QUERY_OP_FIELD: u32 = 6u32;
+public const QUERY_OP_CASE: u32 = 7u32;
+
+public const DECLARATION_OP_NONE: u32 = 0u32;
+public const DECLARATION_OP_PARAMETER_DESCRIPTION: u32 = 1u32;
+public const DECLARATION_OP_FIELD_DESCRIPTION: u32 = 2u32;
+public const DECLARATION_OP_CASE_DESCRIPTION: u32 = 3u32;
+
+public const REQUEST_OP_OTHER: u32 = 0u32;
+public const REQUEST_OP_CONFIGURE_TEST_FIXTURE: u32 = 1u32;
+public const REQUEST_OP_CONFIGURE_TEST_ENGINE: u32 = 2u32;
+
+public data SourceBuildEntrySummary [copy] {
+    parent_valid: bool;
+    parent_kind: u32;
+    has_attached_data: bool;
+    has_entry_state: bool;
+    entry_state_parameter_count: u32;
+    parameter_is_const: bool;
+    parameter_is_erased: bool;
+    parameter_is_mutable_reference: bool;
+    referee_is_exact_toolchain_build_plan: bool;
+    build_plan_symbol: u32;
+}
+
+public data AcceptedBuildEntrySummary [copy] {
+    is_invocation: bool;
+    has_invocation_scope: bool;
+    invocation_scope_id: u64;
+    entry_machine_id: u32;
+    entry_matches_selected_symbol: bool;
+    scalar_parameter_count: u32;
+    structural_parameter_count: u32;
+    single_structural_parameter_order: bool;
+    receiver_position: u32;
+    receiver_access: u32;
+    receiver_structural_type_id: u32;
+    module_storage_identity: u64;
+    module_declaration_identity: u64;
+}
+
+public data SourceRecordRow [copy] {
+    structural_type_id: u32;
+    declaration_symbol: u32;
+    storage_identity: u64;
+}
+
+public data CheckedBuildReceiver [copy] {
+    invocation_scope_id: u64;
+    machine_id: u32;
+    receiver_position: u32;
+    receiver_access: u32;
+    receiver_structural_type_id: u32;
+    storage_identity: u64;
+    declaration_identity: u64;
+}
+
+public data BuildReceiverAdmissionResult [copy] {
+    status: u32;
+    receiver: CheckedBuildReceiver;
+}
+
+public data PublishedBuildEntryView [copy] {
+    has_invocation_scope: bool;
+    invocation_scope_id: u64;
+    entry_is_machine: bool;
+    entry_machine_id: u32;
+    has_entry_machine: bool;
+    declaration_identity: u64;
+    scalar_parameter_count: u32;
+    structural_parameter_count: u32;
+    single_structural_parameter_order: bool;
+    receiver_position: u32;
+    receiver_access: u32;
+    receiver_structural_type_id: u32;
+    storage_identity: u64;
+}
+
+public data EmittedBoundaryCallSite [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    boundary_id: u32;
+    boundary_is_declared: bool;
+}
+
+public data BuildCompanionSite [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    boundary_id: u32;
+}
+
+public data BuildProviderDeclaration [copy] {
+    package_identity: u64;
+    path_hash: u64;
+    declaration_identity: u64;
+}
+
+public data ProducedBuildProvider [copy] {
+    has_artifact: bool;
+    package_identity: u64;
+    path_hash: u64;
+    declaration_identity: u64;
+    requirement_identity: u64;
+    application_identity: u64;
+}
+
+data SourceRecordScanOutcome [copy] {
+    match_count: u32;
+    row: SourceRecordRow;
+}
+
+data EmittedCollectOutcome [copy] {
+    status: u32;
+    emitted_count: u64;
+}
+
+machine receiver_error(
+    status: u32
+) -> BuildReceiverAdmissionResult {
+    mutable empty_receiver: CheckedBuildReceiver;
+    BuildReceiverAdmissionResult { status: status, receiver: empty_receiver }
+}
+
+machine scan_source_records(
+    source_records: @[SourceRecordRow],
+    structural_type_id: u32
+) -> SourceRecordScanOutcome
+    terminates?
+{
+    mutable empty_row: SourceRecordRow;
+    let initial: SourceRecordScanOutcome = SourceRecordScanOutcome { match_count: 0u32, row: empty_row };
+    scan_loop(source_records, structural_type_id, 0u64, initial)
+
+    machine scan_loop(
+        records: @[SourceRecordRow],
+        target_type_id: u32,
+        record_index: u64,
+        accumulated: SourceRecordScanOutcome
+    ) -> SourceRecordScanOutcome
+        terminates?
+    {
+        transition record_index >= records.length {
+            true -> accumulated,
+            false -> {
+                let row: SourceRecordRow = records[record_index];
+                let updated: SourceRecordScanOutcome = match row.structural_type_id == target_type_id {
+                    false -> accumulated,
+                    true -> {
+                        let next_count: u32 = match accumulated.match_count < 4294967295u32 {
+                            true -> accumulated.match_count + 1u32,
+                            false -> accumulated.match_count
+                        };
+                        match accumulated.match_count == 0u32 {
+                            true -> SourceRecordScanOutcome { match_count: next_count, row: row },
+                            false -> SourceRecordScanOutcome { match_count: next_count, row: accumulated.row }
+                        }
+                    }
+                };
+                scan_loop(records, target_type_id, record_index +% 1u64, updated)
+            }
+        }
+    }
+}
+
+// Mirrors build/receiver.rs::source_receiver + AcceptedTerminalSource::build_receiver.
+public machine verify_build_receiver_from_source(
+    source_entry: SourceBuildEntrySummary,
+    accepted_entry: AcceptedBuildEntrySummary,
+    source_records: @[SourceRecordRow]
+) -> BuildReceiverAdmissionResult
+    terminates?
+{
+    let is_free_root_or_module: bool = source_entry.parent_valid && (source_entry.parent_kind == SYMBOL_PARENT_ROOT || source_entry.parent_kind == SYMBOL_PARENT_MODULE)
+        && source_entry.has_attached_data == false;
+    transition is_free_root_or_module == false {
+        true -> receiver_error(BUILD_ERR_NOT_FREE_MACHINE),
+        false -> {
+            transition source_entry.has_entry_state == false {
+                true -> receiver_error(BUILD_ERR_ENTRY_STATE_ABSENT),
+                false -> {
+                    transition source_entry.entry_state_parameter_count != 1u32 {
+                        true -> receiver_error(BUILD_ERR_PARAMETER_COUNT_MISMATCH),
+                        false -> {
+                            let mutable_executable: bool = source_entry.parameter_is_const == false && source_entry.parameter_is_erased == false
+                                && source_entry.parameter_is_mutable_reference;
+                            transition mutable_executable == false {
+                                true -> receiver_error(BUILD_ERR_NOT_MUTABLE_EXECUTABLE_BORROW),
+                                false -> {
+                                    transition source_entry.referee_is_exact_toolchain_build_plan == false {
+                                        true -> receiver_error(BUILD_ERR_NOT_TOOLCHAIN_BUILD_PLAN),
+                                        false -> verify_accepted_receiver(source_entry, accepted_entry, source_records)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_accepted_receiver(
+    source_entry: SourceBuildEntrySummary,
+    accepted_entry: AcceptedBuildEntrySummary,
+    source_records: @[SourceRecordRow]
+) -> BuildReceiverAdmissionResult
+    terminates?
+{
+    let invocation_valid: bool = accepted_entry.is_invocation && accepted_entry.has_invocation_scope && accepted_entry.entry_matches_selected_symbol;
+    transition invocation_valid == false {
+        true -> receiver_error(BUILD_ERR_INVOCATION_ROOT_MISMATCH),
+        false -> {
+            let structural_ok: bool = accepted_entry.scalar_parameter_count == 0u32 && accepted_entry.structural_parameter_count == 1u32 && accepted_entry.single_structural_parameter_order
+                && accepted_entry.receiver_position == 0u32 && accepted_entry.receiver_access == STRUCTURAL_ACCESS_MUTABLE_BORROW;
+            transition structural_ok == false {
+                true -> receiver_error(BUILD_ERR_STRUCTURAL_RECEIVER_MISMATCH),
+                false -> {
+                    let record_scan: SourceRecordScanOutcome = scan_source_records(source_records, accepted_entry.receiver_structural_type_id);
+                    transition record_scan.match_count != 1u32 {
+                        true -> receiver_error(BUILD_ERR_SOURCE_RECORD_NOT_UNIQUE),
+                        false -> {
+                            let record: SourceRecordRow = record_scan.row;
+                            transition record.declaration_symbol != source_entry.build_plan_symbol {
+                                true -> receiver_error(BUILD_ERR_SOURCE_RECORD_DECLARATION_MISMATCH),
+                                false -> {
+                                    let storage_bad: bool = accepted_entry.module_storage_identity == 0u64 || accepted_entry.module_storage_identity != record.storage_identity;
+                                    transition storage_bad {
+                                        true -> receiver_error(BUILD_ERR_STORAGE_IDENTITY_MISMATCH),
+                                        false -> {
+                                            transition accepted_entry.module_declaration_identity == 0u64 {
+                                                true -> receiver_error(BUILD_ERR_DECLARATION_IDENTITY_MISMATCH),
+                                                false ->
+                                                    BuildReceiverAdmissionResult {
+                                                        status: BUILD_CUSTODY_OK,
+                                                        receiver: CheckedBuildReceiver {
+                                                            invocation_scope_id: accepted_entry.invocation_scope_id,
+                                                            machine_id: accepted_entry.entry_machine_id,
+                                                            receiver_position: accepted_entry.receiver_position,
+                                                            receiver_access: accepted_entry.receiver_access,
+                                                            receiver_structural_type_id: accepted_entry.receiver_structural_type_id,
+                                                            storage_identity: record.storage_identity,
+                                                            declaration_identity: accepted_entry.module_declaration_identity
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors build/receiver.rs::CheckedBuildReceiver::parameter_for.
+public machine verify_build_receiver_for_module(
+    receiver: CheckedBuildReceiver,
+    published_entry: PublishedBuildEntryView
+) -> u32 {
+    let invocation_matches: bool = published_entry.has_invocation_scope && published_entry.invocation_scope_id == receiver.invocation_scope_id
+        && published_entry.entry_is_machine && published_entry.entry_machine_id == receiver.machine_id && published_entry.has_entry_machine;
+    match invocation_matches == false {
+        true -> BUILD_ERR_INVOCATION_ROOT_MISMATCH,
+        false ->
+            match published_entry.declaration_identity != receiver.declaration_identity {
+                true -> BUILD_ERR_DECLARATION_IDENTITY_MISMATCH,
+                false -> {
+                    let receiver_matches: bool = published_entry.scalar_parameter_count == 0u32 && published_entry.structural_parameter_count == 1u32
+                        && published_entry.single_structural_parameter_order && published_entry.receiver_position == 0u32 && published_entry.receiver_position == receiver.receiver_position
+                        && published_entry.receiver_access == STRUCTURAL_ACCESS_MUTABLE_BORROW && published_entry.receiver_access == receiver.receiver_access
+                        && published_entry.receiver_structural_type_id == receiver.receiver_structural_type_id;
+                    match receiver_matches == false {
+                        true -> BUILD_ERR_STRUCTURAL_RECEIVER_MISMATCH,
+                        false ->
+                            match published_entry.storage_identity == receiver.storage_identity {
+                                true -> BUILD_CUSTODY_OK,
+                                false -> BUILD_ERR_STORAGE_IDENTITY_MISMATCH
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine companion_site_is_less(
+    left: BuildCompanionSite,
+    right: BuildCompanionSite
+) -> bool {
+    match left.machine_id < right.machine_id {
+        true -> true,
+        false ->
+            match left.machine_id > right.machine_id {
+                true -> false,
+                false ->
+                    match left.operation_id < right.operation_id {
+                        true -> true,
+                        false -> (left.operation_id == right.operation_id && left.boundary_id < right.boundary_id)
+                    }
+            }
+    }
+}
+
+machine companion_site_equals(
+    left: BuildCompanionSite,
+    right: BuildCompanionSite
+) -> bool {
+    left.machine_id == right.machine_id && left.operation_id == right.operation_id && left.boundary_id == right.boundary_id
+}
+
+machine sort_companion_sites(
+    sites: @mutable [BuildCompanionSite],
+    site_count: u64
+)
+    terminates?
+{
+    sort_outer(sites, site_count, 1u64)
+
+    machine shift_down(
+        buffer: @mutable [BuildCompanionSite],
+        insert_slot: u64,
+        candidate: BuildCompanionSite
+    )
+        terminates?
+    {
+        transition insert_slot == 0u64 {
+            true -> {
+                transition 0u64 < buffer.length {
+                    true -> {
+                        buffer[0u64] = candidate;
+                    },
+                    false -> {
+                    }
+                }
+            },
+            false -> {
+                let previous_slot: u64 = insert_slot - 1u64;
+                transition previous_slot < buffer.length && insert_slot < buffer.length {
+                    false -> {
+                    },
+                    true -> {
+                        let previous: BuildCompanionSite = buffer[previous_slot];
+                        transition companion_site_is_less(candidate, previous) {
+                            true -> {
+                                buffer[insert_slot] = previous;
+                                shift_down(buffer, previous_slot, candidate)
+                            },
+                            false -> {
+                                buffer[insert_slot] = candidate;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_outer(
+        buffer: @mutable [BuildCompanionSite],
+        limit: u64,
+        sort_index: u64
+    )
+        terminates?
+    {
+        transition sort_index >= limit || sort_index >= buffer.length {
+            true -> {
+            },
+            false -> {
+                let candidate: BuildCompanionSite = buffer[sort_index];
+                shift_down(buffer, sort_index, candidate);
+                sort_outer(buffer, limit, sort_index +% 1u64)
+            }
+        }
+    }
+}
+
+machine collect_emitted_boundary_calls(
+    emitted_calls: @[EmittedBoundaryCallSite],
+    collect_sites: bool,
+    emitted_scratch: @mutable [BuildCompanionSite]
+) -> EmittedCollectOutcome
+    terminates?
+{
+    collect_loop(emitted_calls, collect_sites, emitted_scratch, 0u64, 0u64)
+
+    machine collect_loop(
+        calls: @[EmittedBoundaryCallSite],
+        should_collect: bool,
+        scratch: @mutable [BuildCompanionSite],
+        emitted_index: u64,
+        collected_count: u64
+    ) -> EmittedCollectOutcome
+        terminates?
+    {
+        transition emitted_index >= calls.length {
+            true -> EmittedCollectOutcome { status: BUILD_CUSTODY_OK, emitted_count: collected_count },
+            false -> {
+                let call: EmittedBoundaryCallSite = calls[emitted_index];
+                transition call.boundary_is_declared == false {
+                    true -> EmittedCollectOutcome {
+                            status: BUILD_ERR_UNDECLARED_BOUNDARY_CALL,
+                            emitted_count: collected_count
+                        },
+                    false -> {
+                        let next_count: u64 = match should_collect && collected_count < scratch.length {
+                            true -> {
+                                scratch[collected_count] = BuildCompanionSite {
+                                    machine_id: call.machine_id,
+                                    operation_id: call.operation_id,
+                                    boundary_id: call.boundary_id
+                                };
+                                collected_count +% 1u64
+                            },
+                            false -> collected_count
+                        };
+                        collect_loop(calls, should_collect, scratch, emitted_index +% 1u64, next_count)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_companion_sites(
+    companion_sites: @[BuildCompanionSite],
+    companion_scratch: @mutable [BuildCompanionSite]
+) -> u64
+    terminates?
+{
+    copy_loop(companion_sites, companion_scratch, 0u64)
+
+    machine copy_loop(
+        source: @[BuildCompanionSite],
+        destination: @mutable [BuildCompanionSite],
+        companion_index: u64
+    ) -> u64
+        terminates?
+    {
+        transition companion_index >= source.length || companion_index >= destination.length {
+            true -> companion_index,
+            false -> {
+                destination[companion_index] = source[companion_index];
+                copy_loop(source, destination, companion_index +% 1u64)
+            }
+        }
+    }
+}
+
+machine has_duplicate_companion_site(
+    sorted_companions: @[BuildCompanionSite],
+    companion_count: u64
+) -> bool
+    terminates?
+{
+    check_pair(sorted_companions, companion_count, 1u64)
+
+    machine check_pair(
+        sites: @[BuildCompanionSite],
+        limit: u64,
+        pair_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition pair_index == 0u64 || pair_index >= limit || pair_index >= sites.length {
+            true -> false,
+            false -> {
+                let previous_index: u64 = pair_index - 1u64;
+                let left: BuildCompanionSite = sites[previous_index];
+                let right: BuildCompanionSite = sites[pair_index];
+                transition left.machine_id == right.machine_id && left.operation_id == right.operation_id {
+                    true -> true,
+                    false -> check_pair(sites, limit, pair_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine binary_search_companion_site(
+    sorted_emitted: @[BuildCompanionSite],
+    emitted_count: u64,
+    target: BuildCompanionSite
+) -> bool
+    terminates?
+{
+    search_loop(sorted_emitted, target, 0u64, emitted_count)
+
+    machine search_loop(
+        sites: @[BuildCompanionSite],
+        target_site: BuildCompanionSite,
+        low: u64,
+        high: u64
+    ) -> bool
+        terminates?
+    {
+        transition low >= high {
+            true -> false,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= sites.length {
+                    true -> false,
+                    false -> {
+                        let entry: BuildCompanionSite = sites[midpoint];
+                        transition companion_site_equals(entry, target_site) {
+                            true -> true,
+                            false -> {
+                                transition companion_site_is_less(entry, target_site) {
+                                    true -> search_loop(sites, target_site, midpoint +% 1u64, high),
+                                    false -> search_loop(sites, target_site, low, midpoint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_companions_emitted(
+    sorted_companions: @[BuildCompanionSite],
+    companion_count: u64,
+    sorted_emitted: @[BuildCompanionSite],
+    emitted_count: u64
+) -> bool
+    terminates?
+{
+    verify_loop(sorted_companions, companion_count, sorted_emitted, emitted_count, 0u64)
+
+    machine verify_loop(
+        companions: @[BuildCompanionSite],
+        companion_limit: u64,
+        emitted: @[BuildCompanionSite],
+        emitted_limit: u64,
+        check_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition check_index >= companion_limit || check_index >= companions.length {
+            true -> true,
+            false -> {
+                let target: BuildCompanionSite = companions[check_index];
+                transition binary_search_companion_site(emitted, emitted_limit, target) == false {
+                    true -> false,
+                    false -> verify_loop(companions, companion_limit, emitted, emitted_limit, check_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors build/bindings.rs::validate_companions with fast skip of emitted sorting when companion_sites is empty.
+public machine validate_build_companions(
+    emitted_calls: @[EmittedBoundaryCallSite],
+    companion_sites: @[BuildCompanionSite],
+    emitted_scratch: @mutable [BuildCompanionSite],
+    companion_scratch: @mutable [BuildCompanionSite]
+) -> u32
+    terminates?
+{
+    let has_companions: bool = companion_sites.length > 0u64;
+    let emitted_outcome: EmittedCollectOutcome = collect_emitted_boundary_calls(emitted_calls, has_companions, emitted_scratch);
+    transition emitted_outcome.status != BUILD_CUSTODY_OK {
+        true -> emitted_outcome.status,
+        false -> {
+            transition has_companions == false {
+                true -> BUILD_CUSTODY_OK,
+                false -> {
+                    let copied_companions: u64 = copy_companion_sites(companion_sites, companion_scratch);
+                    sort_companion_sites(emitted_scratch, emitted_outcome.emitted_count);
+                    sort_companion_sites(companion_scratch, copied_companions);
+                    transition has_duplicate_companion_site(companion_scratch, copied_companions) {
+                        true -> BUILD_ERR_DUPLICATE_COMPANION_SITE,
+                        false -> {
+                            transition all_companions_emitted(companion_scratch, copied_companions, emitted_scratch, emitted_outcome.emitted_count) {
+                                true -> BUILD_CUSTODY_OK,
+                                false -> BUILD_ERR_COMPANION_MISSING_EMITTED_CALL
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors build/bindings.rs::build_provider::BuildProviderDeclaration::matches.
+public machine build_provider_declaration_matches(
+    declaration: BuildProviderDeclaration,
+    provider: ProducedBuildProvider
+) -> bool {
+    declaration.package_identity == provider.package_identity && declaration.path_hash == provider.path_hash && declaration.declaration_identity == provider.declaration_identity
+}
+
+// Mirrors build/bindings.rs::build_provider::ProducedBuildProvider::from_distribution.
+public machine verify_provider_from_distribution(
+    candidate_declaration_identities: @[u64],
+    selected_declaration_identity: u64
+) -> u32
+    terminates?
+{
+    search_candidates(candidate_declaration_identities, selected_declaration_identity, 0u64)
+
+    machine search_candidates(
+        candidates: @[u64],
+        selected_identity: u64,
+        candidate_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition candidate_index >= candidates.length {
+            true -> BUILD_ERR_DISTRIBUTION_MISSING_PROVIDER,
+            false -> {
+                transition candidates[candidate_index] == selected_identity {
+                    true -> BUILD_CUSTODY_OK,
+                    false -> search_candidates(candidates, selected_identity, candidate_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors build/bindings.rs::build_queries::TerminalBuildQueryOperation::{declaration_operation, requires_named_source}.
+public machine build_query_declaration_operation(
+    query_operation: u32
+) -> u32 {
+    match query_operation == QUERY_OP_PARAMETER {
+        true -> DECLARATION_OP_PARAMETER_DESCRIPTION,
+        false ->
+            match query_operation == QUERY_OP_FIELD {
+                true -> DECLARATION_OP_FIELD_DESCRIPTION,
+                false ->
+                    match query_operation == QUERY_OP_CASE {
+                        true -> DECLARATION_OP_CASE_DESCRIPTION,
+                        false -> DECLARATION_OP_NONE
+                    }
+            }
+    }
+}
+
+public machine build_query_requires_named_source(
+    query_operation: u32
+) -> bool {
+    build_query_declaration_operation(query_operation) != DECLARATION_OP_NONE
+}
+
+// Mirrors build/bindings.rs::build_requests::TerminalBuildRequestOperation::configures_test_group.
+public machine build_request_configures_test_group(
+    request_operation: u32
+) -> bool {
+    request_operation == REQUEST_OP_CONFIGURE_TEST_FIXTURE || request_operation == REQUEST_OP_CONFIGURE_TEST_ENGINE
+}
+
+// Mirrors build/bindings.rs::BuildProtocolCalls::calls_for.
+public machine protocol_calls_match_execution_identity(
+    owned_identity: u64,
+    artifact_custody_identity: u64
+) -> bool {
+    owned_identity == artifact_custody_identity
+}

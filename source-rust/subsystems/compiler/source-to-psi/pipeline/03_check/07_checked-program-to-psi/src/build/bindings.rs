@@ -183,6 +183,10 @@ pub(crate) fn validate_companions(
     artifact: TerminalExecutionView<'_>,
     companions: &super::companions::BuildCompanions,
 ) -> Result<(), &'static str> {
+    let companion_count = companions.bindings.len()
+        + companions.queries.len()
+        + companions.requests.len()
+        + companions.filesystem.len();
     let mut emitted = Vec::new();
     for machine in &artifact.module().machines {
         for operation in machine.operations() {
@@ -190,20 +194,27 @@ pub(crate) fn validate_companions(
                 if artifact.module().boundary_machine(boundary).is_none() {
                     return Err("Build boundary call has no emitted declaration");
                 }
-                emitted.push((machine.id, operation.id, boundary));
+                if companion_count > 0 {
+                    emitted.push((machine.id, operation.id, boundary));
+                }
             }
         }
     }
+    if companion_count == 0 {
+        return Ok(());
+    }
     emitted.sort_unstable();
-    let mut sites = companions
-        .bindings
-        .iter()
-        .map(|call| call.site)
-        .chain(companions.queries.iter().map(|call| call.site))
-        .chain(companions.requests.iter().map(|call| call.site))
-        .chain(companions.filesystem.iter().map(|call| call.site))
-        .map(|site| (site.machine, site.operation, site.boundary))
-        .collect::<Vec<_>>();
+    let mut sites = Vec::with_capacity(companion_count);
+    sites.extend(
+        companions
+            .bindings
+            .iter()
+            .map(|call| call.site)
+            .chain(companions.queries.iter().map(|call| call.site))
+            .chain(companions.requests.iter().map(|call| call.site))
+            .chain(companions.filesystem.iter().map(|call| call.site))
+            .map(|site| (site.machine, site.operation, site.boundary)),
+    );
     sites.sort_unstable();
     if sites
         .windows(2)
