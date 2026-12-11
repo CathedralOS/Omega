@@ -1244,31 +1244,79 @@ public machine lower_contract_index(
                         type_id: ir.vals[value].type_id,
                         next_tok: cur + 1
                     },
-                false -> |lcor|::err_expr_d(ir, 112, pos)
+                false -> lower_literal_index(src, prog, ts, cur, base, owner, pos, ir)
             }
         },
         kind == |lex|::TOK_IDENT && owner == 0 && cur < |lex|::TOK_LAST -> {
-            let start: u64 = |lcor|::ctok_abs_start(ts, cur, base);
-            let len: u64 = |lcor|::ctok_len(ts, cur);
-            let cid: u64 = |lcor|::lookup_const_decl(src, prog, start, len);
-            transition |lcor|::lookup_place(src, ir, start, len) == 0 && cid > 0 && cid < |arena|::MAX_DECLS && prog.decls[cid].alias_type_len == 0 {
-                true -> {
-                    let d: |ptab|::Decl = prog.decls[cid];
-                    let ty: u16 = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
-                    let value: u64 = match |fir|::int_bit_width(ty) > 0 {
-                        true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, d.const_val, start, ir),
-                        _ -> 0
-                    };
-                    match value > 0 {
-                        true -> |lcor|::ExprResult { val_id: value, type_id: ty, next_tok: cur + 1 },
-                        _ -> |lcor|::err_expr_d(ir, 214, pos)
-                    }
-                },
-                _ -> lower_leaf_slice(src, @ts.tokens[..], ts.count, cur, base, |fir|::TY_NONE, ir)
-            }
+            lower_literal_index(src, prog, ts, cur, base, 0, pos, ir)
         },
         kind == |lex|::TOK_INT -> lower_leaf_slice(src, @ts.tokens[..], ts.count, cur, base, |fir|::TY_NONE, ir),
         _ -> |lcor|::err_expr_d(ir, 112, pos)
+    }
+    machine lower_literal_index(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        cur: u64,
+        base: u64,
+        owner: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires cur < |lex|::TOK_LAST
+        terminates?
+    {
+        let start: u64 = |lcor|::ctok_abs_start(ts, cur, base);
+        let len: u64 = |lcor|::ctok_len(ts, cur);
+        let file: u64 = match owner > 0 && owner < |arena|::MAX_DECLS {
+            true -> prog.decls[owner].file_id,
+            _ -> prog.mods.active_fid
+        };
+        let unshadowed: bool = match owner > 0 && owner < |arena|::MAX_DECLS {
+            true ->
+                prog.decls[owner].gparam_count == 0 && !index_param_shadows(src, prog, start, len, prog.decls[owner].first_param, prog.decls[owner].param_count),
+            _ -> owner == 0 && |lcor|::lookup_place(src, ir, start, len) == 0
+        };
+        let cid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, file, |arena|::DECL_CONST, false, start, len);
+        transition unshadowed && cid > 0 && cid < |arena|::MAX_DECLS && prog.decls[cid].alias_type_len == 0 {
+            true -> {
+                let d: |ptab|::Decl = prog.decls[cid];
+                let ty: u16 = |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len);
+                let value: u64 = match |fir|::int_bit_width(ty) > 0 {
+                    true -> |lcor|::emit_val_inst_local(|fir|::OP_CONST_INT, ty, 0, 0, d.const_val, start, ir),
+                    _ -> 0
+                };
+                match value > 0 {
+                    true -> |lcor|::ExprResult { val_id: value, type_id: ty, next_tok: cur + 1 },
+                    _ -> |lcor|::err_expr_d(ir, 214, pos)
+                }
+            },
+            owner == 0 -> lower_leaf_slice(src, @ts.tokens[..], ts.count, cur, base, |fir|::TY_NONE, ir),
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
+        }
+    }
+
+    machine index_param_shadows(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        pos: u64,
+        len: u64,
+        slot: u64,
+        left: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            left == 0 -> false,
+            slot > 0 && slot < |arena|::MAX_PARAMS -> {
+                let param: |ptab|::Param = prog.params[slot];
+                transition |lcor|::spans_equal(src, param.name_start, param.name_len, pos, len) {
+                    true -> true,
+                    _ -> index_param_shadows(src, prog, pos, len, slot + 1, left - 1)
+                }
+            },
+            _ -> true
+        }
     }
 }
 
@@ -1541,9 +1589,21 @@ public machine lower_leaf_slice(
         true -> |fir|::TY_NONE,
         _ -> expected_ty
     };
+    // Keep the contextual width for qualifier casts. The literal is emitted
+    // with the unqualified carrier so the explicit cast still checks admission.
+    let int_leaf_ty: u16 = match as_next == |lex|::TOK_PLUS {
+        true ->
+            match leaf_ty {
+                |fir|::TY_U32_WRAP -> |fir|::TY_U32,
+                |fir|::TY_U64_WRAP -> |fir|::TY_U64,
+                _ -> leaf_ty
+            },
+        _ -> leaf_ty
+    };
     transition k {
+        |lex|::TOK_AT -> lower_shared_leaf(src, toks, tcnt, i, base, leaf_ty, ir),
         |lex|::TOK_STRING -> lower_string_leaf(src, i, pos, len, leaf_ty, ir),
-        2 -> lower_int_lit(src, i, pos, len, 0, leaf_ty, ir),
+        2 -> lower_int_lit(src, i, pos, len, 0, int_leaf_ty, ir),
         5 -> lower_float_lit(src, i, pos, len, 0, leaf_ty, ir),
         1 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
         11 -> lower_ident_read(src, i, pos, len, leaf_ty, ir),
@@ -1554,7 +1614,7 @@ public machine lower_leaf_slice(
         23 -> lower_bool_lit(i, pos, 0, leaf_ty, ir),
         53 ->
             match i < 4094 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_INT {
-                true -> lower_int_lit(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), 1, leaf_ty, ir),
+                true -> lower_int_lit(src, i + 1, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1), 1, int_leaf_ty, ir),
                 _ ->
                     match i < 4094 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_FLOAT {
                         true ->
@@ -1573,6 +1633,38 @@ public machine lower_leaf_slice(
                 _ -> |lcor|::err_expr_d(ir, 123, pos)
             },
         _ -> |lcor|::err_expr_d(ir, 123, pos)
+    }
+
+    machine lower_shared_leaf(
+        src: @[u8],
+        toks: @[|lex|::Token],
+        tcnt: u64,
+        i: u64,
+        base: u64,
+        want: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let pos: u64 = |lcor|::stok_abs_start(toks, tcnt, i, base);
+        transition i < 4090 && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_IDENT {
+            true -> {
+                let name: u64 = |lcor|::stok_abs_start(toks, tcnt, i + 1, base);
+                let len: u64 = |lcor|::stok_len(toks, tcnt, i + 1);
+                let pid: u64 = |lcor|::lookup_place(src, ir, name, len);
+                let full: bool = |lcor|::stok_kind(toks, tcnt, i + 2) == |lex|::TOK_LBRACKET && |lcor|::stok_kind(toks, tcnt, i + 3) == |lex|::TOK_DOT2
+                    && |lcor|::stok_kind(toks, tcnt, i + 4) == |lex|::TOK_RBRACKET;
+                transition full && pid > 0 && pid < |fir|::MAX_PLACES && (want == |fir|::TY_NONE || want == |fir|::TY_SLICE) && ir.places[pid].type_id == |fir|::TY_ARRAY
+                        && ir.places[pid].elem_type != |fir|::TY_NONE {
+                    true -> {
+                        let place: |fir|::Place = ir.places[pid];
+                        whole_array_view(i + 5, pid, 0, |arena|::COPY_COPY, place.elem_type, place.field_count, pos, ir)
+                    },
+                    _ -> |lcor|::err_expr_d(ir, 123, pos)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 123, pos)
+        }
     }
 
     machine lower_string_leaf(

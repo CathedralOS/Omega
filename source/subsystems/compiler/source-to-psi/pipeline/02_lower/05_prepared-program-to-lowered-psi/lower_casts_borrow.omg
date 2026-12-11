@@ -4196,9 +4196,14 @@ machine lower_field_read_mode(
     {
         let pty: u16 = ir.places[pid].type_id;
         let p_base: u16 = |fir|::strip_domains(prog, pty);
-        let ety: u16 = ir.places[pid].elem_type;
-        let len_kw: [u8; 6] = "length";
+        let declared: u16 = ir.places[pid].elem_type;
         let is_deref: bool = |fir|::is_borrow_type(p_base);
+        let ety: u16 = match declared == |fir|::TY_NONE && is_deref && ir.places[pid].kind == |fir|::PLACE_LOCAL && ir.cur_blk > 0 && ir.cur_blk < |fir|::MAX_BLOCKS
+                && ir.inst_count < |fir|::MAX_INSTS {
+            true -> stored_pointee(ir, pid, pty, ir.blocks[ir.cur_blk].first_inst, ir.inst_count + 1),
+            _ -> declared
+        };
+        let len_kw: [u8; 6] = "length";
         let rec_ty: u16 = |fir|::strip_domains(
             prog,
             match is_deref {
@@ -4223,6 +4228,33 @@ machine lower_field_read_mode(
             _ -> |lcor|::err_expr_d(ir, 202, pos)
         }
     }
+    machine stored_pointee(
+        ir: @|fir|::FlatIR,
+        pid: u64,
+        ty: u16,
+        first: u64,
+        before: u64
+    ) -> u16
+        terminates?
+    {
+        transition first > 0 && before > first && before <= |fir|::MAX_INSTS {
+            true -> {
+                let at: u64 = before - 1;
+                let ins: |fir|::Inst = ir.insts[at];
+                transition {
+                    ins.op == |fir|::OP_STORE && ins.dst == pid ->
+                        match ins.type_id == ty && ins.arg0 > 0 && ins.arg0 < |fir|::MAX_VALS && ir.vals[ins.arg0].type_id == ty {
+                            true -> ir.val_elem_types[ins.arg0],
+                            _ -> |fir|::TY_NONE
+                        },
+                    |fir|::observed_place_unchanged(ir, at, before) -> stored_pointee(ir, pid, ty, first, at),
+                    _ -> |fir|::TY_NONE
+                }
+            },
+            _ -> |fir|::TY_NONE
+        }
+    }
+
     machine member_direct(
         src: @[u8],
         prog: @|pops|::ProgramArena,
