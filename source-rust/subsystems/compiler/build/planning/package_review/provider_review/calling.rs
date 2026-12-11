@@ -142,16 +142,12 @@ pub(in crate::planning::package_review) fn project(
     for (index, (binder_id, req_id, binder)) in binder_entries.into_iter().enumerate() {
         let index =
             u32::try_from(index).map_err(|_| unavailable("callback binder index overflow"))?;
-        match binder_indices.binary_search_by_key(&binder_id, |&(id, _)| id) {
-            Ok(slot) => binder_indices[slot].1 = index,
-            Err(slot) => binder_indices.insert(slot, (binder_id, index)),
-        }
-        match requirement_identities.binary_search_by_key(&req_id, |&(id, _)| id) {
-            Ok(slot) => requirement_identities[slot].1 = binder.requirement.clone(),
-            Err(slot) => requirement_identities.insert(slot, (req_id, binder.requirement.clone())),
-        }
+        binder_indices.push((binder_id, index));
+        requirement_identities.push((req_id, binder.requirement.clone()));
         binders.push(binder);
     }
+    sort_keep_last_by_key(&mut binder_indices);
+    sort_keep_last_by_key(&mut requirement_identities);
     let mut parameter_ordinals = Vec::new();
     let native_parameters = projection
         .parameters()
@@ -159,10 +155,7 @@ pub(in crate::planning::package_review) fn project(
         .map(|(ordinal, parameter)| {
             let ordinal = u32::try_from(ordinal)
                 .map_err(|_| unavailable("native parameter ordinal overflow"))?;
-            match parameter_ordinals.binary_search_by_key(&parameter.identity, |&(id, _)| id) {
-                Ok(slot) => parameter_ordinals[slot].1 = ordinal,
-                Err(slot) => parameter_ordinals.insert(slot, (parameter.identity, ordinal)),
-            }
+            parameter_ordinals.push((parameter.identity, ordinal));
             match (parameter.origin, parameter.shape) {
                 (
                     BoundaryNativeParameterOrigin::SemanticFormal { formal_ordinal },
@@ -237,6 +230,7 @@ pub(in crate::planning::package_review) fn project(
             }
         })
         .collect::<Result<Vec<_>, _>>()?;
+    sort_keep_last_by_key(&mut parameter_ordinals);
     let mut demands = Vec::with_capacity(application.callback_context.demands.len());
     for demand in &application.callback_context.demands {
         let calling_conventions::NativePlace::Parameter(param_id) = demand.destination else {
@@ -380,7 +374,9 @@ fn project_opaque_uses(
                 "one selected opaque representation per opaque declaration",
             ));
         }
-        let mut occurrences = Vec::new();
+        let group_occurrences = &mut grouped[slot].2;
+        let initial_occurrence_count = group_occurrences.len();
+        let mut path = Vec::new();
         for (native_ordinal, native) in native_parameters.iter().enumerate() {
             let PackagePolicyNativeParameterOrigin::SemanticFormal {
                 formal_ordinal,
@@ -395,7 +391,7 @@ fn project_opaque_uses(
                 .parameters
                 .get(native_ordinal)
                 .ok_or_else(|| unavailable("calling opaque parameter placement"))?;
-            let mut path = Vec::new();
+            path.clear();
             collect_opaque_occurrences(
                 shape_graph,
                 shape_root,
@@ -406,7 +402,7 @@ fn project_opaque_uses(
                 },
                 placement,
                 &mut path,
-                &mut occurrences,
+                group_occurrences,
             )?;
         }
         if let Some(result_root) = shape_graph.result {
@@ -414,7 +410,7 @@ fn project_opaque_uses(
                 .result
                 .as_ref()
                 .ok_or_else(|| unavailable("calling opaque result placement"))?;
-            let mut path = Vec::new();
+            path.clear();
             collect_opaque_occurrences(
                 shape_graph,
                 result_root,
@@ -422,15 +418,14 @@ fn project_opaque_uses(
                 PackageReviewOpaqueRepresentationMovementRole::Result,
                 placement,
                 &mut path,
-                &mut occurrences,
+                group_occurrences,
             )?;
         }
-        if occurrences.is_empty() {
+        if group_occurrences.len() == initial_occurrence_count {
             return Err(unavailable(
                 "the calling application's opaque representation shape occurrence",
             ));
         }
-        grouped[slot].2.extend(occurrences);
     }
     let mut uses = Vec::with_capacity(grouped.len());
     for (_, record, mut occurrences) in grouped {
@@ -508,4 +503,34 @@ fn collect_opaque_occurrences(
         }
     }
     Ok(())
+}
+
+fn sort_keep_last_by_key<K: Ord, V>(entries: &mut Vec<(K, V)>) {
+    if entries.len() <= 1 {
+        return;
+    }
+    entries.sort_by(|left, right| left.0.cmp(&right.0));
+    let mut write_index = 0usize;
+    let total = entries.len();
+    for read_index in 0..total {
+        if read_index + 1 == total || entries[read_index].0 != entries[read_index + 1].0 {
+            if write_index != read_index {
+                entries.swap(write_index, read_index);
+            }
+            write_index += 1;
+        }
+    }
+    entries.truncate(write_index);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::sort_keep_last_by_key;
+
+    #[test]
+    fn sort_keep_last_by_key_sorts_and_retains_final_value_per_key() {
+        let mut entries = vec![(3u32, "a"), (1, "x"), (3, "b"), (2, "m"), (1, "y")];
+        sort_keep_last_by_key(&mut entries);
+        assert_eq!(entries, vec![(1, "y"), (2, "m"), (3, "b")]);
+    }
 }
