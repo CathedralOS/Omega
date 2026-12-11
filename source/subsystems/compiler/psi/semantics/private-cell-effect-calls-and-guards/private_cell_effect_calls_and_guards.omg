@@ -1,0 +1,588 @@
+// 1:1 Omega port of private-cell effect call scheduling, return-path replay,
+// and owned-guard lock analysis from:
+//   source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/private_cells/effects/calls.rs
+//   source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/private_cells/effects/receive.rs
+//   source-rust/subsystems/compiler/psi/semantics/src/storage/synchronization/private_cells/effects/guards.rs
+
+public const CALL_NONE: u64 = 255u64;
+
+public const BRANCH_OK: u64 = 0u64;
+public const BRANCH_DEADLOCK: u64 = 1u64;
+public const BRANCH_UNPROVED: u64 = 2u64;
+public const BRANCH_UNPROVED_IMPORT: u64 = 3u64;
+public const BRANCH_OPAQUE: u64 = 4u64;
+
+public const ACCESS_OWNED: u64 = 1u64;
+public const ACCESS_SHARED_BORROW: u64 = 2u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 3u64;
+
+public const UPDATE_REPLACE: u64 = 1u64;
+public const UPDATE_CAS: u64 = 2u64;
+public const UPDATE_OTHER: u64 = 3u64;
+
+public data MachineCallNode [copy] {
+    op_count: u64;
+    callee0: u64;
+    callee0_is_guard: bool;
+    callee1: u64;
+    callee1_is_guard: bool;
+    returns_guard: bool;
+}
+
+public data CallScheduleResult [copy] {
+    used_leaf_fast_path: bool;
+    used_returned_guard_fast_path: bool;
+    program_size: u64;
+    order: [u64; 4];
+    order_len: u64;
+    dfs_allocs: u64;
+}
+
+public data BranchOutcome [copy] {
+    when_count: u64;
+    feasible: bool;
+    status: u64;
+    has_scalar: bool;
+    scalar_value: u64;
+}
+
+public data JoinReplayResult [copy] {
+    status: u64;
+    has_scalar: bool;
+    scalar_value: u64;
+    skipped_common_conditions: bool;
+    feasible_count: u64;
+}
+
+public data GuardPrecheckResult [copy] {
+    valid: bool;
+    allocated_analysis: bool;
+}
+
+public data HeldValueResult [copy] {
+    valid: bool;
+    held_value: u64;
+}
+
+data VisitState [copy] {
+    visited: [bool; 4];
+    order: [u64; 4];
+    order_len: u64;
+    program_size: u64;
+    pending_id: [u64; 16];
+    pending_exp: [bool; 16];
+    pending_len: u64;
+}
+
+machine is_active_local_callee(
+    callee: u64,
+    is_guard: bool
+) -> bool {
+    callee < 4u64 && !is_guard
+}
+
+machine add_ops(
+    state: @mutable VisitState,
+    ops: u64
+) {
+    let cur: u64 = state.program_size & 1048575u64;
+    let safe_ops: u64 = ops & 1048575u64;
+    state.program_size = cur + safe_ops;
+}
+
+machine push_order(
+    state: @mutable VisitState,
+    id: u64
+) {
+    let idx: u64 = state.order_len;
+    transition (idx < 4u64) {
+        true -> {
+            state.order[idx] = id;
+            state.order_len = idx + 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+machine push_pending(
+    state: @mutable VisitState,
+    id: u64,
+    expanded: bool
+) {
+    let idx: u64 = state.pending_len;
+    transition (idx < 16u64) {
+        true -> {
+            state.pending_id[idx] = id;
+            state.pending_exp[idx] = expanded;
+            state.pending_len = idx + 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+machine maybe_push_callee(
+    state: @mutable VisitState,
+    callee: u64,
+    is_guard: bool
+) {
+    transition (is_active_local_callee(callee, is_guard)) {
+        true -> push_pending(state, callee, false),
+        false -> {
+        }
+    }
+}
+
+machine dfs_loop(
+    nodes: @[MachineCallNode; 4],
+    state: @mutable VisitState,
+    rem: u64
+)
+    terminates by rem
+{
+    let len: u64 = state.pending_len;
+    transition (rem == 0u64 || len == 0u64 || len > 16u64) {
+        true -> {
+        },
+        false -> {
+            let top: u64 = (len - 1u64) & 15u64;
+            let id: u64 = state.pending_id[top];
+            let expanded: bool = state.pending_exp[top];
+            state.pending_len = top;
+            transition (expanded) {
+                true -> {
+                    push_order(state, id);
+                    dfs_loop(nodes, state, rem - 1u64)
+                },
+                false -> {
+                    transition (id >= 4u64) {
+                        true -> dfs_loop(nodes, state, rem - 1u64),
+                        false -> {
+                            transition (state.visited[id]) {
+                                true -> dfs_loop(nodes, state, rem - 1u64),
+                                false -> {
+                                    state.visited[id] = true;
+                                    let node: MachineCallNode = nodes[id];
+                                    add_ops(state, node.op_count);
+                                    push_pending(state, id, true);
+                                    maybe_push_callee(state, node.callee0, node.callee0_is_guard);
+                                    maybe_push_callee(state, node.callee1, node.callee1_is_guard);
+                                    dfs_loop(nodes, state, rem - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine schedule_normal_effects(
+    nodes: @[MachineCallNode; 4],
+    entry: u64
+) -> CallScheduleResult {
+    mutable order: [u64; 4] = [CALL_NONE, CALL_NONE, CALL_NONE, CALL_NONE];
+    transition (entry >= 4u64) {
+        true ->
+            CallScheduleResult {
+                used_leaf_fast_path: false,
+                used_returned_guard_fast_path: false,
+                program_size: 0u64,
+                order: order,
+                order_len: 0u64,
+                dfs_allocs: 0u64
+            },
+        false -> {
+            let root: MachineCallNode = nodes[entry];
+            transition (root.returns_guard) {
+                true ->
+                    CallScheduleResult {
+                        used_leaf_fast_path: false,
+                        used_returned_guard_fast_path: true,
+                        program_size: 0u64,
+                        order: order,
+                        order_len: 0u64,
+                        dfs_allocs: 0u64
+                    },
+                false -> {
+                    let has_local: bool = is_active_local_callee(root.callee0, root.callee0_is_guard) || is_active_local_callee(
+                        root.callee1,
+                        root.callee1_is_guard
+                    );
+                    transition (!has_local) {
+                        true -> {
+                            order[0u64] = entry;
+                            CallScheduleResult {
+                                used_leaf_fast_path: true,
+                                used_returned_guard_fast_path: false,
+                                program_size: root.op_count & 1048575u64,
+                                order: order,
+                                order_len: 1u64,
+                                dfs_allocs: 0u64
+                            }
+                        },
+                        false -> {
+                            mutable state: VisitState = VisitState {
+                                visited: [false, false, false, false],
+                                order: order,
+                                order_len: 0u64,
+                                program_size: 0u64,
+                                pending_id: [
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64,
+                                    0u64
+                                ],
+                                pending_exp: [
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false,
+                                    false
+                                ],
+                                pending_len: 0u64
+                            };
+                            state.visited[entry] = true;
+                            add_ops(@mutable state, root.op_count);
+                            push_pending(@mutable state, entry, true);
+                            maybe_push_callee(@mutable state, root.callee0, root.callee0_is_guard);
+                            maybe_push_callee(@mutable state, root.callee1, root.callee1_is_guard);
+                            dfs_loop(nodes, @mutable state, 32u64);
+                            CallScheduleResult {
+                                used_leaf_fast_path: false,
+                                used_returned_guard_fast_path: false,
+                                program_size: state.program_size,
+                                order: state.order,
+                                order_len: state.order_len,
+                                dfs_allocs: 1u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine all_unconditional_loop(
+    branches: @[BranchOutcome; 4],
+    idx: u64,
+    count: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+        true -> true,
+        false -> {
+            transition (branches[idx].when_count == 0u64) {
+                true -> all_unconditional_loop(branches, idx + 1u64, count, rem - 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+machine join_branches_loop(
+    branches: @[BranchOutcome; 4],
+    idx: u64,
+    count: u64,
+    skipped_common: bool,
+    has_joined: bool,
+    has_scalar: bool,
+    scalar_val: u64,
+    has_failure: bool,
+    failure_code: u64,
+    opaque: bool,
+    feasible_count: u64,
+    rem: u64
+) -> JoinReplayResult
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+        true -> {
+            transition (feasible_count == 0u64) {
+                true ->
+                    JoinReplayResult {
+                        status: BRANCH_OPAQUE,
+                        has_scalar: false,
+                        scalar_value: 0u64,
+                        skipped_common_conditions: skipped_common,
+                        feasible_count: 0u64
+                    },
+                false -> {
+                    transition (has_failure) {
+                        true -> {
+                            // Deadlock combined with any joined or opaque branch downgrades to Unproved
+                            transition (failure_code == BRANCH_DEADLOCK && (has_joined || opaque)) {
+                                true ->
+                                    JoinReplayResult {
+                                        status: BRANCH_UNPROVED,
+                                        has_scalar: false,
+                                        scalar_value: 0u64,
+                                        skipped_common_conditions: skipped_common,
+                                        feasible_count: feasible_count
+                                    },
+                                false ->
+                                    JoinReplayResult {
+                                        status: failure_code,
+                                        has_scalar: false,
+                                        scalar_value: 0u64,
+                                        skipped_common_conditions: skipped_common,
+                                        feasible_count: feasible_count
+                                    }
+                            }
+                        },
+                        false -> {
+                            transition (opaque || !has_joined) {
+                                true ->
+                                    JoinReplayResult {
+                                        status: BRANCH_OPAQUE,
+                                        has_scalar: false,
+                                        scalar_value: 0u64,
+                                        skipped_common_conditions: skipped_common,
+                                        feasible_count: feasible_count
+                                    },
+                                false ->
+                                    JoinReplayResult {
+                                        status: BRANCH_OK,
+                                        has_scalar: has_scalar,
+                                        scalar_value: scalar_val,
+                                        skipped_common_conditions: skipped_common,
+                                        feasible_count: feasible_count
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            let b: BranchOutcome = branches[idx];
+            let branch_feasible: bool = b.when_count == 0u64 || b.feasible;
+            transition (!branch_feasible) {
+                true ->
+                    join_branches_loop(
+                        branches,
+                        idx + 1u64,
+                        count,
+                        skipped_common,
+                        has_joined,
+                        has_scalar,
+                        scalar_val,
+                        has_failure,
+                        failure_code,
+                        opaque,
+                        feasible_count,
+                        rem - 1u64
+                    ),
+                false -> {
+                    let next_feas: u64 = (feasible_count & 15u64) + 1u64;
+                    transition (b.status == BRANCH_OK) {
+                        true -> {
+                            transition (has_joined) {
+                                false ->
+                                    join_branches_loop(
+                                        branches,
+                                        idx + 1u64,
+                                        count,
+                                        skipped_common,
+                                        true,
+                                        b.has_scalar,
+                                        b.scalar_value,
+                                        has_failure,
+                                        failure_code,
+                                        opaque,
+                                        next_feas,
+                                        rem - 1u64
+                                    ),
+                                true -> {
+                                    let same_scalar: bool = has_scalar && b.has_scalar && scalar_val == b.scalar_value;
+                                    join_branches_loop(
+                                        branches,
+                                        idx + 1u64,
+                                        count,
+                                        skipped_common,
+                                        true,
+                                        same_scalar,
+                                        scalar_val,
+                                        has_failure,
+                                        failure_code,
+                                        opaque,
+                                        next_feas,
+                                        rem - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (b.status == BRANCH_OPAQUE) {
+                                true ->
+                                    join_branches_loop(
+                                        branches,
+                                        idx + 1u64,
+                                        count,
+                                        skipped_common,
+                                        has_joined,
+                                        has_scalar,
+                                        scalar_val,
+                                        has_failure,
+                                        failure_code,
+                                        true,
+                                        next_feas,
+                                        rem - 1u64
+                                    ),
+                                false -> {
+                                    // Non-deadlock failure supersedes deadlock
+                                    let take_new: bool = !has_failure || b.status != BRANCH_DEADLOCK;
+                                    transition (take_new) {
+                                        true ->
+                                            join_branches_loop(
+                                                branches,
+                                                idx + 1u64,
+                                                count,
+                                                skipped_common,
+                                                has_joined,
+                                                has_scalar,
+                                                scalar_val,
+                                                true,
+                                                b.status,
+                                                opaque,
+                                                next_feas,
+                                                rem - 1u64
+                                            ),
+                                        false ->
+                                            join_branches_loop(
+                                                branches,
+                                                idx + 1u64,
+                                                count,
+                                                skipped_common,
+                                                has_joined,
+                                                has_scalar,
+                                                scalar_val,
+                                                has_failure,
+                                                failure_code,
+                                                opaque,
+                                                next_feas,
+                                                rem - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine apply_normal_effects_join(
+    branches: @[BranchOutcome; 4],
+    count: u64
+) -> JoinReplayResult {
+    transition (count == 0u64 || count > 4u64) {
+        true -> JoinReplayResult {
+                status: BRANCH_OPAQUE,
+                has_scalar: false,
+                scalar_value: 0u64,
+                skipped_common_conditions: true,
+                feasible_count: 0u64
+            },
+        false -> {
+            let skipped_common: bool = all_unconditional_loop(branches, 0u64, count, count);
+            join_branches_loop(branches, 0u64, count, skipped_common, false, false, 0u64, false, BRANCH_OK, false, 0u64, count)
+        }
+    }
+}
+
+machine all_reading_borrows_loop(
+    accesses: @[u64; 4],
+    idx: u64,
+    count: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+        true -> true,
+        false -> {
+            let a: u64 = accesses[idx];
+            transition (a == ACCESS_SHARED_BORROW || a == ACCESS_MUTABLE_BORROW) {
+                true -> all_reading_borrows_loop(accesses, idx + 1u64, count, rem - 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine precheck_guard_locks(
+    destructor_scalar_params: u64,
+    destructor_struct_params: u64,
+    destructor_guard_access: u64,
+    destructor_type_matches: bool,
+    ctor_struct_accesses: @[u64; 4],
+    ctor_struct_count: u64
+) -> GuardPrecheckResult {
+    let destructor_ok: bool = destructor_scalar_params == 0u64 && destructor_struct_params == 1u64 && destructor_guard_access == ACCESS_OWNED
+        && destructor_type_matches;
+    transition (!destructor_ok || ctor_struct_count == 0u64 || ctor_struct_count > 4u64) {
+        true -> GuardPrecheckResult { valid: false, allocated_analysis: false },
+        false -> {
+            let borrows_ok: bool = all_reading_borrows_loop(ctor_struct_accesses, 0u64, ctor_struct_count, ctor_struct_count);
+            transition (borrows_ok) {
+                true -> GuardPrecheckResult { valid: true, allocated_analysis: true },
+                false -> GuardPrecheckResult { valid: false, allocated_analysis: false }
+            }
+        }
+    }
+}
+
+public machine derive_guard_held_value(
+    update_kind: u64,
+    expected: u64,
+    replacement: u64,
+    has_sole_enabled_value: bool,
+    sole_enabled_value: u64,
+    while_blocks_replacement: bool
+) -> HeldValueResult {
+    transition (!while_blocks_replacement) {
+        true -> HeldValueResult { valid: false, held_value: 0u64 },
+        false -> {
+            transition (update_kind == UPDATE_REPLACE) {
+                true -> HeldValueResult { valid: true, held_value: replacement },
+                false -> {
+                    transition (update_kind == UPDATE_CAS && has_sole_enabled_value && sole_enabled_value == expected) {
+                        true -> HeldValueResult { valid: true, held_value: replacement },
+                        false -> HeldValueResult { valid: false, held_value: 0u64 }
+                    }
+                }
+            }
+        }
+    }
+}

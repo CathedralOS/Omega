@@ -1,0 +1,223 @@
+use private_cell_effect_calls_and_guards.omg as pcg;
+
+public trait PrivateCellEffectCallsAndGuardsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_node(
+) -> |pcg|::MachineCallNode {
+    |pcg|::MachineCallNode {
+        op_count: 0u64,
+        callee0: |pcg|::CALL_NONE,
+        callee0_is_guard: false,
+        callee1: |pcg|::CALL_NONE,
+        callee1_is_guard: false,
+        returns_guard: false
+    }
+}
+
+machine empty_branch(
+) -> |pcg|::BranchOutcome {
+    |pcg|::BranchOutcome {
+        when_count: 0u64,
+        feasible: true,
+        status: |pcg|::BRANCH_OK,
+        has_scalar: false,
+        scalar_value: 0u64
+    }
+}
+
+public machine test_leaf_and_postorder_effect_scheduling()
+    satisfies PrivateCellEffectCallsAndGuardsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|pcg|::MachineCallNode; 4] = [empty_node(), empty_node(), empty_node(), empty_node()];
+    // Node 0: leaf with only a nominal-cleanup guard call -> leaf fast path!
+    nodes[0u64] = |pcg|::MachineCallNode {
+        op_count: 7u64,
+        callee0: 1u64,
+        callee0_is_guard: true,
+        callee1: |pcg|::CALL_NONE,
+        callee1_is_guard: false,
+        returns_guard: false
+    };
+    let leaf: |pcg|::CallScheduleResult = |pcg|::schedule_normal_effects(@nodes, 0u64);
+    assert_true(leaf.used_leaf_fast_path);
+    assert_true(!leaf.used_returned_guard_fast_path);
+    assert_true(leaf.program_size == 7u64);
+    assert_true(leaf.order_len == 1u64);
+    assert_true(leaf.order[0u64] == 0u64);
+    assert_true(leaf.dfs_allocs == 0u64);
+
+    // Node 3: returns guard -> returned-guard fast path
+    nodes[3u64] = |pcg|::MachineCallNode {
+        op_count: 5u64,
+        callee0: |pcg|::CALL_NONE,
+        callee0_is_guard: false,
+        callee1: |pcg|::CALL_NONE,
+        callee1_is_guard: false,
+        returns_guard: true
+    };
+    let guard_ret: |pcg|::CallScheduleResult = |pcg|::schedule_normal_effects(@nodes, 3u64);
+    assert_true(guard_ret.used_returned_guard_fast_path);
+    assert_true(guard_ret.dfs_allocs == 0u64);
+
+    // Graph: 0 -> (1, 2), 1 -> 2 => callee-first postorder [2, 1, 0]
+    nodes[0u64] = |pcg|::MachineCallNode {
+        op_count: 4u64,
+        callee0: 1u64,
+        callee0_is_guard: false,
+        callee1: 2u64,
+        callee1_is_guard: false,
+        returns_guard: false
+    };
+    nodes[1u64] = |pcg|::MachineCallNode {
+        op_count: 5u64,
+        callee0: 2u64,
+        callee0_is_guard: false,
+        callee1: |pcg|::CALL_NONE,
+        callee1_is_guard: false,
+        returns_guard: false
+    };
+    nodes[2u64] = |pcg|::MachineCallNode {
+        op_count: 6u64,
+        callee0: |pcg|::CALL_NONE,
+        callee0_is_guard: false,
+        callee1: |pcg|::CALL_NONE,
+        callee1_is_guard: false,
+        returns_guard: false
+    };
+    let post: |pcg|::CallScheduleResult = |pcg|::schedule_normal_effects(@nodes, 0u64);
+    assert_true(!post.used_leaf_fast_path);
+    assert_true(post.program_size == 15u64);
+    assert_true(post.order_len == 3u64);
+    assert_true(post.order[0u64] == 2u64);
+    assert_true(post.order[1u64] == 1u64);
+    assert_true(post.order[2u64] == 0u64);
+}
+
+public machine test_receive_unconditional_fast_paths_and_branch_join_lattice()
+    satisfies PrivateCellEffectCallsAndGuardsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable branches: [|pcg|::BranchOutcome; 4] = [empty_branch(), empty_branch(), empty_branch(), empty_branch()];
+
+    // Two unconditional OK branches with matching scalar -> skips common(), preserves scalar
+    branches[0u64] = |pcg|::BranchOutcome {
+        when_count: 0u64,
+        feasible: true,
+        status: |pcg|::BRANCH_OK,
+        has_scalar: true,
+        scalar_value: 42u64
+    };
+    branches[1u64] = |pcg|::BranchOutcome {
+        when_count: 0u64,
+        feasible: true,
+        status: |pcg|::BRANCH_OK,
+        has_scalar: true,
+        scalar_value: 42u64
+    };
+    let same: |pcg|::JoinReplayResult = |pcg|::apply_normal_effects_join(@branches, 2u64);
+    assert_true(same.status == |pcg|::BRANCH_OK);
+    assert_true(same.skipped_common_conditions);
+    assert_true(same.has_scalar);
+    assert_true(same.scalar_value == 42u64);
+
+    // Disagreement clears returned scalar
+    branches[1u64] = |pcg|::BranchOutcome {
+        when_count: 0u64,
+        feasible: true,
+        status: |pcg|::BRANCH_OK,
+        has_scalar: true,
+        scalar_value: 99u64
+    };
+    let diff: |pcg|::JoinReplayResult = |pcg|::apply_normal_effects_join(@branches, 2u64);
+    assert_true(diff.status == |pcg|::BRANCH_OK);
+    assert_true(!diff.has_scalar);
+
+    // Deadlock + OK branch -> downgraded to Unproved (conditional path uses common())
+    branches[1u64] = |pcg|::BranchOutcome {
+        when_count: 1u64,
+        feasible: true,
+        status: |pcg|::BRANCH_DEADLOCK,
+        has_scalar: false,
+        scalar_value: 0u64
+    };
+    let dl_ok: |pcg|::JoinReplayResult = |pcg|::apply_normal_effects_join(@branches, 2u64);
+    assert_true(!dl_ok.skipped_common_conditions);
+    assert_true(dl_ok.status == |pcg|::BRANCH_UNPROVED);
+
+    // Infeasible Deadlock branch is filtered out -> leaves OK(42)
+    branches[1u64] = |pcg|::BranchOutcome {
+        when_count: 1u64,
+        feasible: false,
+        status: |pcg|::BRANCH_DEADLOCK,
+        has_scalar: false,
+        scalar_value: 0u64
+    };
+    let filtered: |pcg|::JoinReplayResult = |pcg|::apply_normal_effects_join(@branches, 2u64);
+    assert_true(filtered.status == |pcg|::BRANCH_OK);
+    assert_true(filtered.feasible_count == 1u64);
+    assert_true(filtered.has_scalar);
+    assert_true(filtered.scalar_value == 42u64);
+}
+
+public machine test_guard_locks_prevalidation_and_held_value_derivation()
+    satisfies PrivateCellEffectCallsAndGuardsTests::run
+    crashes? Trap
+    terminates?
+{
+    let borrows: [u64; 4] = [
+        |pcg|::ACCESS_SHARED_BORROW,
+        |pcg|::ACCESS_MUTABLE_BORROW,
+        0u64,
+        0u64
+    ];
+    let ok: |pcg|::GuardPrecheckResult = |pcg|::precheck_guard_locks(0u64, 1u64, |pcg|::ACCESS_OWNED, true, @borrows, 2u64);
+    assert_true(ok.valid);
+    assert_true(ok.allocated_analysis);
+
+    // Zero structural params rejects BEFORE allocating Analysis/Storage/Bindings
+    let empty_ctor: |pcg|::GuardPrecheckResult = |pcg|::precheck_guard_locks(0u64, 1u64, |pcg|::ACCESS_OWNED, true, @borrows, 0u64);
+    assert_true(!empty_ctor.valid);
+    assert_true(!empty_ctor.allocated_analysis);
+
+    // Owned constructor parameter rejects BEFORE allocating Analysis/Storage/Bindings
+    let owned_ctor: [u64; 4] = [|pcg|::ACCESS_SHARED_BORROW, |pcg|::ACCESS_OWNED, 0u64, 0u64];
+    let bad_borrow: |pcg|::GuardPrecheckResult = |pcg|::precheck_guard_locks(0u64, 1u64, |pcg|::ACCESS_OWNED, true, @owned_ctor, 2u64);
+    assert_true(!bad_borrow.valid);
+    assert_true(!bad_borrow.allocated_analysis);
+
+    // Held value derivation: Replace(1) when while_value matches 1 -> valid(1)
+    let rep: |pcg|::HeldValueResult = |pcg|::derive_guard_held_value(|pcg|::UPDATE_REPLACE, 0u64, 1u64, false, 0u64, true);
+    assert_true(rep.valid);
+    assert_true(rep.held_value == 1u64);
+
+    // CAS(0 -> 1) when sole_enabled_value == 0 and while matches 1 -> valid(1)
+    let cas_ok: |pcg|::HeldValueResult = |pcg|::derive_guard_held_value(|pcg|::UPDATE_CAS, 0u64, 1u64, true, 0u64, true);
+    assert_true(cas_ok.valid);
+    assert_true(cas_ok.held_value == 1u64);
+
+    // CAS(2 -> 1) when sole_enabled_value == 0 -> rejected
+    let cas_bad: |pcg|::HeldValueResult = |pcg|::derive_guard_held_value(|pcg|::UPDATE_CAS, 2u64, 1u64, true, 0u64, true);
+    assert_true(!cas_bad.valid);
+}

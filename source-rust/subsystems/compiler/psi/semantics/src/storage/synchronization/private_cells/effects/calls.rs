@@ -21,10 +21,43 @@ pub(in crate::storage::synchronization) fn normal_effects(
         return NormalEffects::returned_guard(module, entry_body);
     }
 
+    let mut entry_ops = 0usize;
+    let mut entry_callees = Vec::new();
+    for op in entry_body.operations() {
+        entry_ops += 1;
+        if let Some(call) = op.declared_invocation()
+            && let TargetMachineCallable::Machine(callee) = call.callee
+        {
+            // A local guard has to keep its cleanup attached until it is dropped.
+            // The path interpreter handles those constructors at the call site.
+            if let Some(result) = op.result.structural()
+                && module
+                    .structural_type(result.structural_type)?
+                    .nominal_cleanup
+                    .is_some()
+            {
+                continue;
+            }
+            entry_callees.push(callee);
+        }
+    }
+    if entry_callees.is_empty() {
+        if let Some(wait) = crate::synchronization::spin_wait(module, entry_body) {
+            let mut effects = NormalEffects::default();
+            effects.push(super::Effect::Wait(Box::new(wait)));
+            return Some(effects);
+        }
+        let empty = Facts::default();
+        return super::sequence::effects_in_body(module, entry_body, &boundary, &empty, entry_ops);
+    }
+
     let mut seen = Facts::default();
+    seen.insert(entry, ());
     let mut completed = Facts::default();
-    let mut pending = vec![(entry, false)];
-    let mut program_size = 0usize;
+    let mut pending = Vec::with_capacity(entry_callees.len() + 1);
+    pending.push((entry, true));
+    pending.extend(entry_callees.into_iter().map(|callee| (callee, false)));
+    let mut program_size = entry_ops;
     let mut order = Vec::new();
     while let Some((id, expanded)) = pending.pop() {
         if expanded {

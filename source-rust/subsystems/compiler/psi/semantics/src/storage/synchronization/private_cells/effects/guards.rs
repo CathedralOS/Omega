@@ -180,6 +180,15 @@ pub(in crate::storage::synchronization) fn guard_locks(
         return None;
     }
 
+    if machine.structural_parameters.is_empty()
+        || !machine
+            .structural_parameters
+            .iter()
+            .all(|formal| matches!(formal.access, terminal_psi::reading_borrow_pair_pattern!()))
+    {
+        return None;
+    }
+
     let mut analysis = Analysis {
         module,
         boundary: &boundary,
@@ -191,9 +200,6 @@ pub(in crate::storage::synchronization) fn guard_locks(
     };
     let mut bindings = Bindings::entry(module, machine);
     for formal in &machine.structural_parameters {
-        if !matches!(formal.access, terminal_psi::reading_borrow_pair_pattern!()) {
-            return None;
-        }
         let root = analysis.storage.allocate(Stored::Unknown);
         bindings.places.insert(formal.place, root.clone());
         analysis.roots.push(root);
