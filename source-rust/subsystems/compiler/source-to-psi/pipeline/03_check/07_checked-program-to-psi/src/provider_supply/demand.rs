@@ -200,7 +200,7 @@ impl SourcePublication {
         )?;
         // An installation may export a selected provider with no process entry. Check its
         // executable body as a root even when no ordinary entry calls it.
-        let roots = demand_roots
+        let mut roots: Vec<_> = demand_roots
             .into_iter()
             .chain(
                 closed
@@ -209,7 +209,9 @@ impl SourcePublication {
                     .filter(|row| selected.binary_search(&row.boundary).is_ok())
                     .map(|row| row.machine),
             )
-            .collect::<std::collections::BTreeSet<_>>();
+            .collect();
+        roots.sort_unstable();
+        roots.dedup();
         let audit = review_package && !accepted.is_invocation();
         let mut admitted_paths = Vec::new();
         for root in roots {

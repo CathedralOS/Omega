@@ -1,6 +1,5 @@
 //! Declaration identities, callable scopes, and core-operator tables for selection publication.
 
-use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write as _;
 
 use super::SelectionSourceView;
@@ -77,11 +76,11 @@ pub(super) struct Declarations<'source> {
     pub(super) ids: SymbolRows<SelectionDeclarationId>,
     pub(super) identities: SymbolRows<DeclarationIdentity>,
     pub(super) contracts: SymbolRows<CallableScope>,
-    pub(super) callable_declarations: HashMap<(SelectionPurpose, String), SelectionDeclarationId>,
+    pub(super) callable_declarations: Vec<((SelectionPurpose, String), SelectionDeclarationId)>,
     pub(super) slot_boundaries:
         arena::IdTable<semantic_vocabulary::BoundaryMachineId, Option<SelectionDeclarationId>>,
     pub(super) sources: Vec<(SelectionDeclarationId, source_text::SourceSpan)>,
-    pub(super) core_operators: BTreeMap<CoreIntegerOperatorSignature, SelectionDeclarationId>,
+    pub(super) core_operators: Vec<(CoreIntegerOperatorSignature, SelectionDeclarationId)>,
 }
 
 impl<'source> Declarations<'source> {
@@ -197,10 +196,10 @@ impl<'source> Declarations<'source> {
             ids: SymbolRows::new(source.source().symbols.symbols().nodes().len()),
             identities,
             contracts,
-            callable_declarations: HashMap::new(),
+            callable_declarations: Vec::new(),
             slot_boundaries: elaboration.boundaries.map(|_, _| None),
             sources: Vec::new(),
-            core_operators: BTreeMap::new(),
+            core_operators: Vec::new(),
         })
     }
 
@@ -214,10 +213,10 @@ impl<'source> Declarations<'source> {
             ids: SymbolRows::new(count),
             identities: SymbolRows::new(count),
             contracts: SymbolRows::new(count),
-            callable_declarations: HashMap::new(),
+            callable_declarations: Vec::new(),
             slot_boundaries: arena::IdTable::default(),
             sources: Vec::new(),
-            core_operators: BTreeMap::new(),
+            core_operators: Vec::new(),
         }
     }
 
@@ -231,9 +230,13 @@ impl<'source> Declarations<'source> {
                 "core integer operator has an invalid catalog application",
             ));
         }
-        if let Some(id) = self.core_operators.get(&application) {
-            return Ok(*id);
-        }
+        let insert_at = match self
+            .core_operators
+            .binary_search_by(|(existing, _)| existing.cmp(&application))
+        {
+            Ok(index) => return Ok(self.core_operators[index].1),
+            Err(index) => index,
+        };
         let identity = intrinsic_identity(&application, "core-integer-policy-operator-v1:")?;
         let id = output.declarations.push(SelectionDeclaration {
             identity: identity.clone(),
@@ -242,7 +245,7 @@ impl<'source> Declarations<'source> {
             custody: DeclarationCustody::Toolchain,
             purpose: SelectionPurpose::Product,
         });
-        self.core_operators.insert(application, id);
+        self.core_operators.insert(insert_at, (application, id));
         Ok(id)
     }
 
@@ -498,12 +501,14 @@ impl<'source> Declarations<'source> {
         };
         // Deduplicate callable declarations by purpose and applied identity.
         let id = if declaration.callable_identity.is_some() {
-            match self
-                .callable_declarations
-                .entry((purpose, declaration.identity.clone()))
-            {
-                std::collections::hash_map::Entry::Occupied(entry) => {
-                    let id = *entry.get();
+            match self.callable_declarations.binary_search_by(
+                |((existing_purpose, existing_identity), _)| {
+                    (*existing_purpose, existing_identity.as_str())
+                        .cmp(&(purpose, declaration.identity.as_str()))
+                },
+            ) {
+                Ok(index) => {
+                    let id = self.callable_declarations[index].1;
                     if output.declarations.get(id) != Some(&declaration)
                         || self.source_span(id)? != span
                     {
@@ -514,8 +519,12 @@ impl<'source> Declarations<'source> {
                     self.ids.insert(symbol, id)?;
                     return Ok(id);
                 }
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    *entry.insert(output.declarations.push(declaration))
+                Err(index) => {
+                    let identity_key = declaration.identity.clone();
+                    let id = output.declarations.push(declaration);
+                    self.callable_declarations
+                        .insert(index, ((purpose, identity_key), id));
+                    id
                 }
             }
         } else {

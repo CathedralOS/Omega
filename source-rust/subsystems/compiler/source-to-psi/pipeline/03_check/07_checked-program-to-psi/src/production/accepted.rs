@@ -829,13 +829,23 @@ impl AcceptedTerminalSource {
     ) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
         let typed = self.source();
         let module = self.module();
-        let mut identities = std::collections::BTreeMap::new();
+        fn record_identity(
+            identities: &mut Vec<(String, language_core::core_vocabulary::UnsafeAtom)>,
+            identity: String,
+            atom: language_core::core_vocabulary::UnsafeAtom,
+        ) {
+            match identities.binary_search_by(|(existing, _)| existing.cmp(&identity)) {
+                Ok(index) => identities[index].1 = atom,
+                Err(index) => identities.insert(index, (identity, atom)),
+            }
+        }
+        let mut identities = Vec::new();
         for (id, row) in typed.service_reaches.all_definitions() {
             if let Some(language_core::core_vocabulary::CoreVocabulary::UnsafeAtom(atom)) =
                 typed.core_vocabulary(row.symbol)
             {
                 if let Some(identity) = typed.service_reach_application_identity(id) {
-                    identities.insert(identity, atom);
+                    record_identity(&mut identities, identity, atom);
                 } else if let Some(service) =
                     module
                         .retained_core_unsafe_service(atom)
@@ -853,7 +863,7 @@ impl AcceptedTerminalSource {
                                 ),
                         ]
                     })?;
-                    identities.insert(identity.to_owned(), atom);
+                    record_identity(&mut identities, identity.to_owned(), atom);
                 }
             }
         }
@@ -862,11 +872,12 @@ impl AcceptedTerminalSource {
         }
         semantic_vocabulary::dependency_reach::UnsafeServices::from_rows(
             module.interfaces.services.iter().map(|row| {
-                let atom = module
-                    .identities
-                    .text(row.identity)
-                    .and_then(|identity| identities.get(identity))
-                    .copied();
+                let atom = module.identities.text(row.identity).and_then(|identity| {
+                    identities
+                        .binary_search_by(|(existing, _)| existing.as_str().cmp(identity))
+                        .ok()
+                        .map(|index| identities[index].1)
+                });
                 (row.id, atom)
             }),
         )

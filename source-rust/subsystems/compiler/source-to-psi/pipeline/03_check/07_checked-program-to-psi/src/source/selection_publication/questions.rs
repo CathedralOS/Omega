@@ -1,7 +1,5 @@
 //! Build-site, form-selection and physical-join capture for accepted source forms.
 
-use std::collections::HashMap;
-
 use super::SelectionSourceView;
 use crate::source_state::references::StaticArgumentRole;
 use diagnostics::Diagnostic;
@@ -25,6 +23,86 @@ use terminal_psi::{OperationKind, TerminalModule};
 use super::declarations::{Declarations, intrinsic_identity};
 use super::{CleanupSelectionBinding, refused, selection_context};
 
+type BuildSiteKey = (u32, u32, u32, u32);
+type RequirementKey = (MachineId, ContractId, MachineId);
+
+fn build_site_key(
+    owner: SymbolHandle,
+    expression: crate::source_state::expression::ExpressionHandle,
+) -> BuildSiteKey {
+    (
+        owner.arena_index(),
+        owner.generation(),
+        expression.arena_index(),
+        expression.generation(),
+    )
+}
+
+pub(super) struct RequirementSelections<'source> {
+    entries: Vec<(
+        RequirementKey,
+        &'source terminal_check_tables::program::Selected,
+    )>,
+}
+
+impl<'source> RequirementSelections<'source> {
+    fn from_elaboration(
+        selections: &'source [terminal_check_tables::program::Selected],
+    ) -> Result<Self, Diagnostic> {
+        let mut entries: Vec<(
+            RequirementKey,
+            &'source terminal_check_tables::program::Selected,
+        )> = Vec::new();
+        for selection in selections {
+            let Some(required) = selection.required_contract else {
+                continue;
+            };
+            entries.push((
+                (selection.caller, required, selection.implementation),
+                selection,
+            ));
+        }
+        entries.sort_unstable_by_key(|(key, _)| *key);
+        for pair in entries.windows(2) {
+            if pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1 {
+                return Err(refused(
+                    "requirement call has competing retained selections",
+                ));
+            }
+        }
+        entries.dedup_by_key(|(key, _)| *key);
+        Ok(Self { entries })
+    }
+
+    pub(super) fn get(
+        &self,
+        key: &RequirementKey,
+    ) -> Option<&&'source terminal_check_tables::program::Selected> {
+        self.entries
+            .binary_search_by_key(key, |(existing, _)| *existing)
+            .ok()
+            .map(|index| &self.entries[index].1)
+    }
+
+    #[cfg(test)]
+    pub(super) fn insert(
+        &mut self,
+        key: RequirementKey,
+        selection: &'source terminal_check_tables::program::Selected,
+    ) -> Option<&'source terminal_check_tables::program::Selected> {
+        match self
+            .entries
+            .binary_search_by_key(&key, |(existing, _)| *existing)
+        {
+            Ok(index) => Some(std::mem::replace(&mut self.entries[index].1, selection)),
+            Err(index) => {
+                self.entries.insert(index, (key, selection));
+                None
+            }
+        }
+    }
+}
+
 pub(super) struct Questions<'source> {
     source: SelectionSourceView<'source>,
     module: &'source TerminalModule,
@@ -37,19 +115,8 @@ pub(super) struct Questions<'source> {
     /// `(machine, site)` so each lookup is a binary search over the calls
     /// instead of a scan of all of them.
     calls_by_site: Vec<&'source crate::source_state::SourceCallCorrespondence>,
-    build_sites: HashMap<
-        (
-            SymbolHandle,
-            crate::source_state::expression::ExpressionHandle,
-        ),
-        BuildCallSite,
-        arena::BuildIndexHasher,
-    >,
-    pub(super) requirements: HashMap<
-        (MachineId, ContractId, MachineId),
-        &'source terminal_check_tables::program::Selected,
-        arena::BuildIndexHasher,
-    >,
+    build_sites: Vec<(BuildSiteKey, BuildCallSite)>,
+    pub(super) requirements: RequirementSelections<'source>,
 }
 
 impl<'source> Questions<'source> {
@@ -57,20 +124,8 @@ impl<'source> Questions<'source> {
         source: SelectionSourceView<'source>,
         module: &'source TerminalModule,
     ) -> Result<Self, Diagnostic> {
-        let mut requirements = HashMap::default();
-        for selection in &source.elaboration().selections {
-            let Some(required) = selection.required_contract else {
-                continue;
-            };
-            let key = (selection.caller, required, selection.implementation);
-            if let Some(previous) = requirements.insert(key, selection)
-                && previous != selection
-            {
-                return Err(refused(
-                    "requirement call has competing retained selections",
-                ));
-            }
-        }
+        let requirements =
+            RequirementSelections::from_elaboration(&source.elaboration().selections)?;
         let mut calls_by_site: Vec<_> = source.correspondence().calls.iter().collect();
         calls_by_site.sort_unstable_by_key(|call| (call.machine, call.site));
         Ok(Self {
@@ -81,7 +136,7 @@ impl<'source> Questions<'source> {
             operation_records: Default::default(),
             output: SelectionQuestions::default(),
             calls_by_site,
-            build_sites: HashMap::default(),
+            build_sites: Vec::new(),
             requirements,
         })
     }
@@ -1166,13 +1221,20 @@ impl<'source> Questions<'source> {
                         operation,
                         boundary: call.boundary,
                     };
-                    if self.build_sites.insert((owner, expression), site).is_some() {
-                        return Err(refused(
-                            "one Build input occurrence has multiple emitted sites",
-                        ));
-                    }
+                    self.build_sites
+                        .push((build_site_key(owner, expression), site));
                 }
             }
+        }
+        self.build_sites.sort_unstable_by_key(|(key, _)| *key);
+        if self
+            .build_sites
+            .windows(2)
+            .any(|pair| pair[0].0 == pair[1].0)
+        {
+            return Err(refused(
+                "one Build input occurrence has multiple emitted sites",
+            ));
         }
         Ok(())
     }
@@ -1414,12 +1476,12 @@ impl<'source> Questions<'source> {
         // each published application, so only the published form may read
         // the emitted site. The check form's request never runs.
         let site = if form == SelectionForm::Published {
-            Some(
-                *self
-                    .build_sites
-                    .get(&(raw.lexical_owner, input.expression))
-                    .ok_or_else(|| refused("Product input has no exact emitted Build site"))?,
-            )
+            let key = build_site_key(raw.lexical_owner, input.expression);
+            let index = self
+                .build_sites
+                .binary_search_by_key(&key, |(existing, _)| *existing)
+                .map_err(|_| refused("Product input has no exact emitted Build site"))?;
+            Some(self.build_sites[index].1)
         } else {
             None
         };
