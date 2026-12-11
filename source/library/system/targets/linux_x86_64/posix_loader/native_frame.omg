@@ -10,14 +10,14 @@ boundary trait NativeFrameCall {
         abi: u32,
         argument_count: u32,
         result_type: u64,
-        argument_types: @[u64; 1]
+        argument_types: @[u64; 16]
     ) -> u32
         reaches |authority|::ForeignCodeExecution;
     machine invoke(
         call_interface: @[u64; 8],
         entry_address: u64,
-        result_address: u64,
-        argument_values: @[u64; 1]
+        result_home: @mutable [u64; 64],
+        argument_values: @[u64; 16]
     )
         reaches |authority|::ForeignCodeExecution;
 }
@@ -41,9 +41,114 @@ public machine resolve_frame_types(
     }
 }
 
-// The caller supplies a checked adapter export and native addresses of the
-// complete argument roster and result home. The adapter, which has the checked
-// per-boundary calling application, reads argument homes and writes the result.
+public data NativeIntegerTypes [copy] {
+    uint8_type: u64;
+    uint16_type: u64;
+    uint32_type: u64;
+    uint64_type: u64;
+    sint8_type: u64;
+    sint16_type: u64;
+    sint32_type: u64;
+    sint64_type: u64;
+}
+
+public machine resolve_integer_types(
+    image: |loader|::LoadedProviderImage
+) -> NativeIntegerTypes
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    NativeIntegerTypes {
+        uint8_type: |loader|::provider_symbol(image, "ffi_type_uint8", "LIBFFI_BASE_8.0"),
+        uint16_type: |loader|::provider_symbol(image, "ffi_type_uint16", "LIBFFI_BASE_8.0"),
+        uint32_type: |loader|::provider_symbol(image, "ffi_type_uint32", "LIBFFI_BASE_8.0"),
+        uint64_type: |loader|::provider_symbol(image, "ffi_type_uint64", "LIBFFI_BASE_8.0"),
+        sint8_type: |loader|::provider_symbol(image, "ffi_type_sint8", "LIBFFI_BASE_8.0"),
+        sint16_type: |loader|::provider_symbol(image, "ffi_type_sint16", "LIBFFI_BASE_8.0"),
+        sint32_type: |loader|::provider_symbol(image, "ffi_type_sint32", "LIBFFI_BASE_8.0"),
+        sint64_type: |loader|::provider_symbol(image, "ffi_type_sint64", "LIBFFI_BASE_8.0")
+    }
+}
+
+// Linux x86-64 ffi_type has a size word, two 16-bit fields (alignment
+// and type), and a pointer to a null-terminated array of field descriptors.
+// libffi initializes size and alignment in ffi_prep_cif.
+const FFI_TYPE_STRUCT_WORD: u64 = 13 * 65536;
+
+public machine initialize_struct_type(
+    descriptor: @mutable [u64; 3],
+    field_types: @[u64; 17],
+    field_count: u64
+) -> bool
+    terminates?
+{
+    transition field_count > 0 && field_count < 17 && field_types[field_count] == 0 && populated_fields(field_types, field_count, 0) {
+        true -> {
+            descriptor[0] = 0;
+            descriptor[1] = FFI_TYPE_STRUCT_WORD;
+            descriptor[2] = address_of(field_types) as u64;
+            true
+        },
+        _ -> false
+    }
+
+    machine populated_fields(
+        field_types: @[u64; 17],
+        field_count: u64,
+        field_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            field_index == field_count -> true,
+            field_index < field_count && field_index < 17 && field_types[field_index] != 0 -> populated_fields(field_types, field_count, field_index + 1),
+            _ -> false
+        }
+    }
+}
+
+// The worker supplies descriptors derived from the checked calling plan.
+// Descriptor graphs and all native argument/result homes must outlive the
+// invocation. Argument roster entries point to values (including pointer values).
+public machine invoke_provider_abi(
+    entry_address: u64,
+    result_type: u64,
+    result_home: @mutable [u64; 64],
+    argument_count: u32,
+    argument_types: @[u64; 16],
+    argument_values: @[u64; 16]
+) -> bool
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    mutable call_interface: [u64; 8];
+    transition {
+        entry_address == 0 || result_type == 0 || argument_count > 16 -> false,
+        !populated_arguments(argument_types, argument_values, argument_count as u64, 0) -> false,
+        NativeFrameCall::prepare(@mutable call_interface, SYSV_X86_64_ABI, argument_count, result_type, argument_types) != 0 -> false,
+        _ -> {
+            NativeFrameCall::invoke(@call_interface, entry_address, result_home, argument_values);
+            true
+        }
+    }
+
+    machine populated_arguments(
+        argument_types: @[u64; 16],
+        argument_values: @[u64; 16],
+        argument_count: u64,
+        argument_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            argument_index == argument_count -> true,
+            argument_index < argument_count && argument_index < 16 && argument_types[argument_index] != 0 && argument_values[argument_index] != 0 ->
+                populated_arguments(argument_types, argument_values, argument_count, argument_index + 1),
+            _ -> false
+        }
+    }
+}
+
 public machine invoke_provider_frame(
     frame_types: NativeFrameTypes,
     entry_address: u64,
@@ -53,19 +158,12 @@ public machine invoke_provider_frame(
     reaches |authority|::ForeignCodeExecution
     terminates?
 {
-    mutable call_interface: [u64; 8];
-    let argument_types: [u64; 1] = [frame_types.pointer_type];
-    transition {
-        entry_address == 0 || frame_types.pointer_type == 0 || frame_types.void_type == 0 -> false,
-        NativeFrameCall::prepare(@mutable call_interface, SYSV_X86_64_ABI, 1, frame_types.void_type, @argument_types) != 0 -> false,
-        _ -> {
-            // NativeForeignFrame has two pointer words. libffi expects each
-            // argument value by address, so its roster points to the frame pointer.
-            mutable frame: [u64; 2] = [argument_roster_address, result_home_address];
-            let frame_pointer: u64 = address_of(@mutable frame) as u64;
-            let argument_values: [u64; 1] = [address_of(@frame_pointer) as u64];
-            NativeFrameCall::invoke(@call_interface, entry_address, 0, @argument_values);
-            true
-        }
-    }
+    mutable frame: [u64; 2] = [argument_roster_address, result_home_address];
+    let frame_pointer: u64 = address_of(@mutable frame) as u64;
+    mutable argument_types: [u64; 16];
+    mutable argument_values: [u64; 16];
+    argument_types[0] = frame_types.pointer_type;
+    argument_values[0] = address_of(@frame_pointer) as u64;
+    mutable unused_result: [u64; 64];
+    invoke_provider_abi(entry_address, frame_types.void_type, @mutable unused_result, 1, @argument_types, @argument_values)
 }
