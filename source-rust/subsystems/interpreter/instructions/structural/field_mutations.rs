@@ -158,19 +158,12 @@ impl TerminalExecution<'_> {
             return Ok(OperationFlow::Advance);
         }
         let cell = self.observed_field_cell_in(&parent, None, namespace, field)?;
-        if !self.reference_referents.is_empty() || !self.aggregate_argument_backings.is_empty() {
+        if self.has_reference_byte_region_for(parent.opaque_identity) {
             let mut leaf_path = Vec::with_capacity(cell.parent.path.len() + 1);
             leaf_path.extend_from_slice(&cell.parent.path);
             leaf_path.push(StructuralPathSegment::Field(member.identity));
-            let leaf = TerminalStructuralValue {
-                opaque_identity: parent.opaque_identity,
-                structural_type: parent.structural_type,
-                qualifications: parent.qualifications.clone(),
-                projected_qualifications: parent.projected_qualifications.clone(),
-                path: leaf_path,
-            };
             if let Some((storage, scalar_type)) =
-                self.reference_byte_region_access(&parent, &leaf)?
+                self.reference_byte_region_access_at_path(&parent, &leaf_path)?
             {
                 self.store_primitive_storage(destination, storage, scalar_type, source)?;
                 return Ok(OperationFlow::Advance);
@@ -199,8 +192,8 @@ impl TerminalExecution<'_> {
         let retired = self.content_parent_claims(parents, derivations)?;
         let result = operation.result.structural().ok_or(malformed())?;
         let machine = self.program.verified_machine(self.current_machine)?;
-        let whole_multiplicity = machine
-            .structural_parameter(source.place)
+        let source_parameter = machine.structural_parameter(source.place);
+        let whole_multiplicity = source_parameter
             .map(|parameter| parameter.multiplicity)
             .or_else(|| {
                 machine
@@ -216,9 +209,7 @@ impl TerminalExecution<'_> {
                 && result.multiplicity != StructuralMultiplicity::Linear
                 && result.claims.iter().any(|claim| claim.path.is_empty()))
             || !result.qualification_establishments.is_empty()
-            || machine
-                .structural_parameter(source.place)
-                .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
+            || source_parameter.is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
             || (source.path.is_empty() && whole_multiplicity != Some(result.multiplicity))
         {
             return Err(malformed());
@@ -233,12 +224,8 @@ impl TerminalExecution<'_> {
             &mut identity_cursor,
             Some(operation),
         )?;
-        if let Some(field) = self
-            .program
-            .package_sites()?
-            .projected_field(self.current_machine, operation.id)
-        {
-            let sites = self.program.package_sites()?;
+        let sites = self.program.package_sites()?;
+        if let Some(field) = sites.projected_field(self.current_machine, operation.id) {
             if !sites.field_memberships(
                 &self.program.catalogs,
                 self.current_machine,
