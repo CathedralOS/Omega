@@ -1,0 +1,736 @@
+// 1:1 Omega port of `descriptors/descriptor_results/invocation/invocation.rs`:
+// - `machine_invocation_for_signature_indexed`
+// - `bind_native_address_arguments_indexed` (short-circuiting tracks_native_addresses)
+// - `direct_invocation` (Operation vs InvokeNoNormal empty-body header fallback)
+// - `public_invocation_at_indexed` (short-circuiting invalidates_contents)
+// - `public_result_slots_indexed` (lazy tip_is_shared_byte_view & once-per-call no_borrowed_inputs)
+// - `public_input_origin_indexed` (reverse-scan supplying boundary)
+// - `writable_descriptor_slots_indexed` (cheap-first unknown-contents gate & containment filter)
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const SLOT_VIEWS: u8 = 0u8;
+public const SLOT_REFERENCES: u8 = 1u8;
+public const SLOT_BORROWED_STORAGE: u8 = 2u8;
+public const SLOT_ACCESS_ORIGINS: u8 = 3u8;
+
+public const LEAF_VIEW: u8 = 0u8;
+public const LEAF_LIFETIME_RETAINER: u8 = 1u8;
+public const LEAF_REFERENCE: u8 = 2u8;
+
+public const SITE_OPERATION: u8 = 0u8;
+public const SITE_INVOKE_NO_NORMAL: u8 = 1u8;
+public const SITE_OTHER: u8 = 2u8;
+
+public const DISPATCH_REJECT: u8 = 0u8;
+public const DISPATCH_MACHINE: u8 = 1u8;
+public const DISPATCH_HEADER_PUBLIC: u8 = 2u8;
+
+public const REGION_ORIGIN_PARAMETER: u8 = 0u8;
+public const REGION_ORIGIN_INVOCATION: u8 = 1u8;
+
+public const STORED_ORIGIN_EMPTY: u8 = 0u8;
+public const STORED_ORIGIN_PARAMETER: u8 = 1u8;
+public const STORED_ORIGIN_INCOMING_CONTENTS: u8 = 2u8;
+public const STORED_ORIGIN_INVOCATION: u8 = 3u8;
+
+public const UNKNOWN_KIND_VALUE: u8 = 0u8;
+public const UNKNOWN_KIND_REFERENT: u8 = 1u8;
+
+public const SEG_FIELD: u8 = 0u8;
+public const SEG_REFERENT: u8 = 1u8;
+
+public data StructuralParamSpec [copy] {
+    access: u8;
+    contains_reference: bool;
+    has_borrowed_leaves: bool;
+}
+
+public data StructuralActualSpec [copy] {
+    access: u8;
+    has_root_type: bool;
+    may_write_indirect_contents: bool;
+}
+
+public data StructuralResultSpec [copy] {
+    present: bool;
+    structural_type: u32;
+    multiplicity: u8;
+    qualifications_mask: u64;
+    projected_qualifications_mask: u64;
+    tracked_by_slot_kind: bool;
+}
+
+public data MachineInvocationCheck [copy] {
+    ok: bool;
+    has_tracked_result: bool;
+}
+
+machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
+machine check_actual_access_loop(
+    formals: @[StructuralParamSpec],
+    actuals: @[StructuralActualSpec],
+    idx: u64
+) -> bool
+    requires formals.length == actuals.length
+    requires idx <= actuals.length
+    terminates by actuals.length - idx
+{
+    match idx < actuals.length {
+        false -> true,
+        true -> {
+            let f: StructuralParamSpec = formals[idx];
+            let a: StructuralActualSpec = actuals[idx];
+            match a.access == f.access && a.has_root_type {
+                false -> false,
+                true -> check_actual_access_loop(formals, actuals, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `machine_invocation_for_signature_indexed` signature & result check.
+// Notice: for machine calls, expected projected_qualifications must be a SUBSET of result's.
+public machine machine_invocation_signature_matches(
+    formals: @[StructuralParamSpec],
+    actuals: @[StructuralActualSpec],
+    callee_result: StructuralResultSpec,
+    op_result: StructuralResultSpec
+) -> MachineInvocationCheck {
+    match formals.length == actuals.length {
+        false -> MachineInvocationCheck { ok: false, has_tracked_result: false },
+        true -> {
+            match check_actual_access_loop(formals, actuals, 0u64) {
+                false -> MachineInvocationCheck { ok: false, has_tracked_result: false },
+                true -> {
+                    match op_result.present && op_result.tracked_by_slot_kind {
+                        false -> MachineInvocationCheck { ok: true, has_tracked_result: false },
+                        true -> {
+                            match callee_result.present {
+                                false -> MachineInvocationCheck { ok: false, has_tracked_result: false },
+                                true -> {
+                                    let subset_ok: bool = (callee_result.projected_qualifications_mask & op_result.projected_qualifications_mask) == callee_result.projected_qualifications_mask;
+                                    let matches_ok: bool = op_result.structural_type == callee_result.structural_type && op_result.multiplicity == callee_result.multiplicity
+                                        && op_result.qualifications_mask == callee_result.qualifications_mask && subset_ok;
+                                    MachineInvocationCheck { ok: matches_ok, has_tracked_result: matches_ok }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_writable_formal_holds_ref_loop(
+    formals: @[StructuralParamSpec],
+    idx: u64
+) -> bool
+    requires idx <= formals.length
+    terminates by formals.length - idx
+{
+    match idx < formals.length {
+        false -> false,
+        true -> {
+            let f: StructuralParamSpec = formals[idx];
+            let writable: bool = f.access == ACCESS_MUTABLE_BORROW || f.access == ACCESS_WRITE_ONLY_BORROW;
+            match writable && f.contains_reference {
+                true -> true,
+                false -> any_writable_formal_holds_ref_loop(formals, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of the short-circuiting gate in `bind_native_address_arguments_indexed`.
+// Checks `tracks_native_addresses` FIRST, then `returns_reference`, then scans writable formals.
+public machine needs_native_address_arguments(
+    tracks_native_addresses: bool,
+    result_present: bool,
+    result_contains_reference: bool,
+    formals: @[StructuralParamSpec]
+) -> bool {
+    match tracks_native_addresses {
+        true -> true,
+        false -> {
+            match result_present && result_contains_reference {
+                true -> true,
+                false -> any_writable_formal_holds_ref_loop(formals, 0u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `DescriptorMachine::direct_invocation` dispatch decision.
+public machine direct_invocation_dispatch(
+    callee_id: u32,
+    input_callee_id: u32,
+    callee_scalar_params: u64,
+    input_scalar_args: u64,
+    site_kind: u8,
+    callee_has_blocks: bool
+) -> u8 {
+    match callee_id == input_callee_id && callee_scalar_params == input_scalar_args {
+        false -> DISPATCH_REJECT,
+        true -> {
+            match site_kind {
+                0u8 -> DISPATCH_MACHINE,
+                1u8 -> {
+                    match callee_has_blocks {
+                        false -> DISPATCH_HEADER_PUBLIC,
+                        true -> DISPATCH_MACHINE
+                    }
+                },
+                _ -> DISPATCH_REJECT
+            }
+        }
+    }
+}
+
+public data PublicInvocationCheck [copy] {
+    ok: bool;
+    invalidates_contents: bool;
+    has_structural_result: bool;
+}
+
+machine check_public_actuals_loop(
+    formals: @[StructuralParamSpec],
+    actuals: @[StructuralActualSpec],
+    idx: u64,
+    invalidates_so_far: bool
+) -> PublicInvocationCheck
+    requires formals.length == actuals.length
+    requires idx <= actuals.length
+    terminates by actuals.length - idx
+{
+    match idx < actuals.length {
+        false -> PublicInvocationCheck {
+                ok: true,
+                invalidates_contents: invalidates_so_far,
+                has_structural_result: false
+            },
+        true -> {
+            let f: StructuralParamSpec = formals[idx];
+            let a: StructuralActualSpec = actuals[idx];
+            match a.access == f.access && a.has_root_type {
+                false -> PublicInvocationCheck {
+                        ok: false,
+                        invalidates_contents: false,
+                        has_structural_result: false
+                    },
+                true -> {
+                    let next_inv: bool = match invalidates_so_far {
+                        true -> true,
+                        false -> a.may_write_indirect_contents
+                    };
+                    check_public_actuals_loop(formals, actuals, idx + 1u64, next_inv)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `public_invocation_at_indexed` validation & short-circuiting invalidates_contents.
+// Notice: for public invocations, projected_qualifications must match EXACTLY,
+// and an Operation site cannot omit a declared structural result.
+public machine public_invocation_validate(
+    site_kind: u8,
+    formals: @[StructuralParamSpec],
+    actuals: @[StructuralActualSpec],
+    declared_result: StructuralResultSpec,
+    op_result: StructuralResultSpec
+) -> PublicInvocationCheck {
+    match formals.length == actuals.length {
+        false -> PublicInvocationCheck {
+                ok: false,
+                invalidates_contents: false,
+                has_structural_result: false
+            },
+        true -> {
+            let arg_check: PublicInvocationCheck = check_public_actuals_loop(formals, actuals, 0u64, false);
+            match arg_check.ok {
+                false -> arg_check,
+                true -> {
+                    match op_result.present {
+                        true -> {
+                            match declared_result.present {
+                                false -> PublicInvocationCheck {
+                                        ok: false,
+                                        invalidates_contents: false,
+                                        has_structural_result: false
+                                    },
+                                true -> {
+                                    let exact_ok: bool = op_result.structural_type == declared_result.structural_type && op_result.multiplicity == declared_result.multiplicity
+                                        && op_result.qualifications_mask == declared_result.qualifications_mask && op_result.projected_qualifications_mask == declared_result.projected_qualifications_mask;
+                                    PublicInvocationCheck {
+                                        ok: exact_ok,
+                                        invalidates_contents: arg_check.invalidates_contents,
+                                        has_structural_result: exact_ok
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            match site_kind == SITE_OPERATION && declared_result.present {
+                                true -> PublicInvocationCheck {
+                                        ok: false,
+                                        invalidates_contents: false,
+                                        has_structural_result: false
+                                    },
+                                false -> PublicInvocationCheck {
+                                        ok: true,
+                                        invalidates_contents: arg_check.invalidates_contents,
+                                        has_structural_result: false
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of leaf selection matrix in `public_result_slots_indexed`.
+public machine select_public_result_leaf_kind(
+    leaf_kind: u8,
+    slot_kind: u8
+) -> bool {
+    match leaf_kind {
+        0u8 -> slot_kind == SLOT_VIEWS || slot_kind == SLOT_BORROWED_STORAGE,
+        1u8 -> slot_kind == SLOT_BORROWED_STORAGE,
+        2u8 -> slot_kind == SLOT_REFERENCES || slot_kind == SLOT_BORROWED_STORAGE || slot_kind == SLOT_ACCESS_ORIGINS,
+        _ -> false
+    }
+}
+
+public data PathStepInfo [copy] {
+    segment_kind: u8;
+    prefix_is_descriptor_or_borrowed_view: bool;
+    prefix_tip_is_reference: bool;
+}
+
+public data InputOriginPlan [copy] {
+    origin_kind: u8;
+    prefix_len: u64;
+    suffix_start: u64;
+}
+
+// Reverse-scan port of `public_input_origin_indexed`:
+// finds the largest position in 0..=steps.length where either:
+// - `stored_view`: position > 0 && prefix_is_descriptor_or_borrowed_view (at step[position - 1]), OR
+// - `pointer_crossing`: position < steps.length && tip_is_reference (at position) && steps[position].segment_kind == SEG_REFERENT.
+// Here `root_tip_is_reference` gives the tip kind for the empty prefix (position 0),
+// and `steps[i].prefix_tip_is_reference` gives the tip kind after taking `steps[0..=i]` (position i + 1).
+machine find_supplying_boundary_rev(
+    steps: @[PathStepInfo],
+    root_tip_is_reference: bool,
+    position: u64
+) -> InputOriginPlan
+    requires position <= steps.length
+    terminates by position
+{
+    let stored_view: bool = match position > 0u64 {
+        true -> steps[position - 1u64].prefix_is_descriptor_or_borrowed_view,
+        false -> false
+    };
+    let next_is_referent: bool = match position < steps.length {
+        true -> steps[position].segment_kind == SEG_REFERENT,
+        false -> false
+    };
+    let tip_is_ref: bool = match position > 0u64 {
+        true -> steps[position - 1u64].prefix_tip_is_reference,
+        false -> root_tip_is_reference
+    };
+    let pointer_crossing: bool = next_is_referent && tip_is_ref;
+    match stored_view || pointer_crossing {
+        true -> {
+            let suffix_start: u64 = match pointer_crossing {
+                true -> position + 1u64,
+                false -> position
+            };
+            InputOriginPlan {
+                origin_kind: STORED_ORIGIN_INCOMING_CONTENTS,
+                prefix_len: position,
+                suffix_start: suffix_start
+            }
+        },
+        false -> {
+            match position == 0u64 {
+                true -> InputOriginPlan {
+                        origin_kind: STORED_ORIGIN_PARAMETER,
+                        prefix_len: 0u64,
+                        suffix_start: 0u64
+                    },
+                false -> find_supplying_boundary_rev(steps, root_tip_is_reference, position - 1u64)
+            }
+        }
+    }
+}
+
+public machine classify_public_input_origin(
+    steps: @[PathStepInfo],
+    root_tip_is_reference: bool
+) -> InputOriginPlan {
+    find_supplying_boundary_rev(steps, root_tip_is_reference, steps.length)
+}
+
+machine all_formals_owned_without_borrows_loop(
+    formals: @[StructuralParamSpec],
+    idx: u64
+) -> bool
+    requires idx <= formals.length
+    terminates by formals.length - idx
+{
+    match idx < formals.length {
+        false -> true,
+        true -> {
+            let f: StructuralParamSpec = formals[idx];
+            match f.access == ACCESS_OWNED && !f.has_borrowed_leaves {
+                false -> false,
+                true -> all_formals_owned_without_borrows_loop(formals, idx + 1u64)
+            }
+        }
+    }
+}
+
+public data PublicResultLeafSpec [copy] {
+    leaf_kind: u8;
+    path_id: u32;
+    tip_is_shared_byte_view: bool;
+}
+
+public data ReferenceRegionSpec [copy] {
+    dest_path_id: u32;
+    origin_kind: u8;
+    argument_index: u32;
+    is_incoming_contents: bool;
+}
+
+public data PublicResultSlotSummary [copy] {
+    ok: bool;
+    slot_count: u64;
+    empty_origin_slots: u64;
+    invocation_origins: u64;
+    parameter_origins: u64;
+    incoming_origins: u64;
+}
+
+public data LeafOriginCounts [copy] {
+    ok: bool;
+    total: u64;
+    invocation_origins: u64;
+    parameter_origins: u64;
+    incoming_origins: u64;
+}
+
+machine collect_leaf_origins_loop(
+    regions: @[ReferenceRegionSpec],
+    leaf_path_id: u32,
+    param_count: u64,
+    idx: u64,
+    total: u64,
+    inv_cnt: u64,
+    param_cnt: u64,
+    inc_cnt: u64
+) -> LeafOriginCounts
+    requires idx <= regions.length
+    requires total <= idx
+    requires inv_cnt <= idx
+    requires param_cnt <= idx
+    requires inc_cnt <= idx
+    terminates by regions.length - idx
+{
+    match idx < regions.length {
+        false -> LeafOriginCounts {
+                ok: true,
+                total: total,
+                invocation_origins: inv_cnt,
+                parameter_origins: param_cnt,
+                incoming_origins: inc_cnt
+            },
+        true -> {
+            let r: ReferenceRegionSpec = regions[idx];
+            match r.dest_path_id == leaf_path_id {
+                false -> collect_leaf_origins_loop(regions, leaf_path_id, param_count, idx + 1u64, total, inv_cnt, param_cnt, inc_cnt),
+                true -> {
+                    match r.origin_kind {
+                        1u8 -> collect_leaf_origins_loop(regions, leaf_path_id, param_count, idx + 1u64, total + 1u64, inv_cnt + 1u64, param_cnt, inc_cnt),
+                        0u8 -> {
+                            match (r.argument_index as u64) < param_count {
+                                false -> LeafOriginCounts {
+                                        ok: false,
+                                        total: 0u64,
+                                        invocation_origins: 0u64,
+                                        parameter_origins: 0u64,
+                                        incoming_origins: 0u64
+                                    },
+                                true -> {
+                                    let next_p: u64 = match r.is_incoming_contents {
+                                        true -> param_cnt,
+                                        false -> param_cnt + 1u64
+                                    };
+                                    let next_i: u64 = match r.is_incoming_contents {
+                                        true -> inc_cnt + 1u64,
+                                        false -> inc_cnt
+                                    };
+                                    collect_leaf_origins_loop(regions, leaf_path_id, param_count, idx + 1u64, total + 1u64, inv_cnt, next_p, next_i)
+                                }
+                            }
+                        },
+                        _ -> LeafOriginCounts {
+                                ok: false,
+                                total: 0u64,
+                                invocation_origins: 0u64,
+                                parameter_origins: 0u64,
+                                incoming_origins: 0u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine resolve_public_result_slots_loop(
+    leaves: @[PublicResultLeafSpec],
+    regions: @[ReferenceRegionSpec],
+    formals: @[StructuralParamSpec],
+    slot_kind: u8,
+    idx: u64,
+    checked_no_borrowed_inputs: bool,
+    no_borrowed_inputs_val: bool,
+    slot_count: u64,
+    empty_slots: u64,
+    inv_cnt: u64,
+    param_cnt: u64,
+    inc_cnt: u64
+) -> PublicResultSlotSummary
+    requires idx <= leaves.length
+    requires slot_count <= idx
+    requires empty_slots <= idx
+    terminates by leaves.length - idx
+{
+    match idx < leaves.length {
+        false ->
+            PublicResultSlotSummary {
+                ok: true,
+                slot_count: slot_count,
+                empty_origin_slots: empty_slots,
+                invocation_origins: inv_cnt,
+                parameter_origins: param_cnt,
+                incoming_origins: inc_cnt
+            },
+        true -> {
+            let leaf: PublicResultLeafSpec = leaves[idx];
+            match select_public_result_leaf_kind(leaf.leaf_kind, slot_kind) {
+                false ->
+                    resolve_public_result_slots_loop(
+                        leaves,
+                        regions,
+                        formals,
+                        slot_kind,
+                        idx + 1u64,
+                        checked_no_borrowed_inputs,
+                        no_borrowed_inputs_val,
+                        slot_count,
+                        empty_slots,
+                        inv_cnt,
+                        param_cnt,
+                        inc_cnt
+                    ),
+                true -> {
+                    let counts: LeafOriginCounts = collect_leaf_origins_loop(regions, leaf.path_id, formals.length, 0u64, 0u64, 0u64, 0u64, 0u64);
+                    match counts.ok {
+                        false ->
+                            PublicResultSlotSummary {
+                                ok: false,
+                                slot_count: 0u64,
+                                empty_origin_slots: 0u64,
+                                invocation_origins: 0u64,
+                                parameter_origins: 0u64,
+                                incoming_origins: 0u64
+                            },
+                        true -> {
+                            match counts.total == 0u64 {
+                                false ->
+                                    resolve_public_result_slots_loop(
+                                        leaves,
+                                        regions,
+                                        formals,
+                                        slot_kind,
+                                        idx + 1u64,
+                                        checked_no_borrowed_inputs,
+                                        no_borrowed_inputs_val,
+                                        slot_count + 1u64,
+                                        empty_slots,
+                                        sat_add_u64(inv_cnt, counts.invocation_origins),
+                                        sat_add_u64(param_cnt, counts.parameter_origins),
+                                        sat_add_u64(inc_cnt, counts.incoming_origins)
+                                    ),
+                                true -> {
+                                    // Check tip_is_shared_byte_view FIRST before lazily checking formals.
+                                    match leaf.leaf_kind == LEAF_VIEW && leaf.tip_is_shared_byte_view {
+                                        false ->
+                                            PublicResultSlotSummary {
+                                                ok: false,
+                                                slot_count: 0u64,
+                                                empty_origin_slots: 0u64,
+                                                invocation_origins: 0u64,
+                                                parameter_origins: 0u64,
+                                                incoming_origins: 0u64
+                                            },
+                                        true -> {
+                                            let nbi: bool = match checked_no_borrowed_inputs {
+                                                true -> no_borrowed_inputs_val,
+                                                false -> all_formals_owned_without_borrows_loop(formals, 0u64)
+                                            };
+                                            match nbi {
+                                                false ->
+                                                    PublicResultSlotSummary {
+                                                        ok: false,
+                                                        slot_count: 0u64,
+                                                        empty_origin_slots: 0u64,
+                                                        invocation_origins: 0u64,
+                                                        parameter_origins: 0u64,
+                                                        incoming_origins: 0u64
+                                                    },
+                                                true ->
+                                                    resolve_public_result_slots_loop(
+                                                        leaves,
+                                                        regions,
+                                                        formals,
+                                                        slot_kind,
+                                                        idx + 1u64,
+                                                        true,
+                                                        true,
+                                                        slot_count + 1u64,
+                                                        empty_slots + 1u64,
+                                                        inv_cnt,
+                                                        param_cnt,
+                                                        inc_cnt
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `public_result_slots_indexed`.
+public machine resolve_public_result_slots(
+    leaves: @[PublicResultLeafSpec],
+    regions: @[ReferenceRegionSpec],
+    formals: @[StructuralParamSpec],
+    slot_kind: u8
+) -> PublicResultSlotSummary {
+    resolve_public_result_slots_loop(leaves, regions, formals, slot_kind, 0u64, false, false, 0u64, 0u64, 0u64, 0u64, 0u64)
+}
+
+public data ObservationSlotSpec [copy] {
+    slot_id: u32;
+    has_non_empty_path: bool;
+    contained_in_selected: bool;
+}
+
+public data WritableSlotsResult [copy] {
+    ok: bool;
+    kept_count: u64;
+}
+
+machine any_non_value_unknown_loop(
+    unknown_kinds: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= unknown_kinds.length
+    terminates by unknown_kinds.length - idx
+{
+    match idx < unknown_kinds.length {
+        false -> false,
+        true -> {
+            match unknown_kinds[idx] != UNKNOWN_KIND_VALUE {
+                true -> true,
+                false -> any_non_value_unknown_loop(unknown_kinds, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine filter_observations_loop(
+    observations: @[ObservationSlotSpec],
+    has_selected: bool,
+    idx: u64,
+    kept: u64,
+    out_ids: @mutable [u32]
+) -> u64
+    requires observations.length <= out_ids.length
+    requires idx <= observations.length
+    requires kept <= idx
+    terminates by observations.length - idx
+{
+    match idx < observations.length {
+        false -> kept,
+        true -> {
+            let obs: ObservationSlotSpec = observations[idx];
+            let within: bool = match has_selected {
+                true -> obs.contained_in_selected,
+                false -> true
+            };
+            match obs.has_non_empty_path && within {
+                true -> {
+                    out_ids[kept] = obs.slot_id;
+                    filter_observations_loop(observations, has_selected, idx + 1u64, kept + 1u64, out_ids)
+                },
+                false -> filter_observations_loop(observations, has_selected, idx + 1u64, kept, out_ids)
+            }
+        }
+    }
+}
+
+// 1:1 port of `writable_descriptor_slots_indexed` with cheap-first unknown-contents gate.
+public machine validate_writable_descriptor_slots(
+    actual_access: u8,
+    has_selected: bool,
+    argument_is_copyable: bool,
+    unknown_kinds: @[u8],
+    observations: @[ObservationSlotSpec],
+    out_ids: @mutable [u32]
+) -> WritableSlotsResult
+    requires observations.length <= out_ids.length
+{
+    match unknown_kinds.length > 0u64 {
+        true -> {
+            let blocked: bool = actual_access != ACCESS_OWNED || !has_selected || any_non_value_unknown_loop(unknown_kinds, 0u64) || argument_is_copyable;
+            match blocked {
+                true -> WritableSlotsResult { ok: false, kept_count: 0u64 },
+                false -> {
+                    let count: u64 = filter_observations_loop(observations, has_selected, 0u64, 0u64, out_ids);
+                    WritableSlotsResult { ok: true, kept_count: count }
+                }
+            }
+        },
+        false -> {
+            let count: u64 = filter_observations_loop(observations, has_selected, 0u64, 0u64, out_ids);
+            WritableSlotsResult { ok: true, kept_count: count }
+        }
+    }
+}

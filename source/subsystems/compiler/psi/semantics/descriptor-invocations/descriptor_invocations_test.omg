@@ -1,0 +1,251 @@
+use descriptor_invocations.omg as di;
+
+public trait DescriptorInvocationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_machine_and_public_invocation_signatures()
+    satisfies DescriptorInvocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let formals: [|di|::StructuralParamSpec; 2] = [
+        |di|::StructuralParamSpec {
+            access: |di|::ACCESS_SHARED_BORROW,
+            contains_reference: false,
+            has_borrowed_leaves: false
+        },
+        |di|::StructuralParamSpec {
+            access: |di|::ACCESS_MUTABLE_BORROW,
+            contains_reference: true,
+            has_borrowed_leaves: false
+        }
+    ];
+    let actuals: [|di|::StructuralActualSpec; 2] = [
+        |di|::StructuralActualSpec {
+            access: |di|::ACCESS_SHARED_BORROW,
+            has_root_type: true,
+            may_write_indirect_contents: false
+        },
+        |di|::StructuralActualSpec {
+            access: |di|::ACCESS_MUTABLE_BORROW,
+            has_root_type: true,
+            may_write_indirect_contents: true
+        }
+    ];
+    let callee_res: |di|::StructuralResultSpec = |di|::StructuralResultSpec {
+        present: true,
+        structural_type: 10u32,
+        multiplicity: 1u8,
+        qualifications_mask: 3u64,
+        projected_qualifications_mask: 5u64,
+        tracked_by_slot_kind: true
+    };
+    let op_res_superset: |di|::StructuralResultSpec = |di|::StructuralResultSpec {
+        present: true,
+        structural_type: 10u32,
+        multiplicity: 1u8,
+        qualifications_mask: 3u64,
+        projected_qualifications_mask: 7u64,
+        tracked_by_slot_kind: true
+    };
+    let m_ok: |di|::MachineInvocationCheck = |di|::machine_invocation_signature_matches(@formals[..], @actuals[..], callee_res, op_res_superset);
+    assert_true(m_ok.ok && m_ok.has_tracked_result);
+
+    let p_mismatch: |di|::PublicInvocationCheck = |di|::public_invocation_validate(
+        |di|::SITE_OPERATION,
+        @formals[..],
+        @actuals[..],
+        callee_res,
+        op_res_superset
+    );
+    assert_true(!p_mismatch.ok);
+
+    let p_exact: |di|::PublicInvocationCheck = |di|::public_invocation_validate(|di|::SITE_OPERATION, @formals[..], @actuals[..], callee_res, callee_res);
+    assert_true(p_exact.ok && p_exact.invalidates_contents && p_exact.has_structural_result);
+
+    let no_res: |di|::StructuralResultSpec = |di|::StructuralResultSpec {
+        present: false,
+        structural_type: 0u32,
+        multiplicity: 0u8,
+        qualifications_mask: 0u64,
+        projected_qualifications_mask: 0u64,
+        tracked_by_slot_kind: false
+    };
+    let p_missing_op: |di|::PublicInvocationCheck = |di|::public_invocation_validate(|di|::SITE_OPERATION, @formals[..], @actuals[..], callee_res, no_res);
+    assert_true(!p_missing_op.ok);
+
+    let p_missing_nonormal: |di|::PublicInvocationCheck = |di|::public_invocation_validate(
+        |di|::SITE_INVOKE_NO_NORMAL,
+        @formals[..],
+        @actuals[..],
+        callee_res,
+        no_res
+    );
+    assert_true(p_missing_nonormal.ok && p_missing_nonormal.invalidates_contents && !p_missing_nonormal.has_structural_result);
+
+    assert_true(|di|::needs_native_address_arguments(true, false, false, @formals[..]));
+    assert_true(|di|::needs_native_address_arguments(false, true, true, @formals[..]));
+    assert_true(|di|::needs_native_address_arguments(false, false, false, @formals[..]));
+
+    let read_only_formals: [|di|::StructuralParamSpec; 1] = [|di|::StructuralParamSpec { access: |di|::ACCESS_SHARED_BORROW, contains_reference: true, has_borrowed_leaves: true }];
+    assert_true(!|di|::needs_native_address_arguments(false, false, false, @read_only_formals[..]));
+
+    assert_true(|di|::direct_invocation_dispatch(7u32, 7u32, 2u64, 2u64, |di|::SITE_OPERATION, false) == |di|::DISPATCH_MACHINE);
+    assert_true(|di|::direct_invocation_dispatch(7u32, 7u32, 2u64, 2u64, |di|::SITE_INVOKE_NO_NORMAL, false) == |di|::DISPATCH_HEADER_PUBLIC);
+    assert_true(|di|::direct_invocation_dispatch(7u32, 7u32, 2u64, 2u64, |di|::SITE_INVOKE_NO_NORMAL, true) == |di|::DISPATCH_MACHINE);
+    assert_true(|di|::direct_invocation_dispatch(7u32, 8u32, 2u64, 2u64, |di|::SITE_OPERATION, true) == |di|::DISPATCH_REJECT);
+}
+
+public machine test_public_result_slots_and_writable_slots()
+    satisfies DescriptorInvocationsTests::run
+    crashes? Trap
+    terminates?
+{
+    let steps: [|di|::PathStepInfo; 4] = [
+        |di|::PathStepInfo {
+            segment_kind: |di|::SEG_FIELD,
+            prefix_is_descriptor_or_borrowed_view: false,
+            prefix_tip_is_reference: true
+        },
+        |di|::PathStepInfo {
+            segment_kind: |di|::SEG_REFERENT,
+            prefix_is_descriptor_or_borrowed_view: false,
+            prefix_tip_is_reference: false
+        },
+        |di|::PathStepInfo {
+            segment_kind: |di|::SEG_FIELD,
+            prefix_is_descriptor_or_borrowed_view: true,
+            prefix_tip_is_reference: false
+        },
+        |di|::PathStepInfo {
+            segment_kind: |di|::SEG_FIELD,
+            prefix_is_descriptor_or_borrowed_view: false,
+            prefix_tip_is_reference: false
+        }
+    ];
+    let plan: |di|::InputOriginPlan = |di|::classify_public_input_origin(@steps[..], false);
+    assert_true(plan.origin_kind == |di|::STORED_ORIGIN_INCOMING_CONTENTS);
+    assert_true(plan.prefix_len == 3u64 && plan.suffix_start == 3u64);
+
+    let root_ref_steps: [|di|::PathStepInfo; 2] = [
+        |di|::PathStepInfo {
+            segment_kind: |di|::SEG_REFERENT,
+            prefix_is_descriptor_or_borrowed_view: false,
+            prefix_tip_is_reference: false
+        },
+        |di|::PathStepInfo {
+            segment_kind: |di|::SEG_FIELD,
+            prefix_is_descriptor_or_borrowed_view: false,
+            prefix_tip_is_reference: false
+        }
+    ];
+    let root_plan: |di|::InputOriginPlan = |di|::classify_public_input_origin(@root_ref_steps[..], true);
+    assert_true(root_plan.origin_kind == |di|::STORED_ORIGIN_INCOMING_CONTENTS);
+    assert_true(root_plan.prefix_len == 0u64 && root_plan.suffix_start == 1u64);
+
+    let plain_steps: [|di|::PathStepInfo; 1] = [|di|::PathStepInfo { segment_kind: |di|::SEG_FIELD, prefix_is_descriptor_or_borrowed_view: false, prefix_tip_is_reference: false }];
+    let plain_plan: |di|::InputOriginPlan = |di|::classify_public_input_origin(@plain_steps[..], false);
+    assert_true(plain_plan.origin_kind == |di|::STORED_ORIGIN_PARAMETER);
+    assert_true(plain_plan.prefix_len == 0u64 && plain_plan.suffix_start == 0u64);
+
+    let owned_formals: [|di|::StructuralParamSpec; 1] = [|di|::StructuralParamSpec { access: |di|::ACCESS_OWNED, contains_reference: false, has_borrowed_leaves: false }];
+    let leaves: [|di|::PublicResultLeafSpec; 3] = [
+        |di|::PublicResultLeafSpec {
+            leaf_kind: |di|::LEAF_VIEW,
+            path_id: 1u32,
+            tip_is_shared_byte_view: true
+        },
+        |di|::PublicResultLeafSpec {
+            leaf_kind: |di|::LEAF_REFERENCE,
+            path_id: 2u32,
+            tip_is_shared_byte_view: false
+        },
+        |di|::PublicResultLeafSpec {
+            leaf_kind: |di|::LEAF_VIEW,
+            path_id: 3u32,
+            tip_is_shared_byte_view: false
+        }
+    ];
+    let regions: [|di|::ReferenceRegionSpec; 2] = [
+        |di|::ReferenceRegionSpec {
+            dest_path_id: 2u32,
+            origin_kind: |di|::REGION_ORIGIN_INVOCATION,
+            argument_index: 0u32,
+            is_incoming_contents: false
+        },
+        |di|::ReferenceRegionSpec {
+            dest_path_id: 3u32,
+            origin_kind: |di|::REGION_ORIGIN_PARAMETER,
+            argument_index: 0u32,
+            is_incoming_contents: true
+        }
+    ];
+    let summary: |di|::PublicResultSlotSummary = |di|::resolve_public_result_slots(@leaves[..], @regions[..], @owned_formals[..], |di|::SLOT_BORROWED_STORAGE);
+    assert_true(summary.ok);
+    assert_true(summary.slot_count == 3u64);
+    assert_true(summary.empty_origin_slots == 1u64);
+    assert_true(summary.invocation_origins == 1u64);
+    assert_true(summary.incoming_origins == 1u64);
+
+    let unknown_val: [u8; 1] = [|di|::UNKNOWN_KIND_VALUE];
+    let obs: [|di|::ObservationSlotSpec; 2] = [
+        |di|::ObservationSlotSpec {
+            slot_id: 11u32,
+            has_non_empty_path: true,
+            contained_in_selected: true
+        },
+        |di|::ObservationSlotSpec {
+            slot_id: 12u32,
+            has_non_empty_path: false,
+            contained_in_selected: true
+        }
+    ];
+    mutable out_ids: [u32; 2] = [0u32, 0u32];
+    let w_ok: |di|::WritableSlotsResult = |di|::validate_writable_descriptor_slots(
+        |di|::ACCESS_OWNED,
+        true,
+        false,
+        @unknown_val[..],
+        @obs[..],
+        @mutable out_ids[..]
+    );
+    assert_true(w_ok.ok && w_ok.kept_count == 1u64 && out_ids[0u64] == 11u32);
+
+    let w_mut: |di|::WritableSlotsResult = |di|::validate_writable_descriptor_slots(
+        |di|::ACCESS_MUTABLE_BORROW,
+        true,
+        false,
+        @unknown_val[..],
+        @obs[..],
+        @mutable out_ids[..]
+    );
+    assert_true(!w_mut.ok);
+
+    let w_copy: |di|::WritableSlotsResult = |di|::validate_writable_descriptor_slots(
+        |di|::ACCESS_OWNED,
+        true,
+        true,
+        @unknown_val[..],
+        @obs[..],
+        @mutable out_ids[..]
+    );
+    assert_true(!w_copy.ok);
+}
