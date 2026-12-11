@@ -161,33 +161,49 @@ impl StorageCodec {
             )?;
         }
         let semantic = super::record_fields::fields(declaration_for, structural_type)?;
-        let mut fields = Vec::new();
+        let layout_byte_size = layout.byte_size as usize;
+        if layout_byte_size == 0 || !layout.alignment.is_power_of_two() {
+            return Err(rejection(
+                "native record does not cover its complete scalar layout",
+            ));
+        }
+        placements.sort_unstable_by(|left, right| left.path.cmp(&right.path));
+        if placements
+            .windows(2)
+            .any(|pair| pair[0].path == pair[1].path)
+        {
+            return Err(rejection(
+                "native record field recipe changes its semantic carrier",
+            ));
+        }
+        let mut occupied_intervals =
+            Vec::with_capacity(semantic.scalars.len() + semantic.references.len());
+        let mut fields = Vec::with_capacity(semantic.scalars.len());
         for field in semantic.scalars {
             let path = field.path;
             let logical = field.logical;
-            let mut recipes = placements.iter().filter(|recipe| recipe.path == path);
-            let recipe = recipes
-                .next()
-                .ok_or_else(|| rejection("native record lost a semantic field's layout"))?;
-            if recipes.next().is_some() || recipe.logical != logical {
+            let placement_index = placements
+                .binary_search_by(|recipe| recipe.path.cmp(&path))
+                .map_err(|_| rejection("native record lost a semantic field's layout"))?;
+            let recipe = &placements[placement_index];
+            if recipe.logical != logical {
                 return Err(rejection(
                     "native record field recipe changes its semantic carrier",
                 ));
             }
             let offset = recipe.offset;
             let extent = scalar_extent(recipe.stored)?;
-            if offset
-                .checked_add(extent)
-                .is_none_or(|end| end > layout.byte_size as usize)
-                || fields.iter().any(|existing: &ScalarField| {
-                    offset < existing.offset + scalar_extent(existing.stored).unwrap_or(usize::MAX)
-                        && existing.offset < offset + extent
-                })
-            {
+            let Some(end) = offset.checked_add(extent) else {
+                return Err(rejection(
+                    "native record field geometry overlaps or exceeds storage",
+                ));
+            };
+            if end > layout_byte_size {
                 return Err(rejection(
                     "native record field geometry overlaps or exceeds storage",
                 ));
             }
+            occupied_intervals.push((offset, end));
             fields.push(ScalarField {
                 path,
                 offset,
@@ -207,30 +223,29 @@ impl StorageCodec {
                 },
             )?;
         }
-        let mut references = Vec::new();
+        opaque.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+        if opaque.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(rejection(
+                "native reference slot is not one distinct produced pointer word",
+            ));
+        }
+        let mut references = Vec::with_capacity(semantic.references.len());
         for field in semantic.references {
-            let mut selected = opaque.iter().filter(|(path, _, _)| *path == field.path);
-            let (_, offset, size) = selected
-                .next()
-                .ok_or_else(|| rejection("native reference lost its produced slot recipe"))?;
-            if selected.next().is_some()
-                || *size != 8
-                || offset % 8 != 0
-                || offset
-                    .checked_add(8)
-                    .is_none_or(|end| end > layout.byte_size as usize)
-                || fields.iter().any(|scalar| {
-                    *offset < scalar.offset + scalar_extent(scalar.stored).unwrap_or(usize::MAX)
-                        && scalar.offset < offset + 8
-                })
-                || references.iter().any(|reference: &ReferenceField| {
-                    *offset < reference.offset + 8 && reference.offset < offset + 8
-                })
-            {
+            let opaque_index = opaque
+                .binary_search_by(|(path, _, _)| path.cmp(&field.path))
+                .map_err(|_| rejection("native reference lost its produced slot recipe"))?;
+            let (_, offset, size) = &opaque[opaque_index];
+            let Some(end) = offset.checked_add(8) else {
+                return Err(rejection(
+                    "native reference slot is not one distinct produced pointer word",
+                ));
+            };
+            if *size != 8 || offset % 8 != 0 || end > layout_byte_size {
                 return Err(rejection(
                     "native reference slot is not one distinct produced pointer word",
                 ));
             }
+            occupied_intervals.push((*offset, end));
             references.push(ReferenceField {
                 path: field.path,
                 offset: *offset,
@@ -238,22 +253,28 @@ impl StorageCodec {
                 access: field.access,
             });
         }
+        occupied_intervals.sort_unstable_by_key(|(start, end)| (*start, *end));
+        if occupied_intervals
+            .windows(2)
+            .any(|pair| pair[0].1 > pair[1].0)
+        {
+            return Err(rejection(
+                "native record field geometry overlaps or exceeds storage",
+            ));
+        }
         if references.len() != opaque.len() {
             return Err(rejection(
                 "native import needs its exact non-reference opaque codec",
             ));
         }
-        if fields.len() != placements.len()
-            || layout.byte_size == 0
-            || !layout.alignment.is_power_of_two()
-        {
+        if fields.len() != placements.len() {
             return Err(rejection(
                 "native record does not cover its complete scalar layout",
             ));
         }
         Ok(Self {
             structural_type,
-            extent: layout.byte_size as usize,
+            extent: layout_byte_size,
             alignment: usize::from(layout.alignment),
             fields,
             references,
@@ -275,27 +296,52 @@ impl StorageCodec {
             ));
         }
         let mut bytes = vec![0; self.extent];
-        for field in &self.fields {
-            let mut matches = values.iter().filter(|value| value.path == field.path);
-            let value = matches
-                .next()
-                .ok_or_else(|| rejection("native record field is absent"))?;
-            let TerminalStorageContents::Scalar {
-                value,
-                stored_scalar,
-            } = value.contents.clone()
-            else {
-                return Err(rejection("native record field is not scalar"));
-            };
-            if matches.next().is_some()
-                || stored_scalar != field.stored
-                || value.scalar_type() != field.logical
+        let values_strictly_sorted = values.windows(2).all(|pair| pair[0].path < pair[1].path);
+        let sorted_indices = if values_strictly_sorted {
+            None
+        } else {
+            let mut order: Vec<usize> = (0..values.len()).collect();
+            order.sort_unstable_by(|left, right| values[*left].path.cmp(&values[*right].path));
+            if order
+                .windows(2)
+                .any(|pair| values[pair[0]].path == values[pair[1]].path)
             {
                 return Err(rejection(
                     "native record field changes its exact scalar codec",
                 ));
             }
-            let encoded = encode(value, field.stored)?;
+            Some(order)
+        };
+        for field in &self.fields {
+            let value = match &sorted_indices {
+                None => {
+                    let position = values
+                        .binary_search_by(|candidate| candidate.path.cmp(&field.path))
+                        .map_err(|_| rejection("native record field is absent"))?;
+                    &values[position]
+                }
+                Some(order) => {
+                    let position = order
+                        .binary_search_by(|candidate_index| {
+                            values[*candidate_index].path.cmp(&field.path)
+                        })
+                        .map_err(|_| rejection("native record field is absent"))?;
+                    &values[order[position]]
+                }
+            };
+            let TerminalStorageContents::Scalar {
+                value,
+                stored_scalar,
+            } = &value.contents
+            else {
+                return Err(rejection("native record field is not scalar"));
+            };
+            if *stored_scalar != field.stored || value.scalar_type() != field.logical {
+                return Err(rejection(
+                    "native record field changes its exact scalar codec",
+                ));
+            }
+            let encoded = encode(value.clone(), field.stored)?;
             let size = scalar_extent(field.stored)?;
             bytes[field.offset..field.offset + size].copy_from_slice(&encoded[..size]);
         }
