@@ -1,0 +1,8 @@
+use cli_subcommand_arguments_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "cli_subcommand_arguments" };
+    _ = builder.tests.group::<|tests|::CliSubcommandArgumentsTests::run>();
+}

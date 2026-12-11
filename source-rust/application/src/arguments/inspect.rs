@@ -52,7 +52,7 @@ pub(super) fn parse_arguments(
                 "--max-psi-input-bytes",
                 &mut max_psi_input_bytes,
             )?,
-            Some("--help" | "-h") => super::set_flag(&mut help, &argument.to_string_lossy())?,
+            Some(flag @ ("--help" | "-h")) => super::set_flag(&mut help, flag)?,
             Some(flag @ ("--output" | "--artifact")) => {
                 let slot = if flag == "--output" {
                     &mut output
