@@ -1,0 +1,425 @@
+// 1:1 Omega port of `lockfile/text/{budget.rs, acceptance.rs, writer.rs}`:
+// - `LockTextBudget`: shared monotone resource accounting across source, acceptance, compilation, decisions
+// - `validate_acceptance_rows_stream`: schema-version gate, framing pre-check, strict `(kind, key_id)` order
+// - `match_occurrences_to_packages`: cached `current_identity` cursor avoiding redundant key hashing on Product+Build pairs
+
+public const CURRENT_ACCEPTANCE_SCHEMA: u64 = 9u64;
+public const MIN_ACCEPTANCE_ROW_TEXT_BYTES: u64 = 22u64; // "row x\nkey x\nmeaning 0\n".len()
+public const ACCEPTANCE_ROW_OWNED_BYTES: u64 = 64u64;
+
+public const TEXT_OK: u64 = 0u64;
+public const ERR_UNSUPPORTED_VERSION: u64 = 20u64;
+public const ERR_ALLOC_LIMIT: u64 = 21u64;
+public const ERR_COUNT_LIMIT_EXCEEDED: u64 = 22u64;
+public const ERR_INVALID_FRAMING: u64 = 23u64;
+public const ERR_OCCURRENCE_COVERAGE: u64 = 24u64;
+
+// Valid row kinds (0..=8); >= 9 represents retired/unknown contracts.
+public const MAX_VALID_ROW_KIND: u64 = 8u64;
+
+public data LockTextBudget [copy] {
+    remaining_owned_bytes: u64;
+    remaining_packages: u64;
+    remaining_dependency_requests: u64;
+    remaining_policy_elements: u64;
+    remaining_decisions: u64;
+}
+
+public data AcceptanceStreamRow [copy] {
+    kind: u64;
+    key_id: u64;
+    meaning_len: u64;
+    meaning_ends_with_lf: bool;
+}
+
+public data AcceptanceReadOutcome [copy] {
+    status: u64;
+    row_count: u64;
+    owned_bytes: u64;
+}
+
+public data OccurrenceMatchOutcome [copy] {
+    status: u64;
+    matched_count: u64;
+    identity_hashes: u64;
+}
+
+public machine budget_owned(
+    b: @mutable LockTextBudget,
+    bytes: u64
+) -> u64 {
+    let rem: u64 = b.remaining_owned_bytes;
+    transition (bytes <= rem) {
+        true -> {
+            b.remaining_owned_bytes = rem - bytes;
+            TEXT_OK
+        },
+        false -> {
+            ERR_ALLOC_LIMIT
+        }
+    }
+}
+
+public machine budget_entries(
+    b: @mutable LockTextBudget,
+    count: u64,
+    elem_size: u64
+) -> u64 {
+    transition (count <= 100000u64 && elem_size <= 4096u64) {
+        true -> {
+            budget_owned(b, count * elem_size)
+        },
+        false -> {
+            ERR_ALLOC_LIMIT
+        }
+    }
+}
+
+public machine budget_charge_source(
+    b: @mutable LockTextBudget,
+    owned_bytes: u64,
+    packages: u64,
+    authored_reqs: u64,
+    dep_reqs: u64
+) -> u64 {
+    let r0: u64 = budget_owned(b, owned_bytes);
+    transition (r0 != TEXT_OK) {
+        true -> {
+            r0
+        },
+        false -> {
+            let rp: u64 = b.remaining_packages;
+            transition (packages <= rp) {
+                true -> {
+                    b.remaining_packages = rp - packages;
+                    let rd: u64 = b.remaining_dependency_requests;
+                    transition (authored_reqs <= rd && dep_reqs <= rd - authored_reqs) {
+                        true -> {
+                            b.remaining_dependency_requests = (rd - authored_reqs) - dep_reqs;
+                            TEXT_OK
+                        },
+                        false -> {
+                            ERR_COUNT_LIMIT_EXCEEDED
+                        }
+                    }
+                },
+                false -> {
+                    ERR_COUNT_LIMIT_EXCEEDED
+                }
+            }
+        }
+    }
+}
+
+public machine budget_charge_baseline(
+    b: @mutable LockTextBudget,
+    owned_bytes: u64,
+    row_count: u64
+) -> u64 {
+    let r0: u64 = budget_owned(b, owned_bytes);
+    transition (r0 != TEXT_OK) {
+        true -> {
+            r0
+        },
+        false -> {
+            let re: u64 = b.remaining_policy_elements;
+            transition (row_count <= re) {
+                true -> {
+                    b.remaining_policy_elements = re - row_count;
+                    TEXT_OK
+                },
+                false -> {
+                    ERR_COUNT_LIMIT_EXCEEDED
+                }
+            }
+        }
+    }
+}
+
+public machine budget_charge_decisions(
+    b: @mutable LockTextBudget,
+    owned_bytes: u64,
+    decision_count: u64
+) -> u64 {
+    let r0: u64 = budget_owned(b, owned_bytes);
+    transition (r0 != TEXT_OK) {
+        true -> {
+            r0
+        },
+        false -> {
+            let rd: u64 = b.remaining_decisions;
+            transition (decision_count <= rd) {
+                true -> {
+                    b.remaining_decisions = rd - decision_count;
+                    TEXT_OK
+                },
+                false -> {
+                    ERR_COUNT_LIMIT_EXCEEDED
+                }
+            }
+        }
+    }
+}
+
+machine row_strictly_after(
+    prev: AcceptanceStreamRow,
+    cur: AcceptanceStreamRow
+) -> bool {
+    transition (prev.kind < cur.kind) {
+        true -> {
+            true
+        },
+        false -> {
+            transition (prev.kind == cur.kind) {
+                true -> {
+                    prev.key_id < cur.key_id
+                },
+                false -> {
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine check_acceptance_rows_loop(
+    rows: @[AcceptanceStreamRow; 16],
+    idx: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            let cur: AcceptanceStreamRow = rows[idx];
+            transition (cur.kind > MAX_VALID_ROW_KIND || cur.meaning_len == 0u64 || !cur.meaning_ends_with_lf) {
+                true -> {
+                    ERR_INVALID_FRAMING
+                },
+                false -> {
+                    transition (idx > 0u64) {
+                        true -> {
+                            let prev_idx: u64 = idx - 1u64;
+                            let prev: AcceptanceStreamRow = rows[prev_idx];
+                            transition (row_strictly_after(prev, cur)) {
+                                true -> {
+                                    check_acceptance_rows_loop(rows, idx + 1u64, count, rem - 1u64)
+                                },
+                                false -> {
+                                    ERR_INVALID_FRAMING
+                                }
+                            }
+                        },
+                        false -> {
+                            check_acceptance_rows_loop(rows, idx + 1u64, count, rem - 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            TEXT_OK
+        }
+    }
+}
+
+public machine validate_acceptance_rows_stream(
+    schema_version: u64,
+    text_len: u64,
+    rows: @[AcceptanceStreamRow; 16],
+    row_count: u64,
+    maximum_rows: u64,
+    maximum_owned: u64
+) -> AcceptanceReadOutcome {
+    transition (schema_version != CURRENT_ACCEPTANCE_SCHEMA) {
+        true -> {
+            AcceptanceReadOutcome {
+                status: ERR_UNSUPPORTED_VERSION,
+                row_count: 0u64,
+                owned_bytes: 0u64
+            }
+        },
+        false -> {
+            transition (row_count <= maximum_rows && row_count <= 16u64) {
+                true -> {
+                    let row_bytes: u64 = row_count * ACCEPTANCE_ROW_OWNED_BYTES;
+                    transition (maximum_owned <= 1000000000u64 && row_bytes <= maximum_owned && text_len <= maximum_owned - row_bytes) {
+                        true -> {
+                            let owned: u64 = row_bytes + text_len;
+                            let max_possible: u64 = text_len / MIN_ACCEPTANCE_ROW_TEXT_BYTES;
+                            transition (row_count > max_possible) {
+                                true -> {
+                                    AcceptanceReadOutcome {
+                                        status: ERR_INVALID_FRAMING,
+                                        row_count: 0u64,
+                                        owned_bytes: 0u64
+                                    }
+                                },
+                                false -> {
+                                    let r_rows: u64 = check_acceptance_rows_loop(rows, 0u64, row_count, 16u64);
+                                    transition (r_rows != TEXT_OK) {
+                                        true -> {
+                                            AcceptanceReadOutcome { status: r_rows, row_count: 0u64, owned_bytes: 0u64 }
+                                        },
+                                        false -> {
+                                            AcceptanceReadOutcome { status: TEXT_OK, row_count: row_count, owned_bytes: owned }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            AcceptanceReadOutcome { status: ERR_ALLOC_LIMIT, row_count: 0u64, owned_bytes: 0u64 }
+                        }
+                    }
+                },
+                false -> {
+                    AcceptanceReadOutcome {
+                        status: ERR_COUNT_LIMIT_EXCEEDED,
+                        row_count: 0u64,
+                        owned_bytes: 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Advances monotone package index with cached identity (mirrors backported writer.rs).
+data CursorAdvance [copy] {
+    found: bool;
+    pkg_idx: u64;
+    cached_id: u64;
+    hashes_added: u64;
+}
+
+machine advance_pkg_cursor(
+    pkg_ids: @[u64; 16],
+    pkg_count: u64,
+    pkg_idx: u64,
+    cached_id: u64,
+    expected: u64,
+    hashes_added: u64,
+    rem: u64
+) -> CursorAdvance
+    terminates by rem
+{
+    transition (rem > 0u64 && pkg_idx < pkg_count && pkg_idx < 16u64 && hashes_added < 16u64) {
+        true -> {
+            transition (cached_id == expected) {
+                true -> {
+                    CursorAdvance {
+                        found: true,
+                        pkg_idx: pkg_idx,
+                        cached_id: cached_id,
+                        hashes_added: hashes_added
+                    }
+                },
+                false -> {
+                    let next_idx: u64 = pkg_idx + 1u64;
+                    transition (next_idx < pkg_count && next_idx < 16u64) {
+                        true -> {
+                            let next_id: u64 = pkg_ids[next_idx];
+                            advance_pkg_cursor(pkg_ids, pkg_count, next_idx, next_id, expected, hashes_added + 1u64, rem - 1u64)
+                        },
+                        false -> {
+                            CursorAdvance {
+                                found: false,
+                                pkg_idx: next_idx,
+                                cached_id: 0u64,
+                                hashes_added: hashes_added
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            CursorAdvance {
+                found: false,
+                pkg_idx: pkg_idx,
+                cached_id: cached_id,
+                hashes_added: hashes_added
+            }
+        }
+    }
+}
+
+machine match_occurrences_loop(
+    pkg_ids: @[u64; 16],
+    pkg_count: u64,
+    occ_pkg_ids: @[u64; 16],
+    occ_idx: u64,
+    occ_count: u64,
+    pkg_idx: u64,
+    cached_id: u64,
+    total_hashes: u64,
+    rem: u64
+) -> OccurrenceMatchOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && occ_idx < occ_count && occ_idx < 16u64 && total_hashes <= 256u64) {
+        true -> {
+            let expected: u64 = occ_pkg_ids[occ_idx];
+            let adv: CursorAdvance = advance_pkg_cursor(pkg_ids, pkg_count, pkg_idx, cached_id, expected, 0u64, 16u64);
+            transition (adv.found && adv.hashes_added <= 16u64) {
+                true -> {
+                    match_occurrences_loop(
+                        pkg_ids,
+                        pkg_count,
+                        occ_pkg_ids,
+                        occ_idx + 1u64,
+                        occ_count,
+                        adv.pkg_idx,
+                        adv.cached_id,
+                        total_hashes + adv.hashes_added,
+                        rem - 1u64
+                    )
+                },
+                false -> {
+                    OccurrenceMatchOutcome {
+                        status: ERR_OCCURRENCE_COVERAGE,
+                        matched_count: occ_idx,
+                        identity_hashes: total_hashes
+                    }
+                }
+            }
+        },
+        false -> {
+            OccurrenceMatchOutcome {
+                status: TEXT_OK,
+                matched_count: occ_idx,
+                identity_hashes: total_hashes
+            }
+        }
+    }
+}
+
+public machine match_occurrences_to_packages(
+    pkg_ids: @[u64; 16],
+    pkg_count: u64,
+    occ_pkg_ids: @[u64; 16],
+    occ_count: u64
+) -> OccurrenceMatchOutcome {
+    transition (occ_count == 0u64) {
+        true -> {
+            OccurrenceMatchOutcome { status: TEXT_OK, matched_count: 0u64, identity_hashes: 0u64 }
+        },
+        false -> {
+            transition (pkg_count == 0u64 || pkg_count > 16u64 || occ_count > 16u64) {
+                true -> {
+                    OccurrenceMatchOutcome {
+                        status: ERR_OCCURRENCE_COVERAGE,
+                        matched_count: 0u64,
+                        identity_hashes: 0u64
+                    }
+                },
+                false -> {
+                    let first_id: u64 = pkg_ids[0];
+                    match_occurrences_loop(pkg_ids, pkg_count, occ_pkg_ids, 0u64, occ_count, 0u64, first_id, 1u64, 16u64)
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,771 @@
+// 1:1 Omega port of `source-rust/subsystems/package-manager/framing.rs`:
+// - `FramedWriter`: bounded geometric capacity doubling capped at `maximum` (O(N) amortized)
+// - `FramedReader`: line/field/single-pass canonical `count`/length-delimited `section`/`finish`
+
+public const FRM_OK: u64 = 0u64;
+public const ERR_BYTE_LIMIT: u64 = 1u64;
+public const ERR_MISSING_LINE: u64 = 2u64;
+public const ERR_UNEXPECTED_LINE: u64 = 3u64;
+public const ERR_MALFORMED_FIELD: u64 = 4u64;
+public const ERR_UNEXPECTED_FIELD: u64 = 5u64;
+public const ERR_NONCANONICAL_COUNT: u64 = 6u64;
+public const ERR_COUNT_OVERFLOW: u64 = 7u64;
+public const ERR_COUNT_LIMIT: u64 = 8u64;
+public const ERR_SECTION_LENGTH: u64 = 9u64;
+public const ERR_MISSING_SECTION_TERM: u64 = 10u64;
+public const ERR_TRAILING_BYTES: u64 = 11u64;
+
+public data FramedWriter [copy] {
+    buf: [u8; 256];
+    len: u64;
+    capacity: u64;
+    maximum: u64;
+    realloc_count: u64;
+    section_terminator: bool;
+    error_code: u64;
+}
+
+public data FramedReader [copy] {
+    pos: u64;
+    total_len: u64;
+    section_terminator: bool;
+}
+
+public data SliceOutcome [copy] {
+    status: u64;
+    start: u64;
+    len: u64;
+}
+
+public data CountOutcome [copy] {
+    status: u64;
+    value: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> {
+            a
+        },
+        false -> {
+            b
+        }
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> {
+            a
+        },
+        false -> {
+            b
+        }
+    }
+}
+
+public machine writer_new(
+    maximum: u64,
+    section_terminator: bool
+) -> FramedWriter {
+    let clamped: u64 = min_u64(maximum, 256u64);
+    FramedWriter {
+        buf: [
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8,
+            0u8
+        ],
+        len: 0u64,
+        capacity: 0u64,
+        maximum: clamped,
+        realloc_count: 0u64,
+        section_terminator: section_terminator,
+        error_code: FRM_OK
+    }
+}
+
+machine copy_chunk_loop(
+    w: @mutable FramedWriter,
+    src: @[u8; 32],
+    dst_start: u64,
+    idx: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 32u64 && dst_start <= 256u64) {
+        true -> {
+            let slot: u64 = dst_start + idx;
+            transition (slot < 256u64) {
+                true -> {
+                    w.buf[slot] = src[idx];
+                    copy_chunk_loop(w, src, dst_start, idx + 1u64, count, rem - 1u64)
+                },
+                false -> {
+                    0u64
+                }
+            }
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine grow_writer_capacity(
+    w: @mutable FramedWriter,
+    required: u64
+) {
+    let cap: u64 = w.capacity;
+    let max_b: u64 = w.maximum;
+    let rc: u64 = w.realloc_count;
+    transition (required > cap && cap <= 256u64 && rc < 1000u64) {
+        true -> {
+            let doubled: u64 = cap * 2u64;
+            let target: u64 = min_u64(max_u64(doubled, required), max_b);
+            w.capacity = target;
+            w.realloc_count = rc + 1u64;
+        },
+        false -> {
+        }
+    }
+}
+
+// Mirrors backported Rust optimization in framing.rs::Writer::append:
+// bounded geometric capacity doubling capped at `maximum`.
+public machine writer_append(
+    w: @mutable FramedWriter,
+    src: @[u8; 32],
+    count: u64
+) -> u64 {
+    let err: u64 = w.error_code;
+    transition (err != FRM_OK) {
+        true -> {
+            err
+        },
+        false -> {
+            let cur_len: u64 = w.len;
+            let max_b: u64 = w.maximum;
+            transition (cur_len <= max_b && count <= max_b - cur_len && count <= 32u64 && max_b <= 256u64) {
+                true -> {
+                    let required: u64 = cur_len + count;
+                    grow_writer_capacity(w, required);
+                    _ = copy_chunk_loop(w, src, cur_len, 0u64, count, 32u64);
+                    w.len = required;
+                    FRM_OK
+                },
+                false -> {
+                    w.error_code = ERR_BYTE_LIMIT;
+                    ERR_BYTE_LIMIT
+                }
+            }
+        }
+    }
+}
+
+public machine writer_append_byte(
+    w: @mutable FramedWriter,
+    b: u8
+) -> u64 {
+    let one: [u8; 32] = [
+        b,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    writer_append(w, @one, 1u64)
+}
+
+public machine reader_new(
+    total_len: u64,
+    section_terminator: bool
+) -> FramedReader {
+    FramedReader {
+        pos: 0u64,
+        total_len: min_u64(total_len, 256u64),
+        section_terminator: section_terminator
+    }
+}
+
+machine find_byte_loop(
+    buf: @[u8; 256],
+    idx: u64,
+    end: u64,
+    needle: u8,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < end && idx < 256u64) {
+        true -> {
+            transition (buf[idx] == needle) {
+                true -> {
+                    idx
+                },
+                false -> {
+                    find_byte_loop(buf, idx + 1u64, end, needle, rem - 1u64)
+                }
+            }
+        },
+        false -> {
+            256u64
+        }
+    }
+}
+
+public machine reader_line(
+    r: @mutable FramedReader,
+    buf: @[u8; 256]
+) -> SliceOutcome {
+    let start: u64 = r.pos;
+    let total: u64 = r.total_len;
+    let nl: u64 = find_byte_loop(buf, start, total, 10u8, 256u64);
+    transition (nl < 256u64 && nl >= start) {
+        true -> {
+            r.pos = nl + 1u64;
+            SliceOutcome { status: FRM_OK, start: start, len: nl - start }
+        },
+        false -> {
+            SliceOutcome { status: ERR_MISSING_LINE, start: 0u64, len: 0u64 }
+        }
+    }
+}
+
+machine bytes_equal_loop(
+    buf: @[u8; 256],
+    start: u64,
+    expected: @[u8; 32],
+    idx: u64,
+    len: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < len && idx < 32u64 && start <= 256u64) {
+        true -> {
+            let slot: u64 = start + idx;
+            transition (slot < 256u64) {
+                true -> {
+                    transition (buf[slot] == expected[idx]) {
+                        true -> {
+                            bytes_equal_loop(buf, start, expected, idx + 1u64, len, rem - 1u64)
+                        },
+                        false -> {
+                            false
+                        }
+                    }
+                },
+                false -> {
+                    false
+                }
+            }
+        },
+        false -> {
+            true
+        }
+    }
+}
+
+public machine reader_field(
+    r: @mutable FramedReader,
+    buf: @[u8; 256],
+    label: @[u8; 32],
+    label_len: u64
+) -> SliceOutcome {
+    let line: SliceOutcome = reader_line(r, buf);
+    transition (line.status != FRM_OK) {
+        true -> {
+            line
+        },
+        false -> {
+            let start: u64 = line.start;
+            let len: u64 = line.len;
+            transition (start <= 256u64 && len <= 256u64 - start) {
+                true -> {
+                    let end: u64 = start + len;
+                    let sp: u64 = find_byte_loop(buf, start, end, 32u8, 256u64);
+                    transition (sp < end && sp >= start && end <= 256u64) {
+                        true -> {
+                            let found_len: u64 = sp - start;
+                            let val_start: u64 = sp + 1u64;
+                            let same_label: bool = found_len == label_len && bytes_equal_loop(buf, start, label, 0u64, label_len, 32u64);
+                            transition (val_start < end && same_label) {
+                                true -> {
+                                    let val_len: u64 = end - val_start;
+                                    SliceOutcome { status: FRM_OK, start: val_start, len: val_len }
+                                },
+                                false -> {
+                                    SliceOutcome { status: ERR_UNEXPECTED_FIELD, start: 0u64, len: 0u64 }
+                                }
+                            }
+                        },
+                        false -> {
+                            SliceOutcome { status: ERR_MALFORMED_FIELD, start: 0u64, len: 0u64 }
+                        }
+                    }
+                },
+                false -> {
+                    SliceOutcome { status: ERR_MALFORMED_FIELD, start: 0u64, len: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass canonical decimal parse preserving exact Rust error precedence:
+// ERR_NONCANONICAL_COUNT (any non-digit) takes precedence over ERR_COUNT_OVERFLOW.
+machine parse_count_single_pass(
+    buf: @[u8; 256],
+    start: u64,
+    idx: u64,
+    len: u64,
+    rem: u64,
+    acc: u64,
+    overflowed: bool
+) -> CountOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < len && start <= 256u64 && idx < 256u64) {
+        true -> {
+            let slot: u64 = start + idx;
+            transition (slot < 256u64) {
+                true -> {
+                    let b: u8 = buf[slot];
+                    transition (b >= 48u8 && b <= 57u8) {
+                        true -> {
+                            let digit: u64 = (b - 48u8) as u64;
+                            transition (!overflowed && acc <= 1000000000u64) {
+                                true -> {
+                                    let next_acc: u64 = (acc * 10u64) + digit;
+                                    parse_count_single_pass(buf, start, idx + 1u64, len, rem - 1u64, next_acc, false)
+                                },
+                                false -> {
+                                    parse_count_single_pass(buf, start, idx + 1u64, len, rem - 1u64, acc, true)
+                                }
+                            }
+                        },
+                        false -> {
+                            CountOutcome { status: ERR_NONCANONICAL_COUNT, value: 0u64 }
+                        }
+                    }
+                },
+                false -> {
+                    CountOutcome { status: ERR_NONCANONICAL_COUNT, value: 0u64 }
+                }
+            }
+        },
+        false -> {
+            transition (overflowed) {
+                true -> {
+                    CountOutcome { status: ERR_COUNT_OVERFLOW, value: 0u64 }
+                },
+                false -> {
+                    CountOutcome { status: FRM_OK, value: acc }
+                }
+            }
+        }
+    }
+}
+
+public machine reader_count(
+    r: @mutable FramedReader,
+    buf: @[u8; 256],
+    label: @[u8; 32],
+    label_len: u64,
+    maximum: u64
+) -> CountOutcome {
+    let f: SliceOutcome = reader_field(r, buf, label, label_len);
+    transition (f.status != FRM_OK) {
+        true -> {
+            CountOutcome { status: f.status, value: 0u64 }
+        },
+        false -> {
+            let start: u64 = f.start;
+            let len: u64 = f.len;
+            transition (len == 0u64 || len > 20u64 || start >= 256u64) {
+                true -> {
+                    CountOutcome { status: ERR_NONCANONICAL_COUNT, value: 0u64 }
+                },
+                false -> {
+                    let first: u8 = buf[start];
+                    transition (len > 1u64 && first == 48u8) {
+                        true -> {
+                            CountOutcome { status: ERR_NONCANONICAL_COUNT, value: 0u64 }
+                        },
+                        false -> {
+                            let parsed: CountOutcome = parse_count_single_pass(buf, start, 0u64, len, 20u64, 0u64, false);
+                            transition (parsed.status != FRM_OK) {
+                                true -> {
+                                    parsed
+                                },
+                                false -> {
+                                    transition (parsed.value > maximum) {
+                                        true -> {
+                                            CountOutcome { status: ERR_COUNT_LIMIT, value: 0u64 }
+                                        },
+                                        false -> {
+                                            parsed
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine reader_section(
+    r: @mutable FramedReader,
+    buf: @[u8; 256],
+    label: @[u8; 32],
+    label_len: u64,
+    maximum: u64
+) -> SliceOutcome {
+    let c: CountOutcome = reader_count(r, buf, label, label_len, maximum);
+    transition (c.status != FRM_OK) {
+        true -> {
+            SliceOutcome { status: c.status, start: 0u64, len: 0u64 }
+        },
+        false -> {
+            let start: u64 = r.pos;
+            let total: u64 = r.total_len;
+            let sec_len: u64 = c.value;
+            transition (start <= total && sec_len <= total - start && total <= 256u64) {
+                true -> {
+                    let after: u64 = start + sec_len;
+                    transition (r.section_terminator) {
+                        true -> {
+                            transition (after < total && after < 256u64) {
+                                true -> {
+                                    transition (buf[after] == 10u8) {
+                                        true -> {
+                                            r.pos = after + 1u64;
+                                            SliceOutcome { status: FRM_OK, start: start, len: sec_len }
+                                        },
+                                        false -> {
+                                            SliceOutcome { status: ERR_MISSING_SECTION_TERM, start: 0u64, len: 0u64 }
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    SliceOutcome { status: ERR_MISSING_SECTION_TERM, start: 0u64, len: 0u64 }
+                                }
+                            }
+                        },
+                        false -> {
+                            r.pos = after;
+                            SliceOutcome { status: FRM_OK, start: start, len: sec_len }
+                        }
+                    }
+                },
+                false -> {
+                    SliceOutcome { status: ERR_SECTION_LENGTH, start: 0u64, len: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+public machine reader_finish(
+    r: FramedReader
+) -> u64 {
+    transition (r.pos == r.total_len) {
+        true -> {
+            FRM_OK
+        },
+        false -> {
+            ERR_TRAILING_BYTES
+        }
+    }
+}
