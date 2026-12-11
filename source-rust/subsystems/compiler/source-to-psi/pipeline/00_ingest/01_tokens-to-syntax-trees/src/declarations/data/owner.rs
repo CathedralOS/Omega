@@ -60,7 +60,9 @@ impl DataOwner<'_> {
                         .items
                         .type_parameters(scope.parameters)
                         .iter()
-                        .map(|p| (scope.qualified.as_str(), &p.name, Namespace::Static)),
+                        .map(|parameter| {
+                            (scope.qualified.as_str(), &parameter.name, Namespace::Static)
+                        }),
                 )
         })
     }
@@ -139,7 +141,7 @@ impl DataOwner<'_> {
             };
             for mut parameter in parameters
                 .into_iter()
-                .filter(|p| p.kind.is_inherited_by_nested_data())
+                .filter(|parameter| parameter.kind.is_inherited_by_nested_data())
             {
                 parameter.name = hidden.selected(&parameter.name).clone();
                 captures.push(parameter);
@@ -174,11 +176,11 @@ impl DataOwner<'_> {
                 .items
                 .type_parameters(owner.parameters)
                 .iter()
-                .filter(|p| p.kind.is_inherited_by_nested_data())
-                .map(|p| StaticMachineArgument {
+                .filter(|parameter| parameter.kind.is_inherited_by_nested_data())
+                .map(|parameter| StaticMachineArgument {
                     path: vec![
                         hidden
-                            .map_or(&p.name, |hidden| hidden.selected(&p.name))
+                            .map_or(&parameter.name, |hidden| hidden.selected(&parameter.name))
                             .clone(),
                     ]
                     .into_boxed_slice(),
@@ -215,7 +217,7 @@ impl DataOwner<'_> {
                     .items
                     .type_parameters(owner.parameters)
                     .iter()
-                    .any(|p| p.kind.is_inherited_by_nested_data())
+                    .any(|parameter| parameter.kind.is_inherited_by_nested_data())
         })
     }
 }
