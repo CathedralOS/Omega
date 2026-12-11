@@ -13,7 +13,11 @@ fn operand(offset: usize, kind: Kind, target: Target) -> ImportOperand {
 }
 
 fn words(words: &[u32]) -> Vec<u8> {
-    words.iter().flat_map(|word| word.to_le_bytes()).collect()
+    let mut out = Vec::with_capacity(words.len() * 4);
+    for &word in words {
+        out.extend_from_slice(&word.to_le_bytes());
+    }
+    out
 }
 
 pub fn encode_import_program<Origin>(plan: PhysicalImportProgram<Origin>) -> EncodedImportProgram {

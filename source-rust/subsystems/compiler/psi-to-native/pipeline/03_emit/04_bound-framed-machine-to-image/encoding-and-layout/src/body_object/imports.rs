@@ -5,36 +5,32 @@ pub(super) fn placed_calls<'a>(
     functions: &[impl AsRef<ObjectFunctionLocation>],
     calls: &'a [ObjectForeignCall],
 ) -> Result<Vec<crate::PlacedImportCall<'a>>, Error> {
-    let import_calls = calls
+    let import_call_count = calls
         .iter()
-        .filter_map(|call| call.binding.import_locator().map(|locator| (call, locator)))
-        .collect::<Vec<_>>();
+        .filter(|call| call.binding.import_locator().is_some())
+        .count();
     let fields = &source.object().unresolved_normalized_foreign_calls;
-    if fields.len() != import_calls.len() {
+    if fields.len() != import_call_count {
         return Err(Error::Mismatch("fragment import field roster changed"));
     }
-    fields
-        .iter()
-        .map(|row| {
-            let field = &row.resolution;
-            let (call, locator) = call_for_import_field(&import_calls, field)?;
-            let function = super::find_object_function(functions, field.caller)
-                .ok_or(Error::Mismatch("fragment import caller is absent"))?;
-            Ok(crate::PlacedImportCall {
-                field,
-                caller_symbol: function.symbol,
-                locator,
-                callbacks: &call.callback_addresses,
-            })
-        })
-        .collect()
+    let mut placed = Vec::with_capacity(fields.len());
+    for row in fields {
+        let field = &row.resolution;
+        let (call, locator) = call_for_import_field(calls, field)?;
+        let function = super::find_object_function(functions, field.caller)
+            .ok_or(Error::Mismatch("fragment import caller is absent"))?;
+        placed.push(crate::PlacedImportCall {
+            field,
+            caller_symbol: function.symbol,
+            locator,
+            callbacks: &call.callback_addresses,
+        });
+    }
+    Ok(placed)
 }
 
 pub fn call_for_import_field<'a>(
-    calls: &[(
-        &'a ObjectForeignCall,
-        target::NormalizedImportLocatorRef<'a>,
-    )],
+    calls: &'a [ObjectForeignCall],
     field: &machine_code::PlacedNormalizedForeignCallResolution,
 ) -> Result<
     (
@@ -43,10 +39,12 @@ pub fn call_for_import_field<'a>(
     ),
     Error,
 > {
-    let mut matches = calls.iter().copied().filter(|(call, _)| {
-        call.machine == field.caller
+    let mut matches = calls.iter().filter_map(|call| {
+        let locator = call.binding.import_locator()?;
+        (call.machine == field.caller
             && call.owner == target_vocabulary::CallSiteOwner::from(field.invocation_site)
-            && u64::try_from(call.text_offset) == Ok(field.field_section_offset)
+            && u64::try_from(call.text_offset) == Ok(field.field_section_offset))
+        .then_some((call, locator))
     });
     match (matches.next(), matches.next()) {
         (Some(call), None) => Ok(call),
@@ -83,17 +81,17 @@ pub fn readback(
     )
     .map_err(Error::ForeignCalls)?;
     let fields = &source.object().unresolved_normalized_foreign_calls;
-    let import_calls = calls
+    let import_call_count = calls
         .iter()
-        .filter_map(|call| call.binding.import_locator().map(|locator| (call, locator)))
-        .collect::<Vec<_>>();
-    if import_calls.len() != fields.len() {
+        .filter(|call| call.binding.import_locator().is_some())
+        .count();
+    if import_call_count != fields.len() {
         return Err(Error::Mismatch("fragment import field roster changed"));
     }
     let mut records = relocations.records();
     for row in fields {
         let field = &row.resolution;
-        let (call, locator) = call_for_import_field(&import_calls, field)?;
+        let (call, locator) = call_for_import_field(&calls, field)?;
         let function = super::find_object_function(functions, field.caller)
             .ok_or(Error::Mismatch("fragment import caller is absent"))?;
         let origin = invocation_relocation_origin(function.symbol, field.invocation_site);

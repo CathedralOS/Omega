@@ -1,0 +1,73 @@
+use text_section_and_imports.omg as tsi;
+
+public trait TextSectionAndImportsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_sorted_imports_and_field_bindings()
+    satisfies TextSectionAndImportsTests::run
+    crashes? Trap
+{
+    // Mirrors construction_declares_sorted_imports_and_binds_unresolved_fields
+    let fields: [|tsi|::ForeignFieldRow; 4] = [
+        |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 3u64, ordinal: 2u64 },
+        |tsi|::ForeignFieldRow {
+            state: |tsi|::STATE_FIXED_ACTIVATION,
+            boundary: 9u64,
+            ordinal: 0u64
+        },
+        |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 3u64, ordinal: 1u64 },
+        |tsi|::ForeignFieldRow { state: |tsi|::STATE_IMPORT, boundary: 3u64, ordinal: 2u64 }
+    ];
+    mutable imports: [|tsi|::NormalizedImportDecl; 4];
+    mutable bindings: [|tsi|::BoundImportField; 4];
+    let res: |tsi|::BuildImportsResult = |tsi|::build_normalized_imports_and_bindings(1u64, @fields[..], @mutable imports[..], @mutable bindings[..]);
+    assert_true(res.ok && res.import_count == 2u64 && res.field_count == 3u64 && res.fixed_activation_count == 1u64);
+    assert_true(imports[0u64].symbol == 2u64 && imports[0u64].boundary == 3u64 && imports[0u64].ordinal == 1u64);
+    assert_true(imports[1u64].symbol == 3u64 && imports[1u64].boundary == 3u64 && imports[1u64].ordinal == 2u64);
+    assert_true(bindings[0u64].symbol == 3u64 && bindings[0u64].field_index == 0u64);
+    assert_true(bindings[1u64].symbol == 2u64 && bindings[1u64].field_index == 2u64);
+    assert_true(bindings[2u64].symbol == 3u64 && bindings[2u64].field_index == 3u64);
+}
+
+public machine test_import_stubs_and_helper_short_branches()
+    satisfies TextSectionAndImportsTests::run
+    crashes? Trap
+{
+    mutable body: [u8; 32];
+    mutable resolver: [u8; 32];
+
+    let x86_ind: |tsi|::ImportStubLayout = |tsi|::encode_import_stub_bytes(|tsi|::RECIPE_X86_INDIRECT, @mutable body[..], @mutable resolver[..]);
+    assert_true(x86_ind.ok && x86_ind.body_bytes == 6u64 && x86_ind.body_operands == 1u64 && !x86_ind.has_resolver);
+    assert_true(body[0u64] == 0xffu8 && body[1u64] == 0x25u8);
+
+    let arm_elf: |tsi|::ImportStubLayout = |tsi|::encode_import_stub_bytes(|tsi|::RECIPE_AARCH64_ELF, @mutable body[..], @mutable resolver[..]);
+    assert_true(arm_elf.ok && arm_elf.body_bytes == 16u64 && arm_elf.has_resolver && arm_elf.resolver_bytes == 32u64);
+    assert_true(body[0u64] == 0x10u8 && body[3u64] == 0x90u8 && resolver[0u64] == 0xf0u8 && resolver[3u64] == 0xa9u8);
+
+    assert_true(|tsi|::helper_branch_opcode(|tsi|::BRANCH_COND_UGE) == 0x73u8);
+    assert_true(|tsi|::helper_branch_opcode(|tsi|::BRANCH_COND_NE) == 0x75u8);
+    assert_true(|tsi|::helper_branch_opcode(|tsi|::BRANCH_COND_NONE) == 0xebu8);
+
+    mutable code: [u8; 16];
+    assert_true(|tsi|::patch_short_helper_branch(@mutable code[..], 1u64, 10u64));
+    assert_true(code[1u64] == 8u8);
+    assert_true(|tsi|::patch_short_helper_branch(@mutable code[..], 5u64, 0u64));
+    assert_true(code[5u64] == 0xfau8);
+    assert_true(!|tsi|::patch_short_helper_branch(@mutable code[..], 1u64, 200u64));
+}
