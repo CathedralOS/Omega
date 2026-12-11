@@ -882,6 +882,69 @@ fn ordinary_dispatch_keeps_canonical_provider_reference_live() {
     assert_eq!(execution.effects().len(), 1);
 }
 
+#[test]
+fn mutable_result_can_select_only_its_complete_lifetime_anchor() {
+    let referent = StructuralTypeId::new(1).unwrap();
+    let (execution, mut boundary, _) = setup_with_access(
+        vec![ty(1, StructuralTypeShape::PrimitiveScalar(scalar()))],
+        referent.get(),
+        StructuralAccess::MutableBorrow,
+    );
+    boundary.parameter_order = vec![BoundaryParameterKind::Structural; 2];
+    boundary.structural_parameters = (0..2)
+        .map(|position| StructuralParameterDeclaration {
+            place: PlaceId::new(u64::from(position) + 10).unwrap(),
+            position,
+            structural_type: referent,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            access: StructuralAccess::MutableBorrow,
+            qualifications: Vec::new(),
+            projected_qualifications: Vec::new(),
+            additional_input_qualifications: Vec::new(),
+        })
+        .collect();
+    let candidate = |boundary: &BoundaryMachineDeclaration| {
+        terminal_semantics::references::mutable_result_capture_candidate(boundary, |identity| {
+            execution.structural_types().get(&identity)
+        })
+    };
+    assert_eq!(candidate(&boundary), None);
+    let anchor = BoundaryLifetimeDependency::Referent {
+        argument_index: 1,
+        access: StructuralAccess::MutableBorrow,
+    };
+    boundary.result_lifetimes.as_mut().unwrap()[0].inputs = vec![anchor];
+    assert_eq!(
+        candidate(&boundary),
+        Some(TerminalDynamicReferenceRegion {
+            path: Vec::new(),
+            origin: TerminalDynamicReferenceOrigin::Parameter { argument_index: 1 },
+            source_path: Vec::new(),
+            access: StructuralAccess::MutableBorrow,
+        })
+    );
+    boundary.result_lifetimes.as_mut().unwrap()[0]
+        .inputs
+        .insert(
+            0,
+            BoundaryLifetimeDependency::Referent {
+                argument_index: 0,
+                access: StructuralAccess::MutableBorrow,
+            },
+        );
+    assert_eq!(candidate(&boundary), None);
+    boundary.result_lifetimes.as_mut().unwrap()[0]
+        .inputs
+        .remove(0);
+    boundary.structural_parameters[1].access = StructuralAccess::SharedBorrow;
+    boundary.result_lifetimes.as_mut().unwrap()[0].inputs[0] =
+        BoundaryLifetimeDependency::Referent {
+            argument_index: 1,
+            access: StructuralAccess::SharedBorrow,
+        };
+    assert_eq!(candidate(&boundary), None);
+}
+
 fn edit_boundary(
     execution: &mut TerminalExecution<'_>,
     update: impl FnOnce(&mut BoundaryMachineDeclaration),

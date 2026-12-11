@@ -3,14 +3,14 @@ use crate::boundary::errors::{TerminalInterpretError, malformed};
 use crate::engine::execution::TerminalExecution;
 use crate::storage::reference::PreparedReference;
 use crate::storage::structural_storage::contents::StorageLeafKind;
-use terminal_psi::{BoundaryMachineDeclaration, StructuralAccess, StructuralPathSegment};
+use terminal_psi::{StructuralAccess, StructuralPathSegment, TerminalDynamicReferenceRegion};
 
 impl BoundaryStorageInputs {
     pub(crate) fn require_result_captures(
         &self,
-        declaration: &BoundaryMachineDeclaration,
+        regions: &[TerminalDynamicReferenceRegion],
     ) -> Result<(), TerminalInterpretError> {
-        for region in &declaration.result_reference_regions {
+        for region in regions {
             let terminal_psi::TerminalDynamicReferenceOrigin::Parameter { argument_index } =
                 region.origin
             else {
@@ -36,12 +36,13 @@ impl BoundaryStorageInputs {
     pub(crate) fn prepare_reference_result(
         &self,
         execution: &TerminalExecution,
-        declaration: &BoundaryMachineDeclaration,
+        regions: &[TerminalDynamicReferenceRegion],
+        exact_capture: bool,
         result: &terminal_psi::StructuralOperationResult,
         selection: &TerminalBoundaryReferenceSelection,
         identity_cursor: &mut Option<u64>,
     ) -> Result<PreparedReference, TerminalInterpretError> {
-        if !execution.supports_captured_reference_result(declaration, result) {
+        if exact_capture && !selection.path.is_empty() {
             return Err(malformed());
         }
         let selected = super::reference_outputs::source(selection, &self.reference_inputs)?;
@@ -62,7 +63,7 @@ impl BoundaryStorageInputs {
             &selection.path,
         )
         .ok_or(malformed())?;
-        let allowed = declaration.result_reference_regions.iter().any(|region| {
+        let allowed = regions.iter().any(|region| {
             if !region.path.is_empty()
                 || region.access != access
                 || region.origin

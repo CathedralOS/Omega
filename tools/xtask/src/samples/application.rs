@@ -454,6 +454,7 @@ pub(super) fn compare(
                     } else {
                         "unprovided"
                     })
+                    .arg(fixture.allows_memset.to_string())
                     .arg(
                         project
                             .psi_work_budget

@@ -45,6 +45,8 @@ pub(crate) struct PendingBoundaryCall {
     pub(crate) site: crate::boundary::results::TerminalEffectWait,
     pub(crate) park: Option<crate::suspension::ParkOccurrence>,
     arguments: crate::boundary::effects::byte_buffers::BoundaryArguments,
+    reference_result: bool,
+    capture_candidate: Option<terminal_psi::TerminalDynamicReferenceRegion>,
     remaining_claims:
         crate::SortedIdMap<semantic_vocabulary::ClaimId, crate::engine::execution::LiveClaim>,
     effect: TerminalEffect,
@@ -648,10 +650,25 @@ impl<'artifact> TerminalExecution<'artifact> {
             &boundary_arguments.values,
         )?;
         self.preflight_boundary_result(boundary_declaration, &operation.result)?;
-        let reference_result = operation.result.structural().is_some_and(|result| {
-            self.supports_captured_reference_result(boundary_declaration, result)
-        });
-        if reference_result && !handler.accepts_reference_results(boundary) {
+        let accepts_captured_result = handler.accepts_reference_results(boundary);
+        let capture_candidate = if accepts_captured_result {
+            terminal_semantics::references::mutable_result_capture_candidate(
+                boundary_declaration,
+                |identity| self.structural_types().get(&identity),
+            )
+        } else {
+            None
+        };
+        let result_regions = if capture_candidate.is_some() {
+            capture_candidate.as_slice()
+        } else {
+            &boundary_declaration.result_reference_regions
+        };
+        let reference_result = operation
+            .result
+            .structural()
+            .is_some_and(|result| self.supports_captured_reference_result(result_regions, result));
+        if reference_result && !accepts_captured_result {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "host reference results require an explicit captured-input interface",
             ));
@@ -659,11 +676,15 @@ impl<'artifact> TerminalExecution<'artifact> {
 
         let remaining_claims =
             complete_claims(&self.live_claims, structural_arguments, completion_receipts)?;
-        boundary_arguments.capture_reference_inputs(boundary_declaration, structural_arguments)?;
+        boundary_arguments.capture_reference_inputs(
+            boundary_declaration,
+            structural_arguments,
+            !result_regions.is_empty(),
+        )?;
         if reference_result {
             boundary_arguments
                 .storage_inputs
-                .require_result_captures(boundary_declaration)?;
+                .require_result_captures(result_regions)?;
         }
 
         boundary_arguments
@@ -708,6 +729,8 @@ impl<'artifact> TerminalExecution<'artifact> {
             park: None,
             site,
             arguments: boundary_arguments,
+            reference_result,
+            capture_candidate,
             remaining_claims,
             effect,
         };
@@ -786,6 +809,8 @@ impl<'artifact> TerminalExecution<'artifact> {
         operation_kind!(operation => BoundaryCall { boundary, structural_arguments, .. });
         let PendingBoundaryCall {
             arguments: mut boundary_arguments,
+            reference_result,
+            capture_candidate,
             remaining_claims,
             effect,
             ..
@@ -883,11 +908,27 @@ impl<'artifact> TerminalExecution<'artifact> {
         boundary_arguments
             .validate_writeback(self, boundary_declaration)
             .map_err(|error| error.in_argument_preparation("restore captured host storage"))?;
+        if capture_candidate.is_some()
+            && !matches!(returned, TerminalEffectResult::CapturedReference(_))
+        {
+            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                "host opted into captured mutable reference completion without selecting a capture",
+            ));
+        }
         let prepared_reference =
             if let TerminalEffectResult::CapturedReference(selection) = &returned {
+                if !reference_result {
+                    return Err(malformed());
+                }
+                let result_regions = if capture_candidate.is_some() {
+                    capture_candidate.as_slice()
+                } else {
+                    &boundary_declaration.result_reference_regions
+                };
                 Some(boundary_arguments.prepare_reference_result(
                     self,
-                    boundary_declaration,
+                    result_regions,
+                    capture_candidate.is_some(),
                     operation.result.structural().ok_or(malformed())?,
                     selection,
                 )?)

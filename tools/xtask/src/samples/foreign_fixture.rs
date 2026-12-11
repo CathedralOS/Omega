@@ -15,20 +15,22 @@ pub(super) enum HostFixture {
     NestedDivision,
     LinuxAlsaPlayback,
     NestedRecordBacking,
+    Memset,
     RetainedMutableBorrow,
     RetainedSharedBorrow,
 }
 
 impl HostFixture {
-    fn family(self) -> &'static str {
-        match self {
+    fn family(self) -> Option<&'static str> {
+        Some(match self {
             Self::ArrayDivision => "foreign_scalar_record_result/arrays",
             Self::NestedDivision => "foreign_scalar_record_result/nested",
             Self::LinuxAlsaPlayback => "linux_alsa_playback",
             Self::NestedRecordBacking => "foreign_nested_record_backing",
             Self::RetainedMutableBorrow => "foreign_retained_mutable_borrow",
             Self::RetainedSharedBorrow => "foreign_retained_shared_borrow",
-        }
+            Self::Memset => return None,
+        })
     }
 }
 
@@ -36,6 +38,7 @@ pub(super) struct Fixture {
     pub host: PathBuf,
     pub host_digest: String,
     pub scratch_filesystem: bool,
+    pub allows_memset: bool,
     pub libraries: Vec<Library>,
 }
 
@@ -81,14 +84,17 @@ pub(super) fn prepare(
     for kinds in selected {
         let mut group = Vec::with_capacity(kinds.len());
         for &kind in kinds {
+            let Some(family) = kind.family() else {
+                continue;
+            };
             let library = match libraries.entry(kind) {
                 std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::btree_map::Entry::Vacant(entry) => {
-                    let output = directory.join(kind.family());
+                    let output = directory.join(family);
                     fs::create_dir_all(&output).map_err(|e| e.to_string())?;
                     entry.insert(match kind {
                         HostFixture::LinuxAlsaPlayback => Library::locate_linux_alsa(&output)?,
-                        _ => Library::build(root, kind, &output)?,
+                        _ => Library::build(root, family, &output)?,
                     })
                 }
             };
@@ -98,6 +104,7 @@ pub(super) fn prepare(
             host: host.clone(),
             host_digest: host_digest.clone(),
             scratch_filesystem: kinds.contains(&HostFixture::LinuxAlsaPlayback),
+            allows_memset: kinds.contains(&HostFixture::Memset),
             libraries: group,
         };
         fixture.verify()?;
@@ -137,12 +144,12 @@ impl Library {
         Ok(Self { path, digest })
     }
 
-    fn build(root: &Path, kind: HostFixture, directory: &Path) -> Result<Self, String> {
+    fn build(root: &Path, family: &str, directory: &Path) -> Result<Self, String> {
         let output = execution::output(
             Command::new(if cfg!(windows) { "python" } else { "python3" })
                 .arg(
                     root.join("samples/spec/build")
-                        .join(kind.family())
+                        .join(family)
                         .join("fixture/prepare.py"),
                 )
                 .arg("--output")

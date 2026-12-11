@@ -170,7 +170,8 @@ impl TerminalExecution<'_> {
             if requires_materialized_host_custody(&self.structural_types(), result.structural_type)
                 && !self.supports_boundary_aggregate_result(boundary, result)
                 && !self.supports_byte_sequence_result(result)
-                && !self.supports_captured_reference_result(boundary, result)
+                && !self
+                    .supports_captured_reference_result(&boundary.result_reference_regions, result)
                 && !(self.supports_host_reference_result(result)
                     && (self.has_provider_reference_result_slot(boundary, result)
                         || boundary.result_reference_regions.iter().any(|region| {
@@ -229,14 +230,14 @@ impl TerminalExecution<'_> {
 
     pub(crate) fn supports_captured_reference_result(
         &self,
-        boundary: &BoundaryMachineDeclaration,
+        regions: &[terminal_psi::TerminalDynamicReferenceRegion],
         result: &terminal_psi::StructuralOperationResult,
     ) -> bool {
         result.qualifications.is_empty()
             && result.projected_qualifications.is_empty()
             && result.claims.is_empty()
-            && !boundary.result_reference_regions.is_empty()
-            && boundary.result_reference_regions.iter().all(|region| {
+            && !regions.is_empty()
+            && regions.iter().all(|region| {
                 region.path.is_empty()
                     && matches!(
                         region.origin,

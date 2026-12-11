@@ -70,6 +70,12 @@ isolated worker and installs compiler-built adapter images from a caller-given
 roster, matching each request's application, locator, calling convention, and
 image digest before sending bytes to the worker.
 
+An opted-in host can return a mutable view of a captured input root when that
+input is the result's sole lifetime anchor and has the same referent type and
+access. Native adapters match the returned address to the current invocation's
+typed endpoint. The interpreter checks the live capture and restores storage
+before exposing the result.
+
 ## Admission and preparation work
 
 The

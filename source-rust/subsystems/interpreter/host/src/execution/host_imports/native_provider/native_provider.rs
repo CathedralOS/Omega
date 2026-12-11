@@ -295,6 +295,10 @@ impl<'host> NativeImport<'host> {
         if scalar_transport.ne(product.bridge.scalar_parameters.iter().copied()) {
             return Err(missing("native adapter scalar transport differs from its admitted formal order or scalar kind".into()));
         }
+        let capture_candidate = terminal_semantics::references::mutable_result_capture_candidate(
+            declaration,
+            |identity| program.structural_type(identity),
+        );
         let result = match &declaration.result {
             BoundaryMachineResult::Unit => {
                 if application.signature.result.is_some()
@@ -358,7 +362,7 @@ impl<'host> NativeImport<'host> {
                         "native reference result differs from its exact reference contract".into(),
                     ));
                 }
-                if declaration.result_reference_regions.is_empty() {
+                if declaration.result_reference_regions.is_empty() && capture_candidate.is_none() {
                     // Logical input debts do not locate the provider's bytes.
                     // A complete safe result frontier supplies its exact shared
                     // reference permission, including when it has input anchors.
@@ -429,7 +433,12 @@ impl<'host> NativeImport<'host> {
             .borrow_mut()
             .with(|process| process.install_published_with_result(product, &parameters.iter().map(|parameter| match parameter { Parameter::Structural { access: StructuralAccess::SharedBorrow | StructuralAccess::MutableBorrow, codec, .. } => NativeParameterStorage::OriginalReference { byte_size: codec.extent, alignment: codec.alignment }, Parameter::ByteView { .. } => NativeParameterStorage::OriginalByteView, _ => NativeParameterStorage::Value }).collect::<Vec<_>>(), result_storage))
             .map_err(|error| missing(error.reason))?;
-        let references = reference_outputs::ReferenceOutputs::admit(program, declaration, layouts);
+        let references = reference_outputs::ReferenceOutputs::admit(
+            program,
+            declaration,
+            layouts,
+            capture_candidate,
+        );
         Ok(Some(Self {
             signature,
             artifact: program.terminal_psi(),
