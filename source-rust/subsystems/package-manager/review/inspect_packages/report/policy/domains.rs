@@ -66,6 +66,7 @@ impl Names<'_> {
                 }
             }
         }
+        let mut has_boundary_or_service = false;
         for use_site in domain.uses() {
             let position = match use_site.position {
                 PackageReviewDomainUsePosition::Parameter => "parameter",
@@ -74,6 +75,7 @@ impl Names<'_> {
                 PackageReviewDomainUsePosition::Predicate => "predicate",
             };
             if use_site.at_boundary_or_service {
+                has_boundary_or_service = true;
                 writeln!(
                     output,
                     "    used in {position} of {} [boundary/service]",
@@ -87,12 +89,7 @@ impl Names<'_> {
                 )?;
             }
         }
-        if !is_restricted
-            && domain
-                .uses()
-                .iter()
-                .any(|use_site| use_site.at_boundary_or_service)
-        {
+        if !is_restricted && has_boundary_or_service {
             writeln!(
                 output,
                 "    finding: unrestricted issuance at boundary or service interface"
@@ -185,22 +182,32 @@ impl Names<'_> {
             return writeln!(output, "{indent}    none");
         }
         for caller in &rule.callers {
-            let label = match &caller.route {
+            match &caller.route {
                 PackageReviewDomainEstablishmentRoute::CheckedRequirement {
                     requirement_identity,
                     ..
-                } => format!("checked requirement {}", self.name(requirement_identity)),
+                } => write!(
+                    output,
+                    "{indent}    checked requirement {}",
+                    self.name(requirement_identity)
+                )?,
                 PackageReviewDomainEstablishmentRoute::BoundaryRequirement {
                     requirement_identity,
                     ..
-                } => format!("boundary requirement {}", self.name(requirement_identity)),
-                PackageReviewDomainEstablishmentRoute::ExactMachine { machine_identity } => {
-                    format!("machine {}", self.name(machine_identity))
-                }
-            };
+                } => write!(
+                    output,
+                    "{indent}    boundary requirement {}",
+                    self.name(requirement_identity)
+                )?,
+                PackageReviewDomainEstablishmentRoute::ExactMachine { machine_identity } => write!(
+                    output,
+                    "{indent}    machine {}",
+                    self.name(machine_identity)
+                )?,
+            }
             match &caller.application {
-                Some(application) => writeln!(output, "{indent}    {label} ({application})")?,
-                None => writeln!(output, "{indent}    {label}")?,
+                Some(application) => writeln!(output, " ({application})")?,
+                None => writeln!(output)?,
             }
         }
         Ok(())

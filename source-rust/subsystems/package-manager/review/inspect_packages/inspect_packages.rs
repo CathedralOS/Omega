@@ -338,9 +338,11 @@ fn select_targets(
             },
         };
     }
-    requested.sort_by_key(|target| target.identity().as_str());
-    if requested.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(failure("duplicate inspection target"));
+    if requested.len() > 1 {
+        requested.sort_by_key(|target| target.identity().as_str());
+        if requested.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(failure("duplicate inspection target"));
+        }
     }
     for target in &requested {
         if accepted.is_some_and(|lock| lock.target(*target).is_none()) {

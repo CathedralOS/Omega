@@ -35,11 +35,14 @@ impl Names<'_> {
                 unbound_parameters,
                 ..
             } => {
-                write!(
-                    output,
-                    "  unused generic native import {requirement}<{}>",
-                    unbound_parameters.join(", ")
-                )?;
+                write!(output, "  unused generic native import {requirement}<")?;
+                for (index, parameter) in unbound_parameters.iter().enumerate() {
+                    if index != 0 {
+                        write!(output, ", ")?;
+                    }
+                    write!(output, "{parameter}")?;
+                }
+                write!(output, ">")?;
             }
         }
         match &native.binding {
