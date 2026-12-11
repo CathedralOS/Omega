@@ -1,0 +1,139 @@
+use statement_paths.omg as sp;
+use static_arg_remap.omg as sar;
+
+public trait PathsAndCopyingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_statement_paths()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    // base_members: [10, 20]
+    // 1: Name [10, 20] (no app)
+    // 2: Member (receiver 1, member 30)
+    // 3: Member (receiver 2, member 40)
+    // 4: Name with application (rejected)
+    let base_members: [u32; 2] = [10u32, 20u32];
+    let nodes: [|sp|::PathExprNode; 5] = [
+        |sp|::PathExprNode {
+            kind: |sp|::PathExprKind::Other,
+            valid: false,
+            has_application: false,
+            base_start: 0u64,
+            base_len: 0u64,
+            receiver: 0u32,
+            member_id: 0u32
+        },
+        |sp|::PathExprNode {
+            kind: |sp|::PathExprKind::Name,
+            valid: true,
+            has_application: false,
+            base_start: 0u64,
+            base_len: 2u64,
+            receiver: 0u32,
+            member_id: 0u32
+        },
+        |sp|::PathExprNode {
+            kind: |sp|::PathExprKind::Member,
+            valid: true,
+            has_application: false,
+            base_start: 0u64,
+            base_len: 0u64,
+            receiver: 1u32,
+            member_id: 30u32
+        },
+        |sp|::PathExprNode {
+            kind: |sp|::PathExprKind::Member,
+            valid: true,
+            has_application: false,
+            base_start: 0u64,
+            base_len: 0u64,
+            receiver: 2u32,
+            member_id: 40u32
+        },
+        |sp|::PathExprNode {
+            kind: |sp|::PathExprKind::Name,
+            valid: true,
+            has_application: true,
+            base_start: 0u64,
+            base_len: 2u64,
+            receiver: 0u32,
+            member_id: 0u32
+        }
+    ];
+    mutable scratch: [u32; 8] = zero_value::<[u32; 8]>();
+    mutable out: [u32; 8] = zero_value::<[u32; 8]>();
+
+    let res: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base_members[..], 3u32, @mutable scratch[..], @mutable out[..]);
+    require_true(res.valid && res.len == 4u64 && out[0] == 10u32 && out[1] == 20u32 && out[2] == 30u32 && out[3] == 40u32);
+
+    let bad: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base_members[..], 4u32, @mutable scratch[..], @mutable out[..]);
+    require_true(!bad.valid);
+
+    let empty: |sp|::PathExtractResult = |sp|::expression_identifier_path(@nodes[..], @base_members[..], 0u32, @mutable scratch[..], @mutable out[..]);
+    require_true(empty.valid && empty.len == 0u64);
+}
+
+public machine test_static_arg_remap()
+    satisfies PathsAndCopyingTests::run
+    crashes? Trap
+{
+    let exact_subs: [|sar|::NameSubstitutionRow; 1] = [|sar|::NameSubstitutionRow { site_start: 10u32, site_end: 12u32, spelling_id: 5u32, actual_ref: 77u32 }];
+    let scoped: [|sar|::ScopedBinderRow; 2] = [
+        |sar|::ScopedBinderRow {
+            binder_id: 5u32,
+            actual_ref: 88u32,
+            actual_kind: |sar|::ActualTypeKind::Named
+        },
+        |sar|::ScopedBinderRow {
+            binder_id: 6u32,
+            actual_ref: 99u32,
+            actual_kind: |sar|::ActualTypeKind::ConstInteger
+        }
+    ];
+
+    // Exact site match wins over scoped binder
+    let d1: |sar|::RemapDecision = |sar|::decide_static_arg_remap(true, 10u32, 12u32, 5u32, @exact_subs[..], @scoped[..]);
+    let k1: |sar|::StaticArgKind = d1.kind;
+    let is_tr: bool = match k1 {
+        |sar|::StaticArgKind::TypeReference -> true,
+        |sar|::StaticArgKind::KeepOriginal -> false,
+        |sar|::StaticArgKind::NamedPath -> false,
+        |sar|::StaticArgKind::GenericApplication -> false,
+        |sar|::StaticArgKind::CopiedStaticSelection -> false,
+        |sar|::StaticArgKind::ConstLiteral -> false,
+        |sar|::StaticArgKind::ConstNamePath -> false
+    };
+    require_true(is_tr && d1.actual_ref == 77u32);
+
+    // Different site falls back to scoped binder
+    let d2: |sar|::RemapDecision = |sar|::decide_static_arg_remap(true, 20u32, 22u32, 6u32, @exact_subs[..], @scoped[..]);
+    let k2: |sar|::StaticArgKind = d2.kind;
+    let is_lit: bool = match k2 {
+        |sar|::StaticArgKind::ConstLiteral -> true,
+        |sar|::StaticArgKind::KeepOriginal -> false,
+        |sar|::StaticArgKind::TypeReference -> false,
+        |sar|::StaticArgKind::NamedPath -> false,
+        |sar|::StaticArgKind::GenericApplication -> false,
+        |sar|::StaticArgKind::CopiedStaticSelection -> false,
+        |sar|::StaticArgKind::ConstNamePath -> false
+    };
+    require_true(is_lit && d2.actual_ref == 99u32);
+}

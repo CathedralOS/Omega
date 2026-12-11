@@ -1,0 +1,123 @@
+public data ActualTypeKind [copy] {
+    case Named;
+    case Generic;
+    case StaticSelection;
+    case ConstInteger;
+    case ConstName;
+    case Structural;
+}
+
+public data StaticArgKind [copy] {
+    case KeepOriginal;
+    case TypeReference;
+    case NamedPath;
+    case GenericApplication;
+    case CopiedStaticSelection;
+    case ConstLiteral;
+    case ConstNamePath;
+}
+
+public data NameSubstitutionRow [copy] {
+    site_start: u32;
+    site_end: u32;
+    spelling_id: u32;
+    actual_ref: u32;
+}
+
+public data ScopedBinderRow [copy] {
+    binder_id: u32;
+    actual_ref: u32;
+    actual_kind: ActualTypeKind;
+}
+
+public data RemapDecision [copy] {
+    kind: StaticArgKind;
+    actual_ref: u32;
+}
+
+public machine classify_actual_type_for_static_arg(
+    kind: ActualTypeKind
+) -> StaticArgKind {
+    match kind {
+        ActualTypeKind::Named -> StaticArgKind::NamedPath,
+        ActualTypeKind::Generic -> StaticArgKind::GenericApplication,
+        ActualTypeKind::StaticSelection -> StaticArgKind::CopiedStaticSelection,
+        ActualTypeKind::ConstInteger -> StaticArgKind::ConstLiteral,
+        ActualTypeKind::ConstName -> StaticArgKind::ConstNamePath,
+        ActualTypeKind::Structural -> StaticArgKind::TypeReference
+    }
+}
+
+machine find_exact_name_sub(
+    subs: @[NameSubstitutionRow],
+    site_start: u32,
+    site_end: u32,
+    spelling_id: u32,
+    idx: u64
+) -> RemapDecision
+    requires idx <= subs.length
+    terminates by subs.length - idx
+{
+    match idx < subs.length {
+        false -> RemapDecision { kind: StaticArgKind::KeepOriginal, actual_ref: 0u32 },
+        true -> {
+            let row: NameSubstitutionRow = subs[idx];
+            match row.site_start == site_start && row.site_end == site_end && row.spelling_id == spelling_id {
+                true -> RemapDecision {
+                        kind: StaticArgKind::TypeReference,
+                        actual_ref: row.actual_ref
+                    },
+                false -> find_exact_name_sub(subs, site_start, site_end, spelling_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_scoped_binder(
+    scoped: @[ScopedBinderRow],
+    spelling_id: u32,
+    idx: u64
+) -> RemapDecision
+    requires idx <= scoped.length
+    terminates by scoped.length - idx
+{
+    match idx < scoped.length {
+        false -> RemapDecision { kind: StaticArgKind::KeepOriginal, actual_ref: 0u32 },
+        true -> {
+            let row: ScopedBinderRow = scoped[idx];
+            match row.binder_id == spelling_id {
+                true -> RemapDecision {
+                        kind: classify_actual_type_for_static_arg(row.actual_kind),
+                        actual_ref: row.actual_ref
+                    },
+                false -> find_scoped_binder(scoped, spelling_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine decide_static_arg_remap(
+    is_bare_single_name: bool,
+    site_start: u32,
+    site_end: u32,
+    spelling_id: u32,
+    exact_subs: @[NameSubstitutionRow],
+    scoped_binders: @[ScopedBinderRow]
+) -> RemapDecision {
+    match is_bare_single_name {
+        false -> RemapDecision { kind: StaticArgKind::KeepOriginal, actual_ref: 0u32 },
+        true -> {
+            let exact: RemapDecision = find_exact_name_sub(exact_subs, site_start, site_end, spelling_id, 0u64);
+            let ek: StaticArgKind = exact.kind;
+            match ek {
+                StaticArgKind::TypeReference -> exact,
+                StaticArgKind::KeepOriginal -> find_scoped_binder(scoped_binders, spelling_id, 0u64),
+                StaticArgKind::NamedPath -> exact,
+                StaticArgKind::GenericApplication -> exact,
+                StaticArgKind::CopiedStaticSelection -> exact,
+                StaticArgKind::ConstLiteral -> exact,
+                StaticArgKind::ConstNamePath -> exact
+            }
+        }
+    }
+}

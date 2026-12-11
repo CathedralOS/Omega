@@ -3,28 +3,35 @@ use crate::SyntaxTrees;
 impl SyntaxTrees {
     pub fn expression_identifier_path(
         &self,
-        expression: crate::expression::ExpressionHandle,
+        mut expression: crate::expression::ExpressionHandle,
     ) -> Option<Vec<&crate::identifier::Identifier>> {
         use crate::expression::ExpressionNode;
-        if !expression.is_valid() {
-            return Some(Vec::new());
-        }
-        match self.expressions.expression(expression) {
-            ExpressionNode::Name {
-                members,
-                application: None,
-            } => Some(
-                self.expressions
-                    .identifier_path_members(*members)
-                    .iter()
-                    .collect(),
-            ),
-            ExpressionNode::Member(member) => {
-                let mut path = self.expression_identifier_path(member.receiver)?;
-                path.push(&member.member);
-                Some(path)
+        let mut suffix = Vec::new();
+        loop {
+            if !expression.is_valid() {
+                suffix.reverse();
+                return Some(suffix);
             }
-            _ => None,
+            match self.expressions.expression(expression) {
+                ExpressionNode::Name {
+                    members,
+                    application: None,
+                } => {
+                    let base = self.expressions.identifier_path_members(*members);
+                    if suffix.is_empty() {
+                        return Some(base.iter().collect());
+                    }
+                    let mut path = Vec::with_capacity(base.len() + suffix.len());
+                    path.extend(base.iter());
+                    path.extend(suffix.into_iter().rev());
+                    return Some(path);
+                }
+                ExpressionNode::Member(member) => {
+                    suffix.push(&member.member);
+                    expression = member.receiver;
+                }
+                _ => return None,
+            }
         }
     }
 }

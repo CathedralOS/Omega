@@ -1,0 +1,8 @@
+use paths_and_copying_test.omg as pact;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "syntax_trees_paths_and_copying" };
+    _ = builder.tests.group::<|pact|::PathsAndCopyingTests::run>();
+}

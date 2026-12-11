@@ -1,0 +1,155 @@
+public data PathExprKind [copy] {
+    case Name;
+    case Member;
+    case Other;
+}
+
+public data PathExprNode [copy] {
+    kind: PathExprKind;
+    valid: bool;
+    has_application: bool;
+    base_start: u64;
+    base_len: u64;
+    receiver: u32;
+    member_id: u32;
+}
+
+public data PathExtractResult [copy] {
+    valid: bool;
+    len: u64;
+}
+
+machine copy_base_members(
+    base_members: @[u32],
+    start: u64,
+    offset: u64,
+    count: u64,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires offset <= count && written <= out.length
+    ensures result <= out.length
+    terminates by count - offset
+{
+    match offset < count {
+        false -> written,
+        true ->
+            match start <= 4294967295u64 {
+                false -> written,
+                true ->
+                    match offset <= 4294967295u64 {
+                        false -> written,
+                        true -> {
+                            let idx: u64 = start + offset;
+                            match idx < base_members.length {
+                                false -> written,
+                                true ->
+                                    match written < out.length {
+                                        false -> written,
+                                        true -> {
+                                            out[written] = base_members[idx];
+                                            copy_base_members(base_members, start, offset + 1u64, count, out, written + 1u64)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine copy_suffix_rev(
+    suffix: @[u32],
+    remaining: u64,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires remaining <= suffix.length && written <= out.length
+    ensures result <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> written,
+        false ->
+            match written < out.length {
+                false -> written,
+                true -> {
+                    let prev: u64 = remaining - 1u64;
+                    out[written] = suffix[prev];
+                    copy_suffix_rev(suffix, prev, out, written + 1u64)
+                }
+            }
+    }
+}
+
+machine extract_path_loop(
+    nodes: @[PathExprNode],
+    base_members: @[u32],
+    expr: u32,
+    suffix: @mutable [u32],
+    suffix_len: u64,
+    out: @mutable [u32],
+    remaining: u64
+) -> PathExtractResult
+    requires suffix_len <= suffix.length
+    ensures result.len <= out.length
+    terminates by remaining
+{
+    match expr == 0u32 {
+        true -> {
+            let total: u64 = copy_suffix_rev(@suffix[..], suffix_len, out, 0u64);
+            PathExtractResult { valid: true, len: total }
+        },
+        false ->
+            match remaining == 0u64 {
+                true -> PathExtractResult { valid: false, len: 0u64 },
+                false -> {
+                    let slot: u64 = expr as u64;
+                    match slot < nodes.length {
+                        false -> PathExtractResult { valid: false, len: 0u64 },
+                        true -> {
+                            let node: PathExprNode = nodes[slot];
+                            match node.valid {
+                                false -> PathExtractResult { valid: false, len: 0u64 },
+                                true -> {
+                                    let k: PathExprKind = node.kind;
+                                    match k {
+                                        PathExprKind::Name ->
+                                            match node.has_application {
+                                                true -> PathExtractResult { valid: false, len: 0u64 },
+                                                false -> {
+                                                    let after_base: u64 = copy_base_members(base_members, node.base_start, 0u64, node.base_len, out, 0u64);
+                                                    let total: u64 = copy_suffix_rev(@suffix[..], suffix_len, out, after_base);
+                                                    PathExtractResult { valid: true, len: total }
+                                                }
+                                            },
+                                        PathExprKind::Member ->
+                                            match suffix_len < suffix.length {
+                                                false -> PathExtractResult { valid: false, len: 0u64 },
+                                                true -> {
+                                                    suffix[suffix_len] = node.member_id;
+                                                    extract_path_loop(nodes, base_members, node.receiver, suffix, suffix_len + 1u64, out, remaining - 1u64)
+                                                }
+                                            },
+                                        PathExprKind::Other -> PathExtractResult { valid: false, len: 0u64 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine expression_identifier_path(
+    nodes: @[PathExprNode],
+    base_members: @[u32],
+    root_expr: u32,
+    suffix_scratch: @mutable [u32],
+    out: @mutable [u32]
+) -> PathExtractResult
+    ensures result.len <= out.length
+{
+    extract_path_loop(nodes, base_members, root_expr, suffix_scratch, 0u64, out, nodes.length)
+}
