@@ -1941,7 +1941,7 @@ mod tests {
         }
 
         // Verify `find_escaped` across single, double, triple, and cross-chunk backslash runs.
-        let bs_cases: [(u64, u64); 8] = [
+        let backslash_cases: [(u64, u64); 8] = [
             (0, 0),
             (0, 1),
             (1u64 << 1, 0),
@@ -1951,28 +1951,28 @@ mod tests {
             (3u64 << 62, 0),
             (7u64 << 61, 0),
         ];
-        for (bs_mask, init_prev) in bs_cases {
-            let mut prev = init_prev;
-            let got = simd::find_escaped(bs_mask, &mut prev);
+        for (backslash_mask, incoming_escape) in backslash_cases {
+            let mut escape_carry = incoming_escape;
+            let escaped_mask = simd::find_escaped(backslash_mask, &mut escape_carry);
             // Reference byte-by-byte escape state machine.
-            let mut ref_escaped = 0u64;
-            let mut ref_prev = init_prev != 0;
-            for bit in 0..64 {
-                if ref_prev {
-                    ref_escaped |= 1u64 << bit;
-                    ref_prev = false;
-                } else if ((bs_mask >> bit) & 1) != 0 {
-                    ref_prev = true;
+            let mut expected_escaped_mask = 0u64;
+            let mut expected_escape_carry = incoming_escape != 0;
+            for byte_index in 0..64 {
+                if expected_escape_carry {
+                    expected_escaped_mask |= 1u64 << byte_index;
+                    expected_escape_carry = false;
+                } else if ((backslash_mask >> byte_index) & 1) != 0 {
+                    expected_escape_carry = true;
                 }
             }
             assert_eq!(
-                got, ref_escaped,
-                "find_escaped mask mismatch for ({bs_mask:#x}, {init_prev})"
+                escaped_mask, expected_escaped_mask,
+                "find_escaped mask mismatch for ({backslash_mask:#x}, {incoming_escape})"
             );
             assert_eq!(
-                prev,
-                u64::from(ref_prev),
-                "find_escaped carry mismatch for ({bs_mask:#x}, {init_prev})"
+                escape_carry,
+                u64::from(expected_escape_carry),
+                "find_escaped carry mismatch for ({backslash_mask:#x}, {incoming_escape})"
             );
         }
     }
