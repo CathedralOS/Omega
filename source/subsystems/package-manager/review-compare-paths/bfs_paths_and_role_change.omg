@@ -1,0 +1,677 @@
+// 1:1 Omega port of `review/compare/paths.rs` and `review/compare/compare.rs`:
+// - Canonical BFS parent table with empty-edges fast path and cached `root_identity`
+// - Shortest path reconstruction with root fast path, step-limit check, carried
+//   `target_identity` (k hashes instead of 2k+1), and root-to-target reversal
+// - Root-role contract break detection and O(1) fingerprint fast path for `source_subject_changed`
+
+public const PATH_OK: u64 = 0u64;
+public const ERR_INVALID_SOURCE_PATH: u64 = 1u64;
+public const ERR_STEP_LIMIT_EXCEEDED: u64 = 2u64;
+
+public const ROLE_PACKAGE: u64 = 0u64;
+public const ROLE_APPLICATION: u64 = 1u64;
+public const ROLE_WORKSPACE: u64 = 2u64;
+
+public const CONTRACT_NONE: u64 = 0u64;
+public const CONTRACT_DEPENDENCY_COMPATIBILITY: u64 = 1u64;
+public const CONTRACT_APPLICATION_ACTIVATION: u64 = 2u64;
+
+public const NONE_IDX: u64 = 16u64;
+
+public data EdgeRow [copy] {
+    requester_key: u64;
+    purpose: u64;
+    dep_index: u64;
+    alias_id: u64;
+    selected_key: u64;
+}
+
+public data ParentLink [copy] {
+    requester_idx: u64;
+    edge_idx: u64;
+}
+
+public data BfsTable [copy] {
+    status: u64;
+    root_idx: u64;
+    root_identity: u64;
+    pkg_count: u64;
+    bfs_pops: u64;
+    parents: [ParentLink; 16];
+}
+
+public data PathStep [copy] {
+    requester_identity: u64;
+    purpose: u64;
+    dep_index: u64;
+    alias_id: u64;
+    target_identity: u64;
+}
+
+public data ReconstructedPath [copy] {
+    status: u64;
+    root_identity: u64;
+    step_count: u64;
+    identity_hashes: u64;
+    steps: [PathStep; 16];
+}
+
+public data RootAndSourceDiff [copy] {
+    root_key_changed: bool;
+    root_changed: bool;
+    source_subject_changed: bool;
+    broken_contract: u64;
+    deep_graph_checks: u64;
+}
+
+machine bsearch_key(
+    pkg_keys: @[u64; 16],
+    lo: u64,
+    hi: u64,
+    needle: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && lo < hi && hi <= 16u64) {
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            let val: u64 = pkg_keys[mid];
+            transition (val == needle) {
+                true -> {
+                    mid
+                },
+                false -> {
+                    transition (val < needle) {
+                        true -> {
+                            bsearch_key(pkg_keys, mid + 1u64, hi, needle, rem - 1u64)
+                        },
+                        false -> {
+                            bsearch_key(pkg_keys, lo, mid, needle, rem - 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            NONE_IDX
+        }
+    }
+}
+
+machine partition_edges_by_requester(
+    edges: @[EdgeRow; 32],
+    lo: u64,
+    hi: u64,
+    requester_key: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && lo < hi && hi <= 32u64) {
+        true -> {
+            let span: u64 = hi - lo;
+            let mid: u64 = lo + (span / 2u64);
+            transition (edges[mid].requester_key < requester_key) {
+                true -> {
+                    partition_edges_by_requester(edges, mid + 1u64, hi, requester_key, rem - 1u64)
+                },
+                false -> {
+                    partition_edges_by_requester(edges, lo, mid, requester_key, rem - 1u64)
+                }
+            }
+        },
+        false -> {
+            lo
+        }
+    }
+}
+
+data RelaxOutcome [copy] {
+    status: u64;
+    q_tail: u64;
+}
+
+machine relax_requester_edges_loop(
+    pkg_keys: @[u64; 16],
+    pkg_count: u64,
+    edges: @[EdgeRow; 32],
+    edge_idx: u64,
+    edge_count: u64,
+    req_idx: u64,
+    req_key: u64,
+    root_idx: u64,
+    parents: @mutable [ParentLink; 16],
+    queue: @mutable [u64; 16],
+    q_tail: u64,
+    rem: u64
+) -> RelaxOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && edge_idx < edge_count && edge_idx < 32u64) {
+        true -> {
+            let e: EdgeRow = edges[edge_idx];
+            transition (e.requester_key == req_key) {
+                true -> {
+                    let sel: u64 = bsearch_key(pkg_keys, 0u64, pkg_count, e.selected_key, 6u64);
+                    transition (sel >= pkg_count || sel >= 16u64) {
+                        true -> {
+                            RelaxOutcome { status: ERR_INVALID_SOURCE_PATH, q_tail: q_tail }
+                        },
+                        false -> {
+                            transition (sel != root_idx && parents[sel].edge_idx == 32u64 && q_tail < 16u64) {
+                                true -> {
+                                    parents[sel] = ParentLink { requester_idx: req_idx, edge_idx: edge_idx };
+                                    queue[q_tail] = sel;
+                                    relax_requester_edges_loop(
+                                        pkg_keys,
+                                        pkg_count,
+                                        edges,
+                                        edge_idx + 1u64,
+                                        edge_count,
+                                        req_idx,
+                                        req_key,
+                                        root_idx,
+                                        parents,
+                                        queue,
+                                        q_tail + 1u64,
+                                        rem - 1u64
+                                    )
+                                },
+                                false -> {
+                                    relax_requester_edges_loop(
+                                        pkg_keys,
+                                        pkg_count,
+                                        edges,
+                                        edge_idx + 1u64,
+                                        edge_count,
+                                        req_idx,
+                                        req_key,
+                                        root_idx,
+                                        parents,
+                                        queue,
+                                        q_tail,
+                                        rem - 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    RelaxOutcome { status: PATH_OK, q_tail: q_tail }
+                }
+            }
+        },
+        false -> {
+            RelaxOutcome { status: PATH_OK, q_tail: q_tail }
+        }
+    }
+}
+
+data BfsLoopOutcome [copy] {
+    status: u64;
+    pops: u64;
+}
+
+machine bfs_loop(
+    pkg_keys: @[u64; 16],
+    pkg_count: u64,
+    edges: @[EdgeRow; 32],
+    edge_count: u64,
+    root_idx: u64,
+    parents: @mutable [ParentLink; 16],
+    queue: @mutable [u64; 16],
+    q_head: u64,
+    q_tail: u64,
+    rem: u64
+) -> BfsLoopOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && q_head < q_tail && q_head < 16u64) {
+        true -> {
+            let req_idx: u64 = queue[q_head];
+            transition (req_idx < pkg_count && req_idx < 16u64) {
+                true -> {
+                    let req_key: u64 = pkg_keys[req_idx];
+                    let first: u64 = partition_edges_by_requester(edges, 0u64, edge_count, req_key, 6u64);
+                    let rx: RelaxOutcome = relax_requester_edges_loop(
+                        pkg_keys,
+                        pkg_count,
+                        edges,
+                        first,
+                        edge_count,
+                        req_idx,
+                        req_key,
+                        root_idx,
+                        parents,
+                        queue,
+                        q_tail,
+                        32u64
+                    );
+                    transition (rx.status != PATH_OK) {
+                        true -> {
+                            BfsLoopOutcome { status: rx.status, pops: q_head + 1u64 }
+                        },
+                        false -> {
+                            bfs_loop(pkg_keys, pkg_count, edges, edge_count, root_idx, parents, queue, q_head + 1u64, rx.q_tail, rem - 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    BfsLoopOutcome { status: ERR_INVALID_SOURCE_PATH, pops: q_head }
+                }
+            }
+        },
+        false -> {
+            BfsLoopOutcome { status: PATH_OK, pops: q_head }
+        }
+    }
+}
+
+machine key_identity(
+    key: u64
+) -> u64 {
+    (key ^ 0x9E3779B9u64) | 1u64
+}
+
+machine empty_parents(
+) -> [ParentLink; 16] {
+    let p: ParentLink = ParentLink { requester_idx: NONE_IDX, edge_idx: 32u64 };
+    [p, p, p, p, p, p, p, p, p, p, p, p, p, p, p, p]
+}
+
+public machine build_bfs_parents(
+    pkg_keys: @[u64; 16],
+    pkg_count: u64,
+    edges: @[EdgeRow; 32],
+    edge_count: u64,
+    root_key: u64
+) -> BfsTable {
+    mutable parents: [ParentLink; 16] = empty_parents();
+    transition (pkg_count == 0u64 || pkg_count > 16u64 || edge_count > 32u64) {
+        true -> {
+            BfsTable {
+                status: ERR_INVALID_SOURCE_PATH,
+                root_idx: NONE_IDX,
+                root_identity: 0u64,
+                pkg_count: 0u64,
+                bfs_pops: 0u64,
+                parents: parents
+            }
+        },
+        false -> {
+            let root: u64 = bsearch_key(pkg_keys, 0u64, pkg_count, root_key, 6u64);
+            transition (root >= pkg_count || root >= 16u64) {
+                true -> {
+                    BfsTable {
+                        status: ERR_INVALID_SOURCE_PATH,
+                        root_idx: NONE_IDX,
+                        root_identity: 0u64,
+                        pkg_count: pkg_count,
+                        bfs_pops: 0u64,
+                        parents: parents
+                    }
+                },
+                false -> {
+                    let root_id: u64 = key_identity(pkg_keys[root]);
+                    transition (edge_count == 0u64) {
+                        true -> {
+                            BfsTable {
+                                status: PATH_OK,
+                                root_idx: root,
+                                root_identity: root_id,
+                                pkg_count: pkg_count,
+                                bfs_pops: 0u64,
+                                parents: parents
+                            }
+                        },
+                        false -> {
+                            mutable queue: [u64; 16] = [
+                                root,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64,
+                                0u64
+                            ];
+                            let bres: BfsLoopOutcome = bfs_loop(
+                                pkg_keys,
+                                pkg_count,
+                                edges,
+                                edge_count,
+                                root,
+                                @mutable parents,
+                                @mutable queue,
+                                0u64,
+                                1u64,
+                                16u64
+                            );
+                            BfsTable {
+                                status: bres.status,
+                                root_idx: root,
+                                root_identity: root_id,
+                                pkg_count: pkg_count,
+                                bfs_pops: bres.pops,
+                                parents: parents
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine empty_steps(
+) -> [PathStep; 16] {
+    let s: PathStep = PathStep {
+        requester_identity: 0u64,
+        purpose: 0u64,
+        dep_index: 0u64,
+        alias_id: 0u64,
+        target_identity: 0u64
+    };
+    [s, s, s, s, s, s, s, s, s, s, s, s, s, s, s, s]
+}
+
+data WalkDepthOutcome [copy] {
+    status: u64;
+    depth: u64;
+}
+
+machine measure_depth_loop(
+    table: BfsTable,
+    edge_count: u64,
+    cur: u64,
+    depth: u64,
+    max_steps: u64,
+    rem: u64
+) -> WalkDepthOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && cur != table.root_idx) {
+        true -> {
+            transition (depth < 16u64) {
+                true -> {
+                    let next_depth: u64 = depth + 1u64;
+                    transition (next_depth > max_steps) {
+                        true -> {
+                            WalkDepthOutcome { status: ERR_STEP_LIMIT_EXCEEDED, depth: next_depth }
+                        },
+                        false -> {
+                            transition (next_depth > table.pkg_count || cur >= 16u64) {
+                                true -> {
+                                    WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
+                                },
+                                false -> {
+                                    let link: ParentLink = table.parents[cur];
+                                    transition (link.edge_idx >= edge_count || link.edge_idx >= 32u64) {
+                                        true -> {
+                                            WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: next_depth }
+                                        },
+                                        false -> {
+                                            measure_depth_loop(table, edge_count, link.requester_idx, next_depth, max_steps, rem - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    WalkDepthOutcome { status: ERR_INVALID_SOURCE_PATH, depth: depth }
+                }
+            }
+        },
+        false -> {
+            WalkDepthOutcome { status: PATH_OK, depth: depth }
+        }
+    }
+}
+
+machine collect_steps_loop(
+    table: BfsTable,
+    edges: @[EdgeRow; 32],
+    cur: u64,
+    target_id: u64,
+    steps: @mutable [PathStep; 16],
+    step_idx: u64,
+    hashes: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && cur != table.root_idx && cur < 16u64 && step_idx < 16u64 && hashes < 32u64) {
+        true -> {
+            let link: ParentLink = table.parents[cur];
+            let e_idx: u64 = link.edge_idx;
+            transition (e_idx < 32u64) {
+                true -> {
+                    let e: EdgeRow = edges[e_idx];
+                    transition (link.requester_idx == table.root_idx) {
+                        true -> {
+                            steps[step_idx] = PathStep {
+                                requester_identity: table.root_identity,
+                                purpose: e.purpose,
+                                dep_index: e.dep_index,
+                                alias_id: e.alias_id,
+                                target_identity: target_id
+                            };
+                            hashes
+                        },
+                        false -> {
+                            let req_id: u64 = key_identity(e.requester_key);
+                            steps[step_idx] = PathStep {
+                                requester_identity: req_id,
+                                purpose: e.purpose,
+                                dep_index: e.dep_index,
+                                alias_id: e.alias_id,
+                                target_identity: target_id
+                            };
+                            collect_steps_loop(table, edges, link.requester_idx, req_id, steps, step_idx + 1u64, hashes + 1u64, rem - 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    hashes
+                }
+            }
+        },
+        false -> {
+            hashes
+        }
+    }
+}
+
+machine reverse_steps_loop(
+    steps: @mutable [PathStep; 16],
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && lo < hi && hi < 16u64) {
+        true -> {
+            let tmp: PathStep = steps[lo];
+            steps[lo] = steps[hi];
+            steps[hi] = tmp;
+            reverse_steps_loop(steps, lo + 1u64, hi - 1u64, rem - 1u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+public machine reconstruct_shortest_path(
+    table: BfsTable,
+    pkg_keys: @[u64; 16],
+    edges: @[EdgeRow; 32],
+    edge_count: u64,
+    target_key: u64,
+    max_steps: u64
+) -> ReconstructedPath {
+    mutable steps: [PathStep; 16] = empty_steps();
+    let idx: u64 = bsearch_key(pkg_keys, 0u64, table.pkg_count, target_key, 6u64);
+    transition (idx >= table.pkg_count || idx >= 16u64) {
+        true -> {
+            ReconstructedPath {
+                status: ERR_INVALID_SOURCE_PATH,
+                root_identity: table.root_identity,
+                step_count: 0u64,
+                identity_hashes: 0u64,
+                steps: steps
+            }
+        },
+        false -> {
+            transition (idx == table.root_idx) {
+                true -> {
+                    ReconstructedPath {
+                        status: PATH_OK,
+                        root_identity: table.root_identity,
+                        step_count: 0u64,
+                        identity_hashes: 0u64,
+                        steps: steps
+                    }
+                },
+                false -> {
+                    let md: WalkDepthOutcome = measure_depth_loop(table, edge_count, idx, 0u64, max_steps, 16u64);
+                    transition (md.status != PATH_OK) {
+                        true -> {
+                            ReconstructedPath {
+                                status: md.status,
+                                root_identity: table.root_identity,
+                                step_count: 0u64,
+                                identity_hashes: 0u64,
+                                steps: steps
+                            }
+                        },
+                        false -> {
+                            let start_id: u64 = key_identity(pkg_keys[idx]);
+                            let total_hashes: u64 = collect_steps_loop(table, edges, idx, start_id, @mutable steps, 0u64, 1u64, 16u64);
+                            transition (md.depth > 1u64 && md.depth <= 16u64) {
+                                true -> {
+                                    _ = reverse_steps_loop(@mutable steps, 0u64, md.depth - 1u64, 8u64);
+                                    ReconstructedPath {
+                                        status: PATH_OK,
+                                        root_identity: table.root_identity,
+                                        step_count: md.depth,
+                                        identity_hashes: total_hashes,
+                                        steps: steps
+                                    }
+                                },
+                                false -> {
+                                    ReconstructedPath {
+                                        status: PATH_OK,
+                                        root_identity: table.root_identity,
+                                        step_count: md.depth,
+                                        identity_hashes: total_hashes,
+                                        steps: steps
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine broken_role_contract(
+    old_role: u64,
+    new_role: u64
+) -> u64 {
+    transition (old_role == ROLE_PACKAGE && new_role == ROLE_APPLICATION) {
+        true -> {
+            CONTRACT_DEPENDENCY_COMPATIBILITY
+        },
+        false -> {
+            transition (old_role == ROLE_APPLICATION && new_role == ROLE_PACKAGE) {
+                true -> {
+                    CONTRACT_APPLICATION_ACTIVATION
+                },
+                false -> {
+                    CONTRACT_NONE
+                }
+            }
+        }
+    }
+}
+
+public machine evaluate_root_and_source_diff(
+    has_accepted: bool,
+    old_root_key: u64,
+    new_root_key: u64,
+    old_root_role: u64,
+    new_root_role: u64,
+    old_fp: u64,
+    new_fp: u64,
+    same_graph_deep: bool
+) -> RootAndSourceDiff {
+    transition (!has_accepted) {
+        true -> {
+            RootAndSourceDiff {
+                root_key_changed: false,
+                root_changed: false,
+                source_subject_changed: false,
+                broken_contract: CONTRACT_NONE,
+                deep_graph_checks: 0u64
+            }
+        },
+        false -> {
+            let rk_changed: bool = old_root_key != new_root_key;
+            let r_changed: bool = rk_changed || old_root_role != new_root_role;
+            let contract: u64 = select_contract(rk_changed, old_root_role, new_root_role);
+            // Mirrors backported Rust optimization: O(1) fingerprint equality skips deep same_source_graph.
+            transition (old_fp == new_fp) {
+                true -> {
+                    RootAndSourceDiff {
+                        root_key_changed: rk_changed,
+                        root_changed: r_changed,
+                        source_subject_changed: false,
+                        broken_contract: contract,
+                        deep_graph_checks: 0u64
+                    }
+                },
+                false -> {
+                    RootAndSourceDiff {
+                        root_key_changed: rk_changed,
+                        root_changed: r_changed,
+                        source_subject_changed: !same_graph_deep,
+                        broken_contract: contract,
+                        deep_graph_checks: 1u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_contract(
+    rk_changed: bool,
+    old_role: u64,
+    new_role: u64
+) -> u64 {
+    transition (rk_changed) {
+        true -> {
+            CONTRACT_NONE
+        },
+        false -> {
+            broken_role_contract(old_role, new_role)
+        }
+    }
+}
