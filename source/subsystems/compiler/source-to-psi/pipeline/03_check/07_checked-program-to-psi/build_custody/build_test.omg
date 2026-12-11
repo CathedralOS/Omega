@@ -1,0 +1,438 @@
+use receiver.omg as r;
+use custody.omg as c;
+
+public data Trap {}
+
+public trait Stage07BuildTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_source_receiver_accepts_exact_and_refuses_invalid()
+    satisfies Stage07BuildTests::run
+    crashes? Trap
+{
+    let type_refs: [|r|::TypeRefEntry; 4] = [
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_REFERENCE,
+            referee_idx: 1u64,
+            ref_access: |r|::REF_ACCESS_MUTABLE,
+            named_symbol: 0u64,
+            is_exact_build_plan: false
+        },
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_NAMED,
+            referee_idx: 0u64,
+            ref_access: 0u64,
+            named_symbol: 42u64,
+            is_exact_build_plan: true
+        },
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_REFERENCE,
+            referee_idx: 1u64,
+            ref_access: |r|::REF_ACCESS_SHARED,
+            named_symbol: 0u64,
+            is_exact_build_plan: false
+        },
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_NAMED,
+            referee_idx: 0u64,
+            ref_access: 0u64,
+            named_symbol: 99u64,
+            is_exact_build_plan: false
+        }
+    ];
+
+    let good: |r|::SourceMachineEntry = |r|::SourceMachineEntry {
+        symbol_id: 10u64,
+        parent_valid: true,
+        parent_kind: |r|::SYMBOL_KIND_MODULE,
+        has_attached_data: false,
+        has_entry_state: true,
+        entry_param_count: 1u64,
+        param_is_const: false,
+        param_is_erased: false,
+        param_type_ref_idx: 0u64
+    };
+    let good_res: |r|::SourceReceiverOutcome = |r|::source_receiver(good, @type_refs[..]);
+    assert_eq_u64(good_res.status, |r|::RECEIVER_OK);
+    assert_eq_u64(good_res.build_symbol, 42u64);
+
+    let attached: |r|::SourceMachineEntry = |r|::SourceMachineEntry {
+        symbol_id: 10u64,
+        parent_valid: true,
+        parent_kind: |r|::SYMBOL_KIND_ROOT,
+        has_attached_data: true,
+        has_entry_state: true,
+        entry_param_count: 1u64,
+        param_is_const: false,
+        param_is_erased: false,
+        param_type_ref_idx: 0u64
+    };
+    assert_eq_u64(|r|::source_receiver(attached, @type_refs[..]).status, |r|::RECEIVER_ERR_NOT_FREE_MACHINE);
+
+    let two_params: |r|::SourceMachineEntry = |r|::SourceMachineEntry {
+        symbol_id: 10u64,
+        parent_valid: true,
+        parent_kind: |r|::SYMBOL_KIND_ROOT,
+        has_attached_data: false,
+        has_entry_state: true,
+        entry_param_count: 2u64,
+        param_is_const: false,
+        param_is_erased: false,
+        param_type_ref_idx: 0u64
+    };
+    assert_eq_u64(|r|::source_receiver(two_params, @type_refs[..]).status, |r|::RECEIVER_ERR_WRONG_PARAM_COUNT);
+
+    let shared_borrow: |r|::SourceMachineEntry = |r|::SourceMachineEntry {
+        symbol_id: 10u64,
+        parent_valid: true,
+        parent_kind: |r|::SYMBOL_KIND_ROOT,
+        has_attached_data: false,
+        has_entry_state: true,
+        entry_param_count: 1u64,
+        param_is_const: false,
+        param_is_erased: false,
+        param_type_ref_idx: 2u64
+    };
+    assert_eq_u64(|r|::source_receiver(shared_borrow, @type_refs[..]).status, |r|::RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW);
+
+    let wrong_plan_refs: [|r|::TypeRefEntry; 2] = [
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_REFERENCE,
+            referee_idx: 1u64,
+            ref_access: |r|::REF_ACCESS_MUTABLE,
+            named_symbol: 0u64,
+            is_exact_build_plan: false
+        },
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_NAMED,
+            referee_idx: 0u64,
+            ref_access: 0u64,
+            named_symbol: 99u64,
+            is_exact_build_plan: false
+        }
+    ];
+    assert_eq_u64(|r|::source_receiver(good, @wrong_plan_refs[..]).status, |r|::RECEIVER_ERR_NOT_EXACT_BUILD_PLAN);
+}
+
+public machine test_build_receiver_and_parameter_for_roundtrip()
+    satisfies Stage07BuildTests::run
+    crashes? Trap
+{
+    let type_refs: [|r|::TypeRefEntry; 2] = [
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_REFERENCE,
+            referee_idx: 1u64,
+            ref_access: |r|::REF_ACCESS_MUTABLE,
+            named_symbol: 0u64,
+            is_exact_build_plan: false
+        },
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_NAMED,
+            referee_idx: 0u64,
+            ref_access: 0u64,
+            named_symbol: 42u64,
+            is_exact_build_plan: true
+        }
+    ];
+    let src_machine: |r|::SourceMachineEntry = |r|::SourceMachineEntry {
+        symbol_id: 10u64,
+        parent_valid: true,
+        parent_kind: |r|::SYMBOL_KIND_ROOT,
+        has_attached_data: false,
+        has_entry_state: true,
+        entry_param_count: 1u64,
+        param_is_const: false,
+        param_is_erased: false,
+        param_type_ref_idx: 0u64
+    };
+    let published: [|r|::PublishedMachineEntry; 2] = [
+        |r|::PublishedMachineEntry {
+            machine_id: 1u64,
+            has_declaration: true,
+            semantic_declaration_idx: 0u64,
+            scalar_param_count: 0u64,
+            structural_param_count: 1u64,
+            param_order_len: 1u64,
+            param_order_first: |r|::BOUNDARY_PARAM_STRUCTURAL,
+            receiver_position: 0u64,
+            receiver_structural_type: 5u64,
+            receiver_access: |r|::STRUCTURAL_ACCESS_MUTABLE_BORROW
+        },
+        |r|::PublishedMachineEntry {
+            machine_id: 2u64,
+            has_declaration: true,
+            semantic_declaration_idx: 2u64,
+            scalar_param_count: 0u64,
+            structural_param_count: 0u64,
+            param_order_len: 0u64,
+            param_order_first: 0u64,
+            receiver_position: 0u64,
+            receiver_structural_type: 0u64,
+            receiver_access: 0u64
+        }
+    ];
+    let source_records: [|r|::SourceRecordRow; 1] = [|r|::SourceRecordRow { record_type_id: 5u64, declaration_symbol: 42u64, storage_identity_hash: 7777u64 }];
+    // Sparse sorted table exercises binary-search fallback in find_structural_type_idx.
+    let structural_types: [|r|::StructuralTypeRow; 2] = [
+        |r|::StructuralTypeRow { structural_type_id: 2u64, identity_idx: 2u64 },
+        |r|::StructuralTypeRow { structural_type_id: 5u64, identity_idx: 1u64 }
+    ];
+    let identity_hashes: [u64; 3] = [1111u64, 7777u64, 9999u64];
+
+    let built: |r|::BuildReceiverOutcome = |r|::build_receiver(
+        true,
+        true,
+        1u64,
+        true,
+        true,
+        src_machine,
+        @type_refs[..],
+        @published[..],
+        @source_records[..],
+        @structural_types[..],
+        @identity_hashes[..],
+        true,
+        555u64
+    );
+    assert_eq_u64(built.status, |r|::RECEIVER_OK);
+    assert_eq_u64(built.receiver.invocation_scope_id, 555u64);
+    assert_eq_u64(built.receiver.machine_id, 1u64);
+    assert_eq_u64(built.receiver.receiver_structural_type, 5u64);
+    assert_eq_u64(built.receiver.storage_identity_hash, 7777u64);
+    assert_eq_u64(built.receiver.declaration_identity_hash, 1111u64);
+
+    let ok_param: |r|::ParameterForOutcome = |r|::parameter_for(
+        built.receiver,
+        true,
+        555u64,
+        true,
+        1u64,
+        @published[..],
+        @structural_types[..],
+        @identity_hashes[..]
+    );
+    assert_eq_u64(ok_param.status, |r|::RECEIVER_OK);
+    assert_eq_u64(ok_param.parameter_position, 0u64);
+    assert_eq_u64(ok_param.parameter_structural_type, 5u64);
+    assert_eq_u64(ok_param.parameter_access, |r|::STRUCTURAL_ACCESS_MUTABLE_BORROW);
+
+    // Foreign invocation scope must refuse.
+    let bad_scope: |r|::ParameterForOutcome = |r|::parameter_for(
+        built.receiver,
+        true,
+        999u64,
+        true,
+        1u64,
+        @published[..],
+        @structural_types[..],
+        @identity_hashes[..]
+    );
+    assert_eq_u64(bad_scope.status, |r|::RECEIVER_ERR_WRONG_INVOCATION);
+
+    // Tampered storage identity must refuse.
+    let tampered_hashes: [u64; 3] = [1111u64, 8888u64, 9999u64];
+    let bad_storage: |r|::ParameterForOutcome = |r|::parameter_for(
+        built.receiver,
+        true,
+        555u64,
+        true,
+        1u64,
+        @published[..],
+        @structural_types[..],
+        @tampered_hashes[..]
+    );
+    assert_eq_u64(bad_storage.status, |r|::RECEIVER_ERR_STORAGE_IDENTITY_MISMATCH);
+
+    // Tampered declaration identity must refuse.
+    let tampered_decl_hashes: [u64; 3] = [2222u64, 7777u64, 9999u64];
+    let bad_decl: |r|::ParameterForOutcome = |r|::parameter_for(
+        built.receiver,
+        true,
+        555u64,
+        true,
+        1u64,
+        @published[..],
+        @structural_types[..],
+        @tampered_decl_hashes[..]
+    );
+    assert_eq_u64(bad_decl.status, |r|::RECEIVER_ERR_DECL_IDENTITY_MISMATCH);
+}
+
+public machine test_build_receiver_rejects_duplicate_or_mismatched_source_record()
+    satisfies Stage07BuildTests::run
+    crashes? Trap
+{
+    let type_refs: [|r|::TypeRefEntry; 2] = [
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_REFERENCE,
+            referee_idx: 1u64,
+            ref_access: |r|::REF_ACCESS_MUTABLE,
+            named_symbol: 0u64,
+            is_exact_build_plan: false
+        },
+        |r|::TypeRefEntry {
+            kind: |r|::TYPE_REF_NAMED,
+            referee_idx: 0u64,
+            ref_access: 0u64,
+            named_symbol: 42u64,
+            is_exact_build_plan: true
+        }
+    ];
+    let src_machine: |r|::SourceMachineEntry = |r|::SourceMachineEntry {
+        symbol_id: 10u64,
+        parent_valid: true,
+        parent_kind: |r|::SYMBOL_KIND_ROOT,
+        has_attached_data: false,
+        has_entry_state: true,
+        entry_param_count: 1u64,
+        param_is_const: false,
+        param_is_erased: false,
+        param_type_ref_idx: 0u64
+    };
+    let published: [|r|::PublishedMachineEntry; 1] = [|r|::PublishedMachineEntry { machine_id: 1u64, has_declaration: true, semantic_declaration_idx: 0u64, scalar_param_count: 0u64, structural_param_count: 1u64, param_order_len: 1u64, param_order_first: |r|::BOUNDARY_PARAM_STRUCTURAL, receiver_position: 0u64, receiver_structural_type: 1u64, receiver_access: |r|::STRUCTURAL_ACCESS_MUTABLE_BORROW }];
+    let dup_records: [|r|::SourceRecordRow; 2] = [
+        |r|::SourceRecordRow {
+            record_type_id: 1u64,
+            declaration_symbol: 42u64,
+            storage_identity_hash: 7777u64
+        },
+        |r|::SourceRecordRow {
+            record_type_id: 1u64,
+            declaration_symbol: 42u64,
+            storage_identity_hash: 7777u64
+        }
+    ];
+    let structural_types: [|r|::StructuralTypeRow; 1] = [|r|::StructuralTypeRow { structural_type_id: 1u64, identity_idx: 1u64 }];
+    let identity_hashes: [u64; 2] = [1111u64, 7777u64];
+
+    let dup_res: |r|::BuildReceiverOutcome = |r|::build_receiver(
+        true,
+        true,
+        1u64,
+        true,
+        true,
+        src_machine,
+        @type_refs[..],
+        @published[..],
+        @dup_records[..],
+        @structural_types[..],
+        @identity_hashes[..],
+        true,
+        555u64
+    );
+    assert_eq_u64(dup_res.status, |r|::RECEIVER_ERR_NON_UNIQUE_SOURCE_RECORD);
+
+    let wrong_decl_records: [|r|::SourceRecordRow; 1] = [|r|::SourceRecordRow { record_type_id: 1u64, declaration_symbol: 99u64, storage_identity_hash: 7777u64 }];
+    let wrong_decl: |r|::BuildReceiverOutcome = |r|::build_receiver(
+        true,
+        true,
+        1u64,
+        true,
+        true,
+        src_machine,
+        @type_refs[..],
+        @published[..],
+        @wrong_decl_records[..],
+        @structural_types[..],
+        @identity_hashes[..],
+        true,
+        555u64
+    );
+    assert_eq_u64(wrong_decl.status, |r|::RECEIVER_ERR_WRONG_BUILD_DECLARATION);
+}
+
+public machine test_portable_publication_custody_and_consent()
+    satisfies Stage07BuildTests::run
+    crashes? Trap
+{
+    let base: |c|::ProducedProgramMeta = |c|::ProducedProgramMeta {
+        has_portable_artifact: true,
+        artifact_view_id: 300u64,
+        has_source_selections: true,
+        selections_owner_view_id: 300u64,
+        selections_question_count: 7u64,
+        has_evidence_seals: true,
+        provenance_count: 3u64,
+        calling_location_count: 5u64,
+        exported_data_count: 0u64,
+        source_record_count: 2u64
+    };
+    let updated: |c|::ProducedProgramMeta = |c|::with_exported_data(base, 4u64);
+    let sealed: |c|::PortablePublicationResult = |c|::into_portable_publication(updated);
+    assert_eq_u64(sealed.status, |c|::CUSTODY_OK);
+    assert_true(sealed.sealed_owners_present);
+    assert_eq_u64(sealed.sealed_question_count, 7u64);
+    assert_eq_u64(sealed.sealed_exported_data_count, 4u64);
+    assert_eq_u64(sealed.sealed_provenance_count, 3u64);
+    assert_eq_u64(sealed.sealed_calling_location_count, 5u64);
+    assert_true(sealed.sealed_evidence);
+
+    // Foreign selections belonging to a different view must refuse.
+    let foreign_sel: |c|::ProducedProgramMeta = |c|::ProducedProgramMeta {
+        has_portable_artifact: true,
+        artifact_view_id: 300u64,
+        has_source_selections: true,
+        selections_owner_view_id: 999u64,
+        selections_question_count: 7u64,
+        has_evidence_seals: false,
+        provenance_count: 1u64,
+        calling_location_count: 0u64,
+        exported_data_count: 0u64,
+        source_record_count: 0u64
+    };
+    assert_eq_u64(|c|::into_portable_publication(foreign_sel).status, |c|::CUSTODY_ERR_FOREIGN_SELECTIONS);
+
+    // Missing portable artifact refuses.
+    let no_artifact: |c|::ProducedProgramMeta = |c|::ProducedProgramMeta {
+        has_portable_artifact: false,
+        artifact_view_id: 0u64,
+        has_source_selections: false,
+        selections_owner_view_id: 0u64,
+        selections_question_count: 0u64,
+        has_evidence_seals: false,
+        provenance_count: 0u64,
+        calling_location_count: 0u64,
+        exported_data_count: 0u64,
+        source_record_count: 0u64
+    };
+    assert_eq_u64(|c|::into_portable_publication(no_artifact).status, |c|::CUSTODY_ERR_NOT_PORTABLE);
+
+    // Anonymous Build source requires explicit invocation consent.
+    let no_consent: |c|::TerminalProductionCustody = |c|::TerminalProductionCustody { has_invocation_consent: false };
+    let with_consent: |c|::TerminalProductionCustody = |c|::TerminalProductionCustody { has_invocation_consent: true };
+    assert_eq_u64(|c|::check_invocation_source_consent(true, no_consent), |c|::CUSTODY_ERR_MISSING_INVOCATION_CONSENT);
+    assert_eq_u64(|c|::check_invocation_source_consent(true, with_consent), |c|::CUSTODY_OK);
+    assert_eq_u64(|c|::check_invocation_source_consent(false, no_consent), |c|::CUSTODY_OK);
+}

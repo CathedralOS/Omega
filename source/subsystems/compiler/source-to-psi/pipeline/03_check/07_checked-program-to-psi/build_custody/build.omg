@@ -1,0 +1,8 @@
+use build_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage07_build_custody" };
+    _ = builder.tests.group::<|test|::Stage07BuildTests::run>();
+}

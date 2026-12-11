@@ -1,0 +1,628 @@
+// Stage 07 (`07_checked-program-to-psi`) build receiver validation.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/build/receiver.rs`.
+//
+// Identifies the single published BuildPlan mutable borrow on an accepted
+// invocation entry and re-checks it before the host lends its BuildPlan.
+
+public const RECEIVER_OK: u64 = 0u64;
+public const RECEIVER_ERR_NOT_FREE_MACHINE: u64 = 1u64;
+public const RECEIVER_ERR_NO_ENTRY_STATE: u64 = 2u64;
+public const RECEIVER_ERR_WRONG_PARAM_COUNT: u64 = 3u64;
+public const RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW: u64 = 4u64;
+public const RECEIVER_ERR_NOT_EXACT_BUILD_PLAN: u64 = 5u64;
+public const RECEIVER_ERR_DIFFERS_FROM_INVOCATION_ROOT: u64 = 6u64;
+public const RECEIVER_ERR_MISSING_SOURCE_MACHINE: u64 = 7u64;
+public const RECEIVER_ERR_MISSING_ACCEPTED_MACHINE: u64 = 8u64;
+public const RECEIVER_ERR_WRONG_STRUCTURAL_RECEIVER: u64 = 9u64;
+public const RECEIVER_ERR_NON_UNIQUE_SOURCE_RECORD: u64 = 10u64;
+public const RECEIVER_ERR_WRONG_BUILD_DECLARATION: u64 = 11u64;
+public const RECEIVER_ERR_MISSING_STORAGE_DECL: u64 = 12u64;
+public const RECEIVER_ERR_STORAGE_IDENTITY_MISMATCH: u64 = 13u64;
+public const RECEIVER_ERR_MISSING_SEMANTIC_DECL: u64 = 14u64;
+public const RECEIVER_ERR_MISSING_INVOCATION_OWNER: u64 = 15u64;
+public const RECEIVER_ERR_WRONG_INVOCATION: u64 = 16u64;
+public const RECEIVER_ERR_DECL_IDENTITY_MISMATCH: u64 = 17u64;
+public const RECEIVER_ERR_PUBLISHED_RECEIVER_MISMATCH: u64 = 18u64;
+
+public const SYMBOL_KIND_ROOT: u64 = 1u64;
+public const SYMBOL_KIND_MODULE: u64 = 2u64;
+public const SYMBOL_KIND_OTHER: u64 = 3u64;
+
+public const TYPE_REF_REFERENCE: u64 = 1u64;
+public const TYPE_REF_NAMED: u64 = 2u64;
+public const TYPE_REF_OTHER: u64 = 3u64;
+
+public const REF_ACCESS_SHARED: u64 = 1u64;
+public const REF_ACCESS_MUTABLE: u64 = 2u64;
+
+public const BOUNDARY_PARAM_SCALAR: u64 = 1u64;
+public const BOUNDARY_PARAM_STRUCTURAL: u64 = 2u64;
+
+public const STRUCTURAL_ACCESS_OWNED: u64 = 1u64;
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u64 = 2u64;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u64 = 3u64;
+
+public data SourceMachineEntry [copy] {
+    symbol_id: u64;
+    parent_valid: bool;
+    parent_kind: u64;
+    has_attached_data: bool;
+    has_entry_state: bool;
+    entry_param_count: u64;
+    param_is_const: bool;
+    param_is_erased: bool;
+    param_type_ref_idx: u64;
+}
+
+public data TypeRefEntry [copy] {
+    kind: u64;
+    referee_idx: u64;
+    ref_access: u64;
+    named_symbol: u64;
+    is_exact_build_plan: bool;
+}
+
+public data SourceRecordRow [copy] {
+    record_type_id: u64;
+    declaration_symbol: u64;
+    storage_identity_hash: u64;
+}
+
+public data StructuralTypeRow [copy] {
+    structural_type_id: u64;
+    identity_idx: u64;
+}
+
+public data PublishedMachineEntry [copy] {
+    machine_id: u64;
+    has_declaration: bool;
+    semantic_declaration_idx: u64;
+    scalar_param_count: u64;
+    structural_param_count: u64;
+    param_order_len: u64;
+    param_order_first: u64;
+    receiver_position: u64;
+    receiver_structural_type: u64;
+    receiver_access: u64;
+}
+
+public data SourceReceiverOutcome [copy] {
+    status: u64;
+    build_symbol: u64;
+}
+
+public data CheckedBuildReceiver [copy] {
+    invocation_scope_id: u64;
+    machine_id: u64;
+    receiver_position: u64;
+    receiver_structural_type: u64;
+    receiver_access: u64;
+    storage_identity_hash: u64;
+    declaration_identity_hash: u64;
+}
+
+public data BuildReceiverOutcome [copy] {
+    status: u64;
+    receiver: CheckedBuildReceiver;
+}
+
+public data ParameterForOutcome [copy] {
+    status: u64;
+    parameter_position: u64;
+    parameter_structural_type: u64;
+    parameter_access: u64;
+}
+
+public data FoundIndex [copy] {
+    found: bool;
+    index: u64;
+}
+
+data UniqueRecordScan [copy] {
+    count: u64;
+    index: u64;
+}
+
+public machine empty_checked_receiver(
+) -> CheckedBuildReceiver {
+    CheckedBuildReceiver {
+        invocation_scope_id: 0u64,
+        machine_id: 0u64,
+        receiver_position: 0u64,
+        receiver_structural_type: 0u64,
+        receiver_access: 0u64,
+        storage_identity_hash: 0u64,
+        declaration_identity_hash: 0u64
+    }
+}
+
+machine check_referee_named(
+    referee_idx: u64,
+    type_refs: @[TypeRefEntry]
+) -> SourceReceiverOutcome
+    requires referee_idx < type_refs.length
+{
+    let target: TypeRefEntry = type_refs[referee_idx];
+    match target.kind == TYPE_REF_NAMED {
+        false -> SourceReceiverOutcome {
+                status: RECEIVER_ERR_NOT_EXACT_BUILD_PLAN,
+                build_symbol: 0u64
+            },
+        true ->
+            match target.is_exact_build_plan {
+                false -> SourceReceiverOutcome {
+                        status: RECEIVER_ERR_NOT_EXACT_BUILD_PLAN,
+                        build_symbol: 0u64
+                    },
+                true -> SourceReceiverOutcome { status: RECEIVER_OK, build_symbol: target.named_symbol }
+            }
+    }
+}
+
+machine check_param_type_ref(
+    param_idx: u64,
+    type_refs: @[TypeRefEntry]
+) -> SourceReceiverOutcome
+    requires param_idx < type_refs.length
+{
+    let param_ref: TypeRefEntry = type_refs[param_idx];
+    match param_ref.kind == TYPE_REF_REFERENCE && param_ref.ref_access == REF_ACCESS_MUTABLE {
+        false -> SourceReceiverOutcome {
+                status: RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW,
+                build_symbol: 0u64
+            },
+        true ->
+            match param_ref.referee_idx < type_refs.length {
+                false -> SourceReceiverOutcome {
+                        status: RECEIVER_ERR_NOT_EXACT_BUILD_PLAN,
+                        build_symbol: 0u64
+                    },
+                true -> check_referee_named(param_ref.referee_idx, type_refs)
+            }
+    }
+}
+
+// Validates the source Build entry declaration shape and returns the exact
+// toolchain BuildPlan symbol on success.
+public machine source_receiver(
+    machine_entry: SourceMachineEntry,
+    type_refs: @[TypeRefEntry]
+) -> SourceReceiverOutcome {
+    let valid_parent: bool = machine_entry.parent_valid && (machine_entry.parent_kind == SYMBOL_KIND_ROOT || machine_entry.parent_kind == SYMBOL_KIND_MODULE);
+    match valid_parent && !machine_entry.has_attached_data {
+        false -> SourceReceiverOutcome { status: RECEIVER_ERR_NOT_FREE_MACHINE, build_symbol: 0u64 },
+        true ->
+            match machine_entry.has_entry_state {
+                false -> SourceReceiverOutcome { status: RECEIVER_ERR_NO_ENTRY_STATE, build_symbol: 0u64 },
+                true ->
+                    match machine_entry.entry_param_count == 1u64 {
+                        false -> SourceReceiverOutcome { status: RECEIVER_ERR_WRONG_PARAM_COUNT, build_symbol: 0u64 },
+                        true ->
+                            match machine_entry.param_is_const || machine_entry.param_is_erased {
+                                true -> SourceReceiverOutcome {
+                                        status: RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW,
+                                        build_symbol: 0u64
+                                    },
+                                false ->
+                                    match machine_entry.param_type_ref_idx < type_refs.length {
+                                        false -> SourceReceiverOutcome {
+                                                status: RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW,
+                                                build_symbol: 0u64
+                                            },
+                                        true -> check_param_type_ref(machine_entry.param_type_ref_idx, type_refs)
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine bsearch_structural_type_loop(
+    types: @[StructuralTypeRow],
+    target_id: u64,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> FoundIndex
+    requires lo <= hi
+    requires hi <= types.length
+    ensures result.found == false || result.index < types.length
+    terminates by steps
+{
+    match lo == hi || steps == 0u64 {
+        true -> FoundIndex { found: false, index: 0u64 },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
+                false -> FoundIndex { found: false, index: 0u64 },
+                true -> {
+                    let row_id: u64 = types[mid].structural_type_id;
+                    match row_id == target_id {
+                        true -> FoundIndex { found: true, index: mid },
+                        false ->
+                            match row_id < target_id {
+                                true -> bsearch_structural_type_loop(types, target_id, mid + 1u64, hi, steps - 1u64),
+                                false -> bsearch_structural_type_loop(types, target_id, lo, mid, steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(1) dense 1-based probe with O(log N) binary-search fallback on sorted
+// StructuralTypeRow tables.
+public machine find_structural_type_idx(
+    types: @[StructuralTypeRow],
+    target_id: u64
+) -> FoundIndex
+    ensures result.found == false || result.index < types.length
+{
+    match target_id >= 1u64 && target_id - 1u64 < types.length {
+        true -> {
+            let dense_idx: u64 = target_id - 1u64;
+            match types[dense_idx].structural_type_id == target_id {
+                true -> FoundIndex { found: true, index: dense_idx },
+                false -> bsearch_structural_type_loop(types, target_id, 0u64, types.length, types.length)
+            }
+        },
+        false -> bsearch_structural_type_loop(types, target_id, 0u64, types.length, types.length)
+    }
+}
+
+machine find_published_machine_loop(
+    machines: @[PublishedMachineEntry],
+    target_id: u64,
+    pos: u64
+) -> FoundIndex
+    requires pos <= machines.length
+    ensures result.found == false || result.index < machines.length
+    terminates by machines.length - pos
+{
+    match pos == machines.length {
+        true -> FoundIndex { found: false, index: 0u64 },
+        false ->
+            match machines[pos].machine_id == target_id {
+                true -> FoundIndex { found: true, index: pos },
+                false -> find_published_machine_loop(machines, target_id, pos + 1u64)
+            }
+    }
+}
+
+public machine find_published_machine_idx(
+    machines: @[PublishedMachineEntry],
+    target_id: u64
+) -> FoundIndex
+    ensures result.found == false || result.index < machines.length
+{
+    match target_id >= 1u64 && target_id - 1u64 < machines.length {
+        true -> {
+            let dense_idx: u64 = target_id - 1u64;
+            match machines[dense_idx].machine_id == target_id {
+                true -> FoundIndex { found: true, index: dense_idx },
+                false -> find_published_machine_loop(machines, target_id, 0u64)
+            }
+        },
+        false -> find_published_machine_loop(machines, target_id, 0u64)
+    }
+}
+
+machine find_unique_source_record_loop(
+    records: @[SourceRecordRow],
+    target_type_id: u64,
+    pos: u64,
+    found_count: u64,
+    found_index: u64
+) -> UniqueRecordScan
+    requires pos <= records.length
+    requires found_count <= 2u64
+    requires found_count == 0u64 || found_index < records.length
+    ensures result.count == 0u64 || result.index < records.length
+    terminates by records.length - pos
+{
+    match pos == records.length {
+        true -> UniqueRecordScan { count: found_count, index: found_index },
+        false ->
+            match records[pos].record_type_id == target_type_id {
+                false -> find_unique_source_record_loop(records, target_type_id, pos + 1u64, found_count, found_index),
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_source_record_loop(records, target_type_id, pos + 1u64, 1u64, pos),
+                        false -> UniqueRecordScan { count: 2u64, index: found_index }
+                    }
+            }
+    }
+}
+
+machine identity_hash_at(
+    identity_hashes: @[u64],
+    idx: u64
+) -> FoundIndex {
+    match idx < identity_hashes.length {
+        false -> FoundIndex { found: false, index: 0u64 },
+        true -> FoundIndex { found: true, index: identity_hashes[idx] }
+    }
+}
+
+machine finish_build_receiver(
+    has_invocation_owner: bool,
+    invocation_scope_id: u64,
+    build_symbol: u64,
+    entry: PublishedMachineEntry,
+    record: SourceRecordRow,
+    structural_types: @[StructuralTypeRow],
+    identity_hashes: @[u64]
+) -> BuildReceiverOutcome {
+    match record.declaration_symbol == build_symbol {
+        false -> BuildReceiverOutcome {
+                status: RECEIVER_ERR_WRONG_BUILD_DECLARATION,
+                receiver: empty_checked_receiver()
+            },
+        true -> {
+            let st_lookup: FoundIndex = find_structural_type_idx(structural_types, entry.receiver_structural_type);
+            match st_lookup.found {
+                false -> BuildReceiverOutcome {
+                        status: RECEIVER_ERR_MISSING_STORAGE_DECL,
+                        receiver: empty_checked_receiver()
+                    },
+                true -> {
+                    let st_row: StructuralTypeRow = structural_types[st_lookup.index];
+                    let storage_hash: FoundIndex = identity_hash_at(identity_hashes, st_row.identity_idx);
+                    match storage_hash.found && storage_hash.index == record.storage_identity_hash {
+                        false -> BuildReceiverOutcome {
+                                status: RECEIVER_ERR_STORAGE_IDENTITY_MISMATCH,
+                                receiver: empty_checked_receiver()
+                            },
+                        true ->
+                            match entry.has_declaration {
+                                false -> BuildReceiverOutcome {
+                                        status: RECEIVER_ERR_MISSING_SEMANTIC_DECL,
+                                        receiver: empty_checked_receiver()
+                                    },
+                                true -> {
+                                    let decl_hash: FoundIndex = identity_hash_at(identity_hashes, entry.semantic_declaration_idx);
+                                    match decl_hash.found {
+                                        false -> BuildReceiverOutcome {
+                                                status: RECEIVER_ERR_MISSING_SEMANTIC_DECL,
+                                                receiver: empty_checked_receiver()
+                                            },
+                                        true ->
+                                            match has_invocation_owner {
+                                                false ->
+                                                    BuildReceiverOutcome {
+                                                        status: RECEIVER_ERR_MISSING_INVOCATION_OWNER,
+                                                        receiver: empty_checked_receiver()
+                                                    },
+                                                true ->
+                                                    BuildReceiverOutcome {
+                                                        status: RECEIVER_OK,
+                                                        receiver: CheckedBuildReceiver {
+                                                            invocation_scope_id: invocation_scope_id,
+                                                            machine_id: entry.machine_id,
+                                                            receiver_position: entry.receiver_position,
+                                                            receiver_structural_type: entry.receiver_structural_type,
+                                                            receiver_access: entry.receiver_access,
+                                                            storage_identity_hash: record.storage_identity_hash,
+                                                            declaration_identity_hash: decl_hash.index
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_accepted_entry_receiver(
+    has_invocation_owner: bool,
+    invocation_scope_id: u64,
+    build_symbol: u64,
+    entry: PublishedMachineEntry,
+    source_records: @[SourceRecordRow],
+    structural_types: @[StructuralTypeRow],
+    identity_hashes: @[u64]
+) -> BuildReceiverOutcome {
+    let exact_receiver_shape: bool = entry.structural_param_count == 1u64 && entry.scalar_param_count == 0u64 && entry.param_order_len == 1u64
+        && entry.param_order_first == BOUNDARY_PARAM_STRUCTURAL && entry.receiver_position == 0u64 && entry.receiver_access == STRUCTURAL_ACCESS_MUTABLE_BORROW;
+    match exact_receiver_shape {
+        false -> BuildReceiverOutcome {
+                status: RECEIVER_ERR_WRONG_STRUCTURAL_RECEIVER,
+                receiver: empty_checked_receiver()
+            },
+        true -> {
+            let scan: UniqueRecordScan = find_unique_source_record_loop(source_records, entry.receiver_structural_type, 0u64, 0u64, 0u64);
+            match scan.count == 1u64 {
+                false -> BuildReceiverOutcome {
+                        status: RECEIVER_ERR_NON_UNIQUE_SOURCE_RECORD,
+                        receiver: empty_checked_receiver()
+                    },
+                true ->
+                    finish_build_receiver(
+                        has_invocation_owner,
+                        invocation_scope_id,
+                        build_symbol,
+                        entry,
+                        source_records[scan.index],
+                        structural_types,
+                        identity_hashes
+                    )
+            }
+        }
+    }
+}
+
+// Identifies the toolchain BuildPlan borrow on this invocation's selected
+// source declaration.
+public machine build_receiver(
+    is_invocation: bool,
+    has_entry_id: bool,
+    entry_id: u64,
+    entry_symbol_matches_selected: bool,
+    has_source_machine: bool,
+    source_machine: SourceMachineEntry,
+    type_refs: @[TypeRefEntry],
+    published_machines: @[PublishedMachineEntry],
+    source_records: @[SourceRecordRow],
+    structural_types: @[StructuralTypeRow],
+    identity_hashes: @[u64],
+    has_invocation_owner: bool,
+    invocation_scope_id: u64
+) -> BuildReceiverOutcome {
+    match is_invocation && has_entry_id && entry_symbol_matches_selected {
+        false -> BuildReceiverOutcome {
+                status: RECEIVER_ERR_DIFFERS_FROM_INVOCATION_ROOT,
+                receiver: empty_checked_receiver()
+            },
+        true ->
+            match has_source_machine {
+                false -> BuildReceiverOutcome {
+                        status: RECEIVER_ERR_MISSING_SOURCE_MACHINE,
+                        receiver: empty_checked_receiver()
+                    },
+                true -> {
+                    let src_res: SourceReceiverOutcome = source_receiver(source_machine, type_refs);
+                    match src_res.status == RECEIVER_OK {
+                        false -> BuildReceiverOutcome { status: src_res.status, receiver: empty_checked_receiver() },
+                        true -> {
+                            let m_lookup: FoundIndex = find_published_machine_idx(published_machines, entry_id);
+                            match m_lookup.found {
+                                false -> BuildReceiverOutcome {
+                                        status: RECEIVER_ERR_MISSING_ACCEPTED_MACHINE,
+                                        receiver: empty_checked_receiver()
+                                    },
+                                true ->
+                                    verify_accepted_entry_receiver(
+                                        has_invocation_owner,
+                                        invocation_scope_id,
+                                        src_res.build_symbol,
+                                        published_machines[m_lookup.index],
+                                        source_records,
+                                        structural_types,
+                                        identity_hashes
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine verify_published_parameter(
+    checked: CheckedBuildReceiver,
+    entry: PublishedMachineEntry,
+    structural_types: @[StructuralTypeRow],
+    identity_hashes: @[u64]
+) -> ParameterForOutcome {
+    match entry.has_declaration {
+        false ->
+            ParameterForOutcome {
+                status: RECEIVER_ERR_MISSING_SEMANTIC_DECL,
+                parameter_position: 0u64,
+                parameter_structural_type: 0u64,
+                parameter_access: 0u64
+            },
+        true -> {
+            let decl_hash: FoundIndex = identity_hash_at(identity_hashes, entry.semantic_declaration_idx);
+            match decl_hash.found && decl_hash.index == checked.declaration_identity_hash {
+                false ->
+                    ParameterForOutcome {
+                        status: RECEIVER_ERR_DECL_IDENTITY_MISMATCH,
+                        parameter_position: 0u64,
+                        parameter_structural_type: 0u64,
+                        parameter_access: 0u64
+                    },
+                true -> {
+                    let receiver_matches: bool = entry.structural_param_count == 1u64 && entry.scalar_param_count == 0u64 && entry.param_order_len == 1u64
+                        && entry.param_order_first == BOUNDARY_PARAM_STRUCTURAL && entry.receiver_position == 0u64 && entry.receiver_position == checked.receiver_position
+                        && entry.receiver_structural_type == checked.receiver_structural_type && entry.receiver_access == checked.receiver_access
+                        && entry.receiver_access == STRUCTURAL_ACCESS_MUTABLE_BORROW;
+                    match receiver_matches {
+                        false ->
+                            ParameterForOutcome {
+                                status: RECEIVER_ERR_PUBLISHED_RECEIVER_MISMATCH,
+                                parameter_position: 0u64,
+                                parameter_structural_type: 0u64,
+                                parameter_access: 0u64
+                            },
+                        true -> {
+                            let st_lookup: FoundIndex = find_structural_type_idx(structural_types, checked.receiver_structural_type);
+                            match st_lookup.found {
+                                false ->
+                                    ParameterForOutcome {
+                                        status: RECEIVER_ERR_MISSING_STORAGE_DECL,
+                                        parameter_position: 0u64,
+                                        parameter_structural_type: 0u64,
+                                        parameter_access: 0u64
+                                    },
+                                true -> {
+                                    let st_row: StructuralTypeRow = structural_types[st_lookup.index];
+                                    let storage_hash: FoundIndex = identity_hash_at(identity_hashes, st_row.identity_idx);
+                                    match storage_hash.found && storage_hash.index == checked.storage_identity_hash {
+                                        false ->
+                                            ParameterForOutcome {
+                                                status: RECEIVER_ERR_STORAGE_IDENTITY_MISMATCH,
+                                                parameter_position: 0u64,
+                                                parameter_structural_type: 0u64,
+                                                parameter_access: 0u64
+                                            },
+                                        true ->
+                                            ParameterForOutcome {
+                                                status: RECEIVER_OK,
+                                                parameter_position: entry.receiver_position,
+                                                parameter_structural_type: entry.receiver_structural_type,
+                                                parameter_access: entry.receiver_access
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Re-checks the published invocation before the host lends its BuildPlan to
+// this parameter.
+public machine parameter_for(
+    checked: CheckedBuildReceiver,
+    module_has_invocation_scope: bool,
+    module_invocation_scope_id: u64,
+    module_entry_is_machine: bool,
+    module_entry_machine_id: u64,
+    published_machines: @[PublishedMachineEntry],
+    structural_types: @[StructuralTypeRow],
+    identity_hashes: @[u64]
+) -> ParameterForOutcome {
+    let scope_and_entry_match: bool = module_has_invocation_scope && module_invocation_scope_id == checked.invocation_scope_id && module_entry_is_machine
+        && module_entry_machine_id == checked.machine_id;
+    match scope_and_entry_match {
+        false ->
+            ParameterForOutcome {
+                status: RECEIVER_ERR_WRONG_INVOCATION,
+                parameter_position: 0u64,
+                parameter_structural_type: 0u64,
+                parameter_access: 0u64
+            },
+        true -> {
+            let m_lookup: FoundIndex = find_published_machine_idx(published_machines, checked.machine_id);
+            match m_lookup.found {
+                false ->
+                    ParameterForOutcome {
+                        status: RECEIVER_ERR_MISSING_ACCEPTED_MACHINE,
+                        parameter_position: 0u64,
+                        parameter_structural_type: 0u64,
+                        parameter_access: 0u64
+                    },
+                true -> verify_published_parameter(checked, published_machines[m_lookup.index], structural_types, identity_hashes)
+            }
+        }
+    }
+}
