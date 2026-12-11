@@ -1,9 +1,9 @@
 //! Interpret the product in the plan lent to the currently executing Build.
+use build_model::values::BuildTimeValue;
 use package_compilation::build_declarations::{
     ApplicationDeclaration, BuildDeclaration, BuildEntryPath, BuildRequest, PackageDeclaration,
     ProjectName, SharedLibraryDeclaration, WorkspaceDeclaration,
 };
-use build_model::values::BuildTimeValue;
 use package_compilation::build_execution::SelectedBuildMachine;
 use terminal_interpreter::{TerminalInstance, TerminalObservationRoot};
 
@@ -77,19 +77,31 @@ pub(super) fn destination(
         }
         _ => return Err(format!("unknown Build product case `{variant}`")),
     };
-    for request in requests {
-        if matches!(request.request(), BuildRequest::ArtifactOnly) {
-            let Destination::Project(BuildDeclaration::Application(application)) = &mut product
-            else {
-                return Err("artifact-only output requires an application role".into());
-            };
-            if application.artifact_only {
-                return Err("Build requested artifact-only output more than once".into());
-            }
-            application.artifact_only = true;
-        }
-    }
+    apply_artifact_only_requests(
+        &mut product,
+        requests
+            .iter()
+            .filter(|request| matches!(request.request(), BuildRequest::ArtifactOnly))
+            .count(),
+    )?;
     Ok(Some(product))
+}
+
+fn apply_artifact_only_requests(
+    product: &mut Destination,
+    artifact_only_request_count: usize,
+) -> Result<(), String> {
+    if artifact_only_request_count == 0 {
+        return Ok(());
+    }
+    let Destination::Project(BuildDeclaration::Application(application)) = product else {
+        return Err("artifact-only output requires an application role".into());
+    };
+    if artifact_only_request_count > 1 || application.artifact_only {
+        return Err("Build requested artifact-only output more than once".into());
+    }
+    application.artifact_only = true;
+    Ok(())
 }
 
 /// Read the selected opaque handle only after normal return. Its issuing host authenticates it.
@@ -211,7 +223,10 @@ fn text(value: BuildTimeValue) -> Result<String, String> {
 
 pub(super) fn named_identity(
     declaration: &BuildDeclaration,
-) -> Option<(package_compilation::build_declarations::BuildDeclarationKind, ProjectName)> {
+) -> Option<(
+    package_compilation::build_declarations::BuildDeclarationKind,
+    ProjectName,
+)> {
     let name = match declaration {
         BuildDeclaration::Application(application) => &application.name,
         BuildDeclaration::Package(package) => &package.name,
@@ -219,4 +234,34 @@ pub(super) fn named_identity(
         BuildDeclaration::Workspace(_) => return None,
     };
     Some((declaration.kind(), name.clone()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apply_artifact_only_requests_enforces_single_application_request() {
+        let mut application =
+            Destination::Project(BuildDeclaration::Application(ApplicationDeclaration {
+                name: ProjectName::parse("demo_app").unwrap(),
+                artifact_only: false,
+            }));
+        apply_artifact_only_requests(&mut application, 0).unwrap();
+        apply_artifact_only_requests(&mut application, 1).unwrap();
+        assert!(matches!(
+            application,
+            Destination::Project(BuildDeclaration::Application(ApplicationDeclaration {
+                artifact_only: true,
+                ..
+            }))
+        ));
+        assert!(apply_artifact_only_requests(&mut application, 1).is_err());
+
+        let mut package = Destination::Project(BuildDeclaration::Package(PackageDeclaration {
+            name: ProjectName::parse("demo_pkg").unwrap(),
+        }));
+        assert!(apply_artifact_only_requests(&mut package, 1).is_err());
+        apply_artifact_only_requests(&mut package, 0).unwrap();
+    }
 }

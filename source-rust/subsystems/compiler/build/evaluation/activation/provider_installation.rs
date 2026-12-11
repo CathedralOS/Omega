@@ -25,8 +25,12 @@ pub(super) fn check_backings(
     mut provide: impl FnMut(
         semantic_vocabulary::PackageKeyIdentity,
         &str,
-    ) -> Result<ProducedBuildProvider, crate::build_execution::CompileFailure>,
-) -> Result<Vec<(BuildProviderRequest, ProducedBuildProvider)>, crate::build_execution::CompileFailure> {
+    )
+        -> Result<ProducedBuildProvider, crate::build_execution::CompileFailure>,
+) -> Result<
+    Vec<(BuildProviderRequest, ProducedBuildProvider)>,
+    crate::build_execution::CompileFailure,
+> {
     use source_compiler::representations::declaration_selection::BuildSelectionRequest;
     let receiver = produced.view();
     let calls = produced
@@ -103,37 +107,51 @@ pub(super) fn prepare<'host, 'code>(
         .ok_or("Build helper target has no representation facts")?;
     let layouts = admit_target_layouts(artifact.view(), &targets, &target_facts)
         .map_err(|error| format!("Build helper layouts: {error:?}"))?;
-    let mut bindings = Vec::new();
+    let provider_declaration = provider.declaration();
+    let mut matching_candidates: Vec<_> = module
+        .interfaces
+        .provider_candidates
+        .iter()
+        .filter_map(|candidate| {
+            if module
+                .identities
+                .text(candidate.provider_declaration.identity())
+                != Some(provider_declaration)
+            {
+                return None;
+            }
+            let requirement_identity = module.identities.text(candidate.requirement_identity)?;
+            Some((requirement_identity, candidate))
+        })
+        .collect();
+    matching_candidates.sort_unstable_by_key(|(requirement_identity, _)| *requirement_identity);
+
+    let mut bindings = Vec::with_capacity(request.requirement.boundaries.len());
     for boundary in &request.requirement.boundaries {
         let receiving = receiver
             .module()
-            .interfaces
-            .boundary_machines
-            .iter()
-            .find(|row| row.id == *boundary)
+            .boundary_machine(*boundary)
             .ok_or("Build readiness names an absent receiving slot")?;
         let identity = identities
             .text(receiving.identity)
             .ok_or("Build slot lost its exact requirement identity")?;
-        let mut candidates = module
-            .interfaces
-            .provider_candidates
-            .iter()
-            .filter(|candidate| {
-                module
-                    .identities
-                    .text(candidate.provider_declaration.identity())
-                    == Some(provider.declaration())
-                    && module.identities.text(candidate.requirement_identity) == Some(identity)
-            });
-        let candidate = candidates
-            .next()
-            .ok_or("named Build provider has no checked candidate for a demanded slot")?;
-        if candidates.next().is_some() {
-            return Err(
-                "named Build provider has ambiguous candidates for one demanded slot".into(),
-            );
-        }
+        let first_match = matching_candidates
+            .partition_point(|(requirement_identity, _)| *requirement_identity < identity);
+        let last_match = matching_candidates
+            .partition_point(|(requirement_identity, _)| *requirement_identity <= identity);
+        let candidate = match &matching_candidates[first_match..last_match] {
+            [] => {
+                return Err(
+                    "named Build provider has no checked candidate for a demanded slot".into(),
+                );
+            }
+            [(_, candidate)] => *candidate,
+            _ => {
+                return Err(
+                    "named Build provider has ambiguous candidates for one demanded slot".into(),
+                );
+            }
+        };
         let selected = ProviderInstallationSelection {
             boundary: candidate.boundary,
             provider_identity: module

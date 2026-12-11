@@ -1,5 +1,6 @@
 use source_join.omg;
 use preparation.omg;
+use project_and_providers.omg;
 
 public trait BuildEvaluationActivationTests {
     machine run()
@@ -285,4 +286,50 @@ public machine test_preparation_artifact_only_successor_and_native_exports()
 
     let bad_wasm_utf8: [|preparation|::ExecutedNativeExportSummary; 1] = [|preparation|::ExecutedNativeExportSummary { target: |preparation|::PRODUCT_TARGET_WASM32_WASI, locator_kind: |preparation|::EXPORT_LOCATOR_WASM_EXPORT, has_symbol_name: true, symbol_name_hash: 55u64, pe_ordinal: 0u16, is_valid_utf8: false }];
     require_true(|preparation|::validate_native_exports(true, @bad_wasm_utf8[..], 1u64) == |preparation|::NATIVE_EXPORTS_INVALID_WASM_UTF8);
+}
+
+public machine test_project_destination_and_provider_installation()
+    satisfies BuildEvaluationActivationTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_APPLICATION));
+    require_true(|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_PACKAGE));
+    require_true(!|project_and_providers|::product_variant_has_named_identity(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE));
+
+    require_true(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_APPLICATION, false, 1u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_OK);
+    require_true(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_APPLICATION, false, 2u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_DUPLICATE_REQUEST);
+    require_true(|project_and_providers|::apply_artifact_only_requests(|project_and_providers|::PRODUCT_VARIANT_PACKAGE, false, 1u64) == |project_and_providers|::ARTIFACT_ONLY_STATUS_REQUIRES_APPLICATION);
+    require_true(|project_and_providers|::validate_workspace_observation_root(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE, true));
+    require_true(!|project_and_providers|::validate_workspace_observation_root(|project_and_providers|::PRODUCT_VARIANT_WORKSPACE, false));
+
+    require_true(|project_and_providers|::validate_build_provider_backing(true, true, true, true, 2u64) == |project_and_providers|::PROVIDER_BACKING_OK);
+    require_true(|project_and_providers|::validate_build_provider_backing(true, true, true, false, 0u64) == |project_and_providers|::PROVIDER_BACKING_OK);
+    require_true(|project_and_providers|::validate_build_provider_backing(true, true, true, false, 1u64) == |project_and_providers|::PROVIDER_BACKING_MISSING_CODE);
+    require_true(|project_and_providers|::validate_build_provider_backing(false, true, true, true, 1u64) == |project_and_providers|::PROVIDER_BACKING_DECLARATION_MISMATCH);
+
+    let candidates: [|project_and_providers|::SortedProviderCandidate; 4] = [
+        |project_and_providers|::SortedProviderCandidate { requirement_identity: 10u64, candidate_id: 100u64 },
+        |project_and_providers|::SortedProviderCandidate { requirement_identity: 20u64, candidate_id: 200u64 },
+        |project_and_providers|::SortedProviderCandidate { requirement_identity: 20u64, candidate_id: 201u64 },
+        |project_and_providers|::SortedProviderCandidate { requirement_identity: 30u64, candidate_id: 300u64 }
+    ];
+    let hit_unique: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
+        @candidates[..],
+        4u64,
+        30u64
+    );
+    require_true(hit_unique.status == |project_and_providers|::CANDIDATE_LOOKUP_UNIQUE && hit_unique.candidate_id == 300u64);
+    let hit_ambiguous: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
+        @candidates[..],
+        4u64,
+        20u64
+    );
+    require_true(hit_ambiguous.status == |project_and_providers|::CANDIDATE_LOOKUP_AMBIGUOUS);
+    let hit_missing: |project_and_providers|::ProviderCandidateSelection = |project_and_providers|::select_unique_provider_candidate(
+        @candidates[..],
+        4u64,
+        25u64
+    );
+    require_true(hit_missing.status == |project_and_providers|::CANDIDATE_LOOKUP_MISSING);
 }
