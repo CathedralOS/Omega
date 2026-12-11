@@ -98,9 +98,10 @@ pub(super) fn emit_int256(
     builder: &mut Builder<'_>,
 ) -> Result<(), SelectedInstructionError> {
     let geometry = source.geometry();
-    let (result, raw_inputs): (
+    let (result, raw_inputs, input_count): (
         &terminal_psi::StructuralOperationResult,
-        Vec<(&terminal_psi::StructuralArgument, u32, PackedArrayRole)>,
+        [Option<(&terminal_psi::StructuralArgument, u32, PackedArrayRole)>; 3],
+        usize,
     ) = match &row.kind {
         LegalizedScalarInstructionKind::PackedIntegerBinary {
             result,
@@ -126,10 +127,12 @@ pub(super) fn emit_int256(
             };
             (
                 result,
-                vec![
-                    (left, in_bytes, PackedArrayRole::Input),
-                    (right, in_bytes, right_role),
+                [
+                    Some((left, in_bytes, PackedArrayRole::Input)),
+                    Some((right, in_bytes, right_role)),
+                    None,
                 ],
+                2,
             )
         }
         LegalizedScalarInstructionKind::PackedIntegerUnary {
@@ -159,7 +162,11 @@ pub(super) fn emit_int256(
                 | Un::HighHalfU8x32 => 32,
                 _ => unreachable!("handled by packed_integer"),
             };
-            (result, vec![(arg, in_bytes, PackedArrayRole::Input)])
+            (
+                result,
+                [Some((arg, in_bytes, PackedArrayRole::Input)), None, None],
+                1,
+            )
         }
         LegalizedScalarInstructionKind::PackedIntegerTernary {
             result,
@@ -177,11 +184,12 @@ pub(super) fn emit_int256(
             .ok_or_else(invalid)?;
             (
                 result,
-                vec![
-                    (a, 32, PackedArrayRole::Input),
-                    (b, 32, PackedArrayRole::RightInput),
-                    (c, 32, PackedArrayRole::ThirdInput),
+                [
+                    Some((a, 32, PackedArrayRole::Input)),
+                    Some((b, 32, PackedArrayRole::RightInput)),
+                    Some((c, 32, PackedArrayRole::ThirdInput)),
                 ],
+                3,
             )
         }
         LegalizedScalarInstructionKind::PackedFloatUnary {
@@ -201,7 +209,11 @@ pub(super) fn emit_int256(
             } else {
                 32
             };
-            (result, vec![(source, bytes, PackedArrayRole::Input)])
+            (
+                result,
+                [Some((source, bytes, PackedArrayRole::Input)), None, None],
+                1,
+            )
         }
         _ => unreachable!(),
     };
@@ -223,9 +235,13 @@ pub(super) fn emit_int256(
         return Err(invalid());
     }
 
-    let mut input_ptrs: Vec<(VirtualRegisterId, PlaceId, u32, u32)> =
-        Vec::with_capacity(raw_inputs.len());
-    for (argument, expected_bytes, role) in raw_inputs {
+    let mut input_ptrs = [(VirtualRegisterId(0), result.place, 0u32, 0u32); 3];
+    for (idx, (argument, expected_bytes, role)) in raw_inputs[..input_count]
+        .iter()
+        .flatten()
+        .copied()
+        .enumerate()
+    {
         let root = reference_input::root_type(source, argument.place).ok_or_else(invalid)?;
         let (_, selected) =
             terminal_semantics::canonical_static_projection(geometry.iter(), root, &argument.path)
@@ -291,12 +307,12 @@ pub(super) fn emit_int256(
                 provenance(row),
             )?
         };
-        input_ptrs.push((
+        input_ptrs[idx] = (
             address,
             argument.place,
             projected.byte_offset,
             expected_bytes,
-        ));
+        );
     }
 
     let slot = builder.transport.push_structural_local_slot(

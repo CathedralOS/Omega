@@ -1,0 +1,8 @@
+use packed_simd_and_crypto_lowering_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "packed_simd_and_crypto_lowering" };
+    _ = builder.tests.group::<|tests|::PackedSimdAndCryptoLoweringTests::run>();
+}

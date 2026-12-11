@@ -1,0 +1,101 @@
+use packed_simd_and_crypto_lowering.omg as ps;
+
+public trait PackedSimdAndCryptoLoweringTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_crypto_rounds_and_lane_records()
+    satisfies PackedSimdAndCryptoLoweringTests::run
+    crashes? Trap
+{
+    let aes: |ps|::CryptoRoundPlan = |ps|::plan_crypto_round(|ps|::CryptoRoundKind::AesEncrypt, true, false, true, false, 2u64);
+    assert_true(aes.admitted && aes.lane_bits == 8u64 && aes.lane_count == 16u64 && aes.input_count == 2u64 && aes.total_operands == 3u64);
+
+    let aes_no_hw: |ps|::CryptoRoundPlan = |ps|::plan_crypto_round(|ps|::CryptoRoundKind::AesDecryptLast, false, true, true, false, 2u64);
+    assert_true(!aes_no_hw.admitted);
+
+    let sha2: |ps|::CryptoRoundPlan = |ps|::plan_crypto_round(|ps|::CryptoRoundKind::Sha256Rounds2, false, true, true, false, 3u64);
+    assert_true(sha2.admitted && sha2.lane_bits == 32u64 && sha2.lane_count == 4u64 && sha2.input_count == 3u64 && sha2.total_operands == 4u64);
+
+    let sha_bad_args: |ps|::CryptoRoundPlan = |ps|::plan_crypto_round(|ps|::CryptoRoundKind::Sha256Rounds2, false, true, true, false, 2u64);
+    assert_true(!sha_bad_args.admitted);
+
+    assert_true(|ps|::validate_crypto_lane_record(1u64, 16u64, true, 8u64, 8u64, 16u64));
+    assert_true(|ps|::validate_crypto_lane_record(1u64, 4u64, true, 32u64, 32u64, 16u64));
+    assert_true(!|ps|::validate_crypto_lane_record(1u64, 4u64, false, 32u64, 32u64, 16u64));
+    assert_true(!|ps|::validate_crypto_lane_record(2u64, 16u64, true, 8u64, 8u64, 16u64));
+}
+
+public machine test_f32x8_int256_and_128_register_routes()
+    satisfies PackedSimdAndCryptoLoweringTests::run
+    crashes? Trap
+{
+    let splat_avx: |ps|::F32x8LoweringPlan = |ps|::plan_f32x8_lowering(|ps|::F32x8OpKind::Splat, true);
+    assert_true(splat_avx.input_count == 1u64 && splat_avx.input_bytes == 4u64 && splat_avx.result_bytes == 32u64 && splat_avx.uses_vector256
+        && splat_avx.fallback_halves == 0u64);
+
+    let fma_neon: |ps|::F32x8LoweringPlan = |ps|::plan_f32x8_lowering(|ps|::F32x8OpKind::Fma, false);
+    assert_true(fma_neon.input_count == 3u64 && fma_neon.input_bytes == 32u64 && fma_neon.result_bytes == 32u64 && !fma_neon.uses_vector256 && fma_neon.fallback_halves == 2u64);
+
+    let hsum_neon: |ps|::F32x8LoweringPlan = |ps|::plan_f32x8_lowering(|ps|::F32x8OpKind::Hsum, false);
+    assert_true(hsum_neon.result_bytes == 4u64 && hsum_neon.fallback_halves == 8u64);
+
+    let bcast: |ps|::Int256LoweringPlan = |ps|::plan_int256_lowering(|ps|::Int256OpFamily::BroadcastPairI16x4, false);
+    assert_true(bcast.input_count == 2u64 && bcast.input_bytes == 8u64 && bcast.result_bytes == 32u64);
+
+    let half: |ps|::Int256LoweringPlan = |ps|::plan_int256_lowering(|ps|::Int256OpFamily::ExtractHalf16, false);
+    assert_true(half.input_bytes == 32u64 && half.result_bytes == 16u64);
+
+    let usdot_vnni: |ps|::Int256LoweringPlan = |ps|::plan_int256_lowering(|ps|::Int256OpFamily::TernaryUsdot, true);
+    assert_true(usdot_vnni.input_count == 3u64 && usdot_vnni.vnni_scratch_count == 0u64);
+    let usdot_avx2: |ps|::Int256LoweringPlan = |ps|::plan_int256_lowering(|ps|::Int256OpFamily::TernaryUsdot, false);
+    assert_true(usdot_avx2.vnni_scratch_count == 2u64);
+
+    let r_gpr: |ps|::Packed128RegRoute = |ps|::classify_packed_128_route(true, 16u64, true, true, true, false, false, false, true);
+    match r_gpr {
+        |ps|::Packed128RegRoute::ReturnInGprPair -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let r_local: |ps|::Packed128RegRoute = |ps|::classify_packed_128_route(true, 16u64, true, true, false, true, false, false, true);
+    match r_local {
+        |ps|::Packed128RegRoute::LocalVectorOnly -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let r_store: |ps|::Packed128RegRoute = |ps|::classify_packed_128_route(true, 8u64, true, true, false, false, true, false, true);
+    match r_store {
+        |ps|::Packed128RegRoute::RegisterWithStore -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let r_mem: |ps|::Packed128RegRoute = |ps|::classify_packed_128_route(true, 32u64, true, true, false, false, true, true, true);
+    match r_mem {
+        |ps|::Packed128RegRoute::MemoryFallback -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

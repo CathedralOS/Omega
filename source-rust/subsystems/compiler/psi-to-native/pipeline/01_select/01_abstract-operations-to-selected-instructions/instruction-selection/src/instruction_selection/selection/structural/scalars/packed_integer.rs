@@ -96,7 +96,11 @@ pub(crate) fn emit_checked_crypto_round(
     {
         return Ok(false);
     }
-    let mut inputs = Vec::with_capacity(input_count);
+    let mut inputs: [Option<(
+        &terminal_psi::StructuralArgument,
+        &[legalized_operations::LegalizedRuntimeIndexOperand],
+    )>; 3] = [None; 3];
+    let mut input_len = 0usize;
     for argument in &call.arguments {
         let legalized_operations::LegalizedScalarArgument::Structural {
             semantic,
@@ -117,15 +121,17 @@ pub(crate) fn emit_checked_crypto_round(
         {
             return Ok(false);
         }
-        inputs.push((semantic, indices.as_slice()));
+        inputs[input_len] = Some((semantic, indices.as_slice()));
+        input_len += 1;
     }
     let key = key.ok_or_else(invalid)?;
     let result_shape = source
         .geometry()
         .shape(result.structural_type)
         .map_err(|_| invalid())?;
-    let mut operands = Vec::with_capacity(input_count + 1);
-    for (argument, indices) in inputs {
+    let mut operands = [VirtualRegisterId(0); 4];
+    let mut operand_len = 0usize;
+    for (argument, indices) in inputs[..input_len].iter().flatten().copied() {
         let projected = leaf_copy::project_operand(source, row, builder, argument, indices)?;
         let mut address = projected.pointer.ok_or_else(invalid)?;
         if projected.byte_offset != 0 {
@@ -147,7 +153,8 @@ pub(crate) fn emit_checked_crypto_round(
             16,
             SelectedMemoryAccessRole::ReadPlace,
         )?;
-        operands.push(address);
+        operands[operand_len] = address;
+        operand_len += 1;
     }
     let slot = builder.transport.push_structural_local_slot(
         row.operation,
@@ -156,7 +163,8 @@ pub(crate) fn emit_checked_crypto_round(
         result_shape.alignment,
     );
     let destination = local_storage::address(builder, row, slot, 0, 16, false)?;
-    operands.push(destination);
+    operands[operand_len] = destination;
+    operand_len += 1;
     memory(
         builder,
         row,
@@ -165,7 +173,7 @@ pub(crate) fn emit_checked_crypto_round(
         16,
         SelectedMemoryAccessRole::WritePlace,
     )?;
-    builder.emit(kind, key, &operands, provenance(row))?;
+    builder.emit(kind, key, &operands[..operand_len], provenance(row))?;
     builder.transport.pointers.push((result.place, destination));
     Ok(true)
 }
@@ -178,7 +186,7 @@ fn crypto_lane_record(
     use terminal_psi::{ArrayExtent, StructuralFieldType, StructuralTypeShape as Shape};
     let geometry = source.geometry();
     let shape = || {
-        let record = geometry.iter().find(|row| row.id == structural_type)?;
+        let record = geometry.declaration(structural_type).ok()?;
         let Shape::Record { fields, .. } = &record.shape else {
             return None;
         };
@@ -188,7 +196,7 @@ fn crypto_lane_record(
         let StructuralFieldType::Structural(array_type) = values.field_type else {
             return None;
         };
-        let array = geometry.iter().find(|row| row.id == array_type)?;
+        let array = geometry.declaration(array_type).ok()?;
         let Shape::FixedArray {
             element,
             length: ArrayExtent::Literal(length),
@@ -196,7 +204,7 @@ fn crypto_lane_record(
         else {
             return None;
         };
-        let lane = geometry.iter().find(|row| row.id == element)?;
+        let lane = geometry.declaration(element).ok()?;
         Some(
             length == u64::from(128 / lane_bits)
                 && matches!(
