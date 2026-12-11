@@ -1,0 +1,620 @@
+// Stage 05 forwarded const-input discovery across cyclic call components
+// and cross-frame formal slot translation.
+// 1:1 port of `05_prepared-typed-trees-to-lowered-program/src/components/constant_inputs.rs`.
+
+use graph.omg as cg;
+
+public const NO_SLOT: u64 = 18446744073709551615u64;
+
+public data CallArgInfo [copy] {
+    is_slot: bool;
+    source_slot: u64;
+    result_type: u64;
+}
+
+public data ForwardedConstRow [copy] {
+    machine: u64;
+    group: u64;
+    slot: u64;
+}
+
+public data TermTranslateResult [copy] {
+    found: bool;
+    target_formal_value: u64;
+}
+
+data PropagateState [copy] {
+    ok: bool;
+    pending_len: u64;
+}
+
+machine param_type_at(
+    param_offsets: @[u64],
+    param_types: @[u64],
+    machine_idx: u64,
+    slot: u64
+) -> u64 {
+    match param_offsets.length > 0u64 && machine_idx < param_offsets.length - 1u64 {
+        false -> NO_SLOT,
+        true -> {
+            let start: u64 = param_offsets[machine_idx];
+            let end_p: u64 = param_offsets[machine_idx + 1u64];
+            let idx: u64 = |cg|::sat_add_u64(start, slot);
+            match idx < end_p && idx < param_types.length {
+                true -> param_types[idx],
+                false -> NO_SLOT
+            }
+        }
+    }
+}
+
+machine is_static_slot_step(
+    static_slots: @[u64],
+    cursor: u64,
+    end_cursor: u64,
+    slot: u64
+) -> bool
+    terminates?
+{
+    match cursor < end_cursor && cursor < static_slots.length {
+        false -> false,
+        true ->
+            match static_slots[cursor] == slot {
+                true -> true,
+                false -> is_static_slot_step(static_slots, cursor + 1u64, end_cursor, slot)
+            }
+    }
+}
+
+machine check_incoming_callers_step(
+    callee: u64,
+    callee_slot: u64,
+    callee_comp: u64,
+    reverse_calls: @[|cg|::ReverseCall],
+    cursor: u64,
+    end_cursor: u64,
+    machine_components: @[u64],
+    site_arg_offsets: @[u64],
+    site_args: @[CallArgInfo],
+    param_offsets: @[u64],
+    param_types: @[u64],
+    static_offsets: @[u64],
+    static_slots: @[u64],
+    selected: @mutable [u64],
+    pending_callee: @mutable [u64],
+    pending_slot: @mutable [u64],
+    st: PropagateState
+) -> PropagateState
+    terminates?
+{
+    match st.ok && cursor < end_cursor && cursor < reverse_calls.length {
+        false -> st,
+        true -> {
+            let rc: |cg|::ReverseCall = reverse_calls[cursor];
+            let same_comp: bool = rc.caller < machine_components.length && machine_components[rc.caller] == callee_comp;
+            match !same_comp {
+                true ->
+                    check_incoming_callers_step(
+                        callee,
+                        callee_slot,
+                        callee_comp,
+                        reverse_calls,
+                        cursor + 1u64,
+                        end_cursor,
+                        machine_components,
+                        site_arg_offsets,
+                        site_args,
+                        param_offsets,
+                        param_types,
+                        static_offsets,
+                        static_slots,
+                        selected,
+                        pending_callee,
+                        pending_slot,
+                        st
+                    ),
+                false ->
+                    match site_arg_offsets.length > 0u64 && rc.site_index < site_arg_offsets.length - 1u64 {
+                        false -> PropagateState { ok: false, pending_len: st.pending_len },
+                        true -> {
+                            let arg_start: u64 = site_arg_offsets[rc.site_index];
+                            let arg_end: u64 = site_arg_offsets[rc.site_index + 1u64];
+                            let arg_idx: u64 = |cg|::sat_add_u64(arg_start, callee_slot);
+                            match arg_idx < arg_end && arg_idx < site_args.length {
+                                false -> PropagateState { ok: false, pending_len: st.pending_len },
+                                true -> {
+                                    let arg: CallArgInfo = site_args[arg_idx];
+                                    let declared: u64 = param_type_at(param_offsets, param_types, callee, callee_slot);
+                                    let supplied: u64 = param_type_at(param_offsets, param_types, rc.caller, arg.source_slot);
+                                    let is_static: bool = match static_offsets.length > 0u64 && rc.caller < static_offsets.length - 1u64 {
+                                        true -> is_static_slot_step(static_slots, static_offsets[rc.caller], static_offsets[rc.caller + 1u64], arg.source_slot),
+                                        false -> false
+                                    };
+                                    let valid_transfer: bool = arg.is_slot && declared != NO_SLOT && declared == supplied && supplied == arg.result_type
+                                        && is_static;
+                                    match !valid_transfer {
+                                        true -> PropagateState { ok: false, pending_len: st.pending_len },
+                                        false ->
+                                            match rc.caller < selected.length {
+                                                false -> PropagateState { ok: false, pending_len: st.pending_len },
+                                                true -> {
+                                                    let prev: u64 = selected[rc.caller];
+                                                    let next_st: PropagateState = match prev == NO_SLOT {
+                                                        true -> {
+                                                            selected[rc.caller] = arg.source_slot;
+                                                            let next_len: u64 = match st.pending_len < pending_callee.length && st.pending_len < pending_slot.length {
+                                                                true -> {
+                                                                    pending_callee[st.pending_len] = rc.caller;
+                                                                    pending_slot[st.pending_len] = arg.source_slot;
+                                                                    st.pending_len + 1u64
+                                                                },
+                                                                false -> st.pending_len
+                                                            };
+                                                            PropagateState { ok: true, pending_len: next_len }
+                                                        },
+                                                        false ->
+                                                            match prev == arg.source_slot {
+                                                                true -> st,
+                                                                false -> PropagateState { ok: false, pending_len: st.pending_len }
+                                                            }
+                                                    };
+                                                    check_incoming_callers_step(
+                                                        callee,
+                                                        callee_slot,
+                                                        callee_comp,
+                                                        reverse_calls,
+                                                        cursor + 1u64,
+                                                        end_cursor,
+                                                        machine_components,
+                                                        site_arg_offsets,
+                                                        site_args,
+                                                        param_offsets,
+                                                        param_types,
+                                                        static_offsets,
+                                                        static_slots,
+                                                        selected,
+                                                        pending_callee,
+                                                        pending_slot,
+                                                        next_st
+                                                    )
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine propagate_candidate_step(
+    callee_comp: u64,
+    reverse_offsets: @[u64],
+    reverse_calls: @[|cg|::ReverseCall],
+    machine_components: @[u64],
+    site_arg_offsets: @[u64],
+    site_args: @[CallArgInfo],
+    param_offsets: @[u64],
+    param_types: @[u64],
+    static_offsets: @[u64],
+    static_slots: @[u64],
+    selected: @mutable [u64],
+    pending_callee: @mutable [u64],
+    pending_slot: @mutable [u64],
+    st: PropagateState
+) -> bool
+    terminates?
+{
+    match !st.ok {
+        true -> false,
+        false ->
+            match st.pending_len == 0u64 {
+                true -> true,
+                false -> {
+                    let top: u64 = st.pending_len - 1u64;
+                    match top < pending_callee.length && top < pending_slot.length {
+                        false -> false,
+                        true -> {
+                            let callee: u64 = pending_callee[top];
+                            let slot: u64 = pending_slot[top];
+                            let after: PropagateState = match reverse_offsets.length > 0u64 && callee < reverse_offsets.length - 1u64 {
+                                true ->
+                                    check_incoming_callers_step(
+                                        callee,
+                                        slot,
+                                        callee_comp,
+                                        reverse_calls,
+                                        reverse_offsets[callee],
+                                        reverse_offsets[callee + 1u64],
+                                        machine_components,
+                                        site_arg_offsets,
+                                        site_args,
+                                        param_offsets,
+                                        param_types,
+                                        static_offsets,
+                                        static_slots,
+                                        selected,
+                                        pending_callee,
+                                        pending_slot,
+                                        PropagateState { ok: true, pending_len: top }
+                                    ),
+                                false -> PropagateState { ok: true, pending_len: top }
+                            };
+                            propagate_candidate_step(
+                                callee_comp,
+                                reverse_offsets,
+                                reverse_calls,
+                                machine_components,
+                                site_arg_offsets,
+                                site_args,
+                                param_offsets,
+                                param_types,
+                                static_offsets,
+                                static_slots,
+                                selected,
+                                pending_callee,
+                                pending_slot,
+                                after
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine reset_selected_members_step(
+    members: @[u64],
+    cursor: u64,
+    end_cursor: u64,
+    selected: @mutable [u64]
+)
+    terminates?
+{
+    match cursor < end_cursor && cursor < members.length {
+        false -> {
+        },
+        true -> {
+            let m: u64 = members[cursor];
+            match m < selected.length {
+                true -> {
+                    selected[m] = NO_SLOT;
+                },
+                false -> {
+                }
+            };
+            reset_selected_members_step(members, cursor + 1u64, end_cursor, selected)
+        }
+    }
+}
+
+machine emit_forwarded_group_step(
+    members: @[u64],
+    cursor: u64,
+    end_cursor: u64,
+    selected: @[u64],
+    group_id: u64,
+    out_rows: @mutable [ForwardedConstRow],
+    written: u64
+) -> u64
+    terminates?
+{
+    match cursor < end_cursor && cursor < members.length {
+        false -> written,
+        true -> {
+            let m: u64 = members[cursor];
+            let next_written: u64 = match m < selected.length && selected[m] != NO_SLOT && written < out_rows.length {
+                true -> {
+                    out_rows[written] = ForwardedConstRow { machine: m, group: group_id, slot: selected[m] };
+                    written + 1u64
+                },
+                false -> written
+            };
+            emit_forwarded_group_step(members, cursor + 1u64, end_cursor, selected, group_id, out_rows, next_written)
+        }
+    }
+}
+
+data CompConstState [copy] {
+    written: u64;
+    next_group: u64;
+}
+
+machine try_candidates_for_comp_step(
+    comp_id: u64,
+    first_member: u64,
+    member_start: u64,
+    member_end: u64,
+    members: @[u64],
+    reverse_offsets: @[u64],
+    reverse_calls: @[|cg|::ReverseCall],
+    machine_components: @[u64],
+    site_arg_offsets: @[u64],
+    site_args: @[CallArgInfo],
+    param_offsets: @[u64],
+    param_types: @[u64],
+    static_offsets: @[u64],
+    static_slots: @[u64],
+    selected: @mutable [u64],
+    pending_callee: @mutable [u64],
+    pending_slot: @mutable [u64],
+    out_rows: @mutable [ForwardedConstRow],
+    cand_cursor: u64,
+    cand_end: u64,
+    st: CompConstState
+) -> CompConstState
+    terminates?
+{
+    match cand_cursor < cand_end && cand_cursor < static_slots.length {
+        false -> st,
+        true -> {
+            let input_slot: u64 = static_slots[cand_cursor];
+            reset_selected_members_step(members, member_start, member_end, selected);
+            match first_member < selected.length {
+                true -> {
+                    selected[first_member] = input_slot;
+                },
+                false -> {
+                }
+            };
+            let init_len: u64 = match 0u64 < pending_callee.length && 0u64 < pending_slot.length {
+                true -> {
+                    pending_callee[0u64] = first_member;
+                    pending_slot[0u64] = input_slot;
+                    1u64
+                },
+                false -> 0u64
+            };
+            let ok: bool = propagate_candidate_step(
+                comp_id,
+                reverse_offsets,
+                reverse_calls,
+                machine_components,
+                site_arg_offsets,
+                site_args,
+                param_offsets,
+                param_types,
+                static_offsets,
+                static_slots,
+                selected,
+                pending_callee,
+                pending_slot,
+                PropagateState { ok: true, pending_len: init_len }
+            );
+            let next_st: CompConstState = match ok {
+                false -> st,
+                true -> {
+                    let w: u64 = emit_forwarded_group_step(members, member_start, member_end, selected, st.next_group, out_rows, st.written);
+                    CompConstState {
+                        written: w,
+                        next_group: |cg|::sat_add_u64(st.next_group, 1u64)
+                    }
+                }
+            };
+            try_candidates_for_comp_step(
+                comp_id,
+                first_member,
+                member_start,
+                member_end,
+                members,
+                reverse_offsets,
+                reverse_calls,
+                machine_components,
+                site_arg_offsets,
+                site_args,
+                param_offsets,
+                param_types,
+                static_offsets,
+                static_slots,
+                selected,
+                pending_callee,
+                pending_slot,
+                out_rows,
+                cand_cursor + 1u64,
+                cand_end,
+                next_st
+            )
+        }
+    }
+}
+
+machine discover_consts_comp_step(
+    comp_count: u64,
+    components: @[|cg|::ComponentInfo],
+    members: @[u64],
+    reverse_offsets: @[u64],
+    reverse_calls: @[|cg|::ReverseCall],
+    machine_components: @[u64],
+    site_arg_offsets: @[u64],
+    site_args: @[CallArgInfo],
+    param_offsets: @[u64],
+    param_types: @[u64],
+    static_offsets: @[u64],
+    static_slots: @[u64],
+    selected: @mutable [u64],
+    pending_callee: @mutable [u64],
+    pending_slot: @mutable [u64],
+    out_rows: @mutable [ForwardedConstRow],
+    comp_idx: u64,
+    st: CompConstState
+) -> u64
+    terminates?
+{
+    match comp_idx < comp_count && comp_idx < components.length {
+        false -> st.written,
+        true -> {
+            let info: |cg|::ComponentInfo = components[comp_idx];
+            let next_st: CompConstState = match info.cyclic && info.member_len > 0u64 && info.member_start < members.length {
+                false -> st,
+                true -> {
+                    let first: u64 = members[info.member_start];
+                    match first < static_offsets.length {
+                        false -> st,
+                        true ->
+                            match first + 1u64 < static_offsets.length {
+                                true ->
+                                    try_candidates_for_comp_step(
+                                        comp_idx,
+                                        first,
+                                        info.member_start,
+                                        |cg|::sat_add_u64(info.member_start, info.member_len),
+                                        members,
+                                        reverse_offsets,
+                                        reverse_calls,
+                                        machine_components,
+                                        site_arg_offsets,
+                                        site_args,
+                                        param_offsets,
+                                        param_types,
+                                        static_offsets,
+                                        static_slots,
+                                        selected,
+                                        pending_callee,
+                                        pending_slot,
+                                        out_rows,
+                                        static_offsets[first],
+                                        static_offsets[first + 1u64],
+                                        st
+                                    ),
+                                false -> st
+                            }
+                    }
+                }
+            };
+            discover_consts_comp_step(
+                comp_count,
+                components,
+                members,
+                reverse_offsets,
+                reverse_calls,
+                machine_components,
+                site_arg_offsets,
+                site_args,
+                param_offsets,
+                param_types,
+                static_offsets,
+                static_slots,
+                selected,
+                pending_callee,
+                pending_slot,
+                out_rows,
+                comp_idx + 1u64,
+                next_st
+            )
+        }
+    }
+}
+
+public machine discover_forwarded_consts(
+    comp_count: u64,
+    components: @[|cg|::ComponentInfo],
+    members: @[u64],
+    reverse_offsets: @[u64],
+    reverse_calls: @[|cg|::ReverseCall],
+    machine_components: @[u64],
+    site_arg_offsets: @[u64],
+    site_args: @[CallArgInfo],
+    param_offsets: @[u64],
+    param_types: @[u64],
+    static_offsets: @[u64],
+    static_slots: @[u64],
+    selected: @mutable [u64],
+    pending_callee: @mutable [u64],
+    pending_slot: @mutable [u64],
+    out_rows: @mutable [ForwardedConstRow]
+) -> u64
+    terminates?
+{
+    discover_consts_comp_step(
+        comp_count,
+        components,
+        members,
+        reverse_offsets,
+        reverse_calls,
+        machine_components,
+        site_arg_offsets,
+        site_args,
+        param_offsets,
+        param_types,
+        static_offsets,
+        static_slots,
+        selected,
+        pending_callee,
+        pending_slot,
+        out_rows,
+        0u64,
+        CompConstState { written: 0u64, next_group: 0u64 }
+    )
+}
+
+machine find_group_for_member_slot_step(
+    rows: @[ForwardedConstRow],
+    row_count: u64,
+    member: u64,
+    slot: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < row_count && idx < rows.length {
+        false -> NO_SLOT,
+        true -> {
+            let r: ForwardedConstRow = rows[idx];
+            match r.machine == member && r.slot == slot {
+                true -> r.group,
+                false -> find_group_for_member_slot_step(rows, row_count, member, slot, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_slot_for_frame_group_step(
+    rows: @[ForwardedConstRow],
+    row_count: u64,
+    frame: u64,
+    group: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < row_count && idx < rows.length {
+        false -> NO_SLOT,
+        true -> {
+            let r: ForwardedConstRow = rows[idx];
+            match r.machine == frame && r.group == group {
+                true -> r.slot,
+                false -> find_slot_for_frame_group_step(rows, row_count, frame, group, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Translate a forwarded const formal slot from `member` to `frame`.
+public machine translate_const_slot_in_frame(
+    rows: @[ForwardedConstRow],
+    row_count: u64,
+    member: u64,
+    member_slot: u64,
+    frame: u64
+) -> TermTranslateResult
+    terminates?
+{
+    match member == frame {
+        true -> TermTranslateResult { found: true, target_formal_value: member_slot },
+        false -> {
+            let group: u64 = find_group_for_member_slot_step(rows, row_count, member, member_slot, 0u64);
+            match group == NO_SLOT {
+                true -> TermTranslateResult { found: false, target_formal_value: 0u64 },
+                false -> {
+                    let frame_slot: u64 = find_slot_for_frame_group_step(rows, row_count, frame, group, 0u64);
+                    match frame_slot == NO_SLOT {
+                        true -> TermTranslateResult { found: false, target_formal_value: 0u64 },
+                        false -> TermTranslateResult { found: true, target_formal_value: frame_slot }
+                    }
+                }
+            }
+        }
+    }
+}

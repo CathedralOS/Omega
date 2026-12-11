@@ -1,0 +1,370 @@
+// Psi and native tests for Stage 05 call-graph SCCs, ranking reachability,
+// and forwarded const-input discovery.
+
+use graph.omg as cg;
+use constant_inputs.omg as ci;
+
+public trait Stage05ComponentsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_comp(
+) -> |cg|::ComponentInfo {
+    |cg|::ComponentInfo {
+        member_start: 0u64,
+        member_len: 0u64,
+        cyclic: false,
+        unranked: false,
+        reaches_unranked_cycle: false
+    }
+}
+
+machine empty_rev(
+) -> |cg|::ReverseCall {
+    |cg|::ReverseCall { caller: 0u64, site_index: 0u64 }
+}
+
+machine empty_fwd(
+) -> |ci|::ForwardedConstRow {
+    |ci|::ForwardedConstRow { machine: 0u64, group: 0u64, slot: 0u64 }
+}
+
+// 1. Kosaraju SCC discovery: entry -> {1, 2} mutual cycle -> leaf 3 with self-loop.
+//    Verifies forward topological component ordering and MachineId member ordering.
+machine test_kosaraju_scc_and_self_loop_discovery()
+    satisfies Stage05ComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Edges: 0->1, 1->2, 2->1, 2->3, 3->3.
+    let call_offsets: [u64; 5] = [0u64, 1u64, 2u64, 4u64, 5u64];
+    let site_callees: [u64; 5] = [1u64, 2u64, 1u64, 3u64, 3u64];
+
+    mutable rev_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable rev_calls: [|cg|::ReverseCall; 5] = [
+        empty_rev(),
+        empty_rev(),
+        empty_rev(),
+        empty_rev(),
+        empty_rev()
+    ];
+    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable stack_node: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable stack_edge: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable finished: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable machine_comps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable comp_sizes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable next_slot: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable members: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable comps: [|cg|::ComponentInfo; 4] = [empty_comp(), empty_comp(), empty_comp(), empty_comp()];
+    mutable entries: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let summary: |cg|::DiscoverSummary = |cg|::discover_components(
+        4u64,
+        @call_offsets[..],
+        @site_callees[..],
+        @mutable rev_offsets[..],
+        @mutable rev_calls[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable finished[..],
+        @mutable machine_comps[..],
+        @mutable comp_sizes[..],
+        @mutable next_slot[..],
+        @mutable members[..],
+        @mutable comps[..],
+        @mutable entries[..]
+    );
+    assert_true(summary.component_count == 3u64);
+    assert_true(summary.cyclic_component_count == 2u64);
+    // Forward topological order: comp(0) < comp(1) == comp(2) < comp(3).
+    assert_true(machine_comps[0u64] < machine_comps[1u64]);
+    assert_true(machine_comps[1u64] == machine_comps[2u64]);
+    assert_true(machine_comps[1u64] < machine_comps[3u64]);
+    let c0: u64 = machine_comps[0u64];
+    let c12: u64 = machine_comps[1u64];
+    let c3: u64 = machine_comps[3u64];
+    assert_true(c0 < 3u64 && c12 < 3u64 && c3 < 3u64);
+    assert_true(!comps[c0].cyclic);
+    assert_true(comps[c12].cyclic && comps[c12].member_len == 2u64);
+    assert_true(comps[c3].cyclic && comps[c3].member_len == 1u64);
+    // Members of {1, 2} scattered in ascending MachineId order.
+    let s12: u64 = comps[c12].member_start;
+    match s12 < 3u64 {
+        true -> assert_true(members[s12] == 1u64 && members[s12 + 1u64] == 2u64),
+        false -> assert_true(false)
+    };
+}
+
+// 2. Reverse-topological ranking propagation: ranked cycle calling an unranked
+//    self-loop propagates `reaches_unranked_cycle` back to all callers.
+machine test_unranked_cycle_reachability_propagation()
+    satisfies Stage05ComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0 -> 1 <-> 2 -> 3 (3->3), plus independent acyclic 4 -> 5 (5->5 ranked).
+    let call_offsets: [u64; 5] = [0u64, 1u64, 2u64, 4u64, 5u64];
+    let site_callees: [u64; 5] = [1u64, 2u64, 1u64, 3u64, 3u64];
+
+    mutable rev_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable rev_calls: [|cg|::ReverseCall; 5] = [
+        empty_rev(),
+        empty_rev(),
+        empty_rev(),
+        empty_rev(),
+        empty_rev()
+    ];
+    mutable visited: [bool; 4] = [false, false, false, false];
+    mutable stack_node: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable stack_edge: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable finished: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable machine_comps: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable comp_sizes: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable next_slot: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable members: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable comps: [|cg|::ComponentInfo; 4] = [empty_comp(), empty_comp(), empty_comp(), empty_comp()];
+    mutable entries: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let summary: |cg|::DiscoverSummary = |cg|::discover_components(
+        4u64,
+        @call_offsets[..],
+        @site_callees[..],
+        @mutable rev_offsets[..],
+        @mutable rev_calls[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable finished[..],
+        @mutable machine_comps[..],
+        @mutable comp_sizes[..],
+        @mutable next_slot[..],
+        @mutable members[..],
+        @mutable comps[..],
+        @mutable entries[..]
+    );
+    // Machines 1 and 2 have measures, but leaf self-loop 3 is unranked!
+    let witnessed_unranked_leaf: [bool; 4] = [false, true, true, false];
+    |cg|::rank_components(
+        summary.component_count,
+        @members[..],
+        @call_offsets[..],
+        @site_callees[..],
+        @machine_comps[..],
+        @witnessed_unranked_leaf[..],
+        @mutable comps[..]
+    );
+    let c0: u64 = machine_comps[0u64];
+    let c12: u64 = machine_comps[1u64];
+    let c3: u64 = machine_comps[3u64];
+    assert_true(c0 < 3u64 && c12 < 3u64 && c3 < 3u64);
+    assert_true(!comps[c0].unranked && comps[c0].reaches_unranked_cycle);
+    assert_true(!comps[c12].unranked && comps[c12].reaches_unranked_cycle);
+    assert_true(comps[c3].unranked && comps[c3].reaches_unranked_cycle);
+
+    // When leaf 3 is also witnessed, zero components are unranked or reach an unranked cycle.
+    let witnessed_all: [bool; 4] = [false, true, true, true];
+    |cg|::rank_components(
+        summary.component_count,
+        @members[..],
+        @call_offsets[..],
+        @site_callees[..],
+        @machine_comps[..],
+        @witnessed_all[..],
+        @mutable comps[..]
+    );
+    assert_true(!comps[c0].reaches_unranked_cycle);
+    assert_true(!comps[c12].reaches_unranked_cycle);
+    assert_true(!comps[c3].unranked && !comps[c3].reaches_unranked_cycle);
+}
+
+// 3. Forwarded const-input discovery around a 2-machine cycle with swapped slot positions
+//    and cross-frame translation (`translate_const_slot_in_frame`).
+machine test_forwarded_const_discovery_and_frame_translation()
+    satisfies Stage05ComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mutual cycle: machine 0 calls machine 1 (site 0), machine 1 calls machine 0 (site 1).
+    // Machine 0 formals: [slot 0: T=1 (const), slot 1: T=2 (varying)]
+    // Machine 1 formals: [slot 0: T=2 (varying), slot 1: T=1 (const)]
+    // Site 0 (0 -> 1): arg0 = non-slot, arg1 = slot 0 (T=1)
+    // Site 1 (1 -> 0): arg0 = slot 1 (T=1), arg1 = non-slot
+    let call_offsets: [u64; 3] = [0u64, 1u64, 2u64];
+    let site_callees: [u64; 2] = [1u64, 0u64];
+
+    mutable rev_offsets: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable rev_calls: [|cg|::ReverseCall; 2] = [empty_rev(), empty_rev()];
+    mutable visited: [bool; 2] = [false, false];
+    mutable stack_node: [u64; 2] = [0u64, 0u64];
+    mutable stack_edge: [u64; 2] = [0u64, 0u64];
+    mutable finished: [u64; 2] = [0u64, 0u64];
+    mutable machine_comps: [u64; 2] = [0u64, 0u64];
+    mutable comp_sizes: [u64; 2] = [0u64, 0u64];
+    mutable next_slot: [u64; 2] = [0u64, 0u64];
+    mutable members: [u64; 2] = [0u64, 0u64];
+    mutable comps: [|cg|::ComponentInfo; 2] = [empty_comp(), empty_comp()];
+    mutable entries: [u64; 2] = [0u64, 0u64];
+
+    let summary: |cg|::DiscoverSummary = |cg|::discover_components(
+        2u64,
+        @call_offsets[..],
+        @site_callees[..],
+        @mutable rev_offsets[..],
+        @mutable rev_calls[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable finished[..],
+        @mutable machine_comps[..],
+        @mutable comp_sizes[..],
+        @mutable next_slot[..],
+        @mutable members[..],
+        @mutable comps[..],
+        @mutable entries[..]
+    );
+    assert_true(summary.component_count == 1u64);
+
+    let site_arg_offsets: [u64; 3] = [0u64, 2u64, 4u64];
+    let site_args: [|ci|::CallArgInfo; 4] = [
+        |ci|::CallArgInfo { is_slot: false, source_slot: 0u64, result_type: 2u64 },
+        |ci|::CallArgInfo { is_slot: true, source_slot: 0u64, result_type: 1u64 },
+        |ci|::CallArgInfo { is_slot: true, source_slot: 1u64, result_type: 1u64 },
+        |ci|::CallArgInfo { is_slot: false, source_slot: 0u64, result_type: 2u64 }
+    ];
+    let param_offsets: [u64; 3] = [0u64, 2u64, 4u64];
+    let param_types: [u64; 4] = [1u64, 2u64, 2u64, 1u64];
+    let static_offsets: [u64; 3] = [0u64, 1u64, 2u64];
+    let static_slots: [u64; 2] = [0u64, 1u64];
+
+    mutable selected: [u64; 2] = [0u64, 0u64];
+    mutable pending_callee: [u64; 2] = [0u64, 0u64];
+    mutable pending_slot: [u64; 2] = [0u64, 0u64];
+    mutable out_rows: [|ci|::ForwardedConstRow; 4] = [empty_fwd(), empty_fwd(), empty_fwd(), empty_fwd()];
+
+    let written: u64 = |ci|::discover_forwarded_consts(
+        summary.component_count,
+        @comps[..],
+        @members[..],
+        @rev_offsets[..],
+        @rev_calls[..],
+        @machine_comps[..],
+        @site_arg_offsets[..],
+        @site_args[..],
+        @param_offsets[..],
+        @param_types[..],
+        @static_offsets[..],
+        @static_slots[..],
+        @mutable selected[..],
+        @mutable pending_callee[..],
+        @mutable pending_slot[..],
+        @mutable out_rows[..]
+    );
+    assert_true(written == 2u64);
+    let tr_0_to_1: |ci|::TermTranslateResult = |ci|::translate_const_slot_in_frame(@out_rows[..], written, 0u64, 0u64, 1u64);
+    assert_true(tr_0_to_1.found && tr_0_to_1.target_formal_value == 1u64);
+    let tr_1_to_0: |ci|::TermTranslateResult = |ci|::translate_const_slot_in_frame(@out_rows[..], written, 1u64, 1u64, 0u64);
+    assert_true(tr_1_to_0.found && tr_1_to_0.target_formal_value == 0u64);
+    // Non-forwarded slot 1 on machine 0 does not translate.
+    let tr_miss: |ci|::TermTranslateResult = |ci|::translate_const_slot_in_frame(@out_rows[..], written, 0u64, 1u64, 1u64);
+    assert_true(!tr_miss.found);
+}
+
+// 4. Conflicting incoming transfers into a cycle disqualify a const candidate.
+machine test_conflicting_const_transfer_rejected()
+    satisfies Stage05ComponentsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Self-recursive machine 0 with TWO call sites: site 0 passes slot 0, site 1 passes slot 1.
+    let call_offsets: [u64; 2] = [0u64, 2u64];
+    let site_callees: [u64; 2] = [0u64, 0u64];
+
+    mutable rev_offsets: [u64; 2] = [0u64, 0u64];
+    mutable rev_calls: [|cg|::ReverseCall; 2] = [empty_rev(), empty_rev()];
+    mutable visited: [bool; 1] = [false];
+    mutable stack_node: [u64; 1] = [0u64];
+    mutable stack_edge: [u64; 1] = [0u64];
+    mutable finished: [u64; 1] = [0u64];
+    mutable machine_comps: [u64; 1] = [0u64];
+    mutable comp_sizes: [u64; 1] = [0u64];
+    mutable next_slot: [u64; 1] = [0u64];
+    mutable members: [u64; 1] = [0u64];
+    mutable comps: [|cg|::ComponentInfo; 1] = [empty_comp()];
+    mutable entries: [u64; 1] = [0u64];
+
+    let summary: |cg|::DiscoverSummary = |cg|::discover_components(
+        1u64,
+        @call_offsets[..],
+        @site_callees[..],
+        @mutable rev_offsets[..],
+        @mutable rev_calls[..],
+        @mutable visited[..],
+        @mutable stack_node[..],
+        @mutable stack_edge[..],
+        @mutable finished[..],
+        @mutable machine_comps[..],
+        @mutable comp_sizes[..],
+        @mutable next_slot[..],
+        @mutable members[..],
+        @mutable comps[..],
+        @mutable entries[..]
+    );
+    let site_arg_offsets: [u64; 3] = [0u64, 2u64, 4u64];
+    let site_args: [|ci|::CallArgInfo; 4] = [
+        |ci|::CallArgInfo { is_slot: true, source_slot: 0u64, result_type: 1u64 },
+        |ci|::CallArgInfo { is_slot: true, source_slot: 1u64, result_type: 1u64 },
+        |ci|::CallArgInfo { is_slot: true, source_slot: 1u64, result_type: 1u64 },
+        |ci|::CallArgInfo { is_slot: true, source_slot: 1u64, result_type: 1u64 }
+    ];
+    let param_offsets: [u64; 2] = [0u64, 2u64];
+    let param_types: [u64; 2] = [1u64, 1u64];
+    let static_offsets: [u64; 2] = [0u64, 2u64];
+    let static_slots: [u64; 2] = [0u64, 1u64];
+
+    mutable selected: [u64; 1] = [0u64];
+    mutable pending_callee: [u64; 1] = [0u64];
+    mutable pending_slot: [u64; 1] = [0u64];
+    mutable out_rows: [|ci|::ForwardedConstRow; 2] = [empty_fwd(), empty_fwd()];
+
+    let written: u64 = |ci|::discover_forwarded_consts(
+        summary.component_count,
+        @comps[..],
+        @members[..],
+        @rev_offsets[..],
+        @rev_calls[..],
+        @machine_comps[..],
+        @site_arg_offsets[..],
+        @site_args[..],
+        @param_offsets[..],
+        @param_types[..],
+        @static_offsets[..],
+        @static_slots[..],
+        @mutable selected[..],
+        @mutable pending_callee[..],
+        @mutable pending_slot[..],
+        @mutable out_rows[..]
+    );
+    // Slot 0 conflicted (receives slot 0 on site 0, slot 1 on site 1) -> rejected.
+    // Slot 1 consistently receives slot 1 on both sites -> admitted (1 row).
+    assert_true(written == 1u64);
+    assert_true(out_rows[0u64].slot == 1u64);
+}

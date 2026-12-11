@@ -1,0 +1,775 @@
+// Stage 05 call-graph SCC discovery, reverse CSR construction, unranked-cycle
+// reachability propagation, and invocation-entry classification.
+// 1:1 port of `05_prepared-typed-trees-to-lowered-program/src/components/graph.rs`.
+
+public const NO_COMP: u64 = 18446744073709551615u64;
+
+public const ENTRY_LOOP_HEAD: u64 = 0u64;
+public const ENTRY_RECEIVER: u64 = 1u64;
+public const ENTRY_SUB_LOOP: u64 = 2u64;
+public const ENTRY_SEPARATE: u64 = 3u64;
+public const ENTRY_FORWARD: u64 = 4u64;
+public const ENTRY_FORWARD_PRESERVING_RANK: u64 = 5u64;
+public const ENTRY_NON_TAIL_RANKED: u64 = 6u64;
+
+public data ComponentInfo [copy] {
+    member_start: u64;
+    member_len: u64;
+    cyclic: bool;
+    unranked: bool;
+    reaches_unranked_cycle: bool;
+}
+
+public data ReverseCall [copy] {
+    caller: u64;
+    site_index: u64;
+}
+
+public data DiscoverSummary [copy] {
+    component_count: u64;
+    cyclic_component_count: u64;
+}
+
+data DfsState [copy] {
+    stack_len: u64;
+    finished_len: u64;
+}
+
+data AssignState [copy] {
+    comp_count: u64;
+}
+
+data PopState [copy] {
+    pending_len: u64;
+    size: u64;
+}
+
+public machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= NO_COMP - b {
+        true -> a + b,
+        false -> NO_COMP
+    }
+}
+
+machine zero_u64_step(
+    buf: @mutable [u64],
+    limit: u64,
+    idx: u64
+)
+    terminates?
+{
+    match idx < limit && idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = 0u64;
+            zero_u64_step(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+machine fill_u64_step(
+    buf: @mutable [u64],
+    limit: u64,
+    val: u64,
+    idx: u64
+)
+    terminates?
+{
+    match idx < limit && idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = val;
+            fill_u64_step(buf, limit, val, idx + 1u64)
+        }
+    }
+}
+
+machine clear_bools_step(
+    buf: @mutable [bool],
+    limit: u64,
+    idx: u64
+)
+    terminates?
+{
+    match idx < limit && idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = false;
+            clear_bools_step(buf, limit, idx + 1u64)
+        }
+    }
+}
+
+// Pass 1 of CSR reverse call graph: count incoming edges per callee.
+machine count_reverse_edges_step(
+    site_callees: @[u64],
+    machine_count: u64,
+    reverse_offsets: @mutable [u64],
+    idx: u64
+)
+    terminates?
+{
+    match idx < site_callees.length {
+        false -> {
+        },
+        true -> {
+            let callee: u64 = site_callees[idx];
+            match callee < machine_count && callee + 1u64 < reverse_offsets.length {
+                true -> {
+                    reverse_offsets[callee + 1u64] = sat_add_u64(reverse_offsets[callee + 1u64], 1u64);
+                },
+                false -> {
+                }
+            };
+            count_reverse_edges_step(site_callees, machine_count, reverse_offsets, idx + 1u64)
+        }
+    }
+}
+
+machine prefix_reverse_offsets_step(
+    machine_count: u64,
+    reverse_offsets: @mutable [u64],
+    next_slot: @mutable [u64],
+    idx: u64
+)
+    terminates?
+{
+    match idx < machine_count && idx + 1u64 < reverse_offsets.length && idx < next_slot.length {
+        false -> {
+        },
+        true -> {
+            let cur: u64 = reverse_offsets[idx];
+            reverse_offsets[idx + 1u64] = sat_add_u64(cur, reverse_offsets[idx + 1u64]);
+            next_slot[idx] = cur;
+            prefix_reverse_offsets_step(machine_count, reverse_offsets, next_slot, idx + 1u64)
+        }
+    }
+}
+
+machine scatter_caller_sites_step(
+    caller: u64,
+    site_callees: @[u64],
+    cursor: u64,
+    end_cursor: u64,
+    next_slot: @mutable [u64],
+    reverse_calls: @mutable [ReverseCall]
+)
+    terminates?
+{
+    match cursor < end_cursor && cursor < site_callees.length {
+        false -> {
+        },
+        true -> {
+            let callee: u64 = site_callees[cursor];
+            match callee < next_slot.length {
+                true -> {
+                    let pos: u64 = next_slot[callee];
+                    match pos < reverse_calls.length {
+                        true -> {
+                            reverse_calls[pos] = ReverseCall { caller: caller, site_index: cursor };
+                            next_slot[callee] = sat_add_u64(pos, 1u64);
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            scatter_caller_sites_step(caller, site_callees, cursor + 1u64, end_cursor, next_slot, reverse_calls)
+        }
+    }
+}
+
+machine scatter_reverse_edges_step(
+    call_offsets: @[u64],
+    site_callees: @[u64],
+    machine_count: u64,
+    next_slot: @mutable [u64],
+    reverse_calls: @mutable [ReverseCall],
+    caller: u64
+)
+    terminates?
+{
+    match caller < machine_count && caller + 1u64 < call_offsets.length {
+        false -> {
+        },
+        true -> {
+            scatter_caller_sites_step(caller, site_callees, call_offsets[caller], call_offsets[caller + 1u64], next_slot, reverse_calls);
+            scatter_reverse_edges_step(call_offsets, site_callees, machine_count, next_slot, reverse_calls, caller + 1u64)
+        }
+    }
+}
+
+// Iterative Kosaraju Pass 1 (finish order DFS).
+machine dfs_loop_step(
+    call_offsets: @[u64],
+    site_callees: @[u64],
+    visited: @mutable [bool],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    finished: @mutable [u64],
+    st: DfsState
+) -> DfsState
+    terminates?
+{
+    match st.stack_len == 0u64 {
+        true -> st,
+        false -> {
+            let top: u64 = st.stack_len - 1u64;
+            match top < stack_node.length && top < stack_edge.length {
+                false -> DfsState { stack_len: 0u64, finished_len: st.finished_len },
+                true -> {
+                    let caller: u64 = stack_node[top];
+                    let edge_pos: u64 = stack_edge[top];
+                    let end_pos: u64 = match call_offsets.length > 0u64 && caller < call_offsets.length - 1u64 {
+                        true -> call_offsets[caller + 1u64],
+                        false -> 0u64
+                    };
+                    match edge_pos < end_pos && edge_pos < site_callees.length {
+                        true -> {
+                            stack_edge[top] = edge_pos + 1u64;
+                            let callee: u64 = site_callees[edge_pos];
+                            let next_len: u64 = match callee < visited.length && !visited[callee] {
+                                true -> {
+                                    visited[callee] = true;
+                                    match st.stack_len < stack_node.length && st.stack_len < stack_edge.length && callee < call_offsets.length {
+                                        true -> {
+                                            stack_node[st.stack_len] = callee;
+                                            stack_edge[st.stack_len] = call_offsets[callee];
+                                            st.stack_len + 1u64
+                                        },
+                                        false -> st.stack_len
+                                    }
+                                },
+                                false -> st.stack_len
+                            };
+                            dfs_loop_step(
+                                call_offsets,
+                                site_callees,
+                                visited,
+                                stack_node,
+                                stack_edge,
+                                finished,
+                                DfsState { stack_len: next_len, finished_len: st.finished_len }
+                            )
+                        },
+                        false -> {
+                            let next_fin: u64 = match st.finished_len < finished.length {
+                                true -> {
+                                    finished[st.finished_len] = caller;
+                                    st.finished_len + 1u64
+                                },
+                                false -> st.finished_len
+                            };
+                            dfs_loop_step(
+                                call_offsets,
+                                site_callees,
+                                visited,
+                                stack_node,
+                                stack_edge,
+                                finished,
+                                DfsState { stack_len: top, finished_len: next_fin }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dfs_roots_step(
+    call_offsets: @[u64],
+    site_callees: @[u64],
+    machine_count: u64,
+    visited: @mutable [bool],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    finished: @mutable [u64],
+    root: u64,
+    finished_len: u64
+) -> u64
+    terminates?
+{
+    match root < machine_count && root < visited.length {
+        false -> finished_len,
+        true ->
+            match visited[root] {
+                true -> dfs_roots_step(call_offsets, site_callees, machine_count, visited, stack_node, stack_edge, finished, root + 1u64, finished_len),
+                false -> {
+                    visited[root] = true;
+                    let init_len: u64 = match 0u64 < stack_node.length && 0u64 < stack_edge.length && root < call_offsets.length {
+                        true -> {
+                            stack_node[0u64] = root;
+                            stack_edge[0u64] = call_offsets[root];
+                            1u64
+                        },
+                        false -> 0u64
+                    };
+                    let after: DfsState = dfs_loop_step(
+                        call_offsets,
+                        site_callees,
+                        visited,
+                        stack_node,
+                        stack_edge,
+                        finished,
+                        DfsState { stack_len: init_len, finished_len: finished_len }
+                    );
+                    dfs_roots_step(call_offsets, site_callees, machine_count, visited, stack_node, stack_edge, finished, root + 1u64, after.finished_len)
+                }
+            }
+    }
+}
+
+// Iterative Kosaraju Pass 2 (reverse graph flood-fill in reverse finish order).
+machine push_rev_neighbors_step(
+    reverse_calls: @[ReverseCall],
+    cursor: u64,
+    end_cursor: u64,
+    comp_id: u64,
+    machine_components: @mutable [u64],
+    pending: @mutable [u64],
+    pending_len: u64
+) -> u64
+    terminates?
+{
+    match cursor < end_cursor && cursor < reverse_calls.length {
+        false -> pending_len,
+        true -> {
+            let caller: u64 = reverse_calls[cursor].caller;
+            let next_len: u64 = match caller < machine_components.length && machine_components[caller] == NO_COMP {
+                true -> {
+                    machine_components[caller] = comp_id;
+                    match pending_len < pending.length {
+                        true -> {
+                            pending[pending_len] = caller;
+                            pending_len + 1u64
+                        },
+                        false -> pending_len
+                    }
+                },
+                false -> pending_len
+            };
+            push_rev_neighbors_step(reverse_calls, cursor + 1u64, end_cursor, comp_id, machine_components, pending, next_len)
+        }
+    }
+}
+
+machine flood_comp_step(
+    reverse_offsets: @[u64],
+    reverse_calls: @[ReverseCall],
+    comp_id: u64,
+    machine_components: @mutable [u64],
+    pending: @mutable [u64],
+    st: PopState
+) -> u64
+    terminates?
+{
+    match st.pending_len == 0u64 {
+        true -> st.size,
+        false -> {
+            let top: u64 = st.pending_len - 1u64;
+            match top < pending.length {
+                false -> st.size,
+                true -> {
+                    let m: u64 = pending[top];
+                    let next_len: u64 = match reverse_offsets.length > 0u64 && m < reverse_offsets.length - 1u64 {
+                        true -> push_rev_neighbors_step(reverse_calls, reverse_offsets[m], reverse_offsets[m + 1u64], comp_id, machine_components, pending, top),
+                        false -> top
+                    };
+                    flood_comp_step(
+                        reverse_offsets,
+                        reverse_calls,
+                        comp_id,
+                        machine_components,
+                        pending,
+                        PopState { pending_len: next_len, size: sat_add_u64(st.size, 1u64) }
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine assign_components_step(
+    finished: @[u64],
+    reverse_offsets: @[u64],
+    reverse_calls: @[ReverseCall],
+    machine_components: @mutable [u64],
+    pending: @mutable [u64],
+    comp_sizes: @mutable [u64],
+    remaining: u64,
+    st: AssignState
+) -> u64
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> st.comp_count,
+        false -> {
+            let pos: u64 = remaining - 1u64;
+            let next_count: u64 = match pos < finished.length {
+                false -> st.comp_count,
+                true -> {
+                    let root: u64 = finished[pos];
+                    match root < machine_components.length && machine_components[root] == NO_COMP {
+                        false -> st.comp_count,
+                        true -> {
+                            let comp_id: u64 = st.comp_count;
+                            machine_components[root] = comp_id;
+                            let init_len: u64 = match 0u64 < pending.length {
+                                true -> {
+                                    pending[0u64] = root;
+                                    1u64
+                                },
+                                false -> 0u64
+                            };
+                            let sz: u64 = flood_comp_step(
+                                reverse_offsets,
+                                reverse_calls,
+                                comp_id,
+                                machine_components,
+                                pending,
+                                PopState { pending_len: init_len, size: 0u64 }
+                            );
+                            match comp_id < comp_sizes.length {
+                                true -> {
+                                    comp_sizes[comp_id] = sz;
+                                },
+                                false -> {
+                                }
+                            };
+                            sat_add_u64(comp_id, 1u64)
+                        }
+                    }
+                }
+            };
+            assign_components_step(
+                finished,
+                reverse_offsets,
+                reverse_calls,
+                machine_components,
+                pending,
+                comp_sizes,
+                pos,
+                AssignState { comp_count: next_count }
+            )
+        }
+    }
+}
+
+machine init_components_step(
+    comp_sizes: @[u64],
+    comp_count: u64,
+    next_slot: @mutable [u64],
+    components: @mutable [ComponentInfo],
+    idx: u64,
+    start: u64
+)
+    terminates?
+{
+    match idx < comp_count && idx < comp_sizes.length && idx < next_slot.length && idx < components.length {
+        false -> {
+        },
+        true -> {
+            let sz: u64 = comp_sizes[idx];
+            next_slot[idx] = start;
+            components[idx] = ComponentInfo {
+                member_start: start,
+                member_len: sz,
+                cyclic: sz > 1u64,
+                unranked: false,
+                reaches_unranked_cycle: false
+            };
+            init_components_step(comp_sizes, comp_count, next_slot, components, idx + 1u64, sat_add_u64(start, sz))
+        }
+    }
+}
+
+machine has_self_edge_step(
+    site_callees: @[u64],
+    machine_idx: u64,
+    cursor: u64,
+    end_cursor: u64
+) -> bool
+    terminates?
+{
+    match cursor < end_cursor && cursor < site_callees.length {
+        false -> false,
+        true ->
+            match site_callees[cursor] == machine_idx {
+                true -> true,
+                false -> has_self_edge_step(site_callees, machine_idx, cursor + 1u64, end_cursor)
+            }
+    }
+}
+
+machine scatter_members_step(
+    machine_count: u64,
+    call_offsets: @[u64],
+    site_callees: @[u64],
+    machine_components: @[u64],
+    next_slot: @mutable [u64],
+    members: @mutable [u64],
+    components: @mutable [ComponentInfo],
+    m: u64
+)
+    terminates?
+{
+    match m < machine_count && m < machine_components.length {
+        false -> {
+        },
+        true -> {
+            let c: u64 = machine_components[m];
+            match c < next_slot.length && c < components.length {
+                true -> {
+                    let pos: u64 = next_slot[c];
+                    match pos < members.length {
+                        true -> {
+                            members[pos] = m;
+                            next_slot[c] = sat_add_u64(pos, 1u64);
+                        },
+                        false -> {
+                        }
+                    };
+                    match !components[c].cyclic && m + 1u64 < call_offsets.length {
+                        true -> {
+                            match has_self_edge_step(site_callees, m, call_offsets[m], call_offsets[m + 1u64]) {
+                                true -> {
+                                    components[c].cyclic = true;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                },
+                false -> {
+                }
+            };
+            scatter_members_step(machine_count, call_offsets, site_callees, machine_components, next_slot, members, components, m + 1u64)
+        }
+    }
+}
+
+machine count_cyclic_step(
+    components: @[ComponentInfo],
+    comp_count: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match idx < comp_count && idx < components.length {
+        false -> acc,
+        true ->
+            count_cyclic_step(
+                components,
+                comp_count,
+                idx + 1u64,
+                match components[idx].cyclic {
+                    true -> sat_add_u64(acc, 1u64),
+                    false -> acc
+                }
+            )
+    }
+}
+
+// Discover strongly connected call components via iterative two-pass Kosaraju
+// and populate reverse CSR adjacency (`reverse_offsets`, `reverse_calls`).
+public machine discover_components(
+    machine_count: u64,
+    call_offsets: @[u64],
+    site_callees: @[u64],
+    reverse_offsets: @mutable [u64],
+    reverse_calls: @mutable [ReverseCall],
+    visited: @mutable [bool],
+    stack_node: @mutable [u64],
+    stack_edge: @mutable [u64],
+    finished: @mutable [u64],
+    machine_components: @mutable [u64],
+    comp_sizes: @mutable [u64],
+    next_slot: @mutable [u64],
+    members: @mutable [u64],
+    components: @mutable [ComponentInfo],
+    invocation_entries: @mutable [u64]
+) -> DiscoverSummary
+    terminates?
+{
+    zero_u64_step(reverse_offsets, sat_add_u64(machine_count, 1u64), 0u64);
+    count_reverse_edges_step(site_callees, machine_count, reverse_offsets, 0u64);
+    prefix_reverse_offsets_step(machine_count, reverse_offsets, next_slot, 0u64);
+    scatter_reverse_edges_step(call_offsets, site_callees, machine_count, next_slot, reverse_calls, 0u64);
+
+    clear_bools_step(visited, machine_count, 0u64);
+    let finished_len: u64 = dfs_roots_step(call_offsets, site_callees, machine_count, visited, stack_node, stack_edge, finished, 0u64, 0u64);
+
+    fill_u64_step(machine_components, machine_count, NO_COMP, 0u64);
+    let comp_count: u64 = assign_components_step(
+        finished,
+        reverse_offsets,
+        reverse_calls,
+        machine_components,
+        stack_node,
+        comp_sizes,
+        finished_len,
+        AssignState { comp_count: 0u64 }
+    );
+
+    init_components_step(comp_sizes, comp_count, next_slot, components, 0u64, 0u64);
+    scatter_members_step(machine_count, call_offsets, site_callees, machine_components, next_slot, members, components, 0u64);
+    fill_u64_step(invocation_entries, machine_count, ENTRY_LOOP_HEAD, 0u64);
+
+    DiscoverSummary {
+        component_count: comp_count,
+        cyclic_component_count: count_cyclic_step(components, comp_count, 0u64, 0u64)
+    }
+}
+
+machine all_witnessed_step(
+    members: @[u64],
+    witnessed: @[bool],
+    cursor: u64,
+    end_cursor: u64
+) -> bool
+    terminates?
+{
+    match cursor < end_cursor && cursor < members.length {
+        false -> true,
+        true -> {
+            let m: u64 = members[cursor];
+            match m < witnessed.length && witnessed[m] {
+                false -> false,
+                true -> all_witnessed_step(members, witnessed, cursor + 1u64, end_cursor)
+            }
+        }
+    }
+}
+
+machine edges_reach_unranked_step(
+    site_callees: @[u64],
+    machine_components: @[u64],
+    components: @[ComponentInfo],
+    cursor: u64,
+    end_cursor: u64
+) -> bool
+    terminates?
+{
+    match cursor < end_cursor && cursor < site_callees.length {
+        false -> false,
+        true -> {
+            let callee: u64 = site_callees[cursor];
+            let hit: bool = match callee < machine_components.length {
+                true -> {
+                    let cc: u64 = machine_components[callee];
+                    match cc < components.length {
+                        true -> components[cc].reaches_unranked_cycle,
+                        false -> false
+                    }
+                },
+                false -> false
+            };
+            match hit {
+                true -> true,
+                false -> edges_reach_unranked_step(site_callees, machine_components, components, cursor + 1u64, end_cursor)
+            }
+        }
+    }
+}
+
+machine members_reach_unranked_step(
+    members: @[u64],
+    call_offsets: @[u64],
+    site_callees: @[u64],
+    machine_components: @[u64],
+    components: @[ComponentInfo],
+    cursor: u64,
+    end_cursor: u64
+) -> bool
+    terminates?
+{
+    match cursor < end_cursor && cursor < members.length {
+        false -> false,
+        true -> {
+            let m: u64 = members[cursor];
+            let hit: bool = match m < call_offsets.length {
+                false -> false,
+                true ->
+                    match m + 1u64 < call_offsets.length {
+                        true -> edges_reach_unranked_step(site_callees, machine_components, components, call_offsets[m], call_offsets[m + 1u64]),
+                        false -> false
+                    }
+            };
+            match hit {
+                true -> true,
+                false -> members_reach_unranked_step(members, call_offsets, site_callees, machine_components, components, cursor + 1u64, end_cursor)
+            }
+        }
+    }
+}
+
+// Reverse topological pass: mark unranked cyclic components and propagate reachability.
+machine rank_components_rev_step(
+    members: @[u64],
+    call_offsets: @[u64],
+    site_callees: @[u64],
+    machine_components: @[u64],
+    witnessed: @[bool],
+    components: @mutable [ComponentInfo],
+    remaining: u64
+)
+    terminates?
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            let c: u64 = remaining - 1u64;
+            match c < components.length {
+                true -> {
+                    let info: ComponentInfo = components[c];
+                    let end_m: u64 = sat_add_u64(info.member_start, info.member_len);
+                    let ranked: bool = all_witnessed_step(members, witnessed, info.member_start, end_m);
+                    let unranked: bool = info.cyclic && !ranked;
+                    components[c].unranked = unranked;
+                    components[c].reaches_unranked_cycle = unranked;
+                    let reaches: bool = unranked || members_reach_unranked_step(
+                        members,
+                        call_offsets,
+                        site_callees,
+                        machine_components,
+                        components,
+                        info.member_start,
+                        end_m
+                    );
+                    components[c].reaches_unranked_cycle = reaches;
+                },
+                false -> {
+                }
+            };
+            rank_components_rev_step(members, call_offsets, site_callees, machine_components, witnessed, components, c)
+        }
+    }
+}
+
+public machine rank_components(
+    comp_count: u64,
+    members: @[u64],
+    call_offsets: @[u64],
+    site_callees: @[u64],
+    machine_components: @[u64],
+    witnessed: @[bool],
+    components: @mutable [ComponentInfo]
+)
+    terminates?
+{
+    rank_components_rev_step(members, call_offsets, site_callees, machine_components, witnessed, components, comp_count)
+}
