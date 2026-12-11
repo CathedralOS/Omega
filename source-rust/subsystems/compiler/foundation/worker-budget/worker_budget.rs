@@ -844,15 +844,21 @@ mod tests {
             let doubled: Vec<usize> = data
                 .par_iter()
                 .with_max_len(1)
-                .map_init(|| 2usize, |factor, &x| x * *factor)
+                .map_init(|| 2usize, |factor, &value| value * *factor)
                 .collect();
-            assert_eq!(doubled, (0..100).map(|x| x * 2).collect::<Vec<_>>());
+            assert_eq!(doubled, (0..100).map(|value| value * 2).collect::<Vec<_>>());
 
-            let err: Result<Vec<usize>, usize> = (0..50usize)
+            let collected_result: Result<Vec<usize>, usize> = (0..50usize)
                 .into_par_iter()
-                .map(|x| if x == 17 || x == 33 { Err(x) } else { Ok(x) })
+                .map(|value| {
+                    if value == 17 || value == 33 {
+                        Err(value)
+                    } else {
+                        Ok(value)
+                    }
+                })
                 .collect();
-            assert_eq!(err, Err(17));
+            assert_eq!(collected_result, Err(17));
         });
     }
 
