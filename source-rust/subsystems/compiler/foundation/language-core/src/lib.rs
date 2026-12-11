@@ -20,6 +20,8 @@ pub mod bundled_files;
 pub mod byte_predicates;
 #[path = "catalogs/core_vocabulary/core_vocabulary.rs"]
 pub mod core_vocabulary;
+#[path = "catalogs/cpu_features/cpu_features.rs"]
+pub mod cpu_features;
 #[path = "catalogs/float_operations/float_operations.rs"]
 pub mod float_operations;
 #[path = "catalogs/sealed_intrinsics/sealed_intrinsics.rs"]

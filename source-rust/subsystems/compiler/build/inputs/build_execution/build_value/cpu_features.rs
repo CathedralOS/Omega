@@ -1,4 +1,5 @@
 use build_model::values::BuildTimeValue;
+use language_core::cpu_features::CpuFeatureArchitecture;
 use target::{
     Aarch64TargetFeature, CpuFeature, CpuFeaturePolicy, TargetBaselineFeatures, TargetProfile,
     X86TargetFeature, target_profile_baseline_features,
@@ -76,17 +77,12 @@ fn extract_setting(
         return Err(format!("unknown CPU feature setting `{tag}`"));
     }
     let name = unit_case(feature)?;
-    let feature = match baseline {
-        TargetBaselineFeatures::X86_64(_) => X86TargetFeature::ALL
-            .into_iter()
-            .find(|feature| feature.source_case() == name)
-            .map(CpuFeature::X86_64),
-        TargetBaselineFeatures::Aarch64(_) => Aarch64TargetFeature::ALL
-            .into_iter()
-            .find(|feature| feature.source_case() == name)
-            .map(CpuFeature::Aarch64),
-    }
-    .ok_or_else(|| format!("CPU feature `{name}` is invalid for this target architecture"))?;
+    let architecture = match baseline {
+        TargetBaselineFeatures::X86_64(_) => CpuFeatureArchitecture::X86_64,
+        TargetBaselineFeatures::Aarch64(_) => CpuFeatureArchitecture::Aarch64,
+    };
+    let feature = CpuFeature::from_source_case(architecture, name)
+        .ok_or_else(|| format!("CPU feature `{name}` is invalid for this target architecture"))?;
     let policy = match unit_case(policy)? {
         "Runtime" => CpuFeaturePolicy::Runtime,
         "Guaranteed" => CpuFeaturePolicy::Guaranteed,

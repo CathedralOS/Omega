@@ -129,11 +129,7 @@ pub enum CompilerPrimitive {
 }
 
 /// ISA of an authenticated core CPU capability query.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CpuFeatureArchitecture {
-    X86_64,
-    Aarch64,
-}
+pub use crate::cpu_features::CpuFeatureArchitecture;
 
 /// Portable cache and spin hints with checked memory operands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]

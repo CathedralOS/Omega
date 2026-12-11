@@ -32,7 +32,7 @@ impl CpuFeatureRow {
         &self,
         preset: X86DeploymentClaim,
     ) -> Result<Option<target::TargetCpuFeaturePolicies>, String> {
-        target::TargetCpuFeaturePolicies::for_profile(
+        target::target_cpu_feature_policies(
             self.profile,
             preset.x86_features(self.profile),
             &self.features,
@@ -50,7 +50,7 @@ impl EvaluatedBuildSettings {
             .iter()
             .find(|row| row.profile == profile)
             .map_or(&[][..], |row| row.features.as_slice());
-        target::TargetCpuFeaturePolicies::for_profile(
+        target::target_cpu_feature_policies(
             profile,
             self.x86_deployment_claim.x86_features(profile),
             overrides,
