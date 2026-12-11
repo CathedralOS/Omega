@@ -242,6 +242,19 @@ impl BigInt {
     /// one fixed carrier, the result equals that carrier's semantic-bit result;
     /// no endpoint or padding-width allocation is required.
     pub fn bitwise(&self, other: &Self, operation: IntegerBitwiseOperation) -> Self {
+        if !self.negative
+            && !other.negative
+            && self.magnitude.len() <= 1
+            && other.magnitude.len() <= 1
+        {
+            let left_word = self.magnitude.first().copied().unwrap_or(0);
+            let right_word = other.magnitude.first().copied().unwrap_or(0);
+            return Self::from_u64(match operation {
+                IntegerBitwiseOperation::And => left_word & right_word,
+                IntegerBitwiseOperation::Or => left_word | right_word,
+                IntegerBitwiseOperation::Xor => left_word ^ right_word,
+            });
+        }
         let word_count = self.magnitude.len().max(other.magnitude.len()) + 1;
         let mut left_carry = self.negative;
         let mut right_carry = other.negative;
@@ -356,6 +369,17 @@ impl BigInt {
     pub fn div_rem(&self, other: &Self) -> Option<(Self, Self)> {
         if other.is_zero() {
             return None;
+        }
+        if self.is_zero() {
+            return Some((Self::zero(), Self::zero()));
+        }
+        if other.magnitude.as_slice() == [1] {
+            let quotient = if other.negative {
+                self.negate()
+            } else {
+                self.clone()
+            };
+            return Some((quotient, Self::zero()));
         }
         if let Some(bits) = other.power_of_two_exponent() {
             return Some(self.div_rem_power_of_two(other, bits));
@@ -730,26 +754,49 @@ impl BigRational {
     pub fn from_decimal_str(text: &str) -> Option<Self> {
         let DecimalParts {
             negative,
-            whole,
-            fraction,
+            mut whole,
+            mut fraction,
             fractional_scale,
-            places,
+            mut places,
         } = DecimalParts::parse(text)?;
-        let mut numerator = BigInt::from_decimal_parts(false, whole, fraction)?;
-        let denominator = if fractional_scale {
-            pow10(places)
-        } else {
-            if places != 0 {
-                numerator = numerator.mul(&pow10(places));
+        if fractional_scale && places > 0 {
+            let frac_trimmed = fraction.trim_end_matches('0');
+            let frac_zeros = fraction.len() - frac_trimmed.len();
+            let cancel_frac = frac_zeros.min(places);
+            fraction = &fraction[..fraction.len() - cancel_frac];
+            places -= cancel_frac;
+            if fraction.is_empty() && places > 0 {
+                let whole_trimmed = whole.trim_end_matches('0');
+                let whole_zeros = whole.len() - whole_trimmed.len();
+                let cancel_whole = whole_zeros.min(places);
+                whole = &whole[..whole.len() - cancel_whole];
+                places -= cancel_whole;
             }
-            BigInt::from_u64(1)
+        }
+        let mut numerator = if whole.is_empty() && fraction.is_empty() {
+            BigInt::zero()
+        } else {
+            BigInt::from_decimal_parts(false, whole, fraction)?
         };
-        if negative && !numerator.is_zero() {
+        if numerator.is_zero() {
+            return Some(Self::signed_zero(negative));
+        }
+        if negative {
             numerator.negative = true;
         }
-        let mut value = Self::new(numerator, denominator)?;
-        value.negative_zero = negative && value.numerator.is_zero();
-        Some(value)
+        if fractional_scale && places != 0 {
+            let denominator = pow10(places);
+            Self::new(numerator, denominator)
+        } else {
+            if !fractional_scale && places != 0 {
+                numerator = numerator.mul(&pow10(places));
+            }
+            Some(Self {
+                numerator,
+                denominator: BigInt::from_u64(1),
+                negative_zero: false,
+            })
+        }
     }
 
     pub fn from_integer(value: BigInt) -> Self {
@@ -773,6 +820,30 @@ impl BigRational {
                 self.denominator.clone(),
             )
             .expect("rational denominators are nonzero");
+        }
+        if self.denominator.is_one() {
+            let numerator = self.numerator.mul(&other.denominator).add(&other.numerator);
+            return if numerator.is_zero() {
+                Self::zero()
+            } else {
+                Self {
+                    numerator,
+                    denominator: other.denominator.clone(),
+                    negative_zero: false,
+                }
+            };
+        }
+        if other.denominator.is_one() {
+            let numerator = self.numerator.add(&other.numerator.mul(&self.denominator));
+            return if numerator.is_zero() {
+                Self::zero()
+            } else {
+                Self {
+                    numerator,
+                    denominator: self.denominator.clone(),
+                    negative_zero: false,
+                }
+            };
         }
         let numerator = self
             .numerator
@@ -802,6 +873,30 @@ impl BigRational {
             )
             .expect("rational denominators are nonzero");
         }
+        if self.denominator.is_one() {
+            let numerator = self.numerator.mul(&other.denominator).sub(&other.numerator);
+            return if numerator.is_zero() {
+                Self::zero()
+            } else {
+                Self {
+                    numerator,
+                    denominator: other.denominator.clone(),
+                    negative_zero: false,
+                }
+            };
+        }
+        if other.denominator.is_one() {
+            let numerator = self.numerator.sub(&other.numerator.mul(&self.denominator));
+            return if numerator.is_zero() {
+                Self::zero()
+            } else {
+                Self {
+                    numerator,
+                    denominator: self.denominator.clone(),
+                    negative_zero: false,
+                }
+            };
+        }
         let numerator = self
             .numerator
             .mul(&other.denominator)
@@ -814,14 +909,46 @@ impl BigRational {
         if self.numerator.is_zero() || other.numerator.is_zero() {
             return Self::signed_zero(self.is_negative() != other.is_negative());
         }
-        let mut result = Self::new(
-            self.numerator.mul(&other.numerator),
-            self.denominator.mul(&other.denominator),
-        )
-        .expect("rational denominators are nonzero");
-        result.negative_zero =
-            result.numerator.is_zero() && (self.is_negative() != other.is_negative());
-        result
+        if self.denominator.is_one() && other.denominator.is_one() {
+            return Self {
+                numerator: self.numerator.mul(&other.numerator),
+                denominator: BigInt::from_u64(1),
+                negative_zero: false,
+            };
+        }
+        let g1 = if other.denominator.is_one() {
+            BigInt::from_u64(1)
+        } else {
+            self.numerator.gcd(&other.denominator)
+        };
+        let g2 = if self.denominator.is_one() {
+            BigInt::from_u64(1)
+        } else {
+            other.numerator.gcd(&self.denominator)
+        };
+        let owned_left_num;
+        let owned_right_den;
+        let (left_num, right_den) = if g1.is_one() {
+            (&self.numerator, &other.denominator)
+        } else {
+            owned_left_num = self.numerator.div_rem(&g1).expect("gcd is nonzero").0;
+            owned_right_den = other.denominator.div_rem(&g1).expect("gcd is nonzero").0;
+            (&owned_left_num, &owned_right_den)
+        };
+        let owned_right_num;
+        let owned_left_den;
+        let (right_num, left_den) = if g2.is_one() {
+            (&other.numerator, &self.denominator)
+        } else {
+            owned_right_num = other.numerator.div_rem(&g2).expect("gcd is nonzero").0;
+            owned_left_den = self.denominator.div_rem(&g2).expect("gcd is nonzero").0;
+            (&owned_right_num, &owned_left_den)
+        };
+        Self {
+            numerator: left_num.mul(right_num),
+            denominator: left_den.mul(right_den),
+            negative_zero: false,
+        }
     }
 
     pub fn cmp_value(&self, other: &Self) -> Ordering {
@@ -842,13 +969,52 @@ impl BigRational {
         if other.numerator.is_zero() {
             return None;
         }
-        let mut result = Self::new(
-            self.numerator.mul(&other.denominator),
-            self.denominator.mul(&other.numerator),
-        )?;
-        result.negative_zero =
-            result.numerator.is_zero() && (self.is_negative() != other.is_negative());
-        Some(result)
+        if self.numerator.is_zero() {
+            return Some(Self::signed_zero(self.is_negative() != other.is_negative()));
+        }
+        let result_negative = self.numerator.is_negative() != other.numerator.is_negative();
+        let g1 = self.numerator.gcd(&other.numerator);
+        let g2 = if self.denominator.is_one() || other.denominator.is_one() {
+            BigInt::from_u64(1)
+        } else {
+            self.denominator.gcd(&other.denominator)
+        };
+        let owned_left_num;
+        let owned_right_num;
+        let (left_num, right_num) = if g1.is_one() {
+            (&self.numerator, &other.numerator)
+        } else {
+            owned_left_num = self.numerator.div_rem(&g1).expect("gcd is nonzero").0;
+            owned_right_num = other.numerator.div_rem(&g1).expect("gcd is nonzero").0;
+            (&owned_left_num, &owned_right_num)
+        };
+        let owned_left_den;
+        let owned_right_den;
+        let (left_den, right_den) = if g2.is_one() {
+            (&self.denominator, &other.denominator)
+        } else {
+            owned_left_den = self.denominator.div_rem(&g2).expect("gcd is nonzero").0;
+            owned_right_den = other.denominator.div_rem(&g2).expect("gcd is nonzero").0;
+            (&owned_left_den, &owned_right_den)
+        };
+        let mut numerator = BigInt {
+            negative: result_negative,
+            magnitude: mul_magnitudes(&left_num.magnitude, &right_den.magnitude),
+        }
+        .normalized();
+        if numerator.is_zero() {
+            numerator.negative = false;
+        }
+        let denominator = BigInt {
+            negative: false,
+            magnitude: mul_magnitudes(&left_den.magnitude, &right_num.magnitude),
+        }
+        .normalized();
+        Some(Self {
+            numerator,
+            denominator,
+            negative_zero: false,
+        })
     }
 
     pub fn is_zero(&self) -> bool {

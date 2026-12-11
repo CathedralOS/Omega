@@ -774,6 +774,32 @@ public machine br_from_decimal(
         _ -> |bn|::br_invalid()
     }
 
+    machine count_trailing_zeros(
+        text: @[u8],
+        start: u64,
+        len: u64,
+        limit: u64,
+        acc: u64
+    ) -> u64
+        requires start <= text.length && len <= text.length - start && acc <= len
+        terminates by len - acc
+    {
+        transition acc < len && acc < limit {
+            true -> {
+                let idx: u64 = start + ((len - 1u64) - acc);
+                match idx < text.length {
+                    true ->
+                        match text[idx] == 48u8 {
+                            true -> count_trailing_zeros(text, start, len, limit, acc + 1u64),
+                            _ -> acc
+                        },
+                    _ -> acc
+                }
+            },
+            _ -> acc
+        }
+    }
+
     machine build_rational(
         text: @[u8],
         parts: DecimalParts
@@ -781,11 +807,45 @@ public machine br_from_decimal(
         requires parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start
         requires parts.frac_start <= text.length && parts.frac_len <= text.length - parts.frac_start
     {
-        let n0: |bn|::BigInt = parse_decimal_range(text, parts.whole_start, parts.whole_len, |bn|::bi_zero());
-        let n1: |bn|::BigInt = parse_decimal_range(text, parts.frac_start, parts.frac_len, n0);
+        let cancel_frac: u64 = match parts.fractional_scale && parts.places > 0u64 {
+            true -> count_trailing_zeros(text, parts.frac_start, parts.frac_len, parts.places, 0u64),
+            _ -> 0u64
+        };
+        let eff_frac_len: u64 = match cancel_frac <= parts.frac_len {
+            true -> parts.frac_len - cancel_frac,
+            _ -> 0u64
+        };
+        let places_after_frac: u64 = match cancel_frac <= parts.places {
+            true -> parts.places - cancel_frac,
+            _ -> 0u64
+        };
+        let cancel_whole: u64 = match parts.fractional_scale && eff_frac_len == 0u64 && places_after_frac > 0u64 {
+            true -> count_trailing_zeros(text, parts.whole_start, parts.whole_len, places_after_frac, 0u64),
+            _ -> 0u64
+        };
+        let eff_whole_len: u64 = match cancel_whole <= parts.whole_len {
+            true -> parts.whole_len - cancel_whole,
+            _ -> 0u64
+        };
+        let eff_places: u64 = match cancel_whole <= places_after_frac {
+            true -> places_after_frac - cancel_whole,
+            _ -> 0u64
+        };
+        let n0: |bn|::BigInt = parse_decimal_range(text, parts.whole_start, eff_whole_len, |bn|::bi_zero());
+        let n1: |bn|::BigInt = parse_decimal_range(text, parts.frac_start, eff_frac_len, n0);
+        let eff_parts: DecimalParts = DecimalParts {
+            ok: parts.ok,
+            negative: parts.negative,
+            whole_start: parts.whole_start,
+            whole_len: eff_whole_len,
+            frac_start: parts.frac_start,
+            frac_len: eff_frac_len,
+            fractional_scale: parts.fractional_scale,
+            places: eff_places
+        };
         transition n1.overflow != 0 {
             true -> |bn|::br_invalid(),
-            _ -> scale_rational(n1, parts)
+            _ -> scale_rational(n1, eff_parts)
         }
     }
 
@@ -807,13 +867,13 @@ public machine br_from_decimal(
             true -> |bn|::bi_negate(mag),
             _ -> mag
         };
-        match parts.fractional_scale {
+        match parts.fractional_scale && parts.places != 0u64 {
             true -> {
                 let den: |bn|::BigInt = |bo|::bi_pow10(parts.places);
                 |bn|::br_new(signed_mag, den)
             },
             _ -> {
-                let num: |bn|::BigInt = match parts.places != 0 {
+                let num: |bn|::BigInt = match !parts.fractional_scale && parts.places != 0u64 {
                     true -> |bn|::bi_mul(signed_mag, |bo|::bi_pow10(parts.places)),
                     _ -> signed_mag
                 };
