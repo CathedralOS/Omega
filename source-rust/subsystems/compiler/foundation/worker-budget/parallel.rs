@@ -880,18 +880,22 @@ impl<'a, T: Sync> IndexedParallelIterator for ParChunks<'a, T> {
         let slice = self.slice;
         let chunk_size = self.chunk_size;
         let len = self.len();
-        execute_indexed(len, step, |next_idx, total, step| {
+        execute_indexed(len, step, |next_chunk_index, chunk_count, step| {
             let mut state = init();
             loop {
-                let start = next_idx.fetch_add(step, Ordering::Relaxed);
-                if start >= total {
+                let first_chunk_index = next_chunk_index.fetch_add(step, Ordering::Relaxed);
+                if first_chunk_index >= chunk_count {
                     return;
                 }
-                let end = (start + step).min(total);
-                for idx in start..end {
-                    let lo = idx * chunk_size;
-                    let hi = (lo + chunk_size).min(slice.len());
-                    consumer(&mut state, idx, &slice[lo..hi]);
+                let end_chunk_index = (first_chunk_index + step).min(chunk_count);
+                for chunk_index in first_chunk_index..end_chunk_index {
+                    let first_element_index = chunk_index * chunk_size;
+                    let end_element_index = (first_element_index + chunk_size).min(slice.len());
+                    consumer(
+                        &mut state,
+                        chunk_index,
+                        &slice[first_element_index..end_element_index],
+                    );
                 }
             }
         });
@@ -928,24 +932,24 @@ impl<'a, T: Send> IndexedParallelIterator for ParChunksMut<'a, T> {
         Init: Fn() -> S + Sync,
         F: Fn(&mut S, usize, &'a mut [T]) + Sync,
     {
-        let total_elems = self.slice.len();
+        let element_count = self.slice.len();
         let chunk_size = self.chunk_size;
         let len = self.len();
         let shared = MutSliceRef::new(self.slice);
-        execute_indexed(len, step, |next_idx, total, step| {
+        execute_indexed(len, step, |next_chunk_index, chunk_count, step| {
             let mut state = init();
             loop {
-                let start = next_idx.fetch_add(step, Ordering::Relaxed);
-                if start >= total {
+                let first_chunk_index = next_chunk_index.fetch_add(step, Ordering::Relaxed);
+                if first_chunk_index >= chunk_count {
                     return;
                 }
-                let end = (start + step).min(total);
-                for idx in start..end {
-                    let lo = idx * chunk_size;
-                    let hi = (lo + chunk_size).min(total_elems);
-                    // SAFETY: Chunks `idx * chunk_size .. hi` are strictly disjoint across distinct `idx`.
-                    let chunk = unsafe { shared.range_mut(lo, hi) };
-                    consumer(&mut state, idx, chunk);
+                let end_chunk_index = (first_chunk_index + step).min(chunk_count);
+                for chunk_index in first_chunk_index..end_chunk_index {
+                    let first_element_index = chunk_index * chunk_size;
+                    let end_element_index = (first_element_index + chunk_size).min(element_count);
+                    // SAFETY: Distinct chunk indexes give disjoint element ranges.
+                    let chunk = unsafe { shared.range_mut(first_element_index, end_element_index) };
+                    consumer(&mut state, chunk_index, chunk);
                 }
             }
         });
