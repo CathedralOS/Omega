@@ -5089,7 +5089,7 @@ public machine layout_one_data(
     let init_lfl: u8 = |arena|::TYF_NO_PADDING | |arena|::TYF_ALL_BITS_VALID;
     let is_stub_data: bool = (d.member_count == 0 && d.byte_size > 0) || |icor|::has_stub_members(prog, d);
     transition {
-        is_stub_data -> true,
+        d.mono_origin_decl > 0 || is_stub_data -> true,
         (d.flags & |arena|::FLAG_IS_SUM) != 0 -> layout_one_sum(src, prog, did),
         d.first_member <= |arena|::MAX_MEMBERS && d.member_count <= |arena|::MAX_MEMBERS && d.first_member + d.member_count <= |arena|::MAX_MEMBERS ->
             walk(src, prog, did, d.first_member, d.member_count, 0, 0, 1, 0, init_lfl, 0, 0, 0),

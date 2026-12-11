@@ -874,3 +874,51 @@ machine index_wave2a_ingest_and_termination(
 {
     require_true(test_wave2a_ingest_and_termination(ts, prog));
 }
+
+machine index_applied_record_field_geometry(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Heap<T> { items: [T; 16]; length: u64; } data State { small: Heap<u32>; guard: u64; large: Heap<u64>; tail: u64; }";
+    require_true(|index|::scan_file(source, ts, prog));
+    let declarations: u64 = prog.decl_count;
+    let members: u64 = prog.member_count;
+    let types: u64 = prog.type_count;
+    let small: u16 = prog.members[3].type_id;
+    let large: u16 = prog.members[5].type_id;
+    require_true(small != 0 && large != 0 && small != large && prog.decls[2].byte_size == 224);
+    require_true(prog.members[3].byte_offset == 0 && prog.members[4].byte_offset == 72 && prog.members[5].byte_offset == 80 && prog.members[6].byte_offset == 216);
+
+    require_true(|index|::resolve_layouts(source, prog));
+    require_true(prog.decl_count == declarations && prog.member_count == members && prog.type_count == types);
+    require_true(prog.members[3].type_id == small && prog.members[5].type_id == large);
+
+    let next_source: @[u8] = "data Cell<T> { value: T; } data State { cell: Cell<u8>; }";
+    require_true(|index|::scan_file(next_source, ts, prog));
+    require_true(prog.decls[2].byte_size == 1 && prog.applied_data_layout_count == 1);
+}
+
+machine index_retries_unresolved_applied_field(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "data Heap<T> { items: [U; 16]; length: u64; } data State { small: Heap<u32>; guard: u64; large: Heap<u64>; tail: u64; }";
+    let repaired: @[u8] = "data Heap<T> { items: [T; 16]; length: u64; } data State { small: Heap<u32>; guard: u64; large: Heap<u64>; tail: u64; }";
+    |arena|::reset_program(prog);
+    require_true(|index|::scan_file_in_pkg_deferred(source, |arena|::PKG_ROOT, 0, 0, 0, 0, source.length, ts, prog));
+    let types: u64 = prog.type_count;
+    require_true(prog.decl_count == 2 && prog.member_count == 6 && prog.applied_data_layout_count == 0);
+    require_true(|index|::resolve_batch_layouts(source, prog));
+    require_true(prog.decl_count == 2 && prog.member_count == 6 && prog.type_count == types);
+    require_true(!|index|::resolve_layouts(source, prog));
+    require_true(|index|::resolve_layouts(repaired, prog));
+    require_true(prog.decls[2].byte_size == 224 && prog.applied_data_layout_count == 2);
+}

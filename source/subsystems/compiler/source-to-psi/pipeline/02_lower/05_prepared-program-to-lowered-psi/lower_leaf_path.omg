@@ -639,7 +639,7 @@ machine count_data_leaves_rec(
             true -> m.type_id,
             _ ->
                 match m.type_len > 0 {
-                    true -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len),
+                    true -> indexed_field_type(src, prog, owner_fid, m),
                     _ -> |psi|::TY_NONE
                 }
         };
@@ -732,7 +732,7 @@ public machine resolve_member_ir_ty(
         true -> m.type_id,
         _ ->
             match m.type_len > 0 {
-                true -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len),
+                true -> indexed_field_type(src, prog, owner_fid, m),
                 _ -> |psi|::TY_NONE
             }
     };
@@ -744,6 +744,37 @@ public machine resolve_member_ir_ty(
                 true -> |lcor|::resolve_type_entry_to_psi(prog, tid),
                 _ -> |psi|::TY_NONE
             }
+    }
+}
+
+machine indexed_field_type(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    owner_fid: u64,
+    member: |ptab|::Member
+) -> u16
+    terminates?
+{
+    let authored: u16 = resolve_type_in_file(src, prog, owner_fid, member.type_start, member.type_len);
+    let index: u64 = member.type_id as u64;
+    let concrete: u64 = match index > 0 && index < |arena|::MAX_TYPES {
+        true -> {
+            let entry: |ptab|::TypeEntry = prog.types[index];
+            match entry.kind == |arena|::TYK_RECORD || entry.kind == |arena|::TYK_SUM {
+                true -> entry.decl_id,
+                _ -> 0
+            }
+        },
+        _ -> 0
+    };
+    let applied: bool = match concrete > 0 && concrete <= prog.decl_count && concrete < |arena|::MAX_DECLS {
+        true -> prog.decls[concrete].mono_origin_decl > 0,
+        _ -> false
+    };
+    transition {
+        authored != |psi|::TY_NONE -> authored,
+        applied -> |psi|::TY_DATA_BASE + (concrete as u16),
+        _ -> |psi|::TY_NONE
     }
 }
 
@@ -763,7 +794,7 @@ public machine resolve_variant_member_ty(
         _ -> m.type_id
     };
     let rty: u16 = match m.type_len > 0 && (base_ty == |psi|::TY_NONE || |psi|::type_domain_mask(prog, base_ty) == 0) {
-        true -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len),
+        true -> indexed_field_type(src, prog, owner_fid, m),
         _ -> |psi|::TY_NONE
     };
     match {
@@ -1132,7 +1163,7 @@ public machine find_data_field(
             true -> m.type_id,
             _ ->
                 match m.type_len > 0 {
-                    true -> resolve_type_in_file(src, prog, owner_fid, m.type_start, m.type_len),
+                    true -> indexed_field_type(src, prog, owner_fid, m),
                     _ -> |psi|::TY_NONE
                 }
         };

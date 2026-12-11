@@ -1500,14 +1500,7 @@ public machine lower_act_free_tf_call(
     ) -> u8
         terminates?
     {
-        let mid: u64 = match owner_did > 0 && owner_did < |arena|::MAX_DECLS {
-            true -> prog.decls[owner_did].mono_id,
-            _ -> 0
-        };
-        let sub: |mcor|::TypeSubst = match mid > 0 {
-            true -> |mono|::load_subst(mono, mid),
-            _ -> |mono|::empty_subst()
-        };
+        let sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, owner_did);
         scan_const(sub, 0, |arena|::ACT_PLAN_NONE)
         machine scan_const(
             sub: |mcor|::TypeSubst,
@@ -1540,14 +1533,7 @@ public machine lower_act_free_tf_call(
     ) -> u64
         terminates?
     {
-        let mid: u64 = match owner_did > 0 && owner_did < |arena|::MAX_DECLS {
-            true -> prog.decls[owner_did].mono_id,
-            _ -> 0
-        };
-        let sub: |mcor|::TypeSubst = match mid > 0 {
-            true -> |mono|::load_subst(mono, mid),
-            _ -> |mono|::empty_subst()
-        };
+        let sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, owner_did);
         scan_call(sub, 0)
         machine scan_call(
             sub: |mcor|::TypeSubst,
@@ -2171,14 +2157,7 @@ public machine lower_act_free_tf_call(
         let ok_rp: bool = owner_er.val_id > 0 && (!is_split || exec_er.val_id > 0) && end_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, end_tok) == |lex|::TOK_RPAREN;
         let ready_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, owner_er.type_id));
         let owner_plan: u8 = extract_owner_plan(prog, mono, ready_did);
-        let owner_mid: u64 = match ready_did > 0 && ready_did < |arena|::MAX_DECLS {
-            true -> prog.decls[ready_did].mono_id,
-            _ -> 0
-        };
-        let owner_sub: |mcor|::TypeSubst = match owner_mid > 0 {
-            true -> |mono|::load_subst(mono, owner_mid),
-            _ -> |mono|::empty_subst()
-        };
+        let owner_sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, ready_did);
         let a_ty: u16 = match args_rt.ok {
             true -> args_rt.type_id,
             _ ->
@@ -2746,14 +2725,7 @@ public machine lower_act_free_tf_call(
         let ok_rp: bool = rep_er.val_id > 0 && rep_er.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rep_er.next_tok) == |lex|::TOK_RPAREN;
         let susp_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, own_er.type_id));
         let owner_plan: u8 = extract_owner_plan(prog, mono, susp_did);
-        let owner_mid: u64 = match susp_did > 0 && susp_did < |arena|::MAX_DECLS {
-            true -> prog.decls[susp_did].mono_id,
-            _ -> 0
-        };
-        let owner_sub: |mcor|::TypeSubst = match owner_mid > 0 {
-            true -> |mono|::load_subst(mono, owner_mid),
-            _ -> |mono|::empty_subst()
-        };
+        let owner_sub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, susp_did);
         let a_ty: u16 = match owner_sub.arg_count >= 2 && owner_sub.arg_kinds[0] == |arena|::GPARAM_TYPE {
             true -> owner_sub.arg_types[0],
             _ -> |psi|::TY_NONE
@@ -3201,14 +3173,7 @@ public machine lower_act_free_tf_call(
         let ok_rp: bool = rep_er.val_id > 0 && rep_er.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rep_er.next_tok) == |lex|::TOK_RPAREN;
         let lease_did: u64 = |psi|::data_decl_id(|psi|::strip_domains(prog, l_er.type_id));
         let owner_plan: u8 = extract_owner_plan(prog, mono, lease_did);
-        let lease_mid: u64 = match lease_did > 0 && lease_did < |arena|::MAX_DECLS {
-            true -> prog.decls[lease_did].mono_id,
-            _ -> 0
-        };
-        let lsub: |mcor|::TypeSubst = match lease_mid > 0 {
-            true -> |mono|::load_subst(mono, lease_mid),
-            _ -> |mono|::empty_subst()
-        };
+        let lsub: |mcor|::TypeSubst = |mcor|::concrete_data_subst(prog, mono, lease_did);
         let a_ty: u16 = match lsub.arg_count >= 2 && lsub.arg_kinds[0] == |arena|::GPARAM_TYPE {
             true -> lsub.arg_types[0],
             _ -> |psi|::TY_NONE
