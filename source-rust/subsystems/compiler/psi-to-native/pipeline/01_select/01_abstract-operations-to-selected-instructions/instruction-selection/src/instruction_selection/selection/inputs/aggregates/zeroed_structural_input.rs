@@ -6,10 +6,7 @@ use legalized_operations::{LegalizedScalarInstruction, LegalizedScalarInstructio
 use semantic_vocabulary::{
     IntegerSign, IntegerType, ScalarType, StructuralCaseId, StructuralFieldId,
 };
-use terminal_psi::{
-    StructuralOperationResult, StructuralPathSegment, StructuralTypeDeclaration,
-    find_structural_type,
-};
+use terminal_psi::{StructuralOperationResult, StructuralPathSegment, StructuralTypeDeclaration};
 
 pub(crate) fn home<'a>(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
@@ -86,7 +83,7 @@ pub(crate) fn storage(
             } => {
                 let (carrier, base, elements) =
                     runtime_projection(result.structural_type, path, declarations)?;
-                let carrier_declaration = find_structural_type(declarations, carrier)?;
+                let carrier_declaration = declarations.declaration(carrier).ok()?;
                 let (field_offset, field_width) = case_payload_geometry(
                     carrier_declaration,
                     *case,
@@ -107,10 +104,17 @@ pub(crate) fn storage(
                 continue;
             }
             terminal_semantics::ZeroedStructuralLeaf::ByteArray { path, length } => {
+                if *length == 0 {
+                    continue;
+                }
                 let byte = ScalarType::Integer(IntegerType::new(IntegerSign::Unsigned, 8).ok()?);
+                stores.reserve(usize::try_from(*length).ok()?);
+                let mut element = Vec::with_capacity(path.len() + 1);
+                element.extend_from_slice(path);
+                element.push(StructuralPathSegment::FixedIndex(0));
+                let last_slot = element.len() - 1;
                 for index in (0..*length).rev() {
-                    let mut element = path.clone();
-                    element.push(StructuralPathSegment::FixedIndex(index));
+                    element[last_slot] = StructuralPathSegment::FixedIndex(index);
                     let (offset, width, elements) =
                         primitive_geometry(result.structural_type, &element, byte, declarations)?;
                     if !elements.is_empty() {
@@ -131,7 +135,7 @@ pub(crate) fn storage(
                 if carrier != *structural_type {
                     return None;
                 }
-                let carrier_declaration = find_structural_type(declarations, carrier)?;
+                let carrier_declaration = declarations.declaration(carrier).ok()?;
                 let (zero, tag_type) = carrier_declaration.shape.zero_case()?;
                 if zero.id != *case || tag_type != *scalar_type || !elements.is_empty() {
                     return None;

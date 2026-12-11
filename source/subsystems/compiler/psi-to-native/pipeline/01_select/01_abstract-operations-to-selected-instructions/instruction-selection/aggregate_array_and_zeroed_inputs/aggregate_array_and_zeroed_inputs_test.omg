@@ -1,0 +1,205 @@
+use aggregate_array_and_zeroed_inputs.omg as az;
+
+public trait AggregateArrayAndZeroedInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_scalar_and_structural_array_inputs()
+    satisfies AggregateArrayAndZeroedInputsTests::run
+    crashes? Trap
+{
+    assert_true(|az|::validate_scalar_array_storage(false, true, false, true));
+    assert_true(!|az|::validate_scalar_array_storage(true, true, false, true));
+    assert_true(!|az|::validate_scalar_array_storage(false, true, true, true));
+
+    // Stride alignment: 12-byte element aligned to 8 -> stride 16.
+    assert_true(|az|::compute_aligned_stride(12u64, 8u64) == 16u64);
+    assert_true(|az|::compute_aligned_stride(16u64, 8u64) == 16u64);
+
+    let elem_args: [|az|::StructuralArrayElementSpec; 3] = [
+        |az|::StructuralArrayElementSpec {
+            access: |az|::ACCESS_OWNED,
+            place_id: 1u64,
+            shape_matches: true
+        },
+        |az|::StructuralArrayElementSpec {
+            access: |az|::ACCESS_OWNED,
+            place_id: 2u64,
+            shape_matches: true
+        },
+        |az|::StructuralArrayElementSpec {
+            access: |az|::ACCESS_OWNED,
+            place_id: 3u64,
+            shape_matches: true
+        }
+    ];
+    mutable offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Fixed array [3; 12B align 8] -> offsets 0, 16, 32.
+    let fixed: |az|::StructuralArrayPlan = |az|::plan_structural_array_elements(
+        |az|::ARR_SHAPE_FIXED_ARRAY,
+        3u64,
+        0u64,
+        0u64,
+        12u64,
+        8u64,
+        false,
+        true,
+        99u64,
+        @elem_args[..],
+        @mutable offsets[..]
+    );
+    assert_true(fixed.valid);
+    assert_true(fixed.stride == 16u64);
+    assert_true(fixed.offset_count == 3u64);
+    assert_true(!fixed.has_live_length);
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 16u64 && offsets[2u64] == 32u64);
+
+    // Owned sequence with elements_offset=16, capacity=4 -> offsets 16, 32, 48, live_length=3.
+    let seq: |az|::StructuralArrayPlan = |az|::plan_structural_array_elements(
+        |az|::ARR_SHAPE_OWNED_SEQUENCE,
+        0u64,
+        4u64,
+        16u64,
+        12u64,
+        8u64,
+        false,
+        true,
+        99u64,
+        @elem_args[..],
+        @mutable offsets[..]
+    );
+    assert_true(seq.valid);
+    assert_true(seq.has_live_length && seq.live_length == 3u64);
+    assert_true(offsets[0u64] == 16u64 && offsets[1u64] == 32u64 && offsets[2u64] == 48u64);
+
+    // Aliasing result place (place_id == 2) rejected.
+    let aliased: |az|::StructuralArrayPlan = |az|::plan_structural_array_elements(
+        |az|::ARR_SHAPE_FIXED_ARRAY,
+        3u64,
+        0u64,
+        0u64,
+        12u64,
+        8u64,
+        false,
+        true,
+        2u64,
+        @elem_args[..],
+        @mutable offsets[..]
+    );
+    assert_true(!aliased.valid);
+}
+
+public machine test_zeroed_structural_home_and_leaf_stores()
+    satisfies AggregateArrayAndZeroedInputsTests::run
+    crashes? Trap
+{
+    assert_true(|az|::validate_zeroed_home(false, true, false, true, true));
+    assert_true(!|az|::validate_zeroed_home(false, false, false, true, true));
+
+    let l_rec: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
+        kind: |az|::LEAF_RECORD_FIELD,
+        base_offset: 0u64,
+        field_offset: 0u64,
+        width_bytes: 8u64,
+        has_runtime_elements: false,
+        has_pointer_slots: false,
+        has_descriptor_offset: false,
+        descriptor_offset: 0u64,
+        length_offset: 0u64,
+        case_selector: 0u64,
+        byte_array_length: 0u64,
+        tag_byte_size: 0u64
+    };
+    let l_view: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
+        kind: |az|::LEAF_EMPTY_BYTE_VIEW,
+        base_offset: 0u64,
+        field_offset: 0u64,
+        width_bytes: 0u64,
+        has_runtime_elements: false,
+        has_pointer_slots: false,
+        has_descriptor_offset: true,
+        descriptor_offset: 8u64,
+        length_offset: 16u64,
+        case_selector: 0u64,
+        byte_array_length: 0u64,
+        tag_byte_size: 0u64
+    };
+    let l_bytes: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
+        kind: |az|::LEAF_BYTE_ARRAY,
+        base_offset: 24u64,
+        field_offset: 0u64,
+        width_bytes: 1u64,
+        has_runtime_elements: false,
+        has_pointer_slots: false,
+        has_descriptor_offset: false,
+        descriptor_offset: 0u64,
+        length_offset: 0u64,
+        case_selector: 0u64,
+        byte_array_length: 3u64,
+        tag_byte_size: 0u64
+    };
+    let l_sum: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
+        kind: |az|::LEAF_SUM_SELECTION,
+        base_offset: 32u64,
+        field_offset: 0u64,
+        width_bytes: 0u64,
+        has_runtime_elements: false,
+        has_pointer_slots: false,
+        has_descriptor_offset: false,
+        descriptor_offset: 0u64,
+        length_offset: 0u64,
+        case_selector: 0u64,
+        byte_array_length: 0u64,
+        tag_byte_size: 3u64
+    };
+    let l_skip: |az|::ZeroedLeafSpec = |az|::ZeroedLeafSpec {
+        kind: |az|::LEAF_EMPTY_SCALAR_ARRAY,
+        base_offset: 0u64,
+        field_offset: 0u64,
+        width_bytes: 0u64,
+        has_runtime_elements: false,
+        has_pointer_slots: false,
+        has_descriptor_offset: false,
+        descriptor_offset: 0u64,
+        length_offset: 0u64,
+        case_selector: 0u64,
+        byte_array_length: 0u64,
+        tag_byte_size: 0u64
+    };
+    let leaves: [|az|::ZeroedLeafSpec; 5] = [l_rec, l_view, l_bytes, l_sum, l_skip];
+    let z: |az|::ZeroedStoreOp = |az|::ZeroedStoreOp { byte_offset: 0u64, width_bytes: 0u64 };
+    mutable stores: [|az|::ZeroedStoreOp; 10] = [z, z, z, z, z, z, z, z, z, z];
+    let plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@leaves[..], @mutable stores[..]);
+    assert_true(plan.valid);
+    // 1 (record) + 2 (empty byte view ptr+len) + 3 (rev byte array 26,25,24) + 2 (tag 3B = 2+1) = 8!
+    assert_true(plan.store_count == 8u64);
+    assert_true(stores[0u64].byte_offset == 0u64 && stores[0u64].width_bytes == 8u64);
+    assert_true(stores[1u64].byte_offset == 8u64 && stores[1u64].width_bytes == 8u64);
+    assert_true(stores[2u64].byte_offset == 16u64 && stores[2u64].width_bytes == 8u64);
+    assert_true(stores[3u64].byte_offset == 26u64 && stores[3u64].width_bytes == 1u64);
+    assert_true(stores[4u64].byte_offset == 25u64 && stores[4u64].width_bytes == 1u64);
+    assert_true(stores[5u64].byte_offset == 24u64 && stores[5u64].width_bytes == 1u64);
+    assert_true(stores[6u64].byte_offset == 32u64 && stores[6u64].width_bytes == 2u64);
+    assert_true(stores[7u64].byte_offset == 34u64 && stores[7u64].width_bytes == 1u64);
+
+    // Typed empty view is rejected (needs layout owner).
+    let l_bad: [|az|::ZeroedLeafSpec; 1] = [|az|::ZeroedLeafSpec { kind: |az|::LEAF_EMPTY_TYPED_VIEW, base_offset: 0u64, field_offset: 0u64, width_bytes: 0u64, has_runtime_elements: false, has_pointer_slots: false, has_descriptor_offset: false, descriptor_offset: 0u64, length_offset: 0u64, case_selector: 0u64, byte_array_length: 0u64, tag_byte_size: 0u64, }];
+    let bad_plan: |az|::ZeroedStorePlan = |az|::plan_zeroed_stores(@l_bad[..], @mutable stores[..]);
+    assert_true(!bad_plan.valid);
+}
