@@ -10,6 +10,7 @@ public data ProgramArena {
     file_count: u64; // Always <= 255.
     imports: [|ptab|::Import; 512]; // :ProgramSentinelZero â€” live entries 1..=import_count.
     import_count: u64; // Always <= 511.
+    fixed_data_layout: [bool; 4096]; // Complete indexed record geometry, independent of provider selection.
     decls: [|ptab|::Decl; 4096]; // :ProgramSentinelZero â€” live entries 1..=decl_count.
     first_child_start: [u64; 4096]; // Earliest direct nested machine `name_start` per DeclId (0 if none), O(1) effective_body_len.
     decl_count: u64; // Always <= 4095.

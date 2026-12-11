@@ -3564,13 +3564,14 @@ machine layout_geometry(
         _ -> ty
     };
     let nominal: bool = rt.ok && |psi|::is_data_type(layout_subject);
-    let refreshed: bool = match nominal {
-        true -> |ldin|::refresh_data_layout_with_prov(src, prog, prov, |psi|::data_decl_id(layout_subject)),
+    let did: u64 = |psi|::data_decl_id(layout_subject);
+    let layout_ready: bool = match nominal && did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
+        true -> prog.fixed_data_layout[did] || |ldin|::refresh_data_layout_with_prov(src, prog, prov, did),
         _ -> false
     };
     let array: bool = ty == |psi|::TY_ARRAY;
     transition {
-        !rt.ok || (require_selected_layout && nominal && !refreshed) || |psi|::is_erased_type(prog, rt.type_id) -> |mcor|::ConstEvalRes { ok: false, val: 0 },
+        !rt.ok || (require_selected_layout && nominal && !layout_ready) || |psi|::is_erased_type(prog, rt.type_id) -> |mcor|::ConstEvalRes { ok: false, val: 0 },
         array && (elem == |psi|::TY_ARRAY || elem == |psi|::TY_NONE || |psi|::is_erased_type(prog, rt.elem_type)) -> |mcor|::ConstEvalRes { ok: false, val: 0 },
         _ -> {
             let qv: u64 = match is_sz {
@@ -6603,25 +6604,36 @@ public machine lower_simple_atom(
     ) -> LayoutInitializer
         terminates?
     {
-        transition has_layout_query(src, prog, prog.mods.active_fid, tokens, base, 1) {
-            true ->
-                LayoutInitializer {
-                    found: true,
-                    value: fold_layout_initializer(src, prog, mono, prov, tokens, base, 1, |lex|::TOK_PLUS, 0, |lex|::TOK_EOF)
-                },
-            _ -> {
-                let reference: LayoutReference = read_layout_reference(src, prog, prog.mods.active_fid, tokens, base, 1);
+        let reference: LayoutReference = read_layout_reference(src, prog, prog.mods.active_fid, tokens, base, 1);
+        let leading_ref: bool = reference.decl > 0 && |lcor|::tok_kind(tokens, 2) != |lex|::TOK_COLON2;
+        transition {
+            leading_ref -> {
                 mutable frames: [LayoutFrame; 8];
                 let resolved: LayoutInitializer = descend_layout_reference(src, prog, mono, prov, reference, 0, @mutable frames);
-                transition resolved.found && resolved.value.ok {
-                    true ->
+                transition {
+                    resolved.found && resolved.value.ok ->
                         LayoutInitializer {
                             found: true,
                             value: next_layout_term(src, prog, mono, prov, tokens, base, reference.next, resolved.value, |lex|::TOK_EOF)
                         },
+                    resolved.found -> resolved,
+                    has_layout_query(src, prog, prog.mods.active_fid, tokens, base, 1) ->
+                        LayoutInitializer {
+                            found: true,
+                            value: fold_layout_initializer(src, prog, mono, prov, tokens, base, 1, |lex|::TOK_PLUS, 0, |lex|::TOK_EOF)
+                        },
                     _ -> resolved
                 }
-            }
+            },
+            has_layout_query(src, prog, prog.mods.active_fid, tokens, base, 1) ->
+                LayoutInitializer {
+                    found: true,
+                    value: fold_layout_initializer(src, prog, mono, prov, tokens, base, 1, |lex|::TOK_PLUS, 0, |lex|::TOK_EOF)
+                },
+            _ -> LayoutInitializer {
+                    found: false,
+                    value: |mcor|::ConstEvalRes { ok: false, val: 0 }
+                }
         }
     }
 
@@ -6737,8 +6749,14 @@ public machine lower_simple_atom(
             true -> |lex|::TOK_RBRACE,
             _ -> |lex|::TOK_EOF
         };
-        transition has_layout_query(src, prog, file, tokens, base, first) {
-            true -> {
+        let next: LayoutReference = read_layout_reference(src, prog, file, tokens, base, first);
+        let leading_ref: bool = next.decl > 0 && |lcor|::tok_kind(tokens, first + 1) != |lex|::TOK_COLON2;
+        transition {
+            leading_ref -> {
+                frames[depth] = LayoutFrame { reference: reference, resume: next.next };
+                descend_layout_reference(src, prog, mono, prov, next, depth + 1, frames)
+            },
+            has_layout_query(src, prog, file, tokens, base, first) -> {
                 let saved: u64 = prog.mods.active_fid;
                 prog.mods.active_fid = file;
                 let value: |mcor|::ConstEvalRes = fold_layout_initializer(src, prog, mono, prov, tokens, base, first, |lex|::TOK_PLUS, 0, end);
@@ -6746,11 +6764,10 @@ public machine lower_simple_atom(
                 prog.mods.active_fid = saved;
                 resume_layout_reference(src, prog, mono, prov, depth, frames, verified)
             },
-            _ -> {
-                let next: LayoutReference = read_layout_reference(src, prog, file, tokens, base, first);
-                frames[depth] = LayoutFrame { reference: reference, resume: next.next };
-                descend_layout_reference(src, prog, mono, prov, next, depth + 1, frames)
-            }
+            _ -> LayoutInitializer {
+                    found: false,
+                    value: |mcor|::ConstEvalRes { ok: false, val: 0 }
+                }
         }
     }
 
