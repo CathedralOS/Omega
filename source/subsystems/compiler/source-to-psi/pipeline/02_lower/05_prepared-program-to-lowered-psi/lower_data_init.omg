@@ -508,43 +508,60 @@ machine literal_extent_value(
     src: @[u8],
     prog: @|pops|::ProgramArena,
     start: u64,
-    end: u64
+    end: u64,
+    expected_ty: u16
 ) -> |mcor|::ConstEvalRes
     requires start < end, end <= src.length
     terminates?
 {
-    let literal: |lex|::ParsedInt = |lex|::parse_int_span(src, start, end - start);
-    transition literal.ok {
-        true -> |mcor|::ConstEvalRes {
-                ok: literal.suf_kind == |lex|::INT_SUF_NONE || literal.suf_kind == |lex|::INT_SUF_U64,
-                val: literal.val
-            },
-        _ -> {
-            mutable tokens: |lex|::SmallTokenStream;
-            let numeric: bool = |lex|::lex_slice_small(@src[start..end], @mutable tokens) && numeric_tokens(@tokens, 1);
-            let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
-            match numeric {
-                true -> |mcor|::eval_scalar_const(src, prog, start, end - start, @empty, |psi|::TY_U64),
-                _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
-            }
-        }
+    mutable tokens: |lex|::SmallTokenStream;
+    let text: @[u8] = @src[start..end];
+    let ty: u16 = match |lex|::lex_slice_small(text, @mutable tokens) {
+        true -> numeric_carrier(text, @tokens, 1, expected_ty),
+        _ -> |psi|::TY_NONE
+    };
+    let empty: |mcor|::TypeSubst = |mcor|::empty_subst();
+    transition ty != |psi|::TY_NONE {
+        true -> |mcor|::eval_scalar_const(src, prog, start, end - start, @empty, ty),
+        _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
     }
-    machine numeric_tokens(
+    machine numeric_carrier(
+        src: @[u8],
         tokens: @|lex|::SmallTokenStream,
-        i: u64
-    ) -> bool
+        i: u64,
+        ty: u16
+    ) -> u16
         terminates?
     {
         transition {
-            i > tokens.count -> true,
+            i > tokens.count ->
+                match ty == |psi|::TY_NONE {
+                    true -> |psi|::TY_U64,
+                    _ -> ty
+                },
             i < 128 -> {
-                let k: u16 = tokens.tokens[i].kind;
-                match k == |lex|::TOK_INT || k == |lex|::TOK_LPAREN || k == |lex|::TOK_RPAREN || |lcor|::contract_arithmetic_operator(k) {
-                    true -> numeric_tokens(tokens, i + 1),
-                    _ -> false
+                let tok: |lex|::Token = tokens.tokens[i];
+                match tok.kind == |lex|::TOK_INT {
+                    true -> {
+                        let literal: |lex|::ParsedInt = |lex|::parse_int_span(src, tok.start, tok.len);
+                        let declared: u16 = |lcor|::suffix_to_type(literal.suf_kind);
+                        let carrier: u16 = match ty == |psi|::TY_NONE {
+                            true -> declared,
+                            _ -> ty
+                        };
+                        match literal.ok && (literal.suf_kind == |lex|::INT_SUF_NONE || (declared != |psi|::TY_NONE && declared == carrier)) {
+                            true -> numeric_carrier(src, tokens, i + 1, carrier),
+                            _ -> |psi|::TY_NONE
+                        }
+                    },
+                    _ ->
+                        match tok.kind == |lex|::TOK_LPAREN || tok.kind == |lex|::TOK_RPAREN || |lcor|::contract_arithmetic_operator(tok.kind) {
+                            true -> numeric_carrier(src, tokens, i + 1, ty),
+                            _ -> |psi|::TY_NONE
+                        }
                 }
             },
-            _ -> false
+            _ -> |psi|::TY_NONE
         }
     }
 }
@@ -761,7 +778,7 @@ public machine refresh_data_layout_with_prov(
                 };
                 let esz: u64 = |psi|::scalar_byte_size(ety);
                 let eal: u64 = |psi|::scalar_align(ety);
-                let count: |mcor|::ConstEvalRes = eval_prov_const_expr(src, prog, prov, fid, semi + 1, e, 0);
+                let count: |mcor|::ConstEvalRes = eval_prov_const_expr(src, prog, prov, fid, semi + 1, e, 0, |psi|::TY_NONE);
                 let stride: u64 = match eal > 1 {
                     true -> |arena|::align_up(esz, eal),
                     _ -> esz
@@ -810,7 +827,8 @@ public machine refresh_data_layout_with_prov(
         fid: u64,
         s0: u64,
         e0: u64,
-        depth: u64
+        depth: u64,
+        expected_ty: u16
     ) -> |mcor|::ConstEvalRes
         terminates?
     {
@@ -827,8 +845,8 @@ public machine refresh_data_layout_with_prov(
         transition depth < 8 && s < e && e <= src.length {
             true ->
                 match (src[s] >= 48 && src[s] <= 57) || src[s] == 40 {
-                    true -> literal_extent_value(src, prog, s, e),
-                    _ -> eval_call_const(src, prog, prov, fid, s, e, depth)
+                    true -> literal_extent_value(src, prog, s, e, expected_ty),
+                    _ -> eval_call_const(src, prog, prov, fid, s, e, depth, expected_ty)
                 },
             _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         }
@@ -840,7 +858,8 @@ public machine refresh_data_layout_with_prov(
         fid: u64,
         s: u64,
         e: u64,
-        depth: u64
+        depth: u64,
+        expected_ty: u16
     ) -> |mcor|::ConstEvalRes
         requires depth < 8, s < e, e <= src.length
         terminates?
@@ -855,8 +874,8 @@ public machine refresh_data_layout_with_prov(
         transition has_parens && ne > s {
             true ->
                 match cc >= s && cc < 1000000000 && cc + 2 < ne {
-                    true -> eval_bnd_call(src, prog, prov, fid, s, cc - s, cc + 2, ne - (cc + 2), depth),
-                    _ -> eval_fn_call(src, prog, prov, fid, s, ne - s, depth)
+                    true -> eval_bnd_call(src, prog, prov, fid, s, cc - s, cc + 2, ne - (cc + 2), depth, expected_ty),
+                    _ -> eval_fn_call(src, prog, prov, fid, s, ne - s, depth, expected_ty)
                 },
             _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
         }
@@ -884,13 +903,14 @@ public machine refresh_data_layout_with_prov(
         fid: u64,
         ns: u64,
         nl: u64,
-        depth: u64
+        depth: u64,
+        expected_ty: u16
     ) -> |mcor|::ConstEvalRes
         requires depth < 8
         terminates?
     {
         let mdid: u64 = |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_MACHINE, false, ns, nl);
-        eval_extent_body(src, prog, prov, fid, mdid, depth)
+        eval_extent_body(src, prog, prov, fid, mdid, depth, expected_ty)
     }
     machine eval_bnd_call(
         src: @[u8],
@@ -901,7 +921,8 @@ public machine refresh_data_layout_with_prov(
         bl: u64,
         os: u64,
         ol: u64,
-        depth: u64
+        depth: u64,
+        expected_ty: u16
     ) -> |mcor|::ConstEvalRes
         requires depth < 8
         terminates?
@@ -921,7 +942,7 @@ public machine refresh_data_layout_with_prov(
             },
             _ -> 0
         };
-        eval_extent_body(src, prog, prov, fid, impl_did, depth)
+        eval_extent_body(src, prog, prov, fid, impl_did, depth, expected_ty)
     }
     machine eval_extent_body(
         src: @[u8],
@@ -929,7 +950,8 @@ public machine refresh_data_layout_with_prov(
         prov: @|ptab|::ProviderTable,
         fid: u64,
         did: u64,
-        depth: u64
+        depth: u64,
+        expected_ty: u16
     ) -> |mcor|::ConstEvalRes
         requires depth < 8
         terminates?
@@ -939,9 +961,10 @@ public machine refresh_data_layout_with_prov(
                 let callee: |ptab|::Decl = prog.decls[did];
                 let file: u64 = |lali|::effective_decl_fid(prog, did, fid);
                 let result_type: u16 = |llfp|::resolve_type_in_file(src, prog, file, callee.ret_type_start, callee.ret_type_len);
-                match callee.kind == |arena|::DECL_MACHINE && callee.param_count == 0 && callee.gparam_count == 0 && result_type == |psi|::TY_U64
-                        && callee.body_len > 0 && callee.body_start <= src.length && callee.body_len <= src.length - callee.body_start {
-                    true -> eval_prov_const_expr(src, prog, prov, file, callee.body_start, callee.body_start + callee.body_len, depth + 1),
+                match callee.kind == |arena|::DECL_MACHINE && callee.param_count == 0 && callee.gparam_count == 0 && result_type != |psi|::TY_BOOL
+                        && |psi|::int_bit_width(result_type) > 0 && (expected_ty == |psi|::TY_NONE || expected_ty == result_type) && callee.body_len > 0
+                        && callee.body_start <= src.length && callee.body_len <= src.length - callee.body_start {
+                    true -> eval_prov_const_expr(src, prog, prov, file, callee.body_start, callee.body_start + callee.body_len, depth + 1, result_type),
                     _ -> |mcor|::ConstEvalRes { ok: false, val: 0 }
                 }
             },
