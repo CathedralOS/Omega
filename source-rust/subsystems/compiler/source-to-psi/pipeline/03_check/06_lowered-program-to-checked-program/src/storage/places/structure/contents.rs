@@ -232,10 +232,7 @@ impl<'a> Storage<'a> {
                 // A borrowed formal has the same backing as its incoming
                 // loan. Use that backing for reads and overlapping writes.
                 let backed = self.backing(references, &leaf, block, 0, concerns)?;
-                self.forming().observations[index(block.get())]
-                    .at_entry
-                    .entry(backed.place)
-                    .or_insert(value);
+                self.forming().observations[index(block.get())].record_entry(backed.place, value);
             }
         }
         Ok(())

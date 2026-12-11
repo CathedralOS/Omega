@@ -202,9 +202,12 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
         return Ok(());
     }
     let mut site_counts = elaboration.tables.machines.map(|_, tables| {
-        let mut counts = std::collections::BTreeMap::new();
+        let mut counts: Vec<(InvocationSite, usize)> = Vec::new();
         for call in tables.invocations.values() {
-            *counts.entry(call.site).or_insert(0usize) += 1;
+            match counts.binary_search_by_key(&call.site, |(site, _)| *site) {
+                Ok(pos) => counts[pos].1 += 1,
+                Err(pos) => counts.insert(pos, (call.site, 1)),
+            }
         }
         counts
     });
@@ -223,8 +226,12 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
         })?;
         let existing = site_counts
             .get(id)
-            .and_then(|counts| counts.get(&site))
-            .copied()
+            .and_then(|counts| {
+                counts
+                    .binary_search_by_key(&site, |(key, _)| *key)
+                    .ok()
+                    .map(|pos| counts[pos].1)
+            })
             .unwrap_or(0);
         if existing != 0 {
             if existing != 1 {
@@ -262,10 +269,11 @@ pub(crate) fn materialize(elaboration: &mut Elaboration) -> Checked<()> {
             &elaboration.module.types.structural_types,
         );
         let actual = intern_actual(&type_index, caller, tables, &cleanup.subject)?;
-        site_counts
-            .get_mut(id)
-            .expect("the machine was indexed")
-            .insert(site, 1);
+        let counts = site_counts.get_mut(id).expect("the machine was indexed");
+        match counts.binary_search_by_key(&site, |(key, _)| *key) {
+            Ok(pos) => counts[pos].1 = 1,
+            Err(pos) => counts.insert(pos, (site, 1)),
+        }
         let invocation = tables.invocations.push(InvocationRow {
             site,
             callee: Callee::Declared(semantic_vocabulary::TargetMachineCallable::Machine(

@@ -133,7 +133,6 @@ use reaching::{
     Asked, BlockObservations, BoundaryDepth, BytePredicateState, EntryFallback, Initialization,
     Observations, ObservedRead, QueryKind, Reached, ReachingKey, Shape, Supply, case_selection,
 };
-use std::collections::BTreeMap;
 use terminal_semantics::descriptor_results::DescriptorAnalysis;
 
 fn index(raw: u64) -> usize {

@@ -526,11 +526,16 @@ impl<'a> Storage<'a> {
         } else {
             rebase_depth
         };
-        if let Some(key) = &key
-            && let Some(&address) = budget.keys.get(key)
-        {
-            return Ok(Supply::transfer(address).within(projection));
-        }
+        let key_slot = match &key {
+            Some(key) => match budget
+                .keys
+                .binary_search_by(|(existing, _)| existing.cmp(key))
+            {
+                Ok(pos) => return Ok(Supply::transfer(budget.keys[pos].1).within(projection)),
+                Err(pos) => Some(pos),
+            },
+            None => None,
+        };
         let address = budget.add_equation();
         if budget.initialization == Initialization::WholeArray
             && resolved.single_place().is_none()
@@ -539,8 +544,8 @@ impl<'a> Storage<'a> {
             budget.add_supply(address, Supply::Direct(Reached::Unestablished));
             return Ok(Supply::transfer(address));
         }
-        if let Some(key) = key {
-            budget.keys.insert(key, address);
+        if let (Some(key), Some(pos)) = (key, key_slot) {
+            budget.keys.insert(pos, (key, address));
         }
         // A real cleanup epoch can end this observation before operation
         // stores do. Feed that result into the same equation graph so shared
@@ -667,7 +672,7 @@ impl<'a> Storage<'a> {
                     && budget.observations == Observations::All
                     && let Asked::Contents(leaf) = asked
                     && !budget.crossed_entries[index(block.get())]
-                    && let Some(&entry) = self.observations[index(block.get())].at_entry.get(leaf)
+                    && let Some(entry) = self.observations[index(block.get())].entry_value(leaf)
                     && self.graph.dominates(
                         ProgramPoint::BlockEntry(block),
                         budget.used.ok_or_else(|| {

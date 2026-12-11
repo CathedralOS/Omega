@@ -261,7 +261,7 @@ struct CleanupEntry {
 }
 struct CleanupCohorts {
     by_loan: Vec<Vec<(usize, usize, EdgeId, u32, usize)>>,
-    by_action: std::collections::BTreeMap<(EdgeId, u32), Vec<CleanupEntry>>,
+    by_action: Vec<((EdgeId, u32), Vec<CleanupEntry>)>,
 }
 struct FormedLoans {
     loans: Vec<Formed>,
@@ -495,6 +495,38 @@ pub(crate) fn reference_graph_with_generic_calls<'r>(
     let contains = |root| {
         terminal_psi::structural_type_has_borrowed_storage_by(|id| module.structural_type(id), root)
     };
+    let callee_publishes_sum_write = |callee_id| {
+        let Some(callee) = module.machine(callee_id) else {
+            return false;
+        };
+        if callee.blocks.is_empty() {
+            return false;
+        }
+        let Some(writes) = callee.contract.published_writes.as_ref() else {
+            return false;
+        };
+        writes.iter().any(|(ordinal, fields)| {
+            let Some((terminal_psi::BoundaryParameterKind::Structural, position)) =
+                callee.contract.write_formal(*ordinal)
+            else {
+                return false;
+            };
+            let Some(formal) = callee.structural_parameters.get(position) else {
+                return false;
+            };
+            let path: Vec<_> = fields
+                .iter()
+                .copied()
+                .map(semantic_vocabulary::CanonicalStructuralPathSegment::Field)
+                .collect();
+            terminal_semantics::canonical_structural_path_tip(
+                module.types.structural_types.iter(),
+                formal.structural_type,
+                &path,
+            )
+            .is_some_and(|decl| decl.shape.sum_cases().is_some())
+        })
+    };
     let demanded = lowered
         .result
         .structural()
@@ -522,37 +554,8 @@ pub(crate) fn reference_graph_with_generic_calls<'r>(
                         | terminal_psi::OperationKind::EstablishElementView { .. }
                         | terminal_psi::OperationKind::EstablishMutableElementView { .. }
                         | terminal_psi::OperationKind::ReleaseReference { .. }
-                ) || terminal_psi::direct_call_parts(&operation.kind).is_some_and(|call| {
-                    module.machine(call.callee).is_some_and(|callee| {
-                        !callee.blocks.is_empty()
-                            && callee.contract.published_writes.as_ref().is_some_and(|writes| {
-                                writes.iter().any(|(ordinal, fields)| {
-                                    let Some((
-                                        terminal_psi::BoundaryParameterKind::Structural,
-                                        position,
-                                    )) = callee.contract.write_formal(*ordinal)
-                                    else {
-                                        return false;
-                                    };
-                                    let Some(formal) = callee.structural_parameters.get(position)
-                                    else {
-                                        return false;
-                                    };
-                                    let path: Vec<_> = fields
-                                        .iter()
-                                        .copied()
-                                        .map(semantic_vocabulary::CanonicalStructuralPathSegment::Field)
-                                        .collect();
-                                    terminal_semantics::canonical_structural_path_tip(
-                                        module.types.structural_types.iter(),
-                                        formal.structural_type,
-                                        &path,
-                                    )
-                                    .is_some_and(|decl| decl.shape.sum_cases().is_some())
-                                })
-                            })
-                    })
-                })
+                ) || terminal_psi::direct_call_parts(&operation.kind)
+                    .is_some_and(|call| callee_publishes_sum_write(call.callee))
             })
         });
     if !demanded {
@@ -837,7 +840,7 @@ impl<'a> super::Storage<'a> {
             self.retain_projected_callables(module, &mut formed, &active_loans)?;
         self.retain_ancestors(&mut formed)?;
         let post_loans = PostRetentionLoanIndex::build(&formed, active_loans.by_obligation());
-        let mut cleanup_flow = std::collections::BTreeMap::new();
+        let mut cleanup_flow: Vec<((EdgeId, u32), DescriptorFlowStep)> = Vec::new();
         if formed.iter().any(|loan| loan.lifetime.is_some()) {
             for block in &self.lowered.blocks {
                 let position = (
@@ -878,11 +881,12 @@ impl<'a> super::Storage<'a> {
                                     },
                                 )
                                 .map_err(|error| graph_refusal(module, error))?;
-                            cleanup_flow.insert((edge, ordinal), effect);
+                            cleanup_flow.push(((edge, ordinal), effect));
                         }
                     }
                 }
             }
+            cleanup_flow.sort_by_key(|(key, _)| *key);
         }
         let cleanup_cohorts = self.cleanup_cohorts(&formed, &cleanup_flow, &header_ends)?;
         let mut prepared =
@@ -908,8 +912,10 @@ impl<'a> super::Storage<'a> {
                 )?
                 .or_else(|| {
                     escaped_callables
-                        .get(&at)
-                        .map(|&edge| (edge, LoanConflict::ReleaseBeforeChildren, None))
+                        .get(at)
+                        .copied()
+                        .flatten()
+                        .map(|edge| (edge, LoanConflict::ReleaseBeforeChildren, None))
                 });
 
             let exclusive = loan.access.is_exclusive();

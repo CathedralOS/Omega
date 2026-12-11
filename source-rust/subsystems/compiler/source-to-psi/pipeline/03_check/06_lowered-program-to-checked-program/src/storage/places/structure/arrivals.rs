@@ -63,11 +63,12 @@ impl Storage<'_> {
             }
         };
         let mut pending = vec![self.argument(view, concerns)?];
-        let mut seen = std::collections::BTreeSet::new();
+        let mut seen = Vec::new();
         let mut entered = false;
         while let Some(place) = pending.pop() {
-            if !seen.insert(place.clone()) {
-                continue;
+            match seen.binary_search(&place) {
+                Ok(_) => continue,
+                Err(pos) => seen.insert(pos, place.clone()),
             }
             let Some(selected) = element_of(&place) else {
                 return Ok(false);

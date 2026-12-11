@@ -12,7 +12,6 @@
 use super::site_effects::ActiveLoanIndex;
 use super::*;
 use semantic_vocabulary::{BlockId, CanonicalStructuralPathSegment, PlaceId, ScalarType, ValueId};
-use std::collections::{BTreeMap, BTreeSet};
 use terminal_psi::{
     Operation, OperationKind, RecordFieldValue, StructuralAccess, StructuralArgument,
     StructuralPathSegment, TerminalMachine, TerminalModule, Terminator,
@@ -20,6 +19,40 @@ use terminal_psi::{
 use terminal_semantics::descriptor_lifetimes::{
     DescriptorLifetime, DescriptorLocation, DescriptorPathSegment, DescriptorPosition,
 };
+
+#[derive(Clone, PartialEq, Eq)]
+struct SortedSet<T>(Vec<T>);
+
+impl<T> Default for SortedSet<T> {
+    fn default() -> Self {
+        Self(Vec::new())
+    }
+}
+
+impl<T: Ord> SortedSet<T> {
+    fn insert(&mut self, value: T) -> bool {
+        match self.0.binary_search(&value) {
+            Ok(_) => false,
+            Err(pos) => {
+                self.0.insert(pos, value);
+                true
+            }
+        }
+    }
+
+    fn iter(&self) -> std::slice::Iter<'_, T> {
+        self.0.iter()
+    }
+}
+
+impl<'a, T> IntoIterator for &'a SortedSet<T> {
+    type Item = &'a T;
+    type IntoIter = std::slice::Iter<'a, T>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum CallableLoanOrigin {
@@ -30,8 +63,8 @@ enum CallableLoanOrigin {
 
 #[derive(Default, Clone, PartialEq, Eq)]
 struct ReturnedCallableBorrows {
-    structural_params: BTreeSet<usize>,
-    scalar_params: BTreeSet<usize>,
+    structural_params: SortedSet<usize>,
+    scalar_params: SortedSet<usize>,
 }
 
 /// Flat table indexed by dense semantic IDs (`id.get() as usize`).
@@ -151,7 +184,7 @@ fn active_loans_covering_canonical(
     at: DescriptorPosition,
     source: PlaceId,
     path: &[CanonicalStructuralPathSegment],
-    out: &mut BTreeSet<CallableLoanOrigin>,
+    out: &mut SortedSet<CallableLoanOrigin>,
 ) -> bool {
     let mut changed = false;
     for loan_idx in active_loans.at(at) {
@@ -178,7 +211,7 @@ fn active_loans_covering_structural(
     at: DescriptorPosition,
     source: PlaceId,
     path: &[StructuralPathSegment],
-    out: &mut BTreeSet<CallableLoanOrigin>,
+    out: &mut SortedSet<CallableLoanOrigin>,
 ) -> bool {
     let mut changed = false;
     for loan_idx in active_loans.at(at) {
@@ -199,10 +232,12 @@ fn active_loans_covering_structural(
     changed
 }
 
-fn insert_set<T: Ord + Copy>(dst: &mut BTreeSet<T>, src: &BTreeSet<T>) -> bool {
-    let before = dst.len();
-    dst.extend(src.iter().copied());
-    dst.len() != before
+fn insert_set<T: Ord + Copy>(dst: &mut SortedSet<T>, src: &SortedSet<T>) -> bool {
+    let mut changed = false;
+    for &item in src.iter() {
+        changed |= dst.insert(item);
+    }
+    changed
 }
 
 /// Compute which incoming parameters each callable-returning machine in
@@ -250,8 +285,8 @@ fn summarize_callable_machine(
     summaries: &DenseTable<ReturnedCallableBorrows>,
 ) -> ReturnedCallableBorrows {
     let types = value_types(machine);
-    let mut value_origins: DenseTable<BTreeSet<CallableLoanOrigin>> = DenseTable::new();
-    let mut place_origins: DenseTable<BTreeSet<CallableLoanOrigin>> = DenseTable::new();
+    let mut value_origins: DenseTable<SortedSet<CallableLoanOrigin>> = DenseTable::new();
+    let mut place_origins: DenseTable<SortedSet<CallableLoanOrigin>> = DenseTable::new();
 
     for (idx, param) in machine.parameters.iter().enumerate() {
         if matches!(param.scalar_type, ScalarType::Callable(_)) {
@@ -590,8 +625,8 @@ fn propagate_terminator_origins(
     machine: &TerminalMachine,
     block_map: &DenseTable<usize>,
     types: &DenseTable<ScalarType>,
-    value_origins: &mut DenseTable<BTreeSet<CallableLoanOrigin>>,
-    place_origins: &mut DenseTable<BTreeSet<CallableLoanOrigin>>,
+    value_origins: &mut DenseTable<SortedSet<CallableLoanOrigin>>,
+    place_origins: &mut DenseTable<SortedSet<CallableLoanOrigin>>,
     changed: &mut bool,
 ) {
     let mut forward_edge = |target: BlockId,
@@ -809,25 +844,34 @@ fn backward_live_positions(
     uses: &[DescriptorPosition],
     preds: &DenseTable<Vec<BlockId>>,
     term_pos: &DenseTable<u32>,
-) -> BTreeSet<DescriptorPosition> {
-    let mut visited = BTreeSet::new();
+) -> Vec<DescriptorPosition> {
+    let mut visited = Vec::new();
     let mut stack = Vec::new();
     for &u in uses {
-        if u != origin && visited.insert(u) {
+        if u != origin
+            && let Err(pos) = visited.binary_search(&u)
+        {
+            visited.insert(pos, u);
             stack.push(u);
         }
     }
     while let Some((block, pos)) = stack.pop() {
         if pos > 0 {
             let prev = (block, pos - 1);
-            if prev != origin && visited.insert(prev) {
+            if prev != origin
+                && let Err(insert_at) = visited.binary_search(&prev)
+            {
+                visited.insert(insert_at, prev);
                 stack.push(prev);
             }
         } else if let Some(pred_blocks) = preds.get(block.get()) {
             for &pred in pred_blocks {
                 if let Some(&pred_term) = term_pos.get(pred.get()) {
                     let prev = (pred, pred_term);
-                    if prev != origin && visited.insert(prev) {
+                    if prev != origin
+                        && let Err(insert_at) = visited.binary_search(&prev)
+                    {
+                        visited.insert(insert_at, prev);
                         stack.push(prev);
                     }
                 }
@@ -846,18 +890,18 @@ impl<'a> super::super::Storage<'a> {
         module: &TerminalModule,
         formed: &mut [Formed],
         active_loans: &ActiveLoanIndex,
-    ) -> Checked<BTreeMap<usize, Construct>> {
+    ) -> Checked<Vec<Option<Construct>>> {
         let types = value_types(self.lowered);
         if !types
             .values()
             .any(|ty| matches!(ty, ScalarType::Callable(_)))
         {
-            return Ok(BTreeMap::new());
+            return Ok(Vec::new());
         }
 
         let summaries = compute_module_callable_summaries(module);
-        let mut value_origins: DenseTable<BTreeSet<CallableLoanOrigin>> = DenseTable::new();
-        let mut place_origins: DenseTable<BTreeSet<CallableLoanOrigin>> = DenseTable::new();
+        let mut value_origins: DenseTable<SortedSet<CallableLoanOrigin>> = DenseTable::new();
+        let mut place_origins: DenseTable<SortedSet<CallableLoanOrigin>> = DenseTable::new();
 
         for (idx, param) in self.lowered.parameters.iter().enumerate() {
             if matches!(param.scalar_type, ScalarType::Callable(_)) {
@@ -873,13 +917,14 @@ impl<'a> super::super::Storage<'a> {
         }
 
         // Map (call_position, structural_argument_position) -> formed loan indices.
-        let mut call_arg_loans: BTreeMap<(DescriptorPosition, usize), Vec<usize>> = BTreeMap::new();
+        let mut call_arg_loans: Vec<((DescriptorPosition, usize), Vec<usize>)> = Vec::new();
         for (loan_idx, loan) in formed.iter().enumerate() {
             if loan.invocation.is_some() {
-                call_arg_loans
-                    .entry((loan.at, loan.position))
-                    .or_default()
-                    .push(loan_idx);
+                let key = (loan.at, loan.position);
+                match call_arg_loans.binary_search_by_key(&key, |(existing, _)| *existing) {
+                    Ok(pos) => call_arg_loans[pos].1.push(loan_idx),
+                    Err(pos) => call_arg_loans.insert(pos, (key, vec![loan_idx])),
+                }
             }
         }
 
@@ -1120,8 +1165,10 @@ impl<'a> super::super::Storage<'a> {
                                 }
                                 for &st_idx in &summary.structural_params {
                                     let dst = value_origins.entry_or_default(res_id.get());
-                                    if let Some(loan_indices) = call_arg_loans.get(&(at, st_idx)) {
-                                        for &loan_idx in loan_indices {
+                                    if let Ok(pos) = call_arg_loans
+                                        .binary_search_by_key(&(at, st_idx), |(key, _)| *key)
+                                    {
+                                        for &loan_idx in &call_arg_loans[pos].1 {
                                             if dst.insert(CallableLoanOrigin::LocalLoan(loan_idx)) {
                                                 changed = true;
                                             }
@@ -1166,8 +1213,10 @@ impl<'a> super::super::Storage<'a> {
                                 }
                                 for (st_idx, arg) in structural_arguments.iter().enumerate() {
                                     let dst = value_origins.entry_or_default(res_id.get());
-                                    if let Some(loan_indices) = call_arg_loans.get(&(at, st_idx)) {
-                                        for &loan_idx in loan_indices {
+                                    if let Ok(pos) = call_arg_loans
+                                        .binary_search_by_key(&(at, st_idx), |(key, _)| *key)
+                                    {
+                                        for &loan_idx in &call_arg_loans[pos].1 {
                                             if dst.insert(CallableLoanOrigin::LocalLoan(loan_idx)) {
                                                 changed = true;
                                             }
@@ -1208,8 +1257,9 @@ impl<'a> super::super::Storage<'a> {
 
         // Collect all uses of each local loan carried by a projected callable,
         // and record any attempt to return a callable borrowing local storage.
-        let mut loan_uses: BTreeMap<usize, Vec<DescriptorPosition>> = BTreeMap::new();
-        let mut escaped: BTreeMap<usize, Construct> = BTreeMap::new();
+        let mut loan_uses: Vec<Vec<DescriptorPosition>> = vec![Vec::new(); formed.len()];
+        let mut has_loan_uses = false;
+        let mut escaped: Vec<Option<Construct>> = vec![None; formed.len()];
         for block in &self.lowered.blocks {
             for (op_idx, op) in block.operations.iter().enumerate() {
                 let at = (block.id, op_idx as u32);
@@ -1218,7 +1268,8 @@ impl<'a> super::super::Storage<'a> {
                     if let Some(origins) = value_origins.get(val.get()) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                loan_uses.entry(loan_idx).or_default().push(at);
+                                loan_uses[loan_idx].push(at);
+                                has_loan_uses = true;
                             }
                         }
                     }
@@ -1227,7 +1278,8 @@ impl<'a> super::super::Storage<'a> {
                     if let Some(origins) = place_origins.get(place.get()) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                loan_uses.entry(loan_idx).or_default().push(at);
+                                loan_uses[loan_idx].push(at);
+                                has_loan_uses = true;
                             }
                         }
                     }
@@ -1241,9 +1293,10 @@ impl<'a> super::super::Storage<'a> {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                 if formed[loan_idx].lender != Lender::Incoming {
-                                    escaped.entry(loan_idx).or_insert(Construct::Edge(*edge));
+                                    escaped[loan_idx].get_or_insert(Construct::Edge(*edge));
                                 }
-                                loan_uses.entry(loan_idx).or_default().push(term_at);
+                                loan_uses[loan_idx].push(term_at);
+                                has_loan_uses = true;
                             }
                         }
                     }
@@ -1253,9 +1306,10 @@ impl<'a> super::super::Storage<'a> {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
                                 if formed[loan_idx].lender != Lender::Incoming {
-                                    escaped.entry(loan_idx).or_insert(Construct::Edge(*edge));
+                                    escaped[loan_idx].get_or_insert(Construct::Edge(*edge));
                                 }
-                                loan_uses.entry(loan_idx).or_default().push(term_at);
+                                loan_uses[loan_idx].push(term_at);
+                                has_loan_uses = true;
                             }
                         }
                     }
@@ -1279,7 +1333,8 @@ impl<'a> super::super::Storage<'a> {
                         if let Some(origins) = value_origins.get(val.get()) {
                             for origin in origins {
                                 if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                    loan_uses.entry(loan_idx).or_default().push(term_at);
+                                    loan_uses[loan_idx].push(term_at);
+                                    has_loan_uses = true;
                                 }
                             }
                         }
@@ -1288,7 +1343,8 @@ impl<'a> super::super::Storage<'a> {
                         if let Some(origins) = place_origins.get(arg.place.get()) {
                             for origin in origins {
                                 if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                    loan_uses.entry(loan_idx).or_default().push(term_at);
+                                    loan_uses[loan_idx].push(term_at);
+                                    has_loan_uses = true;
                                 }
                             }
                         }
@@ -1304,7 +1360,8 @@ impl<'a> super::super::Storage<'a> {
                             if let Some(origins) = value_origins.get(val.get()) {
                                 for origin in origins {
                                     if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                        loan_uses.entry(loan_idx).or_default().push(term_at);
+                                        loan_uses[loan_idx].push(term_at);
+                                        has_loan_uses = true;
                                     }
                                 }
                             }
@@ -1313,7 +1370,8 @@ impl<'a> super::super::Storage<'a> {
                             if let Some(origins) = place_origins.get(arg.place.get()) {
                                 for origin in origins {
                                     if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                        loan_uses.entry(loan_idx).or_default().push(term_at);
+                                        loan_uses[loan_idx].push(term_at);
+                                        has_loan_uses = true;
                                     }
                                 }
                             }
@@ -1324,7 +1382,8 @@ impl<'a> super::super::Storage<'a> {
                     if let Some(origins) = place_origins.get(source.get()) {
                         for origin in origins {
                             if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                loan_uses.entry(loan_idx).or_default().push(term_at);
+                                loan_uses[loan_idx].push(term_at);
+                                has_loan_uses = true;
                             }
                         }
                     }
@@ -1333,7 +1392,8 @@ impl<'a> super::super::Storage<'a> {
                             if let Some(origins) = place_origins.get(arg.place.get()) {
                                 for origin in origins {
                                     if let CallableLoanOrigin::LocalLoan(loan_idx) = *origin {
-                                        loan_uses.entry(loan_idx).or_default().push(term_at);
+                                        loan_uses[loan_idx].push(term_at);
+                                        has_loan_uses = true;
                                     }
                                 }
                             }
@@ -1344,12 +1404,15 @@ impl<'a> super::super::Storage<'a> {
             }
         }
 
-        if loan_uses.is_empty() {
+        if !has_loan_uses {
             return Ok(escaped);
         }
 
         let (preds, term_pos) = terminator_predecessors(self.lowered);
-        for (loan_idx, uses) in loan_uses {
+        for (loan_idx, uses) in loan_uses.into_iter().enumerate() {
+            if uses.is_empty() {
+                continue;
+            }
             let extra = backward_live_positions(formed[loan_idx].at, &uses, &preds, &term_pos);
             if extra.is_empty() {
                 continue;
@@ -1357,7 +1420,9 @@ impl<'a> super::super::Storage<'a> {
             match &mut formed[loan_idx].lifetime {
                 Some(life) => life.live.extend(extra),
                 None => {
-                    formed[loan_idx].lifetime = Some(DescriptorLifetime::retained_live_only(extra));
+                    formed[loan_idx].lifetime = Some(DescriptorLifetime::retained_live_only(
+                        extra.into_iter().collect(),
+                    ));
                 }
             }
         }
