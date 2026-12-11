@@ -24,7 +24,7 @@ pub fn encode<Origin>(
         complete_effects,
     } = plan.into_instructions();
     let bridge = encode_native_entry_bridge(bridge).map_err(|error| invalid(&error.to_string()))?;
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(64 + transfers.len() * 16 + bridge.bytes().len());
     let mut fixups = Arena::new();
     let mut reference = |bytes: &mut Vec<u8>, opcode: &[u8], destination| {
         bytes.extend_from_slice(opcode);
