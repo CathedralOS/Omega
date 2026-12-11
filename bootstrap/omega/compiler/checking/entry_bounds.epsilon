@@ -219,7 +219,9 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine formal(row: OmegaBinaryExpressionSyntax, root: i32) {
         let first: i32 = self.state_first_parameter(state_index);
         transition (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
-            ((self.parameter_types[root] < 100000) || (self.parameter_types[root] >= 400000)) {
+            ((self.parameter_types[root] < 100000) || (self.parameter_types[root] >= 400000) ||
+             ((self.place_fields[row.left] >= 0) && (self.place_indirect[row.left] == 0) &&
+              (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0))) {
             true -> carrier(row, self.place_types[row.left])
             _ -> unsupported()
         }
@@ -493,11 +495,25 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine slice_pair(left: i32, slice: i32, kind: OmegaEntryBoundKind, index: i32) {
         transition index >= 0 {
             true -> retain_order(index, 0, slice, 8, -1, kind)
-            _ -> slice_length_pair(self.slice_length_cell(source, state_index, 0, left), slice, kind)
+            _ -> slice_length_pair(left, self.slice_length_cell(source, state_index, 0, left), slice, kind)
         }
     }
-    machine slice_length_pair(left_slice: i32, slice: i32, kind: OmegaEntryBoundKind) {
-        transition left_slice >= 0 { true -> retain_order(left_slice, 8, slice, 8, -1, kind) _ -> unsupported() }
+    machine slice_length_pair(left: i32, left_slice: i32, slice: i32, kind: OmegaEntryBoundKind) {
+        transition left_slice >= 0 {
+            true -> retain_order(left_slice, 8, slice, 8, -1, kind)
+            _ -> slice_field_pair(left, slice, kind, self.place_roots[left])
+        }
+    }
+    machine slice_field_pair(left: i32, slice: i32, kind: OmegaEntryBoundKind, root: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        transition (self.place_fields[left] >= 0) && (self.place_indirect[left] == 0) &&
+            (self.place_types[left] == 64) &&
+            (root >= first) && (root < first + self.state_parameter_count(state_index)) &&
+            (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
+            true -> retain_order_field(root, self.place_offsets[left], self.place_fields[left], slice, 8, -1, kind)
+            _ -> unsupported()
+        }
     }
     machine scalar_pair(left: i32, right: i32, kind: OmegaEntryBoundKind) {
         transition (left >= 0) && (right >= 0) && (self.parameter_types[left] == self.parameter_types[right]) &&
@@ -507,10 +523,13 @@ machine OmegaScalarCompiler::decode_entry_predicate(
         }
     }
     machine retain_order(left: i32, left_offset: i32, right: i32, offset: i32, field: i32, kind: OmegaEntryBoundKind) {
+        transition true { true -> retain_order_field(left, left_offset, -1, right, offset, field, kind) }
+    }
+    machine retain_order_field(left: i32, left_offset: i32, left_field: i32, right: i32, offset: i32, field: i32, kind: OmegaEntryBoundKind) {
         self.entry_bounds[self.bound_total].kind = kind;
         self.entry_bounds[self.bound_total].root = left;
         self.entry_bounds[self.bound_total].offset = left_offset;
-        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].field = left_field;
         self.entry_bounds[self.bound_total].right = right;
         self.entry_bounds[self.bound_total].right_offset = offset;
         self.entry_bounds[self.bound_total].right_field = field;
@@ -696,7 +715,8 @@ machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, ex
         OmegaCheckedValueKind::Literal -> return 1
         OmegaCheckedValueKind::WideLiteral -> return 1
         OmegaCheckedValueKind::NegativeI32Literal -> return 1
-        OmegaCheckedValueKind::Place -> return self.immutable_integer_place(state, expression)
+        OmegaCheckedValueKind::Place -> return (self.immutable_integer_place(state, expression) == 1) ||
+            (self.immutable_record_place(state, expression) == 1)
         OmegaCheckedValueKind::ForwardedReference -> slice(self.value_payloads[expression], self.state_first_parameter(state))
         OmegaCheckedValueKind::RepresentationCast -> return self.stable_bound_argument(state, self.value_payloads[expression])
         OmegaCheckedValueKind::ExactAddition -> binary()
@@ -727,6 +747,35 @@ machine OmegaScalarCompiler::stable_bound_argument(@mutable self, state: i32, ex
                 (self.parser.machine_parameters[self.parameter_syntax_row(slot)].is_mutable == 0)) ||
                 ((omega_slice_element(self.parameter_types[slot]) > 0) &&
                  (self.parameter_types[slot] / 100000 == 5)))
+            _ -> return 0
+        }
+    }
+}
+
+machine OmegaScalarCompiler::immutable_record_place(@mutable self, state: i32, expression: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Place -> place()
+        _ -> return 0
+    }
+    machine place() {
+        let kind: i32 = self.place_types[expression];
+        transition (kind >= 100000) && (kind < 400000) && (self.place_indirect[expression] == 0) &&
+            (self.place_fields[expression] < 0) && (self.place_offsets[expression] == 0) {
+            true -> storage(self.place_roots[expression], self.state_first_parameter(state), self.state_parameter_count(state))
+            _ -> return 0
+        }
+    }
+    machine storage(root: i32, first: i32, count: i32) {
+        transition (root >= first) && (root < first + count) {
+            true -> return (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
+            _ -> local(root)
+        }
+    }
+    machine local(root: i32) {
+        transition (root >= 16384) && (root < 32768) {
+            true -> return (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000) &&
+                (self.parser.local_data_statements[root - 16384].is_mutable == 0)
             _ -> return 0
         }
     }
@@ -886,6 +935,12 @@ machine OmegaScalarCompiler::prove_call_bounds(
     machine endpoint_order(index: i32, bound: OmegaEntryBound, argument: i32, other: i32, strict: i32) {
         transition bound.right_field >= 0 {
             true -> proved_order(index, self.prove_field_order(source, state_index, before, argument, other, bound, guard, truth, strict))
+            _ -> left_field_or_order(index, bound, argument, other, strict)
+        }
+    }
+    machine left_field_or_order(index: i32, bound: OmegaEntryBound, argument: i32, other: i32, strict: i32) {
+        transition (bound.field >= 0) && (bound.right_offset == 8) {
+            true -> proved_order(index, self.prove_record_field_slice_order(source, state_index, before, argument, bound, other, guard, truth, strict))
             _ -> order(index, argument, other, bound.offset, bound.right_offset, strict)
         }
     }
@@ -914,7 +969,7 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition proved { 1 -> requirement(index + 1) _ -> unsupported() }
     }
     machine scalar_or_reference(index: i32, bound: OmegaEntryBound, argument: i32) {
-        transition self.parameter_types[bound.root] >= 400000 {
+        transition (self.parameter_types[bound.root] >= 400000) || (bound.field >= 0) {
             true -> reference(index, bound, argument)
             _ -> scalar(index, bound, argument)
         }
@@ -960,6 +1015,13 @@ machine OmegaScalarCompiler::prove_call_bounds(
         transition self.value_kinds[argument] {
             OmegaCheckedValueKind::Borrow -> referent(index, bound, self.value_payloads[argument])
             OmegaCheckedValueKind::ForwardedReference -> referent(index, bound, argument)
+            OmegaCheckedValueKind::Place -> owned_record(index, bound, argument)
+            _ -> unsupported()
+        }
+    }
+    machine owned_record(index: i32, bound: OmegaEntryBound, origin: i32) {
+        transition self.immutable_record_place(state_index, origin) {
+            1 -> referent(index, bound, origin)
             _ -> unsupported()
         }
     }
@@ -979,6 +1041,46 @@ machine OmegaScalarCompiler::prove_call_bounds(
         }
     }
     machine unsupported() { self.record_incomplete(4, site); return 0; }
+}
+
+machine OmegaScalarCompiler::prove_record_field_slice_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    argument: i32, bound: OmegaEntryBound, other: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition self.immutable_record_place(state_index, argument) {
+        1 -> try_place(argument, 1)
+        _ -> return 0
+    }
+    machine try_place(place: i32, allow_origin: i32) {
+        let arg_root: i32 = self.place_roots[place];
+        let arg_offset: i32 = self.place_offsets[place] + bound.offset;
+        transition self.value_kinds[other] {
+            OmegaCheckedValueKind::ForwardedReference -> forward(place, allow_origin, arg_root, arg_offset)
+            _ -> known(place, allow_origin, arg_root, arg_offset, self.known_slice_length(source, other))
+        }
+    }
+    machine forward(place: i32, allow_origin: i32, arg_root: i32, arg_offset: i32) {
+        transition self.parameter_order(source, state_index, before, arg_root, arg_offset,
+            self.value_payloads[other], 8, guard, truth, strict) {
+            1 -> return 1
+            _ -> fallback(place, allow_origin)
+        }
+    }
+    machine known(place: i32, allow_origin: i32, arg_root: i32, arg_offset: i32, len: i32) {
+        transition (len >= strict) &&
+            (self.prove_place_bound(source, state_index, before, arg_root, arg_offset,
+                bound.field, 64, 0, len - strict, guard, truth) == 1) {
+            true -> return 1
+            _ -> fallback(place, allow_origin)
+        }
+    }
+    machine fallback(place: i32, allow_origin: i32) {
+        let origin: i32 = self.immutable_value_source(place);
+        transition (allow_origin == 1) && (origin != place) && (self.immutable_record_place(state_index, origin) == 1) {
+            true -> try_place(origin, 0)
+            _ -> return 0
+        }
+    }
 }
 
 // Both facts describe the same entry. Only the indexed operand has to keep

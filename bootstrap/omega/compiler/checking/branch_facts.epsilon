@@ -961,7 +961,24 @@ machine OmegaScalarCompiler::match_result_meets_bound(
 ) -> i32 {
     transition self.pure_value(value) {
         1 -> check()
-        _ -> return 0
+        _ -> call_arm()
+    }
+    machine call_arm() {
+        transition self.value_kinds[value] {
+            OmegaCheckedValueKind::Call -> call_bound(self.value_payloads[value])
+            _ -> return 0
+        }
+    }
+    machine call_bound(callee: i32) {
+        transition bound {
+            OmegaMatchBound::Interval{minimum, maximum} ->
+                return self.result_bound_satisfies(callee, minimum, maximum)
+            OmegaMatchBound::Word{low, high} ->
+                return (high == 0) && (low >= 0) && (self.result_bound_satisfies(callee, 0, low) == 1)
+            OmegaMatchBound::Signed{has_min, minimum, has_max, maximum} ->
+                return self.result_signed_bound_satisfies(callee, has_min, minimum, has_max, maximum)
+            _ -> return 0
+        }
     }
     machine check() {
         transition bound {

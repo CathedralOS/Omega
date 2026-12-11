@@ -1792,6 +1792,21 @@ machine OmegaScalarCompiler::prove_index_at_length(@mutable self, source: @[u8],
         transition self.parameter_order(source, state_index, before,
             self.ordered_scalar_cell(source, state_index, before, index, 1, 1), 0, slot, 8, guard, truth, strict) {
             1 -> return 1
+            _ -> direct_record_field(self.immutable_value_source(index))
+        }
+    }
+    machine direct_record_field(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::Place -> direct_record_field_check(origin)
+            _ -> base(self.order_base(index))
+        }
+    }
+    machine direct_record_field_check(origin: i32) {
+        transition (self.place_fields[origin] >= 0) && (self.place_indirect[origin] == 0) &&
+            (self.place_types[origin] == 64) && (self.immutable_integer_place(state_index, origin) == 1) &&
+            (self.parameter_order(source, state_index, before, self.place_roots[origin], self.place_offsets[origin],
+                slot, 8, guard, truth, strict) == 1) {
+            true -> return 1
             _ -> base(self.order_base(index))
         }
     }

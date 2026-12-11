@@ -3,6 +3,7 @@
 data OmegaEquationTerm {
     case Constant(value: i32);
     case Parameter(slot: i32);
+    case ParameterField(slot: i32, offset: i32, field: i32);
     case SliceLength(slot: i32);
     case Addition(left: i32, right: i32);
     case Product(left: i32, right: i32);
@@ -94,13 +95,30 @@ machine OmegaScalarCompiler::capture_equation_term(@mutable self, source: @[u8],
     machine slice_length() {
         transition width == 64 {
             true -> slice_slot(self.slice_length_cell(source, state, 0, expression))
-            _ -> return -1
+            _ -> param_field()
         }
     }
     machine slice_slot(slot: i32) {
         let first: i32 = self.state_first_parameter(state);
         transition (slot >= first) && (slot - first < self.state_parameter_count(state)) {
             true -> save(OmegaEquationTerm::SliceLength(slot))
+            _ -> param_field()
+        }
+    }
+    machine param_field() {
+        transition self.check_place(source, state, 0, expression, 0) {
+            1 -> param_field_ok(self.place_roots[expression])
+            _ -> return -1
+        }
+    }
+    machine param_field_ok(root: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (self.place_fields[expression] >= 0) && (self.place_indirect[expression] == 0) &&
+            (self.place_types[expression] == width) &&
+            (root >= first) && (root - first < self.state_parameter_count(state)) &&
+            (self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000) &&
+            (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0) {
+            true -> save(OmegaEquationTerm::ParameterField(root, self.place_offsets[expression], self.place_fields[expression]))
             _ -> return -1
         }
     }
@@ -193,6 +211,7 @@ data OmegaEquationHead {
     case Unknown;
     case Constant(value: i32);
     case Cell(slot: i32);
+    case Field(slot: i32, offset: i32, field: i32);
     case SliceLength(slot: i32);
     case Addition(left: OmegaEquationValue, right: OmegaEquationValue);
     case Product(left: OmegaEquationValue, right: OmegaEquationValue);
@@ -207,6 +226,7 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
         transition term {
             OmegaEquationTerm::Constant{value} -> return OmegaEquationHead::Constant(value)
             OmegaEquationTerm::Parameter{slot} -> return OmegaEquationHead::Cell(slot)
+            OmegaEquationTerm::ParameterField{slot, offset, field} -> return OmegaEquationHead::Field(slot, offset, field)
             OmegaEquationTerm::SliceLength{slot} -> return OmegaEquationHead::SliceLength(slot)
             OmegaEquationTerm::Addition{left, right} -> return OmegaEquationHead::Addition(OmegaEquationValue::Captured(left), OmegaEquationValue::Captured(right))
             OmegaEquationTerm::Product{left, right} -> return OmegaEquationHead::Product(OmegaEquationValue::Captured(left), OmegaEquationValue::Captured(right))
@@ -228,11 +248,21 @@ machine OmegaScalarCompiler::equation_head(@mutable self, state: i32, node: Omeg
     machine place(expression: i32, slot: i32) {
         transition slot >= 0 {
             true -> return OmegaEquationHead::Cell(slot)
-            _ -> slice_length(self.checked_slice_length_slot(expression))
+            _ -> slice_length(expression, self.checked_slice_length_slot(expression))
         }
     }
-    machine slice_length(slot: i32) {
-        transition slot >= 0 { true -> return OmegaEquationHead::SliceLength(slot) _ -> return OmegaEquationHead::Unknown }
+    machine slice_length(expression: i32, slot: i32) {
+        transition slot >= 0 {
+            true -> return OmegaEquationHead::SliceLength(slot)
+            _ -> record_field(expression)
+        }
+    }
+    machine record_field(expression: i32) {
+        transition (self.place_fields[expression] >= 0) && (self.place_indirect[expression] == 0) &&
+            (self.immutable_integer_place(state, expression) == 1) {
+            true -> return OmegaEquationHead::Field(self.place_roots[expression], self.place_offsets[expression], self.place_fields[expression])
+            _ -> return OmegaEquationHead::Unknown
+        }
     }
     machine binary(expression: i32) {
         let op: OmegaBinaryExpressionSyntax = self.parser.binary_expressions[self.parser.expressions[expression].payload0];
@@ -255,6 +285,7 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
     transition self.equation_terms[term] {
         OmegaEquationTerm::Constant{value} -> constant(head, value)
         OmegaEquationTerm::Parameter{slot} -> parameter(head, slot)
+        OmegaEquationTerm::ParameterField{slot, offset, field} -> param_field(head, slot, offset, field)
         OmegaEquationTerm::SliceLength{slot} -> slice_length(head, slot)
         OmegaEquationTerm::Addition{left, right} -> addition(head, left, right)
         OmegaEquationTerm::Product{left, right} -> product(head, left, right)
@@ -266,6 +297,30 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
         transition bindings {
             OmegaEquationBindings::Current -> return (self.immutable_integer_cell(state, slot, 32) == 1) && (self.equation_is_cell(head, slot) == 1)
             OmegaEquationBindings::Call{first, count, target} -> argument(head, self.equation_argument(slot, first, count, target))
+        }
+    }
+    machine param_field(head: OmegaEquationHead, slot: i32, offset: i32, field: i32) {
+        transition bindings {
+            OmegaEquationBindings::Current -> return self.equation_is_field(head, slot, offset, field)
+            OmegaEquationBindings::Call{first, count, target} -> param_field_arg(head, offset, field, self.equation_argument(slot, first, count, target))
+        }
+    }
+    machine param_field_arg(head: OmegaEquationHead, offset: i32, field: i32, expression: i32) {
+        transition (expression >= 0) && (self.immutable_record_place(state, expression) == 1) {
+            true -> param_field_match(head, offset, field, expression)
+            _ -> return 0
+        }
+    }
+    machine param_field_match(head: OmegaEquationHead, offset: i32, field: i32, expression: i32) {
+        transition self.equation_is_field(head, self.place_roots[expression], offset, field) {
+            1 -> return 1
+            _ -> param_field_origin(head, offset, field, self.immutable_value_source(expression))
+        }
+    }
+    machine param_field_origin(head: OmegaEquationHead, offset: i32, field: i32, origin: i32) {
+        transition self.immutable_record_place(state, origin) {
+            1 -> return self.equation_is_field(head, self.place_roots[origin], offset, field)
+            _ -> return 0
         }
     }
     machine slice_length(head: OmegaEquationHead, slot: i32) {
@@ -310,6 +365,7 @@ machine OmegaScalarCompiler::match_equation_term(@mutable self, state: i32, term
         transition self.equation_head(state, OmegaEquationValue::Checked(expression)) {
             OmegaEquationHead::Constant{value} -> constant(head, value)
             OmegaEquationHead::Cell{slot} -> return self.equation_is_cell(head, slot)
+            OmegaEquationHead::Field{slot, offset, field} -> return self.equation_is_field(head, slot, offset, field)
             OmegaEquationHead::SliceLength{slot} -> return self.equation_is_slice_length(head, slot)
             _ -> return 0
         }
@@ -476,6 +532,7 @@ machine OmegaScalarCompiler::same_equation_base(@mutable self, state: i32, a: Om
     let hb: OmegaEquationHead = self.equation_head(state, b);
     transition ha {
         OmegaEquationHead::Cell{slot} -> return self.equation_is_cell(hb, slot)
+        OmegaEquationHead::Field{slot, offset, field} -> return self.equation_is_field(hb, slot, offset, field)
         OmegaEquationHead::SliceLength{slot} -> return self.equation_is_slice_length(hb, slot)
         OmegaEquationHead::Constant{val} -> match_const(hb, val)
         _ -> checked_pair()
@@ -501,6 +558,7 @@ machine OmegaScalarCompiler::same_equation_base(@mutable self, state: i32, a: Om
 machine OmegaScalarCompiler::atomic_equation_term(@mutable self, term: i32) -> i32 {
     transition self.equation_terms[term] {
         OmegaEquationTerm::Parameter{slot} -> return 1
+        OmegaEquationTerm::ParameterField{slot, offset, field} -> return 1
         OmegaEquationTerm::SliceLength{slot} -> return 1
         OmegaEquationTerm::Constant{value} -> return 1
         _ -> return 0
@@ -509,6 +567,15 @@ machine OmegaScalarCompiler::atomic_equation_term(@mutable self, term: i32) -> i
 
 machine OmegaScalarCompiler::equation_is_cell(@mutable self, node: OmegaEquationHead, expected: i32) -> i32 {
     transition node { OmegaEquationHead::Cell{slot} -> return slot == expected _ -> return 0 }
+}
+
+machine OmegaScalarCompiler::equation_is_field(@mutable self, node: OmegaEquationHead, expected_slot: i32,
+    expected_offset: i32, expected_field: i32) -> i32 {
+    transition node {
+        OmegaEquationHead::Field{slot, offset, field} ->
+            return (slot == expected_slot) && (offset == expected_offset) && (field == expected_field)
+        _ -> return 0
+    }
 }
 
 machine OmegaScalarCompiler::equation_is_slice_length(@mutable self, node: OmegaEquationHead, expected: i32) -> i32 {
@@ -521,6 +588,7 @@ machine OmegaScalarCompiler::evaluate_equation_term(@mutable self, term: i32, fi
     transition self.equation_terms[term] {
         OmegaEquationTerm::Constant{n} -> return n
         OmegaEquationTerm::Parameter{slot} -> literal(self.equation_argument(slot, first, count, target))
+        OmegaEquationTerm::ParameterField{slot, offset, field} -> return -1
         OmegaEquationTerm::SliceLength{slot} -> slice_literal(self.equation_argument(slot, first, count, target))
         OmegaEquationTerm::Addition{a,b} -> add(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
         OmegaEquationTerm::Product{a,b} -> multiply(self.evaluate_equation_term(a, first, count, target), self.evaluate_equation_term(b, first, count, target))
