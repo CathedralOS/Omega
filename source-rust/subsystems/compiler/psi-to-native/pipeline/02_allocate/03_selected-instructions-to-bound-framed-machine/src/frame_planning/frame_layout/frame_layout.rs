@@ -277,14 +277,9 @@ fn function_layout(
             return Err(TargetFrameLayoutError::NonCanonicalLayout);
         }
         let backing = local_overlays.get(index).copied().flatten();
-        let frame_offset_bytes = if let Some(backing) = backing {
-            local_storage_slots
-                .get(backing)
-                .filter(|home| {
-                    home.size_bytes >= slot.byte_size && home.alignment_bytes >= slot.alignment
-                })
-                .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?
-                .frame_offset_bytes
+        let frame_offset_bytes = if backing.is_some() {
+            // The largest compatible home can occur later in the logical roster.
+            0
         } else {
             align_up_frame(
                 local_extent,
@@ -303,6 +298,24 @@ fn function_layout(
                 .ok_or(TargetFrameLayoutError::GeometryOverflow)?;
         }
         local_storage_slots.push(placed);
+    }
+    for (i, owner) in local_overlays.iter().enumerate() {
+        let Some(owner) = *owner else {
+            continue;
+        };
+        let home = local_storage_slots
+            .get(owner)
+            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
+        let member = local_storage
+            .get(i)
+            .ok_or(TargetFrameLayoutError::NonCanonicalLayout)?;
+        if local_overlays.get(owner).copied().flatten().is_some()
+            || home.size_bytes < member.byte_size
+            || home.alignment_bytes < member.alignment
+        {
+            return Err(TargetFrameLayoutError::NonCanonicalLayout);
+        }
+        local_storage_slots[i].frame_offset_bytes = home.frame_offset_bytes;
     }
     if stable_address_loans
         .iter()

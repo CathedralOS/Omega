@@ -1067,7 +1067,7 @@ fn arm64_disjoint_arrays_use_one_reservation() {
         .unwrap()
     };
     let private = layout(&[]);
-    let shared = layout(&[None, Some(0)]);
+    let shared = layout(&[Some(1), None]);
     assert_eq!(private.frame_size_bytes, 768);
     assert_eq!(shared.frame_size_bytes, 384);
     assert_eq!(

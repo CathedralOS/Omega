@@ -19,7 +19,7 @@ pub struct FunctionFrameDemands {
     pub contains_call: bool,
     pub writes_link_register: bool,
     pub stable_address_loans: Vec<selected_instructions::LocalStorageSlotId>,
-    /// Earlier storage row backing each proven disjoint home.
+    /// Storage row backing each proven disjoint home, in logical slot order.
     pub local_overlays: Vec<Option<usize>>,
     pub local_storage_slots: Vec<selected_instructions::SelectedLocalStorageSlot>,
     pub outgoing_arguments: Vec<selected_instructions::SelectedOutgoingArgumentSlot>,

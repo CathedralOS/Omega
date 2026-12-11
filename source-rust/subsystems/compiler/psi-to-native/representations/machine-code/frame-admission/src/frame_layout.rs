@@ -1001,7 +1001,7 @@ fn validate_frame_layout_plan(
                 return Err(Error::NonCanonicalLayout);
             }
             if let Some(backing) = source.local_overlays.get(index).copied().flatten() {
-                if backing >= index
+                if backing >= row.local_storage_slots.len()
                     || source
                         .local_overlays
                         .get(backing)

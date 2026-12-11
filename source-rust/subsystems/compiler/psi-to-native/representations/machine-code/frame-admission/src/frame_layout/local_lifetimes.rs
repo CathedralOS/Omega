@@ -134,7 +134,7 @@ impl Lifetime {
 }
 
 mod address_uses;
-/// Return an earlier compatible backing row per overlay. Empty means all
+/// Return the compatible backing row for each overlay. Empty means all
 /// homes are private. Structural and ABI homes can be accessed by plans
 /// assembled after allocation, independently of symbolic frame operations.
 pub fn local_storage_overlays(
@@ -289,10 +289,18 @@ pub fn local_storage_overlays(
 fn color(slots: &[SelectedLocalStorageSlot], spans: &[Lifetime]) -> Vec<Option<usize>> {
     let mut backing = vec![None; slots.len()];
     let mut groups: Vec<Vec<usize>> = Vec::new();
-    for (i, span) in spans.iter().enumerate() {
-        if span.pinned || span.occupied.is_empty() {
-            continue;
-        }
+    let mut candidates: Vec<_> = (0..slots.len())
+        .filter(|&i| !spans[i].pinned && !spans[i].occupied.is_empty())
+        .collect();
+    candidates.sort_unstable_by_key(|&i| {
+        (
+            std::cmp::Reverse(slots[i].byte_size),
+            std::cmp::Reverse(slots[i].alignment),
+            i,
+        )
+    });
+    for i in candidates {
+        let span = &spans[i];
         if let Some(group) = groups.iter_mut().find(|members| {
             let home = &slots[members[0]];
             home.byte_size >= slots[i].byte_size
@@ -381,7 +389,7 @@ mod tests {
         lives[5].pinned = true;
         assert_eq!(
             super::color(&slots, &lives),
-            vec![None, Some(0), None, None, None, None]
+            vec![Some(3), None, Some(3), None, None, None]
         );
     }
 
