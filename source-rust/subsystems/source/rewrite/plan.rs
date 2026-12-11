@@ -94,7 +94,7 @@ pub fn plan_file_edits(
                     *strip_block,
                 )?;
                 for del_span in spans {
-                    let (line, column) = line_col(source, del_span.start);
+                    let (line, column) = source_line_and_column(source, del_span.start);
                     edits.push(PlannedEdit {
                         span: del_span,
                         replacement: String::new(),
@@ -108,7 +108,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineTerminatesOptOut { machine_span } => {
                 let raw_span = resolve_terminates_opt_out(&code_tokens, *machine_span)?;
                 let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = line_col(source, raw_span.start);
+                let (line, column) = source_line_and_column(source, raw_span.start);
                 edits.push(PlannedEdit {
                     span: del_span,
                     replacement: String::new(),
@@ -121,7 +121,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineSuspendsOptOut { keyword_span } => {
                 let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "suspends")?;
                 let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = line_col(source, raw_span.start);
+                let (line, column) = source_line_and_column(source, raw_span.start);
                 edits.push(PlannedEdit {
                     span: del_span,
                     replacement: String::new(),
@@ -134,7 +134,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineBlocksOptOut { keyword_span } => {
                 let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "blocks")?;
                 let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = line_col(source, raw_span.start);
+                let (line, column) = source_line_and_column(source, raw_span.start);
                 edits.push(PlannedEdit {
                     span: del_span,
                     replacement: String::new(),
@@ -147,7 +147,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineCrashesOptOut { keyword_span } => {
                 let raw_span = resolve_crashes_opt_out(&code_tokens, *keyword_span)?;
                 let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = line_col(source, raw_span.start);
+                let (line, column) = source_line_and_column(source, raw_span.start);
                 edits.push(PlannedEdit {
                     span: del_span,
                     replacement: String::new(),
@@ -160,7 +160,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineInvokesClause { clause_span } => {
                 let raw_span = resolve_invokes_clause(&code_tokens, *clause_span)?;
                 let del_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) = line_col(source, raw_span.start);
+                let (line, column) = source_line_and_column(source, raw_span.start);
                 edits.push(PlannedEdit {
                     span: del_span,
                     replacement: String::new(),
@@ -205,12 +205,15 @@ pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String
     Ok(rewritten_source)
 }
 
-fn line_col(source: &str, byte_offset: usize) -> (usize, usize) {
+fn source_line_and_column(source: &str, byte_offset: usize) -> (usize, usize) {
     let offset = byte_offset.min(source.len());
     let prefix = &source.as_bytes()[..offset];
-    let line = 1 + prefix.iter().filter(|&&b| b == b'\n').count();
-    let col = 1 + prefix.rsplit(|&b| b == b'\n').next().map_or(0, <[u8]>::len);
-    (line, col)
+    let line = 1 + prefix.iter().filter(|&&byte| byte == b'\n').count();
+    let column = 1 + prefix
+        .rsplit(|&byte| byte == b'\n')
+        .next()
+        .map_or(0, <[u8]>::len);
+    (line, column)
 }
 
 fn is_ident(tok: CodeTok<'_>, name: &str) -> bool {
@@ -591,14 +594,14 @@ fn expand_clause_deletion_span(source: &str, raw: Span) -> Span {
 
     // Scan left to the start of the line.
     let mut line_start = raw.start;
-    let mut only_ws_before = true;
+    let mut only_whitespace_before = true;
     while line_start > 0 {
-        let prev = bytes[line_start - 1];
-        if prev == b'\n' {
+        let preceding_byte = bytes[line_start - 1];
+        if preceding_byte == b'\n' {
             break;
         }
-        if !matches!(prev, b' ' | b'\t' | b'\r') {
-            only_ws_before = false;
+        if !matches!(preceding_byte, b' ' | b'\t' | b'\r') {
+            only_whitespace_before = false;
             break;
         }
         line_start -= 1;
@@ -606,21 +609,21 @@ fn expand_clause_deletion_span(source: &str, raw: Span) -> Span {
 
     // Scan right to the end of the line.
     let mut line_end = raw.end;
-    let mut only_ws_after = true;
+    let mut only_whitespace_after = true;
     while line_end < bytes.len() {
-        let cur = bytes[line_end];
-        if cur == b'\n' {
+        let current_byte = bytes[line_end];
+        if current_byte == b'\n' {
             line_end += 1;
             break;
         }
-        if !matches!(cur, b' ' | b'\t' | b'\r') {
-            only_ws_after = false;
+        if !matches!(current_byte, b' ' | b'\t' | b'\r') {
+            only_whitespace_after = false;
             break;
         }
         line_end += 1;
     }
 
-    if only_ws_before && only_ws_after {
+    if only_whitespace_before && only_whitespace_after {
         return Span {
             start: line_start,
             end: line_end,
@@ -632,7 +635,7 @@ fn expand_clause_deletion_span(source: &str, raw: Span) -> Span {
     // if preceded by a token on the same line, else strip trailing spaces.
     let mut start = raw.start;
     let mut end = raw.end;
-    if !only_ws_before {
+    if !only_whitespace_before {
         while start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
             start -= 1;
         }
