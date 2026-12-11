@@ -4594,7 +4594,7 @@ machine lower_field_read_mode(
                         |fir|::Place {
                             kind: |fir|::PLACE_LOCAL,
                             mutable_flag: 0,
-                            copy_kind: |arena|::COPY_COPY,
+                            copy_kind: |lcor|::type_copy_kind(prog, br.type_id),
                             lifetime_origin: 0,
                             type_id: fp.type_id,
                             elem_type: f_elem,

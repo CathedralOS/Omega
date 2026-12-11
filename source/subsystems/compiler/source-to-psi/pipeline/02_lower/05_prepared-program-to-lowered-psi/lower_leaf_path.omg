@@ -1697,16 +1697,33 @@ public machine lower_leaf_slice(
     ) -> |lcor|::ExprResult
         terminates?
     {
-        transition i < 4093 && (want == |fir|::TY_ARRAY || want == |fir|::TY_NONE) && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_INT {
+        transition i < 4093 && (want == |fir|::TY_ARRAY || want == |fir|::TY_NONE || (want > |fir|::TY_QUAL_BASE && want < |fir|::TY_LAYOUT_BASE))
+                && |lcor|::stok_kind(toks, tcnt, i + 1) == |lex|::TOK_INT {
             true -> {
                 let count: u64 = count_elements(toks, tcnt, i + 1, 0);
+                let close: u64 = match count > 0 && count <= 511 {
+                    true -> {
+                        let last: u64 = i + count * 2;
+                        match |lcor|::stok_kind(toks, tcnt, last) == |lex|::TOK_COMMA {
+                            true -> last + 1,
+                            _ -> last
+                        }
+                    },
+                    _ -> 0
+                };
+                let explicit_admit: bool = close > 0 && close < 4093 && |lcor|::stok_kind(toks, tcnt, close) == |lex|::TOK_RBRACKET && |lcor|::stok_kind(
+                    toks,
+                    tcnt,
+                    close + 1
+                ) == |lex|::TOK_AS && |lcor|::stok_kind(toks, tcnt, close + 2) == |lex|::TOK_PLUS;
+                let want_ok: bool = want == |fir|::TY_ARRAY || want == |fir|::TY_NONE || explicit_admit;
                 let first: |lex|::ParsedInt = |lex|::parse_int_span(src, |lcor|::stok_abs_start(toks, tcnt, i + 1, base), |lcor|::stok_len(toks, tcnt, i + 1));
                 let ty: u16 = match first.suf_kind == |lex|::INT_SUF_NONE {
                     true -> |fir|::TY_U64,
                     _ -> |lcor|::suffix_to_type(first.suf_kind)
                 };
                 let stride: u64 = |fir|::scalar_byte_size(ty);
-                transition first.ok && count > 0 && count <= 511 && stride > 0 && stride <= 8 && |fir|::int_bit_width(ty) > 0 && ir.inst_count < |fir|::MAX_INSTS
+                transition want_ok && first.ok && count > 0 && count <= 511 && stride > 0 && stride <= 8 && |fir|::int_bit_width(ty) > 0 && ir.inst_count < |fir|::MAX_INSTS
                         && count * 2 + 1 < |fir|::MAX_INSTS - ir.inst_count {
                     true -> {
                         let place: u64 = |fir|::push_place_sized_anon(
@@ -5632,9 +5649,11 @@ public machine lower_const_ref(
 {
     let cur_s: |mcor|::TypeSubst = mono.cur_subst;
     let gidx: u64 = |mono|::find_non_lt_gparam(src, prog, cur_s.template_decl, |arena|::GPARAM_CONST, pos, len);
-    transition gidx > 0 && gidx <= (cur_s.arg_count as u64) && gidx <= 16 && i < |lex|::TOK_LAST && cur_s.template_decl < |arena|::MAX_DECLS {
-        true -> emit_gp(src, prog, @cur_s, gidx - 1, i + 1, pos, expected_ty, ir),
-        _ -> do_decl_const(src, prog, i, pos, len, expected_ty, ir)
+    transition {
+        gidx == 0 -> do_decl_const(src, prog, i, pos, len, expected_ty, ir),
+        gidx <= (cur_s.arg_count as u64) && gidx <= 16 && i < |lex|::TOK_LAST && cur_s.template_decl < |arena|::MAX_DECLS ->
+            emit_gp(src, prog, @cur_s, gidx - 1, i + 1, pos, expected_ty, ir),
+        _ -> |lcor|::err_expr_d(ir, 214, pos)
     }
     machine emit_gp(
         src: @[u8],
@@ -5658,13 +5677,9 @@ public machine lower_const_ref(
             true -> resolved_cp,
             _ -> |fir|::TY_U64
         };
-        let use_ty: u16 = match expected_ty != |fir|::TY_NONE {
-            true -> expected_ty,
-            _ -> cty
-        };
         let cur_ic: u64 = ir.inst_count;
-        transition cur_ic < 1023 {
-            true -> write_c(next_i, pos, cur_ic + 1, sub.arg_consts[k], use_ty, ir),
+        transition (expected_ty == |fir|::TY_NONE || expected_ty == cty) && cur_ic < |fir|::MAX_INSTS - 1 {
+            true -> write_c(next_i, pos, cur_ic + 1, sub.arg_consts[k], cty, ir),
             _ -> |lcor|::err_expr_d(ir, 164, pos)
         }
     }
