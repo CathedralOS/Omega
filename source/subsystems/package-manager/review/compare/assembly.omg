@@ -1,0 +1,237 @@
+// Per-package union counting, root-role contract break detection, and change-set classification.
+// Mirrors `source-rust/subsystems/package-manager/review/compare/{assembly.rs, compare.rs}` 1:1.
+
+use limits.omg as lim;
+use merge.omg as mrg;
+use replacements.omg as rep;
+
+// Root declaration roles (`BuildDeclarationKind`).
+public const ROLE_PACKAGE: u8 = 0u8;
+public const ROLE_APPLICATION: u8 = 1u8;
+
+// Broken root-role contracts (`ReviewOnlyRootRoleContract`).
+public const BROKEN_CONTRACT_NONE: u8 = 0u8;
+public const BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY: u8 = 1u8;
+public const BROKEN_CONTRACT_APPLICATION_ACTIVATION: u8 = 2u8;
+
+public data PackageChangeSummary [copy] {
+    source_changed: bool;
+    source_association_changed: bool;
+    occurrence_contexts_changed: bool;
+    audit_recommended: bool;
+    requires_decision: bool;
+}
+
+public data ChangeSetSummary [copy] {
+    root_changed: bool;
+    broken_root_role_contract: u8;
+    requires_decision: bool;
+    audit_recommended: bool;
+}
+
+// Mirrors `compare.rs::role_change` + `root_key_changed` guard:
+// Changing root role on the same root package breaks either dependency compatibility
+// (Package -> Application) or application activation (Application -> Package).
+public machine detect_root_role_contract_break(
+    has_baseline: bool,
+    old_root_digest: @[u8; 32],
+    new_root_digest: @[u8; 32],
+    old_role: u8,
+    new_role: u8
+) -> u8 {
+    match !has_baseline || |rep|::digest32_cmp(old_root_digest, new_root_digest) != 0i8 {
+        true -> BROKEN_CONTRACT_NONE,
+        _ ->
+            match old_role == ROLE_PACKAGE && new_role == ROLE_APPLICATION {
+                true -> BROKEN_CONTRACT_DEPENDENCY_COMPATIBILITY,
+                _ ->
+                    match old_role == ROLE_APPLICATION && new_role == ROLE_PACKAGE {
+                        true -> BROKEN_CONTRACT_APPLICATION_ACTIVATION,
+                        _ -> BROKEN_CONTRACT_NONE
+                    }
+            }
+    }
+}
+
+// Mirrors `assembly.rs:33-50`: computes `|old ∪ new|` over two sorted package digest arrays
+// without allocating intermediate sets.
+public machine count_sorted_package_union(
+    old_digests: @[[u8; 32]],
+    new_digests: @[[u8; 32]]
+) -> u64 {
+    match old_digests.length <= |lim|::U64_MAX - new_digests.length {
+        false -> |lim|::U64_MAX,
+        _ -> {
+            let total_steps: u64 = old_digests.length + new_digests.length;
+            let shared: u64 = count_shared(old_digests, new_digests, 0u64, 0u64, total_steps, 0u64);
+            match shared <= total_steps {
+                true -> total_steps - shared,
+                _ -> 0u64
+            }
+        }
+    }
+
+    machine count_shared(
+        old_digests: @[[u8; 32]],
+        new_digests: @[[u8; 32]],
+        oi: u64,
+        ni: u64,
+        rem: u64,
+        shared: u64
+    ) -> u64
+        requires oi <= old_digests.length && ni <= new_digests.length
+        terminates by rem
+    {
+        transition rem > 0u64 && oi < old_digests.length && ni < new_digests.length {
+            true -> {
+                let cmp: i8 = |rep|::digest32_cmp(@old_digests[oi], @new_digests[ni]);
+                match cmp < 0i8 {
+                    true -> count_shared(old_digests, new_digests, oi + 1u64, ni, rem - 1u64, shared),
+                    _ ->
+                        match cmp > 0i8 {
+                            true -> count_shared(old_digests, new_digests, oi, ni + 1u64, rem - 1u64, shared),
+                            _ ->
+                                match shared < |lim|::U64_MAX {
+                                    true -> count_shared(old_digests, new_digests, oi + 1u64, ni + 1u64, rem - 1u64, shared + 1u64),
+                                    _ -> shared
+                                }
+                        }
+                }
+            },
+            _ -> shared
+        }
+    }
+}
+
+// Mirrors `assembly.rs:129-168` and `compare.rs::PackagePolicyPackageChange::requires_decision`.
+public machine classify_package_change(
+    has_accepted_baseline: bool,
+    source_changed: bool,
+    source_association_changed: bool,
+    occurrence_contexts_changed: bool,
+    has_slack_or_repr_demands: bool,
+    candidate_rows: @[|mrg|::AcceptanceRowRecord],
+    diff_rows: @[|mrg|::PolicyRowChangeRecord]
+) -> PackageChangeSummary {
+    let audit_present: bool = has_slack_or_repr_demands || any_candidate_audit(candidate_rows, 0u64);
+    let diff_audit: bool = any_diff_audit(diff_rows, 0u64);
+    let diff_decision: bool = any_diff_decision(diff_rows, 0u64);
+    let audit_rec: bool = audit_present || diff_audit || (has_accepted_baseline && (source_changed || source_association_changed || occurrence_contexts_changed));
+    PackageChangeSummary {
+        source_changed: source_changed,
+        source_association_changed: source_association_changed,
+        occurrence_contexts_changed: occurrence_contexts_changed,
+        audit_recommended: audit_rec,
+        requires_decision: diff_decision
+    }
+
+    machine any_candidate_audit(
+        rows: @[|mrg|::AcceptanceRowRecord],
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].audit_recommended_when_present {
+                    true -> true,
+                    _ -> any_candidate_audit(rows, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine any_diff_audit(
+        rows: @[|mrg|::PolicyRowChangeRecord],
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].audit_recommended {
+                    true -> true,
+                    _ -> any_diff_audit(rows, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine any_diff_decision(
+        rows: @[|mrg|::PolicyRowChangeRecord],
+        i: u64
+    ) -> bool
+        requires i <= rows.length
+        terminates by rows.length - i
+    {
+        transition i < rows.length {
+            true ->
+                match rows[i].requires_decision {
+                    true -> true,
+                    _ -> any_diff_decision(rows, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+// Mirrors `compare.rs::PackagePolicyChangeSet::{requires_decision, audit_recommended}`
+// and root-change / source-subject-change aggregation.
+public machine summarize_change_set(
+    has_baseline: bool,
+    old_root_digest: @[u8; 32],
+    new_root_digest: @[u8; 32],
+    old_role: u8,
+    new_role: u8,
+    source_subject_changed: bool,
+    replacement_count: u64,
+    packages: @[PackageChangeSummary]
+) -> ChangeSetSummary {
+    let root_key_changed: bool = has_baseline && |rep|::digest32_cmp(old_root_digest, new_root_digest) != 0i8;
+    let root_changed: bool = root_key_changed || (has_baseline && old_role != new_role);
+    let broken_contract: u8 = detect_root_role_contract_break(has_baseline, old_root_digest, new_root_digest, old_role, new_role);
+    let pkg_decision: bool = any_pkg_decision(packages, 0u64);
+    let pkg_audit: bool = any_pkg_audit(packages, 0u64);
+    ChangeSetSummary {
+        root_changed: root_changed,
+        broken_root_role_contract: broken_contract,
+        requires_decision: broken_contract != BROKEN_CONTRACT_NONE || replacement_count > 0u64 || pkg_decision,
+        audit_recommended: source_subject_changed || pkg_audit
+    }
+
+    machine any_pkg_decision(
+        pkgs: @[PackageChangeSummary],
+        i: u64
+    ) -> bool
+        requires i <= pkgs.length
+        terminates by pkgs.length - i
+    {
+        transition i < pkgs.length {
+            true ->
+                match pkgs[i].requires_decision {
+                    true -> true,
+                    _ -> any_pkg_decision(pkgs, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine any_pkg_audit(
+        pkgs: @[PackageChangeSummary],
+        i: u64
+    ) -> bool
+        requires i <= pkgs.length
+        terminates by pkgs.length - i
+    {
+        transition i < pkgs.length {
+            true ->
+                match pkgs[i].audit_recommended {
+                    true -> true,
+                    _ -> any_pkg_audit(pkgs, i + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
