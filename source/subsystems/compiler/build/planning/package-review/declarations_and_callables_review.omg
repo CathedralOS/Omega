@@ -1,0 +1,703 @@
+// Package-review declaration dependency custody, public data/math/const checks,
+// callable role/supply classification, mathematical claim headers, and published
+// crash-route reconciliation.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/declaration_review/`:
+// - `declarations.rs`
+// - `callables.rs`
+
+use authority_review.omg as ar;
+use declaration_review.omg as dr;
+
+// Symbol kind tags relevant to `require_declaration_dependencies`.
+public const SYM_KIND_NOMINAL: u8 = 0u8;
+public const SYM_KIND_BUILTIN_TYPE: u8 = 1u8;
+public const SYM_KIND_PARAMETER: u8 = 2u8;
+public const SYM_KIND_TYPE_PARAMETER: u8 = 3u8;
+public const SYM_KIND_CONFORMANCE_PARAMETER: u8 = 4u8;
+
+// Dependency retention actions (`declarations.rs::require_declaration_dependencies`).
+public const DEP_ACTION_SKIP_UNOWNED: u8 = 0u8;
+public const DEP_ACTION_SKIP_NON_NOMINAL: u8 = 1u8;
+public const DEP_ACTION_LOCAL_OK: u8 = 2u8;
+public const DEP_ACTION_RETAIN_CARRIED: u8 = 3u8;
+
+// Constant meaning tags (`declarations.rs::const_meaning`).
+public const CONST_MEANING_TARGET_DEPENDENT: u8 = 1u8;
+public const CONST_MEANING_ENCODED: u8 = 2u8;
+public const CONST_MEANING_SEMANTIC_NAN: u8 = 3u8;
+
+// `MachineSupplyMode` tags (`callables.rs::callable_role`).
+public const SUPPLY_MODE_CHECKED_BODY: u8 = 1u8;
+public const SUPPLY_MODE_REQUIREMENT: u8 = 2u8;
+public const SUPPLY_MODE_TOP_LEVEL_REQUIREMENT: u8 = 3u8;
+public const SUPPLY_MODE_ADMISSION_CLAIM: u8 = 4u8;
+public const SUPPLY_MODE_OTHER: u8 = 5u8;
+
+// `PackagePolicyCallableRole` tags (`callables.rs`).
+public const CALL_ROLE_NONE: u8 = 0u8;
+public const CALL_ROLE_PUBLIC: u8 = 1u8;
+public const CALL_ROLE_BOUNDARY: u8 = 2u8;
+public const CALL_ROLE_PRIVATE_ASSUMPTION: u8 = 3u8;
+public const CALL_ROLE_PRIVATE_CHECKED: u8 = 4u8;
+public const CALL_ROLE_BUILD: u8 = 5u8;
+
+// `PackageReviewCallableSupply` tags (`callables.rs`).
+public const CALL_SUPPLY_NONE: u8 = 0u8;
+public const CALL_SUPPLY_CHECKED_BODY: u8 = 1u8;
+public const CALL_SUPPLY_REQUIREMENT: u8 = 2u8;
+public const CALL_SUPPLY_TOP_LEVEL_REQUIREMENT: u8 = 3u8;
+public const CALL_SUPPLY_ADMISSION_CLAIM: u8 = 4u8;
+
+// `PackageReviewCrashCause` & `PackageReviewWriteFrameCompleteness` tags.
+public const REVIEW_CRASH_TRAP: u8 = 1u8;
+public const REVIEW_CRASH_ABORT: u8 = 2u8;
+
+public const WRITE_FRAME_OPAQUE: u8 = 0u8;
+public const WRITE_FRAME_COMPLETE: u8 = 1u8;
+
+// Status codes for declarations and callables review.
+public const DC_OK: u8 = 0u8;
+public const DC_ERR_MISSING_TOOLCHAIN_SOURCE: u8 = 1u8;
+public const DC_ERR_STALE_SYMBOL: u8 = 2u8;
+public const DC_ERR_NON_PUBLIC_DEPENDENCY: u8 = 3u8;
+public const DC_ERR_BUILD_CARRIED_SUPPLIER: u8 = 4u8;
+public const DC_ERR_PRIVATE_CONTRACT_DOMAIN: u8 = 5u8;
+public const DC_ERR_MATH_NON_DEFINITION: u8 = 6u8;
+public const DC_ERR_MATH_HAS_BINDERS: u8 = 7u8;
+public const DC_ERR_MATH_STALE_PARAMS: u8 = 8u8;
+public const DC_ERR_MATH_INVALID_PARAM: u8 = 9u8;
+public const DC_ERR_MATH_HIGHER_ORDER_TYPE: u8 = 10u8;
+public const DC_ERR_DATA_BOUNDS_OR_QUOTIENT: u8 = 11u8;
+public const DC_ERR_DATA_CLEANUP_ARGS: u8 = 12u8;
+public const DC_ERR_MISSING_CONST_VALUE: u8 = 13u8;
+public const DC_ERR_UNSUPPORTED_SUPPLY: u8 = 14u8;
+public const DC_ERR_BODYLESS_CONFORMANCE: u8 = 15u8;
+public const DC_ERR_HIDDEN_PARAMS: u8 = 16u8;
+public const DC_ERR_BUILD_CONTRACT_CLAUSES: u8 = 17u8;
+public const DC_ERR_CLAIM_EFFECT_OR_BINDER: u8 = 18u8;
+public const DC_ERR_CRASH_GUARD_MISMATCH: u8 = 19u8;
+public const DC_ERR_CAPACITY: u8 = 20u8;
+
+// ---------------------------------------------------------------------------
+// 1. Toolchain source lookup & declaration dependency custody (`declarations.rs`)
+// ---------------------------------------------------------------------------
+
+public data ToolchainSourceRow [copy] {
+    source_id: u32;
+    digest: [u8; 32];
+}
+
+public data ToolchainLookupResult [copy] {
+    status: u8;
+    slot: u64;
+}
+
+// Mirrors `declarations.rs::nominal_identity` binary search over `toolchain_sources`.
+public machine lookup_toolchain_source(
+    sources: @[ToolchainSourceRow],
+    source_id: u32
+) -> ToolchainLookupResult {
+    search(sources, source_id, 0u64, sources.length)
+
+    machine search(
+        rows: @[ToolchainSourceRow],
+        target: u32,
+        lo: u64,
+        span: u64
+    ) -> ToolchainLookupResult
+        requires lo <= rows.length && span <= rows.length - lo
+        terminates by span
+    {
+        transition span > 0u64 {
+            true -> {
+                let half: u64 = span / 2u64;
+                match half < span {
+                    true -> {
+                        let rem: u64 = span - half;
+                        match rem > 0u64 && half <= rows.length - lo {
+                            true -> {
+                                let mid: u64 = lo + half;
+                                let cur: u32 = rows[mid].source_id;
+                                match cur == target {
+                                    true -> ToolchainLookupResult { status: DC_OK, slot: mid },
+                                    _ ->
+                                        match cur < target {
+                                            true -> search(rows, target, mid + 1u64, rem - 1u64),
+                                            _ -> search(rows, target, lo, half)
+                                        }
+                                }
+                            },
+                            _ -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: lo }
+                        }
+                    },
+                    _ -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: lo }
+                }
+            },
+            _ -> ToolchainLookupResult { status: DC_ERR_MISSING_TOOLCHAIN_SOURCE, slot: lo }
+        }
+    }
+}
+
+public data DependencyCustodyVerdict [copy] {
+    status: u8;
+    action: u8;
+    effective_exposure: u8;
+}
+
+// Mirrors `declarations.rs::require_declaration_dependencies`.
+public machine evaluate_dependency_custody(
+    owner_in_product: bool,
+    owner_in_build: bool,
+    owner_exposes_contract: bool,
+    requested_exposure: u8,
+    symbol_is_valid: bool,
+    symbol_kind: u8,
+    is_fixed_core_decl: bool,
+    dep_has_package_owner: bool,
+    dep_owner_package: [u8; 32],
+    reviewed_package: [u8; 32],
+    dep_is_public: bool,
+    dep_in_product_scope: bool
+) -> DependencyCustodyVerdict {
+    match !owner_in_product && !owner_in_build {
+        true -> DependencyCustodyVerdict {
+                status: DC_OK,
+                action: DEP_ACTION_SKIP_UNOWNED,
+                effective_exposure: requested_exposure
+            },
+        _ -> {
+            let eff_exp: u8 = match requested_exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE && !owner_exposes_contract {
+                true -> |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION,
+                _ -> requested_exposure
+            };
+            match !symbol_is_valid {
+                true -> DependencyCustodyVerdict {
+                        status: DC_ERR_STALE_SYMBOL,
+                        action: DEP_ACTION_SKIP_NON_NOMINAL,
+                        effective_exposure: eff_exp
+                    },
+                _ -> {
+                    let skip_kind: bool = symbol_kind == SYM_KIND_BUILTIN_TYPE || symbol_kind == SYM_KIND_PARAMETER || symbol_kind == SYM_KIND_TYPE_PARAMETER
+                        || symbol_kind == SYM_KIND_CONFORMANCE_PARAMETER || is_fixed_core_decl;
+                    match skip_kind {
+                        true -> DependencyCustodyVerdict {
+                                status: DC_OK,
+                                action: DEP_ACTION_SKIP_NON_NOMINAL,
+                                effective_exposure: eff_exp
+                            },
+                        _ ->
+                            match dep_has_package_owner && eff_exp == |dr|::EXPOSURE_PUBLIC_INTERFACE && !dep_is_public {
+                                true ->
+                                    DependencyCustodyVerdict {
+                                        status: DC_ERR_NON_PUBLIC_DEPENDENCY,
+                                        action: DEP_ACTION_SKIP_NON_NOMINAL,
+                                        effective_exposure: eff_exp
+                                    },
+                                _ ->
+                                    match dep_has_package_owner && !|ar|::bytes_eq(@dep_owner_package[..], @reviewed_package[..]) {
+                                        true ->
+                                            match !owner_in_product || !dep_in_product_scope {
+                                                true ->
+                                                    DependencyCustodyVerdict {
+                                                        status: DC_ERR_BUILD_CARRIED_SUPPLIER,
+                                                        action: DEP_ACTION_SKIP_NON_NOMINAL,
+                                                        effective_exposure: eff_exp
+                                                    },
+                                                _ -> DependencyCustodyVerdict {
+                                                        status: DC_OK,
+                                                        action: DEP_ACTION_RETAIN_CARRIED,
+                                                        effective_exposure: eff_exp
+                                                    }
+                                            },
+                                        _ -> DependencyCustodyVerdict {
+                                                status: DC_OK,
+                                                action: DEP_ACTION_LOCAL_OK,
+                                                effective_exposure: eff_exp
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `declarations.rs::contract_domain` visibility check.
+public machine validate_contract_domain_visibility(
+    domain_is_public: bool,
+    same_owner_as_declaring: bool,
+    declaring_exposes_contract: bool
+) -> u8 {
+    match !domain_is_public && (!same_owner_as_declaring || declaring_exposes_contract) {
+        true -> DC_ERR_PRIVATE_CONTRACT_DOMAIN,
+        _ -> DC_OK
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 2. Public mathematical, data cleanup, and const review (`declarations.rs`)
+// ---------------------------------------------------------------------------
+
+public data MathParamInput [copy] {
+    is_relevant: bool;
+    symbol_valid: bool;
+    symbol_id: u32;
+    parent_symbol: u32;
+    is_ordinary_type: bool;
+}
+
+machine math_param_seen_before(
+    params: @[MathParamInput],
+    symbol_id: u32,
+    idx: u64,
+    limit: u64
+) -> bool
+    requires idx <= limit && limit <= params.length
+    terminates by limit - idx
+{
+    transition idx < limit {
+        true ->
+            match params[idx].symbol_id == symbol_id {
+                true -> true,
+                _ -> math_param_seen_before(params, symbol_id, idx + 1u64, limit)
+            },
+        _ -> false
+    }
+}
+
+// Mirrors `declarations.rs::public_mathematical_definitions`.
+public machine validate_public_math_definition(
+    definition_symbol: u32,
+    is_definition_body: bool,
+    binder_count: u64,
+    expected_param_count: u64,
+    params: @[MathParamInput],
+    result_is_ordinary_type: bool
+) -> u8 {
+    match !is_definition_body {
+        true -> DC_ERR_MATH_NON_DEFINITION,
+        _ ->
+            match binder_count != 0u64 {
+                true -> DC_ERR_MATH_HAS_BINDERS,
+                _ ->
+                    match params.length != expected_param_count {
+                        true -> DC_ERR_MATH_STALE_PARAMS,
+                        _ -> {
+                            let pst: u8 = check_params(definition_symbol, params, 0u64);
+                            match pst != DC_OK {
+                                true -> pst,
+                                _ ->
+                                    match !result_is_ordinary_type {
+                                        true -> DC_ERR_MATH_HIGHER_ORDER_TYPE,
+                                        _ -> DC_OK
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+
+    machine check_params(
+        def_sym: u32,
+        ps: @[MathParamInput],
+        idx: u64
+    ) -> u8
+        requires idx <= ps.length
+        terminates by ps.length - idx
+    {
+        transition idx < ps.length {
+            true -> {
+                let p: MathParamInput = ps[idx];
+                let bad_param: bool = !p.is_relevant || !p.symbol_valid || p.parent_symbol != def_sym || math_param_seen_before(ps, p.symbol_id, 0u64, idx);
+                match bad_param {
+                    true -> DC_ERR_MATH_INVALID_PARAM,
+                    _ ->
+                        match !p.is_ordinary_type {
+                            true -> DC_ERR_MATH_HIGHER_ORDER_TYPE,
+                            _ -> check_params(def_sym, ps, idx + 1u64)
+                        }
+                }
+            },
+            _ -> DC_OK
+        }
+    }
+}
+
+// Mirrors `declarations.rs::public_data` signature and cleanup-selection checks.
+public machine validate_public_data_and_cleanup(
+    conformance_bound_count: u32,
+    has_quotient: bool,
+    has_cleanup: bool,
+    cleanup_app_valid: bool,
+    cleanup_lexical_owner_matches: bool,
+    cleanup_reg_matches_binding: bool,
+    cleanup_has_extra_args: bool,
+    cleanup_machine_has_no_generics_or_bounds: bool,
+    cleanup_lifetimes_empty_or_ordered: bool
+) -> u8 {
+    match conformance_bound_count != 0u32 || has_quotient {
+        true -> DC_ERR_DATA_BOUNDS_OR_QUOTIENT,
+        _ ->
+            match !has_cleanup {
+                true -> DC_OK,
+                _ -> {
+                    let ok_cleanup: bool = cleanup_app_valid && cleanup_lexical_owner_matches && cleanup_reg_matches_binding && !cleanup_has_extra_args
+                        && cleanup_machine_has_no_generics_or_bounds && cleanup_lifetimes_empty_or_ordered;
+                    match ok_cleanup {
+                        true -> DC_OK,
+                        _ -> DC_ERR_DATA_CLEANUP_ARGS
+                    }
+                }
+            }
+    }
+}
+
+public data ConstMeaningVerdict [copy] {
+    status: u8;
+    meaning_kind: u8;
+}
+
+// Mirrors `declarations.rs::const_meaning`.
+public machine classify_const_meaning(
+    pending_target_observation: bool,
+    has_evaluated_value: bool,
+    is_undetermined_nan: bool
+) -> ConstMeaningVerdict {
+    match pending_target_observation {
+        true -> ConstMeaningVerdict { status: DC_OK, meaning_kind: CONST_MEANING_TARGET_DEPENDENT },
+        _ ->
+            match !has_evaluated_value {
+                true -> ConstMeaningVerdict { status: DC_ERR_MISSING_CONST_VALUE, meaning_kind: 0u8 },
+                _ ->
+                    match is_undetermined_nan {
+                        true -> ConstMeaningVerdict { status: DC_OK, meaning_kind: CONST_MEANING_SEMANTIC_NAN },
+                        _ -> ConstMeaningVerdict { status: DC_OK, meaning_kind: CONST_MEANING_ENCODED }
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Callable roles, headers, claims, and crash reconciliation (`callables.rs`)
+// ---------------------------------------------------------------------------
+
+public data CallableRoleVerdict [copy] {
+    status: u8;
+    role: u8;
+    supply: u8;
+}
+
+// Mirrors `callables.rs::callable_role` and private checked body promotion.
+public machine classify_callable_role(
+    supply_mode: u8,
+    exposes_interface: bool,
+    is_private_checked_body: bool
+) -> CallableRoleVerdict {
+    match supply_mode {
+        1u8 ->
+            CallableRoleVerdict {
+                status: DC_OK,
+                role: match is_private_checked_body {
+                    true -> CALL_ROLE_PRIVATE_CHECKED,
+                    _ -> CALL_ROLE_PUBLIC
+                },
+                supply: CALL_SUPPLY_CHECKED_BODY
+            },
+        2u8 -> CallableRoleVerdict {
+                status: DC_OK,
+                role: CALL_ROLE_PUBLIC,
+                supply: CALL_SUPPLY_REQUIREMENT
+            },
+        3u8 -> CallableRoleVerdict {
+                status: DC_OK,
+                role: CALL_ROLE_BOUNDARY,
+                supply: CALL_SUPPLY_TOP_LEVEL_REQUIREMENT
+            },
+        4u8 ->
+            CallableRoleVerdict {
+                status: DC_OK,
+                role: match exposes_interface {
+                    true -> CALL_ROLE_BOUNDARY,
+                    _ -> CALL_ROLE_PRIVATE_ASSUMPTION
+                },
+                supply: CALL_SUPPLY_ADMISSION_CLAIM
+            },
+        _ -> CallableRoleVerdict {
+                status: DC_ERR_UNSUPPORTED_SUPPLY,
+                role: CALL_ROLE_NONE,
+                supply: CALL_SUPPLY_NONE
+            }
+    }
+}
+
+// Mirrors `callables.rs::callable` structural header admission checks.
+public machine validate_callable_header_contract(
+    has_body: bool,
+    satisfies_count: u32,
+    header_param_count: u64,
+    source_param_count: u64,
+    rigid_value_parameters: u64,
+    all_hidden_params_scalar: bool,
+    role: u8,
+    has_contract_clauses: bool
+) -> u8 {
+    match !has_body && satisfies_count != 0u32 {
+        true -> DC_ERR_BODYLESS_CONFORMANCE,
+        _ -> {
+            let hidden_ok: bool = header_param_count >= source_param_count && (header_param_count - source_param_count) == rigid_value_parameters
+                && all_hidden_params_scalar;
+            match !hidden_ok {
+                true -> DC_ERR_HIDDEN_PARAMS,
+                _ ->
+                    match role == CALL_ROLE_BUILD && has_contract_clauses {
+                        true -> DC_ERR_BUILD_CONTRACT_CLAUSES,
+                        _ -> DC_OK
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `callables.rs::mathematical_claim` header checks.
+public machine validate_mathematical_claim_header(
+    reaches_none_exact: bool,
+    suspends: bool,
+    blocks: bool,
+    has_suspends_or_blocks_spans: bool,
+    has_crash_route: bool,
+    lifetime_param_count: u32,
+    type_param_count: u32
+) -> u8 {
+    let invalid: bool = !reaches_none_exact || suspends || blocks || has_suspends_or_blocks_spans || has_crash_route || lifetime_param_count != 0u32
+        || type_param_count != 0u32;
+    match invalid {
+        true -> DC_ERR_CLAIM_EFFECT_OR_BINDER,
+        _ -> DC_OK
+    }
+}
+
+// Mirrors `callables.rs::mutation` completeness classification.
+public machine classify_write_frame_completeness(
+    has_portable_write_frame: bool
+) -> u8 {
+    match has_portable_write_frame {
+        true -> WRITE_FRAME_COMPLETE,
+        _ -> WRITE_FRAME_OPAQUE
+    }
+}
+
+public data CrashRouteSummary [copy] {
+    cause: u8;
+    is_truth_only: bool;
+    contains_truth: bool;
+}
+
+public data CrashReconcileOutcome [copy] {
+    status: u8;
+    route_count: u64;
+    used_fast_all_truth: bool;
+}
+
+machine crash_key_less(
+    a: CrashRouteSummary,
+    b: CrashRouteSummary
+) -> bool {
+    match a.cause < b.cause {
+        true -> true,
+        _ ->
+            match a.cause > b.cause {
+                true -> false,
+                _ -> !a.contains_truth && b.contains_truth
+            }
+    }
+}
+
+machine crash_key_eq(
+    a: CrashRouteSummary,
+    b: CrashRouteSummary
+) -> bool {
+    a.cause == b.cause && a.contains_truth == b.contains_truth
+}
+
+machine sort_crash_keys(
+    rows: @mutable [CrashRouteSummary],
+    n: u64,
+    i: u64
+)
+    requires n <= rows.length && i <= n
+    terminates by n - i
+{
+    transition i < n {
+        true -> {
+            insert_row(rows, i);
+            sort_crash_keys(rows, n, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+
+    machine insert_row(
+        rs: @mutable [CrashRouteSummary],
+        j: u64
+    )
+        requires j < rs.length
+        terminates by j
+    {
+        transition j > 0u64 {
+            true -> {
+                let prev: u64 = j - 1u64;
+                match crash_key_less(rs[j], rs[prev]) {
+                    true -> {
+                        let tmp: CrashRouteSummary = rs[prev];
+                        rs[prev] = rs[j];
+                        rs[j] = tmp;
+                        insert_row(rs, prev)
+                    },
+                    _ -> {
+                    }
+                }
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+machine dedup_crash_keys(
+    rows: @mutable [CrashRouteSummary],
+    n: u64,
+    read_idx: u64,
+    write_len: u64
+) -> u64
+    requires n <= rows.length && read_idx <= n && write_len <= read_idx
+    terminates by n - read_idx
+{
+    transition read_idx < n {
+        true -> {
+            let cur: CrashRouteSummary = rows[read_idx];
+            match write_len == 0u64 {
+                true -> {
+                    rows[0u64] = cur;
+                    dedup_crash_keys(rows, n, read_idx + 1u64, 1u64)
+                },
+                _ -> {
+                    let prev_idx: u64 = write_len - 1u64;
+                    match crash_key_eq(rows[prev_idx], cur) {
+                        true -> dedup_crash_keys(rows, n, read_idx + 1u64, write_len),
+                        _ -> {
+                            rows[write_len] = cur;
+                            dedup_crash_keys(rows, n, read_idx + 1u64, write_len + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        _ -> write_len
+    }
+}
+
+// Mirrors `callables.rs::published_source_crash_routes`:
+// Fast path when all checked buckets are unconditional `[Truth]`; otherwise
+// sorts & deduplicates checked `(cause, contains_truth)` and requires exact
+// 1:1 agreement with source-reviewed `(cause, is_truth_only)` rows.
+public machine reconcile_published_crash_routes(
+    checked: @[CrashRouteSummary],
+    source_reviewed: @[CrashRouteSummary],
+    scratch: @mutable [CrashRouteSummary]
+) -> CrashReconcileOutcome {
+    match all_truth_only(checked, 0u64) {
+        true -> CrashReconcileOutcome {
+                status: DC_OK,
+                route_count: checked.length,
+                used_fast_all_truth: true
+            },
+        _ ->
+            match checked.length > scratch.length {
+                true -> CrashReconcileOutcome {
+                        status: DC_ERR_CAPACITY,
+                        route_count: 0u64,
+                        used_fast_all_truth: false
+                    },
+                _ -> {
+                    copy_checked(checked, scratch, 0u64);
+                    sort_crash_keys(scratch, checked.length, 0u64);
+                    let unique: u64 = dedup_crash_keys(scratch, checked.length, 0u64, 0u64);
+                    match unique == source_reviewed.length && unique <= scratch.length {
+                        true ->
+                            match matches_source(@scratch[..], source_reviewed, unique, 0u64) {
+                                true -> CrashReconcileOutcome {
+                                        status: DC_OK,
+                                        route_count: unique,
+                                        used_fast_all_truth: false
+                                    },
+                                _ -> CrashReconcileOutcome {
+                                        status: DC_ERR_CRASH_GUARD_MISMATCH,
+                                        route_count: 0u64,
+                                        used_fast_all_truth: false
+                                    }
+                            },
+                        _ -> CrashReconcileOutcome {
+                                status: DC_ERR_CRASH_GUARD_MISMATCH,
+                                route_count: 0u64,
+                                used_fast_all_truth: false
+                            }
+                    }
+                }
+            }
+    }
+
+    machine all_truth_only(
+        rs: @[CrashRouteSummary],
+        idx: u64
+    ) -> bool
+        requires idx <= rs.length
+        terminates by rs.length - idx
+    {
+        transition idx < rs.length {
+            true ->
+                match rs[idx].is_truth_only {
+                    true -> all_truth_only(rs, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine copy_checked(
+        src: @[CrashRouteSummary],
+        dst: @mutable [CrashRouteSummary],
+        idx: u64
+    )
+        requires idx <= src.length && src.length <= dst.length
+        terminates by src.length - idx
+    {
+        transition idx < src.length {
+            true -> {
+                dst[idx] = src[idx];
+                copy_checked(src, dst, idx + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine matches_source(
+        chk: @[CrashRouteSummary],
+        rev: @[CrashRouteSummary],
+        n: u64,
+        idx: u64
+    ) -> bool
+        requires idx <= n && n <= chk.length && n <= rev.length
+        terminates by n - idx
+    {
+        transition idx < n {
+            true ->
+                match chk[idx].cause == rev[idx].cause && chk[idx].contains_truth == rev[idx].is_truth_only {
+                    true -> matches_source(chk, rev, n, idx + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}

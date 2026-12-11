@@ -7,6 +7,7 @@ use {compiler_foundation}/language-core/source_semantics.omg as ss;
 use {compiler_build_providers}/acceptance.omg as acc;
 use authority_review.omg as ar;
 use declaration_review.omg as dr;
+use declarations_and_callables_review.omg as dc;
 use domains_review.omg as dom;
 use numeric_review.omg as nr;
 use policy_and_preparations.omg as pp;
@@ -1127,4 +1128,193 @@ public machine test_signature_telescope_and_trait_review(
     require_true(q_res.status == |tt|::TT_OK && q_res.count == 2u64);
     require_true(q_out[0u64].structural_index == 1u32 && q_out[0u64].domain_symbol == 40u32);
     require_true(q_out[1u64].structural_index == 2u32 && q_out[1u64].domain_symbol == 90u32);
+}
+
+public machine test_declaration_custody_and_callable_review(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    let pkg: [u8; 32] = fill_digest(1u8);
+    let foreign_pkg: [u8; 32] = fill_digest(2u8);
+
+    // 1. Toolchain source lookup (`declarations.rs::nominal_identity`).
+    let tcs: [|dc|::ToolchainSourceRow; 3] = [
+        |dc|::ToolchainSourceRow { source_id: 10u32, digest: pkg },
+        |dc|::ToolchainSourceRow { source_id: 20u32, digest: foreign_pkg },
+        |dc|::ToolchainSourceRow { source_id: 50u32, digest: pkg }
+    ];
+    let tc_hit: |dc|::ToolchainLookupResult = |dc|::lookup_toolchain_source(@tcs[..], 20u32);
+    require_true(tc_hit.status == |dc|::DC_OK && tc_hit.slot == 1u64);
+    require_true(|dc|::lookup_toolchain_source(@tcs[..], 30u32).status == |dc|::DC_ERR_MISSING_TOOLCHAIN_SOURCE);
+
+    // 2. Dependency custody (`declarations.rs::require_declaration_dependencies`).
+    let retain_ok: |dc|::DependencyCustodyVerdict = |dc|::evaluate_dependency_custody(
+        true,
+        false,
+        true,
+        |dr|::EXPOSURE_PUBLIC_INTERFACE,
+        true,
+        |dc|::SYM_KIND_NOMINAL,
+        false,
+        true,
+        foreign_pkg,
+        pkg,
+        true,
+        true
+    );
+    require_true(retain_ok.status == |dc|::DC_OK && retain_ok.action == |dc|::DEP_ACTION_RETAIN_CARRIED && retain_ok.effective_exposure == |dr|::EXPOSURE_PUBLIC_INTERFACE);
+
+    // Private dependency in public interface is refused.
+    require_true(|dc|::evaluate_dependency_custody(
+        true,
+        false,
+        true,
+        |dr|::EXPOSURE_PUBLIC_INTERFACE,
+        true,
+        |dc|::SYM_KIND_NOMINAL,
+        false,
+        true,
+        pkg,
+        pkg,
+        false,
+        true
+    ).status == |dc|::DC_ERR_NON_PUBLIC_DEPENDENCY);
+
+    // Non-exposed owner downgrades PublicInterface to PrivateImplementation.
+    let downgraded: |dc|::DependencyCustodyVerdict = |dc|::evaluate_dependency_custody(
+        true,
+        false,
+        false,
+        |dr|::EXPOSURE_PUBLIC_INTERFACE,
+        true,
+        |dc|::SYM_KIND_NOMINAL,
+        false,
+        true,
+        pkg,
+        pkg,
+        false,
+        true
+    );
+    require_true(downgraded.status == |dc|::DC_OK && downgraded.effective_exposure == |dr|::EXPOSURE_PRIVATE_IMPLEMENTATION);
+
+    // Build-scope supplier for carried foreign type is refused.
+    require_true(|dc|::evaluate_dependency_custody(
+        false,
+        true,
+        true,
+        |dr|::EXPOSURE_PUBLIC_INTERFACE,
+        true,
+        |dc|::SYM_KIND_NOMINAL,
+        false,
+        true,
+        foreign_pkg,
+        pkg,
+        true,
+        true
+    ).status == |dc|::DC_ERR_BUILD_CARRIED_SUPPLIER);
+
+    // Contract domain visibility (`declarations.rs::contract_domain`).
+    require_true(|dc|::validate_contract_domain_visibility(true, false, true) == |dc|::DC_OK);
+    require_true(|dc|::validate_contract_domain_visibility(false, true, false) == |dc|::DC_OK);
+    require_true(|dc|::validate_contract_domain_visibility(false, true, true) == |dc|::DC_ERR_PRIVATE_CONTRACT_DOMAIN);
+    require_true(|dc|::validate_contract_domain_visibility(false, false, false) == |dc|::DC_ERR_PRIVATE_CONTRACT_DOMAIN);
+
+    // 3. Public math definitions, data cleanup, and const meaning (`declarations.rs`).
+    let math_ps_ok: [|dc|::MathParamInput; 2] = [
+        |dc|::MathParamInput {
+            is_relevant: true,
+            symbol_valid: true,
+            symbol_id: 1u32,
+            parent_symbol: 100u32,
+            is_ordinary_type: true
+        },
+        |dc|::MathParamInput {
+            is_relevant: true,
+            symbol_valid: true,
+            symbol_id: 2u32,
+            parent_symbol: 100u32,
+            is_ordinary_type: true
+        }
+    ];
+    require_true(|dc|::validate_public_math_definition(100u32, true, 0u64, 2u64, @math_ps_ok[..], true) == |dc|::DC_OK);
+    let math_ps_dup: [|dc|::MathParamInput; 2] = [math_ps_ok[0u64], math_ps_ok[0u64]];
+    require_true(|dc|::validate_public_math_definition(100u32, true, 0u64, 2u64, @math_ps_dup[..], true) == |dc|::DC_ERR_MATH_INVALID_PARAM);
+    require_true(|dc|::validate_public_math_definition(100u32, true, 1u64, 2u64, @math_ps_ok[..], true) == |dc|::DC_ERR_MATH_HAS_BINDERS);
+
+    require_true(|dc|::validate_public_data_and_cleanup(0u32, false, true, true, true, true, false, true, true) == |dc|::DC_OK);
+    require_true(|dc|::validate_public_data_and_cleanup(1u32, false, false, false, false, false, false, false, false) == |dc|::DC_ERR_DATA_BOUNDS_OR_QUOTIENT);
+    require_true(|dc|::validate_public_data_and_cleanup(0u32, false, true, true, true, true, true, true, true) == |dc|::DC_ERR_DATA_CLEANUP_ARGS);
+
+    let cm_nan: |dc|::ConstMeaningVerdict = |dc|::classify_const_meaning(false, true, true);
+    require_true(cm_nan.status == |dc|::DC_OK && cm_nan.meaning_kind == |dc|::CONST_MEANING_SEMANTIC_NAN);
+    require_true(|dc|::classify_const_meaning(false, false, false).status == |dc|::DC_ERR_MISSING_CONST_VALUE);
+
+    // 4. Callable roles, header checks, mathematical claims, and crash reconciliation (`callables.rs`).
+    let claim_pub: |dc|::CallableRoleVerdict = |dc|::classify_callable_role(|dc|::SUPPLY_MODE_ADMISSION_CLAIM, true, false);
+    require_true(claim_pub.status == |dc|::DC_OK && claim_pub.role == |dc|::CALL_ROLE_BOUNDARY && claim_pub.supply == |dc|::CALL_SUPPLY_ADMISSION_CLAIM);
+    let claim_priv: |dc|::CallableRoleVerdict = |dc|::classify_callable_role(|dc|::SUPPLY_MODE_ADMISSION_CLAIM, false, false);
+    require_true(claim_priv.status == |dc|::DC_OK && claim_priv.role == |dc|::CALL_ROLE_PRIVATE_ASSUMPTION);
+    let priv_chk: |dc|::CallableRoleVerdict = |dc|::classify_callable_role(|dc|::SUPPLY_MODE_CHECKED_BODY, false, true);
+    require_true(priv_chk.status == |dc|::DC_OK && priv_chk.role == |dc|::CALL_ROLE_PRIVATE_CHECKED);
+
+    require_true(|dc|::validate_callable_header_contract(true, 1u32, 3u64, 2u64, 1u64, true, |dc|::CALL_ROLE_PUBLIC, true) == |dc|::DC_OK);
+    require_true(|dc|::validate_callable_header_contract(false, 1u32, 2u64, 2u64, 0u64, true, |dc|::CALL_ROLE_PUBLIC, false) == |dc|::DC_ERR_BODYLESS_CONFORMANCE);
+    require_true(|dc|::validate_callable_header_contract(true, 0u32, 2u64, 2u64, 0u64, true, |dc|::CALL_ROLE_BUILD, true) == |dc|::DC_ERR_BUILD_CONTRACT_CLAUSES);
+    require_true(|dc|::validate_mathematical_claim_header(true, false, false, false, false, 0u32, 0u32) == |dc|::DC_OK);
+    require_true(|dc|::validate_mathematical_claim_header(true, false, false, false, true, 0u32, 0u32) == |dc|::DC_ERR_CLAIM_EFFECT_OR_BINDER);
+    require_true(|dc|::classify_write_frame_completeness(true) == |dc|::WRITE_FRAME_COMPLETE);
+    require_true(|dc|::classify_write_frame_completeness(false) == |dc|::WRITE_FRAME_OPAQUE);
+
+    // Published crash route reconciliation (`published_source_crash_routes`).
+    let all_truth: [|dc|::CrashRouteSummary; 1] = [|dc|::CrashRouteSummary { cause: |dc|::REVIEW_CRASH_TRAP, is_truth_only: true, contains_truth: true }];
+    mutable crash_scratch: [|dc|::CrashRouteSummary; 4];
+    let cr_fast: |dc|::CrashReconcileOutcome = |dc|::reconcile_published_crash_routes(@all_truth[..], @all_truth[..], @mutable crash_scratch[..]);
+    require_true(cr_fast.status == |dc|::DC_OK && cr_fast.used_fast_all_truth && cr_fast.route_count == 1u64);
+
+    let guarded_checked: [|dc|::CrashRouteSummary; 2] = [
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_ABORT,
+            is_truth_only: true,
+            contains_truth: true
+        },
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_TRAP,
+            is_truth_only: false,
+            contains_truth: false
+        }
+    ];
+    let guarded_source_ok: [|dc|::CrashRouteSummary; 2] = [
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_TRAP,
+            is_truth_only: false,
+            contains_truth: false
+        },
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_ABORT,
+            is_truth_only: true,
+            contains_truth: true
+        }
+    ];
+    let cr_guarded: |dc|::CrashReconcileOutcome = |dc|::reconcile_published_crash_routes(
+        @guarded_checked[..],
+        @guarded_source_ok[..],
+        @mutable crash_scratch[..]
+    );
+    require_true(cr_guarded.status == |dc|::DC_OK && !cr_guarded.used_fast_all_truth && cr_guarded.route_count == 2u64);
+
+    let guarded_source_bad: [|dc|::CrashRouteSummary; 2] = [
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_TRAP,
+            is_truth_only: true,
+            contains_truth: true
+        },
+        |dc|::CrashRouteSummary {
+            cause: |dc|::REVIEW_CRASH_ABORT,
+            is_truth_only: true,
+            contains_truth: true
+        }
+    ];
+    require_true(|dc|::reconcile_published_crash_routes(@guarded_checked[..], @guarded_source_bad[..], @mutable crash_scratch[..]).status == |dc|::DC_ERR_CRASH_GUARD_MISMATCH);
 }
