@@ -1,0 +1,589 @@
+// Stage 06 storage loan occurrences, access attenuation, path overlap,
+// and competing-borrow conflict classification.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/loans.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/loans/conflicts.rs (core rules)
+
+public const ABSENT_U64: u64 = 18446744073709551615u64;
+
+// StructuralAccess
+public const STRUCT_OWNED: u64 = 0u64;
+public const STRUCT_SHARED_BORROW: u64 = 1u64;
+public const STRUCT_MUTABLE_BORROW: u64 = 2u64;
+public const STRUCT_WRITE_ONLY_BORROW: u64 = 3u64;
+
+// ReferenceAccess
+public const REF_NONE: u64 = 0u64;
+public const REF_SHARED: u64 = 1u64;
+public const REF_MUTABLE: u64 = 2u64;
+public const REF_WRITE_ONLY: u64 = 3u64;
+
+// Lender
+public const LENDER_OWNER: u64 = 0u64;
+public const LENDER_INCOMING: u64 = 1u64;
+public const LENDER_LOAN: u64 = 2u64;
+public const LENDER_PROVIDER: u64 = 3u64;
+public const LENDER_SELECTED: u64 = 4u64;
+
+// LoanRegion kind
+public const REGION_STORAGE: u64 = 0u64;
+public const REGION_IMMUTABLE_IMAGE_BYTES: u64 = 1u64;
+public const REGION_PROVIDER: u64 = 2u64;
+public const REGION_PROVIDER_AND_STORAGE: u64 = 3u64;
+
+// LoanConflict
+public const CONFLICT_NONE: u64 = 0u64;
+public const CONFLICT_TWICE_EXCLUSIVE: u64 = 1u64;
+public const CONFLICT_EXCLUSIVE_AND_SHARED: u64 = 2u64;
+public const CONFLICT_ACCESS_EXCEEDS_PARENT: u64 = 3u64;
+public const CONFLICT_RELEASE_BEFORE_CHILDREN: u64 = 4u64;
+public const CONFLICT_CHANGE_WHILE_BORROWED: u64 = 5u64;
+public const CONFLICT_OBSERVE_WHILE_EXCLUSIVE: u64 = 6u64;
+
+// Path segment kind
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_FIXED_INDEX: u64 = 1u64;
+public const SEG_RUNTIME_INDEX: u64 = 2u64;
+
+public machine reference_access_of(
+    structural_access: u64
+) -> u64 {
+    match structural_access == STRUCT_SHARED_BORROW {
+        true -> REF_SHARED,
+        false ->
+            match structural_access == STRUCT_MUTABLE_BORROW {
+                true -> REF_MUTABLE,
+                false ->
+                    match structural_access == STRUCT_WRITE_ONLY_BORROW {
+                        true -> REF_WRITE_ONLY,
+                        false -> REF_NONE
+                    }
+            }
+    }
+}
+
+public machine access_is_exclusive(
+    ref_access: u64
+) -> bool {
+    ref_access == REF_MUTABLE || ref_access == REF_WRITE_ONLY
+}
+
+// Reborrow attenuation rule from `ancestry.rs::check_selected_parents` and `loans.md`.
+public machine access_permits_child(
+    parent_access: u64,
+    child_access: u64,
+    upgrades_shared: bool
+) -> bool {
+    match parent_access == REF_SHARED {
+        true -> child_access == REF_SHARED || upgrades_shared,
+        false ->
+            match parent_access == REF_MUTABLE {
+                true -> true,
+                false ->
+                    match parent_access == REF_WRITE_ONLY {
+                        true -> child_access == REF_WRITE_ONLY,
+                        false -> false
+                    }
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// LoanOccurrences sorted table (loans.rs::LoanOccurrences)
+// ---------------------------------------------------------------------------
+
+public data LoanOccurrenceRow [copy] {
+    point_block: u64;
+    point_pos: u64;
+    exact_place: u64;
+    access: u64;
+    obligation: u64;
+    lender_kind: u64;
+    lender_loan: u64;
+}
+
+public data LoanTakeResult [copy] {
+    found: bool;
+    obligation: u64;
+    lender_kind: u64;
+    lender_loan: u64;
+}
+
+public machine empty_loan_occurrence(
+) -> LoanOccurrenceRow {
+    LoanOccurrenceRow {
+        point_block: 0u64,
+        point_pos: 0u64,
+        exact_place: 0u64,
+        access: REF_NONE,
+        obligation: 0u64,
+        lender_kind: LENDER_OWNER,
+        lender_loan: 0u64
+    }
+}
+
+machine occ_key_eq(
+    left: LoanOccurrenceRow,
+    right: LoanOccurrenceRow
+) -> bool {
+    left.point_block == right.point_block && left.point_pos == right.point_pos && left.exact_place == right.exact_place && left.access == right.access
+}
+
+machine occ_key_less(
+    left: LoanOccurrenceRow,
+    right: LoanOccurrenceRow
+) -> bool {
+    match left.point_block < right.point_block {
+        true -> true,
+        false ->
+            match left.point_block > right.point_block {
+                true -> false,
+                false ->
+                    match left.point_pos < right.point_pos {
+                        true -> true,
+                        false ->
+                            match left.point_pos > right.point_pos {
+                                true -> false,
+                                false ->
+                                    match left.exact_place < right.exact_place {
+                                        true -> true,
+                                        false ->
+                                            match left.exact_place > right.exact_place {
+                                                true -> false,
+                                                false -> left.access < right.access
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine occ_row_less(
+    left: LoanOccurrenceRow,
+    right: LoanOccurrenceRow
+) -> bool {
+    match occ_key_less(left, right) {
+        true -> true,
+        false ->
+            match occ_key_less(right, left) {
+                true -> false,
+                false -> left.obligation < right.obligation
+            }
+    }
+}
+
+machine sort_occ_shift(
+    rows: @mutable [LoanOccurrenceRow],
+    pos: u64,
+    key: LoanOccurrenceRow
+) -> u64
+    requires pos < rows.length
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev_idx: u64 = pos - 1u64;
+            let prev: LoanOccurrenceRow = rows[prev_idx];
+            match occ_row_less(key, prev) {
+                true -> {
+                    rows[pos] = prev;
+                    sort_occ_shift(rows, prev_idx, key)
+                },
+                false -> {
+                    rows[pos] = key;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine sort_occ_step(
+    rows: @mutable [LoanOccurrenceRow],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= rows.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let key: LoanOccurrenceRow = rows[idx];
+            let _p: u64 = sort_occ_shift(rows, idx, key);
+            sort_occ_step(rows, count, idx + 1u64)
+        },
+        false -> idx
+    }
+}
+
+machine init_next_cursors(
+    next: @mutable [u64],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= next.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        true -> {
+            next[idx] = idx;
+            init_next_cursors(next, count, idx + 1u64)
+        },
+        false -> idx
+    }
+}
+
+public machine build_loan_occurrences(
+    rows: @mutable [LoanOccurrenceRow],
+    next: @mutable [u64],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    requires count <= next.length
+    terminates?
+{
+    let _s: u64 = match count > 1u64 {
+        true -> sort_occ_step(rows, count, 1u64),
+        false -> count
+    };
+    init_next_cursors(next, count, 0u64)
+}
+
+machine lower_bound_occ(
+    rows: @[LoanOccurrenceRow],
+    min_bound: u64,
+    max_bound: u64,
+    lo: u64,
+    hi: u64,
+    probe: LoanOccurrenceRow
+) -> u64
+    requires min_bound <= lo
+    requires lo <= hi
+    requires hi <= max_bound
+    requires max_bound <= rows.length
+    ensures min_bound <= result
+    ensures result <= max_bound
+    terminates?
+{
+    match lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
+                true -> {
+                    let row: LoanOccurrenceRow = rows[mid];
+                    match occ_key_less(row, probe) {
+                        true -> lower_bound_occ(rows, min_bound, max_bound, mid + 1u64, hi, probe),
+                        false -> lower_bound_occ(rows, min_bound, max_bound, lo, mid, probe)
+                    }
+                },
+                false -> lo
+            }
+        },
+        false -> lo
+    }
+}
+
+public machine take_loan_occurrence(
+    rows: @[LoanOccurrenceRow],
+    next: @mutable [u64],
+    count: u64,
+    point_block: u64,
+    point_pos: u64,
+    exact_place: u64,
+    access: u64
+) -> LoanTakeResult
+    requires count <= rows.length
+    requires count <= next.length
+    terminates?
+{
+    let probe: LoanOccurrenceRow = LoanOccurrenceRow {
+        point_block: point_block,
+        point_pos: point_pos,
+        exact_place: exact_place,
+        access: access,
+        obligation: 0u64,
+        lender_kind: LENDER_OWNER,
+        lender_loan: 0u64
+    };
+    let first: u64 = lower_bound_occ(rows, 0u64, count, 0u64, count, probe);
+    match first < count {
+        false -> LoanTakeResult {
+                found: false,
+                obligation: 0u64,
+                lender_kind: 0u64,
+                lender_loan: 0u64
+            },
+        true -> {
+            let cur: u64 = next[first];
+            match cur < count {
+                false -> LoanTakeResult {
+                        found: false,
+                        obligation: 0u64,
+                        lender_kind: 0u64,
+                        lender_loan: 0u64
+                    },
+                true -> {
+                    let row: LoanOccurrenceRow = rows[cur];
+                    match occ_key_eq(row, probe) {
+                        false -> LoanTakeResult {
+                                found: false,
+                                obligation: 0u64,
+                                lender_kind: 0u64,
+                                lender_loan: 0u64
+                            },
+                        true -> {
+                            next[first] = cur + 1u64;
+                            LoanTakeResult {
+                                found: true,
+                                obligation: row.obligation,
+                                lender_kind: row.lender_kind,
+                                lender_loan: row.lender_loan
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine advance_occ_group_end(
+    rows: @[LoanOccurrenceRow],
+    count: u64,
+    idx: u64,
+    head: LoanOccurrenceRow
+) -> u64
+    requires count <= rows.length
+    requires idx <= count
+    ensures result <= count
+    terminates?
+{
+    match idx < count {
+        true -> {
+            let cur: LoanOccurrenceRow = rows[idx];
+            match occ_key_eq(head, cur) {
+                true -> advance_occ_group_end(rows, count, idx + 1u64, head),
+                false -> idx
+            }
+        },
+        false -> idx
+    }
+}
+
+machine first_unclaimed_step(
+    rows: @[LoanOccurrenceRow],
+    next: @[u64],
+    count: u64,
+    group_start: u64,
+    best: u64
+) -> u64
+    requires count <= rows.length
+    requires count <= next.length
+    requires group_start <= count
+    terminates?
+{
+    match group_start < count {
+        false -> best,
+        true -> {
+            let head: LoanOccurrenceRow = rows[group_start];
+            let group_end: u64 = advance_occ_group_end(rows, count, group_start + 1u64, head);
+            let cursor: u64 = next[group_start];
+            let next_best: u64 = match cursor < group_end && cursor < count && cursor < rows.length {
+                true -> {
+                    let unclaimed: LoanOccurrenceRow = rows[cursor];
+                    match best == ABSENT_U64 || unclaimed.obligation < best {
+                        true -> unclaimed.obligation,
+                        false -> best
+                    }
+                },
+                false -> best
+            };
+            first_unclaimed_step(rows, next, count, group_end, next_best)
+        }
+    }
+}
+
+// Returns the minimum unclaimed `obligation` across all key groups, or `ABSENT_U64` if all claimed.
+public machine first_unclaimed_loan_occurrence(
+    rows: @[LoanOccurrenceRow],
+    next: @[u64],
+    count: u64
+) -> u64
+    requires count <= rows.length
+    requires count <= next.length
+    terminates?
+{
+    first_unclaimed_step(rows, next, count, 0u64, ABSENT_U64)
+}
+
+// ---------------------------------------------------------------------------
+// Path overlap and competing_borrows (loans.rs::competing_borrows)
+// ---------------------------------------------------------------------------
+
+public data PathSegment [copy] {
+    kind: u64;
+    index_or_field: u64;
+}
+
+public data LoanRegionSpec [copy] {
+    kind: u64;
+    provider_access: u64;
+    root_place: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+machine paths_overlap_step(
+    segments: @[PathSegment],
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64,
+    offset: u64
+) -> bool
+    requires left_start <= segments.length
+    requires left_len <= segments.length - left_start
+    requires right_start <= segments.length
+    requires right_len <= segments.length - right_start
+    requires offset <= left_len
+    requires offset <= right_len
+    terminates?
+{
+    match offset < left_len && offset < right_len {
+        false -> true,
+        true -> {
+            let lseg: PathSegment = segments[left_start + offset];
+            let rseg: PathSegment = segments[right_start + offset];
+            let provably_disjoint: bool = (lseg.kind == SEG_FIELD && rseg.kind == SEG_FIELD && lseg.index_or_field != rseg.index_or_field) || (lseg.kind == SEG_FIXED_INDEX
+                && rseg.kind == SEG_FIXED_INDEX && lseg.index_or_field != rseg.index_or_field);
+            match provably_disjoint {
+                true -> false,
+                false -> paths_overlap_step(segments, left_start, left_len, right_start, right_len, offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine storage_regions_overlap(
+    left: LoanRegionSpec,
+    right: LoanRegionSpec,
+    segments: @[PathSegment]
+) -> bool
+    terminates?
+{
+    match left.root_place == right.root_place {
+        false -> false,
+        true ->
+            match left.path_start <= segments.length && right.path_start <= segments.length {
+                false -> true,
+                true ->
+                    match left.path_len <= segments.length - left.path_start && right.path_len <= segments.length - right.path_start {
+                        false -> true,
+                        true -> paths_overlap_step(segments, left.path_start, left.path_len, right.path_start, right.path_len, 0u64)
+                    }
+            }
+    }
+}
+
+machine conflict_for_access_pair(
+    left_access: u64,
+    right_access: u64
+) -> u64 {
+    let lex: bool = access_is_exclusive(left_access);
+    let rex: bool = access_is_exclusive(right_access);
+    match lex && rex {
+        true -> CONFLICT_TWICE_EXCLUSIVE,
+        false ->
+            match lex || rex {
+                true -> CONFLICT_EXCLUSIVE_AND_SHARED,
+                false -> CONFLICT_NONE
+            }
+    }
+}
+
+machine competing_provider_only(
+    left_access: u64,
+    left_region: LoanRegionSpec,
+    right_access: u64,
+    right_region: LoanRegionSpec
+) -> u64 {
+    let left_exceeds: bool = (left_region.kind == REGION_IMMUTABLE_IMAGE_BYTES || (left_region.kind == REGION_PROVIDER && left_region.provider_access == STRUCT_SHARED_BORROW))
+        && access_is_exclusive(left_access);
+    let right_exceeds: bool = (right_region.kind == REGION_IMMUTABLE_IMAGE_BYTES || (right_region.kind == REGION_PROVIDER && right_region.provider_access == STRUCT_SHARED_BORROW))
+        && access_is_exclusive(right_access);
+    match left_exceeds || right_exceeds {
+        true -> CONFLICT_ACCESS_EXCEEDS_PARENT,
+        false ->
+            match left_region.kind == REGION_PROVIDER && right_region.kind == REGION_PROVIDER {
+                true -> conflict_for_access_pair(left_access, right_access),
+                false -> CONFLICT_NONE
+            }
+    }
+}
+
+machine competing_storage_pair(
+    left_access: u64,
+    left_region: LoanRegionSpec,
+    right_access: u64,
+    right_region: LoanRegionSpec,
+    segments: @[PathSegment]
+) -> u64
+    terminates?
+{
+    match storage_regions_overlap(left_region, right_region, segments) {
+        false -> CONFLICT_NONE,
+        true -> conflict_for_access_pair(left_access, right_access)
+    }
+}
+
+machine region_has_storage(
+    kind: u64
+) -> bool {
+    kind == REGION_STORAGE || kind == REGION_PROVIDER_AND_STORAGE
+}
+
+machine region_as_provider(
+    region: LoanRegionSpec
+) -> LoanRegionSpec {
+    match region.kind == REGION_PROVIDER_AND_STORAGE {
+        true -> LoanRegionSpec {
+                kind: REGION_PROVIDER,
+                provider_access: region.provider_access,
+                root_place: 0u64,
+                path_start: 0u64,
+                path_len: 0u64
+            },
+        false -> region
+    }
+}
+
+// 1:1 port of `loans.rs::competing_borrows`.
+public machine competing_borrows(
+    left_access: u64,
+    left_region: LoanRegionSpec,
+    right_access: u64,
+    right_region: LoanRegionSpec,
+    segments: @[PathSegment]
+) -> u64
+    terminates?
+{
+    let prov_left: LoanRegionSpec = region_as_provider(left_region);
+    let prov_right: LoanRegionSpec = region_as_provider(right_region);
+    let prov_conflict: u64 = competing_provider_only(left_access, prov_left, right_access, prov_right);
+    match prov_conflict != CONFLICT_NONE {
+        true -> prov_conflict,
+        false ->
+            match region_has_storage(left_region.kind) && region_has_storage(right_region.kind) {
+                true -> competing_storage_pair(left_access, left_region, right_access, right_region, segments),
+                false -> CONFLICT_NONE
+            }
+    }
+}
