@@ -1,0 +1,1093 @@
+// Hosted Unit entry surface, header-target, and x86-64 owned-stack verification.
+// 1:1 port of image-emission/src/entries/hosted_unit_entry/{hosted_unit_entry,owned_stack}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const SURFACE_PHYSICAL: u64 = 0u64;
+public const SURFACE_PROVISIONED_UNIT: u64 = 1u64;
+public const SURFACE_DARWIN_RECEIVER: u64 = 2u64;
+public const SURFACE_LINUX_RECEIVER: u64 = 3u64;
+public const SURFACE_LINUX_ARGUMENTS: u64 = 4u64;
+public const SURFACE_LINUX_ARM64_RECEIVER: u64 = 5u64;
+public const SURFACE_WINDOWS_RECEIVER: u64 = 6u64;
+public const SURFACE_DARWIN_UNIT: u64 = 7u64;
+public const SURFACE_DARWIN_X86_64_UNIT: u64 = 8u64;
+public const SURFACE_WINDOWS_UNIT: u64 = 9u64;
+public const SURFACE_WINDOWS_ARM64_UNIT: u64 = 10u64;
+public const SURFACE_LINUX_UNIT: u64 = 11u64;
+public const SURFACE_LINUX_ARM64_UNIT: u64 = 12u64;
+
+public const TARGET_MACOS_ARM64: u64 = 1u64;
+public const TARGET_MACOS_X64: u64 = 2u64;
+public const TARGET_WINDOWS_X64: u64 = 3u64;
+public const TARGET_WINDOWS_ARM64: u64 = 4u64;
+public const TARGET_LINUX_X64: u64 = 5u64;
+public const TARGET_LINUX_ARM64: u64 = 6u64;
+public const TARGET_UNSUPPORTED: u64 = 0u64;
+
+public data HostedEntryPartitions [copy] {
+    saved_continuation_offset: u64;
+    stack_offset: u64;
+    stack_byte_count: u64;
+}
+
+public data ExecutableRegion [copy] {
+    is_compiler_function: bool;
+    symbol_id: u64;
+    section_offset: u64;
+    byte_count: u64;
+}
+
+public data U64Result [copy] {
+    ok: bool;
+    value: u64;
+}
+
+data U16Result [copy] {
+    ok: bool;
+    value: u16;
+}
+
+data U32Result [copy] {
+    ok: bool;
+    value: u32;
+}
+
+data PeTextSection [copy] {
+    invalid: bool;
+    found: bool;
+    virtual_address: u32;
+    raw_size: u32;
+    raw_pointer: u32;
+}
+
+data MachoScanState [copy] {
+    ok: bool;
+    cursor: u64;
+    has_entry: bool;
+    entry: u64;
+    has_text: bool;
+    text: u64;
+}
+
+data MachoTextScan [copy] {
+    ok: bool;
+    has_text: bool;
+    text: u64;
+}
+
+machine u16_at(
+    bytes: @[u8],
+    offset: u64
+) -> U16Result {
+    match offset <= MAX_U64 - 2u64 {
+        false -> U16Result { ok: false, value: 0u16 },
+        true ->
+            match offset + 2u64 <= bytes.length {
+                false -> U16Result { ok: false, value: 0u16 },
+                true -> {
+                    let b0: u16 = bytes[offset] as u16;
+                    let b1: u16 = bytes[offset + 1u64] as u16;
+                    U16Result { ok: true, value: b0 | (b1 << 8u16) }
+                }
+            }
+    }
+}
+
+machine u32_at(
+    bytes: @[u8],
+    offset: u64
+) -> U32Result {
+    match offset <= MAX_U64 - 4u64 {
+        false -> U32Result { ok: false, value: 0u32 },
+        true ->
+            match offset + 4u64 <= bytes.length {
+                false -> U32Result { ok: false, value: 0u32 },
+                true -> {
+                    let b0: u32 = bytes[offset] as u32;
+                    let b1: u32 = bytes[offset + 1u64] as u32;
+                    let b2: u32 = bytes[offset + 2u64] as u32;
+                    let b3: u32 = bytes[offset + 3u64] as u32;
+                    U32Result {
+                        ok: true,
+                        value: b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+                    }
+                }
+            }
+    }
+}
+
+machine u64_at(
+    bytes: @[u8],
+    offset: u64
+) -> U64Result {
+    match offset <= MAX_U64 - 8u64 {
+        false -> U64Result { ok: false, value: 0u64 },
+        true ->
+            match offset + 8u64 <= bytes.length {
+                false -> U64Result { ok: false, value: 0u64 },
+                true -> {
+                    let lo: U32Result = u32_at(bytes, offset);
+                    let hi: U32Result = u32_at(bytes, offset + 4u64);
+                    match lo.ok && hi.ok {
+                        false -> U64Result { ok: false, value: 0u64 },
+                        true -> {
+                            let lo64: u64 = lo.value as u64;
+                            let hi64: u64 = hi.value as u64;
+                            U64Result { ok: true, value: lo64 | (hi64 << 32u64) }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine saturating_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match b <= MAX_U64 - a {
+        true -> a + b,
+        false -> MAX_U64
+    }
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> U64Result {
+    match b <= MAX_U64 - a {
+        true -> U64Result { ok: true, value: a + b },
+        false -> U64Result { ok: false, value: 0u64 }
+    }
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> U64Result {
+    match a == 0u64 || b == 0u64 {
+        true -> U64Result { ok: true, value: 0u64 },
+        false ->
+            match a <= 0xffffffffu64 && b <= 0xffffffffu64 {
+                true -> U64Result { ok: true, value: a * b },
+                false -> U64Result { ok: false, value: 0u64 }
+            }
+    }
+}
+
+machine bytes_equal_at_loop(
+    haystack: @[u8],
+    offset: u64,
+    expected: @[u8],
+    index: u64
+) -> bool
+    requires index <= expected.length
+    terminates by expected.length - index
+{
+    match index >= expected.length {
+        true -> true,
+        false ->
+            match offset <= MAX_U64 - index {
+                false -> false,
+                true -> {
+                    let pos: u64 = offset + index;
+                    match pos < haystack.length {
+                        false -> false,
+                        true ->
+                            match haystack[pos] == expected[index] {
+                                false -> false,
+                                true -> bytes_equal_at_loop(haystack, offset, expected, index + 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine bytes_equal_at(
+    haystack: @[u8],
+    offset: u64,
+    expected: @[u8]
+) -> bool {
+    match offset <= MAX_U64 - expected.length {
+        false -> false,
+        true ->
+            match offset + expected.length <= haystack.length {
+                false -> false,
+                true -> bytes_equal_at_loop(haystack, offset, expected, 0u64)
+            }
+    }
+}
+
+public machine unit_entry_surface(
+    target: u64
+) -> U64Result {
+    match target == TARGET_MACOS_ARM64 {
+        true -> U64Result { ok: true, value: SURFACE_DARWIN_UNIT },
+        false ->
+            match target == TARGET_MACOS_X64 {
+                true -> U64Result { ok: true, value: SURFACE_DARWIN_X86_64_UNIT },
+                false ->
+                    match target == TARGET_WINDOWS_X64 {
+                        true -> U64Result { ok: true, value: SURFACE_WINDOWS_UNIT },
+                        false ->
+                            match target == TARGET_WINDOWS_ARM64 {
+                                true -> U64Result { ok: true, value: SURFACE_WINDOWS_ARM64_UNIT },
+                                false ->
+                                    match target == TARGET_LINUX_X64 {
+                                        true -> U64Result { ok: true, value: SURFACE_LINUX_UNIT },
+                                        false ->
+                                            match target == TARGET_LINUX_ARM64 {
+                                                true -> U64Result { ok: true, value: SURFACE_LINUX_ARM64_UNIT },
+                                                false -> U64Result { ok: false, value: 0u64 }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine call_overhead(
+    target: u64
+) -> u64 {
+    match target == TARGET_MACOS_ARM64 || target == TARGET_WINDOWS_ARM64 || target == TARGET_LINUX_ARM64 {
+        true -> 0u64,
+        false ->
+            match target == TARGET_WINDOWS_X64 {
+                true -> 40u64,
+                false -> 8u64
+            }
+    }
+}
+
+public machine compute_owned_stack_bytes(
+    ceiling_bytes: u64,
+    target: u64
+) -> U64Result {
+    let min_demand: u64 = match ceiling_bytes >= 16u64 {
+        true -> ceiling_bytes,
+        false -> 16u64
+    };
+    let overhead: u64 = call_overhead(target);
+    let with_overhead: U64Result = checked_add_u64(min_demand, overhead);
+    match with_overhead.ok {
+        false -> U64Result { ok: false, value: 0u64 },
+        true -> {
+            let sum: u64 = with_overhead.value;
+            let rem: u64 = sum & 15u64;
+            match rem == 0u64 {
+                true -> U64Result { ok: true, value: sum },
+                false -> {
+                    let pad: u64 = 16u64 - rem;
+                    checked_add_u64(sum, pad)
+                }
+            }
+        }
+    }
+}
+
+machine unique_region_loop(
+    regions: @[ExecutableRegion],
+    symbol_id: u64,
+    offset: u64,
+    byte_count: u64,
+    index: u64,
+    found: u64
+) -> bool
+    requires index <= regions.length
+    terminates by regions.length - index
+{
+    match found >= 2u64 {
+        true -> false,
+        false ->
+            match index >= regions.length {
+                true -> found == 1u64,
+                false -> {
+                    let region: ExecutableRegion = regions[index];
+                    let matches: bool = region.is_compiler_function && region.symbol_id == symbol_id && region.section_offset == offset && region.byte_count == byte_count;
+                    let next_found: u64 = match matches {
+                        true -> found + 1u64,
+                        false -> found
+                    };
+                    unique_region_loop(regions, symbol_id, offset, byte_count, index + 1u64, next_found)
+                }
+            }
+    }
+}
+
+public machine unique_region(
+    regions: @[ExecutableRegion],
+    symbol_id: u64,
+    offset: u64,
+    byte_count: u64
+) -> bool {
+    unique_region_loop(regions, symbol_id, offset, byte_count, 0u64, 0u64)
+}
+
+machine is_pe_text_name(
+    bytes: @[u8],
+    header: u64
+) -> bool {
+    let expected: [u8; 8] = [46u8, 116u8, 101u8, 120u8, 116u8, 0u8, 0u8, 0u8];
+    bytes_equal_at(bytes, header, @expected[..])
+}
+
+machine invalid_pe_section(
+) -> PeTextSection {
+    PeTextSection {
+        invalid: true,
+        found: false,
+        virtual_address: 0u32,
+        raw_size: 0u32,
+        raw_pointer: 0u32
+    }
+}
+
+machine pe_scan_sections_loop(
+    bytes: @[u8],
+    first_section: u64,
+    section_count: u64,
+    index: u64,
+    found: PeTextSection
+) -> PeTextSection
+    requires index <= section_count
+    terminates by section_count - index
+{
+    match found.invalid {
+        true -> found,
+        false ->
+            match index >= section_count {
+                true -> found,
+                false -> {
+                    let delta: U64Result = checked_mul_u64(index, 40u64);
+                    match delta.ok {
+                        false -> invalid_pe_section(),
+                        true -> {
+                            let header_res: U64Result = checked_add_u64(first_section, delta.value);
+                            match header_res.ok {
+                                false -> invalid_pe_section(),
+                                true -> {
+                                    let header: u64 = header_res.value;
+                                    let header_end: U64Result = checked_add_u64(header, 40u64);
+                                    match header_end.ok && header_end.value <= bytes.length {
+                                        false -> invalid_pe_section(),
+                                        true ->
+                                            match is_pe_text_name(bytes, header) {
+                                                false -> pe_scan_sections_loop(bytes, first_section, section_count, index + 1u64, found),
+                                                true ->
+                                                    match found.found {
+                                                        true -> invalid_pe_section(),
+                                                        false -> {
+                                                            let va_off: U64Result = checked_add_u64(header, 12u64);
+                                                            let rs_off: U64Result = checked_add_u64(header, 16u64);
+                                                            let rp_off: U64Result = checked_add_u64(header, 20u64);
+                                                            match va_off.ok && rs_off.ok && rp_off.ok {
+                                                                false -> invalid_pe_section(),
+                                                                true -> {
+                                                                    let va: U32Result = u32_at(bytes, va_off.value);
+                                                                    let rs: U32Result = u32_at(bytes, rs_off.value);
+                                                                    let rp: U32Result = u32_at(bytes, rp_off.value);
+                                                                    match va.ok && rs.ok && rp.ok {
+                                                                        false -> invalid_pe_section(),
+                                                                        true ->
+                                                                            pe_scan_sections_loop(
+                                                                                bytes,
+                                                                                first_section,
+                                                                                section_count,
+                                                                                index + 1u64,
+                                                                                PeTextSection {
+                                                                                    invalid: false,
+                                                                                    found: true,
+                                                                                    virtual_address: va.value,
+                                                                                    raw_size: rs.value,
+                                                                                    raw_pointer: rp.value
+                                                                                }
+                                                                            )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine pe_check_sections(
+    bytes: @[u8],
+    first_section: u64,
+    sections: u64,
+    entry_rva: u32,
+    shim_offset: u64,
+    expected_shim: @[u8]
+) -> bool {
+    let text_sec: PeTextSection = pe_scan_sections_loop(
+        bytes,
+        first_section,
+        sections,
+        0u64,
+        PeTextSection {
+            invalid: false,
+            found: false,
+            virtual_address: 0u32,
+            raw_size: 0u32,
+            raw_pointer: 0u32
+        }
+    );
+    match !text_sec.invalid && text_sec.found {
+        false -> false,
+        true -> {
+            let expected_rva: u64 = saturating_add_u64(text_sec.virtual_address as u64, shim_offset);
+            match (entry_rva as u64) == expected_rva {
+                false -> false,
+                true -> {
+                    let raw_ptr_u64: u64 = text_sec.raw_pointer as u64;
+                    let raw_start: U64Result = checked_add_u64(raw_ptr_u64, shim_offset);
+                    match raw_start.ok {
+                        false -> false,
+                        true -> {
+                            let raw_end: U64Result = checked_add_u64(raw_start.value, expected_shim.length);
+                            match raw_end.ok && raw_end.value >= raw_ptr_u64 {
+                                false -> false,
+                                true ->
+                                    match (raw_end.value - raw_ptr_u64) <= (text_sec.raw_size as u64) {
+                                        false -> false,
+                                        true -> bytes_equal_at(bytes, raw_start.value, expected_shim)
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pe_check_coff(
+    bytes: @[u8],
+    coff: u64,
+    expected_machine: u16,
+    shim_offset: u64,
+    expected_shim: @[u8]
+) -> bool {
+    let mach: U16Result = u16_at(bytes, coff);
+    let sec_off: U64Result = checked_add_u64(coff, 2u64);
+    let opt_sz_off: U64Result = checked_add_u64(coff, 16u64);
+    let opt_off: U64Result = checked_add_u64(coff, 20u64);
+    match mach.ok && mach.value == expected_machine && sec_off.ok && opt_sz_off.ok && opt_off.ok {
+        false -> false,
+        true -> {
+            let sections_res: U16Result = u16_at(bytes, sec_off.value);
+            let opt_size_res: U16Result = u16_at(bytes, opt_sz_off.value);
+            let opt_magic: U16Result = u16_at(bytes, opt_off.value);
+            match sections_res.ok && opt_size_res.ok && opt_magic.ok && opt_magic.value == 0x020bu16 {
+                false -> false,
+                true -> {
+                    let entry_rva_off: U64Result = checked_add_u64(opt_off.value, 16u64);
+                    let first_sec_res: U64Result = checked_add_u64(opt_off.value, opt_size_res.value as u64);
+                    match entry_rva_off.ok && first_sec_res.ok {
+                        false -> false,
+                        true -> {
+                            let entry_rva: U32Result = u32_at(bytes, entry_rva_off.value);
+                            match entry_rva.ok {
+                                false -> false,
+                                true -> pe_check_sections(bytes, first_sec_res.value, sections_res.value as u64, entry_rva.value, shim_offset, expected_shim)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine pe_entry_points_to(
+    bytes: @[u8],
+    target: u64,
+    shim_offset: u64,
+    expected_shim: @[u8]
+) -> bool {
+    let machine_res: U16Result = match target == TARGET_WINDOWS_X64 {
+        true -> U16Result { ok: true, value: 0x8664u16 },
+        false ->
+            match target == TARGET_WINDOWS_ARM64 {
+                true -> U16Result { ok: true, value: 0xaa64u16 },
+                false -> U16Result { ok: false, value: 0u16 }
+            }
+    };
+    let mz: [u8; 2] = [77u8, 90u8];
+    match machine_res.ok && bytes_equal_at(bytes, 0u64, @mz[..]) {
+        false -> false,
+        true -> {
+            let pe_res: U32Result = u32_at(bytes, 0x3cu64);
+            match pe_res.ok {
+                false -> false,
+                true -> {
+                    let pe: u64 = pe_res.value as u64;
+                    let pe_sig: [u8; 4] = [80u8, 69u8, 0u8, 0u8];
+                    match bytes_equal_at(bytes, pe, @pe_sig[..]) {
+                        false -> false,
+                        true -> {
+                            let coff_res: U64Result = checked_add_u64(pe, 4u64);
+                            match coff_res.ok {
+                                false -> false,
+                                true -> pe_check_coff(bytes, coff_res.value, machine_res.value, shim_offset, expected_shim)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine elf_check_program_header(
+    bytes: @[u8],
+    entry: u64,
+    program_headers: u64,
+    header_size: u64,
+    index: u64
+) -> U64Result {
+    let delta: U64Result = checked_mul_u64(index, header_size);
+    match delta.ok {
+        false -> U64Result { ok: false, value: 0u64 },
+        true -> {
+            let header_res: U64Result = checked_add_u64(program_headers, delta.value);
+            match header_res.ok {
+                false -> U64Result { ok: false, value: 0u64 },
+                true -> {
+                    let header: u64 = header_res.value;
+                    let flags_off: U64Result = checked_add_u64(header, 4u64);
+                    let seg_off_pos: U64Result = checked_add_u64(header, 8u64);
+                    let seg_addr_pos: U64Result = checked_add_u64(header, 16u64);
+                    let seg_size_pos: U64Result = checked_add_u64(header, 32u64);
+                    match flags_off.ok && seg_off_pos.ok && seg_addr_pos.ok && seg_size_pos.ok {
+                        false -> U64Result { ok: false, value: 0u64 },
+                        true -> {
+                            let kind: U32Result = u32_at(bytes, header);
+                            let flags: U32Result = u32_at(bytes, flags_off.value);
+                            let seg_off: U64Result = u64_at(bytes, seg_off_pos.value);
+                            let seg_addr: U64Result = u64_at(bytes, seg_addr_pos.value);
+                            let seg_size: U64Result = u64_at(bytes, seg_size_pos.value);
+                            match kind.ok && flags.ok && seg_off.ok && seg_addr.ok && seg_size.ok && kind.value == 1u32 && (flags.value & 1u32) != 0u32 {
+                                false -> U64Result { ok: false, value: 0u64 },
+                                true -> {
+                                    let seg_end: U64Result = checked_add_u64(seg_addr.value, seg_size.value);
+                                    match seg_end.ok && entry >= seg_addr.value && entry < seg_end.value {
+                                        false -> U64Result { ok: false, value: 0u64 },
+                                        true -> {
+                                            let rel: u64 = entry - seg_addr.value;
+                                            checked_add_u64(seg_off.value, rel)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine elf_find_shim_file_offset_loop(
+    bytes: @[u8],
+    entry: u64,
+    program_headers: u64,
+    header_size: u64,
+    header_count: u64,
+    index: u64
+) -> U64Result
+    requires index <= header_count
+    terminates by header_count - index
+{
+    match index >= header_count {
+        true -> U64Result { ok: false, value: 0u64 },
+        false -> {
+            let found: U64Result = elf_check_program_header(bytes, entry, program_headers, header_size, index);
+            match found.ok {
+                true -> found,
+                false -> elf_find_shim_file_offset_loop(bytes, entry, program_headers, header_size, header_count, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine elf_entry_points_to(
+    bytes: @[u8],
+    machine_id: u16,
+    text_address: u64,
+    shim_offset: u64,
+    expected_shim: @[u8]
+) -> bool {
+    let elf_magic: [u8; 6] = [0x7fu8, 69u8, 76u8, 70u8, 2u8, 1u8];
+    let etype: U16Result = u16_at(bytes, 16u64);
+    let emach: U16Result = u16_at(bytes, 18u64);
+    let entry: U64Result = u64_at(bytes, 24u64);
+    let phoff: U64Result = u64_at(bytes, 32u64);
+    let phentsize: U16Result = u16_at(bytes, 54u64);
+    let phnum: U16Result = u16_at(bytes, 56u64);
+    let expected_entry: u64 = saturating_add_u64(text_address, shim_offset);
+    match bytes_equal_at(bytes, 0u64, @elf_magic[..]) && etype.ok && etype.value == 2u16 && emach.ok && emach.value == machine_id && entry.ok
+            && entry.value == expected_entry && phoff.ok && phentsize.ok && phnum.ok {
+        false -> false,
+        true -> {
+            let shim_file_offset: U64Result = elf_find_shim_file_offset_loop(bytes, entry.value, phoff.value, phentsize.value as u64, phnum.value as u64, 0u64);
+            match shim_file_offset.ok {
+                false -> false,
+                true -> bytes_equal_at(bytes, shim_file_offset.value, expected_shim)
+            }
+        }
+    }
+}
+
+machine is_macho_text_name(
+    bytes: @[u8],
+    section: u64
+) -> bool {
+    let expected: [u8; 16] = [
+        95u8,
+        95u8,
+        116u8,
+        101u8,
+        120u8,
+        116u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    bytes_equal_at(bytes, section, @expected[..])
+}
+
+machine failed_macho_text_scan(
+) -> MachoTextScan {
+    MachoTextScan { ok: false, has_text: false, text: 0u64 }
+}
+
+machine failed_macho_scan(
+    cursor: u64
+) -> MachoScanState {
+    MachoScanState {
+        ok: false,
+        cursor: cursor,
+        has_entry: false,
+        entry: 0u64,
+        has_text: false,
+        text: 0u64
+    }
+}
+
+machine macho_scan_sections_loop(
+    bytes: @[u8],
+    cursor: u64,
+    cmd_end: u64,
+    sections: u64,
+    index: u64,
+    state: MachoTextScan
+) -> MachoTextScan
+    requires index <= sections
+    terminates by sections - index
+{
+    match !state.ok || index >= sections {
+        true -> state,
+        false -> {
+            let delta: U64Result = checked_mul_u64(index, 80u64);
+            let base: U64Result = checked_add_u64(cursor, 72u64);
+            match delta.ok && base.ok {
+                false -> failed_macho_text_scan(),
+                true -> {
+                    let section_res: U64Result = checked_add_u64(base.value, delta.value);
+                    match section_res.ok {
+                        false -> failed_macho_text_scan(),
+                        true -> {
+                            let section: u64 = section_res.value;
+                            let section_end: U64Result = checked_add_u64(section, 80u64);
+                            match section_end.ok && section_end.value <= cmd_end {
+                                false -> failed_macho_text_scan(),
+                                true -> {
+                                    let next_state: MachoTextScan = match is_macho_text_name(bytes, section) {
+                                        false -> state,
+                                        true ->
+                                            match state.has_text {
+                                                true -> failed_macho_text_scan(),
+                                                false -> {
+                                                    let off_pos: U64Result = checked_add_u64(section, 48u64);
+                                                    match off_pos.ok {
+                                                        false -> failed_macho_text_scan(),
+                                                        true -> {
+                                                            let text_off: U32Result = u32_at(bytes, off_pos.value);
+                                                            match text_off.ok {
+                                                                false -> failed_macho_text_scan(),
+                                                                true -> MachoTextScan { ok: true, has_text: true, text: text_off.value as u64 }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    };
+                                    macho_scan_sections_loop(bytes, cursor, cmd_end, sections, index + 1u64, next_state)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine macho_step_command(
+    bytes: @[u8],
+    commands_end: u64,
+    state: MachoScanState
+) -> MachoScanState {
+    let cursor: u64 = state.cursor;
+    let command: U32Result = u32_at(bytes, cursor);
+    let size_pos: U64Result = checked_add_u64(cursor, 4u64);
+    match command.ok && size_pos.ok {
+        false -> failed_macho_scan(cursor),
+        true -> {
+            let size_res: U32Result = u32_at(bytes, size_pos.value);
+            match size_res.ok {
+                false -> failed_macho_scan(cursor),
+                true -> {
+                    let size: u64 = size_res.value as u64;
+                    let cmd_end: U64Result = checked_add_u64(cursor, size);
+                    match cmd_end.ok && size >= 8u64 && (size & 7u64) == 0u64 && cmd_end.value <= commands_end {
+                        false -> failed_macho_scan(cursor),
+                        true ->
+                            match command.value == 0x80000028u32 {
+                                true ->
+                                    match state.has_entry || size != 24u64 {
+                                        true -> failed_macho_scan(cursor),
+                                        false -> {
+                                            let entry_pos: U64Result = checked_add_u64(cursor, 8u64);
+                                            match entry_pos.ok {
+                                                false -> failed_macho_scan(cursor),
+                                                true -> {
+                                                    let entry_val: U64Result = u64_at(bytes, entry_pos.value);
+                                                    match entry_val.ok {
+                                                        false -> failed_macho_scan(cursor),
+                                                        true ->
+                                                            MachoScanState {
+                                                                ok: true,
+                                                                cursor: cmd_end.value,
+                                                                has_entry: true,
+                                                                entry: entry_val.value,
+                                                                has_text: state.has_text,
+                                                                text: state.text
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    },
+                                false ->
+                                    match command.value == 0x19u32 {
+                                        false ->
+                                            MachoScanState {
+                                                ok: true,
+                                                cursor: cmd_end.value,
+                                                has_entry: state.has_entry,
+                                                entry: state.entry,
+                                                has_text: state.has_text,
+                                                text: state.text
+                                            },
+                                        true -> {
+                                            let nsects_pos: U64Result = checked_add_u64(cursor, 64u64);
+                                            match size >= 72u64 && nsects_pos.ok {
+                                                false -> failed_macho_scan(cursor),
+                                                true -> {
+                                                    let nsects: U32Result = u32_at(bytes, nsects_pos.value);
+                                                    match nsects.ok {
+                                                        false -> failed_macho_scan(cursor),
+                                                        true -> {
+                                                            let sections: u64 = nsects.value as u64;
+                                                            let sects_bytes: U64Result = checked_mul_u64(sections, 80u64);
+                                                            match sects_bytes.ok {
+                                                                false -> failed_macho_scan(cursor),
+                                                                true -> {
+                                                                    let expected_size: U64Result = checked_add_u64(sects_bytes.value, 72u64);
+                                                                    match expected_size.ok && expected_size.value == size {
+                                                                        false -> failed_macho_scan(cursor),
+                                                                        true -> {
+                                                                            let text_scan: MachoTextScan = macho_scan_sections_loop(
+                                                                                bytes,
+                                                                                cursor,
+                                                                                cmd_end.value,
+                                                                                sections,
+                                                                                0u64,
+                                                                                MachoTextScan { ok: true, has_text: state.has_text, text: state.text }
+                                                                            );
+                                                                            MachoScanState {
+                                                                                ok: text_scan.ok,
+                                                                                cursor: cmd_end.value,
+                                                                                has_entry: state.has_entry,
+                                                                                entry: state.entry,
+                                                                                has_text: text_scan.has_text,
+                                                                                text: text_scan.text
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine macho_scan_commands_loop(
+    bytes: @[u8],
+    count: u64,
+    commands_end: u64,
+    index: u64,
+    state: MachoScanState
+) -> MachoScanState
+    requires index <= count
+    terminates by count - index
+{
+    match !state.ok || index >= count {
+        true -> state,
+        false -> {
+            let next_state: MachoScanState = macho_step_command(bytes, commands_end, state);
+            macho_scan_commands_loop(bytes, count, commands_end, index + 1u64, next_state)
+        }
+    }
+}
+
+public machine macho_main_points_to(
+    bytes: @[u8],
+    shim_offset: u64,
+    target: u64
+) -> bool {
+    let cpu_res: U32Result = match target == TARGET_MACOS_ARM64 {
+        true -> U32Result { ok: true, value: 0x0100000cu32 },
+        false ->
+            match target == TARGET_MACOS_X64 {
+                true -> U32Result { ok: true, value: 0x01000007u32 },
+                false -> U32Result { ok: false, value: 0u32 }
+            }
+    };
+    let magic: U32Result = u32_at(bytes, 0u64);
+    let cpu: U32Result = u32_at(bytes, 4u64);
+    let ncmds: U32Result = u32_at(bytes, 16u64);
+    let cmds_size: U32Result = u32_at(bytes, 20u64);
+    match cpu_res.ok && magic.ok && magic.value == 0xfeedfacfu32 && cpu.ok && cpu.value == cpu_res.value && ncmds.ok && cmds_size.ok {
+        false -> false,
+        true -> {
+            let commands_end: U64Result = checked_add_u64(32u64, cmds_size.value as u64);
+            match commands_end.ok && commands_end.value <= bytes.length {
+                false -> false,
+                true -> {
+                    let final_state: MachoScanState = macho_scan_commands_loop(
+                        bytes,
+                        ncmds.value as u64,
+                        commands_end.value,
+                        0u64,
+                        MachoScanState {
+                            ok: true,
+                            cursor: 32u64,
+                            has_entry: false,
+                            entry: 0u64,
+                            has_text: false,
+                            text: 0u64
+                        }
+                    );
+                    match final_state.ok && final_state.cursor == commands_end.value && final_state.has_entry && final_state.has_text {
+                        false -> false,
+                        true -> {
+                            let expected_entry: U64Result = checked_add_u64(final_state.text, shim_offset);
+                            expected_entry.ok && final_state.entry == expected_entry.value
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine read_exact_cursor(
+    bytes: @[u8],
+    cursor: u64,
+    expected: @[u8]
+) -> U64Result {
+    match bytes_equal_at(bytes, cursor, expected) {
+        false -> U64Result { ok: false, value: 0u64 },
+        true -> checked_add_u64(cursor, expected.length)
+    }
+}
+
+machine read_rip_relative_pointer(
+    bytes: @[u8],
+    address: u64,
+    cursor: u64,
+    opcode: @[u8],
+    expected: u64
+) -> U64Result {
+    let disp_pos: U64Result = read_exact_cursor(bytes, cursor, opcode);
+    match disp_pos.ok {
+        false -> U64Result { ok: false, value: 0u64 },
+        true -> {
+            let raw_disp: U32Result = u32_at(bytes, disp_pos.value);
+            let next_cursor: U64Result = checked_add_u64(disp_pos.value, 4u64);
+            match raw_disp.ok && next_cursor.ok {
+                false -> U64Result { ok: false, value: 0u64 },
+                true -> {
+                    let rip: U64Result = checked_add_u64(address, next_cursor.value);
+                    match rip.ok {
+                        false -> U64Result { ok: false, value: 0u64 },
+                        true -> {
+                            let target_ok: bool = match (raw_disp.value & 0x80000000u32) == 0u32 {
+                                true -> {
+                                    let dest: U64Result = checked_add_u64(rip.value, raw_disp.value as u64);
+                                    dest.ok && dest.value == expected
+                                },
+                                false -> {
+                                    let raw_u64: u64 = raw_disp.value as u64;
+                                    let mag: u64 = 0x100000000u64 - raw_u64;
+                                    match rip.value >= mag {
+                                        false -> false,
+                                        true -> (rip.value - mag) == expected
+                                    }
+                                }
+                            };
+                            match target_ok {
+                                true -> next_cursor,
+                                false -> U64Result { ok: false, value: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_x86_64_tail(
+    target: u64,
+    bytes: @[u8],
+    cursor: u64
+) -> bool {
+    let c6: U64Result = match target == TARGET_LINUX_X64 {
+        true -> {
+            let linux_tail: [u8; 14] = [
+                0xbfu8,
+                0u8,
+                0u8,
+                0u8,
+                0u8,
+                0xb8u8,
+                231u8,
+                0u8,
+                0u8,
+                0u8,
+                0x0fu8,
+                5u8,
+                0x0fu8,
+                0x0bu8
+            ];
+            read_exact_cursor(bytes, cursor, @linux_tail[..])
+        },
+        false -> {
+            let ret_tail: [u8; 3] = [0x31u8, 0xc0u8, 0xc3u8];
+            read_exact_cursor(bytes, cursor, @ret_tail[..])
+        }
+    };
+    c6.ok && c6.value == bytes.length
+}
+
+public machine validate_x86_64_owned_entry_bytes(
+    target: u64,
+    bytes: @[u8],
+    address: u64,
+    entry: u64,
+    bss: u64,
+    partitions: HostedEntryPartitions
+) -> bool {
+    let continuation: U64Result = checked_add_u64(bss, partitions.saved_continuation_offset);
+    let stack_base: U64Result = checked_add_u64(bss, partitions.stack_offset);
+    match continuation.ok && stack_base.ok {
+        false -> false,
+        true -> {
+            let stack_top: U64Result = checked_add_u64(stack_base.value, partitions.stack_byte_count);
+            match stack_top.ok {
+                false -> false,
+                true -> {
+                    let save_rsp: [u8; 3] = [0x48u8, 0x89u8, 0x25u8];
+                    let c1: U64Result = read_rip_relative_pointer(bytes, address, 0u64, @save_rsp[..], continuation.value);
+                    match c1.ok {
+                        false -> false,
+                        true -> {
+                            let load_stack: [u8; 3] = [0x48u8, 0x8du8, 0x25u8];
+                            let c2: U64Result = read_rip_relative_pointer(bytes, address, c1.value, @load_stack[..], stack_top.value);
+                            match c2.ok {
+                                false -> false,
+                                true -> {
+                                    let c3: U64Result = match target == TARGET_WINDOWS_X64 {
+                                        true -> {
+                                            let shadow: [u8; 4] = [0x48u8, 0x83u8, 0xecu8, 0x20u8];
+                                            read_exact_cursor(bytes, c2.value, @shadow[..])
+                                        },
+                                        false ->
+                                            match target == TARGET_MACOS_X64 || target == TARGET_LINUX_X64 {
+                                                true -> c2,
+                                                false -> U64Result { ok: false, value: 0u64 }
+                                            }
+                                    };
+                                    match c3.ok {
+                                        false -> false,
+                                        true -> {
+                                            let call_op: [u8; 1] = [0xe8u8];
+                                            let c4: U64Result = read_rip_relative_pointer(bytes, address, c3.value, @call_op[..], entry);
+                                            match c4.ok {
+                                                false -> false,
+                                                true -> {
+                                                    let restore_rsp: [u8; 3] = [0x48u8, 0x8bu8, 0x25u8];
+                                                    let c5: U64Result = read_rip_relative_pointer(
+                                                        bytes,
+                                                        address,
+                                                        c4.value,
+                                                        @restore_rsp[..],
+                                                        continuation.value
+                                                    );
+                                                    match c5.ok {
+                                                        false -> false,
+                                                        true -> validate_x86_64_tail(target, bytes, c5.value)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

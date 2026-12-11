@@ -46,17 +46,16 @@ pub(super) fn validate(
         return Err(invalid("loader stack, call, return or image entry changed"));
     }
     let mut expected_object = artifact.object.clone();
-    let mut expected_text = artifact.text_bytes.clone();
-    let (symbol, offset) = super::install_entry_shim(
+    let (symbol, offset) = super::install_entry_shim_metadata(
         &mut expected_object,
-        &mut expected_text,
-        bytes,
+        start,
+        bytes.len(),
         form.name,
         &|| invalid("entry text section is missing"),
     )?;
     if *shim != form.surface.shim(symbol, offset)
         || *object != expected_object
-        || text != expected_text
+        || text.get(..start) != Some(artifact.text_bytes.as_slice())
         || *relocations != artifact.relocations
         || !super::unique_region(object, symbol, offset, bytes.len(), output)
         || output.final_text_bytes.get(offset..text.len()) != Some(bytes)

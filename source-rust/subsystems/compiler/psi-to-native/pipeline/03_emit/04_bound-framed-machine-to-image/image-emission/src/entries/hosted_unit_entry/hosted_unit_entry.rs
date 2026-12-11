@@ -199,6 +199,32 @@ pub(crate) fn prepare(
     crate::hosted_program::prepare(artifact)
 }
 
+pub(crate) fn install_entry_shim_metadata(
+    object: &mut ObjectPlan,
+    offset: usize,
+    byte_len: usize,
+    name: &str,
+    missing_text_section: &dyn Fn() -> Diagnostic,
+) -> Result<(ObjectSymbolHandle, usize), Diagnostic> {
+    let section = object
+        .layout
+        .sections
+        .iter()
+        .find(|(_, row)| row.kind == SectionKind::Text)
+        .map(|(handle, _)| handle)
+        .ok_or_else(missing_text_section)?;
+    object.layout.sections.get_mut(section).size = offset + byte_len;
+    let symbol = object.layout.symbols.insert(SymbolPlan {
+        name: name.into(),
+        section: SymbolSection::Section(SectionKind::Text),
+        offset,
+        size: byte_len,
+        kind: SymbolKind::Function,
+    });
+    object.layout.entry_symbol = symbol;
+    Ok((symbol, offset))
+}
+
 pub(crate) fn install_entry_shim(
     object: &mut ObjectPlan,
     text: &mut Vec<u8>,
@@ -208,23 +234,7 @@ pub(crate) fn install_entry_shim(
 ) -> Result<(ObjectSymbolHandle, usize), Diagnostic> {
     let offset = text.len();
     text.extend_from_slice(bytes);
-    let section = object
-        .layout
-        .sections
-        .iter()
-        .find(|(_, row)| row.kind == SectionKind::Text)
-        .map(|(handle, _)| handle)
-        .ok_or_else(missing_text_section)?;
-    object.layout.sections.get_mut(section).size = text.len();
-    let symbol = object.layout.symbols.insert(SymbolPlan {
-        name: name.into(),
-        section: SymbolSection::Section(SectionKind::Text),
-        offset,
-        size: bytes.len(),
-        kind: SymbolKind::Function,
-    });
-    object.layout.entry_symbol = symbol;
-    Ok((symbol, offset))
+    install_entry_shim_metadata(object, offset, bytes.len(), name, missing_text_section)
 }
 
 pub(crate) fn unique_region(
@@ -245,6 +255,7 @@ pub(crate) fn unique_region(
                 && region.section_offset == offset
                 && region.byte_count == byte_count
         })
+        .take(2)
         .count()
         == 1
 }
