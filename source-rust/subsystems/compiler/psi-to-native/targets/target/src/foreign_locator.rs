@@ -150,7 +150,7 @@ fn validate_target(
     locator: &ForeignLocatorCandidate,
     target: TargetProfile,
 ) -> Result<(), ForeignLocatorValidationError> {
-    let applicable = match locator {
+    let target_supports_locator = match locator {
         ForeignLocatorCandidate::PeByName { .. } | ForeignLocatorCandidate::PeByOrdinal { .. } => {
             target.imports_through_pe()
         }
@@ -162,7 +162,7 @@ fn validate_target(
         }
         ForeignLocatorCandidate::WasmImport { .. } => target.is_wasm(),
     };
-    if !applicable {
+    if !target_supports_locator {
         return Err(ForeignLocatorValidationError::UnsupportedTarget {
             locator_case: locator.case_name(),
             target,
@@ -235,11 +235,11 @@ fn validate_coordinate(
             coordinate,
         });
     }
-    if let Some(offset) = bytes.iter().position(|byte| *byte == 0) {
+    if let Some(nul_byte_offset) = bytes.iter().position(|byte| *byte == 0) {
         return Err(ForeignLocatorValidationError::ForbiddenNul {
             locator_case,
             coordinate,
-            offset,
+            offset: nul_byte_offset,
         });
     }
     Ok(())
