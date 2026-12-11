@@ -1,0 +1,289 @@
+// 1:1 port of instruction-selection edge-transfer descriptor disjointness, direct self-copy
+// elision, snapshot slot allocation, and inline/vector/bulk copy planning
+// (`selection/edge_transfers/descriptors.rs`).
+
+public const INLINE_MAX_BYTES: u64 = 64u64;
+public const VECTOR128_MIN_BYTES: u64 = 32u64;
+
+public const REG_ORIGIN_OTHER: u64 = 0u64;
+public const REG_ORIGIN_STRUCTURAL_PARAM: u64 = 1u64;
+public const REG_ORIGIN_INSTRUCTION_RESULT: u64 = 2u64;
+public const REG_ORIGIN_ABI_TRANSPORT: u64 = 3u64;
+
+public const MEM_ROLE_OTHER: u64 = 0u64;
+public const MEM_ROLE_ADDRESS_LOCAL: u64 = 1u64;
+
+public const SRC_SLOT_UNKNOWN: u64 = 0u64;
+public const SRC_SLOT_PARAM: u64 = 1u64;
+public const SRC_SLOT_LOCAL: u64 = 2u64;
+
+public const ARCH_OTHER: u64 = 0u64;
+public const ARCH_X86_64: u64 = 1u64;
+public const ARCH_AARCH64: u64 = 2u64;
+
+public const COPY_MODE_INVALID: u64 = 0u64;
+public const COPY_MODE_INLINE: u64 = 1u64;
+public const COPY_MODE_BULK: u64 = 2u64;
+
+public data VirtualRegOriginSpec [copy] {
+    origin_kind: u64;
+    instruction_id: u64;
+}
+
+public data MemoryAccessSpec [copy] {
+    instruction_id: u64;
+    role_kind: u64;
+    local_slot: u64;
+}
+
+public data DescriptorBindingSpec [copy] {
+    is_whole_value: bool;
+    argument_reg: u64;
+    source_byte_offset: u64;
+    destination_slot: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data ResolvedSourceSlot [copy] {
+    kind: u64;
+    slot: u64;
+}
+
+public data CopyStrategyPlan [copy] {
+    mode: u64;
+    max_width: u64;
+    needs_source_offset_add: bool;
+}
+
+public data DirectStoreDecision [copy] {
+    emit_copy: bool;
+    is_self_noop: bool;
+    snapshot_byte_size: u64;
+}
+
+machine scan_address_local_loop(
+    memory: @[MemoryAccessSpec],
+    idx: u64,
+    instruction_id: u64,
+    found_count: u64,
+    found_slot: u64
+) -> ResolvedSourceSlot
+    requires idx <= memory.length
+    terminates by memory.length - idx
+{
+    match idx >= memory.length {
+        true ->
+            match found_count == 1u64 {
+                true -> ResolvedSourceSlot { kind: SRC_SLOT_LOCAL, slot: found_slot },
+                false -> ResolvedSourceSlot { kind: SRC_SLOT_UNKNOWN, slot: 0u64 }
+            },
+        false -> {
+            let m: MemoryAccessSpec = memory[idx];
+            match m.role_kind == MEM_ROLE_ADDRESS_LOCAL && m.instruction_id == instruction_id {
+                true ->
+                    match found_count == 0u64 {
+                        true -> scan_address_local_loop(memory, idx + 1u64, instruction_id, 1u64, m.local_slot),
+                        false -> ResolvedSourceSlot { kind: SRC_SLOT_UNKNOWN, slot: 0u64 }
+                    },
+                false -> scan_address_local_loop(memory, idx + 1u64, instruction_id, found_count, found_slot)
+            }
+        }
+    }
+}
+
+public machine resolve_source_slot(
+    registers: @[VirtualRegOriginSpec],
+    memory: @[MemoryAccessSpec],
+    argument_reg: u64
+) -> ResolvedSourceSlot {
+    match argument_reg >= registers.length {
+        true -> ResolvedSourceSlot { kind: SRC_SLOT_UNKNOWN, slot: 0u64 },
+        false -> {
+            let reg: VirtualRegOriginSpec = registers[argument_reg];
+            match reg.origin_kind == REG_ORIGIN_STRUCTURAL_PARAM {
+                true -> ResolvedSourceSlot { kind: SRC_SLOT_PARAM, slot: 0u64 },
+                false ->
+                    match reg.origin_kind == REG_ORIGIN_INSTRUCTION_RESULT || reg.origin_kind == REG_ORIGIN_ABI_TRANSPORT {
+                        true -> scan_address_local_loop(memory, 0u64, reg.instruction_id, 0u64, 0u64),
+                        false -> ResolvedSourceSlot { kind: SRC_SLOT_UNKNOWN, slot: 0u64 }
+                    }
+            }
+        }
+    }
+}
+
+data ResolvedPair [copy] {
+    src_kind: u64;
+    src_slot: u64;
+    dst_slot: u64;
+}
+
+machine check_pair_against_all_loop(
+    pairs: @[ResolvedPair],
+    pair_len: u64,
+    idx: u64,
+    other: u64,
+    dst_slot: u64
+) -> bool
+    requires pair_len <= pairs.length
+    requires other <= pair_len
+    terminates by pair_len - other
+{
+    match other >= pair_len {
+        true -> true,
+        false -> {
+            let conflict: bool = other != idx && pairs[other].src_kind == SRC_SLOT_LOCAL && pairs[other].src_slot == dst_slot;
+            match conflict {
+                true -> false,
+                false -> check_pair_against_all_loop(pairs, pair_len, idx, other + 1u64, dst_slot)
+            }
+        }
+    }
+}
+
+machine check_all_disjoint_loop(
+    pairs: @[ResolvedPair],
+    pair_len: u64,
+    idx: u64
+) -> bool
+    requires pair_len <= pairs.length
+    requires idx <= pair_len
+    terminates by pair_len - idx
+{
+    match idx >= pair_len {
+        true -> true,
+        false ->
+            match check_pair_against_all_loop(pairs, pair_len, idx, 0u64, pairs[idx].dst_slot) {
+                true -> check_all_disjoint_loop(pairs, pair_len, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine collect_pairs_and_check_loop(
+    registers: @[VirtualRegOriginSpec],
+    memory: @[MemoryAccessSpec],
+    bindings: @[DescriptorBindingSpec],
+    idx: u64,
+    pairs: @mutable [ResolvedPair],
+    pair_len: u64
+) -> bool
+    requires idx <= bindings.length
+    requires pair_len <= pairs.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true ->
+            match pair_len == 0u64 {
+                true -> false,
+                false -> check_all_disjoint_loop(pairs, pair_len, 0u64)
+            },
+        false -> {
+            let b: DescriptorBindingSpec = bindings[idx];
+            match !b.is_whole_value {
+                true -> collect_pairs_and_check_loop(registers, memory, bindings, idx + 1u64, pairs, pair_len),
+                false -> {
+                    let src: ResolvedSourceSlot = resolve_source_slot(registers, memory, b.argument_reg);
+                    match src.kind == SRC_SLOT_UNKNOWN || pair_len >= pairs.length {
+                        true -> false,
+                        false -> {
+                            pairs[pair_len] = ResolvedPair {
+                                src_kind: src.kind,
+                                src_slot: src.slot,
+                                dst_slot: b.destination_slot
+                            };
+                            collect_pairs_and_check_loop(registers, memory, bindings, idx + 1u64, pairs, pair_len + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `descriptors::sources_are_disjoint` using a zero-alloc inline stack buffer
+// for up to 8 stored bindings.
+public machine sources_are_disjoint(
+    registers: @[VirtualRegOriginSpec],
+    memory: @[MemoryAccessSpec],
+    bindings: @[DescriptorBindingSpec]
+) -> bool {
+    let empty: ResolvedPair = ResolvedPair { src_kind: SRC_SLOT_UNKNOWN, src_slot: 0u64, dst_slot: 0u64 };
+    mutable pairs: [ResolvedPair; 8] = [empty, empty, empty, empty, empty, empty, empty, empty];
+    collect_pairs_and_check_loop(registers, memory, bindings, 0u64, @mutable pairs[..], 0u64)
+}
+
+public machine classify_direct_store(
+    registers: @[VirtualRegOriginSpec],
+    memory: @[MemoryAccessSpec],
+    binding: DescriptorBindingSpec
+) -> DirectStoreDecision {
+    match !binding.is_whole_value {
+        true -> DirectStoreDecision {
+                emit_copy: false,
+                is_self_noop: false,
+                snapshot_byte_size: 0u64
+            },
+        false -> {
+            let src: ResolvedSourceSlot = resolve_source_slot(registers, memory, binding.argument_reg);
+            let self_noop: bool = binding.source_byte_offset == 0u64 && src.kind == SRC_SLOT_LOCAL && src.slot == binding.destination_slot;
+            let snap_bytes: u64 = match binding.byte_size >= 1u64 {
+                true -> binding.byte_size,
+                false -> 1u64
+            };
+            DirectStoreDecision {
+                emit_copy: !self_noop,
+                is_self_noop: self_noop,
+                snapshot_byte_size: snap_bytes
+            }
+        }
+    }
+}
+
+public machine plan_copy_strategy(
+    byte_size: u64,
+    allow_vector128_copy: bool,
+    arch: u64,
+    has_vec256_keys: bool,
+    has_vec128_keys: bool,
+    source_offset: u64,
+    lineage_offset: u64
+) -> CopyStrategyPlan {
+    match byte_size > INLINE_MAX_BYTES {
+        true -> {
+            let last_byte: u64 = byte_size - 1u64;
+            let overflow: bool = source_offset > 4294967295u64 || lineage_offset > 4294967295u64 || last_byte > 4294967295u64 || source_offset + last_byte > 4294967295u64
+                || lineage_offset + last_byte > 4294967295u64;
+            match overflow {
+                true -> CopyStrategyPlan {
+                        mode: COPY_MODE_INVALID,
+                        max_width: 0u64,
+                        needs_source_offset_add: false
+                    },
+                false -> CopyStrategyPlan {
+                        mode: COPY_MODE_BULK,
+                        max_width: 0u64,
+                        needs_source_offset_add: source_offset != 0u64
+                    }
+            }
+        },
+        false -> {
+            let use_256: bool = allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && arch == ARCH_X86_64 && has_vec256_keys;
+            let use_128: bool = allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && (arch == ARCH_AARCH64 || arch == ARCH_X86_64) && has_vec128_keys;
+            let max_width: u64 = match use_256 {
+                true -> 32u64,
+                false ->
+                    match use_128 {
+                        true -> 16u64,
+                        false -> 8u64
+                    }
+            };
+            CopyStrategyPlan {
+                mode: COPY_MODE_INLINE,
+                max_width: max_width,
+                needs_source_offset_add: false
+            }
+        }
+    }
+}
