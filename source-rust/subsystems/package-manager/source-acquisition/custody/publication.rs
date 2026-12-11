@@ -377,6 +377,7 @@ pub(crate) fn retain_private_cache_directory(
     let directory = parent
         .open_dir_nofollow(name)
         .map_err(|error| cache_custody_invalid(kind, path, error.to_string()))?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut opened = directory.dir_metadata().at(path)?;
     if !classified.is_dir() || !same_capability_file_identity(&classified, &opened) {
         return Err(cache_custody_invalid(
@@ -387,22 +388,24 @@ pub(crate) fn retain_private_cache_directory(
     }
     #[cfg(unix)]
     {
-        parent
-            .set_permissions(
-                name,
-                platform_custody::capability::fs::Permissions::from_mode(0o700),
-            )
-            .at(path)?;
-        let retained = parent.symlink_metadata(name).at(path)?;
-        if !same_capability_file_identity(&retained, &opened) {
-            return Err(cache_custody_invalid(
-                kind,
-                path,
-                "private cache directory changed while being retained",
-            ));
+        if opened.mode() & 0o777 != 0o700 {
+            parent
+                .set_permissions(
+                    name,
+                    platform_custody::capability::fs::Permissions::from_mode(0o700),
+                )
+                .at(path)?;
+            let retained = parent.symlink_metadata(name).at(path)?;
+            if !same_capability_file_identity(&retained, &opened) {
+                return Err(cache_custody_invalid(
+                    kind,
+                    path,
+                    "private cache directory changed while being retained",
+                ));
+            }
+            opened = directory.dir_metadata().at(path)?;
         }
     }
-    opened = directory.dir_metadata().at(path)?;
     verify_capability_cache_node_owner_and_mode(kind, path, &opened)?;
     #[cfg(unix)]
     {

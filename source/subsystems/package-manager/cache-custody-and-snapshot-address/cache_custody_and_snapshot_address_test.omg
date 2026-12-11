@@ -1,0 +1,173 @@
+use cache_custody_and_snapshot_address.omg as cc;
+
+public trait CacheCustodyAndSnapshotAddressTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_id64(
+    byte: u8
+) -> [u8; 64] {
+    [
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte,
+        byte
+    ]
+}
+
+public machine test_local_snapshot_address_names_and_single_alloc()
+    satisfies CacheCustodyAndSnapshotAddressTests::run
+    crashes? Trap
+    terminates?
+{
+    let id: [u8; 64] = make_id64(97u8);
+
+    let pub_name: |cc|::SnapshotNameResult = |cc|::snapshot_publication_name(@id, 64u64);
+    assert_true(pub_name.len == 74u64);
+    assert_true(pub_name.heap_allocs == 1u64);
+    assert_true(pub_name.bytes[0u64] == 115u8);
+    assert_true(pub_name.bytes[9u64] == 45u8);
+    assert_true(pub_name.bytes[10u64] == 97u8);
+    assert_true(pub_name.bytes[73u64] == 97u8);
+
+    let lock_name: |cc|::SnapshotNameResult = |cc|::snapshot_lock_name(@id, 64u64);
+    assert_true(lock_name.len == 79u64);
+    assert_true(lock_name.heap_allocs == 1u64);
+    assert_true(lock_name.bytes[74u64] == 46u8);
+    assert_true(lock_name.bytes[75u64] == 108u8);
+    assert_true(lock_name.bytes[78u64] == 107u8);
+}
+
+public machine test_cache_custody_limits_capacity_and_unix_ancestry()
+    satisfies CacheCustodyAndSnapshotAddressTests::run
+    crashes? Trap
+    terminates?
+{
+    // Git custody byte limit: 3 * 10 MiB + 64 MiB = 94 MiB
+    assert_true(|cc|::git_cache_custody_byte_limit(10485760u64) == 98566144u64);
+    // Clamped at 1024 MiB
+    assert_true(|cc|::git_cache_custody_byte_limit(536870912u64) == |cc|::GIT_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT);
+
+    // Local custody byte limit: 10 MiB + 64 MiB = 74 MiB, clamped at 512 MiB
+    assert_true(|cc|::local_cache_custody_byte_limit(10485760u64) == 77594624u64);
+    assert_true(|cc|::local_cache_custody_byte_limit(536870912u64) == |cc|::LOCAL_CACHE_CUSTODY_ABSOLUTE_BYTE_LIMIT);
+
+    // Capacity checks
+    assert_true(|cc|::cache_custody_has_capacity(65535u64, 0u64));
+    assert_true(!|cc|::cache_custody_has_capacity(65535u64, 1u64));
+    assert_true(!|cc|::cache_custody_has_capacity(65536u64, 0u64));
+
+    // Unix ancestry: root-owned sticky /tmp (0o1777 = 1023) allowed; non-sticky 0o777 (511) rejected
+    assert_true(|cc|::verify_unix_ancestor_custody(false, true, 0u64, 501u64, 1023u64) == |cc|::ANCESTOR_OK);
+    assert_true(|cc|::verify_unix_ancestor_custody(false, true, 0u64, 501u64, 511u64) == |cc|::ANCESTOR_WRITABLE_NO_STICKY);
+    assert_true(|cc|::verify_unix_ancestor_custody(false, true, 999u64, 501u64, 493u64) == |cc|::ANCESTOR_UNRELATED_OWNER);
+    assert_true(|cc|::verify_unix_ancestor_custody(true, true, 501u64, 501u64, 448u64) == |cc|::ANCESTOR_NOT_DIR);
+}
+
+public machine test_retain_private_cache_directory_mode_fast_path_and_direct_child()
+    satisfies CacheCustodyAndSnapshotAddressTests::run
+    crashes? Trap
+    terminates?
+{
+    // Already mode 0o700 (448) -> skips set_permissions + symlink_metadata + dir_metadata!
+    let fast: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 448u64, true, 448u64);
+    assert_true(fast.err == |cc|::RETAIN_OK);
+    assert_true(fast.skipped_chmod_and_recheck);
+    assert_true(fast.extra_syscalls == 0u64);
+
+    // Mode 0o755 (493) -> runs chmod + recheck + refresh -> succeeds if mode becomes 0o700
+    let slow_ok: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 493u64, true, 448u64);
+    assert_true(slow_ok.err == |cc|::RETAIN_OK);
+    assert_true(!slow_ok.skipped_chmod_and_recheck);
+    assert_true(slow_ok.extra_syscalls == 3u64);
+
+    // Replaced during chmod -> RETAIN_CHANGED
+    let replaced: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 493u64, false, 448u64);
+    assert_true(replaced.err == |cc|::RETAIN_CHANGED);
+
+    // Direct child validation
+    mutable child: [u8; 64] = make_id64(97u8);
+    assert_true(|cc|::is_direct_cache_child_name(@child, 10u64));
+    child[4u64] = 47u8;
+    assert_true(!|cc|::is_direct_cache_child_name(@child, 10u64));
+    child[0u64] = 46u8;
+    child[1u64] = 46u8;
+    assert_true(!|cc|::is_direct_cache_child_name(@child, 2u64));
+}
