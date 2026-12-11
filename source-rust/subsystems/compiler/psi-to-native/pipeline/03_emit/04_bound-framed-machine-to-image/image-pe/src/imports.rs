@@ -72,6 +72,11 @@ pub(crate) fn install_import_thunks(
     subsystem: u16,
 ) -> Result<Vec<PeImportThunk>, Diagnostic> {
     PeIsa::of(image.target)?;
+    if image.symbol_table.imports.is_empty() {
+        image.validate_import_program()?;
+        return Ok(Vec::new());
+    }
+    let mut seen_handles = arena::HandleSet::with_capacity(image.symbol_table.imports.len());
     let mut imports = Vec::with_capacity(image.symbol_table.imports.len());
     for (_, import) in image.symbol_table.imports.iter() {
         if !image.symbol_table.symbols.is_valid(import.symbol_handle) {
@@ -80,10 +85,7 @@ pub(crate) fn install_import_thunks(
                     .with_refusal_kind(diagnostics::NativeRefusalKind::PeImageEmissionFailed),
             );
         }
-        if imports
-            .iter()
-            .any(|(symbol, _)| *symbol == import.symbol_handle)
-        {
+        if !seen_handles.insert(import.symbol_handle) {
             return Err(Diagnostic::error(
                 "PE final image retains duplicate import rows for one symbol handle",
             )
