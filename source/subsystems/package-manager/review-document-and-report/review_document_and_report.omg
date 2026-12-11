@@ -548,3 +548,124 @@ public machine package_name_needs_disambiguation(
 {
     package_name_needs_disambiguation_loop(pkgs, len, name_id, owner_identity, 0u64)
 }
+
+// =========================================================================
+// 3. DirectSorted zero-allocation review lookup (`report.rs::ReviewLookup`)
+// =========================================================================
+
+public data ReviewKeyRange [copy] {
+    start_index: u64;
+    match_count: u64;
+}
+
+machine review_keys_nondecreasing_loop(
+    review_keys: @[u64],
+    review_count: u64,
+    entry_index: u64
+) -> bool
+    requires review_count <= review_keys.length
+    requires review_count >= 2u64
+    requires entry_index <= review_count - 1u64
+    terminates by review_count - entry_index
+{
+    transition entry_index < review_count - 1u64 {
+        false -> true,
+        true -> {
+            transition review_keys[entry_index] <= review_keys[entry_index + 1u64] {
+                true -> review_keys_nondecreasing_loop(review_keys, review_count, entry_index + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine reviews_sorted_by_key(
+    review_keys: @[u64],
+    review_count: u64
+) -> bool
+    requires review_count <= review_keys.length
+{
+    transition review_count <= 1u64 {
+        true -> true,
+        false -> review_keys_nondecreasing_loop(review_keys, review_count, 0u64)
+    }
+}
+
+machine review_lower_bound(
+    review_keys: @[u64],
+    review_count: u64,
+    target_key: u64,
+    low_index: u64,
+    remaining_span: u64
+) -> u64
+    requires review_count <= review_keys.length
+    requires low_index <= review_count
+    requires remaining_span <= review_count - low_index
+    ensures result <= review_count
+    terminates by remaining_span
+{
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        false -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= review_count - low_index {
+                false -> low_index,
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let tail_span: u64 = remaining_span - half_span;
+                    transition tail_span >= 1u64 {
+                        false -> low_index,
+                        true -> {
+                            transition review_keys[middle_index] < target_key {
+                                true -> review_lower_bound(review_keys, review_count, target_key, middle_index + 1u64, tail_span - 1u64),
+                                false -> review_lower_bound(review_keys, review_count, target_key, low_index, half_span)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_matching_reviews(
+    review_keys: @[u64],
+    review_count: u64,
+    target_key: u64,
+    start_index: u64,
+    available_count: u64,
+    matched_count: u64
+) -> u64
+    requires review_count <= review_keys.length
+    requires start_index <= review_count
+    requires available_count == review_count - start_index
+    requires matched_count <= available_count
+    ensures result <= available_count
+    terminates by available_count - matched_count
+{
+    transition matched_count < available_count {
+        false -> matched_count,
+        true -> {
+            transition review_keys[start_index + matched_count] == target_key {
+                false -> matched_count,
+                true -> count_matching_reviews(review_keys, review_count, target_key, start_index, available_count, matched_count + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `report.rs::ReviewLookup::DirectSorted`: O(log N) range lookup directly
+// over key-sorted reviews without allocating an index permutation vector.
+public machine find_review_range_direct_sorted(
+    review_keys: @[u64],
+    review_count: u64,
+    target_key: u64
+) -> ReviewKeyRange
+    requires review_count <= review_keys.length
+    ensures result.start_index <= review_count
+    ensures result.match_count <= review_count - result.start_index
+{
+    let start_index: u64 = review_lower_bound(review_keys, review_count, target_key, 0u64, review_count);
+    let match_count: u64 = count_matching_reviews(review_keys, review_count, target_key, start_index, review_count - start_index, 0u64);
+    ReviewKeyRange { start_index: start_index, match_count: match_count }
+}

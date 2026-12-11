@@ -186,3 +186,36 @@ machine test_decision_document_parsing(
     key[0] = 0xac_u8;
     require_true(|rbg|::parse_decision_line(@bufs.line_buf[0..86], @key) == |rbg|::DECISION_INVALID);
 }
+
+// Test 4: O(N + M) sorted request merge with incoming-wins overwrite on equal keys.
+machine test_merge_sorted_requests(
+    bufs: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    mutable k1: [u8; 32];
+    k1[0] = 1u8;
+    mutable k2: [u8; 32];
+    k2[0] = 2u8;
+    mutable k3: [u8; 32];
+    k3[0] = 3u8;
+    mutable k4: [u8; 32];
+    k4[0] = 4u8;
+
+    let existing: [|rbg|::RequestRow; 2] = [
+        |rbg|::RequestRow { key: k1, text_hash: 100u64 },
+        |rbg|::RequestRow { key: k3, text_hash: 300u64 }
+    ];
+    let incoming: [|rbg|::RequestRow; 3] = [
+        |rbg|::RequestRow { key: k2, text_hash: 200u64 },
+        |rbg|::RequestRow { key: k3, text_hash: 350u64 },
+        |rbg|::RequestRow { key: k4, text_hash: 400u64 }
+    ];
+    let merged: |rbg|::UpsertResult = |rbg|::merge_sorted_requests(@existing[..], 2u64, @incoming[..], 3u64, @mutable bufs.rows);
+    require_true(merged.err == |rbg|::GRANT_OK && merged.new_len == 4u64);
+    require_true(bufs.rows[0].key[0] == 1u8 && bufs.rows[0].text_hash == 100u64);
+    require_true(bufs.rows[1].key[0] == 2u8 && bufs.rows[1].text_hash == 200u64);
+    require_true(bufs.rows[2].key[0] == 3u8 && bufs.rows[2].text_hash == 350u64);
+    require_true(bufs.rows[3].key[0] == 4u8 && bufs.rows[3].text_hash == 400u64);
+}

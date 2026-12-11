@@ -47,8 +47,8 @@ impl SourceHost<'_, '_> {
         };
         let mut libraries = Vec::new();
         let mut ordinals = [0usize; 2];
-        let mut aliases: Vec<(DependencyPurpose, String)> =
-            Vec::with_capacity(services.requests.len());
+        let mut seen_aliases: std::collections::HashSet<(DependencyPurpose, String)> =
+            std::collections::HashSet::with_capacity(services.requests.len());
         let mut issued_count = 0;
         for issued in returned.requests() {
             let BuildRequest::Dependency {
@@ -69,26 +69,24 @@ impl SourceHost<'_, '_> {
                 || settled.declaration.package_name(),
                 |alias| alias.as_str(),
             );
-            let insert_pos = match aliases.binary_search_by(|(existing_purpose, existing_name)| {
-                existing_purpose
-                    .cmp(purpose)
-                    .then_with(|| existing_name.as_str().cmp(name))
-            }) {
-                Ok(_) => {
+            let owned_name = name.to_owned();
+            if let Some(binding) = issued.forwarded() {
+                if !seen_aliases.insert((*purpose, owned_name)) {
                     return Err(format!(
                         "duplicate {} dependency alias `{name}` in staged Build",
                         purpose.name()
                     )
                     .into());
                 }
-                Err(insert_pos) => insert_pos,
-            };
-            let owned_name = name.to_owned();
-            if let Some(binding) = issued.forwarded() {
-                aliases.insert(insert_pos, (*purpose, owned_name));
                 libraries.push(binding.library().attenuated(max_reach)?);
             } else if purpose.is_product() {
-                aliases.insert(insert_pos, (*purpose, owned_name.clone()));
+                if !seen_aliases.insert((*purpose, owned_name.clone())) {
+                    return Err(format!(
+                        "duplicate {} dependency alias `{name}` in staged Build",
+                        purpose.name()
+                    )
+                    .into());
+                }
                 let input = services.host.library_input(
                     index,
                     DependencyPurpose::Build,
@@ -96,8 +94,12 @@ impl SourceHost<'_, '_> {
                     max_reach.clone(),
                 )?;
                 libraries.push(SuppliedBuildLibrary::new(source.clone(), input)?);
-            } else {
-                aliases.insert(insert_pos, (*purpose, owned_name));
+            } else if !seen_aliases.insert((*purpose, owned_name)) {
+                return Err(format!(
+                    "duplicate {} dependency alias `{name}` in staged Build",
+                    purpose.name()
+                )
+                .into());
             }
         }
         if issued_count != prepared.len() {

@@ -167,4 +167,19 @@ machine test_report_validation_and_disambiguation(
     require_true(!|rd|::package_name_needs_disambiguation(@bufs.pkgs[..], 3u64, 10u64, 100u64));
     require_true(|rd|::package_name_needs_disambiguation(@bufs.pkgs[..], 3u64, 20u64, 200u64));
     require_true(|rd|::package_name_needs_disambiguation(@bufs.pkgs[..], 3u64, 20u64, 201u64));
+
+    // DirectSorted review lookup over key-sorted review entries (no index permutation allocation).
+    let sorted_keys: [u64; 5] = [10u64, 20u64, 20u64, 30u64, 40u64];
+    let unsorted_keys: [u64; 3] = [20u64, 10u64, 30u64];
+    require_true(|rd|::reviews_sorted_by_key(@sorted_keys[..], 5u64));
+    require_true(!|rd|::reviews_sorted_by_key(@unsorted_keys[..], 3u64));
+
+    let pair_range: |rd|::ReviewKeyRange = |rd|::find_review_range_direct_sorted(@sorted_keys[..], 5u64, 20u64);
+    require_true(pair_range.start_index == 1u64 && pair_range.match_count == 2u64);
+
+    let single_range: |rd|::ReviewKeyRange = |rd|::find_review_range_direct_sorted(@sorted_keys[..], 5u64, 40u64);
+    require_true(single_range.start_index == 4u64 && single_range.match_count == 1u64);
+
+    let absent_range: |rd|::ReviewKeyRange = |rd|::find_review_range_direct_sorted(@sorted_keys[..], 5u64, 25u64);
+    require_true(absent_range.match_count == 0u64);
 }

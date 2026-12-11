@@ -14,21 +14,40 @@ pub(super) const MAX_REQUESTS: usize = 4096;
 type Key = [u8; 32];
 pub(super) type Requests = Vec<(Key, String)>;
 
-pub(super) fn upsert_request(rows: &mut Requests, key: Key, text: String) {
-    if rows.last().is_some_and(|(last, _)| *last < key) {
-        rows.push((key, text));
+pub(super) fn merge_requests(rows: &mut Requests, incoming: Requests) {
+    if incoming.is_empty() {
         return;
     }
-    match rows.binary_search_by_key(&key, |(existing, _)| *existing) {
-        Ok(position) => rows[position].1 = text,
-        Err(position) => rows.insert(position, (key, text)),
+    if rows.is_empty() {
+        *rows = incoming;
+        return;
     }
-}
-
-pub(super) fn merge_requests(rows: &mut Requests, incoming: Requests) {
-    for (key, text) in incoming {
-        upsert_request(rows, key, text);
+    if rows
+        .last()
+        .is_some_and(|(last_key, _)| *last_key < incoming[0].0)
+    {
+        rows.extend(incoming);
+        return;
     }
+    let existing = std::mem::take(rows);
+    let mut merged = Requests::with_capacity(existing.len() + incoming.len());
+    let mut existing_iter = existing.into_iter().peekable();
+    let mut incoming_iter = incoming.into_iter().peekable();
+    while let (Some((existing_key, _)), Some((incoming_key, _))) =
+        (existing_iter.peek(), incoming_iter.peek())
+    {
+        match existing_key.cmp(incoming_key) {
+            std::cmp::Ordering::Less => merged.push(existing_iter.next().unwrap()),
+            std::cmp::Ordering::Greater => merged.push(incoming_iter.next().unwrap()),
+            std::cmp::Ordering::Equal => {
+                let _ = existing_iter.next();
+                merged.push(incoming_iter.next().unwrap());
+            }
+        }
+    }
+    merged.extend(existing_iter);
+    merged.extend(incoming_iter);
+    *rows = merged;
 }
 
 /// These decisions belong to a transaction's exact staged root. Install this
@@ -106,7 +125,7 @@ impl BuildPhaseGrants {
         site: &RestrictedBuildSite,
         requests: &[RestrictedBuildRequest],
     ) -> Result<Requests, PackageCommandError> {
-        let mut rows = Requests::new();
+        let mut rows = std::collections::BTreeMap::new();
         let mut bytes = 0usize;
         for request in requests {
             for &target in &self.targets {
@@ -117,13 +136,13 @@ impl BuildPhaseGrants {
                     .checked_add(text.len())
                     .filter(|&n| n <= super::state::LIMITS.maximum_bytes)
                     .ok_or_else(|| failure("Build review exceeds its byte limit"))?;
-                upsert_request(&mut rows, key, text);
+                rows.insert(key, text);
                 if rows.len() > MAX_REQUESTS {
                     return Err(failure("too many restricted Build requests"));
                 }
             }
         }
-        Ok(rows)
+        Ok(rows.into_iter().collect())
     }
 
     fn key(
