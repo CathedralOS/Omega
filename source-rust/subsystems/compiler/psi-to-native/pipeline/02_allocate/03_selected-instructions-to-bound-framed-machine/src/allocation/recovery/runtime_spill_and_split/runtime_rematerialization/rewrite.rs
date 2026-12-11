@@ -43,47 +43,46 @@ pub fn rematerialize_selected_runtime_value(
          -> Result<(), RuntimeRematerializationError> {
             let mut next_instruction = admitted.first_instruction;
             let mut next_register = admitted.first_register;
-            let rematerialize = |operands: &mut [SelectedOperand],
-                                 instructions: &mut Vec<SelectedInstruction>,
-                                 virtual_registers: &mut Vec<
-                selected_instructions::VirtualRegister,
-            >,
-                                 next_instruction: &mut u32,
-                                 next_register: &mut u32|
-             -> Result<(), RuntimeRematerializationError> {
-                let mut fixed_view_reuses: Vec<(RegisterViewId, VirtualRegisterId)> = Vec::new();
-                for operand in operands {
-                    if operand.virtual_register != register
-                        || operand.access != RegisterOperandAccess::Use
-                    {
-                        continue;
+            let mut fixed_view_reuses: Vec<(RegisterViewId, VirtualRegisterId)> = Vec::new();
+            let mut rematerialize =
+                |operands: &mut [SelectedOperand],
+                 instructions: &mut Vec<SelectedInstruction>,
+                 virtual_registers: &mut Vec<selected_instructions::VirtualRegister>,
+                 next_instruction: &mut u32,
+                 next_register: &mut u32|
+                 -> Result<(), RuntimeRematerializationError> {
+                    fixed_view_reuses.clear();
+                    for operand in operands {
+                        if operand.virtual_register != register
+                            || operand.access != RegisterOperandAccess::Use
+                        {
+                            continue;
+                        }
+                        if let Some(view) = operand.fixed_view
+                            && let Some(&(_, existing)) =
+                                fixed_view_reuses.iter().find(|&&(v, _)| v == view)
+                        {
+                            operand.virtual_register = existing;
+                            continue;
+                        }
+                        let materialization =
+                            admission::materialization(&admitted, next_instruction, next_register)?;
+                        let regenerated = materialization.register.id;
+                        virtual_registers.push(materialization.register);
+                        instructions.push(materialization.instruction);
+                        if let Some(view) = operand.fixed_view {
+                            fixed_view_reuses.push((view, regenerated));
+                        }
+                        operand.virtual_register = regenerated;
                     }
-                    if let Some(view) = operand.fixed_view
-                        && let Some(&(_, existing)) =
-                            fixed_view_reuses.iter().find(|&&(v, _)| v == view)
-                    {
-                        operand.virtual_register = existing;
-                        continue;
-                    }
-                    let materialization =
-                        admission::materialization(&admitted, next_instruction, next_register)?;
-                    let regenerated = materialization.register.id;
-                    virtual_registers.push(materialization.register);
-                    instructions.push(materialization.instruction);
-                    if let Some(view) = operand.fixed_view {
-                        fixed_view_reuses.push((view, regenerated));
-                    }
-                    operand.virtual_register = regenerated;
-                }
-                Ok(())
-            };
-            for (block_index, block) in admitted.function.blocks.iter().enumerate() {
-                if admitted.use_blocks.binary_search(&block_index).is_err() {
-                    continue;
-                }
-                let has_settlements = boundary_settlements
-                    .iter()
-                    .any(|settlement| settlement.block == block.id);
+                    Ok(())
+                };
+            for &block_index in &admitted.use_blocks {
+                let block = &admitted.function.blocks[block_index];
+                let has_settlements = !boundary_settlements.is_empty()
+                    && boundary_settlements
+                        .iter()
+                        .any(|settlement| settlement.block == block.id);
                 let mut instructions = Vec::with_capacity(block.instructions.len() + 8);
                 let (mut boundaries, mut positions) = gap_tables(has_settlements, block);
                 let active_window = if has_settlements || block.instructions.is_empty() {
@@ -393,9 +392,12 @@ pub(crate) fn rematerialize_local_batch_with_headroom(
                     continue;
                 }
                 let block = &function.blocks[block_index];
-                let has_settlements = settlements.iter().any(|row| row.block == block.id);
+                let has_settlements =
+                    !settlements.is_empty() && settlements.iter().any(|row| row.block == block.id);
                 let (mut boundaries, mut positions) = gap_tables(has_settlements, block);
-                let mut instructions = Vec::with_capacity(block.instructions.len());
+                let extra_uses =
+                    batch_uses[block_index].unpinned.len() + batch_uses[block_index].pinned.len();
+                let mut instructions = Vec::with_capacity(block.instructions.len() + extra_uses);
                 for original in &block.instructions {
                     push_position(&mut boundaries, has_settlements, instructions.len())?;
                     let mut rewritten = original.clone();
