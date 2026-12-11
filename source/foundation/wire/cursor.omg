@@ -180,15 +180,9 @@ public machine cursor_i32(
     encoded: @[u8],
     cursor: @mutable Cursor
 ) -> ReadI32Result {
-    let r: ReadU32Result = cursor_u32(encoded, cursor);
-    match r.ok {
-        true -> {
-            let enc: [u8; 4] = |cb|::u32_to_le_bytes(r.value);
-            ReadI32Result {
-                ok: true,
-                value: |cb|::i32_from_le_bytes(enc[0], enc[1], enc[2], enc[3])
-            }
-        },
+    let read_result: ReadU32Result = cursor_u32(encoded, cursor);
+    match read_result.ok {
+        true -> ReadI32Result { ok: true, value: |cb|::i32_from_u32_bits(read_result.value) },
         _ -> ReadI32Result { ok: false, value: 0i32 }
     }
 }
@@ -197,15 +191,9 @@ public machine cursor_i64(
     encoded: @[u8],
     cursor: @mutable Cursor
 ) -> ReadI64Result {
-    let r: ReadU64Result = cursor_u64(encoded, cursor);
-    match r.ok {
-        true -> {
-            let enc: [u8; 8] = |cb|::u64_to_le_bytes(r.value);
-            ReadI64Result {
-                ok: true,
-                value: |cb|::i64_from_le_bytes(enc[0], enc[1], enc[2], enc[3], enc[4], enc[5], enc[6], enc[7])
-            }
-        },
+    let read_result: ReadU64Result = cursor_u64(encoded, cursor);
+    match read_result.ok {
+        true -> ReadI64Result { ok: true, value: |cb|::i64_from_u64_bits(read_result.value) },
         _ -> ReadI64Result { ok: false, value: 0i64 }
     }
 }

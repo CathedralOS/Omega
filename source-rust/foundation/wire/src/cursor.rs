@@ -19,10 +19,12 @@ impl<'a> Cursor<'a> {
         Self { encoded, offset: 0 }
     }
 
+    #[inline]
     pub fn remaining(&self) -> usize {
         self.encoded.len().saturating_sub(self.offset)
     }
 
+    #[inline]
     pub fn take(&mut self, byte_count: usize) -> Result<&'a [u8], Truncated> {
         let end_offset = self.offset.checked_add(byte_count).ok_or(Truncated)?;
         let encoded_bytes = self.encoded.get(self.offset..end_offset).ok_or(Truncated)?;
@@ -30,38 +32,49 @@ impl<'a> Cursor<'a> {
         Ok(encoded_bytes)
     }
 
+    #[inline]
     pub fn array<const BYTE_COUNT: usize>(&mut self) -> Result<[u8; BYTE_COUNT], Truncated> {
         self.take(BYTE_COUNT)?.try_into().map_err(|_| Truncated)
     }
 
+    #[inline]
     pub fn byte(&mut self) -> Result<u8, Truncated> {
-        Ok(self.array::<1>()?[0])
+        let &byte = self.encoded.get(self.offset).ok_or(Truncated)?;
+        self.offset += 1;
+        Ok(byte)
     }
 
+    #[inline]
     pub fn u32(&mut self) -> Result<u32, Truncated> {
         Ok(u32::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn u16(&mut self) -> Result<u16, Truncated> {
         Ok(u16::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn u64(&mut self) -> Result<u64, Truncated> {
         Ok(u64::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn u128(&mut self) -> Result<u128, Truncated> {
         Ok(u128::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn i32(&mut self) -> Result<i32, Truncated> {
         Ok(i32::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn i64(&mut self) -> Result<i64, Truncated> {
         Ok(i64::from_le_bytes(self.array()?))
     }
 
+    #[inline]
     pub fn i128(&mut self) -> Result<i128, Truncated> {
         Ok(i128::from_le_bytes(self.array()?))
     }

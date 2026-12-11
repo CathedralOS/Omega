@@ -24,15 +24,13 @@ public trait WireTests {
     machine run(
         bufs: @mutable WireTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data WireTestFn = machine(bufs: @mutable WireTestBufs) crashes? Trap terminates?;
+public data WireTestFn = machine(bufs: @mutable WireTestBufs) crashes? Trap;
 
 public machine with_wire_bufs<const Test: WireTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: WireTestBufs;
     Test(@mutable bufs);
@@ -57,29 +55,27 @@ machine require_true(
 }
 
 machine bytes_eq(
-    a: @[u8],
-    a_len: u64,
-    b: @[u8]
-) -> bool
-    terminates?
-{
-    match a_len <= a.length && a_len == b.length {
-        true -> loop_cmp(a, b, a_len, 0),
+    left: @[u8],
+    left_length: u64,
+    right: @[u8]
+) -> bool {
+    match left_length <= left.length && left_length == right.length {
+        true -> loop_cmp(left, right, left_length, 0u64),
         _ -> false
     }
     machine loop_cmp(
-        a: @[u8],
-        b: @[u8],
-        len: u64,
-        i: u64
+        left: @[u8],
+        right: @[u8],
+        length: u64,
+        byte_index: u64
     ) -> bool
-        requires len <= a.length && len <= b.length && i <= len
-        terminates?
+        requires length <= left.length && length <= right.length && byte_index <= length
+        terminates by length - byte_index
     {
-        transition i < len {
+        transition byte_index < length {
             true ->
-                match a[i] == b[i] {
-                    true -> loop_cmp(a, b, len, i + 1),
+                match left[byte_index] == right[byte_index] {
+                    true -> loop_cmp(left, right, length, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -88,13 +84,13 @@ machine bytes_eq(
 }
 
 machine hex_val(
-    c: u8
+    byte: u8
 ) -> u8 {
-    match c >= 48u8 && c <= 57u8 {
-        true -> c - 48u8,
+    match byte >= 48u8 && byte <= 57u8 {
+        true -> byte - 48u8,
         _ ->
-            match c >= 97u8 && c <= 102u8 {
-                true -> c - 87u8,
+            match byte >= 97u8 && byte <= 102u8 {
+                true -> byte - 87u8,
                 _ -> 0u8
             }
     }
@@ -102,47 +98,34 @@ machine hex_val(
 
 machine decode_hex(
     hex: @[u8],
-    out: @mutable [u8]
-) -> u64
-    terminates?
-{
-    loop_dec(hex, out, 0, 0)
+    output: @mutable [u8]
+) -> u64 {
+    loop_dec(hex, output, 0u64, 0u64)
 
     machine loop_dec(
         hex: @[u8],
-        out: @mutable [u8],
-        hi: u64,
-        oi: u64
+        output: @mutable [u8],
+        hex_index: u64,
+        output_index: u64
     ) -> u64
-        requires hi <= hex.length
-        requires oi <= out.length
-        terminates?
+        requires hex_index <= hex.length
+        requires output_index <= output.length
+        terminates by hex.length - hex_index
     {
-        transition hi < hex.length && oi < out.length {
-            true -> dec_pair(hex, out, hi, oi),
-            _ -> oi
-        }
-    }
-
-    machine dec_pair(
-        hex: @[u8],
-        out: @mutable [u8],
-        hi: u64,
-        oi: u64
-    ) -> u64
-        requires hi < hex.length && oi < out.length
-        terminates?
-    {
-        let h1: u64 = hi + 1;
-        match h1 < hex.length {
+        transition hex_index < hex.length && output_index < output.length {
             true -> {
-                let hi_n: u8 = hex_val(hex[hi]) & 15u8;
-                let lo_n: u8 = hex_val(hex[h1]) & 15u8;
-                let b: u8 = (hi_n << 4u8) | lo_n;
-                out[oi] = b;
-                loop_dec(hex, out, h1 + 1, oi + 1)
+                let next_hex_index: u64 = hex_index + 1u64;
+                match next_hex_index < hex.length {
+                    true -> {
+                        let high_nibble: u8 = hex_val(hex[hex_index]) & 15u8;
+                        let low_nibble: u8 = hex_val(hex[next_hex_index]) & 15u8;
+                        output[output_index] = (high_nibble << 4u8) | low_nibble;
+                        loop_dec(hex, output, next_hex_index + 1u64, output_index + 1u64)
+                    },
+                    _ -> output_index
+                }
             },
-            _ -> oi
+            _ -> output_index
         }
     }
 }
@@ -152,7 +135,6 @@ machine test_codec_header_and_cursor_roundtrip(
 )
     satisfies WireTests::run
     crashes? Trap
-    terminates?
 {
     // Legacy `codec.omg::u32_from_le_bytes` compatibility check
     require_true(|legacy_codec|::u32_from_le_bytes(1u8, 2u8, 3u8, 4u8) == 67305985u32);
@@ -160,33 +142,33 @@ machine test_codec_header_and_cursor_roundtrip(
     // Doctest from `wire/src/lib.rs`:
     // encode_header("EXAMPLE\0", 1), push_count_u32(1), push_encoded(513u16)
     let magic: [u8; 8] = [69u8, 88u8, 65u8, 77u8, 80u8, 76u8, 69u8, 0u8];
-    let w1: |cb|::WriteResult = |cb|::encode_header(@mutable bufs.buf[..], 0, @magic, 1u32);
-    require_true(w1.ok && w1.next_pos == 12);
-    let w2: |cb|::WriteResult = |cb|::push_count_u32(@mutable bufs.buf[..], w1.next_pos, 1);
-    require_true(w2.ok && w2.next_pos == 16);
-    let w3: |cb|::WriteResult = |cb|::write_u16(@mutable bufs.buf[..], w2.next_pos, 513u16);
-    require_true(w3.ok && w3.next_pos == 18);
+    let header_write: |cb|::WriteResult = |cb|::encode_header(@mutable bufs.buf[..], 0, @magic, 1u32);
+    require_true(header_write.ok && header_write.next_pos == 12);
+    let count_write: |cb|::WriteResult = |cb|::push_count_u32(@mutable bufs.buf[..], header_write.next_pos, 1);
+    require_true(count_write.ok && count_write.next_pos == 16);
+    let value_write: |cb|::WriteResult = |cb|::write_u16(@mutable bufs.buf[..], count_write.next_pos, 513u16);
+    require_true(value_write.ok && value_write.next_pos == 18);
 
-    mutable c: |cur|::Cursor = |cur|::cursor_new();
-    let hdr: |cur|::HeaderResult = |cur|::decode_header(@bufs.buf[0..18], @mutable c, @magic, 1u32);
-    require_true(hdr.status == |cur|::HEADER_OK && hdr.found_version == 1u32);
+    mutable cursor: |cur|::Cursor = |cur|::cursor_new();
+    let header_result: |cur|::HeaderResult = |cur|::decode_header(@bufs.buf[0..18], @mutable cursor, @magic, 1u32);
+    require_true(header_result.status == |cur|::HEADER_OK && header_result.found_version == 1u32);
 
-    let cnt: |cur|::ReadU64Result = |cur|::cursor_counted(@bufs.buf[0..18], @mutable c, 2);
-    require_true(cnt.ok && cnt.value == 1);
+    let count_result: |cur|::ReadU64Result = |cur|::cursor_counted(@bufs.buf[0..18], @mutable cursor, 2);
+    require_true(count_result.ok && count_result.value == 1);
 
-    let val: |cur|::ReadU16Result = |cur|::cursor_u16(@bufs.buf[0..18], @mutable c);
-    require_true(val.ok && val.value == 513u16);
-    require_true(|cur|::cursor_remaining(@bufs.buf[0..18], @c) == 0);
+    let value_result: |cur|::ReadU16Result = |cur|::cursor_u16(@bufs.buf[0..18], @mutable cursor);
+    require_true(value_result.ok && value_result.value == 513u16);
+    require_true(|cur|::cursor_remaining(@bufs.buf[0..18], @cursor) == 0);
 
     // Negative controls: wrong version and wrong magic
-    mutable c_bad_ver: |cur|::Cursor = |cur|::cursor_new();
-    let bad_ver: |cur|::HeaderResult = |cur|::decode_header(@bufs.buf[0..18], @mutable c_bad_ver, @magic, 2u32);
-    require_true(bad_ver.status == |cur|::HEADER_UNSUPPORTED_VERSION && bad_ver.found_version == 1u32);
+    mutable wrong_version_cursor: |cur|::Cursor = |cur|::cursor_new();
+    let bad_version: |cur|::HeaderResult = |cur|::decode_header(@bufs.buf[0..18], @mutable wrong_version_cursor, @magic, 2u32);
+    require_true(bad_version.status == |cur|::HEADER_UNSUPPORTED_VERSION && bad_version.found_version == 1u32);
 
     let other_magic: [u8; 8] = [66u8, 65u8, 68u8, 77u8, 65u8, 71u8, 73u8, 67u8];
-    mutable c_bad_mag: |cur|::Cursor = |cur|::cursor_new();
-    let bad_mag: |cur|::HeaderResult = |cur|::decode_header(@bufs.buf[0..18], @mutable c_bad_mag, @other_magic, 1u32);
-    require_true(bad_mag.status == |cur|::HEADER_WRONG_MAGIC);
+    mutable wrong_magic_cursor: |cur|::Cursor = |cur|::cursor_new();
+    let bad_magic: |cur|::HeaderResult = |cur|::decode_header(@bufs.buf[0..18], @mutable wrong_magic_cursor, @other_magic, 1u32);
+    require_true(bad_magic.status == |cur|::HEADER_WRONG_MAGIC);
 }
 
 machine test_incomplete_read_does_not_consume_input(
@@ -194,36 +176,39 @@ machine test_incomplete_read_does_not_consume_input(
 )
     satisfies WireTests::run
     crashes? Trap
-    terminates?
 {
     let data: [u8; 3] = [1u8, 2u8, 3u8];
-    mutable c: |cur|::Cursor = |cur|::cursor_new();
+    mutable cursor: |cur|::Cursor = |cur|::cursor_new();
 
-    let b: |cur|::ReadU8Result = |cur|::cursor_byte(@data [..], @mutable c);
-    require_true(b.ok && b.value == 1u8);
+    let first_byte: |cur|::ReadU8Result = |cur|::cursor_byte(@data [..], @mutable cursor);
+    require_true(first_byte.ok && first_byte.value == 1u8);
 
-    let failed_u32: |cur|::ReadU32Result = |cur|::cursor_u32(@data [..], @mutable c);
+    let failed_u32: |cur|::ReadU32Result = |cur|::cursor_u32(@data [..], @mutable cursor);
     require_true(!failed_u32.ok);
-    require_true(|cur|::cursor_remaining(@data [..], @c) == 2);
+    require_true(|cur|::cursor_remaining(@data [..], @cursor) == 2);
 
-    let ok_u16: |cur|::ReadU16Result = |cur|::cursor_u16(@data [..], @mutable c);
+    let ok_u16: |cur|::ReadU16Result = |cur|::cursor_u16(@data [..], @mutable cursor);
     require_true(ok_u16.ok && ok_u16.value == 770u16); // 0x0302
-    require_true(|cur|::cursor_remaining(@data [..], @c) == 0);
+    require_true(|cur|::cursor_remaining(@data [..], @cursor) == 0);
 
-    // Negative signed roundtrip + option_u64
-    let neg_enc: [u8; 8] = |cb|::i64_to_le_bytes(-42i64);
-    let w_neg: |cb|::WriteResult = |cb|::write_bytes(@mutable bufs.buf[..], 0, @neg_enc[..]);
-    let w_opt1: |cb|::WriteResult = |cb|::encode_option_u64(@mutable bufs.buf[..], w_neg.next_pos, true, 123456789u64);
-    let w_opt0: |cb|::WriteResult = |cb|::encode_option_u64(@mutable bufs.buf[..], w_opt1.next_pos, false, 0u64);
-    require_true(w_opt0.ok && w_opt0.next_pos == 18);
+    // Negative signed i32 + i64 roundtrip + option_u64
+    let neg_i32_enc: [u8; 4] = |cb|::i32_to_le_bytes(-12345i32);
+    let write_neg_i32: |cb|::WriteResult = |cb|::write_bytes(@mutable bufs.buf[..], 0, @neg_i32_enc[..]);
+    let neg_i64_enc: [u8; 8] = |cb|::i64_to_le_bytes(-42i64);
+    let write_neg_i64: |cb|::WriteResult = |cb|::write_bytes(@mutable bufs.buf[..], write_neg_i32.next_pos, @neg_i64_enc[..]);
+    let write_opt_some: |cb|::WriteResult = |cb|::encode_option_u64(@mutable bufs.buf[..], write_neg_i64.next_pos, true, 123456789u64);
+    let write_opt_none: |cb|::WriteResult = |cb|::encode_option_u64(@mutable bufs.buf[..], write_opt_some.next_pos, false, 0u64);
+    require_true(write_opt_none.ok && write_opt_none.next_pos == 22);
 
-    mutable c2: |cur|::Cursor = |cur|::cursor_new();
-    let r_neg: |cur|::ReadI64Result = |cur|::cursor_i64(@bufs.buf[0..18], @mutable c2);
-    require_true(r_neg.ok && r_neg.value == -42i64);
-    let tag1: |cur|::ReadU8Result = |cur|::cursor_byte(@bufs.buf[0..18], @mutable c2);
-    let val1: |cur|::ReadU64Result = |cur|::cursor_u64(@bufs.buf[0..18], @mutable c2);
-    let tag0: |cur|::ReadU8Result = |cur|::cursor_byte(@bufs.buf[0..18], @mutable c2);
-    require_true(tag1.ok && tag1.value == 1u8 && val1.ok && val1.value == 123456789u64 && tag0.ok && tag0.value == 0u8);
+    mutable signed_cursor: |cur|::Cursor = |cur|::cursor_new();
+    let read_neg_i32: |cur|::ReadI32Result = |cur|::cursor_i32(@bufs.buf[0..22], @mutable signed_cursor);
+    require_true(read_neg_i32.ok && read_neg_i32.value == -12345i32);
+    let read_neg_i64: |cur|::ReadI64Result = |cur|::cursor_i64(@bufs.buf[0..22], @mutable signed_cursor);
+    require_true(read_neg_i64.ok && read_neg_i64.value == -42i64);
+    let some_tag: |cur|::ReadU8Result = |cur|::cursor_byte(@bufs.buf[0..22], @mutable signed_cursor);
+    let some_value: |cur|::ReadU64Result = |cur|::cursor_u64(@bufs.buf[0..22], @mutable signed_cursor);
+    let none_tag: |cur|::ReadU8Result = |cur|::cursor_byte(@bufs.buf[0..22], @mutable signed_cursor);
+    require_true(some_tag.ok && some_tag.value == 1u8 && some_value.ok && some_value.value == 123456789u64 && none_tag.ok && none_tag.value == 0u8);
 }
 
 machine test_fnv1a_vectors_and_framing(
@@ -231,7 +216,6 @@ machine test_fnv1a_vectors_and_framing(
 )
     satisfies WireTests::run
     crashes? Trap
-    terminates?
 {
     let empty_buf: [u8; 1] = [0u8];
     let h0: |fnv|::Fnv1a = |fnv|::fnv1a_new();
@@ -275,7 +259,6 @@ machine test_domain_digest_encoder_blake3_and_framing(
 )
     satisfies WireTests::run
     crashes? Trap
-    terminates?
 {
     let empty_dom: [u8; 1] = [0u8];
     let abc: [u8; 3] = "abc";
@@ -317,7 +300,6 @@ machine test_sha1_checked_fips_vectors_and_shambles_collision(
 )
     satisfies WireTests::run
     crashes? Trap
-    terminates?
 {
     // Empty input -> da39a3ee5e6b4b0d3255bfef95601890afd80709
     let empty_buf: [u8; 1] = [0u8];
@@ -367,7 +349,6 @@ machine test_sha256_fips_180_4_vectors_and_streaming(
 )
     satisfies WireTests::run
     crashes? Trap
-    terminates?
 {
     // Empty input -> e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
     let empty_buf: [u8; 1] = [0u8];
