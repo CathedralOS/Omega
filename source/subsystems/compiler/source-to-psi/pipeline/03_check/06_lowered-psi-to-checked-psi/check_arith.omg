@@ -639,7 +639,9 @@ public machine check_add_inst(
         terminates?
     {
         _ = |cint|::set_val_bounds(dst, rlo, rhi, cs);
-        match lim_v > 0 {
+        // A dominating bound on a larger constant offset already proves this edge.
+        // Retaining the weaker edge can evict the bound needed by later operations.
+        match lim_v > 0 && !|crel|::has_rel_le_direct(ir, cs, dst, lim_v) {
             true -> |crel|::record_rel_le(dst, lim_v, cs),
             _ -> {
             }

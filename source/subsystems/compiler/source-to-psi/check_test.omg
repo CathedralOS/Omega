@@ -4444,6 +4444,25 @@ machine check_independent_contract_guards_neg(
     require_true(test_check_independent_contract_guards_neg(ts, prog, mono, ir, cs));
 }
 
+machine check_long_short_circuit_slice_bounds(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine,
+    cs: @mutable |cst|::CheckState
+)
+    satisfies CheckTests::run
+    crashes? Trap
+    terminates?
+{
+    // Keep both keyword arms so the second guard is checked after the first arm's false edges join.
+    let guarded: @[u8] = "machine keyword(src: @[u8], start: u64, first: u8, second: u8) -> u16 requires start < 1000000000, start + 2 <= src.length { transition { first == 116 && second == 114 && start + 10 <= src.length && src[start + 2] == 97 && src[start + 3] == 110 && src[start + 4] == 115 && src[start + 5] == 105 && src[start + 6] == 116 && src[start + 7] == 105 && src[start + 8] == 111 && src[start + 9] == 110 -> 1, first == 116 && second == 101 && start + 10 <= src.length && src[start + 2] == 114 && src[start + 3] == 109 && src[start + 4] == 105 && src[start + 5] == 110 && src[start + 6] == 97 && src[start + 7] == 116 && src[start + 8] == 101 && src[start + 9] == 115 -> 2, _ -> 0 } }";
+    require_true(compile_and_check(guarded, ts, prog, mono, ir, cs) && cs.ok);
+
+    let short_extent: @[u8] = "machine keyword(src: @[u8], start: u64, first: u8, second: u8) -> u16 requires start < 1000000000, start + 2 <= src.length { transition { first == 116 && second == 114 && start + 10 <= src.length && src[start + 2] == 97 && src[start + 3] == 110 && src[start + 4] == 115 && src[start + 5] == 105 && src[start + 6] == 116 && src[start + 7] == 105 && src[start + 8] == 111 && src[start + 9] == 110 -> 1, first == 116 && second == 101 && start + 9 <= src.length && src[start + 2] == 114 && src[start + 3] == 109 && src[start + 4] == 105 && src[start + 5] == 110 && src[start + 6] == 97 && src[start + 7] == 116 && src[start + 8] == 101 && src[start + 9] == 115 -> 2, _ -> 0 } }";
+    require_true(!compile_and_check(short_extent, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_INDEX_OOB);
+}
+
 machine check_pos_const_add(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
