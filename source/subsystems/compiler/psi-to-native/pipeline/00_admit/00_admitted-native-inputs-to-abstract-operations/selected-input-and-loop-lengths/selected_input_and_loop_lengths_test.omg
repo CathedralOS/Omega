@@ -1,0 +1,187 @@
+use selected_input_and_loop_lengths.omg;
+
+public trait AdmitSelectedInputAndLoopLengthsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_executable_entry_receiver_and_bridge_custody()
+    satisfies AdmitSelectedInputAndLoopLengthsTests::run
+    crashes? Trap
+{
+    let direct_plain_entry: |selected_input_and_loop_lengths|::ExecutableEntryCheck = |selected_input_and_loop_lengths|::ExecutableEntryCheck {
+        target_matches_owner: true,
+        member_identity_preserved: true,
+        attachment_preserved: true,
+        structural_parameters_preserved: true,
+        entry_schema: |selected_input_and_loop_lengths|::ENTRY_SCHEMA_PLAIN,
+        private_entry_ram_count: 0u64,
+        access_view_establishment_count: 0u64,
+        has_checked_entry: false
+    };
+    assert_true(|selected_input_and_loop_lengths|::admit_executable_entry_boundary(direct_plain_entry) == |selected_input_and_loop_lengths|::ENTRY_ADMIT_DIRECT);
+
+    let unbound_access_views: |selected_input_and_loop_lengths|::ExecutableEntryCheck = |selected_input_and_loop_lengths|::ExecutableEntryCheck {
+        target_matches_owner: true,
+        member_identity_preserved: true,
+        attachment_preserved: true,
+        structural_parameters_preserved: true,
+        entry_schema: |selected_input_and_loop_lengths|::ENTRY_SCHEMA_PLAIN,
+        private_entry_ram_count: 0u64,
+        access_view_establishment_count: 1u64,
+        has_checked_entry: false
+    };
+    assert_true(|selected_input_and_loop_lengths|::admit_executable_entry_boundary(unbound_access_views) == |selected_input_and_loop_lengths|::ENTRY_REJECT_UNBOUND_ACCESS_VIEWS);
+
+    let linux_cli_missing_checked: |selected_input_and_loop_lengths|::ExecutableEntryCheck = |selected_input_and_loop_lengths|::ExecutableEntryCheck {
+        target_matches_owner: true,
+        member_identity_preserved: true,
+        attachment_preserved: true,
+        structural_parameters_preserved: true,
+        entry_schema: |selected_input_and_loop_lengths|::ENTRY_SCHEMA_LINUX_CLI,
+        private_entry_ram_count: 0u64,
+        access_view_establishment_count: 0u64,
+        has_checked_entry: false
+    };
+    assert_true(|selected_input_and_loop_lengths|::admit_executable_entry_boundary(linux_cli_missing_checked) == |selected_input_and_loop_lengths|::ENTRY_REJECT_MISSING_CHECKED_ENTRY);
+
+    let settled_ram_entry: |selected_input_and_loop_lengths|::ExecutableEntryCheck = |selected_input_and_loop_lengths|::ExecutableEntryCheck {
+        target_matches_owner: true,
+        member_identity_preserved: true,
+        attachment_preserved: true,
+        structural_parameters_preserved: true,
+        entry_schema: |selected_input_and_loop_lengths|::ENTRY_SCHEMA_PLAIN,
+        private_entry_ram_count: 2u64,
+        access_view_establishment_count: 2u64,
+        has_checked_entry: true
+    };
+    assert_true(|selected_input_and_loop_lengths|::admit_executable_entry_boundary(settled_ram_entry) == |selected_input_and_loop_lengths|::ENTRY_ADMIT_SETTLED);
+}
+
+machine test_private_entry_ram_and_geometry_overlay_slots()
+    satisfies AdmitSelectedInputAndLoopLengthsTests::run
+    crashes? Trap
+{
+    let empty_recipe: |selected_input_and_loop_lengths|::PrivateEntryRamRecipeRow = |selected_input_and_loop_lengths|::PrivateEntryRamRecipeRow {
+        terminal_identity: 0u64,
+        layout_identity: 0u64
+    };
+    let valid_recipes: [|selected_input_and_loop_lengths|::PrivateEntryRamRecipeRow; 8] = [
+        |selected_input_and_loop_lengths|::PrivateEntryRamRecipeRow { terminal_identity: 42u64, layout_identity: 7u64 },
+        |selected_input_and_loop_lengths|::PrivateEntryRamRecipeRow { terminal_identity: 42u64, layout_identity: 7u64 },
+        empty_recipe,
+        empty_recipe,
+        empty_recipe,
+        empty_recipe,
+        empty_recipe,
+        empty_recipe
+    ];
+    assert_true(|selected_input_and_loop_lengths|::validate_private_entry_ram_recipes(valid_recipes, 0u64, 99u64, 99u64) == |selected_input_and_loop_lengths|::PRIVATE_RAM_OK);
+    assert_true(|selected_input_and_loop_lengths|::validate_private_entry_ram_recipes(valid_recipes, 2u64, 42u64, 7u64) == |selected_input_and_loop_lengths|::PRIVATE_RAM_OK);
+    assert_true(|selected_input_and_loop_lengths|::validate_private_entry_ram_recipes(valid_recipes, 2u64, 42u64, 8u64) == |selected_input_and_loop_lengths|::PRIVATE_RAM_LAYOUT_MISMATCH);
+    assert_true(|selected_input_and_loop_lengths|::validate_private_entry_ram_recipes(valid_recipes, 2u64, 41u64, 7u64) == |selected_input_and_loop_lengths|::PRIVATE_RAM_TERMINAL_MISMATCH);
+
+    let empty_geometry: |selected_input_and_loop_lengths|::StructuralGeometryRow = |selected_input_and_loop_lengths|::StructuralGeometryRow {
+        type_identifier: 0u64,
+        byte_size: 0u64
+    };
+    let dense_geometry: [|selected_input_and_loop_lengths|::StructuralGeometryRow; 8] = [
+        |selected_input_and_loop_lengths|::StructuralGeometryRow { type_identifier: 1u64, byte_size: 8u64 },
+        |selected_input_and_loop_lengths|::StructuralGeometryRow { type_identifier: 2u64, byte_size: 16u64 },
+        |selected_input_and_loop_lengths|::StructuralGeometryRow { type_identifier: 10u64, byte_size: 32u64 },
+        empty_geometry,
+        empty_geometry,
+        empty_geometry,
+        empty_geometry,
+        empty_geometry
+    ];
+    // Dense 1-based direct slot hit AND sparse fallback hit.
+    assert_true(|selected_input_and_loop_lengths|::resolve_geometry_overlay_slot(dense_geometry, 3u64, 2u64) == 1u64);
+    assert_true(|selected_input_and_loop_lengths|::resolve_geometry_overlay_slot(dense_geometry, 3u64, 10u64) == 2u64);
+    assert_true(|selected_input_and_loop_lengths|::resolve_geometry_overlay_slot(dense_geometry, 3u64, 99u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+}
+
+machine test_loop_length_hoisting_preheader_dominance()
+    satisfies AdmitSelectedInputAndLoopLengthsTests::run
+    crashes? Trap
+{
+    assert_true(|selected_input_and_loop_lengths|::is_hoistable_loop_length_read(true, true, true));
+    assert_true(!|selected_input_and_loop_lengths|::is_hoistable_loop_length_read(true, true, false));
+
+    let empty_block: |selected_input_and_loop_lengths|::LoopBlockSummary = |selected_input_and_loop_lengths|::LoopBlockSummary {
+        block_identifier: 0u64,
+        is_read_only: false,
+        ends_with_read_only_jump_to_header: false,
+        predecessor_count: 0u8,
+        predecessor_first: 0u64,
+        predecessor_second: 0u64
+    };
+
+    // Valid loop: entry(1) -> header(2) -> latch(3) -> header(2). Preheader is slot 0 (block 1).
+    let valid_loop_blocks: [|selected_input_and_loop_lengths|::LoopBlockSummary; 8] = [
+        |selected_input_and_loop_lengths|::LoopBlockSummary {
+            block_identifier: 1u64,
+            is_read_only: true,
+            ends_with_read_only_jump_to_header: true,
+            predecessor_count: 0u8,
+            predecessor_first: 0u64,
+            predecessor_second: 0u64
+        },
+        |selected_input_and_loop_lengths|::LoopBlockSummary {
+            block_identifier: 2u64,
+            is_read_only: true,
+            ends_with_read_only_jump_to_header: false,
+            predecessor_count: 2u8,
+            predecessor_first: 1u64,
+            predecessor_second: 3u64
+        },
+        |selected_input_and_loop_lengths|::LoopBlockSummary {
+            block_identifier: 3u64,
+            is_read_only: true,
+            ends_with_read_only_jump_to_header: true,
+            predecessor_count: 1u8,
+            predecessor_first: 2u64,
+            predecessor_second: 0u64
+        },
+        empty_block,
+        empty_block,
+        empty_block,
+        empty_block,
+        empty_block
+    ];
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(valid_loop_blocks, 3u64, 1u64, 2u64) == 0u64);
+
+    // Side-effecting latch refuses hoisting.
+    let mutating_latch_blocks: [|selected_input_and_loop_lengths|::LoopBlockSummary; 8] = [
+        valid_loop_blocks[0],
+        valid_loop_blocks[1],
+        |selected_input_and_loop_lengths|::LoopBlockSummary {
+            block_identifier: 3u64,
+            is_read_only: false,
+            ends_with_read_only_jump_to_header: true,
+            predecessor_count: 1u8,
+            predecessor_first: 2u64,
+            predecessor_second: 0u64
+        },
+        empty_block,
+        empty_block,
+        empty_block,
+        empty_block,
+        empty_block
+    ];
+    assert_true(|selected_input_and_loop_lengths|::find_loop_preheader_slot(mutating_latch_blocks, 3u64, 1u64, 2u64) == |selected_input_and_loop_lengths|::PREHEADER_NONE);
+}

@@ -48,21 +48,40 @@ fn read_only(op: &AbstractOperation) -> bool {
     }
 }
 
+fn block_index(function: &AbstractFunction, block_id: BlockId) -> Option<usize> {
+    if let Some(slot) = usize::try_from(block_id.get())
+        .ok()
+        .and_then(|value| value.checked_sub(1))
+        && function
+            .blocks
+            .get(slot)
+            .is_some_and(|block| block.block == block_id)
+    {
+        return Some(slot);
+    }
+    function
+        .blocks
+        .binary_search_by_key(&block_id, |block| block.block)
+        .ok()
+}
+
 fn preheader(
     function: &AbstractFunction,
     header: BlockId,
     preds: &FlatMap<BlockId, Vec<BlockId>>,
+    pending: &mut Vec<BlockId>,
+    visited: &mut Vec<bool>,
 ) -> Option<usize> {
-    let [a, b] = preds.get(&header)?.as_slice() else {
+    let [first_predecessor, second_predecessor] = preds.get(&header)?.as_slice() else {
         return None;
     };
-    'candidate: for (incoming, latch) in [(*a, *b), (*b, *a)] {
-        let idx = function
-            .blocks
-            .binary_search_by_key(&incoming, |b| b.block)
-            .ok()?;
+    'candidate: for (incoming, latch) in [
+        (*first_predecessor, *second_predecessor),
+        (*second_predecessor, *first_predecessor),
+    ] {
+        let incoming_index = block_index(function, incoming)?;
         let Some(jump @ AbstractOperation::Jump { target, .. }) =
-            function.blocks[idx].operations.last()
+            function.blocks[incoming_index].operations.last()
         else {
             continue;
         };
@@ -71,40 +90,47 @@ fn preheader(
         }
         // Walk every path into the backedge. Reaching the function entrance or
         // preheader before the header would admit a path bypassing the moved load.
-        let mut pending = vec![latch];
-        let mut visited = vec![false; function.blocks.len()];
+        pending.clear();
+        pending.push(latch);
+        visited.clear();
+        visited.resize(function.blocks.len(), false);
         let mut reached_header = false;
-        while let Some(id) = pending.pop() {
-            if id == header {
+        while let Some(block_id) = pending.pop() {
+            if block_id == header {
                 reached_header = true;
                 continue;
             }
-            let index = function
-                .blocks
-                .binary_search_by_key(&id, |b| b.block)
-                .ok()?;
-            if std::mem::replace(&mut visited[index], true) {
+            let current_index = block_index(function, block_id)?;
+            if std::mem::replace(&mut visited[current_index], true) {
                 continue;
             }
-            if id == function.entry
-                || id == incoming
-                || !function.blocks[index].operations.iter().all(read_only)
+            if block_id == function.entry
+                || block_id == incoming
+                || !function.blocks[current_index]
+                    .operations
+                    .iter()
+                    .all(read_only)
             {
                 continue 'candidate;
             }
-            pending.extend(preds.get(&id)?);
+            pending.extend(preds.get(&block_id)?);
         }
         if reached_header {
-            return Some(idx);
+            return Some(incoming_index);
         }
     }
     None
 }
 
 pub(super) fn hoist(function: &mut AbstractFunction) {
+    if function.blocks.len() < 2 {
+        return;
+    }
     let mut preds = None;
-    for idx in 0..function.blocks.len() {
-        let block = &function.blocks[idx];
+    let mut pending = Vec::new();
+    let mut visited = Vec::new();
+    for block_position in 0..function.blocks.len() {
+        let block = &function.blocks[block_position];
         if block.block == function.entry {
             continue;
         }
@@ -117,11 +143,28 @@ pub(super) fn hoist(function: &mut AbstractFunction) {
             continue;
         }
         let predecessors = preds.get_or_insert_with(|| build_predecessor_map(function));
-        if let Some(target) = preheader(function, block.block, predecessors) {
-            let loads: Vec<_> = function.blocks[idx].operations.drain(..count).collect();
-            let dest = &mut function.blocks[target].operations;
-            let end = dest.len() - 1;
-            dest.splice(end..end, loads);
+        if let Some(target_position) = preheader(
+            function,
+            block.block,
+            predecessors,
+            &mut pending,
+            &mut visited,
+        ) {
+            if block_position < target_position {
+                let (left, right) = function.blocks.split_at_mut(target_position);
+                let source_operations = &mut left[block_position].operations;
+                let destination_operations = &mut right[0].operations;
+                let insert_at = destination_operations.len() - 1;
+                destination_operations
+                    .splice(insert_at..insert_at, source_operations.drain(..count));
+            } else {
+                let (left, right) = function.blocks.split_at_mut(block_position);
+                let destination_operations = &mut left[target_position].operations;
+                let source_operations = &mut right[0].operations;
+                let insert_at = destination_operations.len() - 1;
+                destination_operations
+                    .splice(insert_at..insert_at, source_operations.drain(..count));
+            }
         }
     }
 }
