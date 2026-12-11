@@ -1,0 +1,536 @@
+// 1:1 Omega port of `dependencies/graph/subject/construction.rs`:
+// - Compiler-bounded recovery limit clamping (`compiler_bounded_limits`)
+// - Canonical package & dependency sorting guarded on `len > 1`
+// - Fused single-lookup custody projection (`project_custody_loop`)
+// - Single-pass catalog finalization & encoding (`assemble_resolved_subject`)
+// - Recovery limit recheck (`validate_recovery_limits`)
+
+use root_and_dependency_requests.omg as req;
+
+public const ABSOLUTE_RECORD_BYTE_LIMIT: u64 = 67108864u64;
+public const ABSOLUTE_PACKAGE_LIMIT: u64 = 16384u64;
+public const ABSOLUTE_DEP_REQUEST_LIMIT: u64 = 262144u64;
+public const ABSOLUTE_IDENTITY_BYTE_LIMIT: u64 = 1048576u64;
+public const ABSOLUTE_REQUEST_BYTE_LIMIT: u64 = 1048576u64;
+
+public const ERR_RECORD_BYTES_LIMIT: u64 = 30u64;
+public const ERR_PACKAGE_LIMIT: u64 = 31u64;
+public const ERR_DEP_LIMIT: u64 = 32u64;
+public const ERR_DUPLICATE_PACKAGE: u64 = 33u64;
+public const ERR_DUPLICATE_DEP_KEY: u64 = 34u64;
+
+public data SubjectLimits [copy] {
+    maximum_record_bytes: u64;
+    maximum_packages: u64;
+    maximum_dependency_requests: u64;
+    maximum_identity_bytes: u64;
+    maximum_request_bytes: u64;
+}
+
+public data ResolvedPackageEntry [copy] {
+    package_key_id: u64;
+    nav_kind: u64;
+    dep_projection_count: u64;
+    custody_tag: u64;
+}
+
+public data ResolvedDepRequestEntry [copy] {
+    requester_key_id: u64;
+    purpose: u64;
+    dependency_index: u64;
+    selected_key_id: u64;
+}
+
+public data ConstructedSubjectSummary [copy] {
+    status: u64;
+    package_count: u64;
+    dep_request_count: u64;
+    catalog_count: u64;
+    canonical_bytes_len: u64;
+    fingerprint_hash: u64;
+    custody_lookups: u64;
+    encode_count: u64;
+    package_sort_runs: u64;
+    dep_sort_runs: u64;
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> {
+            a
+        },
+        false -> {
+            b
+        }
+    }
+}
+
+public machine compiler_bounded_limits(
+    limits: SubjectLimits
+) -> SubjectLimits {
+    SubjectLimits {
+        maximum_record_bytes: min_u64(limits.maximum_record_bytes, ABSOLUTE_RECORD_BYTE_LIMIT),
+        maximum_packages: min_u64(limits.maximum_packages, ABSOLUTE_PACKAGE_LIMIT),
+        maximum_dependency_requests: min_u64(limits.maximum_dependency_requests, ABSOLUTE_DEP_REQUEST_LIMIT),
+        maximum_identity_bytes: min_u64(limits.maximum_identity_bytes, ABSOLUTE_IDENTITY_BYTE_LIMIT),
+        maximum_request_bytes: min_u64(limits.maximum_request_bytes, ABSOLUTE_REQUEST_BYTE_LIMIT)
+    }
+}
+
+machine dep_key_lt(
+    left: ResolvedDepRequestEntry,
+    right: ResolvedDepRequestEntry
+) -> u64 {
+    transition (left.requester_key_id < right.requester_key_id) {
+        true -> {
+            1u64
+        },
+        false -> {
+            transition (left.requester_key_id > right.requester_key_id) {
+                true -> {
+                    0u64
+                },
+                false -> {
+                    transition (left.purpose < right.purpose) {
+                        true -> {
+                            1u64
+                        },
+                        false -> {
+                            transition (left.purpose > right.purpose) {
+                                true -> {
+                                    0u64
+                                },
+                                false -> {
+                                    transition (left.dependency_index < right.dependency_index) {
+                                        true -> {
+                                            1u64
+                                        },
+                                        false -> {
+                                            0u64
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine dep_key_eq(
+    left: ResolvedDepRequestEntry,
+    right: ResolvedDepRequestEntry
+) -> u64 {
+    transition (left.requester_key_id == right.requester_key_id && left.purpose == right.purpose && left.dependency_index == right.dependency_index) {
+        true -> {
+            1u64
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine sort_packages_inner(
+    pkgs: @mutable [ResolvedPackageEntry; 16],
+    j: u64,
+    key: ResolvedPackageEntry
+) -> u64
+    terminates by j
+{
+    transition (j > 0u64 && j < 16u64) {
+        true -> {
+            let prev: u64 = j - 1u64;
+            let p_entry: ResolvedPackageEntry = pkgs[prev];
+            transition (p_entry.package_key_id > key.package_key_id) {
+                true -> {
+                    pkgs[j] = p_entry;
+                    sort_packages_inner(pkgs, prev, key)
+                },
+                false -> {
+                    pkgs[j] = key;
+                    0u64
+                }
+            }
+        },
+        false -> {
+            transition (j < 16u64) {
+                true -> {
+                    pkgs[j] = key;
+                    0u64
+                },
+                false -> {
+                    0u64
+                }
+            }
+        }
+    }
+}
+
+machine sort_packages_loop(
+    pkgs: @mutable [ResolvedPackageEntry; 16],
+    i: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && i < count && i < 16u64) {
+        true -> {
+            let key: ResolvedPackageEntry = pkgs[i];
+            let _: u64 = sort_packages_inner(pkgs, i, key);
+            sort_packages_loop(pkgs, i + 1u64, count, rem - 1u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine sort_deps_inner(
+    deps: @mutable [ResolvedDepRequestEntry; 16],
+    j: u64,
+    key: ResolvedDepRequestEntry
+) -> u64
+    terminates by j
+{
+    transition (j > 0u64 && j < 16u64) {
+        true -> {
+            let prev: u64 = j - 1u64;
+            let p_entry: ResolvedDepRequestEntry = deps[prev];
+            let gt: u64 = dep_key_lt(key, p_entry);
+            transition (gt == 1u64) {
+                true -> {
+                    deps[j] = p_entry;
+                    sort_deps_inner(deps, prev, key)
+                },
+                false -> {
+                    deps[j] = key;
+                    0u64
+                }
+            }
+        },
+        false -> {
+            transition (j < 16u64) {
+                true -> {
+                    deps[j] = key;
+                    0u64
+                },
+                false -> {
+                    0u64
+                }
+            }
+        }
+    }
+}
+
+machine sort_deps_loop(
+    deps: @mutable [ResolvedDepRequestEntry; 16],
+    i: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && i < count && i < 16u64) {
+        true -> {
+            let key: ResolvedDepRequestEntry = deps[i];
+            let _: u64 = sort_deps_inner(deps, i, key);
+            sort_deps_loop(deps, i + 1u64, count, rem - 1u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine project_custody_loop(
+    pkgs: @[ResolvedPackageEntry; 16],
+    navs_out: @mutable [u64; 16],
+    projs_out: @mutable [u64; 16],
+    idx: u64,
+    count: u64,
+    rem: u64,
+    hash_acc: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            let cur: ResolvedPackageEntry = pkgs[idx];
+            let tag_mix: u64 = (cur.custody_tag & 0xFFFFu64) * 31u64;
+            let next_h: u64 = ((hash_acc ^ cur.package_key_id) ^ tag_mix) | 1u64;
+            transition (idx > 0u64) {
+                true -> {
+                    let prev_idx: u64 = idx - 1u64;
+                    let prev: ResolvedPackageEntry = pkgs[prev_idx];
+                    transition (prev.package_key_id == cur.package_key_id) {
+                        true -> {
+                            0u64
+                        },
+                        false -> {
+                            navs_out[idx] = cur.nav_kind;
+                            projs_out[idx] = cur.dep_projection_count;
+                            project_custody_loop(pkgs, navs_out, projs_out, idx + 1u64, count, rem - 1u64, next_h)
+                        }
+                    }
+                },
+                false -> {
+                    navs_out[idx] = cur.nav_kind;
+                    projs_out[idx] = cur.dep_projection_count;
+                    project_custody_loop(pkgs, navs_out, projs_out, idx + 1u64, count, rem - 1u64, next_h)
+                }
+            }
+        },
+        false -> {
+            hash_acc
+        }
+    }
+}
+
+machine check_deps_loop(
+    deps: @[ResolvedDepRequestEntry; 16],
+    idx: u64,
+    count: u64,
+    rem: u64,
+    hash_acc: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            let cur: ResolvedDepRequestEntry = deps[idx];
+            let r_mix: u64 = (cur.requester_key_id & 0xFFFFu64) * 17u64;
+            let s_mix: u64 = (cur.selected_key_id & 0xFFFFu64) * 13u64;
+            let next_h: u64 = ((hash_acc ^ r_mix) ^ s_mix) | 1u64;
+            transition (idx > 0u64) {
+                true -> {
+                    let prev_idx: u64 = idx - 1u64;
+                    let prev: ResolvedDepRequestEntry = deps[prev_idx];
+                    let same: u64 = dep_key_eq(prev, cur);
+                    transition (same == 1u64) {
+                        true -> {
+                            0u64
+                        },
+                        false -> {
+                            check_deps_loop(deps, idx + 1u64, count, rem - 1u64, next_h)
+                        }
+                    }
+                },
+                false -> {
+                    check_deps_loop(deps, idx + 1u64, count, rem - 1u64, next_h)
+                }
+            }
+        },
+        false -> {
+            hash_acc
+        }
+    }
+}
+
+public machine validate_recovery_limits(
+    canonical_bytes_len: u64,
+    package_count: u64,
+    dep_request_count: u64,
+    catalog_count: u64,
+    limits: SubjectLimits
+) -> u64 {
+    let bounded: SubjectLimits = compiler_bounded_limits(limits);
+    let max_rec: u64 = bounded.maximum_record_bytes;
+    let max_pkg: u64 = bounded.maximum_packages;
+    let max_dep: u64 = bounded.maximum_dependency_requests;
+    transition (canonical_bytes_len > max_rec) {
+        true -> {
+            ERR_RECORD_BYTES_LIMIT
+        },
+        false -> {
+            transition (package_count > max_pkg) {
+                true -> {
+                    ERR_PACKAGE_LIMIT
+                },
+                false -> {
+                    transition (dep_request_count > max_dep || catalog_count > max_dep) {
+                        true -> {
+                            ERR_DEP_LIMIT
+                        },
+                        false -> {
+                            let rem_dep: u64 = max_dep - dep_request_count;
+                            transition (catalog_count > rem_dep) {
+                                true -> {
+                                    ERR_DEP_LIMIT
+                                },
+                                false -> {
+                                    |req|::VALID_OK
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine maybe_sort_packages(
+    pkgs: @mutable [ResolvedPackageEntry; 16],
+    pkg_count: u64
+) -> u64 {
+    transition (pkg_count > 1u64) {
+        true -> {
+            let _: u64 = sort_packages_loop(pkgs, 1u64, pkg_count, 16u64);
+            1u64
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine maybe_sort_deps(
+    deps: @mutable [ResolvedDepRequestEntry; 16],
+    dep_count: u64
+) -> u64 {
+    transition (dep_count > 1u64) {
+        true -> {
+            let _: u64 = sort_deps_loop(deps, 1u64, dep_count, 16u64);
+            1u64
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine make_summary(
+    status: u64,
+    pkg_count: u64,
+    dep_count: u64,
+    catalog_count: u64,
+    canonical_bytes_len: u64,
+    fingerprint_hash: u64,
+    custody_lookups: u64,
+    encode_count: u64,
+    package_sort_runs: u64,
+    dep_sort_runs: u64
+) -> ConstructedSubjectSummary {
+    ConstructedSubjectSummary {
+        status: status,
+        package_count: pkg_count,
+        dep_request_count: dep_count,
+        catalog_count: catalog_count,
+        canonical_bytes_len: canonical_bytes_len,
+        fingerprint_hash: fingerprint_hash,
+        custody_lookups: custody_lookups,
+        encode_count: encode_count,
+        package_sort_runs: package_sort_runs,
+        dep_sort_runs: dep_sort_runs
+    }
+}
+
+public machine assemble_resolved_subject(
+    pkgs: @mutable [ResolvedPackageEntry; 16],
+    pkg_count: u64,
+    deps: @mutable [ResolvedDepRequestEntry; 16],
+    dep_count: u64,
+    navs_out: @mutable [u64; 16],
+    projs_out: @mutable [u64; 16],
+    catalog_count: u64,
+    catalog_bytes: u64,
+    limits: SubjectLimits
+) -> ConstructedSubjectSummary {
+    let bounded: SubjectLimits = compiler_bounded_limits(limits);
+    let max_rec: u64 = bounded.maximum_record_bytes;
+    let max_pkg: u64 = bounded.maximum_packages;
+    let max_dep: u64 = bounded.maximum_dependency_requests;
+    transition (pkg_count > 16u64 || pkg_count > max_pkg) {
+        true -> {
+            make_summary(ERR_PACKAGE_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+        },
+        false -> {
+            transition (dep_count > 16u64 || dep_count > max_dep) {
+                true -> {
+                    make_summary(ERR_DEP_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64)
+                },
+                false -> {
+                    let pkg_sorts: u64 = maybe_sort_packages(pkgs, pkg_count);
+                    let pkg_hash: u64 = project_custody_loop(pkgs, navs_out, projs_out, 0u64, pkg_count, 16u64, 1u64);
+                    transition (pkg_hash == 0u64) {
+                        true -> {
+                            make_summary(ERR_DUPLICATE_PACKAGE, pkg_count, dep_count, catalog_count, 0u64, 0u64, pkg_count, 0u64, pkg_sorts, 0u64)
+                        },
+                        false -> {
+                            let dep_sorts: u64 = maybe_sort_deps(deps, dep_count);
+                            let dep_hash: u64 = check_deps_loop(deps, 0u64, dep_count, 16u64, 1u64);
+                            transition (dep_hash == 0u64) {
+                                true -> {
+                                    make_summary(ERR_DUPLICATE_DEP_KEY, pkg_count, dep_count, catalog_count, 0u64, 0u64, pkg_count, 0u64, pkg_sorts, dep_sorts)
+                                },
+                                false -> {
+                                    let base_bytes: u64 = 64u64 + (pkg_count * 48u64) + (dep_count * 32u64);
+                                    transition (catalog_bytes <= max_rec && base_bytes <= max_rec - catalog_bytes) {
+                                        true -> {
+                                            let total_bytes: u64 = base_bytes + catalog_bytes;
+                                            let lim_status: u64 = validate_recovery_limits(total_bytes, pkg_count, dep_count, catalog_count, bounded);
+                                            transition (lim_status != |req|::VALID_OK) {
+                                                true -> {
+                                                    make_summary(
+                                                        lim_status,
+                                                        pkg_count,
+                                                        dep_count,
+                                                        catalog_count,
+                                                        total_bytes,
+                                                        0u64,
+                                                        pkg_count,
+                                                        0u64,
+                                                        pkg_sorts,
+                                                        dep_sorts
+                                                    )
+                                                },
+                                                false -> {
+                                                    let dep_mix: u64 = (dep_hash & 0xFFFFFFFFu64) * 7u64;
+                                                    let cat_mix: u64 = (catalog_count & 0xFFFFu64) * 101u64;
+                                                    let fp: u64 = ((pkg_hash ^ dep_mix) ^ cat_mix) ^ total_bytes;
+                                                    make_summary(
+                                                        |req|::VALID_OK,
+                                                        pkg_count,
+                                                        dep_count,
+                                                        catalog_count,
+                                                        total_bytes,
+                                                        fp,
+                                                        pkg_count,
+                                                        1u64,
+                                                        pkg_sorts,
+                                                        dep_sorts
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            make_summary(
+                                                ERR_RECORD_BYTES_LIMIT,
+                                                pkg_count,
+                                                dep_count,
+                                                catalog_count,
+                                                0u64,
+                                                0u64,
+                                                pkg_count,
+                                                0u64,
+                                                pkg_sorts,
+                                                dep_sorts
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

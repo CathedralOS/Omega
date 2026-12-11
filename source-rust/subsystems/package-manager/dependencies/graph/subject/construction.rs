@@ -45,15 +45,87 @@ impl CanonicalSourceClosureSubject {
         limits: CanonicalSourceClosureSubjectLimits,
     ) -> Result<Self, CanonicalSourceClosureSubjectError> {
         let limits = limits.compiler_bounded();
-        let subject = Self::from_resolved_without_catalog(target_closure, limits)?;
+        let (
+            root,
+            packages,
+            package_navigations,
+            package_dependency_projections,
+            dependency_requests,
+        ) = Self::collect_resolved_fields(target_closure);
+        let mut budget = Budget::new(usize::MAX);
+        validate_subject(
+            &root,
+            &packages,
+            &package_navigations,
+            &package_dependency_projections,
+            &dependency_requests,
+            limits,
+            &mut budget,
+        )?;
         let dependencies = super::catalog::project(target_closure, limits)?;
-        subject.with_catalog_dependencies(dependencies, limits, &mut Budget::new(usize::MAX))
+        let mut subject = Self {
+            target_profile: target_closure.target_profile(),
+            root,
+            packages,
+            package_navigations,
+            package_dependency_projections,
+            dependency_requests,
+            catalog_dependencies: Vec::new(),
+            canonical_bytes: Vec::new(),
+            fingerprint: super::CanonicalSourceClosureSubjectFingerprint([0u8; 32]),
+        };
+        if !dependencies.is_empty() {
+            super::catalog::validate(&subject, &dependencies, limits, &mut budget)?;
+            subject.catalog_dependencies = dependencies;
+        }
+        let canonical_bytes = encode_subject(
+            subject.target_profile,
+            &subject.root,
+            &subject.packages,
+            &subject.package_navigations,
+            &subject.package_dependency_projections,
+            &subject.dependency_requests,
+            &subject.catalog_dependencies,
+            limits,
+            &mut budget,
+        )?;
+        subject.fingerprint = fingerprint(&canonical_bytes);
+        subject.canonical_bytes = canonical_bytes;
+        Ok(subject)
     }
 
     pub(super) fn from_resolved_without_catalog(
         target_closure: &ExactTargetPackageSourceClosure<'_>,
         limits: CanonicalSourceClosureSubjectLimits,
     ) -> Result<Self, CanonicalSourceClosureSubjectError> {
+        let (
+            root,
+            packages,
+            package_navigations,
+            package_dependency_projections,
+            dependency_requests,
+        ) = Self::collect_resolved_fields(target_closure);
+        Self::finish(
+            target_closure.target_profile(),
+            root,
+            packages,
+            package_navigations,
+            package_dependency_projections,
+            dependency_requests,
+            limits,
+            &mut Budget::new(usize::MAX),
+        )
+    }
+
+    fn collect_resolved_fields(
+        target_closure: &ExactTargetPackageSourceClosure<'_>,
+    ) -> (
+        CanonicalRootSourceSelection,
+        Vec<ResolvedSourceIdentity>,
+        Vec<PackageSourceNavigation>,
+        Vec<DependencyProjections>,
+        Vec<CanonicalDependencySourceSelection>,
+    ) {
         let closure = target_closure.source_closure();
         let root_view = closure.source_requests().root();
         let root = CanonicalRootSourceSelection {
@@ -67,27 +139,18 @@ impl CanonicalSourceClosureSubject {
             .iter()
             .map(|package| package.source().clone())
             .collect::<Vec<_>>();
-        packages.sort_by(|left, right| left.key().cmp(right.key()));
-        let package_navigations = packages
-            .iter()
-            .map(|package| {
-                closure
-                    .custody(package.key())
-                    .expect("validated closure retains every package custody")
-                    .navigation()
-                    .clone()
-            })
-            .collect::<Vec<_>>();
-        let package_dependency_projections = packages
-            .iter()
-            .map(|package| {
-                closure
-                    .custody(package.key())
-                    .expect("validated closure retains every package custody")
-                    .dependency_projections()
-                    .clone()
-            })
-            .collect::<Vec<_>>();
+        if packages.len() > 1 {
+            packages.sort_by(|left, right| left.key().cmp(right.key()));
+        }
+        let mut package_navigations = Vec::with_capacity(packages.len());
+        let mut package_dependency_projections = Vec::with_capacity(packages.len());
+        for package in &packages {
+            let custody = closure
+                .custody(package.key())
+                .expect("validated closure retains every package custody");
+            package_navigations.push(custody.navigation().clone());
+            package_dependency_projections.push(custody.dependency_projections().clone());
+        }
         let mut dependency_requests = closure
             .source_requests()
             .dependencies()
@@ -100,21 +163,20 @@ impl CanonicalSourceClosureSubject {
                 selected: selection.selected().clone(),
             })
             .collect::<Vec<_>>();
-        dependency_requests.sort_by(|left, right| {
-            left.requester
-                .cmp(&right.requester)
-                .then(left.purpose.cmp(&right.purpose))
-                .then(left.dependency_index.cmp(&right.dependency_index))
-        });
-        Self::finish(
-            target_closure.target_profile(),
+        if dependency_requests.len() > 1 {
+            dependency_requests.sort_by(|left, right| {
+                left.requester
+                    .cmp(&right.requester)
+                    .then(left.purpose.cmp(&right.purpose))
+                    .then(left.dependency_index.cmp(&right.dependency_index))
+            });
+        }
+        (
             root,
             packages,
             package_navigations,
             package_dependency_projections,
             dependency_requests,
-            limits,
-            &mut Budget::new(usize::MAX),
         )
     }
 

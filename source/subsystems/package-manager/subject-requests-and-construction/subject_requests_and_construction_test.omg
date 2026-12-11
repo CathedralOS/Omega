@@ -1,0 +1,458 @@
+use root_and_dependency_requests.omg as req;
+use subject_construction_and_budget.omg as scb;
+
+public trait SubjectRequestsAndConstructionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_lineage(
+    kind: u64,
+    lineage_id: u64,
+    aux_id: u64,
+    aux_id2: u64
+) -> |req|::SourceLineageInfo {
+    |req|::SourceLineageInfo {
+        kind: kind,
+        has_user: 0u64,
+        utf8_valid: 1u64,
+        seg0_len: 8u64,
+        seg1_len: 8u64,
+        seg2_len: 8u64,
+        lineage_id: lineage_id,
+        aux_id: aux_id,
+        aux_id2: aux_id2
+    }
+}
+
+machine make_source_id(
+    name_id: u64,
+    lineage: |req|::SourceLineageInfo,
+    res_kind: u64,
+    res_id: u64
+) -> |req|::SourceIdentityInfo {
+    |req|::SourceIdentityInfo {
+        key: |req|::PackageKeyInfo { name_id: name_id, name_len: 6u64, lineage: lineage },
+        resolution_kind: res_kind,
+        resolution_id: res_id
+    }
+}
+
+public machine test_root_and_source_identity_validation()
+    satisfies SubjectRequestsAndConstructionTests::run
+    crashes? Trap
+    terminates?
+{
+    let bundled_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 10u64, 1u64, 0u64);
+    let bundled_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_BUNDLED, 10u64);
+    mutable b: |req|::RecoveryBudget = |req|::budget_new(512u64);
+
+    assert_true(|req|::validate_source_identity(bundled_src, 64u64) == |req|::VALID_OK);
+    let bad_res_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_GIT, 10u64);
+    assert_true(|req|::validate_source_identity(bad_res_src, 64u64) == |req|::ERR_RESOLUTION_LINEAGE_MISMATCH);
+    assert_true(|req|::validate_package_navigation(bundled_src, |req|::NAV_MEMBER) == |req|::ERR_MEMBER_NAV_REQUIRES_GIT);
+
+    let bad_ext_lin: |req|::SourceLineageInfo = |req|::SourceLineageInfo {
+        kind: |req|::LINEAGE_EXTERNAL_LOCAL,
+        has_user: 0u64,
+        utf8_valid: 0u64,
+        seg0_len: 12u64,
+        seg1_len: 0u64,
+        seg2_len: 0u64,
+        lineage_id: 20u64,
+        aux_id: 5u64,
+        aux_id2: 0u64
+    };
+    assert_true(|req|::validate_source_lineage(bad_ext_lin, 64u64) == |req|::ERR_EXTERNAL_LOCAL_NON_UTF8);
+
+    let ws_role_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
+        role: |req|::ROLE_WORKSPACE,
+        request_kind: |req|::ROOT_REQ_BUNDLED,
+        name_id: 100u64,
+        locator_len: 0u64,
+        revision_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64,
+        ws_root_lineage: bundled_lin,
+        ws_root_valid: 1u64,
+        ws_identity_id: 0u64,
+        member_path_len: 0u64,
+        member_path_id: 0u64,
+        requested_ws_root_len: 0u64,
+        source_context_id: 0u64,
+        selected: bundled_src
+    };
+    assert_true(|req|::validate_root_request(ws_role_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable b) == |req|::ERR_ROOT_WORKSPACE_ROLE);
+
+    let bundled_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
+        role: |req|::ROLE_PACKAGE,
+        request_kind: |req|::ROOT_REQ_BUNDLED,
+        name_id: 100u64,
+        locator_len: 0u64,
+        revision_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64,
+        ws_root_lineage: bundled_lin,
+        ws_root_valid: 1u64,
+        ws_identity_id: 0u64,
+        member_path_len: 0u64,
+        member_path_id: 0u64,
+        requested_ws_root_len: 0u64,
+        source_context_id: 0u64,
+        selected: bundled_src
+    };
+    assert_true(|req|::validate_root_request(bundled_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable b) == |req|::VALID_OK);
+
+    let git_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_GITHUB, 77u64, 0u64, 0u64);
+    let git_src: |req|::SourceIdentityInfo = make_source_id(200u64, git_lin, |req|::RES_GIT, 770u64);
+    let git_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
+        role: |req|::ROLE_PACKAGE,
+        request_kind: |req|::ROOT_REQ_GIT,
+        name_id: 0u64,
+        locator_len: 24u64,
+        revision_len: 40u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 77u64,
+        git_req_recovery_bytes: 32u64,
+        selection_kind: |req|::SEL_NAMED,
+        selection_name_id: 200u64,
+        ws_root_lineage: bundled_lin,
+        ws_root_valid: 1u64,
+        ws_identity_id: 0u64,
+        member_path_len: 0u64,
+        member_path_id: 0u64,
+        requested_ws_root_len: 0u64,
+        source_context_id: 0u64,
+        selected: git_src
+    };
+    assert_true(|req|::validate_root_request(git_root, |req|::NAV_MEMBER, 64u64, 64u64, @mutable b) == |req|::VALID_OK);
+    assert_true(b.owned_bytes == 96u64);
+    assert_true(|req|::validate_root_request(git_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable b) == |req|::ERR_GIT_SELECTION_NAV_MISMATCH);
+
+    let ws_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_WORKSPACE, 88u64, 501u64, 601u64);
+    let ws_src: |req|::SourceIdentityInfo = make_source_id(300u64, ws_lin, |req|::RES_WORKSPACE, 880u64);
+    let ws_root: |req|::RootSourceSelection = |req|::RootSourceSelection {
+        role: |req|::ROLE_PACKAGE,
+        request_kind: |req|::ROOT_REQ_WORKSPACE_MEMBER,
+        name_id: 0u64,
+        locator_len: 0u64,
+        revision_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64,
+        ws_root_lineage: git_lin,
+        ws_root_valid: 1u64,
+        ws_identity_id: 501u64,
+        member_path_len: 10u64,
+        member_path_id: 601u64,
+        requested_ws_root_len: 12u64,
+        source_context_id: 0u64,
+        selected: ws_src
+    };
+    assert_true(|req|::validate_root_request(ws_root, |req|::NAV_ROOT, 64u64, 64u64, @mutable b) == |req|::VALID_OK);
+    assert_true(|req|::validate_root_request(ws_root, |req|::NAV_MEMBER, 64u64, 64u64, @mutable b) == |req|::ERR_ROOT_WS_NON_ROOT_NAV);
+}
+
+public machine test_dependency_request_and_selection_validation()
+    satisfies SubjectRequestsAndConstructionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |req|::RecoveryBudget = |req|::budget_new(256u64);
+    let empty_alias_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
+        kind: |req|::DEP_REQ_PATH,
+        has_explicit_alias: 1u64,
+        explicit_alias_len: 0u64,
+        name_id: 0u64,
+        primary_len: 12u64,
+        secondary_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64
+    };
+    assert_true(|req|::validate_dependency_request(empty_alias_req, 64u64) == |req|::ERR_DEP_EMPTY_ALIAS);
+
+    let path_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
+        kind: |req|::DEP_REQ_PATH,
+        has_explicit_alias: 1u64,
+        explicit_alias_len: 4u64,
+        name_id: 0u64,
+        primary_len: 12u64,
+        secondary_len: 0u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 0u64,
+        git_req_recovery_bytes: 0u64,
+        selection_kind: |req|::SEL_ROOT,
+        selection_name_id: 0u64
+    };
+    assert_true(|req|::validate_dependency_request(path_req, 64u64) == |req|::VALID_OK);
+
+    let lib1_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 11u64, 1u64, 0u64);
+    let lib2_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 12u64, 2u64, 0u64);
+    let lib1_src: |req|::SourceIdentityInfo = make_source_id(101u64, lib1_lin, |req|::RES_BUNDLED, 11u64);
+    let lib2_src: |req|::SourceIdentityInfo = make_source_id(102u64, lib2_lin, |req|::RES_BUNDLED, 12u64);
+    assert_true(|req|::validate_dependency_selection_kind(path_req, lib1_lin, |req|::RES_BUNDLED, 11u64, lib1_src, |req|::NAV_ROOT, @mutable b) == |req|::VALID_OK);
+    assert_true(|req|::validate_dependency_selection_kind(path_req, lib1_lin, |req|::RES_BUNDLED, 11u64, lib2_src, |req|::NAV_ROOT, @mutable b) == |req|::ERR_DEP_BUNDLED_PATH_ESCAPE);
+
+    let git_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_GITLAB, 55u64, 0u64, 0u64);
+    let git_src_same: |req|::SourceIdentityInfo = make_source_id(201u64, git_lin, |req|::RES_GIT, 550u64);
+    let git_src_other: |req|::SourceIdentityInfo = make_source_id(202u64, git_lin, |req|::RES_GIT, 551u64);
+    assert_true(|req|::validate_dependency_selection_kind(path_req, git_lin, |req|::RES_GIT, 550u64, git_src_same, |req|::NAV_MEMBER, @mutable b) == |req|::VALID_OK);
+    assert_true(|req|::validate_dependency_selection_kind(path_req, git_lin, |req|::RES_GIT, 550u64, git_src_other, |req|::NAV_MEMBER, @mutable b) == |req|::ERR_DEP_GIT_PATH_ESCAPE);
+
+    let git_dep_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
+        kind: |req|::DEP_REQ_GIT,
+        has_explicit_alias: 0u64,
+        explicit_alias_len: 0u64,
+        name_id: 0u64,
+        primary_len: 20u64,
+        secondary_len: 40u64,
+        git_req_valid: 1u64,
+        git_req_lineage_id: 55u64,
+        git_req_recovery_bytes: 20u64,
+        selection_kind: |req|::SEL_NAMED,
+        selection_name_id: 201u64
+    };
+    assert_true(|req|::validate_dependency_selection_kind(git_dep_req, lib1_lin, |req|::RES_BUNDLED, 11u64, git_src_same, |req|::NAV_MEMBER, @mutable b) == |req|::VALID_OK);
+    assert_true(|req|::validate_dependency_selection_kind(git_dep_req, lib1_lin, |req|::RES_BUNDLED, 11u64, git_src_other, |req|::NAV_MEMBER, @mutable b) == |req|::ERR_NAMED_GIT_SELECTION_MISMATCH);
+    assert_true(b.owned_bytes == 160u64);
+}
+
+public machine test_recovery_budget_and_single_pass_subject_construction()
+    satisfies SubjectRequestsAndConstructionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable b: |req|::RecoveryBudget = |req|::budget_new(100u64);
+    assert_true(|req|::budget_reserve(@mutable b, 4u64, 16u64) == |req|::VALID_OK);
+    assert_true(|req|::budget_copy_string(@mutable b, 36u64) == |req|::VALID_OK);
+    assert_true(|req|::budget_charge(@mutable b, 1u64) == |req|::ERR_BUDGET_EXCEEDED);
+    assert_true(|req|::budget_reserve(@mutable b, 2000000u64, 16u64) == |req|::ERR_BUDGET_OVERFLOW);
+    assert_true(b.owned_bytes == 100u64);
+
+    let huge: |scb|::SubjectLimits = |scb|::SubjectLimits {
+        maximum_record_bytes: 999999999u64,
+        maximum_packages: 999999u64,
+        maximum_dependency_requests: 999999u64,
+        maximum_identity_bytes: 99999999u64,
+        maximum_request_bytes: 99999999u64
+    };
+    let bounded: |scb|::SubjectLimits = |scb|::compiler_bounded_limits(huge);
+    assert_true(bounded.maximum_record_bytes == |scb|::ABSOLUTE_RECORD_BYTE_LIMIT);
+    assert_true(bounded.maximum_packages == |scb|::ABSOLUTE_PACKAGE_LIMIT);
+
+    let p0: |scb|::ResolvedPackageEntry = |scb|::ResolvedPackageEntry {
+        package_key_id: 0u64,
+        nav_kind: |req|::NAV_ROOT,
+        dep_projection_count: 0u64,
+        custody_tag: 0u64
+    };
+    mutable pkgs: [|scb|::ResolvedPackageEntry; 16] = [
+        |scb|::ResolvedPackageEntry {
+            package_key_id: 30u64,
+            nav_kind: |req|::NAV_MEMBER,
+            dep_projection_count: 2u64,
+            custody_tag: 3u64
+        },
+        |scb|::ResolvedPackageEntry {
+            package_key_id: 10u64,
+            nav_kind: |req|::NAV_ROOT,
+            dep_projection_count: 1u64,
+            custody_tag: 1u64
+        },
+        |scb|::ResolvedPackageEntry {
+            package_key_id: 20u64,
+            nav_kind: |req|::NAV_ROOT,
+            dep_projection_count: 0u64,
+            custody_tag: 2u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+
+    let d0: |scb|::ResolvedDepRequestEntry = |scb|::ResolvedDepRequestEntry {
+        requester_key_id: 0u64,
+        purpose: 0u64,
+        dependency_index: 0u64,
+        selected_key_id: 0u64
+    };
+    mutable deps: [|scb|::ResolvedDepRequestEntry; 16] = [
+        |scb|::ResolvedDepRequestEntry {
+            requester_key_id: 20u64,
+            purpose: 1u64,
+            dependency_index: 0u64,
+            selected_key_id: 30u64
+        },
+        |scb|::ResolvedDepRequestEntry {
+            requester_key_id: 10u64,
+            purpose: 0u64,
+            dependency_index: 1u64,
+            selected_key_id: 20u64
+        },
+        |scb|::ResolvedDepRequestEntry {
+            requester_key_id: 10u64,
+            purpose: 0u64,
+            dependency_index: 0u64,
+            selected_key_id: 30u64
+        },
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0,
+        d0
+    ];
+
+    mutable navs: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable projs: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    let summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
+        @mutable pkgs,
+        3u64,
+        @mutable deps,
+        3u64,
+        @mutable navs,
+        @mutable projs,
+        2u64,
+        128u64,
+        bounded
+    );
+    assert_true(summary.status == |req|::VALID_OK);
+    assert_true(summary.custody_lookups == 3u64);
+    assert_true(summary.encode_count == 1u64);
+    assert_true(summary.package_sort_runs == 1u64);
+    assert_true(summary.dep_sort_runs == 1u64);
+    assert_true(pkgs[0].package_key_id == 10u64);
+    assert_true(pkgs[1].package_key_id == 20u64);
+    assert_true(pkgs[2].package_key_id == 30u64);
+    assert_true(deps[0].requester_key_id == 10u64 && deps[0].dependency_index == 0u64);
+    assert_true(deps[1].dependency_index == 1u64);
+    assert_true(deps[2].requester_key_id == 20u64);
+
+    let tight: |scb|::SubjectLimits = |scb|::SubjectLimits {
+        maximum_record_bytes: 100u64,
+        maximum_packages: 16u64,
+        maximum_dependency_requests: 16u64,
+        maximum_identity_bytes: 64u64,
+        maximum_request_bytes: 64u64
+    };
+    assert_true(|scb|::validate_recovery_limits(summary.canonical_bytes_len, 3u64, 3u64, 2u64, tight) == |scb|::ERR_RECORD_BYTES_LIMIT);
+
+    mutable single_pkgs: [|scb|::ResolvedPackageEntry; 16] = [
+        |scb|::ResolvedPackageEntry {
+            package_key_id: 7u64,
+            nav_kind: |req|::NAV_ROOT,
+            dep_projection_count: 0u64,
+            custody_tag: 7u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    mutable single_deps: [|scb|::ResolvedDepRequestEntry; 16] = [d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0, d0];
+    let single_summary: |scb|::ConstructedSubjectSummary = |scb|::assemble_resolved_subject(
+        @mutable single_pkgs,
+        1u64,
+        @mutable single_deps,
+        0u64,
+        @mutable navs,
+        @mutable projs,
+        0u64,
+        0u64,
+        bounded
+    );
+    assert_true(single_summary.status == |req|::VALID_OK);
+    assert_true(single_summary.package_sort_runs == 0u64);
+    assert_true(single_summary.dep_sort_runs == 0u64);
+    assert_true(single_summary.encode_count == 1u64);
+}
