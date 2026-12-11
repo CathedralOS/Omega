@@ -144,8 +144,11 @@ pub(super) fn retained(
             }
         }
     }
+    if outputs.len() != boundary.reference_outputs.len() {
+        return false;
+    }
     if outputs.is_empty() {
-        return boundary.reference_outputs.is_empty();
+        return true;
     }
 
     let Some(mut collector) = InputCollector::collect_boundary_inputs(
@@ -175,7 +178,7 @@ pub(super) fn retained(
     let mut declared = Vec::with_capacity(outputs.len());
     for (position, path) in outputs {
         let family = declared_storage_path(&path);
-        let destination = (position, family.as_slice());
+        let destination = (position, family.as_ref());
         let first = stored.partition_point(|(key, _)| *key < destination);
         let last = stored.partition_point(|(key, _)| *key <= destination);
         let [(_, region)] = &stored[first..last] else {
@@ -256,30 +259,49 @@ pub(super) fn result_lifetimes_retained(
         return groups.is_empty();
     }
     collector.inputs.sort_unstable();
-    let mut by_path: Vec<(Vec<StructuralPathSegment>, Vec<BoundaryLifetimeDependency>)> =
-        Vec::new();
-    for (region, path) in collector.results {
-        let start = collector
-            .inputs
-            .partition_point(|(known, _)| *known < region);
-        let end = collector
-            .inputs
-            .partition_point(|(known, _)| *known <= region);
-        let sources = collector.inputs[start..end]
-            .iter()
-            .map(|(_, input)| input.clone());
-        if let Some((_, existing)) = by_path.iter_mut().find(|(known, _)| *known == path) {
-            existing.extend(sources);
-        } else {
-            by_path.push((path, sources.collect()));
-        }
+    let declared = group_result_lifetimes(&collector.inputs, collector.results);
+    declared == groups
+}
+
+fn group_result_lifetimes(
+    sorted_inputs: &[(Region, BoundaryLifetimeDependency)],
+    mut results: Vec<(Region, Vec<StructuralPathSegment>)>,
+) -> Vec<DeclaredResultLifetime> {
+    if results.is_empty() {
+        return Vec::new();
     }
-    let mut declared: Vec<DeclaredResultLifetime> = Vec::new();
-    for (path, mut sources) in by_path {
+    results.sort_unstable_by(|left, right| left.1.cmp(&right.1));
+    let mut by_sources: Vec<(Vec<BoundaryLifetimeDependency>, Vec<StructuralPathSegment>)> =
+        Vec::new();
+    let mut results_iter = results.into_iter().peekable();
+    while let Some((first_region, path)) = results_iter.next() {
+        let mut sources = Vec::new();
+        let append_region_sources =
+            |region: Region, target: &mut Vec<BoundaryLifetimeDependency>| {
+                let start = sorted_inputs.partition_point(|(known, _)| *known < region);
+                let end = sorted_inputs.partition_point(|(known, _)| *known <= region);
+                target.extend(
+                    sorted_inputs[start..end]
+                        .iter()
+                        .map(|(_, input)| input.clone()),
+                );
+            };
+        append_region_sources(first_region, &mut sources);
+        while let Some((next_region, _)) = results_iter.next_if(|(_, next_path)| *next_path == path)
+        {
+            append_region_sources(next_region, &mut sources);
+        }
         sources.sort_unstable();
         sources.dedup();
-        if let Some(group) = declared.iter_mut().find(|group| group.inputs == sources) {
-            group.results.push(path);
+        by_sources.push((sources, path));
+    }
+    by_sources.sort_unstable();
+    let mut declared: Vec<DeclaredResultLifetime> = Vec::new();
+    for (sources, path) in by_sources {
+        if let Some(last_group) = declared.last_mut().filter(|group| group.inputs == sources) {
+            if last_group.results.last() != Some(&path) {
+                last_group.results.push(path);
+            }
         } else {
             declared.push(DeclaredResultLifetime {
                 inputs: sources,
@@ -287,12 +309,7 @@ pub(super) fn result_lifetimes_retained(
             });
         }
     }
-    for group in &mut declared {
-        group.results.sort_unstable();
-        group.results.dedup();
-    }
-    declared.sort_unstable();
-    declared == groups
+    declared
 }
 
 struct InputCollector<'a> {
@@ -366,19 +383,13 @@ impl<'a> InputCollector<'a> {
             .accepted
             .source()
             .lifetime_declaration_owner(signature.symbol);
-        let declared: Vec<_> = root_env
-            .iter()
-            .filter(|binding| binding.identity.declaration == declaration)
-            .collect();
-        match declared.len() + self.next_elided {
-            0 => ElisionMode::Result(None),
-            1 => ElisionMode::Result(Some(
-                declared
-                    .first()
-                    .map_or(Region::Elided(0), |binding| binding.region),
-            )),
-            _ => ElisionMode::Ambiguous,
-        }
+        select_result_elision_mode(
+            self.next_elided,
+            root_env
+                .iter()
+                .filter(|binding| binding.identity.declaration == declaration)
+                .map(|binding| binding.region),
+        )
     }
 
     fn resolve_lifetime_slot(
@@ -653,13 +664,14 @@ impl<'a> InputCollector<'a> {
                         self.record_stored(target, binding.region, StructuralAccess::SharedBorrow);
                     }
                 }
+                let members = source.data_members(data);
                 for (case, field) in declaration.shape.fields_with_case() {
                     let Some(child) = field.field_type.as_structural() else {
                         continue;
                     };
                     let coordinate = owner.fields.iter().find(|row| row.field == field.id)?;
                     let authored = source
-                        .data_member_fields(source.data_members(data))
+                        .data_member_fields(members)
                         .find(|row| row.symbol == coordinate.declaration)?
                         .type_reference;
                     let depth = self.path.len();
@@ -785,13 +797,43 @@ pub(super) fn structural_access(access: ReferenceAccess) -> StructuralAccess {
     }
 }
 
-fn declared_storage_path(path: &[StructuralPathSegment]) -> Vec<StructuralPathSegment> {
-    path.iter()
-        .map(|segment| match segment {
-            StructuralPathSegment::FixedIndex(_) => StructuralPathSegment::AllElements,
-            segment => segment.clone(),
-        })
-        .collect()
+fn select_result_elision_mode(
+    next_elided: usize,
+    declared_regions: impl IntoIterator<Item = Region>,
+) -> ElisionMode {
+    let mut candidate_count = next_elided;
+    let mut single_region = (next_elided == 1).then_some(Region::Elided(0));
+    for region in declared_regions {
+        candidate_count += 1;
+        if candidate_count > 1 {
+            return ElisionMode::Ambiguous;
+        }
+        single_region = Some(region);
+    }
+    match candidate_count {
+        0 => ElisionMode::Result(None),
+        1 => ElisionMode::Result(single_region),
+        _ => ElisionMode::Ambiguous,
+    }
+}
+
+fn declared_storage_path(
+    path: &[StructuralPathSegment],
+) -> std::borrow::Cow<'_, [StructuralPathSegment]> {
+    if !path
+        .iter()
+        .any(|segment| matches!(segment, StructuralPathSegment::FixedIndex(_)))
+    {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    std::borrow::Cow::Owned(
+        path.iter()
+            .map(|segment| match segment {
+                StructuralPathSegment::FixedIndex(_) => StructuralPathSegment::AllElements,
+                segment => segment.clone(),
+            })
+            .collect(),
+    )
 }
 
 fn boundary_output_dependencies(
@@ -829,4 +871,94 @@ fn boundary_output_dependencies(
     dependencies.sort_unstable();
     dependencies.dedup();
     Some(dependencies)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn declared_storage_path_borrows_when_no_fixed_index_and_normalizes_when_present() {
+        let plain = vec![
+            StructuralPathSegment::Referent,
+            StructuralPathSegment::AllElements,
+        ];
+        assert!(matches!(
+            declared_storage_path(&plain),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let indexed = vec![
+            StructuralPathSegment::Referent,
+            StructuralPathSegment::FixedIndex(3),
+        ];
+        let normalized = declared_storage_path(&indexed);
+        assert!(matches!(normalized, std::borrow::Cow::Owned(_)));
+        assert_eq!(
+            normalized.as_ref(),
+            &[
+                StructuralPathSegment::Referent,
+                StructuralPathSegment::AllElements,
+            ]
+        );
+    }
+
+    #[test]
+    fn result_elision_mode_handles_zero_single_and_ambiguous_candidates() {
+        assert!(matches!(
+            select_result_elision_mode(0, []),
+            ElisionMode::Result(None)
+        ));
+        assert!(matches!(
+            select_result_elision_mode(1, []),
+            ElisionMode::Result(Some(Region::Elided(0)))
+        ));
+        let declared = Region::Parameter(1, 2, 0);
+        assert!(matches!(
+            select_result_elision_mode(0, [declared]),
+            ElisionMode::Result(Some(region)) if region == declared
+        ));
+        assert!(matches!(
+            select_result_elision_mode(1, [declared]),
+            ElisionMode::Ambiguous
+        ));
+        assert!(matches!(
+            select_result_elision_mode(0, [declared, Region::Parameter(1, 2, 1)]),
+            ElisionMode::Ambiguous
+        ));
+    }
+
+    #[test]
+    fn group_result_lifetimes_merges_regions_per_path_and_groups_sorted_paths() {
+        let first_region = Region::Elided(0);
+        let second_region = Region::Elided(1);
+        let first_dep = BoundaryLifetimeDependency::Referent {
+            argument_index: 0,
+            access: StructuralAccess::SharedBorrow,
+        };
+        let second_dep = BoundaryLifetimeDependency::Referent {
+            argument_index: 1,
+            access: StructuralAccess::MutableBorrow,
+        };
+        let mut sorted_inputs = vec![
+            (first_region, first_dep.clone()),
+            (second_region, second_dep.clone()),
+        ];
+        sorted_inputs.sort_unstable();
+        let results = vec![
+            (second_region, vec![StructuralPathSegment::AllElements]),
+            (first_region, vec![StructuralPathSegment::Referent]),
+            (second_region, vec![StructuralPathSegment::Referent]),
+            (first_region, vec![StructuralPathSegment::AllElements]),
+        ];
+        let grouped = group_result_lifetimes(&sorted_inputs, results);
+        assert_eq!(grouped.len(), 1);
+        assert_eq!(grouped[0].inputs, vec![first_dep, second_dep]);
+        assert_eq!(
+            grouped[0].results,
+            vec![
+                vec![StructuralPathSegment::AllElements],
+                vec![StructuralPathSegment::Referent],
+            ]
+        );
+    }
 }

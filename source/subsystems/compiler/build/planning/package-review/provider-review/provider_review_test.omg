@@ -3,6 +3,7 @@ use inventory_and_calling.omg;
 use native_bindings_and_projection.omg;
 use physical_calling.omg;
 use preparation_and_structural.omg;
+use reference_outputs_and_requirements.omg;
 
 public trait BuildPlanningProviderReviewTests {
     machine run()
@@ -509,4 +510,187 @@ public machine test_native_bindings_and_provider_projection()
         0u64,
         false
     ));
+}
+
+public machine test_reference_outputs_and_requirements()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|reference_outputs_and_requirements|::structural_access_from_reference_access(|reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_SHARED_BORROW);
+    require_true(|reference_outputs_and_requirements|::structural_access_from_reference_access(|reference_outputs_and_requirements|::REFERENCE_ACCESS_MUTABLE) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_MUTABLE_BORROW);
+    require_true(|reference_outputs_and_requirements|::structural_access_from_reference_access(|reference_outputs_and_requirements|::REFERENCE_ACCESS_WRITE_ONLY) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW);
+
+    let elision_none: |reference_outputs_and_requirements|::ResultElisionDecision = |reference_outputs_and_requirements|::select_result_elision_mode(
+        0u64,
+        0u64,
+        0u64
+    );
+    require_true(elision_none.elision_kind == |reference_outputs_and_requirements|::ELISION_RESULT_NONE);
+    let fresh_resolved: |reference_outputs_and_requirements|::ResolvedElidedRegion = |reference_outputs_and_requirements|::resolve_elided_region(
+        elision_none,
+        0u64
+    );
+    require_true(fresh_resolved.resolved && fresh_resolved.region_kind == |reference_outputs_and_requirements|::REGION_KIND_ELIDED && fresh_resolved.region_identity == 0u64
+        && fresh_resolved.next_elided_count == 1u64);
+
+    let elision_declared: |reference_outputs_and_requirements|::ResultElisionDecision = |reference_outputs_and_requirements|::select_result_elision_mode(
+        0u64,
+        1u64,
+        42u64
+    );
+    require_true(elision_declared.elision_kind == |reference_outputs_and_requirements|::ELISION_RESULT_SINGLE && elision_declared.region_kind == |reference_outputs_and_requirements|::REGION_KIND_PARAMETER
+        && elision_declared.region_identity == 42u64);
+    let single_resolved: |reference_outputs_and_requirements|::ResolvedElidedRegion = |reference_outputs_and_requirements|::resolve_elided_region(
+        elision_declared,
+        0u64
+    );
+    require_true(single_resolved.resolved && single_resolved.region_kind == |reference_outputs_and_requirements|::REGION_KIND_PARAMETER && single_resolved.region_identity == 42u64);
+
+    let elision_ambiguous: |reference_outputs_and_requirements|::ResultElisionDecision = |reference_outputs_and_requirements|::select_result_elision_mode(
+        1u64,
+        1u64,
+        42u64
+    );
+    require_true(elision_ambiguous.elision_kind == |reference_outputs_and_requirements|::ELISION_AMBIGUOUS);
+    let ambiguous_resolved: |reference_outputs_and_requirements|::ResolvedElidedRegion = |reference_outputs_and_requirements|::resolve_elided_region(
+        elision_ambiguous,
+        1u64
+    );
+    require_true(!ambiguous_resolved.resolved);
+
+    let raw_plain_path: [|reference_outputs_and_requirements|::StoragePathSegment; 2] = [
+        |reference_outputs_and_requirements|::StoragePathSegment {
+            segment_kind: |reference_outputs_and_requirements|::PATH_SEGMENT_REFERENT,
+            segment_identity: 0u64
+        },
+        |reference_outputs_and_requirements|::StoragePathSegment {
+            segment_kind: |reference_outputs_and_requirements|::PATH_SEGMENT_ALL_ELEMENTS,
+            segment_identity: 0u64
+        }
+    ];
+    let raw_indexed_path: [|reference_outputs_and_requirements|::StoragePathSegment; 2] = [
+        |reference_outputs_and_requirements|::StoragePathSegment {
+            segment_kind: |reference_outputs_and_requirements|::PATH_SEGMENT_FIELD,
+            segment_identity: 7u64
+        },
+        |reference_outputs_and_requirements|::StoragePathSegment {
+            segment_kind: |reference_outputs_and_requirements|::PATH_SEGMENT_FIXED_INDEX,
+            segment_identity: 3u64
+        }
+    ];
+    mutable normalized_path: [|reference_outputs_and_requirements|::StoragePathSegment; 2] = [
+        |reference_outputs_and_requirements|::StoragePathSegment {
+            segment_kind: |reference_outputs_and_requirements|::PATH_SEGMENT_FIELD,
+            segment_identity: 0u64
+        },
+        |reference_outputs_and_requirements|::StoragePathSegment {
+            segment_kind: |reference_outputs_and_requirements|::PATH_SEGMENT_FIELD,
+            segment_identity: 0u64
+        }
+    ];
+    let plain_result: |reference_outputs_and_requirements|::StoragePathNormalizationResult = |reference_outputs_and_requirements|::normalize_declared_storage_path(
+        @raw_plain_path[..],
+        2u64,
+        @mutable normalized_path[..]
+    );
+    require_true(!plain_result.rewrote_fixed_index && plain_result.segment_count == 2u64);
+    let indexed_result: |reference_outputs_and_requirements|::StoragePathNormalizationResult = |reference_outputs_and_requirements|::normalize_declared_storage_path(
+        @raw_indexed_path[..],
+        2u64,
+        @mutable normalized_path[..]
+    );
+    require_true(indexed_result.rewrote_fixed_index && normalized_path[1u64].segment_kind == |reference_outputs_and_requirements|::PATH_SEGMENT_ALL_ELEMENTS);
+
+    require_true(|reference_outputs_and_requirements|::data_definition_is_retained(true, false, false, true, false, false));
+    require_true(|reference_outputs_and_requirements|::data_definition_is_retained(false, true, true, true, false, false));
+    require_true(!|reference_outputs_and_requirements|::data_definition_is_retained(false, true, false, true, false, false));
+    require_true(!|reference_outputs_and_requirements|::data_definition_is_retained(true, false, false, true, true, false));
+
+    require_true(|reference_outputs_and_requirements|::validate_checked_method_owner_and_receiver(true, true, false, true, true, true, true, false, true, false));
+    require_true(!|reference_outputs_and_requirements|::validate_checked_method_owner_and_receiver(true, true, false, true, true, true, true, false, true, true));
+    require_true(|reference_outputs_and_requirements|::validate_checked_method_owner_and_receiver(
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false,
+        false
+    ));
+    require_true(!|reference_outputs_and_requirements|::validate_checked_method_owner_and_receiver(
+        false,
+        false,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false,
+        true,
+        false
+    ));
+
+    require_true(|reference_outputs_and_requirements|::validate_checked_method_scalar_contract(true, true, true, true, true, true, false));
+    require_true(!|reference_outputs_and_requirements|::validate_checked_method_scalar_contract(true, true, true, true, true, true, true));
+    require_true(!|reference_outputs_and_requirements|::validate_checked_method_scalar_contract(false, true, true, true, true, true, false));
+
+    require_true(|reference_outputs_and_requirements|::validate_checked_requirement_axes_and_role(
+        true,
+        false,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false
+    ));
+    require_true(|reference_outputs_and_requirements|::validate_checked_requirement_axes_and_role(
+        false,
+        true,
+        true,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false
+    ));
+    require_true(!|reference_outputs_and_requirements|::validate_checked_requirement_axes_and_role(
+        true,
+        true,
+        false,
+        true,
+        true,
+        false,
+        false,
+        false,
+        false,
+        false
+    ));
+
+    let sorted_entries: [|reference_outputs_and_requirements|::SortedSourcePathEntry; 5] = [
+        |reference_outputs_and_requirements|::SortedSourcePathEntry { source_set_key: 10u64, result_path_key: 1u64 },
+        |reference_outputs_and_requirements|::SortedSourcePathEntry { source_set_key: 10u64, result_path_key: 1u64 },
+        |reference_outputs_and_requirements|::SortedSourcePathEntry { source_set_key: 10u64, result_path_key: 2u64 },
+        |reference_outputs_and_requirements|::SortedSourcePathEntry { source_set_key: 20u64, result_path_key: 3u64 },
+        |reference_outputs_and_requirements|::SortedSourcePathEntry { source_set_key: 20u64, result_path_key: 5u64 }
+    ];
+    mutable groups_out: [|reference_outputs_and_requirements|::ResultLifetimeGroupRange; 5] = [
+        |reference_outputs_and_requirements|::ResultLifetimeGroupRange { source_set_key: 0u64, unique_result_count: 0u64 },
+        |reference_outputs_and_requirements|::ResultLifetimeGroupRange { source_set_key: 0u64, unique_result_count: 0u64 },
+        |reference_outputs_and_requirements|::ResultLifetimeGroupRange { source_set_key: 0u64, unique_result_count: 0u64 },
+        |reference_outputs_and_requirements|::ResultLifetimeGroupRange { source_set_key: 0u64, unique_result_count: 0u64 },
+        |reference_outputs_and_requirements|::ResultLifetimeGroupRange { source_set_key: 0u64, unique_result_count: 0u64 }
+    ];
+    let group_count: u64 = |reference_outputs_and_requirements|::group_sorted_result_paths_by_source_set(@sorted_entries[..], 5u64, @mutable groups_out[..]);
+    require_true(group_count == 2u64);
+    require_true(groups_out[0u64].source_set_key == 10u64 && groups_out[0u64].unique_result_count == 2u64);
+    require_true(groups_out[1u64].source_set_key == 20u64 && groups_out[1u64].unique_result_count == 2u64);
 }
