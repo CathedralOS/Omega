@@ -162,10 +162,10 @@ impl PackageFileTransaction {
         self.expect_file(LOCK_FILE, before_lock)?;
         let journal = PackageFileJournal {
             proposal,
-            before_build: self.copy(before_build)?,
-            after_build: self.copy(after_build)?,
-            before_lock: before_lock.map(|bytes| self.copy(bytes)).transpose()?,
-            after_lock: self.copy(after_lock)?,
+            before_build,
+            after_build,
+            before_lock,
+            after_lock,
         };
         let encoded = journal.encode(self.limits)?;
         self.verify()?;
@@ -203,35 +203,28 @@ impl PackageFileTransaction {
         };
         let result = (|| {
             let journal = PackageFileJournal::recover(record.bytes(), self.limits)?;
+            let kind = journal.proposal.kind;
             let proposal = self.read_proposal(journal.proposal)?;
             self.apply(&journal, proposal, &mut |_| Ok(()))?;
             record.remove(self.limits.journal())?;
             self.verify()?;
-            Ok(Some(journal.proposal.kind))
+            Ok(Some(kind))
         })();
         result.map_err(|error| PackagePublicationError::Pending(Box::new(error)))
     }
 
     fn expect_recorded_pair(
         &self,
-        journal: &PackageFileJournal,
+        journal: &PackageFileJournal<'_>,
     ) -> Result<(), PackagePublicationError> {
-        self.expect_either(
-            BUILD_FILE,
-            Some(&journal.before_build),
-            &journal.after_build,
-        )?;
-        self.expect_either(
-            LOCK_FILE,
-            journal.before_lock.as_deref(),
-            &journal.after_lock,
-        )?;
+        self.expect_either(BUILD_FILE, Some(journal.before_build), journal.after_build)?;
+        self.expect_either(LOCK_FILE, journal.before_lock, journal.after_lock)?;
         Ok(())
     }
 
     fn apply(
         &self,
-        journal: &PackageFileJournal,
+        journal: &PackageFileJournal<'_>,
         proposal: Option<RootRecordRead<'_>>,
         checkpoint: &mut impl FnMut(PublicationStep) -> Result<(), PackagePublicationError>,
     ) -> Result<(), PackagePublicationError> {
@@ -239,23 +232,15 @@ impl PackageFileTransaction {
         self.expect_recorded_pair(journal)?;
         // Publication removes the proposal only after both project files match the review.
         if proposal.is_none() {
-            self.expect_file(BUILD_FILE, Some(&journal.after_build))?;
-            self.expect_file(LOCK_FILE, Some(&journal.after_lock))?;
+            self.expect_file(BUILD_FILE, Some(journal.after_build))?;
+            self.expect_file(LOCK_FILE, Some(journal.after_lock))?;
         }
-        self.replace(
-            BUILD_FILE,
-            Some(&journal.before_build),
-            &journal.after_build,
-        )?;
+        self.replace(BUILD_FILE, Some(journal.before_build), journal.after_build)?;
         checkpoint(PublicationStep::BuildReplaced)?;
-        self.replace(
-            LOCK_FILE,
-            journal.before_lock.as_deref(),
-            &journal.after_lock,
-        )?;
+        self.replace(LOCK_FILE, journal.before_lock, journal.after_lock)?;
         checkpoint(PublicationStep::LockReplaced)?;
-        self.expect_file(BUILD_FILE, Some(&journal.after_build))?;
-        self.expect_file(LOCK_FILE, Some(&journal.after_lock))?;
+        self.expect_file(BUILD_FILE, Some(journal.after_build))?;
+        self.expect_file(LOCK_FILE, Some(journal.after_lock))?;
         if let Some(proposal) = proposal {
             proposal.remove(self.limits.files())?;
         }
