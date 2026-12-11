@@ -1940,11 +1940,12 @@ machine text_to_binary_loop(
     text: @[u8],
     st: @mutable TextDecoderState,
     out: @mutable [u8],
-    fuel: u64
+    pos: u64
 ) -> u64
-    terminates by fuel
+    requires pos <= text.length
+    terminates by text.length - pos
 {
-    transition st.pos <= text.length {
+    transition st.pos <= text.length && st.pos >= pos {
         false -> ERR_UNEXPECTED_END,
         true -> {
             let next_pos: u64 = skip_whitespace(text, st.pos);
@@ -1952,18 +1953,24 @@ machine text_to_binary_loop(
             transition next_pos == text.length {
                 true -> ERR_OK,
                 false -> {
-                    transition fuel == 0 {
-                        true -> ERR_INVALID_VALUE,
+                    let tok: SliceResult = next_atom(text, next_pos);
+                    transition tok.status != ERR_OK {
+                        true -> tok.status,
                         false -> {
-                            let tok: SliceResult = next_atom(text, next_pos);
-                            transition tok.status != ERR_OK {
-                                true -> tok.status,
+                            st.pos = tok.end;
+                            let step: u64 = decode_text_token(text, @text[tok.start..tok.end], st, out);
+                            transition step != ERR_OK {
+                                true -> step,
                                 false -> {
-                                    st.pos = tok.end;
-                                    let step: u64 = decode_text_token(text, @text[tok.start..tok.end], st, out);
-                                    transition step != ERR_OK {
-                                        true -> step,
-                                        false -> text_to_binary_loop(text, st, out, fuel - 1)
+                                    let after_pos: u64 = st.pos;
+                                    transition after_pos <= text.length {
+                                        true -> {
+                                            transition text.length - after_pos < text.length - pos {
+                                                true -> text_to_binary_loop(text, st, out, after_pos),
+                                                false -> ERR_INVALID_VALUE
+                                            }
+                                        },
+                                        false -> ERR_INVALID_VALUE
                                     }
                                 }
                             }
@@ -1972,17 +1979,6 @@ machine text_to_binary_loop(
                 }
             }
         }
-    }
-}
-
-machine add_one_sat(
-    v: u64
-) -> u64 {
-    transition v < U64_MAX_VAL {
-        true -> {
-            v + 1
-        },
-        false -> v
     }
 }
 
@@ -2006,9 +2002,7 @@ public machine text_to_binary(
                         depth: 0,
                         limits: bound_limits(limits)
                     };
-                    let rem: u64 = text.length - header.length;
-                    let fuel: u64 = add_one_sat(rem);
-                    let status: u64 = text_to_binary_loop(text, @mutable st, out, fuel);
+                    let status: u64 = text_to_binary_loop(text, @mutable st, out, header.length);
                     transition status != ERR_OK {
                         true -> TextBinaryResult { status: status, out_len: st.out_len, reserved: st.reserved },
                         false -> {

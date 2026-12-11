@@ -120,12 +120,12 @@ machine encode_reach_services_loop(
     service_lens: @[u64; 8],
     idx: u64,
     count: u64,
-    rem: u64,
     max_id: u64
 ) -> u64
-    terminates by rem
+    requires idx <= 8u64
+    terminates by 8u64 - idx
 {
-    transition (rem > 0u64 && idx < count && idx < 8u64) {
+    transition (idx < count && idx < 8u64) {
         true -> {
             let slen: u64 = service_lens[idx];
             let rb: u64 = |fs|::encoder_bytes_bounded(enc, slen, 83u8, max_id);
@@ -134,7 +134,7 @@ machine encode_reach_services_loop(
                     rb
                 },
                 false -> {
-                    encode_reach_services_loop(enc, service_lens, idx + 1u64, count, rem - 1u64, max_id)
+                    encode_reach_services_loop(enc, service_lens, idx + 1u64, count, max_id)
                 }
             }
         },
@@ -162,7 +162,7 @@ public machine encode_reach(
                     |fs|::ENC_OK
                 },
                 false -> {
-                    encode_reach_services_loop(enc, service_lens, 0u64, service_count, 8u64, max_id)
+                    encode_reach_services_loop(enc, service_lens, 0u64, service_count, max_id)
                 }
             }
         }
