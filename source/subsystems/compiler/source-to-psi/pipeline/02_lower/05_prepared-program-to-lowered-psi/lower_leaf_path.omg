@@ -5678,7 +5678,7 @@ public machine lower_const_ref(
             _ -> |fir|::TY_U64
         };
         let cur_ic: u64 = ir.inst_count;
-        transition (expected_ty == |fir|::TY_NONE || expected_ty == cty) && cur_ic < |fir|::MAX_INSTS - 1 {
+        transition sub.arg_kinds[k] == |arena|::GPARAM_CONST && (expected_ty == |fir|::TY_NONE || expected_ty == cty) && cur_ic < |fir|::MAX_INSTS - 1 {
             true -> write_c(next_i, pos, cur_ic + 1, sub.arg_consts[k], cty, ir),
             _ -> |lcor|::err_expr_d(ir, 164, pos)
         }

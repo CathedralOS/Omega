@@ -5632,9 +5632,33 @@ public machine apply_cast(
                             _ -> false
                         }
                     },
-                    _ -> false
+                    _ ->
+                        match qualified && i < 4089 {
+                            true -> is_core_nat_import(src, prog, file, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1)),
+                            _ -> false
+                        }
                 }
             },
+            _ -> false
+        }
+    }
+
+    // The mathematical core can be available through a package import before
+    // its declarations have been materialized in the lowering arena.
+    machine is_core_nat_import(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        file: u64,
+        alias_start: u64,
+        alias_len: u64
+    ) -> bool
+        terminates?
+    {
+        let imp: u64 = |arena|::find_file_import(src, prog, file, alias_start, alias_len);
+        transition file > 0 && file < |arena|::MAX_FILES && imp > 0 && imp < |arena|::MAX_IMPORTS {
+            true ->
+                |arena|::resolve_pkg_dep(src, prog, prog.mods.file_pkg_id[file], prog.mods.imp_root_start[imp], prog.mods.imp_root_len[imp]) == |arena|::PKG_OMEGA
+                    && |lcor|::span_eq(src, prog.mods.imp_rel_start[imp], prog.mods.imp_rel_len[imp], "language/core/math/nat.omg"),
             _ -> false
         }
     }
