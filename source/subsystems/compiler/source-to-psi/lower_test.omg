@@ -2135,3 +2135,30 @@ machine lower_contract_nested_fixed_extent(
     let invalid_did: u64 = find_last_machine_did(prog);
     require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
 }
+
+machine lower_fixed_empty_array_in_record(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let empty: @[u8] = "data Row [copy] { left: u8; items: [u8; 0]; right: u8; } machine make() -> Row { Row { left: 3u8, items: [], right: 7u8 } }";
+    require_true(|index|::scan_file(empty, ts, prog));
+    let make_empty: u64 = find_last_machine_did(prog);
+    require_true(lower_plain(empty, prog, mono, make_empty, ts, ir) && ir.ok && |chk|::check_machine(prog, ir, @mutable checker));
+
+    let missing: @[u8] = "data Row [copy] { items: [u8; 1]; } machine make() -> Row { Row { items: [] } }";
+    require_true(|index|::scan_file(missing, ts, prog));
+    let make_missing: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(missing, prog, mono, make_missing, ts, ir));
+
+    let extra: @[u8] = "data Row [copy] { items: [u8; 0]; } machine make() -> Row { Row { items: [9u8] } }";
+    require_true(|index|::scan_file(extra, ts, prog));
+    let make_extra: u64 = find_last_machine_did(prog);
+    require_true(!lower_plain(extra, prog, mono, make_extra, ts, ir));
+}

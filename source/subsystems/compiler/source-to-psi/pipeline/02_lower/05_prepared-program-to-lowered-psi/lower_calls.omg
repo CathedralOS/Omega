@@ -952,9 +952,9 @@ public machine lower_inline_record_lit_by_did(
         let f_pos: u64 = |lcor|::tok_abs_start(ts, cur, base);
         let f_len: u64 = |lcor|::tok_len(ts, cur);
         let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, f_pos, f_len);
-        let is_sub_arr: bool = fi.found && fi.type_id == |psi|::TY_ARRAY && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS && cur < 4090
-            && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_LBRACKET;
-        transition is_sub_arr {
+        let has_array_elements: bool = fi.found && fi.type_id == |psi|::TY_ARRAY && fi.member_slot > 0 && fi.member_slot < |arena|::MAX_MEMBERS
+            && cur < 4090 && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_LBRACKET && |lcor|::tok_kind(ts, cur + 3) != |lex|::TOK_RBRACKET;
+        transition has_array_elements {
             true -> do_arr_f(src, prog, mono, prov, ts, cur + 3, pid, did, ty, ck, w_ty, fi, f_pos, pos, base, ir),
             _ -> do_val_f(src, prog, mono, prov, ts, cur, pid, did, ty, ck, w_ty, fi, f_pos, pos, base, ir)
         }
