@@ -412,28 +412,28 @@ fn run_pillar_self_host(
 fn parse_runtime_result_timing(stdout: &str) -> Result<(u64, u64), String> {
     let trimmed = stdout.trim();
     if trimmed.starts_with('{')
-        && let Ok(val) = serde_json::from_str::<Value>(trimmed)
-        && let (Some(wu), Some(ns)) = (
-            val.get("work_units").and_then(Value::as_u64),
-            val.get("elapsed_ns").and_then(Value::as_u64),
+        && let Ok(timing_record) = serde_json::from_str::<Value>(trimmed)
+        && let (Some(parsed_work_units), Some(parsed_elapsed_ns)) = (
+            timing_record.get("work_units").and_then(Value::as_u64),
+            timing_record.get("elapsed_ns").and_then(Value::as_u64),
         )
-        && wu > 0
-        && ns > 0
+        && parsed_work_units > 0
+        && parsed_elapsed_ns > 0
     {
-        return Ok((wu, ns));
+        return Ok((parsed_work_units, parsed_elapsed_ns));
     }
     let mut work_units = 0u64;
     let mut elapsed_ns = 0u64;
     for line in stdout.lines() {
         if let Some(rest) = line.strip_prefix("RESULT ") {
-            for tok in rest.split_whitespace() {
-                if let Some(v) = tok.strip_prefix("work_units=") {
+            for result_field in rest.split_whitespace() {
+                if let Some(v) = result_field.strip_prefix("work_units=") {
                     work_units = v.parse().unwrap_or(0);
                 }
             }
         } else if let Some(rest) = line.strip_prefix("TIMING ") {
-            for tok in rest.split_whitespace() {
-                if let Some(v) = tok.strip_prefix("elapsed_ns=") {
+            for result_field in rest.split_whitespace() {
+                if let Some(v) = result_field.strip_prefix("elapsed_ns=") {
                     elapsed_ns = v.parse().unwrap_or(0);
                 }
             }
@@ -684,21 +684,22 @@ fn run_tsv_exe_runs(exe: &Path, args: &[&str], runs: usize) -> Result<Vec<Kernel
                 });
         }
     }
-    let mut out = Vec::new();
+    let mut median_kernel_samples = Vec::new();
     for name in order {
         let samples = per_kernel.remove(&name).unwrap_or_default();
-        let mut ns_vals: Vec<u64> = samples.iter().map(|s| s.elapsed_ns).collect();
-        let med_ns = median_u64(&mut ns_vals);
+        let mut elapsed_nanoseconds: Vec<u64> =
+            samples.iter().map(|sample| sample.elapsed_ns).collect();
+        let median_nanoseconds = median_u64(&mut elapsed_nanoseconds);
         let first = &samples[0];
-        out.push(KernelSample {
+        median_kernel_samples.push(KernelSample {
             name: first.name.clone(),
             bytes: first.bytes,
-            elapsed_ns: med_ns,
+            elapsed_ns: median_nanoseconds,
             matches: first.matches,
             checksum: first.checksum,
         });
     }
-    Ok(out)
+    Ok(median_kernel_samples)
 }
 
 // ---------------------------------------------------------------------------
