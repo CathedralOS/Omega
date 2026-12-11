@@ -1,0 +1,163 @@
+use module_namespace_resolution.omg as mnr;
+use supplemental_child_batches.omg as scb;
+
+public trait ModulesAndChildBatchesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_module_imports_and_namespace_precedence()
+    satisfies ModulesAndChildBatchesTests::run
+    crashes? Trap
+{
+    // File import resolution: same dependency scope breaks a two-instance tie.
+    let files: [|mnr|::CandidateFileRow; 3] = [
+        |mnr|::CandidateFileRow {
+            source_id: 10u32,
+            owned: true,
+            name_matches: true,
+            same_dependency_scope: false
+        },
+        |mnr|::CandidateFileRow {
+            source_id: 20u32,
+            owned: true,
+            name_matches: true,
+            same_dependency_scope: true
+        },
+        |mnr|::CandidateFileRow {
+            source_id: 30u32,
+            owned: false,
+            name_matches: true,
+            same_dependency_scope: true
+        }
+    ];
+    let resolved: |mnr|::ImportResolution = |mnr|::resolve_file_import(@files[..], 3u64);
+    require_true(resolved.found && resolved.source_id == 20u32);
+
+    // Two matches in the same dependency scope stay ambiguous.
+    let ambig_files: [|mnr|::CandidateFileRow; 2] = [
+        |mnr|::CandidateFileRow {
+            source_id: 10u32,
+            owned: true,
+            name_matches: true,
+            same_dependency_scope: true
+        },
+        |mnr|::CandidateFileRow {
+            source_id: 20u32,
+            owned: true,
+            name_matches: true,
+            same_dependency_scope: true
+        }
+    ];
+    let ambig_res: |mnr|::ImportResolution = |mnr|::resolve_file_import(@ambig_files[..], 2u64);
+    require_true(!ambig_res.found);
+
+    // Local non-domain shadows imported non-domain.
+    let non_domain_cands: [|mnr|::NamespaceCandidate; 2] = [
+        |mnr|::NamespaceCandidate {
+            symbol: 1u32,
+            is_domain: false,
+            is_local: true,
+            is_imported: false,
+            is_ambient: false
+        },
+        |mnr|::NamespaceCandidate {
+            symbol: 2u32,
+            is_domain: false,
+            is_local: false,
+            is_imported: true,
+            is_ambient: false
+        }
+    ];
+    mutable out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let count_nd: u64 = |mnr|::select_namespace_candidates(@non_domain_cands[..], 2u64, @mutable out[..]);
+    require_true(count_nd == 1u64 && out[0u64] == 1u32);
+
+    // Local domain does NOT shadow imported domain; both stay to report ambiguity.
+    let domain_cands: [|mnr|::NamespaceCandidate; 3] = [
+        |mnr|::NamespaceCandidate {
+            symbol: 11u32,
+            is_domain: true,
+            is_local: true,
+            is_imported: false,
+            is_ambient: false
+        },
+        |mnr|::NamespaceCandidate {
+            symbol: 12u32,
+            is_domain: true,
+            is_local: false,
+            is_imported: true,
+            is_ambient: false
+        },
+        |mnr|::NamespaceCandidate {
+            symbol: 13u32,
+            is_domain: false,
+            is_local: false,
+            is_imported: true,
+            is_ambient: false
+        }
+    ];
+    let count_dom: u64 = |mnr|::select_namespace_candidates(@domain_cands[..], 3u64, @mutable out[..]);
+    require_true(count_dom == 2u64 && out[0u64] == 11u32 && out[1u64] == 12u32);
+
+    // `same_semantic_name_bytes`: leaf match requires `::` separator.
+    let leaf: [u8; 3] = [80u8, 111u8, 115u8]; // "Pos"
+    let qual: [u8; 8] = [105u8, 51u8, 50u8, 58u8, 58u8, 80u8, 111u8, 115u8]; // "i32::Pos"
+    let suffix_no_sep: [u8; 6] = [88u8, 89u8, 90u8, 80u8, 111u8, 115u8]; // "XYZPos"
+    require_true(|mnr|::same_semantic_name_bytes(@leaf[..], @qual[..]));
+    require_true(|mnr|::same_semantic_name_bytes(@qual[..], @leaf[..]));
+    require_true(!|mnr|::same_semantic_name_bytes(@leaf[..], @suffix_no_sep[..]));
+}
+
+public machine test_supplemental_child_batches_and_validation()
+    satisfies ModulesAndChildBatchesTests::run
+    crashes? Trap
+{
+    let empty_batch: |scb|::ChildBatchRow = |scb|::ChildBatchRow {
+        start_symbol: 0u32,
+        count: 0u32,
+        next_batch: |scb|::INVALID_BATCH
+    };
+    let empty_chain: |scb|::ChildChainRow = |scb|::ChildChainRow { first: |scb|::INVALID_BATCH, last: |scb|::INVALID_BATCH };
+    mutable batches: [|scb|::ChildBatchRow; 4] = [empty_batch, empty_batch, empty_batch, empty_batch];
+    mutable parents: [|scb|::ChildChainRow; 2] = [empty_chain, empty_chain];
+
+    // Append two batches to parent 0: [10, 11] then [20, 21, 22], and one to parent 1: [30].
+    let len1: u64 = |scb|::append_child_batch(@mutable batches[..], 0u64, @mutable parents[..], 0u64, 10u32, 2u32);
+    let len2: u64 = |scb|::append_child_batch(@mutable batches[..], len1, @mutable parents[..], 0u64, 20u32, 3u32);
+    let len3: u64 = |scb|::append_child_batch(@mutable batches[..], len2, @mutable parents[..], 1u64, 30u32, 1u32);
+    require_true(len3 == 3u64);
+
+    // `nth` skips whole spans in O(batches).
+    let step3: |scb|::BatchStepResult = |scb|::supplemental_child_nth(@batches[..], len3, @parents[..], 0u64, 3u32);
+    require_true(step3.found && step3.symbol == 21u32 && step3.rem_count == 1u32);
+
+    let step_oob: |scb|::BatchStepResult = |scb|::supplemental_child_nth(@batches[..], len3, @parents[..], 0u64, 5u32);
+    require_true(!step_oob.found);
+
+    // Valid chains pass deserialization validation.
+    mutable visited: [bool; 4] = [false, false, false, false];
+    let ok_status: u8 = |scb|::validate_supplemental_chains(@batches[..], len3, @parents[..], 2u64, @mutable visited[..]);
+    require_true(ok_status == |scb|::VALIDATE_OK);
+
+    // Introducing a cycle is rejected.
+    batches[1u64] = |scb|::ChildBatchRow { start_symbol: 20u32, count: 3u32, next_batch: 1u32 };
+    mutable visited2: [bool; 4] = [false, false, false, false];
+    let cycle_status: u8 = |scb|::validate_supplemental_chains(@batches[..], len3, @parents[..], 2u64, @mutable visited2[..]);
+    require_true(cycle_status == |scb|::VALIDATE_CYCLE_OR_SHARED);
+}

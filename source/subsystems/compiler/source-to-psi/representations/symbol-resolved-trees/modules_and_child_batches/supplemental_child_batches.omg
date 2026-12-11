@@ -1,0 +1,312 @@
+/*
+    Append-only supplemental child batches beneath frozen hierarchy nodes,
+    `nth` cursor stepping across chained spans, and deserialization chain
+    integrity validation (`child_batches.rs`).
+*/
+
+public const INVALID_BATCH: u32 = 0u32;
+
+public const VALIDATE_OK: u8 = 0u8;
+public const VALIDATE_ONE_ENDPOINT: u8 = 1u8;
+public const VALIDATE_MISSING_BATCH: u8 = 2u8;
+public const VALIDATE_CYCLE_OR_SHARED: u8 = 3u8;
+public const VALIDATE_BAD_TAIL: u8 = 4u8;
+public const VALIDATE_ORPHAN_BATCH: u8 = 5u8;
+
+public data ChildBatchRow [copy] {
+    start_symbol: u32;
+    count: u32;
+    next_batch: u32;
+}
+
+public data ChildChainRow [copy] {
+    first: u32;
+    last: u32;
+}
+
+public data BatchStepResult [copy] {
+    found: bool;
+    symbol: u32;
+    next_batch: u32;
+    rem_start: u32;
+    rem_count: u32;
+}
+
+/*
+    Append one non-empty child span `[start_symbol, start_symbol + count)` to
+    `parent_idx`'s chain without copying earlier batches. Returns the new
+    `batch_len` (unchanged if empty or full).
+*/
+public machine append_child_batch(
+    batches: @mutable [ChildBatchRow],
+    batch_len: u64,
+    parents: @mutable [ChildChainRow],
+    parent_idx: u64,
+    start_symbol: u32,
+    count: u32
+) -> u64
+    requires batch_len <= batches.length
+    requires batches.length < 4294967295u64
+    requires parent_idx < parents.length
+    ensures result <= batches.length
+{
+    match count == 0u32 || batch_len >= batches.length {
+        true -> batch_len,
+        false -> {
+            let new_handle: u32 = (batch_len as u32) + 1u32;
+            batches[batch_len] = ChildBatchRow {
+                start_symbol: start_symbol,
+                count: count,
+                next_batch: INVALID_BATCH
+            };
+            let chain: ChildChainRow = parents[parent_idx];
+            match chain.last != INVALID_BATCH {
+                true -> {
+                    let prev_idx: u64 = (chain.last - 1u32) as u64;
+                    match prev_idx < batch_len {
+                        true -> {
+                            let prev: ChildBatchRow = batches[prev_idx];
+                            batches[prev_idx] = ChildBatchRow {
+                                start_symbol: prev.start_symbol,
+                                count: prev.count,
+                                next_batch: new_handle
+                            };
+                            parents[parent_idx] = ChildChainRow { first: chain.first, last: new_handle };
+                            batch_len + 1u64
+                        },
+                        false -> batch_len + 1u64
+                    }
+                },
+                false -> {
+                    parents[parent_idx] = ChildChainRow { first: new_handle, last: new_handle };
+                    batch_len + 1u64
+                }
+            }
+        }
+    }
+}
+
+/*
+    Advance a supplemental child iterator by `ordinal` steps, skipping whole
+    spans in O(batches) (`SupplementalChildHandles::nth`).
+*/
+machine step_nth_loop(
+    batches: @[ChildBatchRow],
+    batch_len: u64,
+    cur_start: u32,
+    cur_count: u32,
+    next_batch: u32,
+    ordinal: u32,
+    remaining: u64
+) -> BatchStepResult
+    requires batch_len <= batches.length
+    terminates by remaining
+{
+    match ordinal < cur_count {
+        true ->
+            match cur_start <= 4294967295u32 - ordinal && cur_start <= 4294967295u32 - (ordinal + 1u32) {
+                true ->
+                    BatchStepResult {
+                        found: true,
+                        symbol: cur_start + ordinal,
+                        next_batch: next_batch,
+                        rem_start: cur_start + ordinal + 1u32,
+                        rem_count: cur_count - (ordinal + 1u32)
+                    },
+                false -> BatchStepResult {
+                        found: false,
+                        symbol: 0u32,
+                        next_batch: INVALID_BATCH,
+                        rem_start: 0u32,
+                        rem_count: 0u32
+                    }
+            },
+        false ->
+            match remaining == 0u64 || next_batch == INVALID_BATCH {
+                true -> BatchStepResult {
+                        found: false,
+                        symbol: 0u32,
+                        next_batch: INVALID_BATCH,
+                        rem_start: 0u32,
+                        rem_count: 0u32
+                    },
+                false -> {
+                    let idx: u64 = (next_batch - 1u32) as u64;
+                    match idx < batch_len {
+                        false -> BatchStepResult {
+                                found: false,
+                                symbol: 0u32,
+                                next_batch: INVALID_BATCH,
+                                rem_start: 0u32,
+                                rem_count: 0u32
+                            },
+                        true -> {
+                            let batch: ChildBatchRow = batches[idx];
+                            step_nth_loop(batches, batch_len, batch.start_symbol, batch.count, batch.next_batch, ordinal - cur_count, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine supplemental_child_nth(
+    batches: @[ChildBatchRow],
+    batch_len: u64,
+    parents: @[ChildChainRow],
+    parent_idx: u64,
+    ordinal: u32
+) -> BatchStepResult
+    requires batch_len <= batches.length
+    requires parent_idx < parents.length
+{
+    step_nth_loop(batches, batch_len, 0u32, 0u32, parents[parent_idx].first, ordinal, batch_len)
+}
+
+/*
+    Validate deserialized supplemental child chains (`SupplementalChildren::read`):
+    - endpoint parity (`first != 0` iff `last != 0`)
+    - live batch targets
+    - no cycles or shared batches
+    - exact tail match
+    - no orphaned batches
+*/
+public data ChainWalkOutcome [copy] {
+    status: u8;
+    visited_count: u64;
+    tail: u32;
+}
+
+machine walk_chain_loop(
+    batches: @[ChildBatchRow],
+    batch_len: u64,
+    visited: @mutable [bool],
+    current: u32,
+    tail: u32,
+    visited_count: u64,
+    remaining: u64
+) -> ChainWalkOutcome
+    requires batch_len <= batches.length
+    requires batch_len <= visited.length
+    requires visited_count <= batch_len
+    terminates by remaining
+{
+    match current == INVALID_BATCH {
+        true -> ChainWalkOutcome {
+                status: VALIDATE_OK,
+                visited_count: visited_count,
+                tail: tail
+            },
+        false ->
+            match remaining == 0u64 {
+                true -> ChainWalkOutcome {
+                        status: VALIDATE_CYCLE_OR_SHARED,
+                        visited_count: visited_count,
+                        tail: tail
+                    },
+                false -> {
+                    let pos: u64 = (current - 1u32) as u64;
+                    match pos < batch_len {
+                        false -> ChainWalkOutcome {
+                                status: VALIDATE_MISSING_BATCH,
+                                visited_count: visited_count,
+                                tail: tail
+                            },
+                        true ->
+                            match visited[pos] {
+                                true -> ChainWalkOutcome {
+                                        status: VALIDATE_CYCLE_OR_SHARED,
+                                        visited_count: visited_count,
+                                        tail: tail
+                                    },
+                                false ->
+                                    match visited_count < batch_len {
+                                        true -> {
+                                            visited[pos] = true;
+                                            walk_chain_loop(
+                                                batches,
+                                                batch_len,
+                                                visited,
+                                                batches[pos].next_batch,
+                                                current,
+                                                visited_count + 1u64,
+                                                remaining - 1u64
+                                            )
+                                        },
+                                        false -> ChainWalkOutcome {
+                                                status: VALIDATE_CYCLE_OR_SHARED,
+                                                visited_count: visited_count,
+                                                tail: tail
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine validate_parents_loop(
+    batches: @[ChildBatchRow],
+    batch_len: u64,
+    parents: @[ChildChainRow],
+    parent_len: u64,
+    visited: @mutable [bool],
+    parent_idx: u64,
+    visited_count: u64
+) -> u8
+    requires batch_len <= batches.length
+    requires batch_len <= visited.length
+    requires batch_len < 1000000u64
+    requires parent_len <= parents.length
+    requires parent_idx <= parent_len
+    requires visited_count <= batch_len
+    terminates by parent_len - parent_idx
+{
+    match parent_idx < parent_len {
+        false ->
+            match visited_count == batch_len {
+                true -> VALIDATE_OK,
+                false -> VALIDATE_ORPHAN_BATCH
+            },
+        true -> {
+            let chain: ChildChainRow = parents[parent_idx];
+            let first_valid: bool = chain.first != INVALID_BATCH;
+            let last_valid: bool = chain.last != INVALID_BATCH;
+            match first_valid != last_valid {
+                true -> VALIDATE_ONE_ENDPOINT,
+                false -> {
+                    let outcome: ChainWalkOutcome = walk_chain_loop(batches, batch_len, visited, chain.first, INVALID_BATCH, visited_count, batch_len + 1u64);
+                    match outcome.status != VALIDATE_OK {
+                        true -> outcome.status,
+                        false ->
+                            match outcome.tail != chain.last && last_valid {
+                                true -> VALIDATE_BAD_TAIL,
+                                false ->
+                                    match outcome.visited_count <= batch_len {
+                                        true ->
+                                            validate_parents_loop(batches, batch_len, parents, parent_len, visited, parent_idx + 1u64, outcome.visited_count),
+                                        false -> VALIDATE_CYCLE_OR_SHARED
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_supplemental_chains(
+    batches: @[ChildBatchRow],
+    batch_len: u64,
+    parents: @[ChildChainRow],
+    parent_len: u64,
+    visited: @mutable [bool]
+) -> u8
+    requires batch_len <= batches.length
+    requires batch_len <= visited.length
+    requires batch_len < 1000000u64
+    requires parent_len <= parents.length
+{
+    validate_parents_loop(batches, batch_len, parents, parent_len, visited, 0u64, 0u64)
+}

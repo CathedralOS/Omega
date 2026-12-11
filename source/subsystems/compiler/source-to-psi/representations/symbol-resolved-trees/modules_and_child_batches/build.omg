@@ -1,0 +1,8 @@
+use modules_and_child_batches_test.omg as mbtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_modules_and_child_batches" };
+    _ = builder.tests.group::<|mbtest|::ModulesAndChildBatchesTests::run>();
+}
