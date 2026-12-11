@@ -592,7 +592,8 @@ machine prepare_chunk64(
     ensures result.last_bit <= 64u64
     terminates?
 {
-    let m: |sscan|::ChunkMasks = |sscan|::classify_chunk64(win, 0u64);
+    mutable m: |sscan|::ChunkMasks;
+    |sscan|::classify_chunk64_into(win, 0u64, @mutable m);
     let id_starts: u64 = m.ident_cont & (~(m.ident_cont <<% 1u64));
     let other: u64 = ~(m.ws | m.ident_cont);
     let starts0: u64 = id_starts | other;

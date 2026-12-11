@@ -549,7 +549,7 @@ pub(super) fn fuse_compare_zero_branches(
 /// prefix (setting bit 7 on signed bytes 16..=127 so `vpshufb` zeroes them)
 /// followed by `vpshufb`. Split/hoist that sanitization to the defining site
 /// of each single-def index vector, and elide it altogether when the index
-/// vector is a known constant whose every byte is already `< 16 || >= 128`.
+/// vector is already valid for PSHUFB, including values masked to four bits per byte.
 pub(super) fn split_x86_tbl_u8x16(
     function: &mut SelectedFunction,
     environment: &ValidatedTargetRegisterEnvironment,
@@ -624,6 +624,11 @@ pub(super) fn split_x86_tbl_u8x16(
         .unwrap_or(0);
 
     let mut already_sanitized: StampSet = StampSet::new();
+    // A constant byte >= 128 is a valid zero selector, but AND could clear
+    // its high bit and leave an invalid index. Only a low-nibble bound
+    // survives AND with an arbitrary operand.
+    let mut low_nibbles = StampSet::new();
+    let high_bits = 0xf0f0_f0f0_f0f0_f0f0u64;
     let mut def_sites: StampMap<DefSite> = StampMap::new();
     for vreg in &function.virtual_registers {
         if is_multi_def(vreg.id) {
@@ -674,6 +679,7 @@ pub(super) fn split_x86_tbl_u8x16(
                     let dst = inst.operands[0].virtual_register;
                     if !is_multi_def(dst) {
                         already_sanitized.insert(dst.0);
+                        low_nibbles.insert(dst.0);
                     }
                 }
                 SelectedInstructionKind::PackedFromGpr64ZeroExtend if inst.operands.len() == 2 => {
@@ -684,6 +690,9 @@ pub(super) fn split_x86_tbl_u8x16(
                         && bytes_already_valid(c_lo)
                     {
                         already_sanitized.insert(dst.0);
+                        if c_lo & high_bits == 0 {
+                            low_nibbles.insert(dst.0);
+                        }
                     }
                 }
                 SelectedInstructionKind::PackedFromGpr64Pair if inst.operands.len() == 3 => {
@@ -697,6 +706,9 @@ pub(super) fn split_x86_tbl_u8x16(
                         && bytes_already_valid(c_hi)
                     {
                         already_sanitized.insert(dst.0);
+                        if (c_lo | c_hi) & high_bits == 0 {
+                            low_nibbles.insert(dst.0);
+                        }
                     }
                 }
                 _ => {}
@@ -712,12 +724,22 @@ pub(super) fn split_x86_tbl_u8x16(
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
-                    if !is_multi_def(dst)
-                        && already_sanitized.contains(src.0)
-                        && already_sanitized.insert(dst.0)
-                    {
-                        propagated = true;
+                    if !is_multi_def(dst) {
+                        if low_nibbles.contains(src.0) {
+                            propagated |= low_nibbles.insert(dst.0);
+                        }
+                        if already_sanitized.contains(src.0) {
+                            propagated |= already_sanitized.insert(dst.0);
+                        }
                     }
+                } else if inst.kind == SelectedInstructionKind::PackedBitAndU8x16Reg
+                    && let [left, right, dst] = inst.operands.as_slice()
+                    && !is_multi_def(dst.virtual_register)
+                    && (low_nibbles.contains(left.virtual_register.0)
+                        || low_nibbles.contains(right.virtual_register.0))
+                {
+                    propagated |= low_nibbles.insert(dst.virtual_register.0);
+                    propagated |= already_sanitized.insert(dst.virtual_register.0);
                 }
             }
         }
