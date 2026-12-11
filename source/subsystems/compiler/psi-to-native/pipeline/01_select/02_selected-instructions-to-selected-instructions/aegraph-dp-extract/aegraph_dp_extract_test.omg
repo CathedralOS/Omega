@@ -288,3 +288,156 @@ public machine test_sethi_ullman_schedule_orders_heavy_child_first(
     require_true(slen == 5u64);
     require_true(bufs.sched[2u64] == 3u32 && bufs.sched[3u64] == 0u32 && bufs.sched[4u64] == 4u32);
 }
+
+public machine test_three_roots_share_a_single_product(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphDpExtractTests::run
+    crashes? Trap
+    terminates?
+{
+    let nodes: [|dp|::ENodeRecord; 12] = [
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_EXTERNAL,
+            const_val: 0u64,
+            arity: 0u8,
+            c0: 0u32,
+            c1: 0u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_MUL,
+            const_val: 0u64,
+            arity: 2u8,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 2u8,
+            c0: 5u32,
+            c1: 2u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_MADD,
+            const_val: 0u64,
+            arity: 3u8,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 2u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 2u8,
+            c0: 5u32,
+            c1: 3u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_MADD,
+            const_val: 0u64,
+            arity: 3u8,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 3u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_ALU,
+            const_val: 0u64,
+            arity: 2u8,
+            c0: 5u32,
+            c1: 4u32,
+            c2: 0u32
+        },
+        |dp|::ENodeRecord {
+            op_tag: |cm|::OP_MADD,
+            const_val: 0u64,
+            arity: 3u8,
+            c0: 0u32,
+            c1: 1u32,
+            c2: 4u32
+        }
+    ];
+    let topo: [u32; 9] = [0u32, 1u32, 2u32, 3u32, 4u32, 5u32, 6u32, 7u32, 8u32];
+    let roots: [u32; 3] = [6u32, 7u32, 8u32];
+    mutable classes: [|dp|::EClassSpan; 9];
+    classes[0u64] = |dp|::EClassSpan { nodes_start: 0u32, nodes_len: 1u32 };
+    classes[1u64] = |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 1u32 };
+    classes[2u64] = |dp|::EClassSpan { nodes_start: 2u32, nodes_len: 1u32 };
+    classes[3u64] = |dp|::EClassSpan { nodes_start: 3u32, nodes_len: 1u32 };
+    classes[4u64] = |dp|::EClassSpan { nodes_start: 4u32, nodes_len: 1u32 };
+    classes[5u64] = |dp|::EClassSpan { nodes_start: 5u32, nodes_len: 1u32 };
+    classes[6u64] = |dp|::EClassSpan { nodes_start: 6u32, nodes_len: 2u32 };
+    classes[7u64] = |dp|::EClassSpan { nodes_start: 8u32, nodes_len: 2u32 };
+    classes[8u64] = |dp|::EClassSpan { nodes_start: 10u32, nodes_len: 2u32 };
+    mutable tree: [|dp|::ClassCost; 9];
+    mutable proposal: [|dp|::ClassCost; 9];
+    mutable marks: [|dp|::ForestClass; 9];
+    mutable shared: [u64; 9];
+    let model: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
+    let chooses_dag: bool = |dp|::solve_dp_roots(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        model,
+        @mutable tree[..],
+        @mutable proposal[..],
+        @mutable marks[..],
+        @mutable shared[..]
+    );
+    require_true(chooses_dag);
+    require_true(tree[6u64].best_node == 7u32 && tree[7u64].best_node == 9u32 && tree[8u64].best_node == 11u32);
+    require_true(proposal[5u64].best_node == 5u32 && proposal[6u64].best_node == 6u32 && proposal[7u64].best_node == 8u32 && proposal[8u64].best_node == 10u32);
+    mutable expensive: |cm|::TargetCostModel = model;
+    expensive.table.mul.latency = 9u32;
+    let rejects_dag: bool = !|dp|::solve_dp_roots(
+        @topo[..],
+        @classes[..],
+        @nodes[..],
+        @roots[..],
+        expensive,
+        @mutable tree[..],
+        @mutable proposal[..],
+        @mutable marks[..],
+        @mutable shared[..]
+    );
+    require_true(rejects_dag);
+    bufs.topo[0u64] = 0u32;
+}

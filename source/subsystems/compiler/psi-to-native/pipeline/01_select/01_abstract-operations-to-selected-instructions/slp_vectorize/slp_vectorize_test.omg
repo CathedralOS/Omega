@@ -1,0 +1,115 @@
+use slp_vectorize.omg as slp;
+
+public trait SlpTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine load(
+    offset: u32
+) -> |slp|::TreeNode {
+    |slp|::TreeNode {
+        op: |slp|::LOAD,
+        left: 0u64,
+        right: 0u64,
+        base: 1u64,
+        place: 2u64,
+        origin: 3u64,
+        offset: offset
+    }
+}
+
+machine add(
+    left: u64,
+    right: u64
+) -> |slp|::TreeNode {
+    |slp|::TreeNode {
+        op: |slp|::ADD,
+        left: left,
+        right: right,
+        base: 0u64,
+        place: 0u64,
+        origin: 0u64,
+        offset: 0u32
+    }
+}
+
+public machine alternating_four_lanes()
+    satisfies SlpTests::run
+    crashes? Trap
+    terminates?
+{
+    let nodes: [|slp|::TreeNode; 12] = [
+        load(0u32),
+        load(16u32),
+        add(0u64, 1u64),
+        load(4u32),
+        load(20u32),
+        add(4u64, 3u64),
+        load(8u32),
+        load(24u32),
+        add(6u64, 7u64),
+        load(12u32),
+        load(28u32),
+        add(10u64, 9u64)
+    ];
+    let stores: [|slp|::Store; 4] = [
+        store(2u64, 32u32),
+        store(5u64, 36u32),
+        store(8u64, 40u32),
+        store(11u64, 44u32)
+    ];
+    mutable facts: [|slp|::NodeFacts; 12];
+    prepare_facts(@mutable facts[..], 0u64);
+    mutable used: [bool; 12];
+    mutable packed: [|slp|::PackedRow; 4];
+    let count: u64 = |slp|::pack_window(true, true, @nodes[..], @facts[..], @stores[..], @mutable used[..], @mutable packed[..]);
+    transition count == 4u64 && packed[0u64].op == |slp|::LOAD && packed[0u64].offset == 0u32 && packed[1u64].op == |slp|::LOAD && packed[1u64].offset == 16u32
+            && packed[2u64].op == |slp|::ADD && packed[3u64].op == |slp|::STORE && packed[3u64].offset == 32u32 {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine store(
+    root: u64,
+    offset: u32
+) -> |slp|::Store {
+    |slp|::Store {
+        effects_preserved: true,
+        memory_contract: true,
+        stable_base: true,
+        root: root,
+        base: 1u64,
+        place: 2u64,
+        origin: 3u64,
+        offset: offset,
+        width: 4u32
+    }
+}
+
+machine prepare_facts(
+    facts: @mutable [|slp|::NodeFacts],
+    i: u64
+)
+    terminates?
+{
+    transition i < facts.length {
+        true -> {
+            facts[i] = |slp|::NodeFacts {
+                occurrences: 2u64,
+                effects_preserved: true,
+                memory_contract: true,
+                disjoint_place: false,
+                stable_base: true
+            };
+            prepare_facts(facts, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}

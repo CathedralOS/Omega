@@ -1,0 +1,8 @@
+use slp_vectorize_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selected_slp_vectorize" };
+    _ = builder.tests.group::<|test|::SlpTests::run>();
+}

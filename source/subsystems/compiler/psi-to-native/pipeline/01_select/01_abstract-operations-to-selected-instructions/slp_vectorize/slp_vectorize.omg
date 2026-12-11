@@ -1,0 +1,445 @@
+// Look ahead through the whole stored expression before choosing an operand order.
+public const LOAD: u8 = 1u8;
+public const ADD: u8 = 2u8;
+public const SUB: u8 = 3u8;
+public const MUL: u8 = 4u8;
+public const XOR: u8 = 5u8;
+public const FLOAT_ADD: u8 = 6u8;
+public const FLOAT_SUB: u8 = 7u8;
+public const FLOAT_MUL: u8 = 8u8;
+
+public data TreeNode [copy] {
+    op: u8;
+    left: u64;
+    right: u64;
+    base: u64;
+    place: u64;
+    origin: u64;
+    offset: u32;
+}
+
+public machine encodable_offset(
+    offset: u32
+) -> bool {
+    offset <= 255u32 || (offset % 16u32 == 0u32 && offset / 16u32 <= 4095u32)
+}
+
+machine commutative(
+    op: u8
+) -> bool {
+    op == ADD || op == MUL || op == XOR
+}
+
+// Trees are postorder tables. Requiring children to precede parents rejects cycles.
+public machine matches_lane(
+    nodes: @[TreeNode],
+    first: u64,
+    lane: u64,
+    displacement: u32
+) -> bool
+    terminates?
+{
+    transition first >= nodes.length || lane >= nodes.length || nodes.length > 128u64 {
+        true -> false,
+        _ -> {
+            mutable table: [bool; 16384];
+            fill_matches(nodes, first, lane, displacement, @mutable table[..], 0u64, 0u64)
+        }
+    }
+}
+
+machine pair_index(
+    a: u64,
+    b: u64
+) -> u64 {
+    (a *% 128u64) +% b
+}
+
+machine read_match(
+    table: @[bool],
+    a: u64,
+    b: u64
+) -> bool {
+    let index: u64 = pair_index(a, b);
+    match index < table.length {
+        true -> table[index],
+        _ -> false
+    }
+}
+
+machine match_pair(
+    nodes: @[TreeNode],
+    table: @[bool],
+    first: u64,
+    lane: u64,
+    displacement: u32
+) -> bool
+    requires first < nodes.length, lane < nodes.length
+{
+    let a: TreeNode = nodes[first];
+    let b: TreeNode = nodes[lane];
+    transition {
+        a.op == FLOAT_BITS_BRIDGE && a.left < first -> read_match(table, a.left, lane),
+        b.op == FLOAT_BITS_BRIDGE && b.left < lane -> read_match(table, first, b.left),
+        a.op != b.op -> false,
+        a.op == LOAD -> (a.base == b.base && a.place == b.place && a.origin == b.origin && ((a.offset as u64) + (displacement as u64)) == (b.offset as u64)),
+        a.op < ADD || a.op > FLOAT_MUL || a.left >= first || a.right >= first || b.left >= lane || b.right >= lane -> false,
+        _ ->
+            ((read_match(table, a.left, b.left) && read_match(table, a.right, b.right)) || (commutative(a.op) && read_match(table, a.left, b.right)
+                && read_match(table, a.right, b.left)))
+    }
+}
+
+machine fill_matches(
+    nodes: @[TreeNode],
+    first: u64,
+    lane: u64,
+    displacement: u32,
+    table: @mutable [bool],
+    i: u64,
+    j: u64
+) -> bool
+    terminates?
+{
+    let index: u64 = pair_index(i, j);
+    transition {
+        i >= nodes.length || j >= nodes.length || index >= table.length -> false,
+        _ -> {
+            let matched: bool = match_pair(nodes, table, i, j, displacement);
+            table[index] = matched;
+            transition {
+                i == first && j == lane -> matched,
+                j == lane -> fill_matches(nodes, first, lane, displacement, table, i + 1u64, 0u64),
+                _ -> fill_matches(nodes, first, lane, displacement, table, i, j + 1u64)
+            }
+        }
+    }
+}
+
+public data Store [copy] {
+    effects_preserved: bool;
+    memory_contract: bool;
+    stable_base: bool;
+    root: u64;
+    base: u64;
+    place: u64;
+    origin: u64;
+    offset: u32;
+    width: u32;
+}
+
+public data NodeFacts [copy] {
+    occurrences: u64;
+    effects_preserved: bool;
+    memory_contract: bool;
+    disjoint_place: bool;
+    stable_base: bool;
+}
+
+public data PackedRow [copy] {
+    result: u64;
+    op: u8;
+    width: u32;
+    left: u64;
+    right: u64;
+    base: u64;
+    place: u64;
+    origin: u64;
+    offset: u32;
+}
+
+public const STORE: u8 = 9u8;
+public const FLOAT_BITS_BRIDGE: u8 = 10u8;
+
+// A window begins at its first scalar producer and ends with consecutive stores.
+// Node facts are whole-function occurrence counts and selected-row contracts.
+public machine pack_window(
+    hosted_neon: bool,
+    allow_vector128: bool,
+    nodes: @[TreeNode],
+    facts: @[NodeFacts],
+    stores: @[Store],
+    used: @mutable [bool],
+    packed: @mutable [PackedRow]
+) -> u64
+    terminates?
+{
+    transition !hosted_neon || !allow_vector128 || nodes.length == 0u64 || nodes.length > 128u64 || nodes.length != facts.length || nodes.length != used.length
+            || stores.length == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let first: Store = stores[0u64];
+            let width: u32 = first.width;
+            transition {
+                width != 2u32 && width != 4u32 && width != 8u32 -> 0u64,
+                stores.length != (16u32 / width) as u64 || !encodable_offset(first.offset) -> 0u64,
+                _ -> {
+                    clear_used(used, 0u64);
+                    let plan: u64 = check_lanes(nodes, facts, stores, first, used, packed, 0u64, 0u64);
+                    let closed: bool = all_used(used, 0u64);
+                    transition plan == 0u64 || plan >= packed.length || plan +% 1u64 >= nodes.length +% stores.length || !closed {
+                        true -> 0u64,
+                        _ -> {
+                            packed[plan] = PackedRow {
+                                result: 18446744073709551615u64,
+                                op: STORE,
+                                width: width,
+                                left: first.root,
+                                right: 0u64,
+                                base: first.base,
+                                place: first.place,
+                                origin: first.origin,
+                                offset: first.offset
+                            };
+                            plan + 1u64
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine clear_used(
+    used: @mutable [bool],
+    i: u64
+)
+    terminates?
+{
+    transition i < used.length {
+        true -> {
+            used[i] = false;
+            clear_used(used, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine all_used(
+    used: @[bool],
+    i: u64
+) -> bool
+    terminates?
+{
+    transition i >= used.length {
+        true -> true,
+        _ -> {
+            match used[i] {
+                true -> all_used(used, i + 1u64),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine check_lanes(
+    nodes: @[TreeNode],
+    facts: @[NodeFacts],
+    stores: @[Store],
+    first: Store,
+    used: @mutable [bool],
+    packed: @mutable [PackedRow],
+    lane: u64,
+    count: u64
+) -> u64
+    terminates?
+{
+    transition {
+        lane >= stores.length -> count,
+        lane >= 8u64 || first.width > 8u32 -> 0u64,
+        _ -> {
+            let row: Store = stores[lane];
+            let displacement: u32 = (lane as u32) * first.width;
+            let binary: bool = binary_root(nodes, row.root, 9u64);
+            let same: bool = matches_lane(nodes, first.root, row.root, displacement);
+            transition !row.effects_preserved || !row.memory_contract || !row.stable_base || row.base != first.base || row.place != first.place
+                    || row.origin != first.origin || row.width != first.width || (row.offset as u64) != (first.offset as u64) + (displacement as u64)
+                    || !binary || !same {
+                true -> 0u64,
+                _ -> {
+                    let next: u64 = trace(nodes, facts, first, used, packed, row.root, lane == 0u64, count, 9u64);
+                    transition next == 18446744073709551615u64 {
+                        true -> 0u64,
+                        _ -> check_lanes(nodes, facts, stores, first, used, packed, lane + 1u64, next)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine binary_root(
+    nodes: @[TreeNode],
+    id: u64,
+    fuel: u64
+) -> bool
+    terminates?
+{
+    transition fuel == 0u64 || id >= nodes.length {
+        true -> false,
+        _ -> {
+            let node: TreeNode = nodes[id];
+            transition {
+                node.op == FLOAT_BITS_BRIDGE && node.left < id -> binary_root(nodes, node.left, fuel - 1u64),
+                _ -> (node.op >= ADD && node.op <= FLOAT_MUL)
+            }
+        }
+    }
+}
+
+data TraceFrame [copy] {
+    id: u64;
+    fuel: u64;
+    expanded: bool;
+}
+
+machine trace(
+    nodes: @[TreeNode],
+    facts: @[NodeFacts],
+    store: Store,
+    used: @mutable [bool],
+    packed: @mutable [PackedRow],
+    id: u64,
+    emit: bool,
+    count: u64,
+    fuel: u64
+) -> u64
+    terminates?
+{
+    mutable stack: [TraceFrame; 28];
+    stack[0u64] = TraceFrame { id: id, fuel: fuel, expanded: false };
+    trace_stack(nodes, facts, store, used, packed, @mutable stack[..], 1u64, emit, count)
+}
+
+machine trace_stack(
+    nodes: @[TreeNode],
+    facts: @[NodeFacts],
+    store: Store,
+    used: @mutable [bool],
+    packed: @mutable [PackedRow],
+    stack: @mutable [TraceFrame],
+    size: u64,
+    emit: bool,
+    count: u64
+) -> u64
+    terminates?
+{
+    let invalid: u64 = 18446744073709551615u64;
+    transition {
+        size == 0u64 -> count,
+        size > stack.length -> invalid,
+        _ -> {
+            let at: u64 = size - 1u64;
+            let frame: TraceFrame = stack[at];
+            let id: u64 = frame.id;
+            transition frame.fuel == 0u64 || id >= nodes.length || id >= facts.length || id >= used.length {
+                true -> invalid,
+                _ -> {
+                    let node: TreeNode = nodes[id];
+                    let row: NodeFacts = facts[id];
+                    let bridge: bool = node.op == FLOAT_BITS_BRIDGE;
+                    transition {
+                        frame.expanded -> {
+                            let next: u64 = emit_row(node, store, packed, id, emit, count);
+                            transition next == invalid {
+                                true -> invalid,
+                                _ -> trace_stack(nodes, facts, store, used, packed, stack, at, emit, next)
+                            }
+                        },
+                        used[id] || row.occurrences != 2u64 || !row.effects_preserved -> invalid,
+                        node.op == LOAD -> {
+                            transition safe_load(node, row, store, emit) {
+                                true -> {
+                                    used[id] = true;
+                                    let next: u64 = emit_row(node, store, packed, id, emit, count);
+                                    transition next == invalid {
+                                        true -> invalid,
+                                        _ -> trace_stack(nodes, facts, store, used, packed, stack, at, emit, next)
+                                    }
+                                },
+                                _ -> invalid
+                            }
+                        },
+                        (bridge && store.width != 4u32) || (!bridge && (node.op < ADD || node.op > FLOAT_MUL)) || (node.op == MUL && store.width == 8u32) || (!bridge && node.op >= FLOAT_ADD && store.width != 4u32) || node.left >= id || (!bridge && node.right >= id) ->
+                            invalid,
+                        _ -> {
+                            let fuel: u64 = frame.fuel - 1u64;
+                            let left: TraceFrame = TraceFrame { id: node.left, fuel: fuel, expanded: false };
+                            let right: TraceFrame = TraceFrame { id: node.right, fuel: fuel, expanded: false };
+                            let left_at: u64 = size +% 1u64;
+                            used[id] = true;
+                            stack[at].expanded = true;
+                            transition {
+                                left_at >= stack.length || size >= stack.length -> invalid,
+                                bridge -> {
+                                    stack[size] = left;
+                                    trace_stack(nodes, facts, store, used, packed, stack, left_at, emit, count)
+                                },
+                                _ -> {
+                                    stack[size] = right;
+                                    stack[left_at] = left;
+                                    trace_stack(nodes, facts, store, used, packed, stack, left_at +% 1u64, emit, count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_row(
+    node: TreeNode,
+    store: Store,
+    packed: @mutable [PackedRow],
+    id: u64,
+    emit: bool,
+    count: u64
+) -> u64 {
+    let invalid: u64 = 18446744073709551615u64;
+    transition {
+        !emit -> count,
+        node.op == FLOAT_BITS_BRIDGE -> {
+            transition count > 0u64 && count <= packed.length {
+                true -> {
+                    packed[count - 1u64].result = id;
+                    count
+                },
+                _ -> invalid
+            }
+        },
+        count >= packed.length -> invalid,
+        _ -> {
+            packed[count] = PackedRow {
+                result: id,
+                op: node.op,
+                width: store.width,
+                left: node.left,
+                right: node.right,
+                base: node.base,
+                place: node.place,
+                origin: node.origin,
+                offset: node.offset
+            };
+            count + 1u64
+        }
+    }
+}
+
+machine safe_load(
+    node: TreeNode,
+    facts: NodeFacts,
+    store: Store,
+    emit: bool
+) -> bool {
+    let input: u64 = node.offset as u64;
+    let output: u64 = store.offset as u64;
+    facts.memory_contract && facts.stable_base && (!emit || (encodable_offset(node.offset) && input + 15u64 <= 4294967295u64)) && match node.base == store.base {
+        true ->
+            (node.place == store.place && input + (store.width as u64) <= 4294967295u64 && output + 16u64 <= 4294967295u64 && (input + (store.width as u64) <= output
+                || output + 16u64 <= input)),
+        _ -> facts.disjoint_place
+    }
+}

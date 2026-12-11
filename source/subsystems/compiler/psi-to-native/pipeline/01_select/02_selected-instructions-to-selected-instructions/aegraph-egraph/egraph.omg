@@ -615,6 +615,7 @@ machine pow2_minus_one_i64(
         8u64 -> 255i64,
         16u64 -> 65535i64,
         32u64 -> 4294967295i64,
+        63u64 -> 9223372036854775807i64,
         _ -> {
             let p: i64 = pow2_loop(1i64, bits);
             transition (p > 0i64) {
@@ -658,14 +659,14 @@ public machine derive_node_range(
             }
         },
         18u8 -> {
-            // ENODE_AND_MASK(a, w) for 1..=62
-            transition (node.imm >= 1u64 && node.imm <= 62u64) {
+            // ENODE_AND_MASK(a, w) for 1..=63
+            transition (node.imm >= 1u64 && node.imm <= 63u64) {
                 false -> range_none(),
                 true -> {
                     let base: ValueRange = range_new(0i64, pow2_minus_one_i64(node.imm));
                     let ra: ValueRange = read_class_range(parent, ranges, node.a);
-                    transition (ra.has && ra.min_v >= 0i64) {
-                        true -> range_refine(base, ra),
+                    transition (ra.has && ra.min_v >= 0i64 && ra.max_v <= base.max_v) {
+                        true -> ra,
                         false -> base
                     }
                 }
@@ -678,8 +679,8 @@ public machine derive_node_range(
                 true -> {
                     let base: ValueRange = range_new(0i64, pow2_minus_one_i64(node.imm));
                     let ra: ValueRange = read_class_range(parent, ranges, node.a);
-                    transition (ra.has && ra.min_v >= 0i64) {
-                        true -> range_refine(base, ra),
+                    transition (ra.has && ra.min_v >= 0i64 && ra.max_v <= base.max_v) {
+                        true -> ra,
                         false -> base
                     }
                 }

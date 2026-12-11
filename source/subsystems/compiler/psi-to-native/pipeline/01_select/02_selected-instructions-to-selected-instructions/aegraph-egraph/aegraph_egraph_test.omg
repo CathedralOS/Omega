@@ -1,5 +1,6 @@
 use enode.omg as en;
 use egraph.omg as eg;
+use known_bits.omg as kb;
 
 public data TestBufs {
     nodes: [|en|::ENode; 32];
@@ -467,4 +468,63 @@ public machine test_rebuild_ranges_and_topo(
     let zr: |eg|::ValueRange = read_range_at(@bufs.ranges[..], rz.class_id);
     require_true(zr.has && zr.min_v == 25i64 && zr.max_v == 25i64);
     require_true(px < py && py < pz);
+}
+
+public machine test_truncation_range_wraps_at_byte_boundary(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+    terminates?
+{
+    bufs.parent[0u64] = 0u64;
+    bufs.ranges[0u64] = |eg|::range_new(128i64, 300i64);
+    let mask: |en|::ENode = |en|::enode_unary(|en|::ENODE_AND_MASK, 0u64, 8u64);
+    let zext: |en|::ENode = |en|::enode_unary(|en|::ENODE_ZEXT, 0u64, 8u64);
+    let masked: |eg|::ValueRange = |eg|::derive_node_range(@bufs.parent[..], @bufs.ranges[..], mask);
+    let extended: |eg|::ValueRange = |eg|::derive_node_range(@bufs.parent[..], @bufs.ranges[..], zext);
+    require_true(masked.has && masked.min_v == 0i64 && masked.max_v == 255i64);
+    require_true(extended.has && extended.min_v == 0i64 && extended.max_v == 255i64);
+
+    bufs.ranges[0u64] = |eg|::range_new(128i64, 200i64);
+    let contained: |eg|::ValueRange = |eg|::derive_node_range(@bufs.parent[..], @bufs.ranges[..], mask);
+    require_true(contained.has && contained.min_v == 128i64 && contained.max_v == 200i64);
+}
+
+public machine test_disjoint_add_and_redundant_mask(
+    bufs: @mutable TestBufs
+)
+    satisfies AegraphEgraphTests::run
+    crashes? Trap
+    terminates?
+{
+    let topo: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
+    let parent: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
+    let head: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
+    let next: [u64; 5] = [
+        |en|::EMPTY_SLOT,
+        |en|::EMPTY_SLOT,
+        |en|::EMPTY_SLOT,
+        |en|::EMPTY_SLOT,
+        |en|::EMPTY_SLOT
+    ];
+    let sum: |en|::ENode = |en|::enode_binary(|en|::ENODE_ADD, 2u64, 3u64);
+    let nodes: [|en|::ENode; 5] = [
+        |en|::enode_external(0u64),
+        |en|::enode_external(1u64),
+        |en|::enode_unary(|en|::ENODE_AND_MASK, 0u64, 8u64),
+        |en|::enode_unary(|en|::ENODE_SHL_IMM, 1u64, 8u64),
+        sum
+    ];
+    let none: |eg|::ValueRange = |eg|::range_none();
+    let ranges: [|eg|::ValueRange; 5] = [none, none, none, none, none];
+    mutable facts: [|kb|::KnownBits; 5];
+    |kb|::analyze(@parent[..], @topo[..], @head[..], @nodes[..], @next[..], @ranges[..], @mutable facts[..]);
+    let result: |kb|::ClassRewrite = |kb|::class_rewrite(@parent[..], @facts[..], 4u64, false, sum);
+    require_true(result.identity.offer_or && !result.identity.union_operand && !result.offer_constant);
+    let high: |kb|::KnownBits = facts[3u64];
+    let mask: |en|::ENode = |en|::enode_binary(|en|::ENODE_AND, 3u64, 4u64);
+    let redundant: |kb|::Rewrite = |kb|::rewrite(mask, high, |kb|::constant(18446744073709551360u64));
+    bufs.parent[0u64] = redundant.operand;
+    require_true(redundant.union_operand && redundant.operand == 3u64);
 }
