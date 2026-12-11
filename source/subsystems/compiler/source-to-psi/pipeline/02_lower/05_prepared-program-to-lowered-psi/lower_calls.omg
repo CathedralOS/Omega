@@ -5238,18 +5238,24 @@ public machine lower_inferred_generic_call(
             true -> a.next_tok + 1,
             _ -> a.next_tok
         };
+        let shape: u64 = infer_array_shape(prog, ir, a.val_id);
         let inf_ty: u16 = match is_unsuf_int && (p_cnt > 1 || expected_ty != |fir|::TY_NONE) {
             true -> |fir|::TY_NONE,
             _ ->
                 match |fir|::is_borrow_type(a.type_id) {
-                    true -> infer_borrow_pointee_ty(ir, a.val_id, a.type_id),
+                    true ->
+                        match shape > 0 {
+                            true -> |fir|::TY_ARRAY,
+                            _ -> infer_borrow_pointee_ty(ir, a.val_id, a.type_id)
+                        },
                     _ -> a.type_id
                 }
         };
         arg_tys[idx] = |mono|::CallInferenceArg {
             type_id: inf_ty,
+            borrowed: |fir|::is_borrow_type(|fir|::strip_domains(prog, a.type_id)),
             array_shape: match inf_ty == |fir|::TY_ARRAY {
-                true -> infer_array_shape(prog, ir, a.val_id),
+                true -> shape,
                 _ -> 0
             }
         };
@@ -5282,10 +5288,14 @@ public machine lower_inferred_generic_call(
         terminates?
     {
         let pid: u64 = inst.arg0;
-        transition (inst.op == |fir|::OP_READ || inst.op == |fir|::OP_MOVE || inst.op == |fir|::OP_BORROW) && pid > 0 && pid < |fir|::MAX_PLACES {
+        transition (inst.op == |fir|::OP_READ || inst.op == |fir|::OP_MOVE || inst.op == |fir|::OP_BORROW || (inst.op == |fir|::OP_REBORROW && inst.arg1 == |fir|::FIELD_WHOLE))
+                && pid > 0 && pid < |fir|::MAX_PLACES {
             true -> {
                 let p: |fir|::Place = ir.places[pid];
-                match |fir|::strip_domains(prog, p.type_id) == |fir|::TY_ARRAY && p.elem_type != |fir|::TY_NONE && p.field_count <= 1048576 {
+                let direct: bool = |fir|::strip_domains(prog, p.type_id) == |fir|::TY_ARRAY;
+                // One is also the placeholder count used by lowering for an unresolved borrowed array.
+                let forwarded: bool = ir.borrowed_array_params[pid] && p.field_count > 1 && (inst.op == |fir|::OP_READ || inst.op == |fir|::OP_REBORROW);
+                match (direct || forwarded) && p.elem_type != |fir|::TY_NONE && p.field_count <= 1048576 {
                     true -> (p.field_count << 16) | (p.elem_type as u64),
                     _ -> 0
                 }

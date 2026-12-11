@@ -5931,31 +5931,101 @@ machine infer_type_equations(
             _ -> true
         }
     }
+}
 
-    machine bind_extent(
-        slot: u64,
+machine bind_extent(
+    slot: u64,
+    length: u64,
+    subst: @mutable |mcor|::TypeSubst,
+    state: @mutable |mcor|::UnifyState
+) -> bool
+    requires slot < 16
+    terminates?
+{
+    let bit: u16 = 1u16 << (slot as u16);
+    transition (state.bound_mask & bit) != 0 {
+        true -> (subst.arg_kinds[slot] == |arena|::GPARAM_CONST && subst.arg_consts[slot] == length),
+        _ -> {
+            subst.arg_kinds[slot] = |arena|::GPARAM_CONST;
+            subst.arg_consts[slot] = length;
+            state.bound_mask = state.bound_mask | bit;
+            true
+        }
+    }
+}
+
+// An exact array argument can supply a bare extent binder in a borrowed array formal.
+machine infer_borrowed_array_extent(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    callee: u64,
+    p: |ptab|::Param,
+    arg: CallInferenceArg,
+    subst: @mutable |mcor|::TypeSubst,
+    state: @mutable |mcor|::UnifyState
+) -> bool
+    terminates?
+{
+    let start: u64 = p.type_start;
+    let len: u64 = p.type_len;
+    transition arg.borrowed && arg.type_id == |fir|::TY_ARRAY && arg.array_shape > 0 && len > 4 && start < src.length && len <= src.length - start
+            && src[start] == 64 {
+        true -> infer_extent(src, prog, callee, start + 1, start + len, arg.array_shape >> 16, subst, state),
+        _ -> true
+    }
+    machine infer_extent(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        callee: u64,
+        start: u64,
+        end: u64,
         length: u64,
         subst: @mutable |mcor|::TypeSubst,
         state: @mutable |mcor|::UnifyState
     ) -> bool
-        requires slot < 16
+        requires start <= end, end <= src.length
         terminates?
     {
-        let bit: u16 = 1u16 << (slot as u16);
-        transition (state.bound_mask & bit) != 0 {
-            true -> (subst.arg_kinds[slot] == |arena|::GPARAM_CONST && subst.arg_consts[slot] == length),
-            _ -> {
-                subst.arg_kinds[slot] = |arena|::GPARAM_CONST;
-                subst.arg_consts[slot] = length;
-                state.bound_mask = state.bound_mask | bit;
-                true
-            }
+        let finish: u64 = |mcor|::trim_end(src, start, end);
+        let left: u64 = |mcor|::find_top_byte(src, start, finish, 91);
+        transition left < finish && finish <= src.length && finish - left > 2 && left + 1 <= finish - 1 && src[finish - 1] == 93 {
+            true -> bind_formal_extent(src, prog, callee, left + 1, finish - 1, length, subst, state),
+            _ -> true
+        }
+    }
+    machine bind_formal_extent(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        callee: u64,
+        start: u64,
+        end: u64,
+        length: u64,
+        subst: @mutable |mcor|::TypeSubst,
+        state: @mutable |mcor|::UnifyState
+    ) -> bool
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let split: u64 = |mcor|::find_top_byte(src, start, end, 59);
+        let name: u64 = match split < end {
+            true -> |mcor|::trim_start(src, split + 1, end),
+            _ -> end
+        };
+        let stop: u64 = |mcor|::trim_end(src, name, end);
+        let idx: u64 = match name < stop {
+            true -> |mcor|::find_non_lt_gparam(src, prog, callee, |arena|::GPARAM_CONST, name, stop - name),
+            _ -> 0
+        };
+        transition idx > 0 && idx <= 16 && |mcor|::get_non_lt_gparam(prog, callee, idx - 1).const_ty_id == |fir|::TY_U64 {
+            true -> bind_extent(idx - 1, length, subst, state),
+            _ -> true
         }
     }
 }
 
 public data CallInferenceArg [copy] {
     type_id: u16;
+    borrowed: bool;
     array_shape: u64;
 }
 
@@ -6066,7 +6136,7 @@ public machine infer_call_generic_args(
                 p,
                 args[k],
                 out_subst
-            ) {
+            ) && infer_borrowed_array_extent(src, prog, callee_did, p, args[k], out_subst, ust) {
             true -> walk_p(src, prog, mono, callee_did, fp, pc, args, argc, k + 1, out_subst, ust),
             _ -> false
         }

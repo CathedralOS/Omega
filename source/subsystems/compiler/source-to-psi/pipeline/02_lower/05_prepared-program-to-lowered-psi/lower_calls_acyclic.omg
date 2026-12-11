@@ -109,6 +109,40 @@ machine lower_slice_call_arg(
     }
 }
 
+// The proof checker handles this operation in the same way as the main expression lowerer.
+machine lower_acyclic_embed(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    pos: u64,
+    base: u64,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    requires i < 4094
+    terminates?
+{
+    let field: bool = i < 4093 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_DOT && |lcor|::is_field_name_tok(|lcor|::tok_kind(
+        ts,
+        i + 2
+    ));
+    let arg: |lcor|::ExprResult = match field {
+        true -> |lcst|::lower_field_read(src, prog, ts, i, base, |fir|::TY_NONE, ir),
+        _ -> |llfp|::lower_arg_expr(src, ts, i, base, |fir|::TY_NONE, ir)
+    };
+    transition arg.val_id > 0 && arg.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arg.next_tok) == |lex|::TOK_RPAREN {
+        true -> {
+            let value: u64 = |lcor|::emit_val_inst_local(|fir|::OP_EMBED, |fir|::TY_INT, arg.val_id, 0, 0, pos, ir);
+            |lcor|::ExprResult {
+                val_id: value,
+                type_id: |fir|::TY_INT,
+                next_tok: arg.next_tok + 1
+            }
+        },
+        _ -> |lcor|::err_expr_d(ir, 132, pos)
+    }
+}
+
 machine lower_tiny_leaf_call(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -149,8 +183,9 @@ machine lower_tiny_leaf_call(
         _ -> i + 2
     };
     let lp_ok: bool = is_q || |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LPAREN;
-    transition cid > 0 && cid < |arena|::MAX_DECLS && lp_ok {
-        true -> collect_tl(src, prog, ts, arg_start, cid, pos, base, expected_ty, ir),
+    transition {
+        !is_q && lp_ok && |lcor|::span_eq(src, pos, len, "embed") -> lower_acyclic_embed(src, prog, ts, i + 2, pos, base, ir),
+        cid > 0 && cid < |arena|::MAX_DECLS && lp_ok -> collect_tl(src, prog, ts, arg_start, cid, pos, base, expected_ty, ir),
         _ -> |lcor|::err_expr_d(ir, 128, pos)
     }
     machine collect_tl(
@@ -2365,8 +2400,9 @@ machine lower_acyclic_leaf_call(
         _ -> 0
     };
     let lp_ok: bool = is_q || |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LPAREN;
-    transition cid > 0 && cid < |arena|::MAX_DECLS && lp_ok {
-        true -> collect_la(src, prog, mono, ts, arg_start, cid, pos, base, expected_ty, ir),
+    transition {
+        !is_q && lp_ok && |lcor|::span_eq(src, pos, len, "embed") -> lower_acyclic_embed(src, prog, ts, i + 2, pos, base, ir),
+        cid > 0 && cid < |arena|::MAX_DECLS && lp_ok -> collect_la(src, prog, mono, ts, arg_start, cid, pos, base, expected_ty, ir),
         _ -> |lcor|::err_expr_d(ir, 131, pos)
     }
     machine collect_la(
@@ -3424,8 +3460,10 @@ public machine lower_acyclic_call(
         _ -> prog.mods.active_fid
     };
     let is_ref_q: bool = is_q && is_reflect_alias(src, |lcor|::tok_abs_start(ts, i + 1, base), |lcor|::tok_len(ts, i + 1));
-    transition is_ref_q {
-        true -> lower_reflect_call(src, prog, ts, i + 6, cur_fid, |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), pos, base, ir),
+    transition {
+        !is_q && !is_q2 && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LPAREN && |lcor|::span_eq(src, pos, len, "embed") ->
+            lower_acyclic_embed(src, prog, ts, i + 2, pos, base, ir),
+        is_ref_q -> lower_reflect_call(src, prog, ts, i + 6, cur_fid, |lcor|::tok_abs_start(ts, i + 4, base), |lcor|::tok_len(ts, i + 4), pos, base, ir),
         _ -> lower_normal_ac(src, prog, mono, ts, i, base, expected_ty, ir, pos, len, is_q, is_q2, cur_did, cur_fid)
     }
     machine lookup_q2_machine(
