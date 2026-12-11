@@ -1,0 +1,534 @@
+// Stage 06 machine checking batch scheduler and identity-ordered outcome
+// collector (ported from source-rust/.../06_lowered-program-to-checked-program/
+// src/obligations/machine_batch.rs).
+//
+// Adopts MARK III data-oriented improvements:
+// - LPT priority weighting (`obligations + 4 * join_obligations + blocks`)
+//   with O(N) already-ordered fast path before sorting.
+// - O(N) dense-ID scatter restoration (`slot = machine_id - 1`) replacing
+//   O(N log N) outcome sorting when machine IDs are dense 1..=N.
+// - Strict lowest-failing-ID cancellation and full activity merging before
+//   selecting the first refusal.
+
+public const STATUS_ACCEPTED: u8 = 0u8;
+public const STATUS_REFUSED: u8 = 1u8;
+public const STATUS_CANCELED: u8 = 2u8;
+
+public const SUMMARY_OK: u8 = 0u8;
+public const SUMMARY_REFUSED: u8 = 1u8;
+public const SUMMARY_CANCELED_WITHOUT_REFUSAL: u8 = 2u8;
+
+public data BatchJob [copy] {
+    machine_id: u64;
+    obligations_count: u64;
+    join_obligations_count: u64;
+    block_count: u64;
+    knowledge_count: u64;
+    priority: u64;
+}
+
+public data BatchOutcome [copy] {
+    machine_id: u64;
+    status: u8;
+    refusal_code: u64;
+    activity_count: u64;
+}
+
+public data BatchSummary [copy] {
+    status: u8;
+    first_failing_machine: u64;
+    first_refusal_code: u64;
+    total_activity: u64;
+    accepted_count: u64;
+    canceled_count: u64;
+}
+
+public data FailureSpec [copy] {
+    machine_id: u64;
+    refusal_code: u64;
+}
+
+public machine empty_job(
+) -> BatchJob {
+    BatchJob {
+        machine_id: 0u64,
+        obligations_count: 0u64,
+        join_obligations_count: 0u64,
+        block_count: 0u64,
+        knowledge_count: 0u64,
+        priority: 0u64
+    }
+}
+
+public machine empty_outcome(
+) -> BatchOutcome {
+    BatchOutcome {
+        machine_id: 0u64,
+        status: STATUS_ACCEPTED,
+        refusal_code: 0u64,
+        activity_count: 0u64
+    }
+}
+
+machine sat_add(
+    a: u64,
+    b: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match a > max_u64 - b {
+        true -> max_u64,
+        false -> a + b
+    }
+}
+
+machine sat_mul4(
+    x: u64
+) -> u64 {
+    let limit: u64 = 4611686018427387903u64;
+    match x > limit {
+        true -> 18446744073709551615u64,
+        false -> x * 4u64
+    }
+}
+
+// Weight join arrivals and control-flow blocks alongside raw obligations:
+// `obligations + 4 * join_obligations + block_count` (saturating).
+public machine compute_priority(
+    obligations_count: u64,
+    join_obligations_count: u64,
+    block_count: u64
+) -> u64 {
+    let weighted_joins: u64 = sat_mul4(join_obligations_count);
+    let with_joins: u64 = sat_add(obligations_count, weighted_joins);
+    sat_add(with_joins, block_count)
+}
+
+public machine make_job(
+    machine_id: u64,
+    obligations_count: u64,
+    join_obligations_count: u64,
+    block_count: u64,
+    knowledge_count: u64
+) -> BatchJob {
+    let prio: u64 = compute_priority(obligations_count, join_obligations_count, block_count);
+    BatchJob {
+        machine_id: machine_id,
+        obligations_count: obligations_count,
+        join_obligations_count: join_obligations_count,
+        block_count: block_count,
+        knowledge_count: knowledge_count,
+        priority: prio
+    }
+}
+
+// LPT comparator: descending (priority, obligations_count, knowledge_count),
+// ascending machine_id tiebreaker.
+public machine job_comes_before(
+    a: BatchJob,
+    b: BatchJob
+) -> bool {
+    match a.priority != b.priority {
+        true -> a.priority > b.priority,
+        false ->
+            match a.obligations_count != b.obligations_count {
+                true -> a.obligations_count > b.obligations_count,
+                false ->
+                    match a.knowledge_count != b.knowledge_count {
+                        true -> a.knowledge_count > b.knowledge_count,
+                        false -> a.machine_id < b.machine_id
+                    }
+            }
+    }
+}
+
+machine jobs_already_lpt_loop(
+    jobs: @[BatchJob],
+    limit: u64,
+    pos: u64
+) -> bool
+    requires limit < jobs.length
+    requires pos <= limit
+    terminates by limit - pos
+{
+    match pos >= limit {
+        true -> true,
+        false -> {
+            let cur: BatchJob = jobs[pos];
+            let nxt: BatchJob = jobs[pos + 1u64];
+            match job_comes_before(nxt, cur) {
+                true -> false,
+                false -> jobs_already_lpt_loop(jobs, limit, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine insert_job_lpt_loop(
+    jobs: @mutable [BatchJob],
+    key: BatchJob,
+    pos: u64
+) -> u64
+    requires pos < jobs.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            jobs[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: BatchJob = jobs[pos - 1u64];
+            match job_comes_before(key, prev) {
+                true -> {
+                    jobs[pos] = prev;
+                    insert_job_lpt_loop(jobs, key, pos - 1u64)
+                },
+                false -> {
+                    jobs[pos] = key;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine sort_jobs_lpt_loop(
+    jobs: @mutable [BatchJob],
+    count: u64,
+    pos: u64
+) -> u64
+    requires count <= jobs.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> count,
+        false -> {
+            let key: BatchJob = jobs[pos];
+            let _placed: u64 = insert_job_lpt_loop(jobs, key, pos);
+            sort_jobs_lpt_loop(jobs, count, pos + 1u64)
+        }
+    }
+}
+
+// Sort jobs into LPT order; skips sorting in O(N) when already ordered.
+public machine sort_jobs_lpt(
+    jobs: @mutable [BatchJob],
+    count: u64
+)
+    requires count <= jobs.length
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        false -> {
+            let already: bool = jobs_already_lpt_loop(@jobs[..], count - 1u64, 0u64);
+            match already {
+                true -> {
+                },
+                false -> {
+                    let _done: u64 = sort_jobs_lpt_loop(jobs, count, 1u64);
+                }
+            }
+        }
+    }
+}
+
+machine find_failure_code(
+    specs: @[FailureSpec],
+    spec_count: u64,
+    machine_id: u64,
+    pos: u64
+) -> u64
+    requires spec_count <= specs.length
+    requires pos <= spec_count
+    terminates by spec_count - pos
+{
+    match pos >= spec_count {
+        true -> 0u64,
+        false -> {
+            let spec: FailureSpec = specs[pos];
+            match spec.machine_id == machine_id {
+                true -> spec.refusal_code,
+                false -> find_failure_code(specs, spec_count, machine_id, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine execute_one_job(
+    job: BatchJob,
+    specs: @[FailureSpec],
+    spec_count: u64,
+    first_failure: u64
+) -> BatchOutcome
+    requires spec_count <= specs.length
+{
+    match job.machine_id > first_failure {
+        true -> BatchOutcome {
+                machine_id: job.machine_id,
+                status: STATUS_CANCELED,
+                refusal_code: 0u64,
+                activity_count: 0u64
+            },
+        false -> {
+            let code: u64 = find_failure_code(specs, spec_count, job.machine_id, 0u64);
+            match code != 0u64 {
+                true -> BatchOutcome {
+                        machine_id: job.machine_id,
+                        status: STATUS_REFUSED,
+                        refusal_code: code,
+                        activity_count: 1u64
+                    },
+                false -> BatchOutcome {
+                        machine_id: job.machine_id,
+                        status: STATUS_ACCEPTED,
+                        refusal_code: 0u64,
+                        activity_count: 1u64
+                    }
+            }
+        }
+    }
+}
+
+machine update_first_failure(
+    first_failure: u64,
+    outcome: BatchOutcome
+) -> u64 {
+    match outcome.status == STATUS_REFUSED {
+        true ->
+            match outcome.machine_id < first_failure {
+                true -> outcome.machine_id,
+                false -> first_failure
+            },
+        false -> first_failure
+    }
+}
+
+machine execute_scheduled_loop(
+    scheduled: @[BatchJob],
+    count: u64,
+    specs: @[FailureSpec],
+    spec_count: u64,
+    pos: u64,
+    first_failure: u64,
+    outcomes: @mutable [BatchOutcome]
+) -> u64
+    requires count <= scheduled.length
+    requires count <=
+    outcomes.length
+    requires spec_count <= specs.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> first_failure,
+        false -> {
+            let job: BatchJob = scheduled[pos];
+            let outcome: BatchOutcome = execute_one_job(job, specs, spec_count, first_failure);
+            outcomes[pos] = outcome;
+            let next_fail: u64 = update_first_failure(first_failure, outcome);
+            execute_scheduled_loop(scheduled, count, specs, spec_count, pos + 1u64, next_fail, outcomes)
+        }
+    }
+}
+
+// Execute jobs in their scheduled LPT order with lowest-failing-ID cancellation.
+// Returns the lowest failing machine_id (or u64::MAX if none failed).
+public machine execute_scheduled_batch(
+    scheduled: @[BatchJob],
+    count: u64,
+    specs: @[FailureSpec],
+    spec_count: u64,
+    outcomes: @mutable [BatchOutcome]
+) -> u64
+    requires count <= scheduled.length
+    requires count <=
+    outcomes.length
+    requires spec_count <= specs.length
+{
+    execute_scheduled_loop(scheduled, count, specs, spec_count, 0u64, 18446744073709551615u64, outcomes)
+}
+
+machine clear_seen_loop(
+    seen: @mutable [u8],
+    count: u64,
+    pos: u64
+) -> u64
+    requires count <= seen.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> count,
+        false -> {
+            seen[pos] = 0u8;
+            clear_seen_loop(seen, count, pos + 1u64)
+        }
+    }
+}
+
+machine scatter_dense_loop(
+    outcomes: @[BatchOutcome],
+    count: u64,
+    pos: u64,
+    seen: @mutable [u8],
+    ordered: @mutable [BatchOutcome]
+) -> bool
+    requires count <=
+    outcomes.length
+    requires count <= seen.length
+    requires count <= ordered.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> true,
+        false -> {
+            let item: BatchOutcome = outcomes[pos];
+            match item.machine_id >= 1u64 {
+                false -> false,
+                true -> {
+                    let slot: u64 = item.machine_id - 1u64;
+                    match slot < count {
+                        false -> false,
+                        true ->
+                            match seen[slot] != 0u8 {
+                                true -> false,
+                                false -> {
+                                    seen[slot] = 1u8;
+                                    ordered[slot] = item;
+                                    scatter_dense_loop(outcomes, count, pos + 1u64, seen, ordered)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(N) dense-ID scatter restoration: when machine IDs are dense 1..=count,
+// writes each outcome directly into slot `machine_id - 1` without sorting.
+// Returns false if any outcome has an out-of-range or duplicate machine_id.
+public machine restore_identity_order_dense(
+    outcomes: @[BatchOutcome],
+    count: u64,
+    seen: @mutable [u8],
+    ordered: @mutable [BatchOutcome]
+) -> bool
+    requires count <=
+    outcomes.length
+    requires count <= seen.length
+    requires count <= ordered.length
+{
+    let _cleared: u64 = clear_seen_loop(seen, count, 0u64);
+    scatter_dense_loop(outcomes, count, 0u64, seen, ordered)
+}
+
+machine sum_activity_loop(
+    ordered: @[BatchOutcome],
+    count: u64,
+    pos: u64,
+    acc: u64
+) -> u64
+    requires count <= ordered.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = sat_add(acc, ordered[pos].activity_count);
+            sum_activity_loop(ordered, count, pos + 1u64, next_acc)
+        }
+    }
+}
+
+machine count_canceled_loop(
+    ordered: @[BatchOutcome],
+    count: u64,
+    pos: u64,
+    acc: u64
+) -> u64
+    requires count <= ordered.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> acc,
+        false -> {
+            let is_canceled: u64 = match ordered[pos].status == STATUS_CANCELED {
+                true -> 1u64,
+                false -> 0u64
+            };
+            count_canceled_loop(ordered, count, pos + 1u64, sat_add(acc, is_canceled))
+        }
+    }
+}
+
+machine select_verdict_loop(
+    ordered: @[BatchOutcome],
+    count: u64,
+    pos: u64,
+    total_activity: u64,
+    canceled_count: u64,
+    accepted_count: u64
+) -> BatchSummary
+    requires count <= ordered.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true ->
+            BatchSummary {
+                status: SUMMARY_OK,
+                first_failing_machine: 0u64,
+                first_refusal_code: 0u64,
+                total_activity: total_activity,
+                accepted_count: accepted_count,
+                canceled_count: canceled_count
+            },
+        false -> {
+            let item: BatchOutcome = ordered[pos];
+            match item.status == STATUS_REFUSED {
+                true ->
+                    BatchSummary {
+                        status: SUMMARY_REFUSED,
+                        first_failing_machine: item.machine_id,
+                        first_refusal_code: item.refusal_code,
+                        total_activity: total_activity,
+                        accepted_count: accepted_count,
+                        canceled_count: canceled_count
+                    },
+                false ->
+                    match item.status == STATUS_CANCELED {
+                        true ->
+                            BatchSummary {
+                                status: SUMMARY_CANCELED_WITHOUT_REFUSAL,
+                                first_failing_machine: item.machine_id,
+                                first_refusal_code: 0u64,
+                                total_activity: total_activity,
+                                accepted_count: accepted_count,
+                                canceled_count: canceled_count
+                            },
+                        false -> select_verdict_loop(ordered, count, pos + 1u64, total_activity, canceled_count, sat_add(accepted_count, 1u64))
+                    }
+            }
+        }
+    }
+}
+
+// Merge every completed job's activity first, then scan identity-ordered
+// outcomes to report the lowest failing identity (or reject an incomplete
+// canceled batch without an earlier refusal).
+public machine collect_batch_summary(
+    ordered: @[BatchOutcome],
+    count: u64
+) -> BatchSummary
+    requires count <= ordered.length
+{
+    let total_activity: u64 = sum_activity_loop(ordered, count, 0u64, 0u64);
+    let canceled_count: u64 = count_canceled_loop(ordered, count, 0u64, 0u64);
+    select_verdict_loop(ordered, count, 0u64, total_activity, canceled_count, 0u64)
+}

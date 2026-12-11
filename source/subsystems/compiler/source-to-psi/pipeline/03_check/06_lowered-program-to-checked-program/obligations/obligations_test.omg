@@ -1,0 +1,184 @@
+// Tests for Stage 06 (`06_lowered-program-to-checked-program`) obligations
+// passes: LPT batch scheduling/cancellation and linear machine input prep.
+use machine_batch.omg as batch;
+use machine_inputs.omg as inputs;
+
+public data Trap {}
+
+public trait Stage06ObligationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine expect_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_lpt_priority_and_ordering()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+{
+    // Priority formula: obligations + 4 * join_obligations + block_count.
+    let p1: u64 = |batch|::compute_priority(10u64, 0u64, 2u64);
+    expect_true(p1 == 12u64);
+    let p2: u64 = |batch|::compute_priority(2u64, 5u64, 1u64);
+    expect_true(p2 == 23u64);
+
+    // Job 2 has highest priority (23), Job 3 & Job 1 tie on priority (12) and
+    // obligations (10), Job 3 has higher knowledge (5 > 2), Job 4 ties with
+    // Job 1 on priority/obligations/knowledge so lower machine_id (1 < 4) wins.
+    let j1: |batch|::BatchJob = |batch|::make_job(1u64, 10u64, 0u64, 2u64, 2u64);
+    let j2: |batch|::BatchJob = |batch|::make_job(2u64, 2u64, 5u64, 1u64, 0u64);
+    let j3: |batch|::BatchJob = |batch|::make_job(3u64, 10u64, 0u64, 2u64, 5u64);
+    let j4: |batch|::BatchJob = |batch|::make_job(4u64, 10u64, 0u64, 2u64, 2u64);
+    mutable jobs: [|batch|::BatchJob; 4] = [j1, j2, j3, j4];
+    |batch|::sort_jobs_lpt(@mutable jobs[..], 4u64);
+
+    expect_true(jobs[0u64].machine_id == 2u64);
+    expect_true(jobs[1u64].machine_id == 3u64);
+    expect_true(jobs[2u64].machine_id == 1u64);
+    expect_true(jobs[3u64].machine_id == 4u64);
+
+    // Calling sort again hits the O(N) already-ordered fast path cleanly.
+    |batch|::sort_jobs_lpt(@mutable jobs[..], 4u64);
+    expect_true(jobs[0u64].machine_id == 2u64);
+    expect_true(jobs[3u64].machine_id == 4u64);
+}
+
+public machine test_batch_cancellation_and_lowest_refusal()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+{
+    // Schedule 5 machines where high-ID machines run first in LPT order:
+    // machine 5 (prio 50), machine 4 (prio 40), machine 2 (prio 30),
+    // machine 3 (prio 20), machine 1 (prio 10).
+    // Machines 2 (code 77) and 4 (code 99) refuse.
+    // Execution order:
+    // - 5 runs first (accepted, activity=1)
+    // - 4 runs second (refused code 99, first_failure=4, activity=1)
+    // - 2 runs third (2 <= 4, refused code 77, first_failure=2, activity=1)
+    // - 3 runs fourth (3 > 2, canceled, activity=0)
+    // - 1 runs fifth (1 <= 2, accepted, activity=1)
+    let j1: |batch|::BatchJob = |batch|::make_job(1u64, 10u64, 0u64, 0u64, 0u64);
+    let j2: |batch|::BatchJob = |batch|::make_job(2u64, 30u64, 0u64, 0u64, 0u64);
+    let j3: |batch|::BatchJob = |batch|::make_job(3u64, 20u64, 0u64, 0u64, 0u64);
+    let j4: |batch|::BatchJob = |batch|::make_job(4u64, 40u64, 0u64, 0u64, 0u64);
+    let j5: |batch|::BatchJob = |batch|::make_job(5u64, 50u64, 0u64, 0u64, 0u64);
+    mutable jobs: [|batch|::BatchJob; 5] = [j1, j2, j3, j4, j5];
+    |batch|::sort_jobs_lpt(@mutable jobs[..], 5u64);
+
+    let f0: |batch|::FailureSpec = |batch|::FailureSpec { machine_id: 4u64, refusal_code: 99u64 };
+    let f1: |batch|::FailureSpec = |batch|::FailureSpec { machine_id: 2u64, refusal_code: 77u64 };
+    let specs: [|batch|::FailureSpec; 2] = [f0, f1];
+
+    let z: |batch|::BatchOutcome = |batch|::empty_outcome();
+    mutable outcomes: [|batch|::BatchOutcome; 5] = [z, z, z, z, z];
+    let lowest_fail: u64 = |batch|::execute_scheduled_batch(@jobs[..], 5u64, @specs[..], 2u64, @mutable outcomes[..]);
+    expect_true(lowest_fail == 2u64);
+
+    mutable seen: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
+    mutable ordered: [|batch|::BatchOutcome; 5] = [z, z, z, z, z];
+    let ok_dense: bool = |batch|::restore_identity_order_dense(@outcomes[..], 5u64, @mutable seen[..], @mutable ordered[..]);
+    expect_true(ok_dense);
+
+    let summary: |batch|::BatchSummary = |batch|::collect_batch_summary(@ordered[..], 5u64);
+    expect_true(summary.status == |batch|::SUMMARY_REFUSED);
+    expect_true(summary.first_failing_machine == 2u64);
+    expect_true(summary.first_refusal_code == 77u64);
+    // Machines 5, 4, 2, 1 completed; machine 3 was canceled.
+    expect_true(summary.total_activity == 4u64);
+    expect_true(summary.canceled_count == 1u64);
+    expect_true(summary.accepted_count == 1u64);
+}
+
+public machine test_canceled_without_earlier_refusal_rejected()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+{
+    let o1: |batch|::BatchOutcome = |batch|::BatchOutcome {
+        machine_id: 1u64,
+        status: |batch|::STATUS_ACCEPTED,
+        refusal_code: 0u64,
+        activity_count: 1u64
+    };
+    let o2: |batch|::BatchOutcome = |batch|::BatchOutcome {
+        machine_id: 2u64,
+        status: |batch|::STATUS_CANCELED,
+        refusal_code: 0u64,
+        activity_count: 0u64
+    };
+    let o3: |batch|::BatchOutcome = |batch|::BatchOutcome {
+        machine_id: 3u64,
+        status: |batch|::STATUS_ACCEPTED,
+        refusal_code: 0u64,
+        activity_count: 1u64
+    };
+    let ordered: [|batch|::BatchOutcome; 3] = [o1, o2, o3];
+    let summary: |batch|::BatchSummary = |batch|::collect_batch_summary(@ordered[..], 3u64);
+    expect_true(summary.status == |batch|::SUMMARY_CANCELED_WITHOUT_REFUSAL);
+    expect_true(summary.first_failing_machine == 2u64);
+    expect_true(summary.total_activity == 2u64);
+}
+
+public machine test_machine_inputs_linear_association()
+    satisfies Stage06ObligationsTests::run
+    crashes? Trap
+{
+    // 3 machines; authored sources for machines 1, 2, 3 (machine 2 has empty
+    // branches); requirements include machine 2 and out-of-range 99; carried
+    // offers are [3, 99, 1, 3] so machine 3 gets offer 0 (first wins!) and
+    // machine 1 gets offer 2.
+    let a0: |inputs|::AuthoredSourceRow = |inputs|::AuthoredSourceRow { machine_id: 1u64, branch_start: 0u64, branch_len: 2u64 };
+    let a1: |inputs|::AuthoredSourceRow = |inputs|::AuthoredSourceRow { machine_id: 2u64, branch_start: 2u64, branch_len: 0u64 };
+    let a2: |inputs|::AuthoredSourceRow = |inputs|::AuthoredSourceRow { machine_id: 3u64, branch_start: 2u64, branch_len: 1u64 };
+    let authored: [|inputs|::AuthoredSourceRow; 3] = [a0, a1, a2];
+    let reqs: [u64; 2] = [2u64, 99u64];
+    let c0: |inputs|::CarriedOffer = |inputs|::CarriedOffer { specialization_machine_id: 3u64 };
+    let c1: |inputs|::CarriedOffer = |inputs|::CarriedOffer { specialization_machine_id: 99u64 };
+    let c2: |inputs|::CarriedOffer = |inputs|::CarriedOffer { specialization_machine_id: 1u64 };
+    let c3: |inputs|::CarriedOffer = |inputs|::CarriedOffer { specialization_machine_id: 3u64 };
+    let carried: [|inputs|::CarriedOffer; 4] = [c0, c1, c2, c3];
+
+    let e: |inputs|::MachineInputRow = |inputs|::empty_input_row();
+    mutable table: [|inputs|::MachineInputRow; 3] = [e, e, e];
+    let prep: |inputs|::PrepareSummary = |inputs|::prepare_machine_inputs(3u64, @authored[..], 3u64, @reqs[..], 2u64, @carried[..], 4u64, @mutable table[..]);
+    // Exact linear visits: 3 (init) + 3 (authored) + 2 (reqs) + 4 (carried) = 12.
+    expect_true(prep.machine_count == 3u64);
+    expect_true(prep.association_visits == 12u64);
+
+    let r1: |inputs|::InputLookup = |inputs|::lookup_machine_input(@table[..], 3u64, 1u64);
+    expect_true(r1.found == 1u8);
+    expect_true(r1.row.branch_start == 0u64);
+    expect_true(r1.row.branch_len == 2u64);
+    expect_true(r1.row.has_carried == 1u8);
+    expect_true(r1.row.carried_index == 2u64);
+    expect_true(r1.row.requirement == 0u8);
+
+    let r2: |inputs|::InputLookup = |inputs|::lookup_machine_input(@table[..], 3u64, 2u64);
+    expect_true(r2.found == 1u8);
+    expect_true(r2.row.branch_len == 0u64);
+    expect_true(r2.row.has_carried == 0u8);
+    expect_true(r2.row.requirement == 1u8);
+
+    let r3: |inputs|::InputLookup = |inputs|::lookup_machine_input(@table[..], 3u64, 3u64);
+    expect_true(r3.found == 1u8);
+    expect_true(r3.row.branch_start == 2u64);
+    expect_true(r3.row.branch_len == 1u64);
+    expect_true(r3.row.has_carried == 1u8);
+    expect_true(r3.row.carried_index == 0u64);
+    expect_true(r3.row.requirement == 0u8);
+
+    let r99: |inputs|::InputLookup = |inputs|::lookup_machine_input(@table[..], 3u64, 99u64);
+    expect_true(r99.found == 0u8);
+}

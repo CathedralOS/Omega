@@ -1,0 +1,8 @@
+use obligations_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_obligations" };
+    _ = builder.tests.group::<|test|::Stage06ObligationsTests::run>();
+}
