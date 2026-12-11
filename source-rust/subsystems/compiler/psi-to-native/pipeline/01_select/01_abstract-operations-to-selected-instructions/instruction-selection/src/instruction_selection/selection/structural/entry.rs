@@ -456,5 +456,6 @@ fn store_home_range(
         value,
         displacement,
         width,
+        Default::default(),
     )
 }

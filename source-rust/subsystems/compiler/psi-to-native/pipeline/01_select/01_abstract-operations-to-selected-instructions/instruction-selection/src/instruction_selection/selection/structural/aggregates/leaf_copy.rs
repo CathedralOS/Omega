@@ -1064,6 +1064,7 @@ fn copy_from_fragments(
             value,
             displacement,
             width,
+            Default::default(),
         )?;
     }
     Ok(())
