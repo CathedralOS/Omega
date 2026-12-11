@@ -318,9 +318,7 @@ public machine validate_signature_shapes(
     params: @[|voc|::ValueShape],
     has_result: bool,
     result: |voc|::ValueShape
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition has_result && borrowed_class(result.class_kind) {
         true -> PLAN_ERR_BORROWED_RESULT,
         _ -> {
@@ -414,17 +412,17 @@ public machine validate_signature_shapes(
     machine check_params(
         policy: u8,
         params: @[|voc|::ValueShape],
-        i: u64
+        param_index: u64
     ) -> u8
-        requires i <= params.length
-        terminates?
+        requires param_index <= params.length
+        terminates by params.length - param_index
     {
-        transition i < params.length {
+        transition param_index < params.length {
             true -> {
-                let err: u8 = check_one(policy, params[i]);
+                let err: u8 = check_one(policy, params[param_index]);
                 transition err != PLAN_OK {
                     true -> err,
-                    _ -> check_params(policy, params, i + 1u64)
+                    _ -> check_params(policy, params, param_index + 1u64)
                 }
             },
             _ -> PLAN_OK
@@ -439,9 +437,7 @@ public machine validate_value_placement(
     locations: @[|voc|::ValueLocation],
     architecture: u8,
     scratch: @mutable [ByteInterval]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition borrowed_class(shape.class_kind) {
         true -> {
             transition locations.length != 1u64 {
@@ -463,9 +459,7 @@ public machine validate_value_placement(
         locations: @[|voc|::ValueLocation],
         architecture: u8,
         scratch: @mutable [ByteInterval]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition locations.length > scratch.length {
             true -> PLAN_ERR_BUFFER_OVERFLOW,
             _ -> {
@@ -473,7 +467,7 @@ public machine validate_value_placement(
                 transition err != PLAN_OK {
                     true -> err,
                     _ -> {
-                        sort_intervals(scratch, locations.length, 1u64);
+                        sort_intervals_if_needed(scratch, locations.length);
                         check_coverage(scratch, locations.length, shape.byte_size, 0u64, 0u32)
                     }
                 }
@@ -484,19 +478,31 @@ public machine validate_value_placement(
     machine done() {
     }
 
+    machine sort_intervals_if_needed(
+        buf: @mutable [ByteInterval],
+        len: u64
+    )
+        requires len <= buf.length
+    {
+        transition len > 1u64 {
+            true -> sort_intervals(buf, len, 1u64),
+            _ -> done()
+        }
+    }
+
     machine collect_ranges(
         shape: |voc|::ValueShape,
         locations: @[|voc|::ValueLocation],
         architecture: u8,
         scratch: @mutable [ByteInterval],
-        i: u64
+        location_index: u64
     ) -> u8
-        requires locations.length <= scratch.length && i <= locations.length
-        terminates?
+        requires locations.length <= scratch.length && location_index <= locations.length
+        terminates by locations.length - location_index
     {
-        transition i < locations.length {
+        transition location_index < locations.length {
             true -> {
-                let loc: |voc|::ValueLocation = locations[i];
+                let loc: |voc|::ValueLocation = locations[location_index];
                 let err: u8 = check_one_loc(shape, loc, architecture);
                 transition err != PLAN_OK {
                     true -> err,
@@ -509,8 +515,8 @@ public machine validate_value_placement(
                         transition !end_chk.ok || (loc.byte_size == 0u32 && !borrowed_class(shape.class_kind)) || end_chk.value > shape.byte_size {
                             true -> PLAN_ERR_EXCEEDS_SHAPE,
                             _ -> {
-                                scratch[i] = ByteInterval { start: v_off, end: end_chk.value };
-                                collect_ranges(shape, locations, architecture, scratch, i + 1u64)
+                                scratch[location_index] = ByteInterval { start: v_off, end: end_chk.value };
+                                collect_ranges(shape, locations, architecture, scratch, location_index + 1u64)
                             }
                         }
                     }
@@ -586,16 +592,16 @@ public machine validate_value_placement(
     machine sort_intervals(
         buf: @mutable [ByteInterval],
         len: u64,
-        i: u64
+        interval_index: u64
     )
-        requires len <= buf.length
-        terminates?
+        requires len <= buf.length && interval_index <= len
+        terminates by len - interval_index
     {
-        transition i < len {
+        transition interval_index < len {
             true -> {
-                let key: ByteInterval = buf[i];
-                insert_interval(buf, key, i);
-                sort_intervals(buf, len, i + 1u64)
+                let key: ByteInterval = buf[interval_index];
+                insert_interval(buf, key, interval_index);
+                sort_intervals(buf, len, interval_index + 1u64)
             },
             _ -> done()
         }
@@ -604,21 +610,21 @@ public machine validate_value_placement(
     machine insert_interval(
         buf: @mutable [ByteInterval],
         key: ByteInterval,
-        j: u64
+        shift_index: u64
     )
-        requires j < buf.length
-        terminates?
+        requires shift_index < buf.length
+        terminates by shift_index
     {
-        transition j > 0u64 {
+        transition shift_index > 0u64 {
             true -> {
-                let prev: ByteInterval = buf[j - 1u64];
+                let prev: ByteInterval = buf[shift_index - 1u64];
                 transition prev.start > key.start || (prev.start == key.start && prev.end > key.end) {
                     true -> {
-                        buf[j] = prev;
-                        insert_interval(buf, key, j - 1u64)
+                        buf[shift_index] = prev;
+                        insert_interval(buf, key, shift_index - 1u64)
                     },
                     _ -> {
-                        buf[j] = key;
+                        buf[shift_index] = key;
                     }
                 }
             },
@@ -632,21 +638,21 @@ public machine validate_value_placement(
         buf: @[ByteInterval],
         len: u64,
         target_bytes: u32,
-        i: u64,
+        interval_index: u64,
         covered: u32
     ) -> u8
-        requires len <= buf.length && i <= len
-        terminates?
+        requires len <= buf.length && interval_index <= len
+        terminates by len - interval_index
     {
-        transition i < len {
+        transition interval_index < len {
             true -> {
-                let iv: ByteInterval = buf[i];
+                let iv: ByteInterval = buf[interval_index];
                 transition iv.start < covered {
                     true -> PLAN_ERR_OVERLAPPING_SOURCE_BYTES,
                     _ -> {
                         transition iv.start != covered {
                             true -> PLAN_ERR_INCOMPLETE_SOURCE_BYTES,
-                            _ -> check_coverage(buf, len, target_bytes, i + 1u64, iv.end)
+                            _ -> check_coverage(buf, len, target_bytes, interval_index + 1u64, iv.end)
                         }
                     }
                 }
@@ -675,9 +681,7 @@ public machine validate_call_plan_structure(
     sig_result: |voc|::ValueShape,
     scratch_ranges: @mutable [ByteInterval],
     scratch_stack: @mutable [ByteInterval]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition plan_params.length != sig_params.length {
         true -> PLAN_ERR_PARAM_COUNT_MISMATCH,
         _ -> {
@@ -720,17 +724,17 @@ public machine validate_call_plan_structure(
         count: u64,
         start: u32,
         end: u32,
-        i: u64
+        range_index: u64
     ) -> bool
-        requires count <= ranges.length && i <= count
-        terminates?
+        requires count <= ranges.length && range_index <= count
+        terminates by count - range_index
     {
-        transition i < count {
+        transition range_index < count {
             true -> {
-                let prior: ByteInterval = ranges[i];
+                let prior: ByteInterval = ranges[range_index];
                 transition start < prior.end && prior.start < end {
                     true -> true,
-                    _ -> has_stack_overlap(ranges, count, start, end, i + 1u64)
+                    _ -> has_stack_overlap(ranges, count, start, end, range_index + 1u64)
                 }
             },
             _ -> false
@@ -744,7 +748,6 @@ public machine validate_call_plan_structure(
         end: u32
     ) -> ValLoopState
         requires st.stack_count <= scratch_stack.length
-        terminates?
     {
         transition has_stack_overlap(scratch_stack, st.stack_count, start, end, 0u64) {
             true -> ValLoopState {
@@ -776,15 +779,15 @@ public machine validate_call_plan_structure(
         stack_alignment: u16,
         locs: @[|voc|::ValueLocation],
         scratch_stack: @mutable [ByteInterval],
-        j: u64,
+        location_index: u64,
         st: ValLoopState
     ) -> ValLoopState
-        requires j <= locs.length && st.stack_count <= scratch_stack.length
-        terminates?
+        requires location_index <= locs.length && st.stack_count <= scratch_stack.length
+        terminates by locs.length - location_index
     {
-        transition j < locs.length {
+        transition location_index < locs.length {
             true -> {
-                let loc: |voc|::ValueLocation = locs[j];
+                let loc: |voc|::ValueLocation = locs[location_index];
                 let next_st: ValLoopState = track_one_loc(stack_alignment, loc, scratch_stack, st);
                 transition next_st.error != PLAN_OK {
                     true -> next_st,
@@ -795,7 +798,7 @@ public machine validate_call_plan_structure(
                                     regs: next_st.regs,
                                     stack_count: scratch_stack.length
                                 },
-                            _ -> track_param_locs(stack_alignment, locs, scratch_stack, j + 1u64, next_st)
+                            _ -> track_param_locs(stack_alignment, locs, scratch_stack, location_index + 1u64, next_st)
                         }
                     }
                 }
@@ -811,7 +814,6 @@ public machine validate_call_plan_structure(
         st: ValLoopState
     ) -> ValLoopState
         requires st.stack_count <= scratch_stack.length
-        terminates?
     {
         transition loc.kind {
             0u8 -> {
@@ -850,7 +852,6 @@ public machine validate_call_plan_structure(
         st: ValLoopState
     ) -> ValLoopState
         requires st.stack_count <= scratch_stack.length
-        terminates?
     {
         let ptr_st: ValLoopState = track_ptr(loc, scratch_stack, st);
         transition ptr_st.error != PLAN_OK {
@@ -900,7 +901,6 @@ public machine validate_call_plan_structure(
         st: ValLoopState
     ) -> ValLoopState
         requires st.stack_count <= scratch_stack.length
-        terminates?
     {
         transition loc.pointer_kind == |voc|::INDIR_PTR_REGISTER {
             true -> {
@@ -939,30 +939,27 @@ public machine validate_call_plan_structure(
         loc_pool: @[|voc|::ValueLocation],
         scratch_ranges: @mutable [ByteInterval],
         scratch_stack: @mutable [ByteInterval],
-        i: u64,
+        param_index: u64,
         st: ValLoopState
     ) -> ValLoopState
-        requires plan_params.length == sig_params.length && i <= plan_params.length && st.stack_count <= scratch_stack.length
-        terminates?
+        requires plan_params.length == sig_params.length && param_index <= plan_params.length && st.stack_count <= scratch_stack.length
+        terminates by plan_params.length - param_index
     {
-        transition i < plan_params.length {
+        transition param_index < plan_params.length {
             true -> {
-                let p: |pi|::PlacementRef = plan_params[i];
-                transition !|voc|::shape_eq(p.shape, sig_params[i]) {
+                let p: |pi|::PlacementRef = plan_params[param_index];
+                transition !|voc|::shape_eq(p.shape, sig_params[param_index]) {
                     true -> ValLoopState {
                             error: PLAN_ERR_PARAM_SHAPE_MISMATCH,
                             regs: st.regs,
                             stack_count: st.stack_count
                         },
                     _ -> {
-                        transition p.locations.start > p.locations.end || p.locations.end > loc_pool.length {
-                            true -> ValLoopState {
-                                    error: PLAN_ERR_INVALID_LOC_RANGE,
-                                    regs: st.regs,
-                                    stack_count: st.stack_count
-                                },
-                            _ -> {
-                                let locs: @[|voc|::ValueLocation] = loc_pool[p.locations.start..p.locations.end];
+                        let start_index: u64 = p.locations.start;
+                        let end_index: u64 = p.locations.end;
+                        transition start_index <= end_index && end_index <= loc_pool.length {
+                            true -> {
+                                let locs: @[|voc|::ValueLocation] = loc_pool[start_index..end_index];
                                 let verr: u8 = validate_value_placement(p.shape, locs, arch, scratch_ranges);
                                 transition verr != PLAN_OK {
                                     true -> ValLoopState { error: verr, regs: st.regs, stack_count: st.stack_count },
@@ -987,7 +984,7 @@ public machine validate_call_plan_structure(
                                                             loc_pool,
                                                             scratch_ranges,
                                                             scratch_stack,
-                                                            i + 1u64,
+                                                            param_index + 1u64,
                                                             next_st
                                                         )
                                                 }
@@ -995,7 +992,12 @@ public machine validate_call_plan_structure(
                                         }
                                     }
                                 }
-                            }
+                            },
+                            _ -> ValLoopState {
+                                    error: PLAN_ERR_INVALID_LOC_RANGE,
+                                    regs: st.regs,
+                                    stack_count: st.stack_count
+                                }
                         }
                     }
                 }
@@ -1007,17 +1009,18 @@ public machine validate_call_plan_structure(
     machine check_clobbers(
         clobbers: @[|na|::MachineRegister],
         arch: u8,
-        i: u64
+        clobber_index: u64
     ) -> u8
-        requires i <=
+        requires clobber_index <=
         clobbers.length
-        terminates?
+        terminates by
+        clobbers.length - clobber_index
     {
-        transition i < clobbers.length {
+        transition clobber_index < clobbers.length {
             true -> {
-                transition reg_arch(clobbers[i]) != arch {
+                transition reg_arch(clobbers[clobber_index]) != arch {
                     true -> PLAN_ERR_CLOBBER_ARCH_MISMATCH,
-                    _ -> check_clobbers(clobbers, arch, i + 1u64)
+                    _ -> check_clobbers(clobbers, arch, clobber_index + 1u64)
                 }
             },
             _ -> PLAN_OK
@@ -1032,9 +1035,7 @@ public machine validate_call_plan_structure(
         ordinary_clobbers: @[|na|::MachineRegister],
         entry_control: |voc|::EntryControl,
         scratch_ranges: @mutable [ByteInterval]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let rerr: u8 = check_result(arch, plan_has_result, plan_result, loc_pool, scratch_ranges);
         transition rerr != PLAN_OK {
             true -> rerr,
@@ -1059,14 +1060,14 @@ public machine validate_call_plan_structure(
         plan_result: |pi|::PlacementRef,
         loc_pool: @[|voc|::ValueLocation],
         scratch_ranges: @mutable [ByteInterval]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition plan_has_result {
             true -> {
-                transition plan_result.locations.start > plan_result.locations.end || plan_result.locations.end > loc_pool.length {
-                    true -> PLAN_ERR_INVALID_LOC_RANGE,
-                    _ -> validate_value_placement(plan_result.shape, loc_pool[plan_result.locations.start..plan_result.locations.end], arch, scratch_ranges)
+                let start_index: u64 = plan_result.locations.start;
+                let end_index: u64 = plan_result.locations.end;
+                transition start_index <= end_index && end_index <= loc_pool.length {
+                    true -> validate_value_placement(plan_result.shape, loc_pool[start_index..end_index], arch, scratch_ranges),
+                    _ -> PLAN_ERR_INVALID_LOC_RANGE
                 }
             },
             _ -> PLAN_OK
@@ -1206,15 +1207,14 @@ machine append_reg_fragments(
     use_result_int: bool,
     shape: |voc|::ValueShape,
     fragment_bytes: u32,
-    first_idx: u64,
+    first_register_index: u64,
     locs_out: @mutable [|voc|::ValueLocation],
     loc_len: u64
 ) -> LocAppendResult
-    requires fragment_bytes > 0u32 && first_idx <= 1024u64 && loc_len <= locs_out.length
-    terminates?
+    requires fragment_bytes > 0u32 && first_register_index <= 1024u64 && loc_len <= locs_out.length
 {
     let count: u32 = u32_div_ceil(shape.byte_size, fragment_bytes);
-    walk(policy, use_float, use_result_int, shape.byte_size, fragment_bytes, first_idx, count, 0u32, locs_out, loc_len)
+    walk(policy, use_float, use_result_int, shape.byte_size, fragment_bytes, first_register_index, count, 0u32, locs_out, loc_len)
 
     machine walk(
         policy: u8,
@@ -1222,16 +1222,16 @@ machine append_reg_fragments(
         use_result_int: bool,
         total_bytes: u32,
         fragment_bytes: u32,
-        first_idx: u64,
+        first_register_index: u64,
         count: u32,
-        frag: u32,
+        fragment_index: u32,
         locs_out: @mutable [|voc|::ValueLocation],
         loc_len: u64
     ) -> LocAppendResult
-        requires fragment_bytes > 0u32 && first_idx <= 1024u64 && frag <= count && loc_len <= locs_out.length
-        terminates?
+        requires fragment_bytes > 0u32 && first_register_index <= 1024u64 && fragment_index <= count && loc_len <= locs_out.length
+        terminates by count - fragment_index
     {
-        transition frag < count {
+        transition fragment_index < count {
             true -> {
                 transition loc_len >= locs_out.length {
                     true -> LocAppendResult {
@@ -1240,7 +1240,7 @@ machine append_reg_fragments(
                             next_stack_off: 0u32
                         },
                     _ -> {
-                        let off_u64: u64 = (frag as u64) * (fragment_bytes as u64);
+                        let off_u64: u64 = (fragment_index as u64) * (fragment_bytes as u64);
                         transition off_u64 >= (total_bytes as u64) {
                             true -> LocAppendResult {
                                     error: PLAN_ERR_EXCEEDS_SHAPE,
@@ -1251,10 +1251,21 @@ machine append_reg_fragments(
                                 let v_off: u32 = off_u64 as u32;
                                 let rem_u64: u64 = (total_bytes as u64) - off_u64;
                                 let sz: u32 = u32_min(rem_u64 as u32, fragment_bytes);
-                                let idx_u64: u64 = first_idx + (frag as u64);
-                                let reg: |na|::MachineRegister = pick_reg(policy, use_float, use_result_int, idx_u64);
+                                let register_index: u64 = first_register_index + (fragment_index as u64);
+                                let reg: |na|::MachineRegister = pick_reg(policy, use_float, use_result_int, register_index);
                                 locs_out[loc_len] = |voc|::loc_register(reg, v_off, sz);
-                                walk(policy, use_float, use_result_int, total_bytes, fragment_bytes, first_idx, count, frag + 1u32, locs_out, loc_len + 1u64)
+                                walk(
+                                    policy,
+                                    use_float,
+                                    use_result_int,
+                                    total_bytes,
+                                    fragment_bytes,
+                                    first_register_index,
+                                    count,
+                                    fragment_index + 1u32,
+                                    locs_out,
+                                    loc_len + 1u64
+                                )
                             }
                         }
                     }
@@ -1268,17 +1279,17 @@ machine append_reg_fragments(
         policy: u8,
         use_float: bool,
         use_result_int: bool,
-        idx: u64
+        register_index: u64
     ) -> |na|::MachineRegister {
         transition use_float {
             true -> {
-                let idx8: u8 = (idx & 255u64) as u8;
+                let idx8: u8 = (register_index & 255u64) as u8;
                 bank_float_reg(policy, idx8)
             },
             _ -> {
                 transition use_result_int {
-                    true -> bank_int_result_reg(policy, idx),
-                    _ -> bank_int_reg(policy, idx)
+                    true -> bank_int_result_reg(policy, register_index),
+                    _ -> bank_int_reg(policy, register_index)
                 }
             }
         }
@@ -1292,7 +1303,6 @@ machine spill_integer_fragments(
     loc_len: u64
 ) -> LocAppendResult
     requires loc_len <= locs_out.length
-    terminates?
 {
     let align_req: u32 = u16_clamp(shape.alignment, 8u16, 16u16) as u32;
     let first_chk: U32Checked = u32_align_up(stack_off, align_req);
@@ -1333,14 +1343,14 @@ machine spill_integer_fragments(
         end_off: u32,
         total_bytes: u32,
         frags: u32,
-        frag: u32,
+        fragment_index: u32,
         locs_out: @mutable [|voc|::ValueLocation],
         loc_len: u64
     ) -> LocAppendResult
-        requires frag <= frags && loc_len <= locs_out.length
-        terminates?
+        requires fragment_index <= frags && loc_len <= locs_out.length
+        terminates by frags - fragment_index
     {
-        transition frag < frags {
+        transition fragment_index < frags {
             true -> {
                 transition loc_len >= locs_out.length {
                     true -> LocAppendResult {
@@ -1349,7 +1359,7 @@ machine spill_integer_fragments(
                             next_stack_off: end_off
                         },
                     _ -> {
-                        let off_u64: u64 = (frag as u64) * 8u64;
+                        let off_u64: u64 = (fragment_index as u64) * 8u64;
                         transition off_u64 >= (total_bytes as u64) {
                             true -> LocAppendResult {
                                     error: PLAN_ERR_STACK_EXTENT_OVERFLOW,
@@ -1369,7 +1379,7 @@ machine spill_integer_fragments(
                                         let rem_u64: u64 = (total_bytes as u64) - off_u64;
                                         let sz: u32 = u32_min(rem_u64 as u32, 8u32);
                                         locs_out[loc_len] = |voc|::loc_stack(s_chk.value, v_off, sz, 8u16);
-                                        walk(first, end_off, total_bytes, frags, frag + 1u32, locs_out, loc_len + 1u64)
+                                        walk(first, end_off, total_bytes, frags, fragment_index + 1u32, locs_out, loc_len + 1u64)
                                     }
                                 }
                             }
@@ -1395,7 +1405,6 @@ machine reserve_indirect_copies(
     stack_alignment: u16
 ) -> u8
     requires param_count <= params_out.length
-    terminates?
 {
     walk(params_out, param_count, locs_out, stack_off, fixed_16_align, stack_alignment, 0u64)
 
@@ -1406,14 +1415,14 @@ machine reserve_indirect_copies(
         stack_off: u32,
         fixed_16_align: bool,
         stack_alignment: u16,
-        i: u64
+        param_index: u64
     ) -> u8
-        requires param_count <= params_out.length && i <= param_count
-        terminates?
+        requires param_count <= params_out.length && param_index <= param_count
+        terminates by param_count - param_index
     {
-        transition i < param_count {
+        transition param_index < param_count {
             true -> {
-                let p: |pi|::PlacementRef = params_out[i];
+                let p: |pi|::PlacementRef = params_out[param_index];
                 transition p.locations.start < p.locations.end && p.locations.end - p.locations.start == 1u64 && p.locations.start < locs_out.length {
                     true -> {
                         let loc: |voc|::ValueLocation = locs_out[p.locations.start];
@@ -1463,7 +1472,7 @@ machine reserve_indirect_copies(
                                                                             s2.value,
                                                                             fixed_16_align,
                                                                             stack_alignment,
-                                                                            i + 1u64
+                                                                            param_index + 1u64
                                                                         )
                                                                 }
                                                             }
@@ -1471,15 +1480,15 @@ machine reserve_indirect_copies(
                                                     }
                                                 }
                                             },
-                                            _ -> walk(params_out, param_count, locs_out, al_chk.value, fixed_16_align, stack_alignment, i + 1u64)
+                                            _ -> walk(params_out, param_count, locs_out, al_chk.value, fixed_16_align, stack_alignment, param_index + 1u64)
                                         }
                                     }
                                 }
                             },
-                            _ -> walk(params_out, param_count, locs_out, stack_off, fixed_16_align, stack_alignment, i + 1u64)
+                            _ -> walk(params_out, param_count, locs_out, stack_off, fixed_16_align, stack_alignment, param_index + 1u64)
                         }
                     },
-                    _ -> walk(params_out, param_count, locs_out, stack_off, fixed_16_align, stack_alignment, i + 1u64)
+                    _ -> walk(params_out, param_count, locs_out, stack_off, fixed_16_align, stack_alignment, param_index + 1u64)
                 }
             },
             _ -> PLAN_OK
@@ -1494,7 +1503,6 @@ machine emit_result_placement(
     loc_len: u64
 ) -> LocAppendResult
     requires loc_len <= locs_out.length
-    terminates?
 {
     transition shape.byte_size == 0u32 {
         true -> LocAppendResult { error: PLAN_OK, next_loc_len: loc_len, next_stack_off: 0u32 },
@@ -1508,7 +1516,6 @@ machine emit_result_placement(
         loc_len: u64
     ) -> LocAppendResult
         requires loc_len <= locs_out.length
-        terminates?
     {
         transition shape.class_kind {
             0u8 -> emit_int_result(policy, shape, locs_out, loc_len),
@@ -1553,7 +1560,6 @@ machine emit_result_placement(
         loc_len: u64
     ) -> LocAppendResult
         requires loc_len <= locs_out.length
-        terminates?
     {
         transition policy == |voc|::POLICY_MICROSOFT_X64 {
             true -> {
@@ -1655,7 +1661,6 @@ machine eval_microsoft_x64(
     clobbers_out: @mutable [|na|::MachineRegister]
 ) -> CallPlanSummary
     requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64
-    terminates?
 {
     let indirect_res: bool = has_sig_result && sig_result.byte_size != 0u32 && sig_result.class_kind == |voc|::VAL_CLASS_INTEGER && sig_result.byte_size != 1u32
         && sig_result.byte_size != 2u32 && sig_result.byte_size != 4u32 && sig_result.byte_size != 8u32;
@@ -1696,22 +1701,26 @@ machine eval_microsoft_x64(
     machine walk(
         sig_params: @[|voc|::ValueShape],
         slot_base: u64,
-        i: u64,
+        param_index: u64,
         rt_idx: u64,
         params_out: @mutable [|pi|::PlacementRef],
         locs_out: @mutable [|voc|::ValueLocation],
         loc_len: u64
     ) -> SplitState
-        requires sig_params.length <= params_out.length && slot_base <= 1u64 && i <= sig_params.length && rt_idx <= i && loc_len <= locs_out.length
-        terminates?
+        requires sig_params.length <= params_out.length
+            && slot_base <= 1u64
+            && param_index <= sig_params.length
+            && rt_idx <= param_index
+            && loc_len <= locs_out.length
+        terminates by sig_params.length - param_index
     {
-        transition i < sig_params.length {
+        transition param_index < sig_params.length {
             true -> {
-                let shape: |voc|::ValueShape = sig_params[i];
+                let shape: |voc|::ValueShape = sig_params[param_index];
                 transition is_zst_by_value(shape) {
                     true -> {
-                        params_out[i] = empty_placement(shape, loc_len);
-                        walk(sig_params, slot_base, i + 1u64, rt_idx, params_out, locs_out, loc_len)
+                        params_out[param_index] = empty_placement(shape, loc_len);
+                        walk(sig_params, slot_base, param_index + 1u64, rt_idx, params_out, locs_out, loc_len)
                     },
                     _ -> {
                         transition shape.class_kind == |voc|::VAL_CLASS_HFA || shape.class_kind == |voc|::VAL_CLASS_SYSV_AGGREGATE {
@@ -1747,11 +1756,11 @@ machine eval_microsoft_x64(
                                                     && shape.byte_size != 1u32 && shape.byte_size != 2u32 && shape.byte_size != 4u32 && shape.byte_size != 8u32);
                                                 let loc: |voc|::ValueLocation = build_msx64_loc(shape, slot, is_indir);
                                                 locs_out[loc_len] = loc;
-                                                params_out[i] = |pi|::PlacementRef {
+                                                params_out[param_index] = |pi|::PlacementRef {
                                                     shape: shape,
                                                     locations: |pi|::SliceRange { start: loc_len, end: loc_len + 1u64 }
                                                 };
-                                                walk(sig_params, slot_base, i + 1u64, rt_idx + 1u64, params_out, locs_out, loc_len + 1u64)
+                                                walk(sig_params, slot_base, param_index + 1u64, rt_idx + 1u64, params_out, locs_out, loc_len + 1u64)
                                             }
                                         }
                                     }
@@ -1809,7 +1818,6 @@ machine eval_microsoft_x64(
         clobbers_out: @mutable [|na|::MachineRegister]
     ) -> CallPlanSummary
         requires loc_len <= locs_out.length && clobbers_out.length >= 42u64
-        terminates?
     {
         let clob_n: u64 = |voc|::policy_ordinary_clobbers(|voc|::POLICY_MICROSOFT_X64, clobbers_out);
         let ctrl: |voc|::EntryControl = |voc|::EntryControl {
@@ -1923,7 +1931,6 @@ machine eval_split_bank(
     clobbers_out: @mutable [|na|::MachineRegister]
 ) -> CallPlanSummary
     requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64
-    terminates?
 {
     let init_int: u64 = match policy == |voc|::POLICY_SYSTEM_V_AMD64 && has_sig_result && sig_result.class_kind == |voc|::VAL_CLASS_INTEGER && sig_result.byte_size > 16u32 {
         true -> 1u64,
@@ -1962,21 +1969,21 @@ machine eval_split_bank(
     machine walk(
         policy: u8,
         sig_params: @[|voc|::ValueShape],
-        i: u64,
+        param_index: u64,
         st: SplitState,
         params_out: @mutable [|pi|::PlacementRef],
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
-        requires sig_params.length <= params_out.length && i <= sig_params.length && st.loc_len <= locs_out.length
-        terminates?
+        requires sig_params.length <= params_out.length && param_index <= sig_params.length && st.loc_len <= locs_out.length
+        terminates by sig_params.length - param_index
     {
-        transition i < sig_params.length {
+        transition param_index < sig_params.length {
             true -> {
-                let shape: |voc|::ValueShape = sig_params[i];
+                let shape: |voc|::ValueShape = sig_params[param_index];
                 transition is_zst_by_value(shape) {
                     true -> {
-                        params_out[i] = empty_placement(shape, st.loc_len);
-                        walk(policy, sig_params, i + 1u64, st, params_out, locs_out)
+                        params_out[param_index] = empty_placement(shape, st.loc_len);
+                        walk(policy, sig_params, param_index + 1u64, st, params_out, locs_out)
                     },
                     _ -> {
                         let start_loc: u64 = st.loc_len;
@@ -1994,11 +2001,11 @@ machine eval_split_bank(
                                             loc_len: locs_out.length
                                         },
                                     _ -> {
-                                        params_out[i] = |pi|::PlacementRef {
+                                        params_out[param_index] = |pi|::PlacementRef {
                                             shape: shape,
                                             locations: |pi|::SliceRange { start: start_loc, end: nst.loc_len }
                                         };
-                                        walk(policy, sig_params, i + 1u64, nst, params_out, locs_out)
+                                        walk(policy, sig_params, param_index + 1u64, nst, params_out, locs_out)
                                     }
                                 }
                             }
@@ -2017,7 +2024,6 @@ machine eval_split_bank(
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
         requires st.loc_len <= locs_out.length
-        terminates?
     {
         transition borrowed_class(shape.class_kind) {
             true -> place_indirect(policy, shape, st, locs_out),
@@ -2071,7 +2077,6 @@ machine eval_split_bank(
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
         requires st.loc_len <= locs_out.length
-        terminates?
     {
         let i0: u64 = match shape.aux_a == |voc|::SYSV_EIGHTBYTE_INTEGER {
             true -> 1u64,
@@ -2156,7 +2161,6 @@ machine eval_split_bank(
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
         requires st.loc_len <= locs_out.length
-        terminates?
     {
         let is_flt: bool = shape.class_kind == |voc|::VAL_CLASS_FLOAT || shape.class_kind == |voc|::VAL_CLASS_VECTOR128 || shape.class_kind == |voc|::VAL_CLASS_HFA;
         let members: u8 = match shape.class_kind == |voc|::VAL_CLASS_HFA {
@@ -2215,7 +2219,6 @@ machine eval_split_bank(
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
         requires st.loc_len <= locs_out.length
-        terminates?
     {
         transition !is_flt && shape.byte_size > 16u32 {
             true -> {
@@ -2249,7 +2252,6 @@ machine eval_split_bank(
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
         requires st.loc_len <= locs_out.length
-        terminates?
     {
         let cap: u64 = bank_int_count(policy);
         let reg_count: u64 = u32_div_ceil(shape.byte_size, 8u32) as u64;
@@ -2295,7 +2297,6 @@ machine eval_split_bank(
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
         requires st.loc_len <= locs_out.length
-        terminates?
     {
         let cap: u64 = bank_int_count(policy);
         transition is_flt && policy == |voc|::POLICY_SYSTEM_V_AMD64 {
@@ -2404,7 +2405,6 @@ machine eval_split_bank(
         clobbers_out: @mutable [|na|::MachineRegister]
     ) -> CallPlanSummary
         requires loc_len <= locs_out.length && clobbers_out.length >= 42u64
-        terminates?
     {
         let clob_n: u64 = |voc|::policy_ordinary_clobbers(policy, clobbers_out);
         let ctrl: |voc|::EntryControl = |voc|::EntryControl {
@@ -2462,7 +2462,6 @@ machine eval_syscall(
     clobbers_out: @mutable [|na|::MachineRegister]
 ) -> CallPlanSummary
     requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64
-    terminates?
 {
     let st: SplitState = walk(policy, sig_params, 0u64, 0u64, params_out, locs_out, 0u64);
     transition st.error != PLAN_OK {
@@ -2478,22 +2477,22 @@ machine eval_syscall(
     machine walk(
         policy: u8,
         sig_params: @[|voc|::ValueShape],
-        i: u64,
+        param_index: u64,
         used_words: u64,
         params_out: @mutable [|pi|::PlacementRef],
         locs_out: @mutable [|voc|::ValueLocation],
         loc_len: u64
     ) -> SplitState
-        requires sig_params.length <= params_out.length && i <= sig_params.length && loc_len <= locs_out.length
-        terminates?
+        requires sig_params.length <= params_out.length && param_index <= sig_params.length && loc_len <= locs_out.length
+        terminates by sig_params.length - param_index
     {
-        transition i < sig_params.length {
+        transition param_index < sig_params.length {
             true -> {
-                let shape: |voc|::ValueShape = sig_params[i];
+                let shape: |voc|::ValueShape = sig_params[param_index];
                 transition is_zst_by_value(shape) {
                     true -> {
-                        params_out[i] = empty_placement(shape, loc_len);
-                        walk(policy, sig_params, i + 1u64, used_words, params_out, locs_out, loc_len)
+                        params_out[param_index] = empty_placement(shape, loc_len);
+                        walk(policy, sig_params, param_index + 1u64, used_words, params_out, locs_out, loc_len)
                     },
                     _ -> {
                         transition shape.class_kind != |voc|::VAL_CLASS_INTEGER {
@@ -2537,11 +2536,11 @@ machine eval_syscall(
                                                             loc_len: locs_out.length
                                                         },
                                                     _ -> {
-                                                        params_out[i] = |pi|::PlacementRef {
+                                                        params_out[param_index] = |pi|::PlacementRef {
                                                             shape: shape,
                                                             locations: |pi|::SliceRange { start: loc_len, end: ar.next_loc_len }
                                                         };
-                                                        walk(policy, sig_params, i + 1u64, used_words + wc, params_out, locs_out, ar.next_loc_len)
+                                                        walk(policy, sig_params, param_index + 1u64, used_words + wc, params_out, locs_out, ar.next_loc_len)
                                                     }
                                                 }
                                             }
@@ -2573,7 +2572,6 @@ machine eval_syscall(
         clobbers_out: @mutable [|na|::MachineRegister]
     ) -> CallPlanSummary
         requires loc_len <= locs_out.length && clobbers_out.length >= 42u64
-        terminates?
     {
         let clob_n: u64 = |voc|::policy_ordinary_clobbers(policy, clobbers_out);
         let num_reg: |na|::MachineRegister = match policy == |voc|::POLICY_LINUX_SYSCALL_AARCH64 {
@@ -2660,7 +2658,6 @@ machine eval_wasm(
     locs_out: @mutable [|voc|::ValueLocation]
 ) -> CallPlanSummary
     requires sig_params.length <= params_out.length
-    terminates?
 {
     let st: SplitState = walk(sig_params, 0u64, 0u32, params_out, locs_out, 0u64);
     transition st.error != PLAN_OK {
@@ -2675,22 +2672,22 @@ machine eval_wasm(
 
     machine walk(
         sig_params: @[|voc|::ValueShape],
-        i: u64,
+        param_index: u64,
         stack_off: u32,
         params_out: @mutable [|pi|::PlacementRef],
         locs_out: @mutable [|voc|::ValueLocation],
         loc_len: u64
     ) -> SplitState
-        requires sig_params.length <= params_out.length && i <= sig_params.length && loc_len <= locs_out.length
-        terminates?
+        requires sig_params.length <= params_out.length && param_index <= sig_params.length && loc_len <= locs_out.length
+        terminates by sig_params.length - param_index
     {
-        transition i < sig_params.length {
+        transition param_index < sig_params.length {
             true -> {
-                let shape: |voc|::ValueShape = sig_params[i];
+                let shape: |voc|::ValueShape = sig_params[param_index];
                 transition is_zst_by_value(shape) {
                     true -> {
-                        params_out[i] = empty_placement(shape, loc_len);
-                        walk(sig_params, i + 1u64, stack_off, params_out, locs_out, loc_len)
+                        params_out[param_index] = empty_placement(shape, loc_len);
+                        walk(sig_params, param_index + 1u64, stack_off, params_out, locs_out, loc_len)
                     },
                     _ -> {
                         let align_req: u32 = match borrowed_class(shape.class_kind) {
@@ -2748,11 +2745,11 @@ machine eval_wasm(
                                                             loc_len: locs_out.length
                                                         },
                                                     _ -> {
-                                                        params_out[i] = |pi|::PlacementRef {
+                                                        params_out[param_index] = |pi|::PlacementRef {
                                                             shape: shape,
                                                             locations: |pi|::SliceRange { start: loc_len, end: ar.next_loc_len }
                                                         };
-                                                        walk(sig_params, i + 1u64, end_chk.value, params_out, locs_out, ar.next_loc_len)
+                                                        walk(sig_params, param_index + 1u64, end_chk.value, params_out, locs_out, ar.next_loc_len)
                                                     }
                                                 }
                                             }
@@ -2864,7 +2861,6 @@ public machine evaluate_call_plan(
     scratch_stack: @mutable [ByteInterval]
 ) -> CallPlanSummary
     requires clobbers_out.length >= 42u64
-    terminates?
 {
     transition sig_params.length > params_out.length {
         true -> fail_summary(PLAN_ERR_BUFFER_OVERFLOW, policy),
@@ -2893,7 +2889,6 @@ public machine evaluate_call_plan(
         clobbers_out: @mutable [|na|::MachineRegister]
     ) -> CallPlanSummary
         requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64
-        terminates?
     {
         transition policy {
             0u8 -> eval_microsoft_x64(sig_params, has_sig_result, sig_result, params_out, locs_out, clobbers_out),
@@ -2919,9 +2914,7 @@ public machine evaluate_call_plan(
         clobbers_out: @[|na|::MachineRegister],
         scratch_ranges: @mutable [ByteInterval],
         scratch_stack: @mutable [ByteInterval]
-    ) -> CallPlanSummary
-        terminates?
-    {
+    ) -> CallPlanSummary {
         transition plan.param_count <= params_out.length && plan.loc_count <= locs_out.length && plan.clobber_count <= clobbers_out.length {
             true -> {
                 let verr: u8 = validate_call_plan_structure(

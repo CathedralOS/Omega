@@ -77,24 +77,22 @@ public data BoundaryEntryResult [copy] {
 
 public machine machine_state_for_registers(
     regs: @[|na|::MachineRegister]
-) -> |voc|::MachineStateSet
-    terminates?
-{
+) -> |voc|::MachineStateSet {
     walk(regs, 0u64, |voc|::mstate_set_empty())
 
     machine walk(
         regs: @[|na|::MachineRegister],
-        i: u64,
+        register_index: u64,
         acc: |voc|::MachineStateSet
     ) -> |voc|::MachineStateSet
-        requires i <= regs.length
-        terminates?
+        requires register_index <= regs.length
+        terminates by regs.length - register_index
     {
-        transition i < regs.length {
+        transition register_index < regs.length {
             true -> {
-                let st: u8 = |voc|::machine_state_for_register(regs[i]);
+                let st: u8 = |voc|::machine_state_for_register(regs[register_index]);
                 let bit: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(st) };
-                walk(regs, i + 1u64, |voc|::mstate_set_union(acc, bit))
+                walk(regs, register_index + 1u64, |voc|::mstate_set_union(acc, bit))
             },
             _ -> acc
         }
@@ -105,9 +103,7 @@ public machine state_footprint_report_fingerprint(
     hasher: @mutable |pi|::PlanHasher,
     registers: @[|na|::MachineRegister],
     machine_state: |voc|::MachineStateSet
-) -> u64
-    terminates?
-{
+) -> u64 {
     |pi|::ph_init(hasher);
     |pi|::ph_u8(hasher, 225u8);
     |pi|::ph_register_set(hasher, registers);
@@ -156,9 +152,7 @@ public machine validate_generated_entry_evidence(
     body_call_field: u32,
     reads_out: @mutable [|na|::MachineRegister],
     writes_out: @mutable [|na|::MachineRegister]
-) -> GeneratedEntryResult
-    terminates?
-{
+) -> GeneratedEntryResult {
     let init: GenWalkState = GenWalkState {
         error: GEN_OK,
         cursor: 0u64,
@@ -210,9 +204,7 @@ public machine validate_generated_entry_evidence(
         st: GenWalkState,
         reads_out: @mutable [|na|::MachineRegister],
         writes_out: @mutable [|na|::MachineRegister]
-    ) -> GeneratedEntryResult
-        terminates?
-    {
+    ) -> GeneratedEntryResult {
         transition st.reads_len <= reads_out.length && st.writes_len <= writes_out.length {
             true -> {
                 let rc: u64 = |voc|::canonicalize_register_set(reads_out, st.reads_len);
@@ -237,18 +229,18 @@ public machine validate_generated_entry_evidence(
         src: @[|na|::MachineRegister],
         dst: @mutable [|na|::MachineRegister],
         dst_len: u64,
-        k: u64
+        source_index: u64
     ) -> CopyRegsRes
-        requires dst_len <= dst.length && k <= src.length
-        terminates?
+        requires dst_len <= dst.length && source_index <= src.length
+        terminates by src.length - source_index
     {
-        transition k < src.length {
+        transition source_index < src.length {
             true -> {
                 transition dst_len >= dst.length {
                     true -> CopyRegsRes { ok: false, next_len: dst_len },
                     _ -> {
-                        dst[dst_len] = src[k];
-                        copy_regs(src, dst, dst_len + 1u64, k + 1u64)
+                        dst[dst_len] = src[source_index];
+                        copy_regs(src, dst, dst_len + 1u64, source_index + 1u64)
                     }
                 }
             },
@@ -263,10 +255,11 @@ public machine validate_generated_entry_evidence(
         dst_len: u64
     ) -> CopyRegsRes
         requires dst_len <= dst.length
-        terminates?
     {
-        transition r.start <= r.end && r.end <= pool.length {
-            true -> copy_regs(pool[r.start..r.end], dst, dst_len, 0u64),
+        let start_index: u64 = r.start;
+        let end_index: u64 = r.end;
+        transition start_index <= end_index && end_index <= pool.length {
+            true -> copy_regs(pool[start_index..end_index], dst, dst_len, 0u64),
             _ -> CopyRegsRes { ok: false, next_len: dst_len }
         }
     }
@@ -278,15 +271,15 @@ public machine validate_generated_entry_evidence(
         has_body_call: bool,
         reads_out: @mutable [|na|::MachineRegister],
         writes_out: @mutable [|na|::MachineRegister],
-        i: u64,
+        instruction_index: u64,
         st: GenWalkState
     ) -> GenWalkState
-        requires i <= instructions.length && st.reads_len <= reads_out.length && st.writes_len <= writes_out.length
-        terminates?
+        requires instruction_index <= instructions.length && st.reads_len <= reads_out.length && st.writes_len <= writes_out.length
+        terminates by instructions.length - instruction_index
     {
-        transition i < instructions.length {
+        transition instruction_index < instructions.length {
             true -> {
-                let row: GeneratedEntryInstruction = instructions[i];
+                let row: GeneratedEntryInstruction = instructions[instruction_index];
                 transition !has_body_call && row.control_kind == GEN_CTRL_LOCAL_CALL {
                     true ->
                         GenWalkState {
@@ -377,7 +370,16 @@ public machine validate_generated_entry_evidence(
                                                             use_state: |voc|::mstate_set_union(st.use_state, row.effects.machine_state),
                                                             clob_state: |voc|::mstate_set_union(st.clob_state, row.effects.clobbered_state)
                                                         };
-                                                        walk_insts(byte_count, instructions, reg_pool, has_body_call, reads_out, writes_out, i + 1u64, nst)
+                                                        walk_insts(
+                                                            byte_count,
+                                                            instructions,
+                                                            reg_pool,
+                                                            has_body_call,
+                                                            reads_out,
+                                                            writes_out,
+                                                            instruction_index + 1u64,
+                                                            nst
+                                                        )
                                                     }
                                                 }
                                             }
@@ -397,22 +399,33 @@ public machine validate_generated_entry_evidence(
     machine has_instruction_offset(
         instructions: @[GeneratedEntryInstruction],
         target: i64,
-        lo: u64,
-        hi: u64
+        low_index: u64,
+        high_index: u64
     ) -> bool
-        requires lo <= hi && hi <= instructions.length
-        terminates?
+        requires low_index <= high_index && high_index <= instructions.length
+        terminates by high_index - low_index
     {
-        transition lo < hi {
+        transition low_index < high_index {
             true -> {
-                let mid: u64 = lo + (hi - lo) / 2u64;
-                let cur: i64 = instructions[mid].byte_offset as i64;
+                let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
+                let cur: i64 = instructions[mid_index].byte_offset as i64;
                 transition cur == target {
                     true -> true,
                     _ -> {
                         transition cur < target {
-                            true -> has_instruction_offset(instructions, target, mid + 1u64, hi),
-                            _ -> has_instruction_offset(instructions, target, lo, mid)
+                            true -> {
+                                let next_low: u64 = mid_index + 1u64;
+                                transition next_low <= high_index && high_index - next_low < high_index - low_index {
+                                    true -> has_instruction_offset(instructions, target, next_low, high_index),
+                                    _ -> false
+                                }
+                            },
+                            _ -> {
+                                transition low_index <= mid_index && mid_index - low_index < high_index - low_index {
+                                    true -> has_instruction_offset(instructions, target, low_index, mid_index),
+                                    _ -> false
+                                }
+                            }
                         }
                     }
                 }
@@ -423,22 +436,22 @@ public machine validate_generated_entry_evidence(
 
     machine check_branches(
         instructions: @[GeneratedEntryInstruction],
-        i: u64
+        instruction_index: u64
     ) -> bool
-        requires i <= instructions.length
-        terminates?
+        requires instruction_index <= instructions.length
+        terminates by instructions.length - instruction_index
     {
-        transition i < instructions.length {
+        transition instruction_index < instructions.length {
             true -> {
-                let row: GeneratedEntryInstruction = instructions[i];
+                let row: GeneratedEntryInstruction = instructions[instruction_index];
                 transition row.control_kind == GEN_CTRL_BRANCH || row.control_kind == GEN_CTRL_LOCAL_CALL {
                     true -> {
                         transition !has_instruction_offset(instructions, row.target_byte_offset, 0u64, instructions.length) {
                             true -> false,
-                            _ -> check_branches(instructions, i + 1u64)
+                            _ -> check_branches(instructions, instruction_index + 1u64)
                         }
                     },
-                    _ -> check_branches(instructions, i + 1u64)
+                    _ -> check_branches(instructions, instruction_index + 1u64)
                 }
             },
             _ -> true
@@ -459,25 +472,27 @@ machine loc_sort_key(
 
 public machine canonicalize_locations_slice(
     locs: @mutable [|voc|::ValueLocation]
-)
-    terminates?
-{
-    sort_outer(locs, 1u64)
+) {
+    transition locs.length > 1u64 {
+        true -> sort_outer(locs, 1u64),
+        _ -> done()
+    }
 
     machine done() {
     }
 
     machine sort_outer(
         locs: @mutable [|voc|::ValueLocation],
-        i: u64
+        location_index: u64
     )
-        terminates?
+        requires location_index <= locs.length
+        terminates by locs.length - location_index
     {
-        transition i < locs.length {
+        transition location_index < locs.length {
             true -> {
-                let key: |voc|::ValueLocation = locs[i];
-                sort_insert(locs, key, loc_sort_key(key), i);
-                sort_outer(locs, i + 1u64)
+                let key: |voc|::ValueLocation = locs[location_index];
+                sort_insert(locs, key, loc_sort_key(key), location_index);
+                sort_outer(locs, location_index + 1u64)
             },
             _ -> done()
         }
@@ -487,21 +502,21 @@ public machine canonicalize_locations_slice(
         locs: @mutable [|voc|::ValueLocation],
         key: |voc|::ValueLocation,
         key_off: u32,
-        j: u64
+        shift_index: u64
     )
-        requires j < locs.length
-        terminates?
+        requires shift_index < locs.length
+        terminates by shift_index
     {
-        transition j > 0u64 {
+        transition shift_index > 0u64 {
             true -> {
-                let prev: |voc|::ValueLocation = locs[j - 1u64];
+                let prev: |voc|::ValueLocation = locs[shift_index - 1u64];
                 transition loc_sort_key(prev) > key_off {
                     true -> {
-                        locs[j] = prev;
-                        sort_insert(locs, key, key_off, j - 1u64)
+                        locs[shift_index] = prev;
+                        sort_insert(locs, key, key_off, shift_index - 1u64)
                     },
                     _ -> {
-                        locs[j] = key;
+                        locs[shift_index] = key;
                     }
                 }
             },
@@ -514,25 +529,27 @@ public machine canonicalize_locations_slice(
 
 public machine canonicalize_callback_rows(
     rows: @mutable [|pi|::CallbackMatRef]
-)
-    terminates?
-{
-    sort_outer(rows, 1u64)
+) {
+    transition rows.length > 1u64 {
+        true -> sort_outer(rows, 1u64),
+        _ -> done()
+    }
 
     machine done() {
     }
 
     machine sort_outer(
         rows: @mutable [|pi|::CallbackMatRef],
-        i: u64
+        row_index: u64
     )
-        terminates?
+        requires row_index <= rows.length
+        terminates by rows.length - row_index
     {
-        transition i < rows.length {
+        transition row_index < rows.length {
             true -> {
-                let key: |pi|::CallbackMatRef = rows[i];
-                sort_insert(rows, key, i);
-                sort_outer(rows, i + 1u64)
+                let key: |pi|::CallbackMatRef = rows[row_index];
+                sort_insert(rows, key, row_index);
+                sort_outer(rows, row_index + 1u64)
             },
             _ -> done()
         }
@@ -541,21 +558,21 @@ public machine canonicalize_callback_rows(
     machine sort_insert(
         rows: @mutable [|pi|::CallbackMatRef],
         key: |pi|::CallbackMatRef,
-        j: u64
+        shift_index: u64
     )
-        requires j < rows.length
-        terminates?
+        requires shift_index < rows.length
+        terminates by shift_index
     {
-        transition j > 0u64 {
+        transition shift_index > 0u64 {
             true -> {
-                let prev: |pi|::CallbackMatRef = rows[j - 1u64];
+                let prev: |pi|::CallbackMatRef = rows[shift_index - 1u64];
                 transition prev.binder > key.binder {
                     true -> {
-                        rows[j] = prev;
-                        sort_insert(rows, key, j - 1u64)
+                        rows[shift_index] = prev;
+                        sort_insert(rows, key, shift_index - 1u64)
                     },
                     _ -> {
-                        rows[j] = key;
+                        rows[shift_index] = key;
                     }
                 }
             },
@@ -570,9 +587,7 @@ public machine validate_boundary_state_plan(
     policy: u8,
     ordinary_clobbers: @[|na|::MachineRegister],
     state: |voc|::StatePlan
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition |voc|::policy_architecture(policy) != |voc|::regime_architecture(state.initial_regime) {
         true -> BSTATE_ERR_ARCH_MISMATCH,
         _ -> {
@@ -604,9 +619,7 @@ public machine validate_boundary_state_plan(
 public machine ordinary_boundary_state_plan(
     policy: u8,
     ordinary_clobbers: @[|na|::MachineRegister]
-) -> |voc|::StatePlan
-    terminates?
-{
+) -> |voc|::StatePlan {
     let clob_st: |voc|::MachineStateSet = machine_state_for_registers(ordinary_clobbers);
     let base_bits: u16 = |voc|::mstate_bit(|voc|::MSTATE_FLAGS) | |voc|::mstate_bit(|voc|::MSTATE_INSTRUCTION_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_STACK_POINTER) | |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE);
     let perm: |voc|::MachineStateSet = |voc|::mstate_set_union(clob_st, |voc|::MachineStateSet { bits: base_bits });
@@ -640,7 +653,6 @@ public machine evaluate_ordinary_boundary_entry_plan(
     scratch_stack: @mutable [|cpe|::ByteInterval]
 ) -> BoundaryEntryResult
     requires clobbers_out.length >= 42u64
-    terminates?
 {
     let call: |cpe|::CallPlanSummary = |cpe|::evaluate_call_plan(
         policy,
@@ -718,9 +730,7 @@ public machine boundary_contract_report_fingerprint(
     ordinary_clobbers: @[|na|::MachineRegister],
     callbacks: @[|pi|::CallbackMatRef],
     slot_pool: @[u64]
-) -> u64
-    terminates?
-{
+) -> u64 {
     |pi|::ph_init(hasher);
     |pi|::ph_call_plan(
         hasher,
@@ -748,9 +758,7 @@ public machine boundary_contract_commitment_digest(
     ordinary_clobbers: @[|na|::MachineRegister],
     callbacks: @[|pi|::CallbackMatRef],
     slot_pool: @[u64]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let dom: [u8; 30] = "omega.boundary-calling-plan.v3";
     |pi|::ph_init_strong(hasher, @dom[..]);
     |pi|::ph_call_plan(
