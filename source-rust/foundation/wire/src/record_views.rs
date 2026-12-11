@@ -6,55 +6,55 @@
 // - `shared`: takes `&self` and returns a `Copy` field by value.
 // - `borrowed`: takes `&self` and returns `&T` to an owned field.
 // - `slice`: takes `&self` and returns `&[Element]` over an owned `Vec<Element>`.
-// Adding `new;` after `record $name;` also generates `pub const fn new(...)`
+// Adding `new;` after `record $record_name;` also generates `pub const fn new(...)`
 // from the `copied` group when construction requires no runtime validation.
 
 #[macro_export]
 macro_rules! record_views {
     (
-        record $name:ident; new;
-        copied { $($cf:ident : $ct:ty),+ $(,)? }
-        $(shared { $($sf:ident : $st:ty),+ $(,)? })?
-        $(borrowed { $($bf:ident : $bt:ty),+ $(,)? })?
-        $(slice { $($lf:ident : $le:ty),+ $(,)? })?
+        record $record_name:ident; new;
+        copied { $($copied_field:ident : $copied_type:ty),+ $(,)? }
+        $(shared { $($shared_field:ident : $shared_type:ty),+ $(,)? })?
+        $(borrowed { $($borrowed_field:ident : $borrowed_type:ty),+ $(,)? })?
+        $(slice { $($slice_field:ident : $slice_element:ty),+ $(,)? })?
     ) => {
-        impl $name {
-            pub const fn new($($cf: $ct),+) -> Self {
-                Self { $($cf),+ }
+        impl $record_name {
+            pub const fn new($($copied_field: $copied_type),+) -> Self {
+                Self { $($copied_field),+ }
             }
 
-            $crate::record_views!(@copied $($cf : $ct),+);
-            $($crate::record_views!(@shared $($sf : $st),+);)?
-            $($crate::record_views!(@borrowed $($bf : $bt),+);)?
-            $($crate::record_views!(@slice $($lf : $le),+);)?
+            $crate::record_views!(@copied $($copied_field : $copied_type),+);
+            $($crate::record_views!(@shared $($shared_field : $shared_type),+);)?
+            $($crate::record_views!(@borrowed $($borrowed_field : $borrowed_type),+);)?
+            $($crate::record_views!(@slice $($slice_field : $slice_element),+);)?
         }
     };
     (
-        record $name:ident;
-        $(copied { $($cf:ident : $ct:ty),+ $(,)? })?
-        $(shared { $($sf:ident : $st:ty),+ $(,)? })?
-        $(borrowed { $($bf:ident : $bt:ty),+ $(,)? })?
-        $(slice { $($lf:ident : $le:ty),+ $(,)? })?
+        record $record_name:ident;
+        $(copied { $($copied_field:ident : $copied_type:ty),+ $(,)? })?
+        $(shared { $($shared_field:ident : $shared_type:ty),+ $(,)? })?
+        $(borrowed { $($borrowed_field:ident : $borrowed_type:ty),+ $(,)? })?
+        $(slice { $($slice_field:ident : $slice_element:ty),+ $(,)? })?
     ) => {
-        impl $name {
-            $($crate::record_views!(@copied $($cf : $ct),+);)?
-            $($crate::record_views!(@shared $($sf : $st),+);)?
-            $($crate::record_views!(@borrowed $($bf : $bt),+);)?
-            $($crate::record_views!(@slice $($lf : $le),+);)?
+        impl $record_name {
+            $($crate::record_views!(@copied $($copied_field : $copied_type),+);)?
+            $($crate::record_views!(@shared $($shared_field : $shared_type),+);)?
+            $($crate::record_views!(@borrowed $($borrowed_field : $borrowed_type),+);)?
+            $($crate::record_views!(@slice $($slice_field : $slice_element),+);)?
         }
     };
-    (@copied $($field:ident : $ty:ty),+ $(,)?) => {
-        $(pub const fn $field(self) -> $ty {
+    (@copied $($field:ident : $field_type:ty),+ $(,)?) => {
+        $(pub const fn $field(self) -> $field_type {
             self.$field
         })+
     };
-    (@shared $($field:ident : $ty:ty),+ $(,)?) => {
-        $(pub const fn $field(&self) -> $ty {
+    (@shared $($field:ident : $field_type:ty),+ $(,)?) => {
+        $(pub const fn $field(&self) -> $field_type {
             self.$field
         })+
     };
-    (@borrowed $($field:ident : $ty:ty),+ $(,)?) => {
-        $(pub const fn $field(&self) -> &$ty {
+    (@borrowed $($field:ident : $field_type:ty),+ $(,)?) => {
+        $(pub const fn $field(&self) -> &$field_type {
             &self.$field
         })+
     };
