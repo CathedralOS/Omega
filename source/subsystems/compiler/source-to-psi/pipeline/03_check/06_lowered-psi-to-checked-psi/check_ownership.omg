@@ -1143,7 +1143,23 @@ public machine has_reborrow_conflict_hf_bytes(
 ) -> bool
     terminates?
 {
-    walk_rbc(cs, plid, root, mask, hf, blo, bhi, need_excl, 1)
+    has_reborrow_conflict_except(cs, plid, root, mask, hf, blo, bhi, need_excl, 0)
+}
+
+public machine has_reborrow_conflict_except(
+    cs: @|cst|::CheckState,
+    parent: u64,
+    root: u64,
+    mask: u64,
+    high_field: u16,
+    byte_start: u64,
+    byte_end: u64,
+    exclusive: bool,
+    proved_disjoint: u64
+) -> bool
+    terminates?
+{
+    walk_rbc(cs, parent, root, mask, high_field, byte_start, byte_end, exclusive, proved_disjoint, 1)
     machine walk_rbc(
         cs: @|cst|::CheckState,
         plid: u64,
@@ -1153,12 +1169,13 @@ public machine has_reborrow_conflict_hf_bytes(
         blo: u64,
         bhi: u64,
         need_excl: bool,
+        proved_disjoint: u64,
         lid: u64
     ) -> bool
         terminates?
     {
         transition lid <= cs.loan_count && lid < 32 {
-            true -> step_rbc(cs, plid, root, mask, hf, blo, bhi, need_excl, lid),
+            true -> step_rbc(cs, plid, root, mask, hf, blo, bhi, need_excl, proved_disjoint, lid),
             _ -> false
         }
     }
@@ -1171,6 +1188,7 @@ public machine has_reborrow_conflict_hf_bytes(
         blo: u64,
         bhi: u64,
         need_excl: bool,
+        proved_disjoint: u64,
         lid: u64
     ) -> bool
         requires lid < 32
@@ -1180,15 +1198,11 @@ public machine has_reborrow_conflict_hf_bytes(
         let lblo: u64 = cs.loan_byte_lo[lid];
         let lbhi: u64 = cs.loan_byte_hi[lid];
         let bytes_disjoint: bool = lbhi > lblo && bhi > blo && (lbhi <= blo || bhi <= lblo);
-        let hit: bool = cs.loan_active[lid] != |cst|::LOAN_DEAD && !is_anc && (cs.loan_root[lid] as u64) == root && loan_masks_overlap(
-            cs.loan_field_mask[lid],
-            cs.loan_high_field[lid],
-            mask,
-            hf
-        ) && !bytes_disjoint && (need_excl || cs.loan_kind[lid] != (|psi|::ACCESS_SHARED as u8));
+        let hit: bool = (proved_disjoint & (1u64 << lid)) == 0 && cs.loan_active[lid] != |cst|::LOAN_DEAD && !is_anc && (cs.loan_root[lid] as u64) == root
+            && loan_masks_overlap(cs.loan_field_mask[lid], cs.loan_high_field[lid], mask, hf) && !bytes_disjoint && (need_excl || cs.loan_kind[lid] != (|psi|::ACCESS_SHARED as u8));
         transition hit {
             true -> true,
-            _ -> walk_rbc(cs, plid, root, mask, hf, blo, bhi, need_excl, lid + 1)
+            _ -> walk_rbc(cs, plid, root, mask, hf, blo, bhi, need_excl, proved_disjoint, lid + 1)
         }
     }
 }

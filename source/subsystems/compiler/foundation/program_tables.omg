@@ -1089,11 +1089,22 @@ public data CrashGuardSpan [copy] {
     parameter: u8; // One-based formal ordinal.
     operation: u8; // Zero when there is no supported checked predicate.
     carrier: u16;
+    selector_parameter: u8; // One-based index formal for a fixed array projection, zero for a scalar.
 }
 
 public data CrashGuardSpans [copy] {
     trap: CrashGuardSpan;
     abort: CrashGuardSpan;
+}
+
+public machine same_indexed_crash_guard(
+    required: CrashGuardSpan,
+    provided: CrashGuardSpan
+) -> bool
+    terminates?
+{
+    required.selector_parameter != 0 && provided.selector_parameter == required.selector_parameter && provided.parameter == required.parameter
+        && provided.operation == required.operation && provided.carrier == required.carrier && provided.literal == required.literal
 }
 
 public data EffectTable {

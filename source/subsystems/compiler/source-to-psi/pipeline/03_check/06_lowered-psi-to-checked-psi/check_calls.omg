@@ -2259,7 +2259,7 @@ public machine check_call_inst(
             true -> p_reach,
             _ -> c_reach_base
         };
-        let c_crash: u8 = |cguard|::invocation_crashes(prog, ir, callee_id, eff_cid, first_a, argc, cs);
+        let c_crash: u8 = |cguard|::invocation_crashes(prog, ir, callee_id, eff_cid, first_a, argc, idx, cs);
         let c_susp: u8 = cf & |arena|::EFF_SUSPENDS;
         let c_blk: u8 = cf & |arena|::EFF_BLOCKS;
         let c_inv_raw: u64 = match (cf & |arena|::EFF_HAS_INVOKES) != 0 {

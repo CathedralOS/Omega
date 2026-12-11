@@ -912,6 +912,7 @@ public machine reset_effects(
         eff.decl_reaches[i] = 0;
         eff.decl_reach_is_bound[i] = 0;
         eff.decl_crashes[i] = 0;
+        eff.crash_guards[i] = |ptab|::CrashGuardSpans { .. };
         eff.decl_invokes[i] = 0;
         eff.decl_op_flags[i] = 0;
         eff.decl_must_flags[i] = 0;

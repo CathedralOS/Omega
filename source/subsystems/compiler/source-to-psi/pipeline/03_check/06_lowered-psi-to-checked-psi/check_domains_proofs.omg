@@ -883,7 +883,35 @@ public machine check_make_subslice_inst(
         };
         let parent_live: bool = !has_parent || cs.loan_active[plid] != |cst|::LOAN_DEAD;
         let conflict: bool = match has_parent {
-            true -> |cown|::has_reborrow_conflict_hf_bytes(cs, plid, footprint.root, footprint.mask, footprint.high_field, req_blo, req_bhi, want_mut),
+            true -> {
+                let overlaps: bool = |cown|::has_reborrow_conflict_hf_bytes(
+                    cs,
+                    plid,
+                    footprint.root,
+                    footprint.mask,
+                    footprint.high_field,
+                    req_blo,
+                    req_bhi,
+                    want_mut
+                );
+                match overlaps && bounds_ok && esz > 0 && cs.loan_child_cnt[plid] > 0 {
+                    true -> {
+                        let disjoint: u64 = disjoint_sibling_windows(ir, arr_pid, plid, lo_v, hi_v, idx, cs);
+                        disjoint == 0 || |cown|::has_reborrow_conflict_except(
+                            cs,
+                            plid,
+                            footprint.root,
+                            footprint.mask,
+                            footprint.high_field,
+                            req_blo,
+                            req_bhi,
+                            want_mut,
+                            disjoint
+                        )
+                    },
+                    _ -> overlaps
+                }
+            },
             _ -> |cown|::has_loan_conflict_hf_bytes(cs, footprint.root, footprint.mask, footprint.high_field, req_blo, req_bhi, want_mut)
         };
         transition {
@@ -895,6 +923,146 @@ public machine check_make_subslice_inst(
                 |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             !parent_live || conflict -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             true -> record_sub(prog, ir, dst, arr_pid, hdr_pid, lo_v, hi_v, req_blo, req_bhi, footprint, access, idx, ins.src_tok, cs)
+        }
+    }
+
+    // Resolve the earlier window in this block, where both loans address the
+    // same parent descriptor and the earlier index values still denote its
+    // evaluated endpoints.
+    machine disjoint_sibling_windows(
+        ir: @|psi|::TerminalMachine,
+        source_place: u64,
+        parent: u64,
+        lower: u64,
+        upper: u64,
+        instruction: u64,
+        cs: @|cst|::CheckState
+    ) -> u64
+        requires lower < |psi|::MAX_VALS, upper < |psi|::MAX_VALS
+        terminates?
+    {
+        let first: u64 = enclosing_block_start(ir, instruction, 1);
+        match first > 0 {
+            true -> collect_disjoint(ir, source_place, parent, lower, upper, first, instruction, cs, 1, 0),
+            _ -> 0
+        }
+    }
+
+    machine enclosing_block_start(
+        ir: @|psi|::TerminalMachine,
+        instruction: u64,
+        block_id: u64
+    ) -> u64
+        terminates?
+    {
+        transition block_id <= ir.block_count && block_id < |psi|::MAX_BLOCKS {
+            true -> {
+                let block: |psi|::Block = ir.blocks[block_id];
+                transition {
+                    block.first_inst > 0 && block.first_inst <= instruction && instruction <= block.term_inst -> block.first_inst,
+                    _ -> enclosing_block_start(ir, instruction, block_id + 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine collect_disjoint(
+        ir: @|psi|::TerminalMachine,
+        source_place: u64,
+        parent: u64,
+        lower: u64,
+        upper: u64,
+        first: u64,
+        instruction: u64,
+        cs: @|cst|::CheckState,
+        loan: u64,
+        disjoint: u64
+    ) -> u64
+        requires lower < |psi|::MAX_VALS, upper < |psi|::MAX_VALS
+        terminates?
+    {
+        transition loan <= cs.loan_count && loan < 32 {
+            true -> {
+                let value: u64 = cs.loan_val[loan] as u64;
+                let candidate: bool = cs.loan_active[loan] == |cst|::LOAN_ACTIVE && (cs.loan_parent[loan] as u64) == parent && value > 0 && value < |psi|::MAX_VALS
+                    && (cs.val_loan_id[value] as u64) == loan;
+                let proven: u64 = match candidate && earlier_window_disjoint(ir, source_place, lower, upper, first, instruction, value, cs) {
+                    true -> 1u64 << loan,
+                    _ -> 0
+                };
+                collect_disjoint(ir, source_place, parent, lower, upper, first, instruction, cs, loan + 1, disjoint | proven)
+            },
+            _ -> disjoint
+        }
+    }
+
+    machine earlier_window_disjoint(
+        ir: @|psi|::TerminalMachine,
+        source_place: u64,
+        lower: u64,
+        upper: u64,
+        first: u64,
+        instruction: u64,
+        value: u64,
+        cs: @|cst|::CheckState
+    ) -> bool
+        requires lower < |psi|::MAX_VALS, upper < |psi|::MAX_VALS
+        terminates?
+    {
+        let definition: u64 = |psi|::defining_inst(ir, value, instruction);
+        transition definition >= first && definition > 0 && definition < instruction && definition < |psi|::MAX_INSTS {
+            true -> {
+                let previous: |psi|::Inst = ir.insts[definition];
+                let previous_lower: u64 = (previous.imm >> 16) & 65535;
+                let previous_upper: u64 = previous.imm & 65535;
+                transition previous.op == |psi|::OP_MAKE_SUBSLICE && previous.arg0 == source_place && previous.dst == value && previous_lower > 0
+                        && previous_lower < |psi|::MAX_VALS && previous_upper > 0 && previous_upper < |psi|::MAX_VALS && cs.val_known[previous_lower] == 1
+                        && cs.val_known[previous_upper] == 1 {
+                    true ->
+                        |crel|::has_rel_le(ir, cs, upper, previous_lower) || |crel|::has_rel_le(ir, cs, previous_upper, lower) || (compute_fixed_sub_len(
+                            ir,
+                            lower,
+                            upper,
+                            cs
+                        ) == 1 && compute_fixed_sub_len(ir, previous_lower, previous_upper, cs) == 1 && known_distinct_indices(
+                            ir,
+                            lower,
+                            previous_lower,
+                            instruction,
+                            cs
+                        )),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine known_distinct_indices(
+        ir: @|psi|::TerminalMachine,
+        left: u64,
+        right: u64,
+        before: u64,
+        cs: @|cst|::CheckState
+    ) -> bool
+        terminates?
+    {
+        transition before > 1 && before <= |psi|::MAX_INSTS && before - 1 <= ir.inst_count {
+            true -> {
+                let previous: u64 = before - 1;
+                let comparison: |psi|::Inst = ir.insts[previous];
+                let predicate: u64 = comparison.dst;
+                let distinct: bool = predicate > 0 && predicate < |psi|::MAX_VALS && cs.val_known[predicate] == 1 && ((comparison.op == |psi|::OP_CMP_NEQ
+                    && cs.val_lo[predicate] == 1 && cs.val_hi[predicate] == 1) || (comparison.op == |psi|::OP_CMP_EQ && cs.val_lo[predicate] == 0
+                    && cs.val_hi[predicate] == 0));
+                transition distinct && ((|crel|::same_val_cs(ir, cs, comparison.arg0, left) && |crel|::same_val_cs(ir, cs, comparison.arg1, right))
+                        || (|crel|::same_val_cs(ir, cs, comparison.arg0, right) && |crel|::same_val_cs(ir, cs, comparison.arg1, left))) {
+                    true -> true,
+                    _ -> known_distinct_indices(ir, left, right, previous, cs)
+                }
+            },
+            _ -> false
         }
     }
     machine compute_fixed_sub_len(

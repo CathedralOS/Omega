@@ -1323,7 +1323,7 @@ public machine lower_qualified_atom(
             true -> |psi|::strip_domains(prog, fi.type_id),
             _ -> fi.type_id
         };
-        stamp_projected_borrow(src, prog, d.file_id, fi, vid, ir);
+        |lcac|::stamp_projected_borrow(src, prog, d.file_id, fi, vid, ir);
         transition vid > 0 && (expected_ty == |psi|::TY_NONE || exp_b == f_b) {
             true -> |lcor|::ExprResult { val_id: vid, type_id: fi.type_id, next_tok: res.next_tok + 2 },
             _ -> |lcor|::err_expr_d(ir, 165, f_pos)
@@ -5294,25 +5294,6 @@ machine lower_pratt_match(
     }
 }
 
-machine stamp_projected_borrow(
-    src: @[u8],
-    prog: @|pops|::ProgramArena,
-    file: u64,
-    field: |lcor|::FieldInfo,
-    vid: u64,
-    ir: @mutable |psi|::TerminalMachine
-)
-    terminates?
-{
-    match vid > 0 && vid < |psi|::MAX_VALS && |psi|::is_borrow_type(|psi|::strip_domains(prog, field.type_id)) {
-        true -> {
-            ir.val_elem_types[vid] = |llfp|::resolve_member_borrow_elem_in_file(src, prog, field.member_slot, file);
-        },
-        _ -> {
-        }
-    }
-}
-
 // Standalone acyclic atom lowerer (no parens/match/prefix; postfix `as` handled here).
 public machine lower_simple_atom(
     src: @[u8],
@@ -6207,31 +6188,6 @@ public machine lower_simple_atom(
             _ -> |lcor|::err_expr_d(ir, 170, pos)
         }
     }
-    machine call_has_dot_after(
-        ts: @|lex|::TokenStream,
-        lp_i: u64
-    ) -> bool
-        requires lp_i < 4095
-        terminates?
-    {
-        walk_p(ts, lp_i + 1, 1)
-        machine walk_p(
-            ts: @|lex|::TokenStream,
-            cur: u64,
-            depth: u64
-        ) -> bool
-            terminates?
-        {
-            let k: u16 = |lcor|::tok_kind(ts, cur);
-            transition {
-                depth == 0 -> (cur < 4094 && k == |lex|::TOK_DOT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT),
-                k == |lex|::TOK_LPAREN && depth < 16 && cur < 4094 -> walk_p(ts, cur + 1, depth + 1),
-                k == |lex|::TOK_RPAREN && cur < 4094 -> walk_p(ts, cur + 1, depth - 1),
-                k != |lex|::TOK_EOF && cur <= ts.count && cur < 4094 -> walk_p(ts, cur + 1, depth),
-                _ -> false
-            }
-        }
-    }
     machine lower_call_or_proj(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
@@ -6246,7 +6202,7 @@ public machine lower_simple_atom(
         requires i < 4094
         terminates?
     {
-        let has_dot: bool = call_has_dot_after(ts, i + 1);
+        let has_dot: bool = |lcac|::call_has_field_suffix(ts, i + 1);
         let call_exp: u16 = match has_dot {
             true -> |psi|::TY_NONE,
             _ -> expected_ty
@@ -6261,7 +6217,7 @@ public machine lower_simple_atom(
                     true -> |psi|::TY_NONE,
                     _ -> expected_ty
                 };
-                let field: |lcor|::ExprResult = proj_call_field(src, prog, ts, res, projected_ty, base, ir);
+                let field: |lcor|::ExprResult = |lcac|::lower_call_result_field(src, prog, ts, res, projected_ty, base, ir);
                 project_shared_call_fields(src, prog, ts, field, base, ir)
             },
             _ -> res
@@ -6352,137 +6308,6 @@ public machine lower_simple_atom(
                 }
             },
             _ -> |lcor|::err_expr_d(ir, 170, pos)
-        }
-    }
-    machine proj_call_field(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ts: @|lex|::TokenStream,
-        res: |lcor|::ExprResult,
-        expected_ty: u16,
-        base: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires res.next_tok < 4093
-        terminates?
-    {
-        let pos: u64 = |lcor|::tok_abs_start(ts, res.next_tok + 1, base);
-        let f_len: u64 = |lcor|::tok_len(ts, res.next_tok + 1);
-        let bty: u16 = |psi|::strip_domains(prog, res.type_id);
-        let did: u64 = |lcor|::resolve_ls_or_data_did(prog, bty);
-        transition did > 0 && did < |arena|::MAX_DECLS {
-            true -> do_proj(src, prog, res, bty, did, pos, f_len, expected_ty, ir),
-            _ -> |lcor|::err_expr_d(ir, 170, pos)
-        }
-    }
-    machine do_proj(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        res: |lcor|::ExprResult,
-        bty: u16,
-        did: u64,
-        f_pos: u64,
-        f_len: u64,
-        expected_ty: u16,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires did < |arena|::MAX_DECLS, res.next_tok < 4093
-        terminates?
-    {
-        let d: |ptab|::Decl = prog.decls[did];
-        let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, did, f_pos, f_len);
-        let fc: u64 = |llfp|::count_data_leaves(src, prog, did);
-        let ltid: u64 = |psi|::layout_storage_tid(bty);
-        let bsz: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES {
-            true -> prog.types[ltid].byte_size,
-            _ -> d.byte_size
-        };
-        let bal: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES {
-            true -> prog.types[ltid].align,
-            _ -> d.align
-        };
-        let pid: u64 = match fi.found {
-            true ->
-                |psi|::push_place_sized(
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: 0,
-                        copy_kind: d.copy_kind,
-                        lifetime_origin: 0,
-                        type_id: res.type_id,
-                        elem_type: 0,
-                        name_start: 0,
-                        name_len: 0,
-                        byte_offset: 0,
-                        check_slot: 0,
-                        field_count: fc
-                    },
-                    bsz,
-                    bal,
-                    f_pos
-                ),
-            _ -> 0
-        };
-        let sid: u64 = match pid > 0 {
-            true ->
-                |psi|::push_inst(
-                    ir,
-                    |psi|::Inst {
-                        op: |psi|::OP_STORE,
-                        type_id: res.type_id,
-                        dst: pid,
-                        arg0: res.val_id,
-                        arg1: 0,
-                        imm: 0,
-                        src_tok: f_pos
-                    },
-                    f_pos
-                ),
-            _ -> 0
-        };
-        let inv_ok: bool = sid > 0 && match (d.flags & |arena|::FLAG_IS_SUM) == 0 && d.contract_count > 0 {
-            true -> |lcst|::emit_decl_contracts(src, prog, did, |arena|::CONTRACT_REQUIRES, |psi|::OP_ASSUME, did, pid, 0, f_pos, ir),
-            _ -> true
-        };
-        let ls_pe: u64 = match fi.found && |psi|::is_layout_storage_type(bty) {
-            true -> |lcor|::find_ls_plan_entry(prog, bty, fi.field_idx),
-            _ -> 0
-        };
-        let is_bits: bool = ls_pe > 0 && ls_pe < 256 && prog.layout_plans.entry_kind[ls_pe] == |arena|::FPLAN_BITS;
-        let plan_id: u64 = match ltid > 0 && ltid < |arena|::MAX_TYPES {
-            true -> prog.types[ltid].decl_id,
-            _ -> 0
-        };
-        let eff_off: u64 = match ls_pe > 0 && ls_pe < 256 {
-            true -> prog.layout_plans.entry_offset[ls_pe],
-            _ -> fi.byte_off
-        };
-        let f_ck: u8 = |lcor|::type_copy_kind(prog, fi.type_id);
-        let op: u8 = match f_ck == |arena|::COPY_COPY {
-            true -> |psi|::OP_FIELD_READ,
-            _ -> |psi|::OP_MOVE
-        };
-        let vid: u64 = match inv_ok {
-            true ->
-                match is_bits && plan_id < 64 {
-                    true -> |lcor|::emit_ls_bits_read_val(prog, pid, false, plan_id, fi.field_idx, fi.type_id, f_pos, ir),
-                    _ -> |lcor|::emit_val_inst_local(op, fi.type_id, pid, fi.leaf_slot, eff_off, f_pos, ir)
-                },
-            _ -> 0
-        };
-        let exp_b: u16 = match expected_ty > |psi|::TY_QUAL_BASE {
-            true -> |psi|::strip_domains(prog, expected_ty),
-            _ -> expected_ty
-        };
-        let f_b: u16 = match fi.type_id > |psi|::TY_QUAL_BASE {
-            true -> |psi|::strip_domains(prog, fi.type_id),
-            _ -> fi.type_id
-        };
-        stamp_projected_borrow(src, prog, d.file_id, fi, vid, ir);
-        transition vid > 0 && (expected_ty == |psi|::TY_NONE || exp_b == f_b) {
-            true -> |lcor|::ExprResult { val_id: vid, type_id: fi.type_id, next_tok: res.next_tok + 2 },
-            _ -> |lcor|::err_expr_d(ir, 170, f_pos)
         }
     }
     machine lower_path_fn_ref(

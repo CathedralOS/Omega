@@ -1219,12 +1219,61 @@ machine lower_machine_core(
         let contract_substitution: |mcor|::TypeSubst = |preparation|::static_contract_substitution(mono.cur_subst);
         let req_ok: bool = b1 == 1 && |lcst|::emit_param_domain_assumes(src, prog, base, ir) && |lcst|::emit_param_data_assumes(src, prog, base, ir)
             && |lcon|::emit_decl_contracts_imm_sub(src, prog, cur_did, |arena|::CONTRACT_REQUIRES, req_op, 0, 0, 0, 0, @contract_substitution, base, ir)
-            && |lcst|::emit_entry_rank_capture(src, prog, cur_did, base, ir) && |lcst|::capture_ensures_old_snaps(src, prog, cur_did, 0, 0, ir);
+            && emit_indexed_crash_guard_observations(prog, cur_did, ir) && |lcst|::emit_entry_rank_capture(src, prog, cur_did, base, ir) && |lcst|::capture_ensures_old_snaps(
+            src,
+            prog,
+            cur_did,
+            0,
+            0,
+            ir
+        );
         let ok: bool = req_ok && stmt_loop(src, prog, mono, prov, ts, 2, base, ir);
         |lex|::reset_tokens(ts);
         transition ok && mono.ok {
             true -> finalize_block(ir, base),
             _ -> fail_if_unset_c(ir, 194, base)
+        }
+    }
+
+    machine emit_indexed_crash_guard_observations(
+        prog: @|pops|::ProgramArena,
+        declaration: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        transition declaration > 0 && declaration < |arena|::MAX_DECLS {
+            true -> {
+                let machine_declaration: |ptab|::Decl = prog.decls[declaration];
+                let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[declaration];
+                (machine_declaration.gparam_count != 0 || machine_declaration.mono_origin_decl != 0) || (emit_crash_guard_observation(guards.trap, ir)
+                    && emit_crash_guard_observation(guards.abort, ir))
+            },
+            _ -> false
+        }
+    }
+
+    // Evaluate the projection in the entry snapshot to prove guard totality.
+    // The comparison itself contributes no assumption about that snapshot.
+    machine emit_crash_guard_observation(
+        guard: |ptab|::CrashGuardSpan,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let collection: u64 = guard.parameter as u64;
+        let selector: u64 = guard.selector_parameter as u64;
+        transition {
+            selector == 0 -> true,
+            collection > 0 && collection <= ir.place_count && collection < |psi|::MAX_PLACES && selector <= ir.place_count && selector < |psi|::MAX_PLACES && ir.places[collection].kind == |psi|::PLACE_PARAM && ir.places[collection].type_id == |psi|::TY_BORROW && ir.borrowed_array_params[collection] && ir.places[collection].elem_type == guard.carrier && ir.places[selector].kind == |psi|::PLACE_PARAM && ir.places[selector].type_id == |psi|::TY_U64 -> {
+                let previous_mode: u8 = ir.erased_mode;
+                ir.erased_mode = |psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION;
+                let index_value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_READ, |psi|::TY_U64, selector, 0, 0, guard.start, ir);
+                let element: u64 = |lcor|::emit_val_inst_local(|psi|::OP_INDEX_READ, guard.carrier, collection, index_value, 0, guard.start, ir);
+                ir.erased_mode = previous_mode;
+                index_value > 0 && element > 0
+            },
+            _ -> |psi|::fail_machine_diagnostic(ir, 194, guard.start)
         }
     }
 

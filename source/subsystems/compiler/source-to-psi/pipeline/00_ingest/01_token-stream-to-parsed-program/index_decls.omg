@@ -2692,7 +2692,7 @@ machine step_contract_token(
         };
         let end_i: u64 = |ityp|::skip_effect_clause_ex(src, ts, cs_i, allow_semi, false);
         let clause: |icor|::ParsedCrashClause = |icor|::parse_crashes_tokens(src, ts, cs_i, end_i, is_q);
-        let guard: |ptab|::CrashGuardSpan = index_scalar_crash_guard(src, ts, first_p, p_cnt, clause, end_i, prog);
+        let guard: |ptab|::CrashGuardSpan = index_crash_guard(src, ts, first_p, p_cnt, clause, end_i, prog);
         let cm: u8 = clause.mask;
         let nt: u64 = match end_i > cs_i && cm != 255 {
             true -> end_i,
@@ -2731,7 +2731,7 @@ machine step_contract_token(
         }
     }
 
-    machine index_scalar_crash_guard(
+    machine index_crash_guard(
         src: @[u8],
         ts: @|lex|::TokenStream,
         first_p: u64,
@@ -2743,9 +2743,93 @@ machine step_contract_token(
         terminates?
     {
         let i: u64 = clause.guard_token;
-        transition i > 0 && i < 4092 && end_i == i + 3 && |icor|::tok_kind(ts, i) == |lex|::TOK_IDENT {
-            true -> index_comparison(src, ts, first_p, p_cnt, clause.guard, i, prog),
+        transition {
+            i > 0 && i < 4092 && end_i == i + 3 && |icor|::tok_kind(ts, i) == |lex|::TOK_IDENT ->
+                index_comparison(src, ts, first_p, p_cnt, clause.guard, i, prog),
+            i > 0 && i < 4089 && end_i == i + 6 && |icor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET && |icor|::tok_kind(ts, i + 2) == |lex|::TOK_IDENT && |icor|::tok_kind(ts, i + 3) == |lex|::TOK_RBRACKET && |icor|::tok_kind(ts, i + 5) == |lex|::TOK_INT ->
+                index_projected_guard(src, ts, first_p, p_cnt, clause.guard, i, prog),
             _ -> clause.guard
+        }
+    }
+
+    machine index_projected_guard(
+        src: @[u8],
+        ts: @|lex|::TokenStream,
+        first_parameter: u64,
+        parameter_count: u64,
+        guard: |ptab|::CrashGuardSpan,
+        collection_token: u64,
+        prog: @|pops|::ProgramArena
+    ) -> |ptab|::CrashGuardSpan
+        requires collection_token < 4089
+        terminates?
+    {
+        let selector_token: u64 = collection_token + 2;
+        let literal_token: u64 = collection_token + 5;
+        let operation: u8 = match |icor|::tok_kind(ts, collection_token + 4) {
+            |lex|::TOK_EQ2 -> |ptab|::CRASH_GUARD_EQ,
+            |lex|::TOK_NEQ -> |ptab|::CRASH_GUARD_NE,
+            _ -> 0
+        };
+        let collection: u64 = |icor|::find_param_index(
+            src,
+            prog,
+            first_parameter,
+            parameter_count,
+            |icor|::tok_start(ts, collection_token),
+            ts.tokens[collection_token].len
+        );
+        let selector: u64 = |icor|::find_param_index(
+            src,
+            prog,
+            first_parameter,
+            parameter_count,
+            |icor|::tok_start(ts, selector_token),
+            ts.tokens[selector_token].len
+        );
+        let literal: |lex|::ParsedInt = |lex|::parse_int_span(src, |icor|::tok_start(ts, literal_token), ts.tokens[literal_token].len);
+        transition operation != 0 && collection > 0 && collection <= 255 && selector > 0 && selector <= 255 && collection != selector && literal.ok
+                && (literal.suf_kind == |lex|::INT_SUF_NONE || literal.suf_kind == |lex|::INT_SUF_U64) && first_parameter < |arena|::MAX_PARAMS
+                && first_parameter + (collection - 1) < |arena|::MAX_PARAMS && first_parameter + (selector - 1) < |arena|::MAX_PARAMS {
+            true ->
+                match is_shared_u64_array(src, prog.params[first_parameter + (collection - 1)]) && |icor|::span_eq_lit(
+                        src,
+                        prog.params[first_parameter + (selector - 1)].type_start,
+                        prog.params[first_parameter + (selector - 1)].type_len,
+                        "u64"
+                    ) {
+                    true ->
+                        |ptab|::CrashGuardSpan {
+                            start: guard.start,
+                            len: guard.len,
+                            literal: literal.val,
+                            parameter: collection as u8,
+                            operation: operation,
+                            carrier: |psi|::TY_U64,
+                            selector_parameter: selector as u8
+                        },
+                    _ -> guard
+                },
+            _ -> guard
+        }
+    }
+
+    machine is_shared_u64_array(
+        src: @[u8],
+        parameter: |ptab|::Param
+    ) -> bool
+        terminates?
+    {
+        let start: u64 = parameter.type_start;
+        let length: u64 = parameter.type_len;
+        transition start <= src.length && length <= src.length - start {
+            true -> {
+                mutable type_tokens: |lex|::SmallTokenStream;
+                |lex|::lex_slice_small(@src[start..start + length], @mutable type_tokens) && type_tokens.count >= 6 && type_tokens.tokens[1].kind == |lex|::TOK_AT
+                    && type_tokens.tokens[2].kind == |lex|::TOK_LBRACKET && type_tokens.tokens[3].kind == |lex|::TOK_IDENT && type_tokens.tokens[4].kind == |lex|::TOK_SEMI
+                    && type_tokens.tokens[3].start <= length && |icor|::span_eq_lit(src, start + type_tokens.tokens[3].start, type_tokens.tokens[3].len, "u64")
+            },
+            _ -> false
         }
     }
 
@@ -2850,13 +2934,15 @@ machine step_contract_token(
         let literal_const: bool = d.alias_type_len == 0 && |icor|::span_eq_lit(src, d.ret_type_start, d.ret_type_len, "u64");
         let valid_rhs: bool = rhs.ok && (rhs.suf_kind == |lex|::INT_SUF_NONE || rhs.suf_kind == |lex|::INT_SUF_U64);
         match literal_const && valid_rhs && is_false {
-            true -> |ptab|::CrashGuardSpan {
+            true ->
+                |ptab|::CrashGuardSpan {
                     start: guard.start,
                     len: guard.len,
                     literal: 0,
                     parameter: 0,
                     operation: |ptab|::CRASH_GUARD_NEVER,
-                    carrier: 0
+                    carrier: 0,
+                    selector_parameter: 0
                 },
             _ -> guard
         }
@@ -2921,7 +3007,8 @@ machine step_contract_token(
                     },
                     parameter: param,
                     operation: operation,
-                    carrier: carrier
+                    carrier: carrier,
+                    selector_parameter: 0
                 },
             _ -> guard
         }
@@ -2961,13 +3048,15 @@ machine step_contract_token(
         };
         transition n.ok && (n.suf_kind == |lex|::INT_SUF_NONE || (carrier == |psi|::TY_U64 && n.suf_kind == |lex|::INT_SUF_U64) || (carrier == |psi|::TY_I64
                 && n.suf_kind == |lex|::INT_SUF_I64)) && (carrier != |psi|::TY_I64 || n.val <= 9223372036854775807u64) {
-            true -> |ptab|::CrashGuardSpan {
+            true ->
+                |ptab|::CrashGuardSpan {
                     start: guard.start,
                     len: guard.len,
                     literal: n.val,
                     parameter: param,
                     operation: operation,
-                    carrier: carrier
+                    carrier: carrier,
+                    selector_parameter: 0
                 },
             _ -> guard
         }

@@ -4,6 +4,7 @@ use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_relations.omg as crel;
 
 // These bits qualify the current branch's comparison of an immutable entry read.
 const ENTRY_FLOAT_ORDERED: u8 = 64;
@@ -28,17 +29,16 @@ machine checked_causes(
 ) -> u8
     terminates?
 {
-    transition d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && d.body_len > 0 && d.parent_decl == 0 && d.gparam_count == 0
-            && d.mono_origin_decl == 0 {
+    transition d.kind == |arena|::DECL_MACHINE && (d.flags & |arena|::FLAG_HAS_BODY) != 0 && d.body_len > 0 && d.gparam_count == 0 && d.mono_origin_decl == 0 {
         true ->
             (
                 (
-                    match guards.trap.operation != 0 {
+                    match guards.trap.operation != 0 && (d.parent_decl == 0 || guards.trap.selector_parameter != 0) {
                         true -> |arena|::CRASH_TRAP,
                         _ -> 0
                     }
                 ) | (
-                    match guards.abort.operation != 0 {
+                    match guards.abort.operation != 0 && (d.parent_decl == 0 || guards.abort.selector_parameter != 0) {
                         true -> |arena|::CRASH_ABORT,
                         _ -> 0
                     }
@@ -55,26 +55,87 @@ public machine invocation_crashes(
     contract: u64,
     first_arg: u64,
     argc: u64,
+    instruction: u64,
     cs: @|cst|::CheckState
 ) -> u8
     requires contract < |arena|::MAX_DECLS
     terminates?
 {
     let declared: u8 = prog.effects.decl_crashes[contract];
-    let guarded: u8 = match callee == contract && argc == prog.decls[contract].param_count {
-        true -> guarded_causes(prog, contract),
+    let guarded: u8 = match argc == prog.decls[contract].param_count {
+        true -> invocation_guarded_causes(prog, callee, contract),
         _ -> 0
     };
     let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[contract];
-    let drop_trap: u8 = match (guarded & |arena|::CRASH_TRAP) != 0 && call_proves_false(prog, ir, first_arg, argc, guards.trap, cs) {
+    let drop_trap: u8 = match (guarded & |arena|::CRASH_TRAP) != 0 && call_proves_false(prog, ir, first_arg, argc, instruction, guards.trap, cs) {
         true -> |arena|::CRASH_TRAP,
         _ -> 0
     };
-    let drop_abort: u8 = match (guarded & |arena|::CRASH_ABORT) != 0 && call_proves_false(prog, ir, first_arg, argc, guards.abort, cs) {
+    let drop_abort: u8 = match (guarded & |arena|::CRASH_ABORT) != 0 && call_proves_false(prog, ir, first_arg, argc, instruction, guards.abort, cs) {
         true -> |arena|::CRASH_ABORT,
         _ -> 0
     };
     declared & (~(drop_trap | drop_abort))
+}
+
+machine invocation_guarded_causes(
+    prog: @|pops|::ProgramArena,
+    callee: u64,
+    contract: u64
+) -> u8
+    requires contract < |arena|::MAX_DECLS
+    terminates?
+{
+    let boundary: bool = (prog.decls[contract].flags & |arena|::FLAG_BOUNDARY_OP) != 0;
+    transition {
+        boundary && callee > 0 && callee < |arena|::MAX_DECLS -> boundary_indexed_causes(prog, callee, contract),
+        callee == contract -> guarded_causes(prog, contract),
+        _ -> 0
+    }
+}
+
+machine boundary_indexed_causes(
+    prog: @|pops|::ProgramArena,
+    callee: u64,
+    contract: u64
+) -> u8
+    requires callee < |arena|::MAX_DECLS, contract < |arena|::MAX_DECLS
+    terminates?
+{
+    let required: |ptab|::CrashGuardSpans = prog.effects.crash_guards[contract];
+    let provider: |ptab|::CrashGuardSpans = prog.effects.crash_guards[callee];
+    let checked: u8 = guarded_causes(prog, callee);
+    let indexed_trap: u8 = match required.trap.selector_parameter != 0 && (callee == contract || ((checked & |arena|::CRASH_TRAP) != 0 && |ptab|::same_indexed_crash_guard(
+            required.trap,
+            provider.trap
+        ))) {
+        true -> |arena|::CRASH_TRAP,
+        _ -> 0
+    };
+    let indexed_abort: u8 = match required.abort.selector_parameter != 0 && (callee == contract || ((checked & |arena|::CRASH_ABORT) != 0 && |ptab|::same_indexed_crash_guard(
+            required.abort,
+            provider.abort
+        ))) {
+        true -> |arena|::CRASH_ABORT,
+        _ -> 0
+    };
+    indexed_trap | indexed_abort
+}
+
+machine call_argument(
+    ir: @|psi|::TerminalMachine,
+    first_argument: u64,
+    argument_count: u64,
+    formal: u8
+) -> u64
+    terminates?
+{
+    let position: u64 = formal as u64;
+    transition position > 0 && position <= argument_count && first_argument > 0 && first_argument < |psi|::MAX_CALL_ARGS && first_argument + (position - 1) < |psi|::MAX_CALL_ARGS
+            && first_argument + (position - 1) <= ir.call_arg_count {
+        true -> ir.call_args[first_argument + (position - 1)],
+        _ -> 0
+    }
 }
 
 machine call_proves_false(
@@ -82,16 +143,108 @@ machine call_proves_false(
     ir: @|psi|::TerminalMachine,
     first_arg: u64,
     argc: u64,
+    instruction: u64,
     guard: |ptab|::CrashGuardSpan,
     cs: @|cst|::CheckState
 ) -> bool
     terminates?
 {
-    let p: u64 = guard.parameter as u64;
+    let argument: u64 = call_argument(ir, first_arg, argc, guard.parameter);
     transition {
-        guard.operation == |ptab|::CRASH_GUARD_NEVER && p == 0 -> true,
-        p > 0 && p <= argc && first_arg > 0 && first_arg < |psi|::MAX_CALL_ARGS && first_arg + (p - 1) < |psi|::MAX_CALL_ARGS && first_arg + (p - 1) <= ir.call_arg_count ->
-            value_proves_false(prog, ir, ir.call_args[first_arg + (p - 1)], guard, cs),
+        guard.operation == |ptab|::CRASH_GUARD_NEVER && guard.parameter == 0 -> true,
+        guard.selector_parameter != 0 -> {
+            let collection: u64 = direct_read_place(ir, argument);
+            let selector: u64 = call_argument(ir, first_arg, argc, guard.selector_parameter);
+            stable_collection(ir, collection, guard.carrier, cs) && entry_value_matches(ir, collection, argument, |psi|::TY_BORROW, cs) && value_known(
+                ir,
+                selector,
+                |psi|::TY_U64,
+                cs
+            ) && indexed_observation_proves(ir, guard, collection, selector, instruction, false, cs)
+        },
+        _ -> value_proves_false(prog, ir, argument, guard, cs)
+    }
+}
+
+machine stable_collection(
+    ir: @|psi|::TerminalMachine,
+    collection: u64,
+    carrier: u16,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    collection > 0 && collection <= ir.place_count && collection < |psi|::MAX_PLACES && ir.places[collection].kind == |psi|::PLACE_PARAM && ir.places[collection].type_id == |psi|::TY_BORROW
+        && ir.places[collection].mutable_flag == 0 && ir.borrowed_array_params[collection] && ir.places[collection].elem_type == carrier && cs.place_ver[collection] == 0
+        && cs.place_state[collection] == |cst|::PSTATE_INIT
+}
+
+machine value_known(
+    ir: @|psi|::TerminalMachine,
+    value: u64,
+    carrier: u16,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    value > 0 && value <= ir.val_count && value < |psi|::MAX_VALS && cs.val_known[value] == 1 && ir.vals[value].type_id == carrier
+}
+
+machine entry_value_matches(
+    ir: @|psi|::TerminalMachine,
+    place: u64,
+    value: u64,
+    carrier: u16,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    let slot: u64 = match place > 0 && place < |psi|::MAX_PLACES {
+        true -> |cint|::place_slot(ir, place),
+        _ -> 0
+    };
+    place > 0 && place <= ir.place_count && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_PARAM && ir.places[place].type_id == carrier
+        && ir.places[place].mutable_flag == 0 && cs.place_ver[place] == 0 && slot > 0 && slot < |psi|::MAX_PLACES && cs.place_live[slot] == 1
+        && value_known(ir, value, carrier, cs) && value < |psi|::MAX_VALS && cs.val_key[value] == (slot as u16)
+}
+
+// Only a checked observation of the same shared entry array can lend bounds.
+// Its index is an evaluated snapshot, so selector copies preserve the fact.
+machine indexed_observation_proves(
+    ir: @|psi|::TerminalMachine,
+    guard: |ptab|::CrashGuardSpan,
+    collection: u64,
+    actual_selector: u64,
+    before: u64,
+    expected: bool,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    transition before > 1 && before <= |psi|::MAX_INSTS && before - 1 <= ir.inst_count {
+        true -> {
+            let previous: u64 = before - 1;
+            let read: |psi|::Inst = ir.insts[previous];
+            let matching_projection: bool = read.op == |psi|::OP_INDEX_READ && read.arg0 == collection && read.imm == 0 && value_known(
+                ir,
+                read.arg1,
+                |psi|::TY_U64,
+                cs
+            ) && value_known(ir, read.dst, guard.carrier, cs);
+            let matching_selector: bool = matching_projection && match actual_selector == 0 {
+                true -> entry_value_matches(ir, guard.selector_parameter as u64, read.arg1, |psi|::TY_U64, cs),
+                _ -> |crel|::same_val_cs(ir, cs, read.arg1, actual_selector)
+            };
+            transition matching_selector && read.dst < |psi|::MAX_VALS && range_proves(
+                    guard,
+                    |cint|::sm_make(cs.val_lo_neg[read.dst], cs.val_lo[read.dst]),
+                    |cint|::sm_make(cs.val_hi_neg[read.dst], cs.val_hi[read.dst]),
+                    expected
+                ) {
+                true -> true,
+                _ -> indexed_observation_proves(ir, guard, collection, actual_selector, previous, expected, cs)
+            }
+        },
         _ -> false
     }
 }
@@ -151,13 +304,14 @@ public machine covered_causes(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     guarded: u8,
+    instruction: u64,
     cs: @|cst|::CheckState
 ) -> u8
     terminates?
 {
     let did: u64 = ir.decl_id;
     transition guarded != 0 && did > 0 && did < |arena|::MAX_DECLS {
-        true -> cover(prog, ir, did, guarded, cs),
+        true -> cover(prog, ir, did, guarded, instruction, cs),
         _ -> 0
     }
 }
@@ -167,6 +321,7 @@ machine cover(
     ir: @|psi|::TerminalMachine,
     did: u64,
     guarded: u8,
+    instruction: u64,
     cs: @|cst|::CheckState
 ) -> u8
     requires did < |arena|::MAX_DECLS
@@ -174,15 +329,78 @@ machine cover(
 {
     let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[did];
     let d: |ptab|::Decl = prog.decls[did];
-    let covers_trap: u8 = match (guarded & |arena|::CRASH_TRAP) != 0 && entry_proves_true(prog, ir, d, guards.trap, cs) {
+    let covers_trap: u8 = match (guarded & |arena|::CRASH_TRAP) != 0 && site_covered(prog, ir, d, guards.trap, |arena|::CRASH_TRAP, instruction, cs) {
         true -> |arena|::CRASH_TRAP,
         _ -> 0
     };
-    let covers_abort: u8 = match (guarded & |arena|::CRASH_ABORT) != 0 && entry_proves_true(prog, ir, d, guards.abort, cs) {
+    let covers_abort: u8 = match (guarded & |arena|::CRASH_ABORT) != 0 && site_covered(prog, ir, d, guards.abort, |arena|::CRASH_ABORT, instruction, cs) {
         true -> |arena|::CRASH_ABORT,
         _ -> 0
     };
     covers_trap | covers_abort
+}
+
+machine site_covered(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    declaration: |ptab|::Decl,
+    guard: |ptab|::CrashGuardSpan,
+    cause: u8,
+    instruction: u64,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    let collection: u64 = guard.parameter as u64;
+    transition {
+        guard.selector_parameter == 0 -> entry_proves_true(prog, ir, declaration, guard, cs),
+        stable_collection(ir, collection, guard.carrier, cs) ->
+            (indexed_observation_proves(ir, guard, collection, 0, instruction, true, cs) || call_forwards_indexed_guard(prog, ir, guard, cause, instruction, cs)),
+        _ -> false
+    }
+}
+
+machine call_forwards_indexed_guard(
+    prog: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    guard: |ptab|::CrashGuardSpan,
+    cause: u8,
+    instruction: u64,
+    cs: @|cst|::CheckState
+) -> bool
+    terminates?
+{
+    transition instruction > 0 && instruction <= ir.inst_count && instruction < |psi|::MAX_INSTS && ir.insts[instruction].op == |psi|::OP_CALL {
+        true -> {
+            let call: |psi|::Inst = ir.insts[instruction];
+            let written_contract: u64 = ir.inst_contract[instruction];
+            let contract: u64 = match written_contract != 0 {
+                true -> written_contract,
+                _ -> call.arg0
+            };
+            transition contract > 0 && contract <= prog.decl_count && contract < |arena|::MAX_DECLS && call.imm == prog.decls[contract].param_count
+                    && (invocation_guarded_causes(prog, call.arg0, contract) & cause) != 0 {
+                true -> {
+                    let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[contract];
+                    let route: |ptab|::CrashGuardSpan = match cause == |arena|::CRASH_TRAP {
+                        true -> guards.trap,
+                        _ -> guards.abort
+                    };
+                    route.selector_parameter != 0 && route.operation == guard.operation && route.carrier == guard.carrier && route.literal == guard.literal
+                        && entry_value_matches(ir, guard.parameter as u64, call_argument(ir, call.arg1, call.imm, route.parameter), |psi|::TY_BORROW, cs)
+                        && entry_value_matches(
+                        ir,
+                        guard.selector_parameter as u64,
+                        call_argument(ir, call.arg1, call.imm, route.selector_parameter),
+                        |psi|::TY_U64,
+                        cs
+                    )
+                },
+                _ -> false
+            }
+        },
+        _ -> false
+    }
 }
 
 machine entry_proves_true(

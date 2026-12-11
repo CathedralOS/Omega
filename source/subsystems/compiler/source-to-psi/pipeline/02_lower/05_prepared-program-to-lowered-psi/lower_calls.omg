@@ -3972,8 +3972,7 @@ public machine lower_one_simple_arg(
                                 _ ->
                                     match {
                                         is_at_fld_or_paren -> |lcst|::lower_borrow_expr(src, prog, ts, i, base, |psi|::TY_SLICE, ir),
-                                        is_fld_only && i < 4093 && pti.is_mut == 0 ->
-                                            |lcac|::lower_shared_slice_field_arg(src, prog, mono, ts, i, pti, base, ir),
+                                        is_fld_only && i < 4093 -> |lcac|::lower_slice_field_arg(src, prog, mono, ts, i, pti, base, ir),
                                         _ ->
                                             match |lcor|::tok_kind(ts, i) == |lex|::TOK_LPAREN {
                                                 true ->
@@ -4998,12 +4997,24 @@ machine lower_nested_callee_args(
         true -> |mono|::load_subst(mono, d.mono_id),
         _ -> |mono|::empty_subst()
     };
-    let ret: |lcor|::ParamTypeInfo = resolve_call_return(src, prog, mono, callee_id, @c_sub, expected_ty);
+    let projected: bool = arg_i > 0 && arg_i < 4096 && |lcor|::tok_kind(ts, arg_i - 1) == |lex|::TOK_LPAREN && |lcac|::call_has_field_suffix(ts, arg_i - 1);
+    let result_type: u16 = match projected {
+        true -> |psi|::TY_NONE,
+        _ -> expected_ty
+    };
+    let ret: |lcor|::ParamTypeInfo = resolve_call_return(src, prog, mono, callee_id, @c_sub, result_type);
     mutable arg_vals: [u64; 32];
-    transition ret.type_id != |psi|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
+    let result: |lcor|::ExprResult = match ret.type_id != |psi|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, result_type) && d.param_count <= 32 {
         true ->
             parse_args(src, prog, mono, prov, ts, arg_i, callee_id, contract_id, @c_sub, d.first_param, d.param_count, 0, @mutable arg_vals, ret, pos, base, ir),
         _ -> |lcor|::err_expr_d(ir, 140, pos)
+    };
+    transition projected && result.val_id > 0 && result.next_tok < 4093 && |lcor|::tok_kind(ts, result.next_tok) == |lex|::TOK_DOT && |lcor|::tok_kind(
+            ts,
+            result.next_tok + 1
+        ) == |lex|::TOK_IDENT {
+        true -> |lcac|::lower_call_result_field(src, prog, ts, result, expected_ty, base, ir),
+        _ -> result
     }
     machine parse_args(
         src: @[u8],
