@@ -25,7 +25,11 @@ struct IdentityGraph {
 impl IdentityGraph {
     fn new(edges: &[Equation]) -> Self {
         // Only cited endpoints need graph rows, even in a large term arena.
-        let mut terms: Vec<_> = edges.iter().flat_map(|e| [e.from, e.to]).collect();
+        let mut terms = Vec::with_capacity(edges.len() * 2);
+        for edge in edges {
+            terms.push(edge.from);
+            terms.push(edge.to);
+        }
         terms.sort_unstable_by_key(|t| t.arena_index());
         terms.dedup();
         let mut graph = Self {
@@ -119,7 +123,7 @@ impl Denotation {
         if start == end {
             return Some(self.refl(carrier, start));
         }
-        let mut edges = Vec::new();
+        let mut edges = Vec::with_capacity(identities.len());
         for &(ty, evidence) in identities {
             if let Some((c, from, to)) = self.identity_parts(ty)
                 && c == carrier
@@ -578,7 +582,7 @@ impl Denotation {
                     return Ok(Some(eq));
                 }
                 if self.arena.structurally_equal(pow, mt)
-                    && eval_closed_math(mv)? == Some(BigInt::from_u64(1))
+                    && eval_closed_math(mv)?.is_some_and(|v| v.to_u64() == Some(1))
                 {
                     let (_, _, mul_laws) = self.ensure_integer_mul_laws()?;
                     let one_left_head = self.constant(mul_laws.int_mul_one_left);
@@ -614,7 +618,7 @@ impl Denotation {
                             int, mul_head, mul_pow, m_v, pow, av_t, eq_v_norm, p2_t, pow2_eq,
                         )?;
                         let eq_to_p2 = self.transitivity(int, st, mul_pow, mul_p2, eq, eq_p2);
-                        if self.arena.structurally_equal(p2_t, mt) && av == BigInt::from_u64(1) {
+                        if self.arena.structurally_equal(p2_t, mt) && av.to_u64() == Some(1) {
                             let (_, _, mul_laws) = self.ensure_integer_mul_laws()?;
                             let one_left_head = self.constant(mul_laws.int_mul_one_left);
                             let one_left = self.app(one_left_head, p2_t);

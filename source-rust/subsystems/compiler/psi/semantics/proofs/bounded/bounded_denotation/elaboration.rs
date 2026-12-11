@@ -242,12 +242,23 @@ macro_rules! proof_evidence_error {
 }
 
 pub(super) struct ChildEvidence<'p> {
-    pub(super) values: std::vec::IntoIter<(&'p ProofNode, TermHandle)>,
+    inline: [Option<(&'p ProofNode, TermHandle)>; 3],
+    inline_pos: usize,
+    inline_len: usize,
+    overflow: std::vec::IntoIter<(&'p ProofNode, TermHandle)>,
 }
 
 impl ChildEvidence<'_> {
     fn take(&mut self, expected: &ProofNode) -> TermHandle {
-        let (child_proof, term) = self.values.next().expect("one elaborated child in order");
+        let (child_proof, term) = if self.inline_pos < self.inline_len {
+            let entry = self.inline[self.inline_pos]
+                .take()
+                .expect("one elaborated child in order");
+            self.inline_pos += 1;
+            entry
+        } else {
+            self.overflow.next().expect("one elaborated child in order")
+        };
         assert!(
             std::ptr::eq(child_proof, expected),
             "child evidence matches scheduled premise"
@@ -255,7 +266,10 @@ impl ChildEvidence<'_> {
         term
     }
     fn finish(mut self) {
-        assert!(self.values.next().is_none(), "all child evidence consumed");
+        assert!(
+            self.inline_pos == self.inline_len && self.overflow.next().is_none(),
+            "all child evidence consumed"
+        );
     }
 }
 
@@ -295,7 +309,9 @@ pub(super) struct PartialNode<'p> {
     pub(super) proof: &'p ProofNode,
     pub(super) children: Children<'p>,
     pub(super) awaiting: Option<&'p ProofNode>,
-    pub(super) evidence: Vec<(&'p ProofNode, TermHandle)>,
+    inline_evidence: [Option<(&'p ProofNode, TermHandle)>; 3],
+    inline_len: usize,
+    overflow_evidence: Vec<(&'p ProofNode, TermHandle)>,
     pub(super) uses_local: bool,
 }
 
@@ -410,9 +426,24 @@ impl<'p> PartialNode<'p> {
             proof,
             children,
             awaiting: None,
-            evidence: Vec::with_capacity(count),
+            inline_evidence: [None; 3],
+            inline_len: 0,
+            overflow_evidence: if count > 3 {
+                Vec::with_capacity(count - 3)
+            } else {
+                Vec::new()
+            },
             uses_local: false,
         })
+    }
+
+    fn push_evidence(&mut self, entry: (&'p ProofNode, TermHandle)) {
+        if self.inline_len < 3 {
+            self.inline_evidence[self.inline_len] = Some(entry);
+            self.inline_len += 1;
+        } else {
+            self.overflow_evidence.push(entry);
+        }
     }
 
     fn next_child(&mut self) -> Option<&'p ProofNode> {
@@ -428,7 +459,10 @@ impl<'p> PartialNode<'p> {
         budget: &mut Budget,
     ) -> Result<TermHandle, BoundedDenotationError> {
         let mut ops = ChildEvidence {
-            values: self.evidence.into_iter(),
+            inline: self.inline_evidence,
+            inline_pos: 0,
+            inline_len: self.inline_len,
+            overflow: self.overflow_evidence.into_iter(),
         };
         let term = e.finish_regular(self.proof, &mut ops, subjects, budget)?;
         ops.finish();
@@ -737,7 +771,7 @@ impl<'a> Elaboration<'a> {
                     Some(P::Children(mut node)) => {
                         let child_proof = node.awaiting.take().expect("scheduled child");
                         node.uses_local |= val_uses_local;
-                        node.evidence.push((child_proof, val));
+                        node.push_evidence((child_proof, val));
                         if let Some(c) = node.next_child() {
                             pending.push(P::Children(node));
                             cur = W::Node(c);
@@ -955,12 +989,24 @@ impl<'a> Elaboration<'a> {
                 .map_err(|e| {
                     proof_evidence_error!(ProofError::FloatMeaningNormalization(Box::new(e)))
                 })?;
-                let evs: Vec<_> = ps.iter().map(|p| ops.take(p)).collect();
-                let term = self.denotation.float_meaning_normalization_evidence(
-                    &proof.conclusion,
-                    ps,
-                    &evs,
-                )?;
+                let term = if ps.len() <= 3 {
+                    let mut inline = [self.denotation.two_zero; 3];
+                    for (slot, p) in inline.iter_mut().zip(ps.iter()) {
+                        *slot = ops.take(p);
+                    }
+                    self.denotation.float_meaning_normalization_evidence(
+                        &proof.conclusion,
+                        ps,
+                        &inline[..ps.len()],
+                    )?
+                } else {
+                    let evs: Vec<_> = ps.iter().map(|p| ops.take(p)).collect();
+                    self.denotation.float_meaning_normalization_evidence(
+                        &proof.conclusion,
+                        ps,
+                        &evs,
+                    )?
+                };
                 self.rules
                     .insert(AcceptedProofRule::FloatMeaningNormalization);
                 Ok(term)
@@ -1053,7 +1099,6 @@ impl<'a> Elaboration<'a> {
                 let Proposition::Conjunction(exp) = &proof.conclusion else {
                     unreachable!()
                 };
-                let mut terms: Vec<_> = cs.iter().map(|c| ops.take(c)).collect();
                 if cs.iter().zip(exp).any(|(c, e)| &c.conclusion != e) {
                     return Err(proof_evidence_error!(
                         ProofError::ConjunctConclusionMismatch
@@ -1061,11 +1106,25 @@ impl<'a> Elaboration<'a> {
                 }
                 self.rules
                     .insert(AcceptedProofRule::ConjunctionIntroduction);
-                let mut t = terms.pop().expect("arity");
-                while let Some(f) = terms.pop() {
-                    t = self.denotation.pair(f, t);
+                match cs.as_slice() {
+                    [a, b] => {
+                        let (ta, tb) = (ops.take(a), ops.take(b));
+                        Ok(self.denotation.pair(ta, tb))
+                    }
+                    [a, b, c] => {
+                        let (ta, tb, tc) = (ops.take(a), ops.take(b), ops.take(c));
+                        let tail = self.denotation.pair(tb, tc);
+                        Ok(self.denotation.pair(ta, tail))
+                    }
+                    _ => {
+                        let mut terms: Vec<_> = cs.iter().map(|c| ops.take(c)).collect();
+                        let mut t = terms.pop().expect("arity");
+                        while let Some(f) = terms.pop() {
+                            t = self.denotation.pair(f, t);
+                        }
+                        Ok(t)
+                    }
                 }
-                Ok(t)
             }
             ProofRule::ConjunctionElimination {
                 conjunction,
@@ -1151,7 +1210,7 @@ impl<'a> Elaboration<'a> {
                         "equality symmetry"
                     )));
                 };
-                if proof.conclusion != Proposition::Equal(r.clone(), l.clone()) {
+                if !matches!(&proof.conclusion, Proposition::Equal(gl, gr) if gl == r && gr == l) {
                     return Err(proof_evidence_error!(
                         ProofError::EqualityConclusionMismatch
                     ));
@@ -1224,11 +1283,24 @@ impl<'a> Elaboration<'a> {
                 premise,
                 equalities,
             } => {
-                let mut evs = Vec::with_capacity(equalities.len() + 1);
-                evs.push(ops.take(premise));
-                for eq in equalities {
-                    evs.push(ops.take(eq));
+                let prem_ev = ops.take(premise);
+                let mut inline_eqs = [self.denotation.two_zero; 3];
+                let mut overflow_eqs = Vec::new();
+                if equalities.len() <= 3 {
+                    for (slot, eq) in inline_eqs.iter_mut().zip(equalities.iter()) {
+                        *slot = ops.take(eq);
+                    }
+                } else {
+                    overflow_eqs.reserve_exact(equalities.len());
+                    for eq in equalities {
+                        overflow_eqs.push(ops.take(eq));
+                    }
                 }
+                let eq_evs: &[TermHandle] = if equalities.len() <= 3 {
+                    &inline_eqs[..equalities.len()]
+                } else {
+                    &overflow_eqs
+                };
                 equality_rules::value_equality_transport_relation(
                     self.context,
                     &premise.conclusion,
@@ -1240,9 +1312,9 @@ impl<'a> Elaboration<'a> {
                     .denotation
                     .compositional_transport(
                         &premise.conclusion,
-                        evs[0],
+                        prem_ev,
                         equalities,
-                        &evs[1..],
+                        eq_evs,
                         &proof.conclusion,
                     )?
                     .ok_or_else(|| {
@@ -1759,7 +1831,8 @@ impl<'a> Elaboration<'a> {
                         &proof.conclusion,
                     )
                     .map_err(BoundedDenotationError::ProofEvidence)?;
-                let (mut axiom_evidence, mut assumption_evidence) = (Vec::new(), Vec::new());
+                let mut axiom_evidence = Vec::with_capacity(citations.semantic_axioms.len());
+                let mut assumption_evidence = Vec::with_capacity(citations.assumptions.len());
                 for citation_index in citations.semantic_axioms {
                     let (proposition, evidence_term) = self.cited_axiom(citation_index)?;
                     axiom_evidence.push((proposition, evidence_term));
@@ -1873,25 +1946,19 @@ impl<'a> Elaboration<'a> {
 
     pub(super) fn disjunction_intro(
         &mut self,
-        mut rem: usize,
-        mut idx: usize,
+        rem: usize,
+        idx: usize,
         mut term: TermHandle,
     ) -> TermHandle {
-        let mut tags = Vec::new();
-        loop {
-            tags.push(self.denotation.arena.insert(if idx == 0 {
-                Term::TwoZero
-            } else {
-                Term::TwoOne
-            }));
-            if idx == 0 || rem == 2 {
-                break;
-            }
-            rem -= 1;
-            idx -= 1;
+        let two_zero = self.denotation.two_zero;
+        let two_one = self.denotation.two_one;
+        let is_last = idx + 1 >= rem;
+        let leading_ones = if is_last { rem.saturating_sub(1) } else { idx };
+        if !is_last {
+            term = self.denotation.pair(two_zero, term);
         }
-        while let Some(f) = tags.pop() {
-            term = self.denotation.pair(f, term);
+        for _ in 0..leading_ones {
+            term = self.denotation.pair(two_one, term);
         }
         term
     }
