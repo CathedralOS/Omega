@@ -1370,15 +1370,38 @@ public machine place_arr_bytes(
     requires pid < |psi|::MAX_PLACES
     terminates?
 {
-    let p: |psi|::Place = ir.places[pid];
-    let esz: u64 = type_byte_size(prog, p.elem_type);
-    let fc: u64 = p.field_count;
-    match {
-        esz <= 1 && fc <= 16777216 -> fc,
-        esz <= 8 && fc <= 2097152 -> esz * fc,
-        esz <= 64 && fc <= 262144 -> esz * fc,
-        esz <= 4096 && fc <= 4096 -> esz * fc,
-        _ -> 0
+    let place: |psi|::Place = ir.places[pid];
+    let row_count: u64 = place.field_count;
+    let element_type: u16 = |psi|::strip_domains(prog, place.elem_type);
+    transition element_type == |psi|::TY_ARRAY {
+        true -> {
+            let column_count: u64 = ir.place_inner_arr_len[pid];
+            let lane_type: u16 = |psi|::strip_domains(prog, ir.place_inner_elem_ty[pid]);
+            let lane_bytes: u64 = type_byte_size(prog, lane_type);
+            transition lane_type != |psi|::TY_NONE && column_count > 0 {
+                true -> bounded_array_extent(bounded_array_extent(lane_bytes, column_count), row_count),
+                _ -> 0
+            }
+        },
+        _ -> bounded_array_extent(type_byte_size(prog, element_type), row_count)
+    }
+
+    machine bounded_array_extent(
+        element_bytes: u64,
+        element_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition element_bytes > 0 && element_bytes <= 16777216 && element_count <= 16777216 {
+            true -> {
+                let extent: u64 = element_bytes * element_count;
+                match extent <= 16777216 {
+                    true -> extent,
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
     }
 }
 
@@ -3556,6 +3579,7 @@ machine emit_place_byte_size(
     };
     let bty: u16 = |psi|::strip_domains(prog, raw_ty);
     transition {
+        bty == |psi|::TY_ARRAY && p.elem_type == |psi|::TY_ARRAY -> place_arr_bytes(prog, ir, pid),
         bty == |psi|::TY_ARRAY -> arr_sz(prog, p.elem_type, p.field_count),
         |psi|::is_atomic_type(bty) -> ls_sz(prog, |psi|::atomic_type_tid(bty)),
         |psi|::is_layout_storage_type(bty) -> ls_sz(prog, |psi|::layout_storage_tid(bty)),
