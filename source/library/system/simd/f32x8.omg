@@ -290,7 +290,9 @@ public machine clamp(
     input: @|simd|::Lanes<f32, 8>,
     lo: @|simd|::Lanes<f32, 8>,
     hi: @|simd|::Lanes<f32, 8>
-) -> |simd|::Lanes<f32, 8> {
+) -> |simd|::Lanes<f32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let bounded_lo: |simd|::Lanes<f32, 8> = max(input, lo);
     min(@bounded_lo, hi)
 }

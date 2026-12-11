@@ -181,7 +181,9 @@ public machine wrapping_neg(
 
 public machine wrapping_abs(
     input: @|simd|::Lanes<i64, 2>
-) -> |simd|::Lanes<i64, 2> {
+) -> |simd|::Lanes<i64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
     let zero: |simd|::Lanes<i64, 2> = splat(0i64);
     let neg: |simd|::Lanes<i64, 2> = wrapping_sub(@zero, input);
     let is_neg: |mask|::Mask<u64, 2> = cmp_lt(input, @zero);
@@ -242,7 +244,9 @@ public machine cmp_eq(
 public machine cmp_ne(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
-) -> |mask|::Mask<u64, 2> {
+) -> |mask|::Mask<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let eq: |mask|::Mask<u64, 2> = cmp_eq(left, right);
     |mask|::not_u64x2(@eq)
 }
@@ -263,14 +267,18 @@ public machine cmp_gt(
 public machine cmp_lt(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
-) -> |mask|::Mask<u64, 2> {
+) -> |mask|::Mask<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
     cmp_gt(right, left)
 }
 
 public machine cmp_ge(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
-) -> |mask|::Mask<u64, 2> {
+) -> |mask|::Mask<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
     let lt: |mask|::Mask<u64, 2> = cmp_gt(right, left);
     |mask|::not_u64x2(@lt)
 }
@@ -278,7 +286,9 @@ public machine cmp_ge(
 public machine cmp_le(
     left: @|simd|::Lanes<i64, 2>,
     right: @|simd|::Lanes<i64, 2>
-) -> |mask|::Mask<u64, 2> {
+) -> |mask|::Mask<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_2)
+{
     let gt: |mask|::Mask<u64, 2> = cmp_gt(left, right);
     |mask|::not_u64x2(@gt)
 }

@@ -1,23 +1,40 @@
-use simd/mask.omg as mask;
-use simd/simd.omg as simd;
-use simd/u32x8.omg as u32x8;
+use {omega}/language/core/hardware/x86_64.omg as x86;
+use simd/mask.omg;
+use simd/simd.omg;
+use simd/u32x8.omg;
 
 // Portable 16-lane unsigned 32-bit SIMD operations (512-bit width).
 
-public machine low(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 8> {
+public machine low(
+    input: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 8> {
     |simd|::Lanes {
         values: [
-            input.values[0], input.values[1], input.values[2], input.values[3],
-            input.values[4], input.values[5], input.values[6], input.values[7]
+            input.values[0],
+            input.values[1],
+            input.values[2],
+            input.values[3],
+            input.values[4],
+            input.values[5],
+            input.values[6],
+            input.values[7]
         ]
     }
 }
 
-public machine high(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 8> {
+public machine high(
+    input: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 8> {
     |simd|::Lanes {
         values: [
-            input.values[8], input.values[9], input.values[10], input.values[11],
-            input.values[12], input.values[13], input.values[14], input.values[15]
+            input.values[8],
+            input.values[9],
+            input.values[10],
+            input.values[11],
+            input.values[12],
+            input.values[13],
+            input.values[14],
+            input.values[15]
         ]
     }
 }
@@ -28,29 +45,52 @@ public machine from_halves(
 ) -> |simd|::Lanes<u32, 16> {
     |simd|::Lanes {
         values: [
-            lo.values[0], lo.values[1], lo.values[2], lo.values[3],
-            lo.values[4], lo.values[5], lo.values[6], lo.values[7],
-            hi.values[0], hi.values[1], hi.values[2], hi.values[3],
-            hi.values[4], hi.values[5], hi.values[6], hi.values[7]
+            lo.values[0],
+            lo.values[1],
+            lo.values[2],
+            lo.values[3],
+            lo.values[4],
+            lo.values[5],
+            lo.values[6],
+            lo.values[7],
+            hi.values[0],
+            hi.values[1],
+            hi.values[2],
+            hi.values[3],
+            hi.values[4],
+            hi.values[5],
+            hi.values[6],
+            hi.values[7]
         ]
     }
 }
 
-public machine load(source: @[u32; 16]) -> |simd|::Lanes<u32, 16> {
+public machine load(
+    source: @[u32; 16]
+) -> |simd|::Lanes<u32, 16> {
     |simd|::Lanes { values: $source }
 }
 
-public machine store(destination: @mutable [u32; 16], value: @|simd|::Lanes<u32, 16>) {
+public machine store(
+    destination: @mutable [u32; 16],
+    value: @|simd|::Lanes<u32, 16>
+) {
     $destination = value.values;
 }
 
-public machine splat(value: u32) -> |simd|::Lanes<u32, 16> {
+public machine splat(
+    value: u32
+) -> |simd|::Lanes<u32, 16> {
     let half: |simd|::Lanes<u32, 8> = |u32x8|::splat(value);
     from_halves(@half, @half)
 }
 
-public machine from_le_bytes(source: @[u8], offset: u64) -> |simd|::Lanes<u32, 16>
-requires source.length >= 64u64 && offset <= source.length - 64u64 {
+public machine from_le_bytes(
+    source: @[u8],
+    offset: u64
+) -> |simd|::Lanes<u32, 16>
+    requires source.length >= 64u64 && offset <= source.length - 64u64
+{
     let lo: |simd|::Lanes<u32, 8> = |u32x8|::from_le_bytes(source, offset);
     let hi: |simd|::Lanes<u32, 8> = |u32x8|::from_le_bytes(source, offset + 32u64);
     from_halves(@lo, @hi)
@@ -61,14 +101,17 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<u32, 16>
 )
-requires destination.length >= 64u64 && offset <= destination.length - 64u64 {
+    requires destination.length >= 64u64 && offset <= destination.length - 64u64
+{
     let lo: |simd|::Lanes<u32, 8> = low(value);
     let hi: |simd|::Lanes<u32, 8> = high(value);
     |u32x8|::store_le_bytes(destination, offset, @lo);
     |u32x8|::store_le_bytes(destination, offset + 32u64, @hi);
 }
 
-public machine swap_bytes(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 16> {
+public machine swap_bytes(
+    input: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
     let lo: |simd|::Lanes<u32, 8> = low(input);
     let hi: |simd|::Lanes<u32, 8> = high(input);
     let o0: |simd|::Lanes<u32, 8> = |u32x8|::swap_bytes(@lo);
@@ -141,7 +184,9 @@ public machine bit_xor(
     from_halves(@o0, @o1)
 }
 
-public machine bit_not(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 16> {
+public machine bit_not(
+    input: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16> {
     let l0: |simd|::Lanes<u32, 8> = low(input);
     let l1: |simd|::Lanes<u32, 8> = high(input);
     let o0: |simd|::Lanes<u32, 8> = |u32x8|::bit_not(@l0);
@@ -149,8 +194,11 @@ public machine bit_not(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 16>
     from_halves(@o0, @o1)
 }
 
-public machine shift_left<const Count: u64>(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 16>
-requires Count < 32u64 {
+public machine shift_left<const Count: u64>(
+    input: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16>
+    requires Count < 32u64
+{
     let l0: |simd|::Lanes<u32, 8> = low(input);
     let l1: |simd|::Lanes<u32, 8> = high(input);
     let o0: |simd|::Lanes<u32, 8> = |u32x8|::shift_left::<Count>(@l0);
@@ -158,8 +206,11 @@ requires Count < 32u64 {
     from_halves(@o0, @o1)
 }
 
-public machine shift_right<const Count: u64>(input: @|simd|::Lanes<u32, 16>) -> |simd|::Lanes<u32, 16>
-requires Count < 32u64 {
+public machine shift_right<const Count: u64>(
+    input: @|simd|::Lanes<u32, 16>
+) -> |simd|::Lanes<u32, 16>
+    requires Count < 32u64
+{
     let l0: |simd|::Lanes<u32, 8> = low(input);
     let l1: |simd|::Lanes<u32, 8> = high(input);
     let o0: |simd|::Lanes<u32, 8> = |u32x8|::shift_right::<Count>(@l0);
@@ -191,7 +242,9 @@ public machine cmp_ne(
 public machine cmp_gt(
     left: @|simd|::Lanes<u32, 16>,
     right: @|simd|::Lanes<u32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let l0: |simd|::Lanes<u32, 8> = low(left);
     let r0: |simd|::Lanes<u32, 8> = low(right);
     let l1: |simd|::Lanes<u32, 8> = high(left);
@@ -204,14 +257,18 @@ public machine cmp_gt(
 public machine cmp_lt(
     left: @|simd|::Lanes<u32, 16>,
     right: @|simd|::Lanes<u32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     cmp_gt(right, left)
 }
 
 public machine cmp_ge(
     left: @|simd|::Lanes<u32, 16>,
     right: @|simd|::Lanes<u32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let lt: |mask|::Mask<u32, 16> = cmp_gt(right, left);
     |mask|::not_u32x16(@lt)
 }
@@ -219,7 +276,9 @@ public machine cmp_ge(
 public machine cmp_le(
     left: @|simd|::Lanes<u32, 16>,
     right: @|simd|::Lanes<u32, 16>
-) -> |mask|::Mask<u32, 16> {
+) -> |mask|::Mask<u32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let gt: |mask|::Mask<u32, 16> = cmp_gt(left, right);
     |mask|::not_u32x16(@gt)
 }
@@ -227,7 +286,9 @@ public machine cmp_le(
 public machine min(
     left: @|simd|::Lanes<u32, 16>,
     right: @|simd|::Lanes<u32, 16>
-) -> |simd|::Lanes<u32, 16> {
+) -> |simd|::Lanes<u32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let l0: |simd|::Lanes<u32, 8> = low(left);
     let r0: |simd|::Lanes<u32, 8> = low(right);
     let l1: |simd|::Lanes<u32, 8> = high(left);
@@ -240,7 +301,9 @@ public machine min(
 public machine max(
     left: @|simd|::Lanes<u32, 16>,
     right: @|simd|::Lanes<u32, 16>
-) -> |simd|::Lanes<u32, 16> {
+) -> |simd|::Lanes<u32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let l0: |simd|::Lanes<u32, 8> = low(left);
     let r0: |simd|::Lanes<u32, 8> = low(right);
     let l1: |simd|::Lanes<u32, 8> = high(left);
@@ -254,7 +317,9 @@ public machine clamp(
     input: @|simd|::Lanes<u32, 16>,
     lo: @|simd|::Lanes<u32, 16>,
     hi: @|simd|::Lanes<u32, 16>
-) -> |simd|::Lanes<u32, 16> {
+) -> |simd|::Lanes<u32, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let bounded_lo: |simd|::Lanes<u32, 16> = max(input, lo);
     min(@bounded_lo, hi)
 }
@@ -267,7 +332,9 @@ public machine select(
     |mask|::select_u32x16(m, when_true, when_false)
 }
 
-public machine reduce_sum(input: @|simd|::Lanes<u32, 16>) -> u32 {
+public machine reduce_sum(
+    input: @|simd|::Lanes<u32, 16>
+) -> u32 {
     let lo: |simd|::Lanes<u32, 8> = low(input);
     let hi: |simd|::Lanes<u32, 8> = high(input);
     let sum8: |simd|::Lanes<u32, 8> = |u32x8|::wrapping_add(@lo, @hi);

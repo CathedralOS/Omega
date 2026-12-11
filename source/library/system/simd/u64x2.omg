@@ -246,7 +246,9 @@ public machine cmp_eq(
 public machine cmp_ne(
     left: @|simd|::Lanes<u64, 2>,
     right: @|simd|::Lanes<u64, 2>
-) -> |mask|::Mask<u64, 2> {
+) -> |mask|::Mask<u64, 2>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let eq: |mask|::Mask<u64, 2> = cmp_eq(left, right);
     |mask|::not_u64x2(@eq)
 }

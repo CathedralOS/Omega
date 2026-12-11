@@ -335,7 +335,9 @@ public machine to_u8x32(
 public machine compress_by_mask(
     input: @|simd|::Lanes<i32, 8>,
     lane_mask: u8
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let control: u64 = shuffle_controls(lane_mask) & 0xFFFFFFFFu64;
     shuffle_with_zero_fill(input, control)
 }
@@ -345,7 +347,9 @@ public machine compress_by_mask(
 public machine expand_by_mask(
     input: @|simd|::Lanes<i32, 8>,
     lane_mask: u8
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let control: u64 = shuffle_controls(lane_mask) >> 32u64;
     shuffle_with_zero_fill(input, control)
 }
@@ -353,7 +357,9 @@ public machine expand_by_mask(
 machine shuffle_with_zero_fill(
     input: @|simd|::Lanes<i32, 8>,
     control: u64
-) -> |simd|::Lanes<i32, 8> {
+) -> |simd|::Lanes<i32, 8>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Avx2)
+{
     let indices: |simd|::Lanes<i32, 8> = |simd|::Lanes {
         values: [
             shuffle_index((control >> 0u64) & 15u64),

@@ -244,7 +244,9 @@ public machine cmp_ne(
 public machine cmp_gt(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
-) -> |mask|::Mask<u32, 4> {
+) -> |mask|::Mask<u32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let le: |mask|::Mask<u32, 4> = cmp_le(left, right);
     |mask|::not_u32x4(@le)
 }
@@ -252,7 +254,9 @@ public machine cmp_gt(
 public machine cmp_lt(
     left: @|simd|::Lanes<u32, 4>,
     right: @|simd|::Lanes<u32, 4>
-) -> |mask|::Mask<u32, 4> {
+) -> |mask|::Mask<u32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     cmp_gt(right, left)
 }
 
@@ -316,7 +320,9 @@ public machine clamp(
     input: @|simd|::Lanes<u32, 4>,
     lo: @|simd|::Lanes<u32, 4>,
     hi: @|simd|::Lanes<u32, 4>
-) -> |simd|::Lanes<u32, 4> {
+) -> |simd|::Lanes<u32, 4>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Sse4_1)
+{
     let bounded_lo: |simd|::Lanes<u32, 4> = max(input, lo);
     min(@bounded_lo, hi)
 }

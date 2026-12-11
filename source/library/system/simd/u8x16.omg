@@ -316,7 +316,9 @@ public machine clamp(
 public machine swizzle_dyn(
     table: @|simd|::Lanes<u8, 16>,
     indices: @|simd|::Lanes<u8, 16>
-) -> |simd|::Lanes<u8, 16> {
+) -> |simd|::Lanes<u8, 16>
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
+{
     shuffle_bytes(table, indices)
 }
 
@@ -494,6 +496,7 @@ public machine rotate_elements_right_const<const Count: u64>(
     input: @|simd|::Lanes<u8, 16>
 ) -> |simd|::Lanes<u8, 16>
     requires Count < 16u64
+    crashes? Trap !|x86|::cpu_supports(|x86|::Feature::Ssse3)
 {
     transition Count {
         0u64 -> (|simd|::Lanes { values: input.values }),
