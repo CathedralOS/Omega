@@ -892,26 +892,30 @@ impl Denotation {
     pub(super) fn binary_terms(
         &mut self,
         op: BinaryOp,
-        l: TermHandle,
-        r: TermHandle,
+        left_term: TermHandle,
+        right_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let head = self.binary_op_position(op)?;
-        let h = self.constant(head);
-        Ok(self.arena.apply_binary(h, l, r))
+        let operation_declaration_index = self.binary_op_position(op)?;
+        let operation_term = self.constant(operation_declaration_index);
+        Ok(self
+            .arena
+            .apply_binary(operation_term, left_term, right_term))
     }
     pub(super) fn order_term(
         &mut self,
         strict: bool,
-        l: TermHandle,
-        r: TermHandle,
+        left_term: TermHandle,
+        right_term: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let p = if strict {
+        let relation_declaration_index = if strict {
             self.integer_less_than()?
         } else {
             self.integer_less_or_equal()?
         };
-        let h = self.constant(p);
-        Ok(self.arena.apply_binary(h, l, r))
+        let operation_term = self.constant(relation_declaration_index);
+        Ok(self
+            .arena
+            .apply_binary(operation_term, left_term, right_term))
     }
 
     // --- Table-driven CoreLaw instantiation ---

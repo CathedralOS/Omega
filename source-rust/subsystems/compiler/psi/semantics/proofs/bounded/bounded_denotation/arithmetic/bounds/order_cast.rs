@@ -939,42 +939,46 @@ impl Denotation {
 
     pub(in crate::bounded_denotation) fn mathematical_order_translation(
         &mut self,
-        rel: &Proposition,
+        relation: &Proposition,
         addend: &IntegerMathTerm,
         ev: TermHandle,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let Proposition::IntegerMathLessOrEqual(l, r) = rel else {
+        let Proposition::IntegerMathLessOrEqual(left, right) = relation else {
             return Err(BoundedDenotationError::ProofEvidence(
                 ProofError::RulePremiseMismatch("mathematical integer order translation"),
             ));
         };
-        let (lt, rt, at) = (
-            self.math_term(l)?,
-            self.math_term(r)?,
+        let (left_term, right_term, addend_term) = (
+            self.math_term(left)?,
+            self.math_term(right)?,
             self.math_term(addend)?,
         );
-        let mut res = self.law(CoreLaw::AddMonotone, &[lt, rt, at, ev])?;
-        let (ls, rs) = (
-            self.binary_terms(BinaryOp::Add, lt, at)?,
-            self.binary_terms(BinaryOp::Add, rt, at)?,
+        let mut translated_evidence = self.law(
+            CoreLaw::AddMonotone,
+            &[left_term, right_term, addend_term, ev],
+        )?;
+        let (left_sum, right_sum) = (
+            self.binary_terms(BinaryOp::Add, left_term, addend_term)?,
+            self.binary_terms(BinaryOp::Add, right_term, addend_term)?,
         );
-        let (lr, rr) = (
+        let (left_result, right_result) = (
             self.math_term(&IntegerMathTerm::Add(
-                Box::new(l.clone()),
+                Box::new(left.clone()),
                 Box::new(addend.clone()),
             ))?,
             self.math_term(&IntegerMathTerm::Add(
-                Box::new(r.clone()),
+                Box::new(right.clone()),
                 Box::new(addend.clone()),
             ))?,
         );
-        for (left_side, sum, target, orig, other) in
-            [(true, ls, lr, lt, rs), (false, rs, rr, rt, lr)]
-        {
+        for (left_side, sum, target, orig, other) in [
+            (true, left_sum, left_result, left_term, right_sum),
+            (false, right_sum, right_result, right_term, left_result),
+        ] {
             if !self.arena.structurally_equal(sum, target) {
-                let (Some(a), Some(b), Some(c)) = (
+                let (Some(original_value), Some(addend_value), Some(target_value)) = (
                     self.closed_math_value(orig),
-                    self.closed_math_value(at),
+                    self.closed_math_value(addend_term),
                     self.closed_math_value(target),
                 ) else {
                     return Err(BoundedDenotationError::Unsupported(
@@ -982,14 +986,30 @@ impl Denotation {
                     ));
                 };
                 let eq = self
-                    .numeral_binary_equation_big(BinaryOp::Add, a, b, c, orig, at, target)?
+                    .numeral_binary_equation_big(
+                        BinaryOp::Add,
+                        original_value,
+                        addend_value,
+                        target_value,
+                        orig,
+                        addend_term,
+                        target,
+                    )?
                     .ok_or(BoundedDenotationError::Unsupported(
                         "translated numeral lacks exact addition evidence",
                     ))?;
-                res = self.ord_subst(false, left_side, sum, target, other, eq, res)?;
+                translated_evidence = self.ord_subst(
+                    false,
+                    left_side,
+                    sum,
+                    target,
+                    other,
+                    eq,
+                    translated_evidence,
+                )?;
             }
         }
-        Ok(res)
+        Ok(translated_evidence)
     }
 
     pub(in crate::bounded_denotation) fn order_antisymmetry_evidence(
