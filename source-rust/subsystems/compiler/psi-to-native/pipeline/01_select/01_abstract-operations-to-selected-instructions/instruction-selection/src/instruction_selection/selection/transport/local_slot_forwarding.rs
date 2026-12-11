@@ -122,7 +122,7 @@ fn compute_known_zero_extended_bytes(
                 {
                     let src = inst.operands[0].virtual_register;
                     let dst = inst.operands[1].virtual_register;
-                    if usage.is_ssa_value(dst) {
+                    if src != dst && usage.is_ssa_value(dst) {
                         copy_edges.push((src, dst));
                     }
                 }
@@ -130,19 +130,21 @@ fn compute_known_zero_extended_bytes(
             }
         }
     }
-    loop {
-        let mut changed = false;
-        for &(src, dst) in &copy_edges {
-            if let (Some(&src_w), Some(dst_w)) =
-                (width.get(src.0 as usize), width.get(dst.0 as usize))
-                && src_w < *dst_w
-            {
-                width[dst.0 as usize] = src_w;
-                changed = true;
+    if !copy_edges.is_empty() {
+        loop {
+            let mut changed = false;
+            for &(src, dst) in &copy_edges {
+                if let (Some(&src_w), Some(dst_w)) =
+                    (width.get(src.0 as usize), width.get(dst.0 as usize))
+                    && src_w < *dst_w
+                {
+                    width[dst.0 as usize] = src_w;
+                    changed = true;
+                }
             }
-        }
-        if !changed {
-            break;
+            if !changed {
+                break;
+            }
         }
     }
     width

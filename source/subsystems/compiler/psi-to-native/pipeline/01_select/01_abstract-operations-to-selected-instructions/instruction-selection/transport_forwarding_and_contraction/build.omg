@@ -1,0 +1,8 @@
+use transport_forwarding_and_contraction_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "transport_forwarding_and_contraction" };
+    _ = builder.tests.group::<|tests|::TransportForwardingAndContractionTests::run>();
+}
