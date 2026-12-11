@@ -3447,6 +3447,56 @@ machine try_qual_call(
         let inferred: bool = arg_i == call_token + 6;
         let has_type_args: bool = !inferred && arg_i >= call_token + 10 && arg_i < 4095 && |lcor|::ctok_kind(ts, call_token + 5) == |lex|::TOK_COLON2
             && |lcor|::ctok_kind(ts, call_token + 6) == |lex|::TOK_LT;
+        let is_content_type: bool = has_type_args && call_token + 12 < arg_i && call_token < 4082 && |lcor|::ctok_kind(ts, call_token + 7) == |lex|::TOK_PIPE
+            && |lcor|::ctok_kind(ts, call_token + 8) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, call_token + 9) == |lex|::TOK_PIPE && |lcor|::ctok_kind(
+            ts,
+            call_token + 10
+        ) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, call_token + 11) == |lex|::TOK_IDENT && is_content_module_import(
+            src,
+            prog,
+            scope_file,
+            |lcor|::ctok_abs_start(ts, call_token + 8, base),
+            |lcor|::ctok_len(ts, call_token + 8)
+        );
+        let is_counted_quantity: bool = is_content_type && |lcor|::span_eq(
+            src,
+            |lcor|::ctok_abs_start(ts, call_token + 11, base),
+            |lcor|::ctok_len(ts, call_token + 11),
+            "CountedQuantity"
+        );
+        let is_interval_set: bool = is_content_type && |lcor|::span_eq(
+            src,
+            |lcor|::ctok_abs_start(ts, call_token + 11, base),
+            |lcor|::ctok_len(ts, call_token + 11),
+            "IntervalSet"
+        );
+        transition (is_counted_quantity || is_interval_set) && (expected_type == |psi|::TY_NONE || expected_type == |psi|::TY_BOOL) {
+            true -> lower_content_identity(src, prog, ts, arg_i, is_interval_set, pos, base, scope_file, subst_did, subst_ca, res_vid, ir),
+            _ -> lower_ordinary_identity(src, prog, ts, call_token, arg_i, expected_type, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir)
+        }
+    }
+    machine lower_ordinary_identity(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::SmallTokenStream,
+        call_token: u64,
+        arg_i: u64,
+        expected_type: u16,
+        pos: u64,
+        base: u64,
+        scope_file: u64,
+        subst_did: u64,
+        subst_ca: u64,
+        res_vid: u64,
+        rval_sub: @|mcor|::TypeSubst,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires call_token < 4088
+        terminates?
+    {
+        let inferred: bool = arg_i == call_token + 6;
+        let has_type_args: bool = !inferred && arg_i >= call_token + 10 && arg_i < 4095 && |lcor|::ctok_kind(ts, call_token + 5) == |lex|::TOK_COLON2
+            && |lcor|::ctok_kind(ts, call_token + 6) == |lex|::TOK_LT;
         let closing_kind: u16 = match has_type_args {
             true -> |lcor|::ctok_kind(ts, arg_i - 2),
             _ -> 0
@@ -7665,5 +7715,721 @@ public machine is_foundation_proof_import(
             ))
         },
         _ -> false
+    }
+}
+
+public machine is_content_module_import(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    owner_file: u64,
+    alias_start: u64,
+    alias_length: u64
+) -> bool
+    terminates?
+{
+    let import_index: u64 = |arena|::find_file_import(src, program, owner_file, alias_start, alias_length);
+    transition import_index > 0 && import_index < |arena|::MAX_IMPORTS && owner_file < |arena|::MAX_FILES {
+        true -> {
+            let root_length: u64 = program.mods.imp_root_len[import_index];
+            let relative_start: u64 = program.mods.imp_rel_start[import_index];
+            let relative_length: u64 = program.mods.imp_rel_len[import_index];
+            let owner_package: u16 = program.mods.file_pkg_id[owner_file];
+            (root_length > 0 && |ptab|::canon_span_eq_lit(src, relative_start, relative_length, "language/core/memory/content.omg") && |pops|::resolve_pkg_dep(
+                src,
+                program,
+                owner_package,
+                program.mods.imp_root_start[import_index],
+                root_length
+            ) == |ptab|::PKG_OMEGA) || (root_length == 0 && owner_package == |ptab|::PKG_OMEGA && |ptab|::canon_span_eq_lit(
+                src,
+                relative_start,
+                relative_length,
+                "memory/content.omg"
+            ))
+        },
+        _ -> false
+    }
+}
+
+data ContentTermResult [copy] {
+    ok: bool;
+    count: u64;
+    next_token: u64;
+    start_values: [u64; 2];
+    end_values: [u64; 2];
+}
+
+machine lower_content_identity(
+    src: @[u8],
+    program: @|pops|::ProgramArena,
+    tokens: @|lex|::SmallTokenStream,
+    argument_token: u64,
+    is_interval: bool,
+    position: u64,
+    base: u64,
+    scope_file: u64,
+    subst_decl: u64,
+    subst_call_args: u64,
+    result_value: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let saved_erasure: u8 = ir.erased_mode;
+    ir.erased_mode = |psi|::INST_ERASED;
+    let left_term: ContentTermResult = parse_content_term(
+        src,
+        program,
+        tokens,
+        argument_token,
+        is_interval,
+        position,
+        base,
+        scope_file,
+        subst_decl,
+        subst_call_args,
+        result_value,
+        ir
+    );
+    let has_comma: bool = left_term.ok && left_term.next_token < 4094 && |lcor|::ctok_kind(tokens, left_term.next_token) == |lex|::TOK_COMMA;
+    let right_term: ContentTermResult = match has_comma {
+        true ->
+            parse_content_term(
+                src,
+                program,
+                tokens,
+                left_term.next_token + 1,
+                is_interval,
+                position,
+                base,
+                scope_file,
+                subst_decl,
+                subst_call_args,
+                result_value,
+                ir
+            ),
+        _ -> ContentTermResult { ok: false, .. }
+    };
+    let closed_ok: bool = right_term.ok && right_term.next_token < 4095 && |lcor|::ctok_kind(tokens, right_term.next_token) == |lex|::TOK_RPAREN;
+    let predicate_value: u64 = match closed_ok {
+        true ->
+            match is_interval {
+                true -> emit_interval_identity(left_term, right_term, position, ir),
+                _ -> emit_counted_identity(left_term, right_term, position, ir)
+            },
+        _ -> 0
+    };
+    ir.erased_mode = saved_erasure;
+    transition predicate_value > 0 && right_term.next_token < 4095 {
+        true -> |lcor|::ExprResult {
+                val_id: predicate_value,
+                type_id: |psi|::TY_BOOL,
+                next_tok: right_term.next_token + 1
+            },
+        _ -> |lcor|::err_expr_d(ir, 112, position)
+    }
+
+    machine emit_counted_identity(
+        left_term: ContentTermResult,
+        right_term: ContentTermResult,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let left_sum: u64 = sum_counted(left_term, position, ir);
+        let right_sum: u64 = sum_counted(right_term, position, ir);
+        transition left_sum > 0 && right_sum > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, left_sum, right_sum, 0, position, ir),
+            _ -> 0
+        }
+    }
+
+    machine sum_counted(
+        term: ContentTermResult,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        transition term.count {
+            1 -> term.start_values[0],
+            2 -> |lcor|::emit_val_inst_local(|psi|::OP_MATH_BINOP, |psi|::TY_INT, term.start_values[0], term.start_values[1], |psi|::MATH_OP_ADD, position, ir),
+            _ -> 0
+        }
+    }
+
+    machine emit_interval_identity(
+        left_term: ContentTermResult,
+        right_term: ContentTermResult,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        transition {
+            left_term.count == 1 && right_term.count == 1 ->
+                emit_interval_eq_1_1(left_term.start_values[0], left_term.end_values[0], right_term.start_values[0], right_term.end_values[0], position, ir),
+            left_term.count == 1 && right_term.count == 2 ->
+                emit_interval_eq_1_2(
+                    left_term.start_values[0],
+                    left_term.end_values[0],
+                    right_term.start_values[0],
+                    right_term.end_values[0],
+                    right_term.start_values[1],
+                    right_term.end_values[1],
+                    position,
+                    ir
+                ),
+            left_term.count == 2 && right_term.count == 1 ->
+                emit_interval_eq_1_2(
+                    right_term.start_values[0],
+                    right_term.end_values[0],
+                    left_term.start_values[0],
+                    left_term.end_values[0],
+                    left_term.start_values[1],
+                    left_term.end_values[1],
+                    position,
+                    ir
+                ),
+            left_term.count == 2 && right_term.count == 2 ->
+                emit_interval_eq_2_2(
+                    left_term.start_values[0],
+                    left_term.end_values[0],
+                    left_term.start_values[1],
+                    left_term.end_values[1],
+                    right_term.start_values[0],
+                    right_term.end_values[0],
+                    right_term.start_values[1],
+                    right_term.end_values[1],
+                    position,
+                    ir
+                ),
+            _ -> 0
+        }
+    }
+
+    machine emit_and(
+        first_bool: u64,
+        second_bool: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        transition first_bool > 0 && second_bool > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_LOG_AND, |psi|::TY_BOOL, first_bool, second_bool, 0, position, ir),
+            _ -> 0
+        }
+    }
+
+    machine emit_or(
+        first_bool: u64,
+        second_bool: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        transition first_bool > 0 && second_bool > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_LOG_OR, |psi|::TY_BOOL, first_bool, second_bool, 0, position, ir),
+            _ -> 0
+        }
+    }
+
+    machine emit_interval_eq_1_1(
+        left_start: u64,
+        left_end: u64,
+        right_start: u64,
+        right_end: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let same_start: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, left_start, right_start, 0, position, ir);
+        let same_end: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, left_end, right_end, 0, position, ir);
+        emit_and(same_start, same_end, position, ir)
+    }
+
+    machine emit_interval_eq_1_2(
+        whole_start: u64,
+        whole_end: u64,
+        first_start: u64,
+        first_end: u64,
+        second_start: u64,
+        second_end: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let order_a_s: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, first_start, whole_start, 0, position, ir);
+        let order_a_m: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, first_end, second_start, 0, position, ir);
+        let order_a_e: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, second_end, whole_end, 0, position, ir);
+        let order_a: u64 = emit_and(emit_and(order_a_s, order_a_m, position, ir), order_a_e, position, ir);
+        let order_b_s: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, second_start, whole_start, 0, position, ir);
+        let order_b_m: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, second_end, first_start, 0, position, ir);
+        let order_b_e: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_EQ, |psi|::TY_BOOL, first_end, whole_end, 0, position, ir);
+        let order_b: u64 = emit_and(emit_and(order_b_s, order_b_m, position, ir), order_b_e, position, ir);
+        let well_a: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_LE, |psi|::TY_BOOL, first_start, first_end, 0, position, ir);
+        let well_b: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_LE, |psi|::TY_BOOL, second_start, second_end, 0, position, ir);
+        emit_and(emit_or(order_a, order_b, position, ir), emit_and(well_a, well_b, position, ir), position, ir)
+    }
+
+    machine emit_interval_eq_2_2(
+        left_s0: u64,
+        left_e0: u64,
+        left_s1: u64,
+        left_e1: u64,
+        right_s0: u64,
+        right_e0: u64,
+        right_s1: u64,
+        right_e1: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let direct_0: u64 = emit_interval_eq_1_1(left_s0, left_e0, right_s0, right_e0, position, ir);
+        let direct_1: u64 = emit_interval_eq_1_1(left_s1, left_e1, right_s1, right_e1, position, ir);
+        let direct: u64 = emit_and(direct_0, direct_1, position, ir);
+        let swapped_0: u64 = emit_interval_eq_1_1(left_s0, left_e0, right_s1, right_e1, position, ir);
+        let swapped_1: u64 = emit_interval_eq_1_1(left_s1, left_e1, right_s0, right_e0, position, ir);
+        let swapped: u64 = emit_and(swapped_0, swapped_1, position, ir);
+        let disj_a: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_LE, |psi|::TY_BOOL, left_e0, left_s1, 0, position, ir);
+        let disj_b: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CMP_LE, |psi|::TY_BOOL, left_e1, left_s0, 0, position, ir);
+        emit_and(emit_or(direct, swapped, position, ir), emit_or(disj_a, disj_b, position, ir), position, ir)
+    }
+
+    machine parse_content_term(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::SmallTokenStream,
+        cursor: u64,
+        is_interval: bool,
+        position: u64,
+        base: u64,
+        scope_file: u64,
+        subst_decl: u64,
+        subst_call_args: u64,
+        result_value: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> ContentTermResult
+        terminates?
+    {
+        let is_separate: bool = cursor < 4092 && |lcor|::ctok_kind(tokens, cursor) == |lex|::TOK_IDENT && |lcor|::span_eq(
+            src,
+            |lcor|::ctok_abs_start(tokens, cursor, base),
+            |lcor|::ctok_len(tokens, cursor),
+            "separate"
+        ) && |lcor|::ctok_kind(tokens, cursor + 1) == |lex|::TOK_LPAREN;
+        transition is_separate {
+            true -> {
+                let first_leaf: ContentTermResult = parse_content_leaf(
+                    src,
+                    program,
+                    tokens,
+                    cursor + 2,
+                    is_interval,
+                    position,
+                    base,
+                    scope_file,
+                    subst_decl,
+                    subst_call_args,
+                    result_value,
+                    ir
+                );
+                let has_comma: bool = first_leaf.ok && first_leaf.next_token < 4094 && |lcor|::ctok_kind(tokens, first_leaf.next_token) == |lex|::TOK_COMMA;
+                let second_leaf: ContentTermResult = match has_comma {
+                    true ->
+                        parse_content_leaf(
+                            src,
+                            program,
+                            tokens,
+                            first_leaf.next_token + 1,
+                            is_interval,
+                            position,
+                            base,
+                            scope_file,
+                            subst_decl,
+                            subst_call_args,
+                            result_value,
+                            ir
+                        ),
+                    _ -> ContentTermResult { ok: false, .. }
+                };
+                let closed: bool = second_leaf.ok && second_leaf.next_token < 4095 && |lcor|::ctok_kind(tokens, second_leaf.next_token) == |lex|::TOK_RPAREN;
+                match closed {
+                    true ->
+                        ContentTermResult {
+                            ok: true,
+                            count: 2,
+                            next_token: second_leaf.next_token + 1,
+                            start_values: [first_leaf.start_values[0], second_leaf.start_values[0]],
+                            end_values: [first_leaf.end_values[0], second_leaf.end_values[0]]
+                        },
+                    _ -> ContentTermResult { ok: false, .. }
+                }
+            },
+            _ -> parse_content_leaf(src, program, tokens, cursor, is_interval, position, base, scope_file, subst_decl, subst_call_args, result_value, ir)
+        }
+    }
+
+    machine parse_content_leaf(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::SmallTokenStream,
+        cursor: u64,
+        is_interval: bool,
+        position: u64,
+        base: u64,
+        scope_file: u64,
+        subst_decl: u64,
+        subst_call_args: u64,
+        result_value: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> ContentTermResult
+        terminates?
+    {
+        let header_ok: bool = cursor < 4088 && |lcor|::ctok_kind(tokens, cursor) == |lex|::TOK_IDENT && |lcor|::ctok_kind(tokens, cursor + 1) == |lex|::TOK_COLON2
+            && |lcor|::ctok_kind(tokens, cursor + 2) == |lex|::TOK_IDENT && |lcor|::span_eq(
+            src,
+            |lcor|::ctok_abs_start(tokens, cursor + 2, base),
+            |lcor|::ctok_len(tokens, cursor + 2),
+            "content"
+        ) && |lcor|::ctok_kind(tokens, cursor + 3) == |lex|::TOK_LPAREN;
+        let domain_start: u64 = match header_ok {
+            true -> |lcor|::ctok_abs_start(tokens, cursor, base),
+            _ -> 0
+        };
+        let content_start: u64 = match header_ok {
+            true -> |lcor|::ctok_abs_start(tokens, cursor + 2, base),
+            _ -> 0
+        };
+        let content_len: u64 = match header_ok {
+            true -> |lcor|::ctok_len(tokens, cursor + 2),
+            _ -> 0
+        };
+        let content_end: u64 = match header_ok && content_start <= src.length && content_len <= src.length - content_start {
+            true -> content_start + content_len,
+            _ -> 0
+        };
+        let projection_decl: u64 = match header_ok && content_end > domain_start {
+            true -> |arena|::lookup_decl_scoped(src, program, 0, scope_file, |arena|::DECL_MACHINE, false, domain_start, content_end - domain_start),
+            _ -> 0
+        };
+        let arg_start: u64 = match header_ok {
+            true -> cursor + 4,
+            _ -> 0
+        };
+        let has_old: bool = header_ok && arg_start > 0 && arg_start < 4092 && |lcor|::ctok_kind(tokens, arg_start) == |lex|::TOK_IDENT && |lcor|::span_eq(
+            src,
+            |lcor|::ctok_abs_start(tokens, arg_start, base),
+            |lcor|::ctok_len(tokens, arg_start),
+            "old"
+        ) && |lcor|::ctok_kind(tokens, arg_start + 1) == |lex|::TOK_LPAREN;
+        let after_old: u64 = match has_old && arg_start < 4092 {
+            true -> arg_start + 2,
+            _ -> arg_start
+        };
+        let subject_token: u64 = match after_old < 4094 && |lcor|::ctok_kind(tokens, after_old) == |lex|::TOK_AT {
+            true -> after_old + 1,
+            _ -> after_old
+        };
+        transition projection_decl > 0 && projection_decl < |arena|::MAX_DECLS && subject_token < 4092 {
+            true ->
+                match is_interval {
+                    true -> lower_interval_leaf(src, program, tokens, subject_token, has_old, position, base, subst_decl, subst_call_args, result_value, ir),
+                    _ -> lower_counted_leaf(src, program, tokens, projection_decl, subject_token, has_old, position, ir)
+                },
+            _ -> ContentTermResult { ok: false, .. }
+        }
+    }
+
+    machine lower_counted_leaf(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::SmallTokenStream,
+        projection_decl: u64,
+        subject_token: u64,
+        has_old: bool,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> ContentTermResult
+        requires projection_decl < |arena|::MAX_DECLS, subject_token < 4092
+        terminates?
+    {
+        let subject_end: u64 = skip_subject_path(tokens, subject_token);
+        let after_old_rp: u64 = match has_old {
+            true ->
+                match subject_end > subject_token && subject_end < 4094 && |lcor|::ctok_kind(tokens, subject_end) == |lex|::TOK_RPAREN {
+                    true -> subject_end + 1,
+                    _ -> 0
+                },
+            _ -> subject_end
+        };
+        let close_ok: bool = after_old_rp > 0 && after_old_rp < 4095 && |lcor|::ctok_kind(tokens, after_old_rp) == |lex|::TOK_RPAREN;
+        let decl_record: |ptab|::Decl = program.decls[projection_decl];
+        let is_unit_body: bool = decl_record.body_len > 0 && decl_record.body_start <= src.length && decl_record.body_len <= src.length - decl_record.body_start
+            && span_contains_lit(src, decl_record.body_start, decl_record.body_start + decl_record.body_len, "Succ");
+        let unit_value: u64 = match close_ok && is_unit_body {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_INT, 0, 0, 1, position, ir),
+            _ -> 0
+        };
+        transition unit_value > 0 && after_old_rp < 4095 {
+            true -> ContentTermResult {
+                    ok: true,
+                    count: 1,
+                    next_token: after_old_rp + 1,
+                    start_values: [unit_value, 0],
+                    end_values: [0, 0]
+                },
+            _ -> ContentTermResult { ok: false, .. }
+        }
+    }
+
+    machine lower_interval_leaf(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::SmallTokenStream,
+        subject_token: u64,
+        has_old: bool,
+        position: u64,
+        base: u64,
+        subst_decl: u64,
+        subst_call_args: u64,
+        result_value: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> ContentTermResult
+        requires subject_token < 4092
+        terminates?
+    {
+        let subject_end: u64 = skip_subject_path(tokens, subject_token);
+        let after_old_rp: u64 = match has_old {
+            true ->
+                match subject_end > subject_token && subject_end < 4094 && |lcor|::ctok_kind(tokens, subject_end) == |lex|::TOK_RPAREN {
+                    true -> subject_end + 1,
+                    _ -> 0
+                },
+            _ -> subject_end
+        };
+        let close_ok: bool = after_old_rp > 0 && after_old_rp < 4095 && |lcor|::ctok_kind(tokens, after_old_rp) == |lex|::TOK_RPAREN;
+        let name_start: u64 = |lcor|::ctok_abs_start(tokens, subject_token, base);
+        let name_len: u64 = |lcor|::ctok_len(tokens, subject_token);
+        let has_field: bool = subject_end == subject_token + 3 && |lcor|::ctok_kind(tokens, subject_token + 1) == |lex|::TOK_DOT && |lcor|::ctok_kind(
+            tokens,
+            subject_token + 2
+        ) == |lex|::TOK_IDENT;
+        let is_result_name: bool = |lcor|::span_eq(src, name_start, name_len, "result");
+        let root_place: u64 = match is_result_name {
+            true -> place_of_value(ir, result_value, 0),
+            _ ->
+                match subst_call_args > 0 && subst_decl > 0 && subst_decl < |arena|::MAX_DECLS {
+                    true -> place_of_value(ir, |lcor|::lookup_callee_param_arg(src, program, ir, subst_decl, subst_call_args, name_start, name_len), 0),
+                    _ -> |lcor|::lookup_place(src, ir, name_start, name_len)
+                }
+        };
+        let root_type: u16 = match root_place > 0 && root_place < |psi|::MAX_PLACES {
+            true -> |psi|::strip_domains(program, ir.places[root_place].type_id),
+            _ -> |psi|::TY_NONE
+        };
+        let root_decl: u64 = |psi|::data_decl_id(root_type);
+        let sub_field: |lcor|::FieldInfo = match has_field && root_decl > 0 && root_decl < |arena|::MAX_DECLS {
+            true ->
+                |llfp|::find_data_field(
+                    src,
+                    program,
+                    root_decl,
+                    |lcor|::ctok_abs_start(tokens, subject_token + 2, base),
+                    |lcor|::ctok_len(tokens, subject_token + 2)
+                ),
+            _ -> |lcor|::FieldInfo { found: false, .. }
+        };
+        let region_decl: u64 = match has_field {
+            true ->
+                match sub_field.found {
+                    true -> |psi|::data_decl_id(|psi|::strip_domains(program, sub_field.type_id)),
+                    _ -> 0
+                },
+            _ -> root_decl
+        };
+        let leaf_offset: u64 = match has_field {
+            true -> sub_field.leaf_slot,
+            _ -> 0
+        };
+        let byte_offset: u64 = match has_field {
+            true -> sub_field.byte_off,
+            _ -> 0
+        };
+        let base_field: |lcor|::FieldInfo = match region_decl > 0 && region_decl < |arena|::MAX_DECLS {
+            true -> find_field_by_lit(src, program, region_decl, "base"),
+            _ -> |lcor|::FieldInfo { found: false, .. }
+        };
+        let len_field: |lcor|::FieldInfo = match region_decl > 0 && region_decl < |arena|::MAX_DECLS {
+            true -> find_field_by_lit(src, program, region_decl, "length"),
+            _ -> |lcor|::FieldInfo { found: false, .. }
+        };
+        let base_leaf: u64 = match leaf_offset <= 255 && base_field.leaf_slot <= 255 {
+            true -> leaf_offset + base_field.leaf_slot,
+            _ -> 0
+        };
+        let base_byte: u64 = match byte_offset <= 10000000 && base_field.byte_off <= 10000000 {
+            true -> byte_offset + base_field.byte_off,
+            _ -> 0
+        };
+        let len_leaf: u64 = match leaf_offset <= 255 && len_field.leaf_slot <= 255 {
+            true -> leaf_offset + len_field.leaf_slot,
+            _ -> 0
+        };
+        let len_byte: u64 = match byte_offset <= 10000000 && len_field.byte_off <= 10000000 {
+            true -> byte_offset + len_field.byte_off,
+            _ -> 0
+        };
+        let fields_ok: bool = close_ok && root_place > 0 && root_place < |psi|::MAX_PLACES && base_field.found && len_field.found && (!has_field
+            || sub_field.found) && leaf_offset <= 255 && base_field.leaf_slot <= 255 && len_field.leaf_slot <= 255 && byte_offset <= 10000000
+            && base_field.byte_off <= 10000000 && len_field.byte_off <= 10000000;
+        let base_raw: u64 = match fields_ok {
+            true ->
+                |lcor|::emit_val_inst_local(
+                    |psi|::OP_FIELD_READ,
+                    |psi|::strip_domains(program, base_field.type_id),
+                    root_place,
+                    base_leaf,
+                    base_byte,
+                    position,
+                    ir
+                ),
+            _ -> 0
+        };
+        let len_raw: u64 = match base_raw > 0 {
+            true ->
+                |lcor|::emit_val_inst_local(
+                    |psi|::OP_FIELD_READ,
+                    |psi|::strip_domains(program, len_field.type_id),
+                    root_place,
+                    len_leaf,
+                    len_byte,
+                    position,
+                    ir
+                ),
+            _ -> 0
+        };
+        let start_val: u64 = match len_raw > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_EMBED, |psi|::TY_INT, base_raw, 0, 0, position, ir),
+            _ -> 0
+        };
+        let len_val: u64 = match start_val > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_EMBED, |psi|::TY_INT, len_raw, 0, 0, position, ir),
+            _ -> 0
+        };
+        let end_val: u64 = match len_val > 0 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_MATH_BINOP, |psi|::TY_INT, start_val, len_val, |psi|::MATH_OP_ADD, position, ir),
+            _ -> 0
+        };
+        transition end_val > 0 && after_old_rp < 4095 {
+            true -> ContentTermResult {
+                    ok: true,
+                    count: 1,
+                    next_token: after_old_rp + 1,
+                    start_values: [start_val, 0],
+                    end_values: [end_val, 0]
+                },
+            _ -> ContentTermResult { ok: false, .. }
+        }
+    }
+
+    machine skip_subject_path(
+        tokens: @|lex|::SmallTokenStream,
+        cursor: u64
+    ) -> u64
+        terminates?
+    {
+        transition cursor < 4094 && |lcor|::ctok_kind(tokens, cursor) == |lex|::TOK_IDENT {
+            true ->
+                match cursor + 2 < 4095 && |lcor|::ctok_kind(tokens, cursor + 1) == |lex|::TOK_DOT && |lcor|::ctok_kind(tokens, cursor + 2) == |lex|::TOK_IDENT {
+                    true -> cursor + 3,
+                    _ -> cursor + 1
+                },
+            _ -> 0
+        }
+    }
+
+    machine place_of_value(
+        ir: @|psi|::TerminalMachine,
+        value_id: u64,
+        depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition value_id > 0 && value_id < |psi|::MAX_VALS && depth < 4 {
+            true -> {
+                let def_index: u64 = ir.vals[value_id].def_inst;
+                transition def_index > 0 && def_index <= ir.inst_count && def_index < |psi|::MAX_INSTS {
+                    true -> {
+                        let instruction: |psi|::Inst = ir.insts[def_index];
+                        transition {
+                            instruction.op == |psi|::OP_READ || instruction.op == |psi|::OP_MOVE -> instruction.arg0,
+                            instruction.op == |psi|::OP_ADMIT_DOMAIN || instruction.op == |psi|::OP_STRIP_DOMAIN ->
+                                place_of_value(ir, instruction.arg0, depth + 1),
+                            _ -> 0
+                        }
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+
+    machine find_field_by_lit(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        data_decl: u64,
+        literal_name: @[u8]
+    ) -> |lcor|::FieldInfo
+        requires data_decl < |arena|::MAX_DECLS
+        terminates?
+    {
+        let decl_record: |ptab|::Decl = program.decls[data_decl];
+        scan_members(src, program, data_decl, decl_record.first_member, decl_record.member_count, 0, literal_name)
+        machine scan_members(
+            src: @[u8],
+            program: @|pops|::ProgramArena,
+            data_decl: u64,
+            first_member: u64,
+            member_count: u64,
+            offset: u64,
+            literal_name: @[u8]
+        ) -> |lcor|::FieldInfo
+            terminates?
+        {
+            transition offset < member_count && first_member < |arena|::MAX_MEMBERS && offset < |arena|::MAX_MEMBERS - first_member {
+                true -> {
+                    let member: |ptab|::Member = program.members[first_member + offset];
+                    transition |lcor|::span_eq(src, member.name_start, member.name_len, literal_name) {
+                        true -> |llfp|::find_data_field(src, program, data_decl, member.name_start, member.name_len),
+                        _ -> scan_members(src, program, data_decl, first_member, member_count, offset + 1, literal_name)
+                    }
+                },
+                _ -> |lcor|::FieldInfo { found: false, .. }
+            }
+        }
+    }
+
+    machine span_contains_lit(
+        src: @[u8],
+        cursor: u64,
+        limit: u64,
+        needle: @[u8]
+    ) -> bool
+        terminates?
+    {
+        transition {
+            needle.length == 0 -> true,
+            cursor >= limit || limit > src.length || limit - cursor < needle.length -> false,
+            |lcor|::span_eq(src, cursor, needle.length, needle) -> true,
+            _ -> span_contains_lit(src, cursor + 1, limit, needle)
+        }
     }
 }
