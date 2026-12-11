@@ -1,0 +1,317 @@
+// Scalar facts shared by every runtime value of an e-class.
+use enode.omg as en;
+
+use egraph.omg as eg;
+public data KnownBits [copy] {
+    known_zeros: u64;
+    known_ones: u64;
+}
+
+public const ALL_BITS: u64 = 18446744073709551615u64;
+
+public machine unknown(
+) -> KnownBits {
+    KnownBits { known_zeros: 0u64, known_ones: 0u64 }
+}
+
+public machine constant(
+    value: u64
+) -> KnownBits {
+    KnownBits { known_zeros: value ^ ALL_BITS, known_ones: value }
+}
+
+public machine from_bounds(
+    min: u64,
+    max: u64
+) -> KnownBits {
+    // Fill the bits below the highest differing bit. Only the common prefix is proved.
+    let d0: u64 = min ^ max;
+    let d1: u64 = d0 | (d0 >> 1u64);
+    let d2: u64 = d1 | (d1 >> 2u64);
+    let d3: u64 = d2 | (d2 >> 4u64);
+    let d4: u64 = d3 | (d3 >> 8u64);
+    let d5: u64 = d4 | (d4 >> 16u64);
+    let fixed: u64 = (d5 | (d5 >> 32u64)) ^ ALL_BITS;
+    KnownBits {
+        known_zeros: (min ^ ALL_BITS) & fixed,
+        known_ones: min & fixed
+    }
+}
+
+public machine add(
+    a: KnownBits,
+    b: KnownBits
+) -> KnownBits {
+    // Incoming carries are monotone in the lower operand bits.
+    let lo_a: u64 = a.known_ones;
+    let lo_b: u64 = b.known_ones;
+    let hi_a: u64 = a.known_zeros ^ ALL_BITS;
+    let hi_b: u64 = b.known_zeros ^ ALL_BITS;
+    let sum: u64 = lo_a +% lo_b;
+    let carry_lo: u64 = sum ^ lo_a ^ lo_b;
+    let carry_hi: u64 = (hi_a +% hi_b) ^ hi_a ^ hi_b;
+    let fixed: u64 = (a.known_zeros | lo_a) & (b.known_zeros | lo_b) & ((carry_hi ^ carry_lo) ^ ALL_BITS);
+    KnownBits {
+        known_zeros: (sum ^ ALL_BITS) & fixed,
+        known_ones: sum & fixed
+    }
+}
+
+public machine transfer(
+    node: |en|::ENode,
+    a: KnownBits,
+    b: KnownBits
+) -> KnownBits {
+    transition {
+        node.kind == |en|::ENODE_CONST -> constant(node.imm),
+        node.kind == |en|::ENODE_ADD -> add(a, b),
+        node.kind == |en|::ENODE_ADD_IMM -> add(a, constant(node.imm)),
+        node.kind == |en|::ENODE_AND -> KnownBits {
+                known_zeros: a.known_zeros | b.known_zeros,
+                known_ones: a.known_ones & b.known_ones
+            },
+        node.kind == |en|::ENODE_OR -> KnownBits {
+                known_zeros: a.known_zeros & b.known_zeros,
+                known_ones: a.known_ones | b.known_ones
+            },
+        node.kind == |en|::ENODE_XOR ->
+            KnownBits {
+                known_zeros: (a.known_zeros & b.known_zeros) | (a.known_ones & b.known_ones),
+                known_ones: (a.known_zeros & b.known_ones) | (a.known_ones & b.known_zeros)
+            },
+        node.kind == |en|::ENODE_NOT -> KnownBits { known_zeros: a.known_ones, known_ones: a.known_zeros },
+        node.kind == |en|::ENODE_SHL_IMM && node.imm < 64u64 ->
+            KnownBits {
+                known_zeros: (((a.known_zeros ^ ALL_BITS) <<% node.imm) ^ ALL_BITS),
+                known_ones: a.known_ones <<% node.imm
+            },
+        node.kind == |en|::ENODE_SHR_S_IMM && node.imm < 64u64 ->
+            KnownBits {
+                known_zeros: arithmetic_shift(a.known_zeros, node.imm),
+                known_ones: arithmetic_shift(a.known_ones, node.imm)
+            },
+        node.kind == |en|::ENODE_SHR_U_IMM && node.imm < 64u64 ->
+            KnownBits {
+                known_zeros: (((a.known_zeros ^ ALL_BITS) >> node.imm) ^ ALL_BITS),
+                known_ones: a.known_ones >> node.imm
+            },
+        (node.kind == |en|::ENODE_AND_MASK || node.kind == |en|::ENODE_ZEXT) && node.imm > 0u64 && node.imm <= 64u64 -> {
+            let mask: u64 = ALL_BITS >>(64u64 - node.imm);
+            KnownBits {
+                known_zeros: a.known_zeros | (mask ^ ALL_BITS),
+                known_ones: a.known_ones & mask
+            }
+        },
+        _ -> unknown()
+    }
+}
+
+machine arithmetic_shift(
+    value: u64,
+    count: u64
+) -> u64
+    requires count < 64u64
+{
+    let shifted: u64 = value >> count;
+    transition value >= 9223372036854775808u64 {
+        true -> (shifted | ((ALL_BITS >> count) ^ ALL_BITS)),
+        _ -> shifted
+    }
+}
+
+public data Rewrite [copy] {
+    union_operand: bool;
+    operand: u64;
+    offer_or: bool;
+}
+
+machine identity(
+    op: u8,
+    x: KnownBits,
+    y: KnownBits
+) -> bool {
+    transition op {
+        14u8 -> (((x.known_zeros ^ ALL_BITS) & (y.known_ones ^ ALL_BITS)) == 0u64),
+        15u8 -> (((y.known_zeros ^ ALL_BITS) & (x.known_ones ^ ALL_BITS)) == 0u64),
+        _ -> (y.known_zeros == ALL_BITS)
+    }
+}
+
+public machine rewrite(
+    node: |en|::ENode,
+    a: KnownBits,
+    b: KnownBits
+) -> Rewrite {
+    let op: u8 = node.kind;
+    let unchanged: Rewrite = Rewrite { union_operand: false, operand: 0u64, offer_or: false };
+    transition {
+        op == |en|::ENODE_ADD || op == |en|::ENODE_AND || op == |en|::ENODE_OR || op == |en|::ENODE_XOR -> {
+            transition {
+                identity(op, a, b) -> Rewrite { union_operand: true, operand: node.a, offer_or: false },
+                identity(op, b, a) -> Rewrite { union_operand: true, operand: node.b, offer_or: false },
+                _ ->
+                    Rewrite {
+                        union_operand: false,
+                        operand: 0u64,
+                        offer_or: (op == |en|::ENODE_ADD || op == |en|::ENODE_XOR) && (a.known_zeros | b.known_zeros) == ALL_BITS
+                    }
+            }
+        },
+        (op == |en|::ENODE_AND_MASK || op == |en|::ENODE_ZEXT) && node.imm > 0u64 && node.imm < 64u64 ->
+            Rewrite {
+                union_operand: ((a.known_zeros ^ ALL_BITS) >> node.imm) == 0u64,
+                operand: node.a,
+                offer_or: false
+            },
+        _ -> unchanged
+    }
+}
+
+machine facts_at(
+    parent: @[u64],
+    facts: @[KnownBits],
+    id: u64
+) -> KnownBits
+    terminates?
+{
+    let root: u64 = |eg|::uf_find_const(parent, id);
+    transition root < facts.length {
+        true -> facts[root],
+        _ -> unknown()
+    }
+}
+
+machine scan_nodes(
+    parent: @[u64],
+    facts: @[KnownBits],
+    nodes: @[|en|::ENode],
+    next: @[u64],
+    id: u64,
+    remaining: u64,
+    result: KnownBits
+) -> KnownBits
+    terminates?
+{
+    transition remaining == 0u64 || id >= nodes.length || id >= next.length {
+        true -> result,
+        _ -> {
+            let n: |en|::ENode = nodes[id];
+            let bits: KnownBits = transfer(n, facts_at(parent, facts, n.a), facts_at(parent, facts, n.b));
+            scan_nodes(
+                parent,
+                facts,
+                nodes,
+                next,
+                next[id],
+                remaining - 1u64,
+                KnownBits {
+                    known_zeros: result.known_zeros | bits.known_zeros,
+                    known_ones: result.known_ones | bits.known_ones
+                }
+            )
+        }
+    }
+}
+
+// Start each saturation round with empty scratch. Traverse canonical classes in
+// child-first order, merging independent facts proved by equivalent scalar nodes.
+public machine analyze(
+    parent: @[u64],
+    topo: @[u64],
+    head: @[u64],
+    nodes: @[|en|::ENode],
+    next: @[u64],
+    ranges: @[|eg|::ValueRange],
+    facts: @mutable [KnownBits]
+)
+    terminates?
+{
+    clear(facts, 0u64);
+    analyze_class(parent, topo, head, nodes, next, ranges, facts, 0u64);
+}
+
+machine clear(
+    facts: @mutable [KnownBits],
+    i: u64
+)
+    terminates?
+{
+    transition i < facts.length {
+        true -> {
+            facts[i] = unknown();
+            clear(facts, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine analyze_class(
+    parent: @[u64],
+    topo: @[u64],
+    head: @[u64],
+    nodes: @[|en|::ENode],
+    next: @[u64],
+    ranges: @[|eg|::ValueRange],
+    facts: @mutable [KnownBits],
+    i: u64
+)
+    terminates?
+{
+    transition i < topo.length {
+        true -> {
+            let c: u64 = topo[i];
+            match c < head.length && c < ranges.length && c < facts.length {
+                true -> {
+                    let n: u64 = head[c];
+                    match n < nodes.length && |en|::enode_reg_class(nodes[n].kind) == |en|::REG_FILE_GPR {
+                        true -> {
+                            let r: |eg|::ValueRange = ranges[c];
+                            let seed: KnownBits = match r.has && r.min_v >= 0i64 && r.max_v >= r.min_v {
+                                true -> from_bounds(r.min_v as u64, r.max_v as u64),
+                                _ -> unknown()
+                            };
+                            let bits: KnownBits = scan_nodes(parent, facts, nodes, next, n, nodes.length, seed);
+                            facts[c] = bits;
+                        },
+                        _ -> {
+                        }
+                    };
+                },
+                _ -> {
+                }
+            };
+            analyze_class(parent, topo, head, nodes, next, ranges, facts, i + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public data ClassRewrite [copy] {
+    identity: Rewrite;
+    offer_constant: bool;
+    constant_value: u64;
+}
+
+// Collect candidates against the facts snapshot. The caller applies them with
+// the e-graph's acyclic union and add-equivalent operations after traversal.
+public machine class_rewrite(
+    parent: @[u64],
+    facts: @[KnownBits],
+    class_id: u64,
+    already_constant: bool,
+    node: |en|::ENode
+) -> ClassRewrite
+    terminates?
+{
+    let result: KnownBits = facts_at(parent, facts, class_id);
+    let a: KnownBits = facts_at(parent, facts, node.a);
+    let b: KnownBits = facts_at(parent, facts, node.b);
+    ClassRewrite {
+        identity: rewrite(node, a, b),
+        offer_constant: !already_constant && |en|::enode_reg_class(node.kind) == |en|::REG_FILE_GPR && (result.known_zeros | result.known_ones) == ALL_BITS
+            && (result.known_zeros & result.known_ones) == 0u64,
+        constant_value: result.known_ones
+    }
+}
