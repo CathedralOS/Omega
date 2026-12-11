@@ -1,9 +1,10 @@
 use super::{
     OperatorSpelling, SpelledOperator, TypeReferenceHandle, TypeReferenceNode, TypedTrees,
-    resolve_spelling,
 };
 use crate::source_state::declarations::operator;
-use operator::spellings::{OperandType, operator_matches_operands_with_indexed_collection};
+use operator::spellings::{
+    OperandType, operator_matches_operands_with_indexed_collection, spelled_candidates,
+};
 use symbols::SymbolHandle;
 
 const STACK_OPERAND_CAPACITY: usize = 4;
@@ -37,19 +38,22 @@ fn has_indexed_spelling_for_operands(
     if !matches!(spelling, OperatorSpelling::Index | OperatorSpelling::Range) {
         return false;
     }
-    let candidates = resolve_spelling(program, spelling, None, use_site);
-    if candidates.is_empty() {
+    let mut candidates = spelled_candidates(program, spelling, None, use_site)
+        .filter(|candidate| {
+            !super::spellings::is_sealed_collection_operator(program, candidate.operator)
+        })
+        .peekable();
+    if candidates.peek().is_none() {
         return false;
     }
     with_operand_types(operand_types, |operands| {
-        candidates.into_iter().any(|candidate| {
-            !super::spellings::is_sealed_collection_operator(program, candidate.operator)
-                && operator_matches_operands_with_indexed_collection(
-                    program,
-                    candidate.operator,
-                    operands,
-                    true,
-                )
+        candidates.any(|candidate| {
+            operator_matches_operands_with_indexed_collection(
+                program,
+                candidate.operator,
+                operands,
+                true,
+            )
         })
     })
 }
@@ -83,22 +87,26 @@ pub fn resolve_indexed_spelling_for_operands<'program>(
     if !matches!(spelling, OperatorSpelling::Index | OperatorSpelling::Range) {
         return Vec::new();
     }
-    let mut candidates = resolve_spelling(program, spelling, None, use_site);
-    if candidates.is_empty() {
-        return candidates;
+    let mut candidates = spelled_candidates(program, spelling, None, use_site)
+        .filter(|candidate| {
+            !super::spellings::is_sealed_collection_operator(program, candidate.operator)
+        })
+        .peekable();
+    if candidates.peek().is_none() {
+        return Vec::new();
     }
     with_operand_types(operand_types, |operands| {
-        candidates.retain(|candidate| {
-            !super::spellings::is_sealed_collection_operator(program, candidate.operator)
-                && operator_matches_operands_with_indexed_collection(
+        candidates
+            .filter(|candidate| {
+                operator_matches_operands_with_indexed_collection(
                     program,
                     candidate.operator,
                     operands,
                     true,
                 )
-        });
-    });
-    candidates
+            })
+            .collect()
+    })
 }
 
 pub(crate) fn shared_collection_elements(

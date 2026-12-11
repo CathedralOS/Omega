@@ -87,6 +87,9 @@ pub(super) fn closed_operand_arguments(
     bindings: &[(SymbolHandle, TypeReferenceHandle)],
     const_bindings: &[OperatorConstBinding],
 ) -> Option<Vec<ClosedOperatorApplicationArgument>> {
+    if type_parameters.is_empty() {
+        return Some(Vec::new());
+    }
     let mut application = Vec::with_capacity(type_parameters.len());
     for parameter in type_parameters {
         match parameter.kind {
@@ -184,14 +187,14 @@ fn closed_boundary_application_nominal(
     symbol: SymbolHandle,
     name: &str,
 ) -> bool {
-    if application_identity::const_value::CanonicalConstValue::from_atom(name).is_some()
-        || name.parse::<i128>().is_ok()
-    {
-        return true;
-    }
-    symbol.is_valid()
+    if symbol.is_valid()
         && matches!(
             program.symbols.get(symbol).kind,
             SymbolKind::BuiltinType | SymbolKind::Data
         )
+    {
+        return true;
+    }
+    application_identity::const_value::CanonicalConstValue::from_atom(name).is_some()
+        || name.parse::<i128>().is_ok()
 }

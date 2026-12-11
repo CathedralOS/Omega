@@ -1,0 +1,172 @@
+// Single-pass operator type/const binder lookup, nominal type identity matching,
+// const-binding deduplication, and symbol-first closed nominal checks.
+// Mirrors source-rust/.../typed-trees/definitions/operator_declarations/operator/{type_matching.rs,applications.rs}.
+
+public data OpTypeParam [copy] {
+    symbol: u64;
+    name_tag: u64;
+    is_const: bool;
+    const_carrier: u64;
+}
+
+public data BinderLookup [copy] {
+    // 0 = None, 1 = ConstParam, 2 = BindableTypeOrOwner
+    kind: u64;
+    symbol: u64;
+    const_carrier: u64;
+}
+
+public data ConstBindingRow [copy] {
+    symbol: u64;
+    value_id: u64;
+    argument_handle: u64;
+}
+
+public data ConstBindOutcome [copy] {
+    ok: bool;
+    len: u64;
+}
+
+machine find_type_param_loop(
+    params: @[OpTypeParam],
+    idx: u64,
+    len: u64,
+    symbol: u64,
+    name_tag: u64,
+    allow_name_fallback: bool
+) -> BinderLookup
+    requires idx <= len
+    requires len <= params.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> BinderLookup { kind: 0u64, symbol: 0u64, const_carrier: 0u64 },
+        true -> {
+            let p: OpTypeParam = params[idx];
+            let matched: bool = (symbol != 0u64 && p.symbol == symbol) || (symbol == 0u64 && allow_name_fallback && p.name_tag == name_tag);
+            match matched {
+                true ->
+                    match p.is_const {
+                        true -> BinderLookup { kind: 1u64, symbol: p.symbol, const_carrier: p.const_carrier },
+                        false -> BinderLookup { kind: 2u64, symbol: p.symbol, const_carrier: 0u64 }
+                    },
+                false -> find_type_param_loop(params, idx + 1u64, len, symbol, name_tag, allow_name_fallback)
+            }
+        }
+    }
+}
+
+// Unified single-pass lookup replacing separate expected_type_parameter + expected_bindable_symbol scans.
+public machine lookup_expected_binder(
+    expected_symbol: u64,
+    expected_name_tag: u64,
+    bindable_owner: u64,
+    params: @[OpTypeParam],
+    param_len: u64,
+    allow_name_fallback: bool
+) -> BinderLookup
+    requires param_len <= params.length
+{
+    match param_len == 0u64 && bindable_owner == 0u64 {
+        true -> BinderLookup { kind: 0u64, symbol: 0u64, const_carrier: 0u64 },
+        false -> {
+            let param_hit: BinderLookup = find_type_param_loop(params, 0u64, param_len, expected_symbol, expected_name_tag, allow_name_fallback);
+            match param_hit.kind == 1u64 {
+                true -> param_hit,
+                false ->
+                    match expected_symbol != 0u64 && expected_symbol == bindable_owner {
+                        true -> BinderLookup { kind: 2u64, symbol: expected_symbol, const_carrier: 0u64 },
+                        false -> param_hit
+                    }
+            }
+        }
+    }
+}
+
+public machine nominal_type_identity_matches(
+    actual_symbol: u64,
+    actual_name_tag: u64,
+    expected_symbol: u64,
+    expected_name_tag: u64,
+    allow_name_fallback: bool
+) -> bool {
+    match actual_symbol != 0u64 || expected_symbol != 0u64 {
+        true -> actual_symbol != 0u64 && actual_symbol == expected_symbol,
+        false -> allow_name_fallback && actual_name_tag == expected_name_tag
+    }
+}
+
+machine bind_const_find_loop(
+    bindings: @mutable [ConstBindingRow],
+    idx: u64,
+    len: u64,
+    symbol: u64,
+    value_id: u64,
+    argument_handle: u64
+) -> ConstBindOutcome
+    requires idx <= len
+    requires len <= bindings.length
+    terminates by len - idx
+{
+    match idx < len {
+        false ->
+            match len < bindings.length {
+                true -> {
+                    bindings[len] = ConstBindingRow {
+                        symbol: symbol,
+                        value_id: value_id,
+                        argument_handle: argument_handle
+                    };
+                    ConstBindOutcome { ok: true, len: len + 1u64 }
+                },
+                false -> ConstBindOutcome { ok: false, len: len }
+            },
+        true -> {
+            let cur: ConstBindingRow = bindings[idx];
+            match cur.symbol == symbol {
+                false -> bind_const_find_loop(bindings, idx + 1u64, len, symbol, value_id, argument_handle),
+                true ->
+                    match cur.value_id != value_id {
+                        true -> ConstBindOutcome { ok: false, len: len },
+                        false -> {
+                            let merged_arg: u64 = match cur.argument_handle != 0u64 {
+                                true -> cur.argument_handle,
+                                false -> argument_handle
+                            };
+                            bindings[idx] = ConstBindingRow {
+                                symbol: symbol,
+                                value_id: value_id,
+                                argument_handle: merged_arg
+                            };
+                            ConstBindOutcome { ok: true, len: len }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine bind_operator_const(
+    bindings: @mutable [ConstBindingRow],
+    len: u64,
+    symbol: u64,
+    value_id: u64,
+    argument_handle: u64
+) -> ConstBindOutcome
+    requires len <= bindings.length
+{
+    bind_const_find_loop(bindings, 0u64, len, symbol, value_id, argument_handle)
+}
+
+// Symbol-first closed nominal check: fast-paths BuiltinType(1) and Data(2) symbols
+// before falling back to const atom / integer parsing.
+public machine closed_boundary_application_nominal(
+    symbol: u64,
+    symbol_kind: u64,
+    is_const_atom_or_int: bool
+) -> bool {
+    match symbol != 0u64 && (symbol_kind == 1u64 || symbol_kind == 2u64) {
+        true -> true,
+        false -> is_const_atom_or_int
+    }
+}

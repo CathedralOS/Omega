@@ -210,48 +210,61 @@ fn carrier_type_reference_matches(
             _ => break,
         }
     }
-    if let Some(parameter) =
-        expected_type_parameter(program, expected, type_parameters, allow_name_fallback)
-        && let crate::source_state::data::TypeParameterKind::Const { type_reference } =
-            parameter.kind
-    {
-        if let Some(value) =
-            closed_const_identity_from_type_reference(program, actual, type_reference)
+    if !type_parameters.is_empty() || bindable_owner.is_some() {
+        let expected_param = if type_parameters.is_empty() {
+            None
+        } else {
+            expected_type_parameter(program, expected, type_parameters, allow_name_fallback)
+        };
+        if let Some(parameter) = expected_param
+            && let crate::source_state::data::TypeParameterKind::Const { type_reference } =
+                parameter.kind
         {
-            return bind_operator_const(const_bindings, parameter.symbol, value, Some(actual));
+            if let Some(value) =
+                closed_const_identity_from_type_reference(program, actual, type_reference)
+            {
+                return bind_operator_const(const_bindings, parameter.symbol, value, Some(actual));
+            }
+            if !allow_name_fallback {
+                return false;
+            }
         }
-        if !allow_name_fallback {
-            return false;
+        let bindable_symbol = expected_param
+            .map(|parameter| parameter.symbol)
+            .or_else(|| {
+                let owner = bindable_owner?;
+                match program.type_reference_table.type_reference(expected) {
+                    TypeReferenceNode::Named { symbol, .. }
+                    | TypeReferenceNode::Generic {
+                        base_symbol: symbol,
+                        ..
+                    } if symbol.is_valid() && *symbol == owner => Some(*symbol),
+                    _ => None,
+                }
+            });
+        if let Some(bindable_symbol) = bindable_symbol {
+            if let Some((_, bound_actual)) = bindings
+                .iter()
+                .find(|(symbol, _)| *symbol == bindable_symbol)
+            {
+                return type_reference_matches_with_policy(
+                    program,
+                    actual,
+                    *bound_actual,
+                    None,
+                    Default::default(),
+                    &mut Vec::new(),
+                    &mut Vec::new(),
+                    if allow_name_fallback {
+                        scope
+                    } else {
+                        OperatorTypeScope::Resolved
+                    },
+                );
+            }
+            bindings.push((bindable_symbol, actual));
+            return true;
         }
-    }
-    if let Some(bindable_symbol) = expected_bindable_symbol(
-        program,
-        expected,
-        bindable_owner,
-        type_parameters,
-        allow_name_fallback,
-    ) {
-        if let Some((_, bound_actual)) = bindings
-            .iter()
-            .find(|(symbol, _)| *symbol == bindable_symbol)
-        {
-            return type_reference_matches_with_policy(
-                program,
-                actual,
-                *bound_actual,
-                None,
-                Default::default(),
-                &mut Vec::new(),
-                &mut Vec::new(),
-                if allow_name_fallback {
-                    scope
-                } else {
-                    OperatorTypeScope::Resolved
-                },
-            );
-        }
-        bindings.push((bindable_symbol, actual));
-        return true;
     }
 
     match (
@@ -342,22 +355,24 @@ fn carrier_type_reference_matches(
                 ..
             },
         ) => {
-            nominal_type_identity_matches(
-                *actual_symbol,
-                actual_name.as_str(),
-                *expected_symbol,
-                expected_name.as_str(),
-                allow_name_fallback,
-            ) && type_reference_spans_match(
-                program,
-                *actual_arguments,
-                *expected_arguments,
-                bindable_owner,
-                type_parameters,
-                bindings,
-                const_bindings,
-                scope,
-            )
+            actual_arguments.len() == expected_arguments.len()
+                && nominal_type_identity_matches(
+                    *actual_symbol,
+                    actual_name.as_str(),
+                    *expected_symbol,
+                    expected_name.as_str(),
+                    allow_name_fallback,
+                )
+                && type_reference_spans_match(
+                    program,
+                    *actual_arguments,
+                    *expected_arguments,
+                    bindable_owner,
+                    type_parameters,
+                    bindings,
+                    const_bindings,
+                    scope,
+                )
         }
         (TypeReferenceNode::Unit, TypeReferenceNode::Unit) => true,
         _ => false,
@@ -472,12 +487,14 @@ pub fn closed_const_identity_from_type_reference(
             match program.expression_table.expression(*expression) {
                 ExpressionNode::Integer(literal) => {
                     let carrier = primitive.landed_landing()?;
-                    let value = literal.value_bignum()?;
                     if literal
                         .landing()
                         .is_some_and(|landing| landing.landed_type != carrier)
-                        || !carrier.admits(&value)
                     {
+                        return None;
+                    }
+                    let value = literal.value_bignum()?;
+                    if !carrier.admits(&value) {
                         return None;
                     }
                     Some(CanonicalConstIdentity::integer(carrier, value))
@@ -529,29 +546,6 @@ fn nominal_type_identity_matches(
         return actual_name == expected_name;
     }
     false
-}
-
-fn expected_bindable_symbol(
-    program: &TypedTrees,
-    expected: TypeReferenceHandle,
-    bindable_owner: Option<SymbolHandle>,
-    type_parameters: arena::RootRows<'_, TypeParameter>,
-    allow_name_fallback: bool,
-) -> Option<SymbolHandle> {
-    let (symbol, name) = match program.type_reference_table.type_reference(expected) {
-        TypeReferenceNode::Named { symbol, name }
-        | TypeReferenceNode::Generic {
-            base_symbol: symbol,
-            base_name: name,
-            ..
-        } => (symbol, name),
-        _ => return None,
-    };
-    if symbol.is_valid() && Some(*symbol) == bindable_owner {
-        return Some(*symbol);
-    }
-    find_type_parameter(type_parameters, symbol, name, allow_name_fallback)
-        .map(|parameter| parameter.symbol)
 }
 
 fn expected_type_parameter<'a>(
