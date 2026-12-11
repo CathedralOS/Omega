@@ -21,6 +21,7 @@ impl Storage<'_> {
             }
         };
         let mut at = place.clone();
+        let mut known = Vec::new();
         match self.shape(place, concerns)? {
             Shape::Atomic(_) | Shape::Scalar(_) | Shape::View => visit(state, &at),
             Shape::ArrayWindow {
@@ -35,6 +36,7 @@ impl Storage<'_> {
                     &mut at,
                     concerns,
                     state,
+                    &mut known,
                     &mut established_array,
                     &mut visit,
                 )?;
@@ -44,6 +46,7 @@ impl Storage<'_> {
                 &mut at,
                 concerns,
                 state,
+                &mut known,
                 &mut established_array,
                 &mut visit,
             )?,
@@ -52,6 +55,7 @@ impl Storage<'_> {
                 &mut at,
                 concerns,
                 state,
+                &mut known,
                 &mut established_array,
                 &mut visit,
             )?,
@@ -59,12 +63,14 @@ impl Storage<'_> {
         found
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn field_leaves<S>(
         &self,
         fields: &[StructuralFieldDeclaration],
         at: &mut Lineage,
         concerns: Construct,
         state: &mut S,
+        known: &mut Vec<Option<bool>>,
         established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
         visit: &mut impl FnMut(&mut S, &Lineage),
     ) -> Checked<()> {
@@ -83,7 +89,15 @@ impl Storage<'_> {
                 | StructuralFieldType::RefinedScalar(_)
                 | StructuralFieldType::IeeeFloat(_) => visit(state, at),
                 StructuralFieldType::Structural(nested) => {
-                    self.leaves_of(*nested, at, concerns, state, established_array, visit)?;
+                    self.leaves_of(
+                        *nested,
+                        at,
+                        concerns,
+                        state,
+                        known,
+                        established_array,
+                        visit,
+                    )?;
                 }
                 stored if is_stored_view(stored) => visit(state, at),
                 StructuralFieldType::ByteSequence(_)
@@ -172,6 +186,7 @@ impl Storage<'_> {
         Ok(inline)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn array_leaves<S>(
         &self,
         element: StructuralTypeId,
@@ -179,30 +194,41 @@ impl Storage<'_> {
         at: &mut Lineage,
         concerns: Construct,
         state: &mut S,
+        known: &mut Vec<Option<bool>>,
         established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
         visit: &mut impl FnMut(&mut S, &Lineage),
     ) -> Checked<()> {
         // A whole supply covers every inline field and tag in the selected elements.
         if range.end - range.start > 1
-            && self.inline_array_element(element, concerns, &mut Vec::new())?
+            && self.inline_array_element(element, concerns, known)?
             && established_array(state, at)
         {
             return Ok(());
         }
         for index in range {
             at.segments.push(Segment::FixedIndex(index));
-            self.leaves_of(element, at, concerns, state, established_array, visit)?;
+            self.leaves_of(
+                element,
+                at,
+                concerns,
+                state,
+                known,
+                established_array,
+                visit,
+            )?;
             at.segments.pop();
         }
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn leaves_of<S>(
         &self,
         structural_type: StructuralTypeId,
         at: &mut Lineage,
         concerns: Construct,
         state: &mut S,
+        known: &mut Vec<Option<bool>>,
         established_array: &mut impl FnMut(&mut S, &Lineage) -> bool,
         visit: &mut impl FnMut(&mut S, &Lineage),
     ) -> Checked<()> {
@@ -244,35 +270,52 @@ impl Storage<'_> {
                     at,
                     concerns,
                     state,
+                    known,
                     established_array,
                     visit,
                 )?;
             }
             StructuralTypeShape::Record { fields, .. } => {
-                if self.inline_array_element(structural_type, concerns, &mut Vec::new())?
+                if self.inline_array_element(structural_type, concerns, known)?
                     && established_array(state, at)
                 {
                     return Ok(());
                 }
-                self.field_leaves(fields, at, concerns, state, established_array, visit)?;
+                self.field_leaves(fields, at, concerns, state, known, established_array, visit)?;
             }
             // A sum is established when something was stored into it whole,
             // whatever its case: the sum's own place stands for its
             // discriminator, and the payload leaves of every case lie under
             // it. A sum with no payload has only that one leaf.
             shape @ terminal_psi::sum_or_mixed_shape_pattern!(cases) => {
-                if self.inline_array_element(structural_type, concerns, &mut Vec::new())?
+                if self.inline_array_element(structural_type, concerns, known)?
                     && established_array(state, at)
                 {
                     return Ok(());
                 }
                 visit(state, at);
                 if let Some(fields) = shape.direct_fields() {
-                    self.field_leaves(fields, at, concerns, state, established_array, visit)?;
+                    self.field_leaves(
+                        fields,
+                        at,
+                        concerns,
+                        state,
+                        known,
+                        established_array,
+                        visit,
+                    )?;
                 }
                 for case in cases {
                     at.segments.push(Segment::Case(case.id));
-                    self.field_leaves(&case.fields, at, concerns, state, established_array, visit)?;
+                    self.field_leaves(
+                        &case.fields,
+                        at,
+                        concerns,
+                        state,
+                        known,
+                        established_array,
+                        visit,
+                    )?;
                     at.segments.pop();
                 }
             }

@@ -149,17 +149,20 @@ pub(crate) fn overlap(
                 &right.address(right_range.start).segments[depth..],
             );
         }
-        if left_range
-            .clone()
-            .any(|index| left.address(index).segments.len() == depth)
-            || right_range
-                .clone()
-                .any(|index| right.address(index).segments.len() == depth)
+        if left.address(left_range.start).segments.len() == depth
+            || right.address(right_range.start).segments.len() == depth
         {
             return true;
         }
         let first = left.address(left_range.start).segments[depth];
-        let mut differing = false;
+        if left.address(left_range.end - 1).segments[depth] == first
+            && right.address(right_range.start).segments[depth] == first
+            && right.address(right_range.end - 1).segments[depth] == first
+        {
+            return paths(left, left_range, right, right_range, depth + 1, fields);
+        }
+        let empty_fields = terminal_psi::OverlappingFields::default();
+        let mut last = first;
         for segment in left_range
             .clone()
             .map(|index| left.address(index).segments[depth])
@@ -169,19 +172,18 @@ pub(crate) fn overlap(
                     .map(|index| right.address(index).segments[depth]),
             )
         {
-            if segment != first {
-                differing = true;
-                if terminal_semantics::storage::place_paths::may_overlap(
-                    &Default::default(),
-                    &[first],
-                    &[segment],
-                ) {
+            if segment != last {
+                last = segment;
+                if segment != first
+                    && terminal_semantics::storage::place_paths::may_overlap(
+                        &empty_fields,
+                        &[first],
+                        &[segment],
+                    )
+                {
                     return true;
                 }
             }
-        }
-        if !differing {
-            return paths(left, left_range, right, right_range, depth + 1, fields);
         }
         if !fields.is_empty() {
             // Distinct ordered field groups can intersect. Look up just their
@@ -236,6 +238,18 @@ pub(crate) fn overlap(
             }
         }
         false
+    }
+
+    if left.address_count() == 1 && right.address_count() == 1 {
+        let left_addr = left.address(0);
+        let right_addr = right.address(0);
+        return left_addr.root == right_addr.root
+            && left.native_storage(0) == right.native_storage(0)
+            && terminal_psi::types::descriptor_locations::may_overlap(
+                fields,
+                &left_addr.segments,
+                &right_addr.segments,
+            );
     }
 
     let mut left_index = 0;
@@ -451,5 +465,76 @@ impl StorageBoundaries {
             }
         }
         Ok(std::sync::Arc::new(contents))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use semantic_vocabulary::StructuralFieldId;
+
+    struct Family(Vec<(Lineage, bool)>);
+
+    impl StorageAddresses for Family {
+        fn native_storage(&self, index: usize) -> bool {
+            self.0[index].1
+        }
+
+        fn address_count(&self) -> usize {
+            self.0.len()
+        }
+
+        fn address(&self, index: usize) -> &Lineage {
+            &self.0[index].0
+        }
+    }
+
+    fn place(root: u64, segments: &[Segment]) -> Lineage {
+        Lineage {
+            root: PlaceId::new(root).unwrap(),
+            segments: segments.to_vec(),
+        }
+    }
+
+    fn field(id: u64) -> Segment {
+        Segment::Field(StructuralFieldId::new(id).unwrap())
+    }
+
+    #[test]
+    fn overlap_fast_paths_agree_across_single_and_sorted_families() {
+        let empty = terminal_psi::OverlappingFields::default();
+
+        // Single-address fast path (same root vs native flag vs disjoint fixed index).
+        let a = Family(vec![(place(1, &[Segment::FixedIndex(0)]), false)]);
+        let b = Family(vec![(place(1, &[Segment::FixedIndex(0)]), true)]);
+        let c = Family(vec![(place(1, &[Segment::FixedIndex(1)]), false)]);
+        let d = Family(vec![(place(1, &[Segment::FixedIndex(0), field(2)]), false)]);
+        assert!(!overlap(&empty, &a, &b));
+        assert!(!overlap(&empty, &a, &c));
+        assert!(overlap(&empty, &a, &d));
+
+        // Identical-prefix O(1) recursion into deep differing fields.
+        let left = Family(vec![
+            (place(1, &[field(1), field(2), field(10)]), false),
+            (place(1, &[field(1), field(2), field(20)]), false),
+        ]);
+        let right_disjoint = Family(vec![
+            (place(1, &[field(1), field(2), field(15)]), false),
+            (place(1, &[field(1), field(2), field(25)]), false),
+        ]);
+        let right_hit = Family(vec![
+            (place(1, &[field(1), field(2), field(15)]), false),
+            (place(1, &[field(1), field(2), field(20)]), false),
+        ]);
+        assert!(!overlap(&empty, &left, &right_disjoint));
+        assert!(overlap(&empty, &left, &right_hit));
+
+        // Sorted shortest-prefix O(1) check: ancestor [field(1)] sorts first and overlaps descendant.
+        let ancestor = Family(vec![
+            (place(1, &[field(1)]), false),
+            (place(1, &[field(1), field(2), field(30)]), false),
+        ]);
+        assert!(overlap(&empty, &ancestor, &right_disjoint));
+        assert!(overlap(&empty, &right_disjoint, &ancestor));
     }
 }
