@@ -94,3 +94,22 @@ Total free bytes never prove a contiguous region of the needed size exists.
 Fragmented allocation stays fallible unless exact placement or reservation
 evidence proves fit. A shared allocator interface must not assume bump
 semantics.
+
+## Phased workspaces and backing reuse
+
+Zero-allocation phased workspaces (such as caller-supplied frame scratch buffers
+reused across pipeline stages) remain strictly library patterns rather than a
+compiler-owned `workspace` declaration or region-coloring pass:
+
+- **Sequential phases over one backing:** Split off persistent regions from a
+  caller-provided `@mutable [u8]` or linear `Extent`, then hand sub-slices or
+  typed views over the remaining scratch tail to each phase in turn. Ordinary
+  borrow checking already proves each phase's borrow ends before the next phase
+  reuses the same bytes. A checked library `PhaseArena` (linear watermark tokens
+  plus one shared `max_cut` sizing function used by both `probe()` and execution)
+  eliminates manual offset arithmetic without adding language syntax.
+- **Non-LIFO phase handoffs:** When `A` and `B` are live together, `A` retires
+  while `B` stays live, and `C` reuses `A`'s backing, partition the workspace
+  into conserved sub-extents (`[persistent | slot_B | slot_AC]`) via exact
+  separated split/merge under [extent conservation](extents.md#conservation-and-loans)
+  and reuse `slot_AC` once `A` releases it.
