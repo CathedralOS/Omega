@@ -62,12 +62,11 @@ impl crate::source_state::TypedTrees {
         mut symbol: SymbolHandle,
     ) -> Result<Option<MachineValue>, String> {
         use crate::source_state::expression::ExpressionNode;
-        let mut visited = Vec::new();
+        let mut visited: Option<Vec<SymbolHandle>> = None;
         while let Some(constant) = self.const_declaration_by_symbol(symbol) {
-            if visited.contains(&symbol) {
+            if visited.as_ref().is_some_and(|seen| seen.contains(&symbol)) {
                 return Err("constant bound callable depends on its own value".into());
             }
-            visited.push(symbol);
             let initializer = constant.authored_initializer;
             if !self.expression_table.expression_is_valid(initializer) {
                 return Ok(None);
@@ -77,6 +76,7 @@ impl crate::source_state::TypedTrees {
                     return Ok(Some((**value).clone()));
                 }
                 ExpressionNode::Name(path) if path.symbol.is_valid() => {
+                    visited.get_or_insert_with(Vec::new).push(symbol);
                     symbol = path.symbol;
                 }
                 _ => return Ok(None),
@@ -335,16 +335,20 @@ impl crate::source_state::TypedTrees {
         let reference = match self.expression_table.expression(expression) {
             ExpressionNode::MachineValue(value) => {
                 let mut current = value.type_reference;
-                let mut seen = Vec::new();
+                let mut seen: Option<Vec<crate::source_state::types::TypeReferenceHandle>> = None;
                 let contract = loop {
                     if !self.type_reference_table.contains_type_reference(current)
-                        || seen.contains(&current)
+                        || seen
+                            .as_ref()
+                            .is_some_and(|visited| visited.contains(&current))
                     {
                         return Err("machine value type query has a stale or cyclic type");
                     }
-                    seen.push(current);
                     match self.type_reference_table.type_reference(current) {
-                        TypeReferenceNode::Constrained { base_type, .. } => current = *base_type,
+                        TypeReferenceNode::Constrained { base_type, .. } => {
+                            seen.get_or_insert_with(Vec::new).push(current);
+                            current = *base_type;
+                        }
                         TypeReferenceNode::Callable { contract } => break *contract,
                         _ => {
                             return Err("machine value type query has no structural callable type");
@@ -358,16 +362,19 @@ impl crate::source_state::TypedTrees {
                 let Some(binding) = call.runtime_call else {
                     return Ok(None);
                 };
-                let is_finite_family = self
-                    .finite_callable_family(binding.contract)
-                    .is_ok_and(|family| family.is_some());
                 if call.target_symbol.is_valid()
                     || call.static_machine_parameter.is_valid()
                     || call.receiver.is_valid()
                     || call.static_requirement_dispatch.is_some()
-                    || (!is_finite_family && call.authored_machine_application.is_valid())
                     || call.requirement_application.is_valid()
-                    || (!is_finite_family && !call.machine_arguments.is_empty())
+                {
+                    return Err("callable type query retains conflicting static call metadata");
+                }
+                if (call.authored_machine_application.is_valid()
+                    || !call.machine_arguments.is_empty())
+                    && !self
+                        .finite_callable_family(binding.contract)
+                        .is_ok_and(|family| family.is_some())
                 {
                     return Err("callable type query retains conflicting static call metadata");
                 }

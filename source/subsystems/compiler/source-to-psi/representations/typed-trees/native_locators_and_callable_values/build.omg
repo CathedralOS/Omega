@@ -1,0 +1,8 @@
+use native_locators_and_callable_values_test.omg as nlcv;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_native_locators_and_callable_values" };
+    _ = builder.tests.group::<|nlcv|::NativeLocatorsAndCallableValuesTests::run>();
+}

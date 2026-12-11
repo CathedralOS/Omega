@@ -1,0 +1,192 @@
+use native_locators.omg as nl;
+use callable_values.omg as cv;
+
+public trait NativeLocatorsAndCallableValuesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_native_locator_vocabulary_and_shapes()
+    satisfies NativeLocatorsAndCallableValuesTests::run
+    crashes? Trap
+{
+    let good_decls: [|nl|::LocatorDataDecl; 3] = [
+        |nl|::LocatorDataDecl {
+            symbol: 10u32,
+            in_scope: true,
+            vocab_kind: |nl|::VOCAB_FOREIGN_BINDING,
+            has_generic_instance: false,
+            is_public: true,
+            is_checked_shape: true
+        },
+        |nl|::LocatorDataDecl {
+            symbol: 11u32,
+            in_scope: true,
+            vocab_kind: |nl|::VOCAB_DLL_IMPORT,
+            has_generic_instance: false,
+            is_public: true,
+            is_checked_shape: true
+        },
+        |nl|::LocatorDataDecl {
+            symbol: 12u32,
+            in_scope: false,
+            vocab_kind: |nl|::VOCAB_FOREIGN_BINDING,
+            has_generic_instance: false,
+            is_public: true,
+            is_checked_shape: true
+        }
+    ];
+    let vocab: |nl|::VocabularyLookup = |nl|::find_native_locator_vocabulary(@good_decls[..]);
+    require_true(vocab.ok && vocab.binding_symbol == 10u32 && vocab.dll_import_symbol == 11u32);
+
+    let dup_decls: [|nl|::LocatorDataDecl; 3] = [
+        good_decls[0u64],
+        good_decls[1u64],
+        |nl|::LocatorDataDecl {
+            symbol: 13u32,
+            in_scope: true,
+            vocab_kind: |nl|::VOCAB_DLL_IMPORT,
+            has_generic_instance: false,
+            is_public: true,
+            is_checked_shape: true
+        }
+    ];
+    let dup_vocab: |nl|::VocabularyLookup = |nl|::find_native_locator_vocabulary(@dup_decls[..]);
+    require_true(!dup_vocab.ok);
+
+    let widths: [|nl|::WidthParamRow; 3] = [
+        |nl|::WidthParamRow { symbol: 1u32, name_id: 100u32, is_const_u64: true },
+        |nl|::WidthParamRow { symbol: 2u32, name_id: 101u32, is_const_u64: true },
+        |nl|::WidthParamRow { symbol: 3u32, name_id: 102u32, is_const_u64: true }
+    ];
+    require_true(|nl|::validate_three_u64_width_params(@widths[..], 100u32, 101u32, 102u32));
+    require_true(!|nl|::validate_three_u64_width_params(@widths[..], 100u32, 999u32, 102u32));
+
+    let ff_members: [|nl|::FunctionFieldMemberRow; 2] = [
+        |nl|::FunctionFieldMemberRow {
+            name_id: 50u32,
+            is_field: true,
+            is_erased: false,
+            refl_kind: |nl|::REFL_PARAM_INFO
+        },
+        |nl|::FunctionFieldMemberRow {
+            name_id: 51u32,
+            is_field: true,
+            is_erased: false,
+            refl_kind: |nl|::REFL_FIELD_INFO
+        }
+    ];
+    require_true(|nl|::validate_function_field_binding_members(@ff_members[..], 50u32, 51u32));
+
+    let ok_dispatch: |nl|::FunctionFieldDispatchCheck = |nl|::FunctionFieldDispatchCheck {
+        parameter_matches: true,
+        is_reference: true,
+        is_readable: true,
+        is_closed_record: true,
+        visible_to_supplier: true,
+        field_exists: true,
+        field_is_live_addr: true,
+        field_identity_matches: true
+    };
+    require_true(|nl|::validate_function_field_dispatch(ok_dispatch));
+}
+
+public machine test_callable_values_aliases_and_contracts()
+    satisfies NativeLocatorsAndCallableValuesTests::run
+    crashes? Trap
+{
+    // Const 0 -> alias 1 -> machine value 77 (valid)
+    // Const 2 -> alias 3 -> alias 2 (cycle)
+    let consts: [|cv|::ConstInitRow; 4] = [
+        |cv|::ConstInitRow {
+            kind: |cv|::CONST_ALIAS,
+            target_or_value_id: 1u32,
+            has_requirement: false
+        },
+        |cv|::ConstInitRow {
+            kind: |cv|::CONST_MACHINE_VALUE,
+            target_or_value_id: 77u32,
+            has_requirement: true
+        },
+        |cv|::ConstInitRow {
+            kind: |cv|::CONST_ALIAS,
+            target_or_value_id: 3u32,
+            has_requirement: false
+        },
+        |cv|::ConstInitRow {
+            kind: |cv|::CONST_ALIAS,
+            target_or_value_id: 2u32,
+            has_requirement: false
+        }
+    ];
+    mutable visited: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let found: |cv|::AliasLookupResult = |cv|::named_bound_callable_selection(@consts[..], 0u32, @mutable visited[..]);
+    require_true(found.status == |cv|::ALIAS_FOUND && found.value_id == 77u32);
+
+    let cyc: |cv|::AliasLookupResult = |cv|::named_bound_callable_selection(@consts[..], 2u32, @mutable visited[..]);
+    require_true(cyc.status == |cv|::ALIAS_CYCLE);
+
+    // Constrained -> Callable(contract=55), plus cyclic Constrained(2 <-> 3).
+    let types: [|cv|::CallableTypeRow; 4] = [
+        |cv|::CallableTypeRow { tag: |cv|::TYPE_CALLABLE, child_or_contract: 55u32 },
+        |cv|::CallableTypeRow { tag: |cv|::TYPE_CONSTRAINED, child_or_contract: 0u32 },
+        |cv|::CallableTypeRow { tag: |cv|::TYPE_CONSTRAINED, child_or_contract: 3u32 },
+        |cv|::CallableTypeRow { tag: |cv|::TYPE_CONSTRAINED, child_or_contract: 2u32 }
+    ];
+    require_true(|cv|::peel_machine_value_contract(@types[..], 1u32, @mutable visited[..]) == 55u32);
+    require_true(|cv|::peel_machine_value_contract(@types[..], 2u32, @mutable visited[..]) == |cv|::INVALID_ID);
+
+    // Runtime call metadata validation.
+    let plain_call: |cv|::RuntimeCallMeta = |cv|::RuntimeCallMeta {
+        has_target_symbol: false,
+        has_static_machine_param: false,
+        has_receiver: false,
+        has_static_req_dispatch: false,
+        has_authored_machine_app: false,
+        has_req_app: false,
+        has_machine_args: false,
+        callee_valid: true,
+        contract_valid: true,
+        contract_is_finite_family: false
+    };
+    require_true(|cv|::validate_runtime_call_metadata(plain_call));
+
+    let finite_family_call: |cv|::RuntimeCallMeta = |cv|::RuntimeCallMeta {
+        has_target_symbol: false,
+        has_static_machine_param: false,
+        has_receiver: false,
+        has_static_req_dispatch: false,
+        has_authored_machine_app: true,
+        has_req_app: false,
+        has_machine_args: true,
+        callee_valid: true,
+        contract_valid: true,
+        contract_is_finite_family: true
+    };
+    require_true(|cv|::validate_runtime_call_metadata(finite_family_call));
+
+    // Sorted requirement interning.
+    let z: |cv|::RequirementSlot = |cv|::RequirementSlot { key: 0u64, contract_handle: 0u32 };
+    mutable slots: [|cv|::RequirementSlot; 4] = [z, z, z, z];
+    let r1: |cv|::InternRequirementResult = |cv|::intern_requirement_sorted(@mutable slots[..], 0u64, 30u64, 1u32);
+    let r2: |cv|::InternRequirementResult = |cv|::intern_requirement_sorted(@mutable slots[..], r1.new_len, 10u64, 2u32);
+    let r3: |cv|::InternRequirementResult = |cv|::intern_requirement_sorted(@mutable slots[..], r2.new_len, 30u64, 99u32);
+    require_true(r1.inserted && r2.inserted && !r3.inserted && r3.handle == 1u32 && r3.new_len == 2u64);
+    require_true(slots[0u64].key == 10u64 && slots[1u64].key == 30u64);
+}
