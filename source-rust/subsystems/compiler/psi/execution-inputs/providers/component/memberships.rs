@@ -72,10 +72,7 @@ fn carrier_identity(
     id: StructuralTypeId,
 ) -> Option<NominalDeclarationIdentity> {
     module
-        .types
-        .structural_types
-        .iter()
-        .find(|row| row.id == id)
+        .structural_type(id)
         .map(|row| NominalDeclarationIdentity::new(row.identity))
 }
 
@@ -159,7 +156,7 @@ fn admit_memberships(
             found.ok_or_else(|| "membership theories differ".to_owned())
         })
         .collect::<Result<Vec<_>, _>>()?;
-    if mapped.len() > 1 {
+    if mapped.len() > 1 && !mapped.is_sorted() {
         mapped.sort_unstable();
     }
     if mapped != target_required {
@@ -199,6 +196,17 @@ fn same_domain(
     };
     if !target_closure_ok {
         return false;
+    }
+    let (Some(root_source_required), Some(root_target_required)) =
+        (&source.required_memberships, &target.required_memberships)
+    else {
+        return false;
+    };
+    if root_source_required.len() != root_target_required.len() {
+        return false;
+    }
+    if root_source_required.is_empty() {
+        return same_domain_definition(left, source, right, target);
     }
     let mut pending = vec![(source, target)];
     let mut paired = Vec::new();

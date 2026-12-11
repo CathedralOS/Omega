@@ -5,8 +5,7 @@ use entry_memory.omg as em;
 
 public trait PsiEntryMemoryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -163,7 +162,6 @@ machine default_custody(
 machine test_identity_pair()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
-    terminates?
 {
     let p0: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 0u64);
     let p1: |em|::IdentityPairResult = |em|::private_entry_ram_identity_pair(0u64, 1u64);
@@ -179,7 +177,6 @@ machine test_identity_pair()
 machine test_extent_and_slots()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
-    terminates?
 {
     let ok_ext: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, true, 4u64, 8u64);
     let bad_cong: |em|::ExtentAdmissionResult = |em|::admit_extent(16u64, 16u64, false, 4u64, 8u64);
@@ -220,7 +217,6 @@ machine test_extent_and_slots()
 machine test_observation_framing()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
-    terminates?
 {
     let spec0: |em|::ObservationHeaderSpec = |em|::ObservationHeaderSpec {
         program_fingerprint: make_test_fingerprint(10u8),
@@ -282,7 +278,6 @@ machine test_observation_framing()
 machine test_record_fields_and_obligations()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
-    terminates?
 {
     let custody: |em|::RecordCustodySpec = default_custody();
     mutable fields: [|em|::EntryFieldSpec; 2];
@@ -394,7 +389,6 @@ machine test_record_fields_and_obligations()
 machine test_padding_and_overlap_across_bitset_words()
     satisfies PsiEntryMemoryTests::run
     crashes? Trap
-    terminates?
 {
     let custody: |em|::RecordCustodySpec = default_custody();
     mutable fields: [|em|::EntryFieldSpec; 2];

@@ -194,14 +194,18 @@ pub fn admit_private_entry_ram(
     let changing: Vec<_> = if changed_slots.is_empty() {
         Vec::new()
     } else {
-        changed_slots.sort_unstable();
+        if changed_slots.len() > 1 && !changed_slots.is_sorted() {
+            changed_slots.sort_unstable();
+        }
         let mut changing: Vec<_> = correspondence
             .fields
             .iter()
             .filter(|field| changed_slots.binary_search(&field.access_slot).is_ok())
             .map(|field| field.source_field)
             .collect();
-        changing.sort_unstable();
+        if changing.len() > 1 && !changing.is_sorted() {
+            changing.sort_unstable();
+        }
         changing
     };
     let initializers = initialize_record(
