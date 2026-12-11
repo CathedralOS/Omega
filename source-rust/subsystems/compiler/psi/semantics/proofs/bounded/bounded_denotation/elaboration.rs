@@ -4,7 +4,7 @@ use super::*;
 // Iterative ProofNode elaboration
 // ============================================================================
 
-const EMPTY_CACHE_BUCKET: u32 = u32::MAX;
+const EMPTY_TERM_BUCKET: u32 = u32::MAX;
 
 #[derive(Clone, Copy)]
 struct ScopedTermEntry {
@@ -21,20 +21,20 @@ struct AmbientTermEntry {
     term: TermHandle,
 }
 
-enum CachedTermHit {
+enum ElaboratedTermHit {
     Exact { term: TermHandle, uses_local: bool },
     AmbientShift { term: TermHandle, shift_amount: u32 },
 }
 
 #[derive(Default)]
-struct ElaborationTermCache {
+struct ElaborationTermTable {
     scoped_entries: Vec<ScopedTermEntry>,
     scoped_buckets: Vec<u32>,
     ambient_entries: Vec<AmbientTermEntry>,
     ambient_buckets: Vec<u32>,
 }
 
-impl ElaborationTermCache {
+impl ElaborationTermTable {
     fn hash_scoped_key(scope_id: u64, node_address: usize) -> usize {
         let mixed = scope_id.wrapping_mul(0x9e37_79b9_7f4a_7c15)
             ^ (node_address as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f);
@@ -51,18 +51,18 @@ impl ElaborationTermCache {
         scope_id: u64,
         node_address: usize,
         current_depth: u32,
-    ) -> Option<CachedTermHit> {
+    ) -> Option<ElaboratedTermHit> {
         if !self.scoped_buckets.is_empty() {
             let bucket_mask = self.scoped_buckets.len() - 1;
             let mut bucket_index = Self::hash_scoped_key(scope_id, node_address) & bucket_mask;
             for _ in 0..self.scoped_buckets.len() {
                 let entry_slot = self.scoped_buckets[bucket_index];
-                if entry_slot == EMPTY_CACHE_BUCKET {
+                if entry_slot == EMPTY_TERM_BUCKET {
                     break;
                 }
                 let entry = self.scoped_entries[entry_slot as usize];
                 if entry.scope_id == scope_id && entry.node_address == node_address {
-                    return Some(CachedTermHit::Exact {
+                    return Some(ElaboratedTermHit::Exact {
                         term: entry.term,
                         uses_local: entry.uses_local,
                     });
@@ -75,14 +75,16 @@ impl ElaborationTermCache {
             let mut bucket_index = Self::hash_node_address(node_address) & bucket_mask;
             for _ in 0..self.ambient_buckets.len() {
                 let entry_slot = self.ambient_buckets[bucket_index];
-                if entry_slot == EMPTY_CACHE_BUCKET {
+                if entry_slot == EMPTY_TERM_BUCKET {
                     break;
                 }
                 let entry = self.ambient_entries[entry_slot as usize];
                 if entry.node_address == node_address {
-                    return (current_depth >= entry.depth).then_some(CachedTermHit::AmbientShift {
-                        term: entry.term,
-                        shift_amount: current_depth - entry.depth,
+                    return (current_depth >= entry.depth).then(|| {
+                        ElaboratedTermHit::AmbientShift {
+                            term: entry.term,
+                            shift_amount: current_depth - entry.depth,
+                        }
                     });
                 }
                 bucket_index = (bucket_index + 1) & bucket_mask;
@@ -103,9 +105,9 @@ impl ElaborationTermCache {
         let mut bucket_index = Self::hash_scoped_key(scope_id, node_address) & bucket_mask;
         loop {
             let entry_slot = self.scoped_buckets[bucket_index];
-            if entry_slot == EMPTY_CACHE_BUCKET {
+            if entry_slot == EMPTY_TERM_BUCKET {
                 let next_entry_slot = u32::try_from(self.scoped_entries.len())
-                    .expect("ElaborationTermCache scoped entry overflow");
+                    .expect("ElaborationTermTable scoped entry overflow");
                 self.scoped_entries.push(ScopedTermEntry {
                     scope_id,
                     node_address,
@@ -142,9 +144,9 @@ impl ElaborationTermCache {
         let mut bucket_index = Self::hash_node_address(node_address) & bucket_mask;
         loop {
             let entry_slot = self.ambient_buckets[bucket_index];
-            if entry_slot == EMPTY_CACHE_BUCKET {
+            if entry_slot == EMPTY_TERM_BUCKET {
                 let next_entry_slot = u32::try_from(self.ambient_entries.len())
-                    .expect("ElaborationTermCache ambient entry overflow");
+                    .expect("ElaborationTermTable ambient entry overflow");
                 self.ambient_entries.push(AmbientTermEntry {
                     node_address,
                     depth,
@@ -173,16 +175,16 @@ impl ElaborationTermCache {
             } else {
                 self.scoped_buckets.len() * 2
             };
-            let mut next_buckets = vec![EMPTY_CACHE_BUCKET; next_capacity];
+            let mut next_buckets = vec![EMPTY_TERM_BUCKET; next_capacity];
             let bucket_mask = next_capacity - 1;
             for (entry_index, entry) in self.scoped_entries.iter().enumerate() {
                 let mut bucket_index =
                     Self::hash_scoped_key(entry.scope_id, entry.node_address) & bucket_mask;
-                while next_buckets[bucket_index] != EMPTY_CACHE_BUCKET {
+                while next_buckets[bucket_index] != EMPTY_TERM_BUCKET {
                     bucket_index = (bucket_index + 1) & bucket_mask;
                 }
                 next_buckets[bucket_index] =
-                    u32::try_from(entry_index).expect("ElaborationTermCache scoped index overflow");
+                    u32::try_from(entry_index).expect("ElaborationTermTable scoped index overflow");
             }
             self.scoped_buckets = next_buckets;
         }
@@ -197,15 +199,15 @@ impl ElaborationTermCache {
             } else {
                 self.ambient_buckets.len() * 2
             };
-            let mut next_buckets = vec![EMPTY_CACHE_BUCKET; next_capacity];
+            let mut next_buckets = vec![EMPTY_TERM_BUCKET; next_capacity];
             let bucket_mask = next_capacity - 1;
             for (entry_index, entry) in self.ambient_entries.iter().enumerate() {
                 let mut bucket_index = Self::hash_node_address(entry.node_address) & bucket_mask;
-                while next_buckets[bucket_index] != EMPTY_CACHE_BUCKET {
+                while next_buckets[bucket_index] != EMPTY_TERM_BUCKET {
                     bucket_index = (bucket_index + 1) & bucket_mask;
                 }
                 next_buckets[bucket_index] = u32::try_from(entry_index)
-                    .expect("ElaborationTermCache ambient index overflow");
+                    .expect("ElaborationTermTable ambient index overflow");
             }
             self.ambient_buckets = next_buckets;
         }
@@ -636,13 +638,13 @@ impl<'a> Elaboration<'a> {
         // same de Bruijn `TermHandle`. Nodes that cite only ambient premises
         // (`!uses_local`) are also reusable across sibling and deeper scopes
         // by shifting their free de Bruijn variables when `self.depth` grows.
-        let mut term_cache = ElaborationTermCache::default();
+        let mut term_table = ElaborationTermTable::default();
         'drive: loop {
             let (mut val, mut val_uses_local) = match cur {
                 W::Node(p) => {
                     let ptr = p as *const ProofNode as usize;
-                    match term_cache.lookup(self.scope_id, ptr, self.depth) {
-                        Some(CachedTermHit::Exact {
+                    match term_table.lookup(self.scope_id, ptr, self.depth) {
+                        Some(ElaboratedTermHit::Exact {
                             term: cached,
                             uses_local,
                         }) => {
@@ -652,7 +654,7 @@ impl<'a> Elaboration<'a> {
                             }
                             (cached, uses_local)
                         }
-                        Some(CachedTermHit::AmbientShift {
+                        Some(ElaboratedTermHit::AmbientShift {
                             term: cached_term,
                             shift_amount,
                         }) => {
@@ -665,7 +667,7 @@ impl<'a> Elaboration<'a> {
                             } else {
                                 shift(&mut self.denotation.arena, cached_term, 0, shift_amount)
                             };
-                            term_cache.insert_scoped(self.scope_id, ptr, term, false);
+                            term_table.insert_scoped(self.scope_id, ptr, term, false);
                             (term, false)
                         }
                         None => {
@@ -706,7 +708,7 @@ impl<'a> Elaboration<'a> {
                                         ProofRule::Assumption { index } if index >= self.ambient
                                     );
                                     let term = node.finish(self, subjects, budget)?;
-                                    term_cache.record_elaborated(
+                                    term_table.record_elaborated(
                                         self.scope_id,
                                         ptr,
                                         self.depth,
@@ -749,7 +751,7 @@ impl<'a> Elaboration<'a> {
                             );
                         val = node.finish(self, subjects, budget)?;
                         val_uses_local = uses_local;
-                        term_cache.record_elaborated(
+                        term_table.record_elaborated(
                             self.scope_id,
                             done_ptr,
                             self.depth,
@@ -772,7 +774,7 @@ impl<'a> Elaboration<'a> {
                             .insert(AcceptedProofRule::ImplicationIntroduction);
                         val = term;
                         val_uses_local = true;
-                        term_cache.insert_scoped(
+                        term_table.insert_scoped(
                             self.scope_id,
                             p as *const ProofNode as usize,
                             val,
@@ -808,7 +810,7 @@ impl<'a> Elaboration<'a> {
                         }
                         self.rules.insert(AcceptedProofRule::DisjunctionElimination);
                         val_uses_local = true;
-                        term_cache.insert_scoped(
+                        term_table.insert_scoped(
                             self.scope_id,
                             p as *const ProofNode as usize,
                             val,
@@ -1907,5 +1909,38 @@ impl<'a> Elaboration<'a> {
             assumptions: self.assumptions.premises,
             semantic_axioms: self.semantic_axioms.premises,
         }
+    }
+}
+
+#[cfg(test)]
+mod elaboration_term_table_tests {
+    use super::{ElaboratedTermHit, ElaborationTermTable};
+    use mathematical_kernel::{Term, TermArena};
+
+    #[test]
+    fn ambient_lookup_at_shallower_depth_misses_without_underflow() {
+        let mut arena = TermArena::new();
+        let deep_term = arena.insert(Term::TwoZero);
+        let shallow_term = arena.insert(Term::TwoOne);
+        let mut table = ElaborationTermTable::default();
+
+        table.record_elaborated(1, 0x1000, 3, deep_term, false);
+        assert!(table.lookup(2, 0x1000, 1).is_none());
+        assert!(matches!(
+            table.lookup(2, 0x1000, 5),
+            Some(ElaboratedTermHit::AmbientShift {
+                term,
+                shift_amount: 2,
+            }) if term == deep_term
+        ));
+
+        table.record_elaborated(2, 0x1000, 1, shallow_term, false);
+        assert!(matches!(
+            table.lookup(3, 0x1000, 4),
+            Some(ElaboratedTermHit::AmbientShift {
+                term,
+                shift_amount: 3,
+            }) if term == shallow_term
+        ));
     }
 }
