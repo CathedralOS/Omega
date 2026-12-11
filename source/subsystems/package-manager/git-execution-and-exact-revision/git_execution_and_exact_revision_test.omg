@@ -1,0 +1,202 @@
+use git_execution_and_exact_revision.omg as ger;
+
+public trait GitExecutionAndExactRevisionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine zero64(
+) -> [u8; 64] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+public machine test_lexically_canonical_unix_path_zero_alloc()
+    satisfies GitExecutionAndExactRevisionTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable p: [u8; 64] = zero64();
+    // "" and "/" are canonical
+    assert_true(|ger|::is_lexically_canonical_unix_bytes(@p, 0u64));
+    p[0u64] = 47u8;
+    assert_true(|ger|::is_lexically_canonical_unix_bytes(@p, 1u64));
+
+    // "/usr/bin/git" (12 bytes) is canonical
+    p[1u64] = 117u8;
+    p[2u64] = 115u8;
+    p[3u64] = 114u8;
+    p[4u64] = 47u8;
+    p[5u64] = 98u8;
+    p[6u64] = 105u8;
+    p[7u64] = 110u8;
+    p[8u64] = 47u8;
+    p[9u64] = 103u8;
+    p[10u64] = 105u8;
+    p[11u64] = 116u8;
+    assert_true(|ger|::is_lexically_canonical_unix_bytes(@p, 12u64));
+
+    // Trailing slash "/usr/bin/git/" rejected
+    p[12u64] = 47u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 13u64));
+
+    // Double slash "/usr//in/git" rejected
+    p[5u64] = 47u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 12u64));
+
+    // CurDir "/usr/./git" (10 bytes) rejected
+    p[5u64] = 46u8;
+    p[6u64] = 47u8;
+    p[7u64] = 103u8;
+    p[8u64] = 105u8;
+    p[9u64] = 116u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 10u64));
+
+    // ParentDir "/usr/../git" (11 bytes) rejected
+    p[6u64] = 46u8;
+    p[7u64] = 47u8;
+    p[8u64] = 103u8;
+    p[9u64] = 105u8;
+    p[10u64] = 116u8;
+    assert_true(!|ger|::is_lexically_canonical_unix_bytes(@p, 11u64));
+
+    // Hidden segment "/usr/..a/git" (12 bytes) allowed
+    p[7u64] = 97u8;
+    p[8u64] = 47u8;
+    p[9u64] = 103u8;
+    p[10u64] = 105u8;
+    p[11u64] = 116u8;
+    assert_true(|ger|::is_lexically_canonical_unix_bytes(@p, 12u64));
+}
+
+public machine test_resolver_backend_open_canonical_skip_and_phases()
+    satisfies GitExecutionAndExactRevisionTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|ger|::phase_root_kind(|ger|::PHASE_REPO_INIT) == |ger|::ROOT_MUTABLE);
+    assert_true(|ger|::phase_root_kind(|ger|::PHASE_FETCH) == |ger|::ROOT_MUTABLE);
+    assert_true(|ger|::phase_root_kind(|ger|::PHASE_REPO_INSPECTION) == |ger|::ROOT_INSPECTION_READ);
+    assert_true(|ger|::phase_root_kind(|ger|::PHASE_TRANSPORT_DISCOVERY) == |ger|::ROOT_DISCOVERY_READ);
+
+    // Already-canonical executable skips duplicate outside-root pass
+    let fast: |ger|::BackendOpenResult = |ger|::open_resolver_backend_plan(true, true, true, true, true, true, true);
+    assert_true(fast.err == |ger|::OPEN_OK);
+    assert_true(fast.outside_root_passes == 1u64);
+    assert_true(fast.canonical_recheck_skipped);
+
+    // Symlink resolving into controlled root is caught by the 2nd pass
+    let link_escape: |ger|::BackendOpenResult = |ger|::open_resolver_backend_plan(true, true, true, true, false, true, false);
+    assert_true(link_escape.err == |ger|::OPEN_INSIDE_CONTROLLED);
+    assert_true(link_escape.outside_root_passes == 2u64);
+    assert_true(!link_escape.canonical_recheck_skipped);
+}
+
+public machine test_exact_revision_selection_and_fetch_decision_matrix()
+    satisfies GitExecutionAndExactRevisionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Both commit and tree present with matching format -> reuse cached without fetching
+    let reuse: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, true, true, true, true, true, |ger|::ACQ_OFFLINE);
+    assert_true(reuse.outcome == |ger|::FETCH_REUSE_CACHED);
+    assert_true(!reuse.cloned_tree_string);
+
+    // Missing commit in Offline mode -> FETCH_OFFLINE_UNAVAILABLE
+    let off: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, false, true, true, false, true, |ger|::ACQ_OFFLINE);
+    assert_true(off.outcome == |ger|::FETCH_OFFLINE_UNAVAILABLE);
+    assert_true(!off.cloned_tree_string);
+
+    // Missing commit in AllowFetch mode -> FETCH_NEEDED (zero tree clone)
+    let fetch: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, false, true, true, false, true, |ger|::ACQ_ALLOW_FETCH);
+    assert_true(fetch.outcome == |ger|::FETCH_NEEDED);
+    assert_true(!fetch.cloned_tree_string);
+
+    // Wrong repo object format -> FETCH_FORMAT_MISMATCH
+    let fmt_err: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(false, true, true, true, true, true, |ger|::ACQ_ALLOW_FETCH);
+    assert_true(fmt_err.outcome == |ger|::FETCH_FORMAT_MISMATCH);
+
+    // Wrong tree kind -> FETCH_WRONG_OBJECT_KIND
+    let kind_err: |ger|::ExactFetchDecision = |ger|::exact_revision_fetch_decision(true, true, true, true, true, false, |ger|::ACQ_ALLOW_FETCH);
+    assert_true(kind_err.outcome == |ger|::FETCH_WRONG_OBJECT_KIND);
+}

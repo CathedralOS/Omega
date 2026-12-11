@@ -1,0 +1,239 @@
+// Resolver execution path custody (`git/execution/{execution.rs, path_custody.rs}`)
+// and exact Git revision selection / fetch decision (`git/resolution/{selection.rs, exact_objects.rs}`),
+// ported 1:1 from source-rust/subsystems/package-manager/source-acquisition/git/.
+
+public const RESOLVER_PATH_BYTE_LIMIT: u64 = 32768u64;
+
+public const PHASE_TRANSPORT_DISCOVERY: u64 = 1u64;
+public const PHASE_REPO_INIT: u64 = 2u64;
+public const PHASE_FETCH: u64 = 3u64;
+public const PHASE_REPO_INSPECTION: u64 = 4u64;
+
+public const ROOT_MUTABLE: u64 = 1u64;
+public const ROOT_INSPECTION_READ: u64 = 2u64;
+public const ROOT_DISCOVERY_READ: u64 = 3u64;
+
+public const OPEN_OK: u64 = 0u64;
+public const OPEN_NOT_ABSOLUTE: u64 = 1u64;
+public const OPEN_NOT_CANONICAL: u64 = 2u64;
+public const OPEN_INSIDE_CONTROLLED: u64 = 3u64;
+public const OPEN_NOT_REGULAR_FILE: u64 = 4u64;
+
+public const ACQ_OFFLINE: u64 = 1u64;
+public const ACQ_ALLOW_FETCH: u64 = 2u64;
+
+public const FETCH_REUSE_CACHED: u64 = 0u64;
+public const FETCH_NEEDED: u64 = 1u64;
+public const FETCH_OFFLINE_UNAVAILABLE: u64 = 2u64;
+public const FETCH_FORMAT_MISMATCH: u64 = 3u64;
+public const FETCH_WRONG_OBJECT_KIND: u64 = 4u64;
+
+public data BackendOpenResult [copy] {
+    err: u64;
+    outside_root_passes: u64;
+    canonical_recheck_skipped: bool;
+}
+
+public data ExactFetchDecision [copy] {
+    outcome: u64;
+    cloned_tree_string: bool;
+}
+
+machine scan_unix_canonical_loop(
+    buf: @[u8; 64],
+    pos: u64,
+    len: u64,
+    seg_len: u64,
+    dot_count: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+        true -> {
+            // Final segment must be non-empty and neither "." nor ".."
+            seg_len > 0u64 && !((seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64))
+        },
+        false -> {
+            let b: u8 = buf[pos];
+            transition (b == 47u8) {
+                true -> {
+                    let bad_seg: bool = seg_len == 0u64 || (seg_len == 1u64 && dot_count == 1u64) || (seg_len == 2u64 && dot_count == 2u64);
+                    transition (bad_seg) {
+                        true -> false,
+                        false -> scan_unix_canonical_loop(buf, pos + 1u64, len, 0u64, 0u64, rem - 1u64)
+                    }
+                },
+                false -> {
+                    let next_seg: u64 = (seg_len & 127u64) + 1u64;
+                    transition (b == 46u8) {
+                        true -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, (dot_count & 127u64) + 1u64, rem - 1u64),
+                        false -> scan_unix_canonical_loop(buf, pos + 1u64, len, next_seg, dot_count, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_lexically_canonical_unix_bytes(
+    buf: @[u8; 64],
+    len: u64
+) -> bool {
+    transition (len == 0u64) {
+        true -> true,
+        false -> {
+            transition (len > 64u64) {
+                true -> false,
+                false -> {
+                    transition (len == 1u64 && buf[0u64] == 47u8) {
+                        true -> true,
+                        false -> {
+                            let last_idx: u64 = (len - 1u64) & 63u64;
+                            transition (buf[last_idx] == 47u8) {
+                                true -> false,
+                                false -> {
+                                    transition (buf[0u64] == 47u8) {
+                                        true -> scan_unix_canonical_loop(buf, 1u64, len, 0u64, 0u64, len),
+                                        false -> scan_unix_canonical_loop(buf, 0u64, len, 0u64, 0u64, len)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine phase_root_kind(
+    phase: u64
+) -> u64 {
+    transition (phase == PHASE_REPO_INIT || phase == PHASE_FETCH) {
+        true -> ROOT_MUTABLE,
+        false -> {
+            transition (phase == PHASE_REPO_INSPECTION) {
+                true -> ROOT_INSPECTION_READ,
+                false -> ROOT_DISCOVERY_READ
+            }
+        }
+    }
+}
+
+public machine open_resolver_backend_plan(
+    is_absolute: bool,
+    raw_canonical: bool,
+    raw_outside: bool,
+    regular_file: bool,
+    canonical_equals_raw: bool,
+    target_canonical: bool,
+    target_outside: bool
+) -> BackendOpenResult {
+    transition (!is_absolute) {
+        true -> BackendOpenResult {
+                err: OPEN_NOT_ABSOLUTE,
+                outside_root_passes: 0u64,
+                canonical_recheck_skipped: false
+            },
+        false -> {
+            transition (!raw_canonical) {
+                true -> BackendOpenResult {
+                        err: OPEN_NOT_CANONICAL,
+                        outside_root_passes: 0u64,
+                        canonical_recheck_skipped: false
+                    },
+                false -> {
+                    transition (!raw_outside) {
+                        true -> BackendOpenResult {
+                                err: OPEN_INSIDE_CONTROLLED,
+                                outside_root_passes: 1u64,
+                                canonical_recheck_skipped: false
+                            },
+                        false -> {
+                            transition (!regular_file) {
+                                true -> BackendOpenResult {
+                                        err: OPEN_NOT_REGULAR_FILE,
+                                        outside_root_passes: 1u64,
+                                        canonical_recheck_skipped: false
+                                    },
+                                false -> {
+                                    transition (canonical_equals_raw) {
+                                        true -> BackendOpenResult {
+                                                err: OPEN_OK,
+                                                outside_root_passes: 1u64,
+                                                canonical_recheck_skipped: true
+                                            },
+                                        false -> {
+                                            transition (!target_canonical) {
+                                                true ->
+                                                    BackendOpenResult {
+                                                        err: OPEN_NOT_CANONICAL,
+                                                        outside_root_passes: 1u64,
+                                                        canonical_recheck_skipped: false
+                                                    },
+                                                false -> {
+                                                    transition (!target_outside) {
+                                                        true ->
+                                                            BackendOpenResult {
+                                                                err: OPEN_INSIDE_CONTROLLED,
+                                                                outside_root_passes: 2u64,
+                                                                canonical_recheck_skipped: false
+                                                            },
+                                                        false -> BackendOpenResult {
+                                                                err: OPEN_OK,
+                                                                outside_root_passes: 2u64,
+                                                                canonical_recheck_skipped: false
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine exact_revision_fetch_decision(
+    repo_format_matches: bool,
+    commit_present: bool,
+    commit_kind_ok: bool,
+    has_tree_to_probe: bool,
+    tree_present: bool,
+    tree_kind_ok: bool,
+    acquisition_mode: u64
+) -> ExactFetchDecision {
+    transition (!repo_format_matches) {
+        true -> ExactFetchDecision { outcome: FETCH_FORMAT_MISMATCH, cloned_tree_string: false },
+        false -> {
+            transition (commit_present && !commit_kind_ok) {
+                true -> ExactFetchDecision { outcome: FETCH_WRONG_OBJECT_KIND, cloned_tree_string: false },
+                false -> {
+                    transition (has_tree_to_probe && tree_present && !tree_kind_ok) {
+                        true -> ExactFetchDecision { outcome: FETCH_WRONG_OBJECT_KIND, cloned_tree_string: false },
+                        false -> {
+                            transition (commit_present && has_tree_to_probe && tree_present) {
+                                true -> ExactFetchDecision { outcome: FETCH_REUSE_CACHED, cloned_tree_string: false },
+                                false -> {
+                                    transition (acquisition_mode == ACQ_OFFLINE) {
+                                        true -> ExactFetchDecision {
+                                                outcome: FETCH_OFFLINE_UNAVAILABLE,
+                                                cloned_tree_string: false
+                                            },
+                                        false -> ExactFetchDecision { outcome: FETCH_NEEDED, cloned_tree_string: false }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
