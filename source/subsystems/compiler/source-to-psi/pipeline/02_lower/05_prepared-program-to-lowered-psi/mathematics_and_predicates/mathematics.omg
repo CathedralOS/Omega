@@ -1,0 +1,431 @@
+// Stage 05 transparent source mathematics: universe levels, sort checking,
+// mathematical term classification, leading level elision, and dependent
+// type-field checks (mirroring read/clauses/mathematics.rs).
+
+public const UNIVERSAL_BINDER_PLACE: u64 = 9223372036854775807u64;
+
+public const LEVEL_INVALID: u64 = 0u64;
+public const LEVEL_CONSTANT: u64 = 1u64;
+public const LEVEL_PARAMETER: u64 = 2u64;
+
+public const LVL_EXPR_INT: u64 = 0u64;
+public const LVL_EXPR_NAME: u64 = 1u64;
+public const LVL_EXPR_MAX: u64 = 2u64;
+public const LVL_EXPR_SUCC: u64 = 3u64;
+public const LVL_EXPR_OTHER: u64 = 4u64;
+
+public const SORT_NONE: u64 = 0u64;
+public const SORT_TYPE: u64 = 1u64;
+public const SORT_STRICT: u64 = 2u64;
+
+public const BINDER_LEVEL: u64 = 0u64;
+public const BINDER_VALUE: u64 = 1u64;
+public const BINDER_TYPE: u64 = 2u64;
+
+public const TERM_NAME: u64 = 0u64;
+public const TERM_MEMBER: u64 = 1u64;
+public const TERM_CALL: u64 = 2u64;
+public const TERM_UNARY: u64 = 3u64;
+public const TERM_BINARY: u64 = 4u64;
+public const TERM_MATCH: u64 = 5u64;
+public const TERM_OTHER: u64 = 6u64;
+
+public const MATH_OK: u64 = 0u64;
+public const MATH_REJECT: u64 = 1u64;
+public const MATH_UNSERVED: u64 = 2u64;
+
+public data LevelValue [copy] {
+    kind: u64;
+    value: u64;
+}
+
+public data LevelExpr [copy] {
+    kind: u64;
+    arg0: u64;
+    arg1: u64;
+}
+
+public data MathTermNode [copy] {
+    kind: u64;
+    is_address_bound: bool;
+    is_math_call_or_def: bool;
+    child0: u64;
+    child1: u64;
+}
+
+public data ElisionResult [copy] {
+    status: u64;
+    elided: u64;
+}
+
+public data MathFieldEntry [copy] {
+    is_witness: bool;
+    record_id: u64;
+}
+
+machine find_binder_index(
+    binders: @[u64],
+    symbol: u64,
+    idx: u64
+) -> LevelValue
+    requires idx <= binders.length
+    terminates?
+{
+    match idx < binders.length {
+        false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 },
+        true ->
+            match binders[idx] == symbol {
+                true -> LevelValue { kind: LEVEL_PARAMETER, value: idx },
+                false -> find_binder_index(binders, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine eval_level_stack(
+    exprs: @[LevelExpr],
+    binders: @[u64],
+    work_idx: @mutable [u64],
+    work_phase: @mutable [u64],
+    sp: u64,
+    vals: @mutable [LevelValue]
+) -> bool
+    requires work_idx.length <= 64u64
+    requires work_idx.length == work_phase.length
+    requires sp <= work_idx.length
+    requires vals.length == exprs.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> true,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let idx: u64 = work_idx[top];
+            let phase: u64 = work_phase[top];
+            match idx < exprs.length {
+                false -> false,
+                true -> {
+                    let node: LevelExpr = exprs[idx];
+                    match node.kind {
+                        0u64 -> {
+                            vals[idx] = LevelValue { kind: LEVEL_CONSTANT, value: node.arg0 };
+                            eval_level_stack(exprs, binders, work_idx, work_phase, top, vals)
+                        },
+                        1u64 -> {
+                            vals[idx] = find_binder_index(binders, node.arg0, 0u64);
+                            eval_level_stack(exprs, binders, work_idx, work_phase, top, vals)
+                        },
+                        2u64 ->
+                            match phase == 0u64 {
+                                true ->
+                                    match top + 3u64 <= work_idx.length {
+                                        false -> false,
+                                        true -> {
+                                            work_idx[top] = idx;
+                                            work_phase[top] = 1u64;
+                                            work_idx[top + 1u64] = node.arg1;
+                                            work_phase[top + 1u64] = 0u64;
+                                            work_idx[top + 2u64] = node.arg0;
+                                            work_phase[top + 2u64] = 0u64;
+                                            eval_level_stack(exprs, binders, work_idx, work_phase, top + 3u64, vals)
+                                        }
+                                    },
+                                false ->
+                                    match node.arg0 < vals.length && node.arg1 < vals.length {
+                                        false -> false,
+                                        true -> {
+                                            let a: LevelValue = vals[node.arg0];
+                                            let b: LevelValue = vals[node.arg1];
+                                            let out_v: LevelValue = match a.kind == LEVEL_CONSTANT && b.kind == LEVEL_CONSTANT {
+                                                true ->
+                                                    match a.value >= b.value {
+                                                        true -> a,
+                                                        false -> b
+                                                    },
+                                                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
+                                            };
+                                            vals[idx] = out_v;
+                                            eval_level_stack(exprs, binders, work_idx, work_phase, top, vals)
+                                        }
+                                    }
+                            },
+                        3u64 ->
+                            match phase == 0u64 {
+                                true ->
+                                    match top + 2u64 <= work_idx.length {
+                                        false -> false,
+                                        true -> {
+                                            work_idx[top] = idx;
+                                            work_phase[top] = 1u64;
+                                            work_idx[top + 1u64] = node.arg0;
+                                            work_phase[top + 1u64] = 0u64;
+                                            eval_level_stack(exprs, binders, work_idx, work_phase, top + 2u64, vals)
+                                        }
+                                    },
+                                false ->
+                                    match node.arg0 < vals.length {
+                                        false -> false,
+                                        true -> {
+                                            let a: LevelValue = vals[node.arg0];
+                                            let out_v: LevelValue = match a.kind == LEVEL_CONSTANT && a.value < 1000000u64 {
+                                                true -> LevelValue { kind: LEVEL_CONSTANT, value: a.value + 1u64 },
+                                                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
+                                            };
+                                            vals[idx] = out_v;
+                                            eval_level_stack(exprs, binders, work_idx, work_phase, top, vals)
+                                        }
+                                    }
+                            },
+                        _ -> {
+                            vals[idx] = LevelValue { kind: LEVEL_INVALID, value: 0u64 };
+                            eval_level_stack(exprs, binders, work_idx, work_phase, top, vals)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors mathematics.rs::sort_level with a tail-recursive explicit stack.
+public machine sort_level(
+    exprs: @[LevelExpr],
+    binders: @[u64],
+    is_named_arg: bool,
+    arg_symbol_or_expr: u64,
+    work_idx: @mutable [u64],
+    work_phase: @mutable [u64],
+    vals: @mutable [LevelValue]
+) -> LevelValue
+    requires work_idx.length <= 64u64
+    requires work_idx.length == work_phase.length
+    requires vals.length == exprs.length
+    terminates?
+{
+    match is_named_arg {
+        true -> find_binder_index(binders, arg_symbol_or_expr, 0u64),
+        false ->
+            match arg_symbol_or_expr < exprs.length && work_idx.length > 0u64 {
+                false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 },
+                true -> {
+                    work_idx[0u64] = arg_symbol_or_expr;
+                    work_phase[0u64] = 0u64;
+                    let ok: bool = eval_level_stack(exprs, binders, work_idx, work_phase, 1u64, vals);
+                    match ok {
+                        true -> vals[arg_symbol_or_expr],
+                        false -> LevelValue { kind: LEVEL_INVALID, value: 0u64 }
+                    }
+                }
+            }
+    }
+}
+
+// Mirrors mathematics.rs::type_reference_sort_with_levels.
+public machine type_reference_sort_with_levels(
+    exprs: @[LevelExpr],
+    level_binders: @[u64],
+    sort_kind: u64,
+    is_named_arg: bool,
+    arg_symbol_or_expr: u64,
+    work_idx: @mutable [u64],
+    work_phase: @mutable [u64],
+    vals: @mutable [LevelValue]
+) -> u64
+    requires work_idx.length <= 64u64
+    requires work_idx.length == work_phase.length
+    requires vals.length == exprs.length
+    terminates?
+{
+    match sort_kind == SORT_NONE {
+        true -> SORT_NONE,
+        false ->
+            match is_named_arg {
+                true -> {
+                    let lv: LevelValue = find_binder_index(level_binders, arg_symbol_or_expr, 0u64);
+                    match lv.kind == LEVEL_PARAMETER {
+                        true -> sort_kind,
+                        false -> SORT_NONE
+                    }
+                },
+                false -> {
+                    let empty_binders: [u64; 0] = [];
+                    let lv: LevelValue = sort_level(exprs, @empty_binders[..], false, arg_symbol_or_expr, work_idx, work_phase, vals);
+                    match lv.kind == LEVEL_CONSTANT && lv.value == 0u64 {
+                        true -> sort_kind,
+                        false -> SORT_NONE
+                    }
+                }
+            }
+    }
+}
+
+machine is_math_term_loop(
+    nodes: @[MathTermNode],
+    stack: @mutable [u64],
+    sp: u64
+) -> bool
+    requires stack.length <= 64u64
+    requires sp <= stack.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> false,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let idx: u64 = stack[next_sp];
+            match idx < nodes.length {
+                false -> is_math_term_loop(nodes, stack, next_sp),
+                true -> {
+                    let node: MathTermNode = nodes[idx];
+                    // Single table lookup: fold AddressBound directly into Name & Member arms.
+                    match node.kind {
+                        0u64 ->
+                            match node.is_address_bound || node.is_math_call_or_def {
+                                true -> true,
+                                false -> is_math_term_loop(nodes, stack, next_sp)
+                            },
+                        1u64 ->
+                            match node.is_address_bound {
+                                true -> true,
+                                false -> is_math_term_loop(nodes, stack, next_sp)
+                            },
+                        2u64 ->
+                            match node.is_math_call_or_def {
+                                true -> true,
+                                false -> is_math_term_loop(nodes, stack, next_sp)
+                            },
+                        3u64 -> {
+                            stack[next_sp] = node.child0;
+                            is_math_term_loop(nodes, stack, sp)
+                        },
+                        4u64 ->
+                            match next_sp + 2u64 <= stack.length {
+                                false -> false,
+                                true -> {
+                                    stack[next_sp] = node.child1;
+                                    stack[next_sp + 1u64] = node.child0;
+                                    is_math_term_loop(nodes, stack, next_sp + 2u64)
+                                }
+                            },
+                        5u64 ->
+                            match next_sp + 2u64 <= stack.length {
+                                false -> false,
+                                true -> {
+                                    stack[next_sp] = node.child1;
+                                    stack[next_sp + 1u64] = node.child0;
+                                    is_math_term_loop(nodes, stack, next_sp + 2u64)
+                                }
+                            },
+                        _ -> is_math_term_loop(nodes, stack, next_sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors mathematics.rs::is_mathematical_term with single-lookup dispatch.
+public machine is_mathematical_term(
+    nodes: @[MathTermNode],
+    root: u64,
+    stack: @mutable [u64]
+) -> bool
+    requires stack.length <= 64u64
+    terminates?
+{
+    match root < nodes.length && stack.length > 0u64 {
+        false -> false,
+        true -> {
+            stack[0u64] = root;
+            is_math_term_loop(nodes, stack, 1u64)
+        }
+    }
+}
+
+machine count_leading_levels(
+    binder_kinds: @[u64],
+    idx: u64
+) -> u64
+    requires idx <= binder_kinds.length
+    ensures result <= binder_kinds.length
+    terminates?
+{
+    match idx < binder_kinds.length {
+        false -> idx,
+        true ->
+            match binder_kinds[idx] == BINDER_LEVEL {
+                true -> count_leading_levels(binder_kinds, idx + 1u64),
+                false -> idx
+            }
+    }
+}
+
+// Mirrors applied_definition's leading Level-binder elision.
+public machine elide_leading_levels(
+    binder_kinds: @[u64],
+    arg_count: u64
+) -> ElisionResult
+    terminates?
+{
+    let leading: u64 = count_leading_levels(binder_kinds, 0u64);
+    match arg_count <= binder_kinds.length {
+        false -> ElisionResult { status: MATH_REJECT, elided: 0u64 },
+        true -> {
+            let missing: u64 = binder_kinds.length - arg_count;
+            match missing <= leading {
+                true -> ElisionResult { status: MATH_OK, elided: missing },
+                false -> ElisionResult { status: MATH_REJECT, elided: 0u64 }
+            }
+        }
+    }
+}
+
+// Mirrors applied_definition's level argument check without heap string conversion.
+public machine check_level_argument(
+    has_const_literal: bool,
+    is_negative: bool,
+    const_val_u64: u64,
+    is_type_param_sym: bool,
+    resolved_level: LevelValue
+) -> u64 {
+    match has_const_literal && is_negative {
+        true -> MATH_REJECT,
+        false -> {
+            let valid: bool = (has_const_literal && const_val_u64 == 0u64) || is_type_param_sym || (resolved_level.kind == LEVEL_CONSTANT && resolved_level.value == 0u64)
+                || resolved_level.kind == LEVEL_PARAMETER;
+            match valid {
+                true -> MATH_OK,
+                false -> MATH_UNSERVED
+            }
+        }
+    }
+}
+
+machine witness_record_loop(
+    entries: @[MathFieldEntry],
+    record_id: u64,
+    idx: u64
+) -> bool
+    requires idx <= entries.length
+    terminates?
+{
+    match idx < entries.length {
+        false -> false,
+        true -> {
+            let e: MathFieldEntry = entries[idx];
+            match e.is_witness && e.record_id == record_id {
+                true -> true,
+                false -> witness_record_loop(entries, record_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors mathematics.rs::depends_on_type_field for record types.
+public machine record_depends_on_type_field(
+    entries: @[MathFieldEntry],
+    record_id: u64
+) -> bool
+    terminates?
+{
+    witness_record_loop(entries, record_id, 0u64)
+}
