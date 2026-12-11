@@ -1,0 +1,464 @@
+// Stage 05 machine contract lowering: crash ceiling resolution, formal
+// parameter classification, zero-alloc constrained-type peeling, single-node
+// fast-path `states_nothing` conjunction evaluation, and termination/premise
+// checks (ported 1:1 from `read/bodies/machine/contracts.rs`).
+
+public const MC_OK: u64 = 0u64;
+public const MC_REJECT: u64 = 1u64;
+public const MC_FOREIGN: u64 = 2u64;
+public const MC_UNSERVED: u64 = 3u64;
+
+public const DECLARER_MACHINE: u64 = 0u64;
+public const DECLARER_REQUIREMENT: u64 = 1u64;
+public const DECLARER_RUNTIME_CALLABLE: u64 = 2u64;
+public const DECLARER_BOUNDARY: u64 = 3u64;
+public const DECLARER_SCHEMA: u64 = 4u64;
+
+public const CRASH_DECLARED_NONE: u64 = 0u64;
+public const CRASH_AUTHORED: u64 = 1u64;
+public const CRASH_INFERRED: u64 = 2u64;
+
+public const ACCESS_NONE: u64 = 0u64;
+public const ACCESS_SHARED: u64 = 1u64;
+public const ACCESS_MUTABLE: u64 = 2u64;
+public const ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const SCALAR_INT: u64 = 0u64;
+public const SCALAR_BOOL: u64 = 1u64;
+public const SCALAR_FLOAT: u64 = 2u64;
+public const SCALAR_CALLABLE: u64 = 3u64;
+
+public const TY_OTHER: u64 = 0u64;
+public const TY_CONSTRAINED: u64 = 1u64;
+
+public const EXPR_OTHER: u64 = 0u64;
+public const EXPR_BOOL_TRUE: u64 = 1u64;
+public const EXPR_AND: u64 = 2u64;
+
+public const TRUTH_NONE: u64 = 0u64;
+public const TRUTH_KNOWN_TRUE: u64 = 1u64;
+public const TRUTH_KNOWN_FALSE: u64 = 2u64;
+public const TRUTH_OPEN: u64 = 3u64;
+
+public const TERM_SILENT: u64 = 0u64;
+public const TERM_PROMISED: u64 = 1u64;
+
+public data CrashCeilingResult [copy] {
+    status: u64;
+    ceiling: u64;
+}
+
+public data FormalCheckInput [copy] {
+    symbol_valid: bool;
+    is_const: bool;
+    is_mutable: bool;
+    is_erased: bool;
+    ref_access: u64;
+    is_mathematical: bool;
+    names_indexed_data: bool;
+    has_policy: bool;
+    is_scalar: bool;
+    is_plain_record: bool;
+    is_evidence: bool;
+    ref_record_scalar_fields: u64;
+    ref_record_has_non_scalar_or_erased: bool;
+}
+
+public data FormalCheckResult [copy] {
+    status: u64;
+    is_evidence_witness: bool;
+    proof_field_count: u64;
+}
+
+public data TypeRefNode [copy] {
+    kind: u64;
+    base_type: u64;
+}
+
+public data UnqualResult [copy] {
+    status: u64;
+    handle: u64;
+    peeled_depth: u64;
+}
+
+public data ClauseExprNode [copy] {
+    kind: u64;
+    truth: u64;
+    left: u64;
+    right: u64;
+}
+
+public data StatesNothingResult [copy] {
+    status: u64;
+    nothing: bool;
+}
+
+public data FormalSlotSummary [copy] {
+    is_declared: bool;
+    is_erased: bool;
+    is_borrowed: bool;
+}
+
+public machine resolve_crash_ceiling(
+    declarer_kind: u64,
+    is_public_or_boundary: bool,
+    declares_none: bool,
+    has_crash_clauses: bool
+) -> CrashCeilingResult {
+    match declares_none {
+        true ->
+            match !has_crash_clauses {
+                true -> CrashCeilingResult { status: MC_OK, ceiling: CRASH_DECLARED_NONE },
+                false -> CrashCeilingResult { status: MC_REJECT, ceiling: 0u64 }
+            },
+        false ->
+            match has_crash_clauses || (declarer_kind == DECLARER_MACHINE && is_public_or_boundary) {
+                true -> CrashCeilingResult { status: MC_OK, ceiling: CRASH_AUTHORED },
+                false ->
+                    match declarer_kind == DECLARER_BOUNDARY || (declarer_kind == DECLARER_SCHEMA && is_public_or_boundary) || declarer_kind == DECLARER_RUNTIME_CALLABLE {
+                        true -> CrashCeilingResult { status: MC_REJECT, ceiling: 0u64 },
+                        false -> CrashCeilingResult { status: MC_OK, ceiling: CRASH_INFERRED }
+                    }
+            }
+    }
+}
+
+public machine has_builtin_scalar_storage(
+    scalar_kind: u64,
+    width_is_parameter: bool
+) -> bool {
+    scalar_kind != SCALAR_CALLABLE && !(scalar_kind == SCALAR_INT && width_is_parameter)
+}
+
+public machine validate_formal_param(
+    input: FormalCheckInput
+) -> FormalCheckResult {
+    match !input.symbol_valid {
+        true -> FormalCheckResult {
+                status: MC_FOREIGN,
+                is_evidence_witness: false,
+                proof_field_count: 0u64
+            },
+        false ->
+            match input.is_const {
+                true -> FormalCheckResult {
+                        status: MC_REJECT,
+                        is_evidence_witness: false,
+                        proof_field_count: 0u64
+                    },
+                false -> {
+                    let is_ref: bool = input.ref_access != ACCESS_NONE;
+                    let is_exclusive: bool = input.ref_access == ACCESS_MUTABLE || input.ref_access == ACCESS_WRITE_ONLY;
+                    match input.is_mutable && !is_exclusive {
+                        true -> FormalCheckResult {
+                                status: MC_REJECT,
+                                is_evidence_witness: false,
+                                proof_field_count: 0u64
+                            },
+                        false ->
+                            match !is_ref {
+                                true ->
+                                    match input.is_erased && !input.is_mathematical && input.names_indexed_data {
+                                        true -> FormalCheckResult {
+                                                status: MC_OK,
+                                                is_evidence_witness: true,
+                                                proof_field_count: 0u64
+                                            },
+                                        false ->
+                                            match input.is_erased && input.has_policy {
+                                                true -> FormalCheckResult {
+                                                        status: MC_REJECT,
+                                                        is_evidence_witness: false,
+                                                        proof_field_count: 0u64
+                                                    },
+                                                false ->
+                                                    match input.is_erased && !input.is_scalar && !input.is_evidence && !input.is_plain_record {
+                                                        true -> FormalCheckResult {
+                                                                status: MC_UNSERVED,
+                                                                is_evidence_witness: false,
+                                                                proof_field_count: 0u64
+                                                            },
+                                                        false -> FormalCheckResult {
+                                                                status: MC_OK,
+                                                                is_evidence_witness: false,
+                                                                proof_field_count: 0u64
+                                                            }
+                                                    }
+                                            }
+                                    },
+                                false ->
+                                    match input.is_erased && input.ref_access != ACCESS_SHARED {
+                                        true -> FormalCheckResult {
+                                                status: MC_REJECT,
+                                                is_evidence_witness: false,
+                                                proof_field_count: 0u64
+                                            },
+                                        false ->
+                                            match !input.is_erased {
+                                                true -> FormalCheckResult {
+                                                        status: MC_OK,
+                                                        is_evidence_witness: false,
+                                                        proof_field_count: 0u64
+                                                    },
+                                                false ->
+                                                    match input.is_scalar {
+                                                        true -> FormalCheckResult {
+                                                                status: MC_OK,
+                                                                is_evidence_witness: false,
+                                                                proof_field_count: 1u64
+                                                            },
+                                                        false ->
+                                                            match !input.ref_record_has_non_scalar_or_erased && input.ref_record_scalar_fields > 0u64 {
+                                                                true ->
+                                                                    FormalCheckResult {
+                                                                        status: MC_OK,
+                                                                        is_evidence_witness: false,
+                                                                        proof_field_count: input.ref_record_scalar_fields
+                                                                    },
+                                                                false ->
+                                                                    FormalCheckResult {
+                                                                        status: MC_UNSERVED,
+                                                                        is_evidence_witness: false,
+                                                                        proof_field_count: 0u64
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine visited_has_handle(
+    visited: @[u64],
+    count: u64,
+    handle: u64,
+    idx: u64
+) -> bool
+    requires count <= visited.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false -> false,
+        true ->
+            match visited[idx] == handle {
+                true -> true,
+                false -> visited_has_handle(visited, count, handle, idx + 1u64)
+            }
+    }
+}
+
+// Peels nested `Constrained` wrappers with a zero-alloc fast path when the
+// starting handle is already unqualified.
+machine unqual_peel_loop(
+    nodes: @[TypeRefNode],
+    handle: u64,
+    visited: @mutable [u64],
+    vlen: u64,
+    step: u64
+) -> UnqualResult
+    requires vlen <= visited.length
+    requires step <= 64u64
+    terminates?
+{
+    match step == 64u64 || handle >= nodes.length {
+        true -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: step },
+        false ->
+            match visited_has_handle(@visited[..], vlen, handle, 0u64) {
+                true -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: step },
+                false -> {
+                    let node: TypeRefNode = nodes[handle];
+                    match node.kind != TY_CONSTRAINED {
+                        true -> UnqualResult { status: MC_OK, handle: handle, peeled_depth: step },
+                        false ->
+                            match vlen < visited.length {
+                                false -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: step },
+                                true -> {
+                                    visited[vlen] = handle;
+                                    unqual_peel_loop(nodes, node.base_type, visited, vlen + 1u64, step + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine unqualified_type_reference(
+    nodes: @[TypeRefNode],
+    start: u64,
+    visited: @mutable [u64]
+) -> UnqualResult
+    terminates?
+{
+    match start < nodes.length {
+        false -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: 0u64 },
+        true -> {
+            let first: TypeRefNode = nodes[start];
+            match first.kind != TY_CONSTRAINED {
+                true -> UnqualResult { status: MC_OK, handle: start, peeled_depth: 0u64 },
+                false ->
+                    match visited.length == 0u64 {
+                        true -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: 0u64 },
+                        false -> {
+                            visited[0u64] = start;
+                            unqual_peel_loop(nodes, first.base_type, visited, 1u64, 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Single-pass `states_nothing` evaluation: fast-paths `true` and non-`And`
+// leaves directly without touching the work stack, and evaluates `And` trees
+// in one iterative pass without building a second `stated` vector.
+machine eval_conjunct_truth(
+    truth: u64,
+    requirement: bool,
+    premise_reading: bool
+) -> StatesNothingResult {
+    match truth == TRUTH_KNOWN_TRUE {
+        true -> StatesNothingResult { status: MC_OK, nothing: true },
+        false ->
+            match truth == TRUTH_KNOWN_FALSE {
+                true -> StatesNothingResult { status: MC_REJECT, nothing: false },
+                false ->
+                    match truth == TRUTH_OPEN {
+                        true ->
+                            match requirement && !premise_reading {
+                                true -> StatesNothingResult { status: MC_REJECT, nothing: false },
+                                false -> StatesNothingResult { status: MC_UNSERVED, nothing: false }
+                            },
+                        false -> StatesNothingResult { status: MC_OK, nothing: false }
+                    }
+            }
+    }
+}
+
+machine states_nothing_loop(
+    exprs: @[ClauseExprNode],
+    requirement: bool,
+    premise_reading: bool,
+    stack: @mutable [u64],
+    sp: u64,
+    nothing: bool
+) -> StatesNothingResult
+    requires sp <= stack.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> StatesNothingResult { status: MC_OK, nothing: nothing },
+        false -> {
+            let top: u64 = sp - 1u64;
+            let eid: u64 = stack[top];
+            match eid < exprs.length {
+                false -> StatesNothingResult { status: MC_OK, nothing: false },
+                true -> {
+                    let node: ClauseExprNode = exprs[eid];
+                    match node.kind == EXPR_AND && node.truth == TRUTH_NONE {
+                        true ->
+                            match sp < stack.length {
+                                false -> StatesNothingResult { status: MC_FOREIGN, nothing: false },
+                                true -> {
+                                    stack[top] = node.right;
+                                    stack[sp] = node.left;
+                                    states_nothing_loop(exprs, requirement, premise_reading, stack, sp + 1u64, nothing)
+                                }
+                            },
+                        false -> {
+                            let step: StatesNothingResult = eval_conjunct_truth(node.truth, requirement, premise_reading);
+                            match step.status != MC_OK {
+                                true -> step,
+                                false -> {
+                                    let next_nothing: bool = nothing && step.nothing;
+                                    states_nothing_loop(exprs, requirement, premise_reading, stack, top, next_nothing)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine states_nothing(
+    exprs: @[ClauseExprNode],
+    root: u64,
+    requirement: bool,
+    premise_reading: bool,
+    stack: @mutable [u64]
+) -> StatesNothingResult
+    terminates?
+{
+    match root < exprs.length {
+        false -> StatesNothingResult { status: MC_OK, nothing: false },
+        true -> {
+            let node: ClauseExprNode = exprs[root];
+            match node.kind == EXPR_BOOL_TRUE {
+                true -> StatesNothingResult { status: MC_OK, nothing: true },
+                false ->
+                    match !(node.kind == EXPR_AND && node.truth == TRUTH_NONE) {
+                        true -> eval_conjunct_truth(node.truth, requirement, premise_reading),
+                        false ->
+                            match stack.length < 2u64 {
+                                true -> StatesNothingResult { status: MC_FOREIGN, nothing: false },
+                                false -> {
+                                    stack[0u64] = node.right;
+                                    stack[1u64] = node.left;
+                                    states_nothing_loop(exprs, requirement, premise_reading, stack, 2u64, true)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_published_premises(
+    is_published_terminates: bool,
+    declared_premises: u64,
+    read_premises: u64
+) -> u64 {
+    match is_published_terminates && declared_premises != read_premises {
+        true -> MC_FOREIGN,
+        false -> MC_OK
+    }
+}
+
+machine count_scalar_formals_loop(
+    slots: @[FormalSlotSummary],
+    idx: u64,
+    count: u64
+) -> u64
+    requires idx <= slots.length
+    requires count <= idx
+    ensures result <= slots.length
+    terminates?
+{
+    match idx < slots.length {
+        false -> count,
+        true -> {
+            let s: FormalSlotSummary = slots[idx];
+            let next: u64 = match s.is_declared && !s.is_erased && !s.is_borrowed {
+                true -> count + 1u64,
+                false -> count
+            };
+            count_scalar_formals_loop(slots, idx + 1u64, next)
+        }
+    }
+}
+
+public machine result_value_id(
+    slots: @[FormalSlotSummary]
+) -> u64
+    requires slots.length < 1000000u64
+    terminates?
+{
+    count_scalar_formals_loop(slots, 0u64, 0u64) + 1u64
+}

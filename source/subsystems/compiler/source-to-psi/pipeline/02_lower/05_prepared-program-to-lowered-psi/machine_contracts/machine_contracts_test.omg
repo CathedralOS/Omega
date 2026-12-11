@@ -1,0 +1,406 @@
+use contracts.omg as ct;
+use machine.omg as mc;
+
+public trait Stage05MachineContractsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_crash_ceilings_and_formal_validation()
+    satisfies Stage05MachineContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Declared none without crash clauses -> DeclaredNone; beside crash clauses -> Reject.
+    let none_ok: |ct|::CrashCeilingResult = |ct|::resolve_crash_ceiling(|ct|::DECLARER_MACHINE, false, true, false);
+    assert_true(none_ok.status == |ct|::MC_OK && none_ok.ceiling == |ct|::CRASH_DECLARED_NONE);
+
+    let none_conflict: |ct|::CrashCeilingResult = |ct|::resolve_crash_ceiling(|ct|::DECLARER_MACHINE, false, true, true);
+    assert_true(none_conflict.status == |ct|::MC_REJECT);
+
+    // Public machine without clauses -> Authored; private machine without clauses -> Inferred.
+    let pub_m: |ct|::CrashCeilingResult = |ct|::resolve_crash_ceiling(|ct|::DECLARER_MACHINE, true, false, false);
+    assert_true(pub_m.status == |ct|::MC_OK && pub_m.ceiling == |ct|::CRASH_AUTHORED);
+
+    let priv_m: |ct|::CrashCeilingResult = |ct|::resolve_crash_ceiling(|ct|::DECLARER_MACHINE, false, false, false);
+    assert_true(priv_m.status == |ct|::MC_OK && priv_m.ceiling == |ct|::CRASH_INFERRED);
+
+    // Boundary and runtime callable cannot leave crash ceiling open.
+    assert_true(|ct|::resolve_crash_ceiling(|ct|::DECLARER_BOUNDARY, true, false, false).status == |ct|::MC_REJECT);
+    assert_true(|ct|::resolve_crash_ceiling(|ct|::DECLARER_SCHEMA, true, false, false).status == |ct|::MC_REJECT);
+    assert_true(|ct|::resolve_crash_ceiling(|ct|::DECLARER_SCHEMA, false, false, false).ceiling == |ct|::CRASH_INFERRED);
+    assert_true(|ct|::resolve_crash_ceiling(|ct|::DECLARER_RUNTIME_CALLABLE, false, false, false).status == |ct|::MC_REJECT);
+
+    // Builtin scalar storage excludes callables and parameter-width integers.
+    assert_true(|ct|::has_builtin_scalar_storage(|ct|::SCALAR_INT, false));
+    assert_true(!|ct|::has_builtin_scalar_storage(|ct|::SCALAR_INT, true));
+    assert_true(!|ct|::has_builtin_scalar_storage(|ct|::SCALAR_CALLABLE, false));
+    assert_true(|ct|::has_builtin_scalar_storage(|ct|::SCALAR_BOOL, false));
+
+    // Formal parameter validation: positive and negative twins.
+    let erased_ref_rec: |ct|::FormalCheckInput = |ct|::FormalCheckInput {
+        symbol_valid: true,
+        is_const: false,
+        is_mutable: false,
+        is_erased: true,
+        ref_access: |ct|::ACCESS_SHARED,
+        is_mathematical: false,
+        names_indexed_data: false,
+        has_policy: false,
+        is_scalar: false,
+        is_plain_record: true,
+        is_evidence: false,
+        ref_record_scalar_fields: 3u64,
+        ref_record_has_non_scalar_or_erased: false
+    };
+    let ok_ref: |ct|::FormalCheckResult = |ct|::validate_formal_param(erased_ref_rec);
+    assert_true(ok_ref.status == |ct|::MC_OK && ok_ref.proof_field_count == 3u64);
+
+    let erased_mut_ref: |ct|::FormalCheckInput = |ct|::FormalCheckInput {
+        symbol_valid: true,
+        is_const: false,
+        is_mutable: false,
+        is_erased: true,
+        ref_access: |ct|::ACCESS_MUTABLE,
+        is_mathematical: false,
+        names_indexed_data: false,
+        has_policy: false,
+        is_scalar: true,
+        is_plain_record: false,
+        is_evidence: false,
+        ref_record_scalar_fields: 0u64,
+        ref_record_has_non_scalar_or_erased: false
+    };
+    assert_true(|ct|::validate_formal_param(erased_mut_ref).status == |ct|::MC_REJECT);
+
+    let indexed_witness: |ct|::FormalCheckInput = |ct|::FormalCheckInput {
+        symbol_valid: true,
+        is_const: false,
+        is_mutable: false,
+        is_erased: true,
+        ref_access: |ct|::ACCESS_NONE,
+        is_mathematical: false,
+        names_indexed_data: true,
+        has_policy: false,
+        is_scalar: false,
+        is_plain_record: false,
+        is_evidence: false,
+        ref_record_scalar_fields: 0u64,
+        ref_record_has_non_scalar_or_erased: false
+    };
+    let wit_res: |ct|::FormalCheckResult = |ct|::validate_formal_param(indexed_witness);
+    assert_true(wit_res.status == |ct|::MC_OK && wit_res.is_evidence_witness);
+}
+
+public machine test_unqualified_peeling_and_states_nothing()
+    satisfies Stage05MachineContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type reference table:
+    // 0: plain (TY_OTHER)
+    // 1: Constrained(0)
+    // 2: Constrained(1)
+    // 3: Constrained(4), 4: Constrained(3) (cycle)
+    let ty_nodes: [|ct|::TypeRefNode; 5] = [
+        |ct|::TypeRefNode { kind: |ct|::TY_OTHER, base_type: 0u64 },
+        |ct|::TypeRefNode { kind: |ct|::TY_CONSTRAINED, base_type: 0u64 },
+        |ct|::TypeRefNode { kind: |ct|::TY_CONSTRAINED, base_type: 1u64 },
+        |ct|::TypeRefNode { kind: |ct|::TY_CONSTRAINED, base_type: 4u64 },
+        |ct|::TypeRefNode { kind: |ct|::TY_CONSTRAINED, base_type: 3u64 }
+    ];
+    mutable visited: [u64; 8];
+
+    // Fast path: plain handle succeeds with depth 0.
+    let plain_res: |ct|::UnqualResult = |ct|::unqualified_type_reference(@ty_nodes[..], 0u64, @mutable visited[..]);
+    assert_true(plain_res.status == |ct|::MC_OK && plain_res.handle == 0u64 && plain_res.peeled_depth == 0u64);
+
+    // Nested Constrained chain peels to 0 with depth 2.
+    let nested_res: |ct|::UnqualResult = |ct|::unqualified_type_reference(@ty_nodes[..], 2u64, @mutable visited[..]);
+    assert_true(nested_res.status == |ct|::MC_OK && nested_res.handle == 0u64 && nested_res.peeled_depth == 2u64);
+
+    // Cycle refuses as ForeignIdentity.
+    let cycle_res: |ct|::UnqualResult = |ct|::unqualified_type_reference(@ty_nodes[..], 3u64, @mutable visited[..]);
+    assert_true(cycle_res.status == |ct|::MC_FOREIGN);
+
+    // `states_nothing` single-pass evaluation:
+    // 0: Boolean(true)
+    // 1: KnownTrue type eq
+    // 2: KnownFalse type eq
+    // 3: Open type eq
+    // 4: Runtime clause (TRUTH_NONE)
+    // 5: And(1, 1) -> nothing == true
+    // 6: And(1, 4) -> nothing == false
+    // 7: And(1, 2) -> Reject
+    // 8: And(1, 3) -> Reject (requirement && !premise_reading) or Unserved (premise_reading)
+    let exprs: [|ct|::ClauseExprNode; 9] = [
+        |ct|::ClauseExprNode {
+            kind: |ct|::EXPR_BOOL_TRUE,
+            truth: |ct|::TRUTH_NONE,
+            left: 0u64,
+            right: 0u64
+        },
+        |ct|::ClauseExprNode {
+            kind: |ct|::EXPR_OTHER,
+            truth: |ct|::TRUTH_KNOWN_TRUE,
+            left: 0u64,
+            right: 0u64
+        },
+        |ct|::ClauseExprNode {
+            kind: |ct|::EXPR_OTHER,
+            truth: |ct|::TRUTH_KNOWN_FALSE,
+            left: 0u64,
+            right: 0u64
+        },
+        |ct|::ClauseExprNode {
+            kind: |ct|::EXPR_OTHER,
+            truth: |ct|::TRUTH_OPEN,
+            left: 0u64,
+            right: 0u64
+        },
+        |ct|::ClauseExprNode {
+            kind: |ct|::EXPR_OTHER,
+            truth: |ct|::TRUTH_NONE,
+            left: 0u64,
+            right: 0u64
+        },
+        |ct|::ClauseExprNode {
+            kind: |ct|::EXPR_AND,
+            truth: |ct|::TRUTH_NONE,
+            left: 1u64,
+            right: 1u64
+        },
+        |ct|::ClauseExprNode {
+            kind: |ct|::EXPR_AND,
+            truth: |ct|::TRUTH_NONE,
+            left: 1u64,
+            right: 4u64
+        },
+        |ct|::ClauseExprNode {
+            kind: |ct|::EXPR_AND,
+            truth: |ct|::TRUTH_NONE,
+            left: 1u64,
+            right: 2u64
+        },
+        |ct|::ClauseExprNode {
+            kind: |ct|::EXPR_AND,
+            truth: |ct|::TRUTH_NONE,
+            left: 1u64,
+            right: 3u64
+        }
+    ];
+    mutable work: [u64; 8];
+
+    let r_true: |ct|::StatesNothingResult = |ct|::states_nothing(@exprs[..], 0u64, true, false, @mutable work[..]);
+    assert_true(r_true.status == |ct|::MC_OK && r_true.nothing);
+
+    let r_and_true: |ct|::StatesNothingResult = |ct|::states_nothing(@exprs[..], 5u64, true, false, @mutable work[..]);
+    assert_true(r_and_true.status == |ct|::MC_OK && r_and_true.nothing);
+
+    let r_and_rt: |ct|::StatesNothingResult = |ct|::states_nothing(@exprs[..], 6u64, true, false, @mutable work[..]);
+    assert_true(r_and_rt.status == |ct|::MC_OK && !r_and_rt.nothing);
+
+    let r_and_false: |ct|::StatesNothingResult = |ct|::states_nothing(@exprs[..], 7u64, true, false, @mutable work[..]);
+    assert_true(r_and_false.status == |ct|::MC_REJECT);
+
+    let r_open_req: |ct|::StatesNothingResult = |ct|::states_nothing(@exprs[..], 8u64, true, false, @mutable work[..]);
+    assert_true(r_open_req.status == |ct|::MC_REJECT);
+
+    let r_open_prem: |ct|::StatesNothingResult = |ct|::states_nothing(@exprs[..], 8u64, true, true, @mutable work[..]);
+    assert_true(r_open_prem.status == |ct|::MC_UNSERVED);
+
+    // Published premise count and result ValueId calculation.
+    assert_true(|ct|::check_published_premises(true, 2u64, 2u64) == |ct|::MC_OK);
+    assert_true(|ct|::check_published_premises(true, 2u64, 1u64) == |ct|::MC_FOREIGN);
+    let slots: [|ct|::FormalSlotSummary; 3] = [
+        |ct|::FormalSlotSummary { is_declared: true, is_erased: false, is_borrowed: false },
+        |ct|::FormalSlotSummary { is_declared: true, is_erased: true, is_borrowed: false },
+        |ct|::FormalSlotSummary { is_declared: true, is_erased: false, is_borrowed: true }
+    ];
+    assert_true(|ct|::result_value_id(@slots[..]) == 2u64);
+}
+
+public machine test_prepared_formals_and_open_binder_slices()
+    satisfies Stage05MachineContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    let prep: [|mc|::PreparedFormalRow; 2] = [
+        |mc|::PreparedFormalRow {
+            declared: true,
+            erased: false,
+            borrowed: false,
+            has_value_id: true,
+            value_id: 1u64
+        },
+        |mc|::PreparedFormalRow {
+            declared: true,
+            erased: true,
+            borrowed: false,
+            has_value_id: false,
+            value_id: 0u64
+        }
+    ];
+    let sig_ok: [|mc|::PreparedFormalRow; 2] = [
+        |mc|::PreparedFormalRow {
+            declared: true,
+            erased: false,
+            borrowed: false,
+            has_value_id: true,
+            value_id: 1u64
+        },
+        |mc|::PreparedFormalRow {
+            declared: true,
+            erased: true,
+            borrowed: false,
+            has_value_id: true,
+            value_id: 99u64
+        }
+    ];
+    let sig_bad: [|mc|::PreparedFormalRow; 2] = [
+        |mc|::PreparedFormalRow {
+            declared: true,
+            erased: false,
+            borrowed: false,
+            has_value_id: true,
+            value_id: 2u64
+        },
+        |mc|::PreparedFormalRow {
+            declared: true,
+            erased: true,
+            borrowed: false,
+            has_value_id: false,
+            value_id: 0u64
+        }
+    ];
+
+    // Erased parameter ignores runtime value_id difference; non-erased value_id mismatch fails.
+    assert_true(|mc|::prepared_formal_values_match(@prep[..], true, @sig_ok[..], true));
+    assert_true(!|mc|::prepared_formal_values_match(@prep[..], true, @sig_bad[..], true));
+    assert_true(!|mc|::prepared_formal_values_match(@prep[..], true, @sig_ok[..], false));
+
+    // Open width/extent binder trailing slices.
+    let vals_ok: [bool; 5] = [false, true, true, true, true];
+    let sl_ok: |mc|::OpenBinderSliceResult = |mc|::validate_open_binder_slices(@vals_ok[..], 2u64, 1u64);
+    assert_true(sl_ok.status == |mc|::MM_OK && sl_ok.width_start == 2u64 && sl_ok.extent_start == 4u64);
+
+    let vals_missing: [bool; 5] = [true, true, false, true, true];
+    assert_true(|mc|::validate_open_binder_slices(@vals_missing[..], 2u64, 1u64).status == |mc|::MM_FOREIGN);
+}
+
+public machine test_callback_owner_row_and_result_relation()
+    satisfies Stage05MachineContractsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Callback signature: formal 0 = borrowed record, formal 1 = enclosing const Count (scalar #1).
+    let cb_params: [|mc|::CallbackParamDesc; 2] = [
+        |mc|::CallbackParamDesc {
+            kind: |mc|::VTYPE_RECORD,
+            type_id: 10u64,
+            is_borrowed: true,
+            is_exclusive_borrow: false
+        },
+        |mc|::CallbackParamDesc {
+            kind: |mc|::VTYPE_SCALAR,
+            type_id: 64u64,
+            is_borrowed: false,
+            is_exclusive_borrow: false
+        }
+    ];
+    let const_scope: [|mc|::ConstScopeBinding; 2] = [
+        |mc|::ConstScopeBinding { parent_symbol: 99u64, owner_machine: 5u64, value_id: 1u64 },
+        |mc|::ConstScopeBinding { parent_symbol: 77u64, owner_machine: 2u64, value_id: 4u64 }
+    ];
+    let fixed_arrays: [|mc|::FixedArrayRow; 1] = [|mc|::FixedArrayRow { element_id: 8u64, qual_id: 0u64, extent_owner: 2u64, extent_value: 4u64, record_row: 555u64 }];
+
+    // Resolves enclosing const Count on parent 77 -> owner 2, value 4 -> FixedArrayRow 555.
+    let resolved_row: u64 = |mc|::callback_formal_owner_row(
+        10u64,
+        10u64,
+        1u64,
+        8u64,
+        0u64,
+        111u64,
+        1u64,
+        77u64,
+        @cb_params[..],
+        @const_scope[..],
+        @fixed_arrays[..]
+    );
+    assert_true(resolved_row == 555u64);
+
+    // Different owner keeps original row.
+    let unchanged_row: u64 = |mc|::callback_formal_owner_row(
+        10u64,
+        99u64,
+        1u64,
+        8u64,
+        0u64,
+        111u64,
+        1u64,
+        77u64,
+        @cb_params[..],
+        @const_scope[..],
+        @fixed_arrays[..]
+    );
+    assert_true(unchanged_row == 111u64);
+
+    // Opaque callback result relation: borrowed scalar becomes structural place #1,
+    // plain scalar becomes scalar #1, scalar result becomes scalar #2 -> 3 args + App + True = 5 values.
+    let rel_params: [|mc|::CallbackParamDesc; 2] = [
+        |mc|::CallbackParamDesc {
+            kind: |mc|::VTYPE_SCALAR,
+            type_id: 32u64,
+            is_borrowed: true,
+            is_exclusive_borrow: false
+        },
+        |mc|::CallbackParamDesc {
+            kind: |mc|::VTYPE_SCALAR,
+            type_id: 64u64,
+            is_borrowed: false,
+            is_exclusive_borrow: false
+        }
+    ];
+    mutable out_vals: [|mc|::ClauseOperandRow; 8];
+    let rel_ok: |mc|::CallbackRelationResult = |mc|::build_callback_result_relation(
+        false,
+        @rel_params[..],
+        true,
+        |mc|::VTYPE_SCALAR,
+        32u64,
+        @mutable out_vals[..]
+    );
+    assert_true(rel_ok.has_relation && rel_ok.arg_count == 3u64 && rel_ok.left_index == 3u64 && rel_ok.right_index == 4u64 && rel_ok.total_values == 5u64);
+    assert_true(!out_vals[0u64].is_scalar && out_vals[0u64].id_or_arg_count == 1u64);
+    assert_true(out_vals[1u64].is_scalar && out_vals[1u64].id_or_arg_count == 1u64);
+    assert_true(out_vals[2u64].is_scalar && out_vals[2u64].id_or_arg_count == 2u64);
+    assert_true(out_vals[3u64].is_application && out_vals[4u64].is_bool_true);
+
+    // Exclusive borrow or erased formal suppresses opaque callback result relation.
+    let rel_erased: |mc|::CallbackRelationResult = |mc|::build_callback_result_relation(
+        true,
+        @rel_params[..],
+        true,
+        |mc|::VTYPE_SCALAR,
+        32u64,
+        @mutable out_vals[..]
+    );
+    assert_true(!rel_erased.has_relation);
+}

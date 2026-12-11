@@ -1,0 +1,8 @@
+use machine_contracts_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_machine_contracts" };
+    _ = builder.tests.group::<|tests|::Stage05MachineContractsTests::run>();
+}
