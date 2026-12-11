@@ -1,0 +1,159 @@
+// Rust named Psi export of tick(x: u32) = x +% 1. The source artifact has
+// SHA-256 97b75d57873d067578543718b411605d6a07cb215ce97833b1f1053d18c71f87.
+// Join its checked declaration (semantic bytes 994..1057) to the complete
+// machine row (1705..2108) without reconstructing either field.
+use scalar_machine_body.omg as body;
+use {wire}/codec_bytes.omg as bytes;
+
+public trait ScalarMachineBodyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    value: bool
+)
+    ensures value
+    crashes? Trap
+{
+    match value {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}
+
+machine tick_bytes(
+    output: @mutable [u8; 466]
+)
+    crashes? Trap
+    terminates?
+{
+    // Checked declaration.
+    require_true(|bytes|::write_bytes(
+        @mutable output[..],
+        0,
+        "\x02\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\0\0\x04\0\0\0\x05\0\0\0\x04\0\0\0\x69\xa9\xe7\x26\x51\x87\x01\xfe\x73\xe1\x6d\x5f\x4a\x7e\x97\xc5\xea\xbe\x9d\x26\xb6\x04\x08\x4b\x0d\x7a\xe5\x2e\x2a\xd3\xa9\x46\0\0\0"
+    ).ok);
+    // Machine header and BlockRow.
+    require_true(|bytes|::write_bytes(
+        @mutable output[..],
+        63,
+        "\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x02\0\0\0"
+    ).ok);
+    // IntegerConstant operation.
+    require_true(|bytes|::write_bytes(
+        @mutable output[..],
+        138,
+        "\x01\0\0\0\0\0\0\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    // WrappingIntegerAdd operation.
+    require_true(|bytes|::write_bytes(
+        @mutable output[..],
+        188,
+        "\x02\0\0\0\0\0\0\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x03\x01\0\0\0\0\0\0\0\x03\0\0\0\0\0\0\0\0"
+    ).ok);
+    // Return and assembly exit.
+    require_true(|bytes|::write_bytes(@mutable output[..], 237, "\x02\x01\0\0\0\0\0\0\0\x04\0\0\0\0\0\0\0\0\0\0\0\0").ok);
+    // MachineContract through its embedded checked declaration.
+    require_true(|bytes|::write_bytes(
+        @mutable output[..],
+        259,
+        "\x01\0\0\0\0\0\0\0\x01\x02\0\0\0\x03\0\0\0\x01\0\0\0\x01\0\0\0\x04\0\0\0\x05\0\0\0\x04\0\0\0\x69\xa9\xe7\x26\x51\x87\x01\xfe\x73\xe1\x6d\x5f\x4a\x7e\x97\xc5\xea\xbe\x9d\x26\xb6\x04\x08\x4b\x0d\x7a\xe5\x2e\x2a\xd3\xa9\x46\0\0\0"
+    ).ok);
+    // Scalar runtime signature.
+    require_true(|bytes|::write_bytes(
+        @mutable output[..],
+        331,
+        "\0\x01\0\0\0\x01\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\0\x01\x02\0\0\0\0\0\0\0\x02\x02\x20\0\0\0\0\0\0\0\0\0"
+    ).ok);
+    // Contract promises and postcondition lists.
+    require_true(|bytes|::write_bytes(
+        @mutable output[..],
+        386,
+        "\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\0\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+    ).ok);
+}
+
+machine decode(
+    encoded: @[u8]
+) -> |body|::ScalarBodyResult
+    terminates?
+{
+    mutable types: [u32; 1];
+    mutable parameters: [|body|::ScalarValue; 1];
+    mutable operations: [|body|::ScalarOperation; 2];
+    |body|::read(encoded, 63, 1, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[..])
+}
+
+public machine test_checked_rust_machine()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable encoded: [u8; 466];
+    tick_bytes(@mutable encoded);
+    mutable types: [u32; 1];
+    mutable parameters: [|body|::ScalarValue; 1];
+    mutable operations: [|body|::ScalarOperation; 2];
+    let row: |body|::ScalarBodyResult = |body|::read(@encoded[..], 63, 1, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[..]);
+    require_true(row.ok && row.next_offset == 466 && row.parameter_count == 1 && row.operation_count == 2);
+    require_true(row.entry_block == 1 && row.return_edge == 1 && row.return_value == 4 && row.result.id == 2 && row.result.width == 32);
+    require_true(types[0] == 4 && parameters[0].id == 1 && parameters[0].width == 32);
+    require_true(operations[0].id == 1 && operations[0].kind == |body|::INTEGER_CONSTANT && operations[0].result.id == 3 && operations[0].constant == 1);
+    require_true(operations[1].id == 2 && operations[1].kind == |body|::WRAPPING_INTEGER_ADD && operations[1].result.id == 4 && operations[1].left == 1
+        && operations[1].right == 3);
+    require_true(!|body|::read(@encoded[..], 63, 2, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[..]).ok);
+    require_true(!|body|::read(@encoded[..], 63, 1, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[0..1]).ok);
+    require_true(!decode(@encoded[0..465]).ok);
+    // Duplicate operation ID.
+    encoded[188] = 1;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[188] = 2;
+    // Duplicate value definition.
+    encoded[199] = 3;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[199] = 4;
+    // Forward operand.
+    encoded[220] = 4;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[220] = 1;
+    // Mismatched add width.
+    encoded[209] = 16;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[209] = 32;
+    // Unsupported operation.
+    encoded[169] = 66;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[169] = 1;
+    // Wrong result shape.
+    encoded[148] = 0;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[148] = 1;
+    // Signed constant.
+    encoded[170] = 1;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[170] = 2;
+    // Return of an undefined value.
+    encoded[246] = 2;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[246] = 4;
+    // Unexpected contract promise.
+    encoded[402] = 1;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[402] = 0;
+    // Missing termination guarantee.
+    encoded[421] = 0;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[421] = 1;
+    // Nonempty postcondition list.
+    encoded[422] = 1;
+    require_true(!decode(@encoded[..]).ok);
+    encoded[422] = 0;
+    // Valid embedded declaration with a different commitment.
+    encoded[296] = 104;
+    require_true(!decode(@encoded[..]).ok);
+}
