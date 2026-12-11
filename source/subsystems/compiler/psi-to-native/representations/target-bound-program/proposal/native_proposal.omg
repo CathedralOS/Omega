@@ -84,7 +84,7 @@ machine find_unique_adapter_boundary_loop(
     found_boundary: u64
 ) -> u64
     requires cand_count <= candidates.length && idx <= cand_count && found_count <= idx
-    terminates?
+    terminates by cand_count - idx
 {
     transition (idx >= cand_count) {
         true -> {
@@ -112,7 +112,7 @@ machine collect_shared_exports_loop(
     out: @mutable [EntryTableSupplier]
 ) -> u64
     requires export_count <= exports.length && idx <= export_count && out_len <= out.length
-    terminates?
+    terminates by export_count - idx
 {
     transition (idx >= export_count || out_len >= out.length) {
         true -> out_len,
@@ -147,7 +147,6 @@ public machine collect_entry_table_suppliers(
     out: @mutable [EntryTableSupplier]
 ) -> u64
     requires cand_count <= candidates.length && shared_export_count <= shared_exports.length && out.length >= 2u64
-    terminates?
 {
     transition (root_kind == ROOT_PROGRAM) {
         true -> {
@@ -193,7 +192,7 @@ machine count_placements_for_app_loop(
     acc: u64
 ) -> u64
     requires placement_count <= placements.length && idx <= placement_count && acc <= idx
-    terminates?
+    terminates by placement_count - idx
 {
     transition (idx >= placement_count) {
         true -> acc,
@@ -218,7 +217,7 @@ machine count_matching_checked_adapters_loop(
     acc: u64
 ) -> u64
     requires adapter_count <= adapters.length && idx <= adapter_count && acc <= idx
-    terminates?
+    terminates by adapter_count - idx
 {
     transition (idx >= adapter_count) {
         true -> acc,
@@ -245,7 +244,7 @@ machine validate_callback_apps_coverage_loop(
     idx: u64
 ) -> u32
     requires check_count <= checks.length && placement_count <= placements.length && adapter_count <= adapters.length && idx <= check_count
-    terminates?
+    terminates by check_count - idx
 {
     transition (idx >= check_count) {
         true -> PROP_OK,
@@ -311,7 +310,7 @@ machine find_check_by_app_index_loop(
     idx: u64
 ) -> u64
     requires check_count <= checks.length && idx <= check_count
-    terminates?
+    terminates by check_count - idx
 {
     transition (idx >= check_count) {
         true -> check_count,
@@ -334,7 +333,7 @@ machine project_placements_loop(
     out: @mutable [ProjectedCallbackOccurrence]
 ) -> CallbackProjectionOutcome
     requires check_count <= checks.length && placement_count <= placements.length && placement_count <= out.length && idx <= placement_count
-    terminates?
+    terminates by placement_count - idx
 {
     transition (idx >= placement_count) {
         true -> CallbackProjectionOutcome { status: PROP_OK, len: placement_count },
@@ -373,7 +372,6 @@ public machine project_callback_occurrences(
     out: @mutable [ProjectedCallbackOccurrence]
 ) -> CallbackProjectionOutcome
     requires check_count <= checks.length && placement_count <= placements.length && placement_count <= out.length && adapter_count <= adapters.length
-    terminates?
 {
     let cov_status: u32 = validate_callback_apps_coverage_loop(checks, check_count, placements, placement_count, adapters, adapter_count, 0u64);
     transition (cov_status != PROP_OK) {
@@ -404,7 +402,7 @@ machine insert_permission_step(
     pos: u64
 )
     requires pos < rows.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -431,7 +429,7 @@ machine sort_permissions_loop(
     idx: u64
 )
     requires len <= rows.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -448,7 +446,6 @@ public machine sort_authority_permissions(
     len: u64
 )
     requires len <= rows.length
-    terminates?
 {
     transition (len <= 1u64) {
         true -> {

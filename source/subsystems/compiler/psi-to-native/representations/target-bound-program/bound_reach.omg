@@ -186,7 +186,7 @@ machine contains_u32_iter(
     idx: u64
 ) -> bool
     requires idx <= items.length
-    terminates?
+    terminates by items.length - idx
 {
     transition (idx >= items.length) {
         true -> false,
@@ -205,7 +205,7 @@ machine all_candidates_in_range_iter(
     idx: u64
 ) -> bool
     requires idx <= positions.length
-    terminates?
+    terminates by positions.length - idx
 {
     transition (idx >= positions.length) {
         true -> true,
@@ -233,9 +233,7 @@ public machine bind_target_bound_reach(
     parent_layouts_digest: u64,
     fresh_layouts_digest: u64,
     demands_digest: u64
-) -> BindReachOutcome
-    terminates?
-{
+) -> BindReachOutcome {
     let zero_reach: TargetBoundReachHeader = TargetBoundReachHeader {
         target_context_psi: 0u64,
         target_id: 0u32,
@@ -291,7 +289,7 @@ public machine validate_prepared_workers_in_scope(
     idx: u64
 ) -> u32
     requires idx <= workers.length
-    terminates?
+    terminates by workers.length - idx
 {
     transition (idx >= workers.length) {
         true -> TBP_OK,

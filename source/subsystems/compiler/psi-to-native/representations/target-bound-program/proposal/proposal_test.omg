@@ -47,15 +47,13 @@ public trait ProposalTests {
     machine run(
         bufs: @mutable ProposalTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProposalTestFn = machine(bufs: @mutable ProposalTestBufs) crashes? Trap terminates?;
+public data ProposalTestFn = machine(bufs: @mutable ProposalTestBufs) crashes? Trap;
 
 public machine with_proposal_bufs<const Test: ProposalTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProposalTestBufs;
     Test(@mutable bufs);
@@ -80,7 +78,6 @@ public machine test_callback_settlement_and_registrar_imports(
 )
     satisfies ProposalTests::run
     crashes? Trap
-    terminates?
 {
     bufs.cb_apps[0u64] = |cb|::CallbackApplicationSummary {
         application_index: 0u32,
@@ -279,7 +276,6 @@ public machine test_component_inputs_and_independent_roster(
 )
     satisfies ProposalTests::run
     crashes? Trap
-    terminates?
 {
     bufs.ci_rows[0u64] = |ci|::PlanExportRow {
         is_checked_adapter: true,
@@ -412,7 +408,6 @@ public machine test_boundary_and_comparison_settlement(
 )
     satisfies ProposalTests::run
     crashes? Trap
-    terminates?
 {
     bufs.bas_demands[0u64] = |bas|::BoundaryDemandRow {
         terminal_operation: 50u64,
@@ -554,7 +549,6 @@ public machine test_native_proposal_projection_and_suppliers(
 )
     satisfies ProposalTests::run
     crashes? Trap
-    terminates?
 {
     bufs.np_cands[0u64] = |np|::ProviderCandidateEntry {
         candidate_machine: 88u64,

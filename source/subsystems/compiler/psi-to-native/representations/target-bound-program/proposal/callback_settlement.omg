@@ -187,7 +187,7 @@ machine find_requested_key(
     idx: u64
 ) -> u64
     requires len <= entries.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> len,
@@ -205,7 +205,7 @@ machine insert_key_step(
     pos: u64
 )
     requires pos < entries.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -232,7 +232,6 @@ machine append_unique_key(
     key: CallbackOpKey
 ) -> u64
     requires cur_len < entries.length
-    terminates?
 {
     let existing: u64 = find_requested_key(entries, cur_len, key, 0u64);
     transition (existing < cur_len) {
@@ -258,7 +257,7 @@ machine build_requested_keys_loop(
     entries: @mutable [RequestedCallbackOp]
 ) -> u64
     requires key_count <= keys.length && idx <= key_count && cur_len <= entries.length
-    terminates?
+    terminates by key_count - idx
 {
     transition (idx >= key_count || cur_len >= entries.length) {
         true -> cur_len,
@@ -311,7 +310,7 @@ machine scan_terminal_ops_loop(
     entries: @mutable [RequestedCallbackOp]
 )
     requires op_count <= ops.length && idx <= op_count && table_len <= entries.length
-    terminates?
+    terminates by op_count - idx
 {
     transition (idx >= op_count) {
         true -> {
@@ -334,7 +333,6 @@ public machine build_callback_terminal_operations(
     out_entries: @mutable [RequestedCallbackOp]
 ) -> u64
     requires key_count <= keys.length && op_count <= ops.length
-    terminates?
 {
     let len: u64 = build_requested_keys_loop(keys, key_count, 0u64, 0u64, out_entries);
     transition (len <= out_entries.length) {
@@ -353,7 +351,6 @@ public machine find_callback_operation(
     operation_id: u64
 ) -> CallbackOpLookupResult
     requires table_len <= entries.length
-    terminates?
 {
     let key: CallbackOpKey = CallbackOpKey { machine_id: machine_id, operation_id: operation_id };
     let pos: u64 = find_requested_key(entries, table_len, key, 0u64);
@@ -376,7 +373,7 @@ machine find_selection_for_boundary(
     idx: u64
 ) -> u64
     requires sel_count <= selections.length && idx <= sel_count
-    terminates?
+    terminates by sel_count - idx
 {
     transition (idx >= sel_count) {
         true -> sel_count,
@@ -423,7 +420,7 @@ machine find_unique_calling_app_loop(
     found_idx: u64
 ) -> u64
     requires calling_count <= calling.length && idx <= calling_count && found_idx <= calling_count
-    terminates?
+    terminates by calling_count - idx
 {
     transition (idx >= calling_count) {
         true -> {
@@ -540,7 +537,7 @@ machine collect_app_keys_loop(
     keys: @mutable [CallbackOpKey]
 )
     requires app_count <= apps.length && app_count <= keys.length && idx <= app_count
-    terminates?
+    terminates by app_count - idx
 {
     transition (idx >= app_count) {
         true -> {
@@ -564,7 +561,6 @@ machine settle_one_native_callback(
     out: @mutable [NativeCallbackPlacement]
 ) -> CallbackPlacementOutcome
     requires calling_count <= calling.length && out_len <= out.length
-    terminates?
 {
     transition (!app.entry_admitted) {
         true -> CallbackPlacementOutcome { status: CB_ERR_ENTRY_NOT_ADMITTED, len: out_len },
@@ -666,7 +662,7 @@ machine settle_native_callbacks_loop(
         && calling_count <= calling.length
         && idx <= app_count
         && out_len <= out.length
-    terminates?
+    terminates by app_count - idx
 {
     transition (idx >= app_count) {
         true -> CallbackPlacementOutcome { status: CB_OK, len: out_len },
@@ -749,7 +745,6 @@ public machine settle_native_callback_placements(
     out: @mutable [NativeCallbackPlacement]
 ) -> CallbackPlacementOutcome
     requires app_count <= apps.length && app_count <= 16u64 && op_count <= ops.length && sel_count <= selections.length && calling_count <= calling.length
-    terminates?
 {
     transition (app_count == 0u64) {
         true -> CallbackPlacementOutcome { status: CB_OK, len: 0u64 },
@@ -801,7 +796,7 @@ machine settle_installed_reg_callbacks_loop(
         && reg.callback_count <= app_count - reg.first_callback
         && cb_offset <= reg.callback_count
         && out_len <= out.length
-    terminates?
+    terminates by reg.callback_count - cb_offset
 {
     transition (cb_offset >= reg.callback_count) {
         true -> {
@@ -922,7 +917,6 @@ public machine settle_installed_callback_placements(
         && calling_count <= calling.length
         && reg.first_callback <= app_count
         && reg.callback_count <= app_count - reg.first_callback
-    terminates?
 {
     let reg_idx: u64 = find_unique_calling_app_loop(
         calling,
@@ -957,7 +951,7 @@ machine count_closed_realizations_loop(
     acc: u64
 ) -> u64
     requires calling_count <= calling.length && idx <= calling_count && acc <= idx
-    terminates?
+    terminates by calling_count - idx
 {
     transition (idx >= calling_count) {
         true -> acc,
@@ -982,7 +976,7 @@ machine find_matching_import_row_loop(
     found_idx: u64
 ) -> CallbackOpLookupResult
     requires row_count <= rows.length && idx <= row_count && found_count <= idx && found_idx <= row_count
-    terminates?
+    terminates by row_count - idx
 {
     transition (idx >= row_count) {
         true -> CallbackOpLookupResult {
@@ -1008,7 +1002,7 @@ machine collect_occ_keys_loop(
     keys: @mutable [CallbackOpKey]
 )
     requires occ_count <= occs.length && occ_count <= keys.length && idx <= occ_count
-    terminates?
+    terminates by occ_count - idx
 {
     transition (idx >= occ_count) {
         true -> {
@@ -1048,7 +1042,7 @@ machine settle_registrar_imports_loop(
         && calling_count <= calling.length
         && idx <= occ_count
         && row_count <= rows.length
-    terminates?
+    terminates by occ_count - idx
 {
     transition (idx >= occ_count) {
         true -> CB_OK,
@@ -1187,7 +1181,6 @@ public machine settle_callback_registrar_imports(
         && sel_count <= selections.length
         && calling_count <= calling.length
         && row_count <= rows.length
-    terminates?
 {
     transition (occ_count == 0u64) {
         true -> CB_OK,

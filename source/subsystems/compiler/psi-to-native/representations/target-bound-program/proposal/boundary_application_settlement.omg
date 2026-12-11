@@ -52,7 +52,7 @@ machine find_native_candidate_loop(
     found_idx: u64
 ) -> u64
     requires binding_count <= bindings.length && binding_count <= 1000000u64 && idx <= binding_count && found_count <= idx && found_idx <= binding_count
-    terminates?
+    terminates by binding_count - idx
 {
     transition (idx >= binding_count) {
         true -> {
@@ -85,7 +85,7 @@ machine count_calling_by_abi_loop(
     acc: u64
 ) -> u64
     requires calling_count <= calling.length && idx <= calling_count && acc <= idx
-    terminates?
+    terminates by calling_count - idx
 {
     transition (idx >= calling_count) {
         true -> acc,
@@ -106,7 +106,7 @@ machine project_opaque_loop(
     acc: u64
 ) -> u64
     requires calling_count <= calling.length && idx <= calling_count && acc <= 1000000u64
-    terminates?
+    terminates by calling_count - idx
 {
     transition (idx >= calling_count) {
         true -> acc,
@@ -137,7 +137,7 @@ machine copy_all_provider_demands_loop(
     provider_ops: @mutable [u64]
 )
     requires demand_count <= demands.length && demand_count <= provider_ops.length && idx <= demand_count
-    terminates?
+    terminates by demand_count - idx
 {
     transition (idx >= demand_count) {
         true -> {
@@ -171,7 +171,7 @@ machine split_demands_loop(
         && idx <= demand_count
         && native_len <= native_ops.length
         && provider_len <= provider_ops.length
-    terminates?
+    terminates by demand_count - idx
 {
     transition (idx >= demand_count) {
         true -> {
@@ -336,7 +336,6 @@ public machine settle_boundary_applications(
         && binding_count <= bindings.length
         && binding_count <= 1000000u64
         && calling_count <= calling.length
-    terminates?
 {
     transition (demands_terminal_psi != artifact_semantic_psi) {
         true ->

@@ -10,15 +10,13 @@ public trait ExecutionReachTests {
     machine run(
         bufs: @mutable ReachTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ReachTestFn = machine(bufs: @mutable ReachTestBufs) crashes? Trap terminates?;
+public data ReachTestFn = machine(bufs: @mutable ReachTestBufs) crashes? Trap;
 
 public machine with_reach_bufs<const Test: ReachTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ReachTestBufs;
     Test(@mutable bufs);
@@ -47,7 +45,6 @@ public machine test_execution_reach_sorts_and_queries(
 )
     satisfies ExecutionReachTests::run
     crashes? Trap
-    terminates?
 {
     let machines: [u64; 4] = [30u64, 10u64, 40u64, 20u64];
     let boundaries: [u64; 3] = [9u64, 3u64, 6u64];

@@ -40,7 +40,7 @@ machine insert_u32_iter(
     key: u32
 )
     requires pos < buf.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -67,7 +67,7 @@ machine sort_u32_iter(
     idx: u64
 )
     requires len <= buf.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -87,7 +87,7 @@ machine dedup_u32_iter(
     write_idx: u64
 ) -> u64
     requires len <= buf.length && read_idx <= len && write_idx <= read_idx && write_idx > 0u64
-    terminates?
+    terminates by len - read_idx
 {
     transition (read_idx >= len) {
         true -> write_idx,
@@ -110,7 +110,7 @@ machine has_worker_with_prep_iter(
     idx: u64
 ) -> bool
     requires idx <= workers.length
-    terminates?
+    terminates by workers.length - idx
 {
     transition (idx >= workers.length) {
         true -> false,
@@ -130,7 +130,7 @@ machine count_workers_for_owner_iter(
     count: u64
 ) -> u64
     requires idx <= workers.length && count <= idx
-    terminates?
+    terminates by workers.length - idx
 {
     transition (idx >= workers.length) {
         true -> count,
@@ -151,7 +151,7 @@ machine seed_worker_homes_iter(
     written: u64
 ) -> OwnerHomesOutcome
     requires idx <= workers.length && written <= out_homes.length
-    terminates?
+    terminates by workers.length - idx
 {
     transition (idx >= workers.length) {
         true -> OwnerHomesOutcome { status: PREP_OK, homes_len: written, steps_len: 0u64 },
@@ -192,7 +192,7 @@ machine process_boundaries_iter(
     steps_len: u64
 ) -> OwnerHomesOutcome
     requires idx <= boundaries.length && homes_len <= out_homes.length && steps_len <= out_step_boundaries.length
-    terminates?
+    terminates by boundaries.length - idx
 {
     transition (idx >= boundaries.length) {
         true -> OwnerHomesOutcome { status: PREP_OK, homes_len: homes_len, steps_len: steps_len },
@@ -289,7 +289,6 @@ public machine compute_owner_homes(
     out_step_boundaries: @mutable [u32]
 ) -> OwnerHomesOutcome
     requires initial_homes_len <= out_homes.length
-    terminates?
 {
     let seeded: OwnerHomesOutcome = seed_worker_homes_iter(workers, 0u64, out_homes, initial_homes_len);
     transition (seeded.status != PREP_OK || seeded.homes_len > out_homes.length) {

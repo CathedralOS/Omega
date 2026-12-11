@@ -49,7 +49,7 @@ machine find_direct_leaf_iter(
     first_idx: u64
 ) -> MatchLeafOutcome
     requires idx <= leaves.length
-    terminates?
+    terminates by leaves.length - idx
 {
     transition (idx >= leaves.length) {
         true -> MatchLeafOutcome { count: count, first_idx: first_idx },
@@ -110,9 +110,7 @@ public machine select_one_compiler_builtin(
     has_format: bool,
     format_code: u8,
     direct_leaves: @[DirectBoundaryLeafSummary]
-) -> SelectOneBuiltinOutcome
-    terminates?
-{
+) -> SelectOneBuiltinOutcome {
     let found: MatchLeafOutcome = find_direct_leaf_iter(direct_leaves, plan_digest, 0u64, 0u64, 0u64);
     transition (found.count > 1u64) {
         true -> SelectOneBuiltinOutcome { status: BLT_ERR_COMPETING_DIRECT, builtin: empty_builtin() },
