@@ -598,16 +598,45 @@ machine OmegaScalarCompiler::immutable_slice_length_cell(
          (self.parameter_types[root] / 100000 == 5));
 }
 
-// An immutable by-value integer or slice descriptor length retains a learned
-// bound across enclosing statement matches. A mutable or borrowed place
-// retains an enclosing arm's bound only while no intervening write or call
-// overlaps it.
+// A fixed-offset integer field inside an immutable owned parameter/local or an
+// immutable shared record reference (`@T`, `400000..404096`) cannot be written
+// by intervening calls or statements, so enclosing arm guards remain valid.
+machine OmegaScalarCompiler::immutable_record_field_cell(
+    @mutable self, state: i32, root: i32, offset: i32, field: i32, kind: i32
+) -> i32 {
+    transition (field >= 0) && (offset >= 0) &&
+        ((omega_unsigned_width(kind) > 0) || (omega_signed_width(kind) > 0)) {
+        true -> storage(self.state_first_parameter(state), self.state_parameter_count(state))
+        _ -> return 0
+    }
+    machine storage(first: i32, count: i32) {
+        transition (root >= first) && (root < first + count) {
+            true -> return (((self.parameter_types[root] >= 100000) && (self.parameter_types[root] < 400000)) ||
+                    ((self.parameter_types[root] >= 400000) && (self.parameter_types[root] < 404096))) &&
+                (self.parser.machine_parameters[self.parameter_syntax_row(root)].is_mutable == 0)
+            _ -> local()
+        }
+    }
+    machine local() {
+        transition (root >= 16384) && (root < 32768) {
+            true -> return (self.cell_types[root] >= 100000) && (self.cell_types[root] < 400000) &&
+                (self.parser.local_data_statements[root - 16384].is_mutable == 0)
+            _ -> return 0
+        }
+    }
+}
+
+// An immutable by-value integer, immutable record field, or slice descriptor
+// length retains a learned bound across enclosing statement matches. A mutable
+// or borrowed place retains an enclosing arm's bound only while no intervening
+// write or call overlaps it.
 machine OmegaScalarCompiler::statement_arm_goal(
     @mutable self, state: i32, before: i32, root: i32, offset: i32, field: i32, kind: i32,
     goal: OmegaGuardGoal
 ) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
     let immutable: i32 = ((field < 0) && (offset == 0) && (self.immutable_integer_cell(state, root, kind) == 1)) ||
+        (self.immutable_record_field_cell(state, root, offset, field, kind) == 1) ||
         (self.immutable_slice_length_cell(state, root, offset, field) == 1);
     return self.statement_arm_walk(state, body.first_statement, body.statement_count, immutable,
         before, root, offset, goal);
@@ -623,8 +652,10 @@ machine OmegaScalarCompiler::statement_arm_place_pair_goal(
 ) -> i32 {
     let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
     let imm_a: i32 = ((field_a < 0) && (offset_a == 0) && (self.immutable_integer_cell(state, root_a, kind_a) == 1)) ||
+        (self.immutable_record_field_cell(state, root_a, offset_a, field_a, kind_a) == 1) ||
         (self.immutable_slice_length_cell(state, root_a, offset_a, field_a) == 1);
     let imm_b: i32 = ((field_b < 0) && (offset_b == 0) && (self.immutable_integer_cell(state, root_b, kind_b) == 1)) ||
+        (self.immutable_record_field_cell(state, root_b, offset_b, field_b, kind_b) == 1) ||
         (self.immutable_slice_length_cell(state, root_b, offset_b, field_b) == 1);
     transition (root_a >= 0) && (offset_a >= 0) && (root_b >= 0) && (offset_b >= 0) &&
         (before >= 0) && (before < body.statement_count) {

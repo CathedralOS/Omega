@@ -607,6 +607,11 @@ machine OmegaScalarCompiler::prove_small_upper_bound(@mutable self, source: @[u8
 // in the 32- or 64-bit carrier.
 machine OmegaScalarCompiler::wide_sum_fits(@mutable self, source: @[u8], state: i32, before: i32,
     left: i32, right: i32, width: i32, guard: i32, truth: i32) -> i32 {
+    return self.wide_sum_fits_bounded(source, state, before, left, right, width, guard, truth, 4, 1);
+}
+
+machine OmegaScalarCompiler::wide_sum_fits_bounded(@mutable self, source: @[u8], state: i32, before: i32,
+    left: i32, right: i32, width: i32, guard: i32, truth: i32, depth: i32, try_enclosing: i32) -> i32 {
     transition true { true -> exact(left, right, 1) }
     machine exact(value: i32, small: i32, retry: i32) {
         let bound: i32 = self.prove_small_upper_bound(source, state, before, small, guard, truth);
@@ -675,8 +680,118 @@ machine OmegaScalarCompiler::wide_sum_fits(@mutable self, source: @[u8], state: 
         }
     }
     machine midpoint_fits(hi: i32) {
-        return (hi >= 0) && (omega_unsigned_width(self.cell_types[49152 + hi]) > 0) &&
-            (omega_unsigned_width(self.cell_types[49152 + hi]) <= width);
+        transition (hi >= 0) && (omega_unsigned_width(self.cell_types[49152 + hi]) > 0) &&
+            (omega_unsigned_width(self.cell_types[49152 + hi]) <= width) {
+            true -> return 1
+            _ -> diff_readd(left, right, 1)
+        }
+    }
+    // For any checked unsigned subtraction `A - B` with `A` fitting in `width`
+    // and `addend <= B`, `(A - B) + addend <= A <= MAX(width)`.
+    machine diff_readd(sub_expr: i32, addend: i32, retry: i32) {
+        let diff: i32 = self.immutable_value_source(sub_expr);
+        transition self.value_kinds[diff] {
+            OmegaCheckedValueKind::ExactSubtraction -> diff_readd_check(sub_expr, addend, retry, diff,
+                self.parser.binary_expressions[self.value_payloads[diff]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> diff_readd_word(sub_expr, addend, retry, diff,
+                self.parser.binary_expressions[self.parser.expressions[diff].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> diff_readd_word(sub_expr, addend, retry, diff,
+                self.parser.binary_expressions[self.parser.expressions[diff].payload0])
+            _ -> diff_readd_next(retry)
+        }
+    }
+    machine diff_readd_word(sub_expr: i32, addend: i32, retry: i32, diff: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> diff_readd_check(sub_expr, addend, retry, diff, row)
+            _ -> diff_readd_next(retry)
+        }
+    }
+    machine diff_readd_check(sub_expr: i32, addend: i32, retry: i32, diff: i32, row: OmegaBinaryExpressionSyntax) {
+        let aw: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
+        transition (aw > 0) && (aw <= width) &&
+            ((diff == sub_expr) || (self.stable_predicate(state, row.right) == 1)) &&
+            (self.prove_actual_scalar_order(source, state, before, addend, row.right, guard, truth, 0) == 1) {
+            true -> return 1
+            _ -> diff_readd_next(retry)
+        }
+    }
+    machine diff_readd_next(retry: i32) {
+        transition retry {
+            1 -> diff_readd(right, left, 0)
+            _ -> split_guard()
+        }
+    }
+    // Split a disjunctive guard `P || Q` (or negated `!(P && Q)`) and prove the
+    // sum fits independently in both branches.
+    machine split_guard() {
+        transition depth > 0 {
+            true -> split_active(guard, truth, depth)
+            _ -> return 0
+        }
+    }
+    machine split_active(g: i32, t: i32, d: i32) {
+        transition (g >= 0) && (d > 0) {
+            true -> split_kind(g, t, d)
+            _ -> split_enclosing()
+        }
+    }
+    machine split_kind(g: i32, t: i32, d: i32) {
+        transition self.value_kinds[g] {
+            OmegaCheckedValueKind::Place -> split_snapshot(self.stable_boolean_initializer(state, g), t, d)
+            OmegaCheckedValueKind::LogicalNot -> split_active(self.value_payloads[g], 1 - t, d - 1)
+            OmegaCheckedValueKind::BooleanBinary -> split_bin(self.parser.binary_expressions[self.value_payloads[g]], t, d)
+            _ -> split_enclosing()
+        }
+    }
+    machine split_snapshot(origin: i32, t: i32, d: i32) {
+        transition origin >= 0 {
+            true -> split_active(origin, t, d - 1)
+            _ -> split_enclosing()
+        }
+    }
+    machine split_bin(row: OmegaBinaryExpressionSyntax, t: i32, d: i32) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Or -> split_or(row, t, d)
+            OmegaBinaryOperatorKind::And -> split_and(row, t, d)
+            _ -> split_enclosing()
+        }
+    }
+    machine split_or(row: OmegaBinaryExpressionSyntax, t: i32, d: i32) {
+        transition (t == 1) &&
+            (self.wide_sum_fits_bounded(source, state, before, left, right, width, row.left, 1, d - 1, 0) == 1) &&
+            (self.wide_sum_fits_bounded(source, state, before, left, right, width, row.right, 1, d - 1, 0) == 1) {
+            true -> return 1
+            _ -> split_enclosing()
+        }
+    }
+    machine split_and(row: OmegaBinaryExpressionSyntax, t: i32, d: i32) {
+        transition (t == 0) &&
+            (self.wide_sum_fits_bounded(source, state, before, left, right, width, row.left, 0, d - 1, 0) == 1) &&
+            (self.wide_sum_fits_bounded(source, state, before, left, right, width, row.right, 0, d - 1, 0) == 1) {
+            true -> return 1
+            _ -> split_enclosing()
+        }
+    }
+    machine split_enclosing() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state)];
+        transition (try_enclosing == 1) && (before >= 0) && (before < body.statement_count) {
+            true -> enc_next(self.enclosing_match_edges[body.first_statement + before])
+            _ -> return 0
+        }
+    }
+    machine enc_next(edge: i32) {
+        transition edge > 0 { true -> enc_check(edge - 1, 1) _ -> enc_neg(edge) }
+    }
+    machine enc_neg(edge: i32) {
+        transition edge < 0 { true -> enc_check(-1 - edge, 0) _ -> return 0 }
+    }
+    machine enc_check(test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition (self.pure_value(cond) == 1) && (self.stable_predicate(state, cond) == 1) &&
+            (self.wide_sum_fits_bounded(source, state, before, left, right, width, cond, ctruth, depth - 1, 0) == 1) {
+            true -> return 1
+            _ -> enc_next(self.enclosing_match_edges[test])
+        }
     }
 }
 

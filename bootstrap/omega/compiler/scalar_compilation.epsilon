@@ -9301,6 +9301,8 @@ machine OmegaScalarCompiler::prove_bound(
             OmegaCheckedValueKind::ExactSubtraction -> difference(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaCheckedValueKind::ExactSignedArithmetic -> return self.prove_signed_range(source, state_index, before,
                 expression, minimum >= 0, minimum, maximum >= 0, maximum, guard, truth)
+            OmegaCheckedValueKind::SignedNegation -> return self.prove_signed_range(source, state_index, before,
+                expression, minimum >= 0, minimum, maximum >= 0, maximum, guard, truth)
             OmegaCheckedValueKind::TrappingArithmetic -> trapping(self.parser.binary_expressions[self.value_payloads[expression]])
             OmegaCheckedValueKind::WordOperation -> word_op_bound(self.parser.binary_expressions[self.parser.expressions[expression].payload0])
             OmegaCheckedValueKind::LowBits -> unsigned_upper()
