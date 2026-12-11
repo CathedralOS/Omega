@@ -808,6 +808,13 @@ pub enum SelectedInstructionKind {
     PackedExtractHigh128Of256Reg,
     PackedWidenLowInLanesU8x32Reg,
     PackedWidenHighInLanesU8x32Reg,
+    PackedMulI16x16Reg,
+    PackedMulHighRoundScaleI16x16Reg,
+    PackedWidenU8x8ToI32x8Reg,
+    PackedUnpackLowBytesU8x32Reg,
+    PackedUnpackHighBytesU8x32Reg,
+    PackedUnpackLowBytesU8x16Reg,
+    PackedUnpackHighBytesU8x16Reg,
     PackedConcatU8x8Reg,
     PackedWidenAddU8x8ToI16x8Reg,
     PackedWidenAddHighU8x16ToI16x8Reg,
@@ -1647,6 +1654,13 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedExtractHigh128Of256Reg
             | $crate::SelectedInstructionKind::PackedWidenLowInLanesU8x32Reg
             | $crate::SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg
+            | $crate::SelectedInstructionKind::PackedMulI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg
+            | $crate::SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg
+            | $crate::SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg
+            | $crate::SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg
+            | $crate::SelectedInstructionKind::PackedUnpackLowBytesU8x16Reg
+            | $crate::SelectedInstructionKind::PackedUnpackHighBytesU8x16Reg
             | $crate::SelectedInstructionKind::PackedConcatU8x8Reg
             | $crate::SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg
             | $crate::SelectedInstructionKind::PackedWidenAddHighU8x16ToI16x8Reg

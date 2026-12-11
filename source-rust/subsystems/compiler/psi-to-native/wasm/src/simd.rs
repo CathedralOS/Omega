@@ -126,6 +126,8 @@ pub const SUBOP_I32X4_ABS: u32 = 0xA0;
 pub const SUBOP_I32X4_BITMASK: u32 = 0xA4;
 pub const SUBOP_I32X4_EXTEND_LOW_I16X8_S: u32 = 0xA7;
 pub const SUBOP_I32X4_EXTEND_HIGH_I16X8_S: u32 = 0xA8;
+pub const SUBOP_I32X4_EXTEND_LOW_I16X8_U: u32 = 0xA9;
+pub const SUBOP_I32X4_EXTEND_HIGH_I16X8_U: u32 = 0xAA;
 pub const SUBOP_I32X4_SHL: u32 = 0xAB;
 pub const SUBOP_I32X4_SHR_S: u32 = 0xAC;
 pub const SUBOP_I32X4_SHR_U: u32 = 0xAD;
@@ -701,6 +703,22 @@ pub fn emit_packed_integer_unary(
                 v128_store(16),
             ]);
         }
+        PackedIntegerUnaryOperation::WidenU8x8ToI32x8 => {
+            out.extend([
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load64_zero(0),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                simd_op(SUBOP_I32X4_EXTEND_LOW_I16X8_U),
+                v128_store(0),
+                Instruction::LocalGet(dst_ptr),
+                Instruction::LocalGet(src_ptr),
+                v128_load64_zero(0),
+                simd_op(SUBOP_I16X8_EXTEND_LOW_I8X16_U),
+                simd_op(SUBOP_I32X4_EXTEND_HIGH_I16X8_U),
+                v128_store(16),
+            ]);
+        }
         PackedIntegerUnaryOperation::Deinterleave3U8x16 => {
             emit_deinterleave3_u8x16(alloc, src_ptr, dst_ptr, out);
         }
@@ -1153,6 +1171,12 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::WrappingMulI32x8 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I32X4_MUL, out);
         }
+        PackedIntegerBinaryOperation::WrappingMulI16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_MUL, out);
+        }
+        PackedIntegerBinaryOperation::MulHighRoundScaleI16x16 => {
+            emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I16X8_Q15MULR_SAT_S, out);
+        }
         PackedIntegerBinaryOperation::PackI32x8PairToI16x16Saturating => {
             out.extend([
                 Instruction::LocalGet(dst_ptr),
@@ -1213,7 +1237,8 @@ pub fn emit_packed_integer_binary(
         PackedIntegerBinaryOperation::EqualU8x32 => {
             emit_256_binop(left_ptr, right_ptr, dst_ptr, SUBOP_I8X16_EQ, out);
         }
-        PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16 => {
+        PackedIntegerBinaryOperation::UnpackLowWordsInLanesI16x16
+        | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32 => {
             for off in [0u64, 16u64] {
                 out.extend([
                     Instruction::LocalGet(dst_ptr),
@@ -1226,7 +1251,8 @@ pub fn emit_packed_integer_binary(
                 ]);
             }
         }
-        PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16 => {
+        PackedIntegerBinaryOperation::UnpackHighWordsInLanesI16x16
+        | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 => {
             for off in [0u64, 16u64] {
                 out.extend([
                     Instruction::LocalGet(dst_ptr),
@@ -1235,6 +1261,32 @@ pub fn emit_packed_integer_binary(
                     Instruction::LocalGet(right_ptr),
                     v128_load(off),
                     i8x16_shuffle([8, 9, 24, 25, 10, 11, 26, 27, 12, 13, 28, 29, 14, 15, 30, 31]),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(left_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(right_ptr),
+                    v128_load(off),
+                    i8x16_shuffle([0, 16, 1, 17, 2, 18, 3, 19, 4, 20, 5, 21, 6, 22, 7, 23]),
+                    v128_store(off),
+                ]);
+            }
+        }
+        PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32 => {
+            for off in [0u64, 16u64] {
+                out.extend([
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(left_ptr),
+                    v128_load(off),
+                    Instruction::LocalGet(right_ptr),
+                    v128_load(off),
+                    i8x16_shuffle([8, 24, 9, 25, 10, 26, 11, 27, 12, 28, 13, 29, 14, 30, 15, 31]),
                     v128_store(off),
                 ]);
             }
@@ -1248,7 +1300,8 @@ pub fn emit_packed_integer_binary(
                 out,
             );
         }
-        PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16 => {
+        PackedIntegerBinaryOperation::UnpackLowDoublewordsInLanesI16x16
+        | PackedIntegerBinaryOperation::UnpackLowDwordsInLanesI32x8 => {
             for off in [0u64, 16u64] {
                 out.extend([
                     Instruction::LocalGet(dst_ptr),
@@ -1261,7 +1314,8 @@ pub fn emit_packed_integer_binary(
                 ]);
             }
         }
-        PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16 => {
+        PackedIntegerBinaryOperation::UnpackHighDoublewordsInLanesI16x16
+        | PackedIntegerBinaryOperation::UnpackHighDwordsInLanesI32x8 => {
             for off in [0u64, 16u64] {
                 out.extend([
                     Instruction::LocalGet(dst_ptr),

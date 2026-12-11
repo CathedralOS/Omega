@@ -1292,6 +1292,25 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::PackedWidenHighInLanesU8x32Reg => {
             MachineSemanticKind::PackedWidenHighInLanesU8x32Reg
         }
+        SelectedInstructionKind::PackedMulI16x16Reg => MachineSemanticKind::PackedMulI16x16Reg,
+        SelectedInstructionKind::PackedMulHighRoundScaleI16x16Reg => {
+            MachineSemanticKind::PackedMulHighRoundScaleI16x16Reg
+        }
+        SelectedInstructionKind::PackedWidenU8x8ToI32x8Reg => {
+            MachineSemanticKind::PackedWidenU8x8ToI32x8Reg
+        }
+        SelectedInstructionKind::PackedUnpackLowBytesU8x32Reg => {
+            MachineSemanticKind::PackedUnpackLowBytesU8x32Reg
+        }
+        SelectedInstructionKind::PackedUnpackHighBytesU8x32Reg => {
+            MachineSemanticKind::PackedUnpackHighBytesU8x32Reg
+        }
+        SelectedInstructionKind::PackedUnpackLowBytesU8x16Reg => {
+            MachineSemanticKind::PackedUnpackLowBytesU8x16Reg
+        }
+        SelectedInstructionKind::PackedUnpackHighBytesU8x16Reg => {
+            MachineSemanticKind::PackedUnpackHighBytesU8x16Reg
+        }
         SelectedInstructionKind::PackedConcatU8x8Reg => MachineSemanticKind::PackedConcatU8x8Reg,
         SelectedInstructionKind::PackedWidenAddU8x8ToI16x8Reg => {
             MachineSemanticKind::PackedWidenAddU8x8ToI16x8Reg

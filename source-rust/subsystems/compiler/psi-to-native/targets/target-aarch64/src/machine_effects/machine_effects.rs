@@ -1561,6 +1561,8 @@ fn encoded_effects(
         | S::PackedSubI16x8Reg
         | S::PackedShuffleI16x8Reg
         | S::PackedAddU8x16Reg
+        | S::PackedUnpackLowBytesU8x16Reg
+        | S::PackedUnpackHighBytesU8x16Reg
         | S::PackedMinI16x8Reg
         | S::PackedCmpGtI16x8Reg
         | S::PackedBitAndI16x8Reg
@@ -1973,6 +1975,11 @@ fn encoded_effects(
         | S::PackedUnpackLowQuadwordsI16x16Reg
         | S::PackedUnpackHighQuadwordsI16x16Reg
         | S::PackedNarrowPairInLanesI16x16ToU8x32Reg
+        | S::PackedMulI16x16Reg
+        | S::PackedMulHighRoundScaleI16x16Reg
+        | S::PackedWidenU8x8ToI32x8Reg
+        | S::PackedUnpackLowBytesU8x32Reg
+        | S::PackedUnpackHighBytesU8x32Reg
         | S::PackedSanitizeTblIndicesU8x16Reg
         | S::PackedTblU8x16RawReg
         | S::CompareMemI64

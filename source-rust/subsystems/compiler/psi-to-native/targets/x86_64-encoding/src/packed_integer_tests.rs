@@ -1419,6 +1419,26 @@ fn avx2_int256_instructions_round_trip() {
                     source_ymm: r1,
                     count: 8,
                 },
+                VpsllwImmYmm {
+                    destination_ymm: r0,
+                    source_ymm: r1,
+                    count: 15,
+                },
+                VpmullwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpmulhrswYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
+                VpcmpeqwYmm {
+                    destination_ymm: r0,
+                    left_ymm: r1,
+                    right_ymm: r2,
+                },
                 VpblenddYmm {
                     destination_ymm: r0,
                     left_ymm: r1,
@@ -1475,6 +1495,13 @@ fn avx2_int256_instructions_round_trip() {
             source_xmm: 1,
         }),
         [0xc4, 0xe2, 0x7d, 0x23, 0xc1]
+    );
+    assert_eq!(
+        encode_check(VpmovzxbdYmm {
+            destination_ymm: 0,
+            source_xmm: 1,
+        }),
+        [0xc4, 0xe2, 0x7d, 0x31, 0xc1]
     );
     // vpunpcklbw ymm0, ymm1, ymm2 / vpunpckhbw ymm0, ymm1, ymm2 / vpsrlw ymm0, ymm1, 8.
     assert_eq!(

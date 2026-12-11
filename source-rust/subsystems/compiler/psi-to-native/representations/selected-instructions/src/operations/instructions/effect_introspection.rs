@@ -488,6 +488,13 @@ impl SelectedInstructionKind {
             | Self::PackedExtractHigh128Of256Reg
             | Self::PackedWidenLowInLanesU8x32Reg
             | Self::PackedWidenHighInLanesU8x32Reg
+            | Self::PackedMulI16x16Reg
+            | Self::PackedMulHighRoundScaleI16x16Reg
+            | Self::PackedWidenU8x8ToI32x8Reg
+            | Self::PackedUnpackLowBytesU8x32Reg
+            | Self::PackedUnpackHighBytesU8x32Reg
+            | Self::PackedUnpackLowBytesU8x16Reg
+            | Self::PackedUnpackHighBytesU8x16Reg
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg
@@ -1411,6 +1418,13 @@ impl SelectedInstructionKind {
             | Self::PackedExtractHigh128Of256Reg
             | Self::PackedWidenLowInLanesU8x32Reg
             | Self::PackedWidenHighInLanesU8x32Reg
+            | Self::PackedMulI16x16Reg
+            | Self::PackedMulHighRoundScaleI16x16Reg
+            | Self::PackedWidenU8x8ToI32x8Reg
+            | Self::PackedUnpackLowBytesU8x32Reg
+            | Self::PackedUnpackHighBytesU8x32Reg
+            | Self::PackedUnpackLowBytesU8x16Reg
+            | Self::PackedUnpackHighBytesU8x16Reg
             | Self::PackedConcatU8x8Reg
             | Self::PackedWidenAddU8x8ToI16x8Reg
             | Self::PackedWidenAddHighU8x16ToI16x8Reg

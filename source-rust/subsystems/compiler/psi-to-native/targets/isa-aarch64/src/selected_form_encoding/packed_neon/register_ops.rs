@@ -540,6 +540,8 @@ pub(super) fn encode(
         Kind::PackedAddI16x8Reg
         | Kind::PackedSubI16x8Reg
         | Kind::PackedAddU8x16Reg
+        | Kind::PackedUnpackLowBytesU8x16Reg
+        | Kind::PackedUnpackHighBytesU8x16Reg
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
         | Kind::PackedBitAndI16x8Reg
@@ -620,6 +622,8 @@ pub(super) fn encode(
                 Kind::PackedAddI16x8Reg => Fam::PackedAddI16x8Reg,
                 Kind::PackedSubI16x8Reg => Fam::PackedSubI16x8Reg,
                 Kind::PackedAddU8x16Reg => Fam::PackedAddU8x16Reg,
+                Kind::PackedUnpackLowBytesU8x16Reg => Fam::PackedUnpackLowBytesU8x16Reg,
+                Kind::PackedUnpackHighBytesU8x16Reg => Fam::PackedUnpackHighBytesU8x16Reg,
                 Kind::PackedMinI16x8Reg => Fam::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Fam::PackedCmpGtI16x8Reg,
                 Kind::PackedBitAndI16x8Reg => Fam::PackedBitAndI16x8Reg,
@@ -706,6 +710,8 @@ pub(super) fn encode(
             let d = resolve_vec(physical, dst_id)?;
             let word = match kind {
                 Kind::PackedAddU8x16Reg => neon_rrr(0x4e20_8400, d, l, r),
+                Kind::PackedUnpackLowBytesU8x16Reg => neon_rrr(0x4e00_3800, d, l, r), // zip1.16b
+                Kind::PackedUnpackHighBytesU8x16Reg => neon_rrr(0x4e00_7800, d, l, r), // zip2.16b
                 Kind::PackedAddI16x8Reg => neon_rrr(0x4e60_8400, d, l, r),
                 Kind::PackedSubI16x8Reg => neon_rrr(0x6e60_8400, d, l, r),
                 Kind::PackedMinI16x8Reg => neon_rrr(0x4e60_6c00, d, l, r),

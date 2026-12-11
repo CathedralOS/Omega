@@ -459,6 +459,7 @@ fn environment_identity_binds_target_components_and_named_selected_keys() {
         packed_shift_right_bytes_u8x16_reg: None,
         packed_mul_high_i16x8_reg: None,
         packed_mul_high_round_scale_i16x8_reg: None,
+        packed_mul_high_round_scale_i16x16_reg: None,
         packed_add_u64x2_reg: None,
         packed_sub_u64x2_reg: None,
         packed_max_i16x8_reg: None,

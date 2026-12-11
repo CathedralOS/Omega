@@ -985,6 +985,10 @@ pub enum Instruction {
         destination_ymm: u8,
         source_xmm: u8,
     },
+    VpmovzxbdYmm {
+        destination_ymm: u8,
+        source_xmm: u8,
+    },
     VpaddbYmm {
         destination_ymm: u8,
         left_ymm: u8,
@@ -1069,6 +1073,26 @@ pub enum Instruction {
         destination_ymm: u8,
         source_ymm: u8,
         count: u8,
+    },
+    VpsllwImmYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+        count: u8,
+    },
+    VpmullwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpmulhrswYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpcmpeqwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
     },
     VpblenddYmm {
         destination_ymm: u8,

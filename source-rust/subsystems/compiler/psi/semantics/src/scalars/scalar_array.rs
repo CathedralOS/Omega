@@ -147,6 +147,8 @@ pub fn packed_integer_array_type<'types>(
         (
             WrappingAddI16x16
             | WrappingSubI16x16
+            | WrappingMulI16x16
+            | MulHighRoundScaleI16x16
             | UnpackLowWordsInLanesI16x16
             | UnpackHighWordsInLanesI16x16
             | UnpackLowDoublewordsInLanesI16x16
@@ -173,7 +175,14 @@ pub fn packed_integer_array_type<'types>(
         (ConcatPairU8x16ToU8x32, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Unsigned, 8, 16)
         }
-        (WrappingAddI32x8 | WrappingSubI32x8 | WrappingMulI32x8, _)
+        (
+            WrappingAddI32x8
+            | WrappingSubI32x8
+            | WrappingMulI32x8
+            | UnpackLowDwordsInLanesI32x8
+            | UnpackHighDwordsInLanesI32x8,
+            _,
+        )
         | (MulAddWordsI16x16ToI32x8, PackedArrayRole::Result)
         | (
             PackI32x8PairToI16x16Saturating | PackI32x8PairInLanesToI16x16Saturating,
@@ -187,7 +196,8 @@ pub fn packed_integer_array_type<'types>(
         )
         | (
             WrappingAddU8x32 | WrappingSubU8x32 | BitXorU8x32 | BitAndU8x32 | BitOrU8x32 | MinU8x32
-            | MaxU8x32 | EqualU8x32,
+            | MaxU8x32 | EqualU8x32 | UnpackLowBytesInLanesU8x32 | UnpackHighBytesInLanesU8x32
+            | UnpackLowWordsInLanesU8x32 | UnpackHighWordsInLanesU8x32,
             _,
         ) => (IntegerSign::Unsigned, 8, 32),
         (ShuffleI16x8 { .. } | AlignRightBytesU8x16 { .. }, _)
@@ -377,9 +387,12 @@ pub fn packed_integer_unary_array_type<'types>(
             ShiftRightArithmeticI32x8 { count: 0..=31 },
             PackedArrayRole::Input | PackedArrayRole::Result,
         )
-        | (WidenI16x8ToI32x8, PackedArrayRole::Result) => (IntegerSign::Signed, 32, 8),
+        | (WidenI16x8ToI32x8 | WidenU8x8ToI32x8, PackedArrayRole::Result) => {
+            (IntegerSign::Signed, 32, 8)
+        }
         (WidenU8x16ToI16x16, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 16),
         (WidenI16x8ToI32x8, PackedArrayRole::Input) => (IntegerSign::Signed, 16, 8),
+        (WidenU8x8ToI32x8, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 8),
         (
             ShiftRightArithmeticI16x8 { .. }
             | ShiftRightArithmeticI32x4 { .. }

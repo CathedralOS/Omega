@@ -188,6 +188,8 @@ fn is_packed_neon(kind: Kind) -> bool {
             | Kind::PackedWidenU8x8ToI16x8Reg
             | Kind::PackedNarrowI16x8ToU8x8SaturatingReg
             | Kind::PackedAddU8x16Reg
+            | Kind::PackedUnpackLowBytesU8x16Reg
+            | Kind::PackedUnpackHighBytesU8x16Reg
             | Kind::PackedMinI16x8Reg
             | Kind::PackedCmpGtI16x8Reg
             | Kind::PackedBitAndI16x8Reg

@@ -543,3 +543,47 @@ public machine high_lane(
     asm { vextracti128_high_u8x32 values, input.values }
     |simd|::Lanes { values: values }
 }
+
+// Per-128-bit-lane interleave of low eight bytes from each half:
+// [l0, r0, ..., l7, r7, l16, r16, ..., l23, r23].
+public machine unpack_low_bytes_in_lanes(
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32> {
+    mutable values: [u8; 32];
+    asm { vpunpcklbw_u8x32 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Per-128-bit-lane interleave of high eight bytes from each half:
+// [l8, r8, ..., l15, r15, l24, r24, ..., l31, r31].
+public machine unpack_high_bytes_in_lanes(
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32> {
+    mutable values: [u8; 32];
+    asm { vpunpckhbw_u8x32 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Per-128-bit-lane interleave of low four 16-bit byte pairs from each half:
+// [l0..2, r0..2, ..., l6..8, r6..8, l16..18, r16..18, ..., l22..24, r22..24].
+public machine unpack_low_words_in_lanes(
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32> {
+    mutable values: [u8; 32];
+    asm { vpunpcklwd_u8x32 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Per-128-bit-lane interleave of high four 16-bit byte pairs from each half:
+// [l8..10, r8..10, ..., l14..16, r14..16, l24..26, r24..26, ..., l30..32, r30..32].
+public machine unpack_high_words_in_lanes(
+    left: @|simd|::Lanes<u8, 32>,
+    right: @|simd|::Lanes<u8, 32>
+) -> |simd|::Lanes<u8, 32> {
+    mutable values: [u8; 32];
+    asm { vpunpckhwd_u8x32 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}

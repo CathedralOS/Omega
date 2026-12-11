@@ -120,6 +120,26 @@ public machine wrapping_sub(
     |simd|::Lanes { values: values }
 }
 
+public machine wrapping_mul(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpmullw_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Q15 rounding high multiply with saturation: ((i32(a) * i32(b) + 16384) >> 15),
+// saturating -32768 * -32768 to 32767.
+public machine mul_high_round_scale(
+    left: @|simd|::Lanes<i16, 16>,
+    right: @|simd|::Lanes<i16, 16>
+) -> |simd|::Lanes<i16, 16> {
+    mutable values: [i16; 16];
+    asm { vpmulhrsw_i16x16 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
 // Pairwise signed 16-bit multiply-add to 32-bit lanes:
 // result[i] = left[2*i]*right[2*i] + left[2*i+1]*right[2*i+1].
 public machine mul_add_words_to_i32x8(

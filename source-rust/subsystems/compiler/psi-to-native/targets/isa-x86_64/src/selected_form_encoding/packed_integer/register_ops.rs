@@ -983,6 +983,8 @@ pub(super) fn spec(
         | Kind::PackedCmpEqU64x2Reg
         | Kind::PackedCmpGtI64x2Reg
         | Kind::PackedAddU8x16Reg
+        | Kind::PackedUnpackLowBytesU8x16Reg
+        | Kind::PackedUnpackHighBytesU8x16Reg
         | Kind::PackedMinI16x8Reg
         | Kind::PackedCmpGtI16x8Reg
         | Kind::PackedBitAndI16x8Reg
@@ -1052,6 +1054,8 @@ pub(super) fn spec(
                 Kind::PackedCmpEqU64x2Reg => Family::PackedCmpEqU64x2Reg,
                 Kind::PackedCmpGtI64x2Reg => Family::PackedCmpGtI64x2Reg,
                 Kind::PackedAddU8x16Reg => Family::PackedAddU8x16Reg,
+                Kind::PackedUnpackLowBytesU8x16Reg => Family::PackedUnpackLowBytesU8x16Reg,
+                Kind::PackedUnpackHighBytesU8x16Reg => Family::PackedUnpackHighBytesU8x16Reg,
                 Kind::PackedMinI16x8Reg => Family::PackedMinI16x8Reg,
                 Kind::PackedCmpGtI16x8Reg => Family::PackedCmpGtI16x8Reg,
                 Kind::PackedBitAndI16x8Reg => Family::PackedBitAndI16x8Reg,
@@ -1252,6 +1256,16 @@ pub(super) fn spec(
                     right_xmm: r,
                 },
                 Kind::PackedAddU8x16Reg => Insn::Vpaddb {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedUnpackLowBytesU8x16Reg => Insn::Vpunpcklbw {
+                    destination_xmm: d,
+                    left_xmm: l,
+                    right_xmm: r,
+                },
+                Kind::PackedUnpackHighBytesU8x16Reg => Insn::Vpunpckhbw {
                     destination_xmm: d,
                     left_xmm: l,
                     right_xmm: r,

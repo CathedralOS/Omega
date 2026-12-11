@@ -296,6 +296,7 @@ fn keys() -> SelectedConstraintKeys {
             packed_mul_high_round_scale_i16x8: Some(instruction(1121)),
             packed_mul_high_i16x8_reg: Some(instruction(1122)),
             packed_mul_high_round_scale_i16x8_reg: Some(instruction(1123)),
+            packed_mul_high_round_scale_i16x16_reg: Some(instruction(1904)),
             packed_add_u64x2: Some(instruction(1124)),
             packed_sub_u64x2: Some(instruction(1125)),
             packed_max_i16x8: Some(instruction(1126)),
@@ -1102,7 +1103,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 572] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 579] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
@@ -1757,6 +1758,16 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 572] = [
     (MachineAlternativeFamily::CompareShiftedI32, 699),
     (MachineAlternativeFamily::TestShiftedI64, 697),
     (MachineAlternativeFamily::TestShiftedI32, 700),
+    (MachineAlternativeFamily::PackedMulI16x16Reg, 701),
+    (
+        MachineAlternativeFamily::PackedMulHighRoundScaleI16x16Reg,
+        702,
+    ),
+    (MachineAlternativeFamily::PackedWidenU8x8ToI32x8Reg, 703),
+    (MachineAlternativeFamily::PackedUnpackLowBytesU8x32Reg, 704),
+    (MachineAlternativeFamily::PackedUnpackHighBytesU8x32Reg, 705),
+    (MachineAlternativeFamily::PackedUnpackLowBytesU8x16Reg, 706),
+    (MachineAlternativeFamily::PackedUnpackHighBytesU8x16Reg, 707),
     (MachineAlternativeFamily::ShiftedAluI64, 604),
     (MachineAlternativeFamily::ShiftedAluI32, 698),
     (MachineAlternativeFamily::HostedReadByte, 32),
