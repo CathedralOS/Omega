@@ -99,7 +99,7 @@ machine OmegaScalarCompiler::build_toolchain_name(@mutable self, source: @[u8], 
         (self.resolve_declaration(source, site.start, site.end, OmegaDeclarationKind::Alias) == -1);
 }
 
-machine OmegaScalarCompiler::optimization_plan_receiver(@mutable self, source: @[u8], machine_id: i32, handle: OmegaRelativeSpan) -> i32 {
+machine OmegaScalarCompiler::toolchain_plan_receiver(@mutable self, source: @[u8], machine_id: i32, handle: OmegaRelativeSpan) -> i32 {
     let parameter: i32 = self.ground_builder(source, machine_id);
     transition parameter >= 0 {
         true -> reference(self.parser.type_references[self.parser.machine_parameters[parameter].type_reference])
@@ -119,7 +119,7 @@ machine OmegaScalarCompiler::optimization_plan_receiver(@mutable self, source: @
 machine OmegaScalarCompiler::check_build_optimization(@mutable self, source: @[u8], handle: OmegaRelativeSpan,
     machine_id: i32, call: OmegaCallStatementSyntax, owner: OmegaRelativeSpan, operation: OmegaRelativeSpan, execute: i32) -> i32 {
     transition (self.build.checking_scope == 1) && (self.build.preparing_stage == 0) &&
-        (self.optimization_plan_receiver(source, machine_id, handle) == 1) &&
+        (self.toolchain_plan_receiver(source, machine_id, handle) == 1) &&
         (call.machine_argument_count == 0) && (call.argument_count == 2) &&
         (call.start == owner.start) && (self.build_spelling(source, owner, "Optimizations") == 1) &&
         (self.build_spelling(source, operation, "enable") == 1) && (self.read_query(source, owner.start, operation.end) == 2) {

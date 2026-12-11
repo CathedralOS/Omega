@@ -116,6 +116,7 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
     self.compiler.dependency_reach.active = 0;
     self.compiler.build.product_parse_failed = 0;
     self.compiler.build.unapplied_optimization = -1;
+    self.compiler.build.pending_test_group = -1;
     self.has_builds = 0;
     self.build_count = 0;
     transition deployment.len == 0 {
@@ -339,6 +340,12 @@ machine Main::construct_deployment(@mutable self, deployment: @[u8], roots: @[u8
         }
     }
     machine pending_build(requester: i32) {
+        transition self.compiler.build.pending_test_group >= 0 {
+            true -> refusal(2, self.compiler.build.pending_test_group, 0)
+            _ -> pending_optimization(requester)
+        }
+    }
+    machine pending_optimization(requester: i32) {
         transition self.compiler.build.unapplied_optimization >= 0 {
             true -> refusal(2, self.compiler.build.unapplied_optimization, 0)
             _ -> refusal(2, self.build_units[self.build_entries[requester]].start, 0)

@@ -6,7 +6,8 @@ machine Main::observe_stage(@mutable self) {
     transition mode {
         0 -> self.observe_preparation(self.console.remaining_input)
         1 -> self.observe_leading_imports(self.console.remaining_input)
-        2 -> self.observe_optimization_bodies(self.console.remaining_input)
+        2 -> self.observe_ground_bodies(self.console.remaining_input, 0)
+        3 -> self.observe_ground_bodies(self.console.remaining_input, 1)
         _ -> self.console.exit_process(2)
     }
 }
@@ -92,7 +93,7 @@ machine Main::observe_word(@mutable self, value: i32) {
 
 // These isolated Build bodies use independently supplied package names.
 // Each record is u16 source length, u8 package-name length, source, name.
-machine Main::observe_optimization_bodies(@mutable self, records: @[u8]) {
+machine Main::observe_ground_bodies(@mutable self, records: @[u8], groups: i32) {
     transition true { true -> next(0) }
     machine next(offset: i32) {
         transition offset == records.len { true -> return _ -> header(offset) }
@@ -110,12 +111,12 @@ machine Main::observe_optimization_bodies(@mutable self, records: @[u8]) {
         }
     }
     machine body(start: i32, size: i32, end: i32) {
-        self.observe_optimization_body(records[start..end], size);
+        self.observe_ground_body(records[start..end], size, groups);
         transition true { true -> next(end) }
     }
 }
 
-machine Main::observe_optimization_body(@mutable self, source: @[u8], size: i32) {
+machine Main::observe_ground_body(@mutable self, source: @[u8], size: i32, groups: i32) {
     self.compiler.parser.parse_view(source[0..size]);
     self.compiler.build.checking_scope = 1;
     self.compiler.build.is_application = 1;
@@ -127,6 +128,8 @@ machine Main::observe_optimization_body(@mutable self, source: @[u8], size: i32)
     self.compiler.build.registration_count = 0;
     self.compiler.build.service_count = 0;
     self.compiler.reset_build_optimizations();
+    self.compiler.build.test_group_count = 0;
+    self.compiler.build.first_test_formation = -1;
     self.compiler.parser.sources.packages[0].name.start = size;
     self.compiler.parser.sources.packages[0].name.end = source.len;
     transition self.compiler.parser.status {
@@ -165,6 +168,9 @@ machine Main::observe_optimization_body(@mutable self, source: @[u8], size: i32)
     }
     machine publish(result: i32) {
         self.observe_word(result);
+        transition groups { 1 -> self.observe_test_group_requests() _ -> optimizations() }
+    }
+    machine optimizations() {
         self.observe_word(self.compiler.build.name.end);
         self.observe_word(self.compiler.build.registration_count);
         self.observe_word(self.compiler.build.first_optimization);
@@ -178,4 +184,26 @@ machine Main::observe_optimization_body(@mutable self, source: @[u8], size: i32)
         transition self.compiler.build.optimization_selected[tag] { 1 -> publish_tag(tag) _ -> tags(tag + 1) }
     }
     machine publish_tag(tag: i32) { self.observe_word(tag); transition true { true -> tags(tag + 1) } }
+}
+
+machine Main::observe_test_group_requests(@mutable self) {
+    self.observe_word(self.compiler.build.test_group_count);
+    transition true { true -> next(0) }
+    machine next(index: i32) {
+        transition index < self.compiler.build.test_group_count {
+            true -> selected(index, self.compiler.build.test_groups[index])
+            _ -> return
+        }
+    }
+    machine selected(index: i32, event: GroundTestGroupRequest) {
+        self.observe_word(event.author.start);
+        self.observe_word(event.author.end);
+        self.observe_word(event.site.start);
+        self.observe_word(event.site.end);
+        self.observe_word(event.requirement.start);
+        self.observe_word(event.requirement.end);
+        self.observe_word(event.adapter.start);
+        self.observe_word(event.adapter.end);
+        transition true { true -> next(index + 1) }
+    }
 }
