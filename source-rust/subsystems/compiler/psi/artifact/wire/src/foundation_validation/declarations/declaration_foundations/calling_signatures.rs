@@ -94,6 +94,7 @@ fn validate_census(module: &TerminalModule) -> Result<(), CodecError> {
             .map(|row| row.id),
         "declaration ABI applications",
     )?;
+    let mut operands = Vec::new();
     for row in &module.interfaces.calling_abi_signatures {
         if row
             .physical_owner
@@ -114,7 +115,17 @@ fn validate_census(module: &TerminalModule) -> Result<(), CodecError> {
                 "declaration ABI lost its declaring application",
             ),
         )?;
-        let mut operands = Vec::with_capacity(row.operands.len());
+        if row
+            .operands
+            .windows(2)
+            .any(|pair| pair[0].ordinal >= pair[1].ordinal)
+        {
+            return malformed(
+                "declaration ABI application key differs from its complete static operands",
+            );
+        }
+        operands.clear();
+        operands.reserve(row.operands.len());
         for operand in &row.operands {
             let identity = module
                 .identities
@@ -125,15 +136,11 @@ fn validate_census(module: &TerminalModule) -> Result<(), CodecError> {
                 ))?;
             operands.push((operand.ordinal, operand.kind, identity));
         }
-        if row
-            .operands
-            .windows(2)
-            .any(|pair| pair[0].ordinal >= pair[1].ordinal)
-            || semantic_vocabulary::CallingSignatureId::for_application(
-                requirement,
-                application,
-                operands,
-            ) != row.id
+        if semantic_vocabulary::CallingSignatureId::for_application(
+            requirement,
+            application,
+            operands.iter().copied(),
+        ) != row.id
         {
             return malformed(
                 "declaration ABI application key differs from its complete static operands",
@@ -156,14 +163,6 @@ fn validate_census(module: &TerminalModule) -> Result<(), CodecError> {
         };
         if application.is_empty()
             || storage.parameters.len() != storage.telescope.parameters.len()
-            || storage.parameters.iter().any(|parameter| {
-                module.structural_type(parameter.structural_type).is_none()
-                    && !(parameter.access != StructuralAccess::Owned
-                        && parameter.callback_backing.is_none()
-                        && module
-                            .foreign_reference_descriptor(parameter.structural_type)
-                            .is_some())
-            })
             || storage
                 .result
                 .is_some_and(|identity| module.structural_type(identity).is_none())
@@ -172,31 +171,40 @@ fn validate_census(module: &TerminalModule) -> Result<(), CodecError> {
         }
         for parameter in &storage.parameters {
             let backing = parameter.structural_type;
-            match parameter.callback_backing {
-                Some(actual) if actual == backing && module.structural_type(actual).is_some() => {}
-                None if parameter.access != StructuralAccess::Owned
-                    && module.structural_type(backing).is_none()
-                    && module
-                        .types
-                        .structural_referents
-                        .iter()
-                        .any(|row| row.id == backing && row.abstract_opaque) => {}
-                _ => {
+            if module.structural_type(backing).is_some() {
+                if parameter.callback_backing != Some(backing) {
+                    return malformed(
+                        "declaration ABI substitutes or omits its complete callback backing",
+                    );
+                }
+            } else {
+                if parameter.access == StructuralAccess::Owned
+                    || parameter.callback_backing.is_some()
+                    || module.foreign_reference_descriptor(backing).is_none()
+                {
+                    return malformed("declaration ABI storage lost an exact type or formal");
+                }
+                if !module
+                    .types
+                    .structural_referents
+                    .iter()
+                    .any(|row| row.id == backing && row.abstract_opaque)
+                {
                     return malformed(
                         "declaration ABI substitutes or omits its complete callback backing",
                     );
                 }
             }
         }
-        let required = row
+        if !row
             .formals
             .iter()
             .filter(|formal| formal.callback.is_none())
-            .collect::<Vec<_>>();
-        if required.len() != row.operands.len()
-            || required.iter().zip(&row.operands).any(|(formal, actual)| {
-                formal.ordinal != actual.ordinal || formal.kind != actual.kind
-            })
+            .map(|formal| (formal.ordinal, formal.kind))
+            .eq(row
+                .operands
+                .iter()
+                .map(|actual| (actual.ordinal, actual.kind)))
         {
             return malformed("declaration ABI omits or substitutes a non-callback static operand");
         }
@@ -209,22 +217,23 @@ fn validate_census(module: &TerminalModule) -> Result<(), CodecError> {
             let Some(callback) = formal.callback else {
                 continue;
             };
-            if storage
-                .telescope
-                .binders
-                .iter()
-                .filter(|binder| binder.binder == callback)
-                .count()
-                != 1
-            {
+            let mut matched = 0usize;
+            let mut wrong_ordinal = false;
+            for binder in &storage.telescope.binders {
+                if binder.binder == callback {
+                    matched += 1;
+                    if usize::try_from(binder.static_machine_ordinal).ok() != Some(machine_ordinal)
+                    {
+                        wrong_ordinal = true;
+                    }
+                }
+            }
+            if matched != 1 {
                 return malformed(
                     "declaration ABI generic callback formal lost its universal binder",
                 );
             }
-            if storage.telescope.binders.iter().any(|binder| {
-                binder.binder == callback
-                    && usize::try_from(binder.static_machine_ordinal).ok() != Some(machine_ordinal)
-            }) {
+            if wrong_ordinal {
                 return malformed(
                     "declaration ABI callback binder has the wrong declared machine ordinal",
                 );
@@ -373,11 +382,6 @@ fn validate_telescope(
     module: &TerminalModule,
     telescope: &CallingSignatureTelescope,
 ) -> Result<(), CodecError> {
-    let mut positions =
-        Vec::with_capacity(telescope.parameters.len() + telescope.direct_callbacks.len());
-    for formal in &telescope.parameters {
-        positions.push((formal.native_ordinal, formal.identity));
-    }
     if telescope
         .parameters
         .windows(2)
@@ -407,6 +411,25 @@ fn validate_telescope(
             return malformed("callback binder substitutes another requirement identity");
         }
     }
+    if telescope.direct_callbacks.is_empty() {
+        for (ordinal, formal) in telescope.parameters.iter().enumerate() {
+            if usize::try_from(formal.native_ordinal).ok() != Some(ordinal)
+                || telescope.parameters[..ordinal]
+                    .iter()
+                    .any(|prior| prior.identity == formal.identity)
+            {
+                return malformed(
+                    "calling telescope repeats or omits a native formal identity or position",
+                );
+            }
+        }
+        return Ok(());
+    }
+    let mut positions =
+        Vec::with_capacity(telescope.parameters.len() + telescope.direct_callbacks.len());
+    for formal in &telescope.parameters {
+        positions.push((formal.native_ordinal, formal.identity));
+    }
     for callback in &telescope.direct_callbacks {
         if !telescope.binders.iter().any(|binder| {
             binder.binder == callback.binder && binder.requirement == callback.requirement
@@ -415,7 +438,7 @@ fn validate_telescope(
         }
         positions.push((callback.native_ordinal, callback.identity));
     }
-    positions.sort_by_key(|(position, _)| *position);
+    positions.sort_unstable_by_key(|(position, _)| *position);
     for (ordinal, (position, identity)) in positions.iter().enumerate() {
         if usize::try_from(*position).ok() != Some(ordinal)
             || positions[..ordinal]
