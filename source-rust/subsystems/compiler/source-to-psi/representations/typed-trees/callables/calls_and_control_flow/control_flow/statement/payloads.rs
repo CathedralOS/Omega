@@ -10,8 +10,11 @@ impl TypedTreeTables {
         statements: HandleSpan<StatementNode>,
         expressions: &mut Vec<crate::source_state::types::TypeExpressionCopy>,
     ) -> HandleSpan<StatementNode> {
+        if statements.is_empty() {
+            return HandleSpan::empty();
+        }
         let source = &source_tables.statement_table;
-        let mut copied = Vec::new();
+        let mut copied = Vec::with_capacity(statements.len());
         let mut assembly_blocks = Vec::new();
         let mut operand_captures = Vec::new();
 
@@ -19,15 +22,20 @@ impl TypedTreeTables {
             let statement = match statement {
                 StatementNode::Assembly(AssemblyControlPoint::Entry(handle)) => {
                     let target = self.statement_table.copy_assembly_from(source, *handle);
-                    let primitives: Vec<_> = source
-                        .expression_handles(source.assembly(*handle).primitives)
-                        .iter()
-                        .map(|expression| {
-                            self.expression_table
-                                .copy_from(&source_tables.expression_table, *expression)
-                        })
-                        .collect();
-                    let primitives = self.statement_table.insert_expression_handles(primitives);
+                    let source_primitives = source.assembly(*handle).primitives;
+                    let primitives = if source_primitives.is_empty() {
+                        HandleSpan::empty()
+                    } else {
+                        let primitives: Vec<_> = source
+                            .expression_handles(source_primitives)
+                            .iter()
+                            .map(|expression| {
+                                self.expression_table
+                                    .copy_from(&source_tables.expression_table, *expression)
+                            })
+                            .collect();
+                        self.statement_table.insert_expression_handles(primitives)
+                    };
                     self.statement_table.assembly_mut(target).primitives = primitives;
                     let mut scratch = self.statement_table.assembly(target).scratch;
                     for expression in &mut scratch {
@@ -72,20 +80,32 @@ impl TypedTreeTables {
                     })
                 }
                 StatementNode::Call(call) => {
-                    let receiver = self
-                        .statement_table
-                        .name_path_members
-                        .insert_many(source.name_path_members(call.receiver).iter().cloned());
+                    let receiver = if call.receiver.is_empty() {
+                        HandleSpan::empty()
+                    } else {
+                        self.statement_table
+                            .name_path_members
+                            .insert_many(source.name_path_members(call.receiver).iter().cloned())
+                    };
                     let (arguments, captures, authored_machine_application) =
                         self.expression_table.copy_call_operands_from(
                             &source_tables.expression_table,
                             source.expression_handles(call.arguments),
                             call.authored_machine_application,
                         );
-                    let arguments = self.statement_table.insert_expression_handles(
-                        self.expression_table.expression_handles(arguments).to_vec(),
-                    );
-                    operand_captures.push((copied.len(), source_handle, captures));
+                    let arguments = if arguments.is_empty() {
+                        HandleSpan::empty()
+                    } else {
+                        self.statement_table.insert_expression_handles(
+                            self.expression_table
+                                .expression_handles(arguments)
+                                .iter()
+                                .copied(),
+                        )
+                    };
+                    if !captures.is_empty() {
+                        operand_captures.push((copied.len(), source_handle, captures));
+                    }
                     let reflected_field_origin =
                         call.reflected_field_origin.as_ref().map(|origin| {
                             let query = self
@@ -221,17 +241,31 @@ impl TypedTreeTables {
                                 .copy_from(&source_tables.expression_table, guard),
                         ),
                     };
-                    let patterns = source
-                        .transition_patterns(transition.patterns)
-                        .iter()
-                        .map(|pattern| {
-                            self.expression_table.copy_transition_pattern_from(
-                                &source_tables.expression_table,
-                                *pattern,
-                            )
-                        })
-                        .collect::<Vec<_>>();
-                    let patterns = self.statement_table.insert_transition_patterns(patterns);
+                    let patterns = if transition.patterns.is_empty() {
+                        HandleSpan::empty()
+                    } else {
+                        let patterns = source
+                            .transition_patterns(transition.patterns)
+                            .iter()
+                            .map(|pattern| {
+                                self.expression_table.copy_transition_pattern_from(
+                                    &source_tables.expression_table,
+                                    *pattern,
+                                )
+                            })
+                            .collect::<Vec<_>>();
+                        self.statement_table.insert_transition_patterns(patterns)
+                    };
+                    let proof_selectors = if transition.proof_selectors.is_empty() {
+                        HandleSpan::empty()
+                    } else {
+                        self.statement_table.outcome_proof_selectors.insert_many(
+                            source
+                                .outcome_proof_selectors(transition.proof_selectors)
+                                .iter()
+                                .cloned(),
+                        )
+                    };
                     StatementNode::Transition(TableTransition {
                         patterns,
                         target,
@@ -240,12 +274,7 @@ impl TypedTreeTables {
                         has_row_guard: transition.has_row_guard,
                         subject_count: transition.subject_count,
                         ends_dispatch: transition.ends_dispatch,
-                        proof_selectors: self.statement_table.outcome_proof_selectors.insert_many(
-                            source
-                                .outcome_proof_selectors(transition.proof_selectors)
-                                .iter()
-                                .cloned(),
-                        ),
+                        proof_selectors,
                         exit: transition.exit,
                         source_span: transition.source_span,
                     })
@@ -255,19 +284,21 @@ impl TypedTreeTables {
         }
 
         let copied = self.statement_table.insert_statements(copied);
-        let handles = copied.handles().collect::<Vec<_>>();
         for (position, source, captures) in operand_captures {
             self.expression_table.rebind_statement_operand_captures(
                 &captures,
                 source,
-                handles[position],
+                copied.handle_at(position as u32),
             );
         }
         // A copied block value still names the source's
         // statements; give it a copy of its own.
-        for handle in handles {
-            let statement = self.statement_table.statement(handle).clone();
-            for block in self.statement_blocks(&statement) {
+        for handle in copied.handles() {
+            let statement = self.statement_table.statement(handle);
+            if matches!(statement, StatementNode::Assembly(_)) {
+                continue;
+            }
+            for block in self.statement_blocks(statement) {
                 let crate::source_state::expression::ExpressionNode::Block(found) =
                     *self.expression_table.expression(block)
                 else {
@@ -292,17 +323,72 @@ impl TypedTreeTables {
         statements: HandleSpan<StatementNode>,
         symbols: impl Into<crate::source_state::SymbolRebinding<'scope>>,
     ) {
+        if statements.is_empty() {
+            return;
+        }
+        enum RemapWork {
+            Skip,
+            AssemblyEntry(Handle<AssemblyControlFlow>),
+            AssemblyFact(Handle<ProofFact>),
+            Assignment(ExpressionHandle, ExpressionHandle),
+            Call {
+                runtime_call: Option<crate::source_state::callable_values::RuntimeCallBinding>,
+                authored_machine_application:
+                    crate::source_state::static_applications::StaticMachineApplicationHandle,
+                arguments: HandleSpan<ExpressionHandle>,
+            },
+            Expression(ExpressionHandle),
+            LocalData {
+                reflected_query_origin: Option<StatementHandle>,
+                type_reference: crate::source_state::types::TypeReferenceHandle,
+                initial_value: ExpressionHandle,
+                pattern_fields: HandleSpan<crate::source_state::expression::TableMatchField>,
+            },
+            Transition {
+                patterns: HandleSpan<TransitionPattern>,
+                target: TransitionTargetHandle,
+                continuation: TransitionTargetHandle,
+                guard: TransitionGuardNode,
+            },
+        }
         let symbols = symbols.into();
-        let statement_handles: Vec<_> = statements.handles().collect();
-        for handle in statement_handles {
-            let statement = self.statement_table.statement(handle).clone();
-            match statement {
+        for handle in statements.handles() {
+            let work = match self.statement_table.statement(handle) {
                 StatementNode::Assembly(AssemblyControlPoint::Entry(graph)) => {
-                    let primitives = self
-                        .statement_table
-                        .expression_handles(self.statement_table.assembly(graph).primitives)
-                        .to_vec();
-                    for expression in primitives {
+                    RemapWork::AssemblyEntry(*graph)
+                }
+                StatementNode::Assembly(AssemblyControlPoint::Label(_)) => RemapWork::Skip,
+                StatementNode::AssemblyFact(fact) => RemapWork::AssemblyFact(fact.fact),
+                StatementNode::Assignment(assignment) => {
+                    RemapWork::Assignment(assignment.target, assignment.value)
+                }
+                StatementNode::Call(call) => RemapWork::Call {
+                    runtime_call: call.runtime_call,
+                    authored_machine_application: call.authored_machine_application,
+                    arguments: call.arguments,
+                },
+                StatementNode::Expression(expression)
+                | StatementNode::Evaluate { expression, .. } => RemapWork::Expression(*expression),
+                StatementNode::LocalData(local) => RemapWork::LocalData {
+                    reflected_query_origin: local.reflected_query_origin,
+                    type_reference: local.type_reference,
+                    initial_value: local.initial_value,
+                    pattern_fields: local.pattern_fields,
+                },
+                StatementNode::Transition(transition) => RemapWork::Transition {
+                    patterns: transition.patterns,
+                    target: transition.target,
+                    continuation: transition.continuation,
+                    guard: transition.guard,
+                },
+            };
+            match work {
+                RemapWork::Skip => continue,
+                RemapWork::AssemblyEntry(graph) => {
+                    let primitives_span = self.statement_table.assembly(graph).primitives;
+                    for offset in 0..primitives_span.len() {
+                        let expression =
+                            self.statement_table.expression_handles(primitives_span)[offset];
                         self.expression_table.remap_symbols_in(expression, symbols);
                     }
                     for expression in self.statement_table.assembly(graph).scratch {
@@ -310,22 +396,30 @@ impl TypedTreeTables {
                             self.expression_table.remap_symbols_in(expression, symbols);
                         }
                     }
+                    continue;
                 }
-                StatementNode::Assembly(AssemblyControlPoint::Label(_)) => {}
-                StatementNode::AssemblyFact(fact) => {
-                    self.remap_proof_fact_symbols(fact.fact, symbols);
+                RemapWork::AssemblyFact(fact) => {
+                    self.remap_proof_fact_symbols(fact, symbols);
                 }
-                StatementNode::Assignment(assignment) => {
-                    self.expression_table
-                        .remap_symbols_in(assignment.target, symbols);
-                    self.expression_table
-                        .remap_symbols_in(assignment.value, symbols);
+                RemapWork::Assignment(target, value) => {
+                    self.expression_table.remap_symbols_in(target, symbols);
+                    self.expression_table.remap_symbols_in(value, symbols);
                 }
-                StatementNode::Call(call) => {
-                    if let Some(binding) = &call.runtime_call {
+                RemapWork::Call {
+                    runtime_call,
+                    authored_machine_application,
+                    arguments,
+                } => {
+                    if let Some(binding) = &runtime_call {
                         self.remap_runtime_callable_binding_symbols_in(binding, symbols);
                     }
-                    let reflected_field_origin = call.reflected_field_origin.map(|mut origin| {
+                    let mut reflected_field_origin = self
+                        .statement_table
+                        .call_mut(handle)
+                        .expect("validated call statement")
+                        .reflected_field_origin
+                        .take();
+                    if let Some(origin) = &mut reflected_field_origin {
                         self.remap_statement_symbols(
                             HandleSpan::from_parts(origin.query, 1),
                             symbols,
@@ -334,15 +428,11 @@ impl TypedTreeTables {
                             &mut origin.callback,
                             symbols.authored(),
                         );
-                        origin
-                    });
+                    }
                     self.expression_table
-                        .remap_static_application(call.authored_machine_application, symbols);
-                    for argument in self
-                        .statement_table
-                        .expression_handles(call.arguments)
-                        .to_vec()
-                    {
+                        .remap_static_application(authored_machine_application, symbols);
+                    for offset in 0..arguments.len() {
+                        let argument = self.statement_table.expression_handles(arguments)[offset];
                         self.expression_table.remap_symbols_in(argument, symbols);
                     }
                     let current = self
@@ -365,14 +455,14 @@ impl TypedTreeTables {
                             symbols.execution(),
                         );
                     }
-                    let mut arguments = std::mem::take(
+                    let mut machine_arguments = std::mem::take(
                         &mut self
                             .statement_table
                             .call_mut(handle)
                             .expect("validated call statement")
                             .machine_arguments,
                     );
-                    for argument in &mut arguments {
+                    for argument in &mut machine_arguments {
                         self.expression_table
                             .remap_static_argument_symbols(argument, symbols.execution());
                     }
@@ -380,24 +470,28 @@ impl TypedTreeTables {
                         .statement_table
                         .call_mut(handle)
                         .expect("validated call statement");
-                    current.machine_arguments = arguments;
+                    current.machine_arguments = machine_arguments;
                     current.installed_interrupt_operation = request;
                     current.reflected_field_origin = reflected_field_origin;
                 }
-                StatementNode::Expression(expression)
-                | StatementNode::Evaluate { expression, .. } => {
+                RemapWork::Expression(expression) => {
                     self.expression_table.remap_symbols_in(expression, symbols);
                 }
-                StatementNode::LocalData(local) => {
-                    if let Some(query) = local.reflected_query_origin {
+                RemapWork::LocalData {
+                    reflected_query_origin,
+                    type_reference,
+                    initial_value,
+                    pattern_fields,
+                } => {
+                    if let Some(query) = reflected_query_origin {
                         self.remap_statement_symbols(HandleSpan::from_parts(query, 1), symbols);
                     }
-                    self.remap_type_reference_symbols_in(local.type_reference, symbols);
+                    self.remap_type_reference_symbols_in(type_reference, symbols);
                     self.expression_table
-                        .remap_symbols_in(local.initial_value, symbols);
+                        .remap_symbols_in(initial_value, symbols);
                     // A resolved record pattern names its record
                     // and fields by symbol, as an arm's pattern does.
-                    for row in local.pattern_fields.handles() {
+                    for row in pattern_fields.handles() {
                         let row = self.expression_table.match_field_mut(row);
                         if row.field_symbol.is_valid() {
                             row.field_symbol = remapped(row.field_symbol, symbols);
@@ -412,12 +506,14 @@ impl TypedTreeTables {
                         current.pattern_subject = remapped(current.pattern_subject, symbols);
                     }
                 }
-                StatementNode::Transition(transition) => {
-                    for retained in self
-                        .statement_table
-                        .transition_patterns(transition.patterns)
-                        .to_vec()
-                    {
+                RemapWork::Transition {
+                    patterns,
+                    target,
+                    continuation,
+                    guard,
+                } => {
+                    for offset in 0..patterns.len() {
+                        let retained = self.statement_table.transition_patterns(patterns)[offset];
                         self.expression_table
                             .remap_symbols_in(retained.subject, symbols);
                         for expression in [
@@ -427,39 +523,39 @@ impl TypedTreeTables {
                         ] {
                             self.expression_table.remap_symbols_in(expression, symbols);
                         }
-                        for handle in retained.pattern.fields.handles() {
-                            let field = self.expression_table.match_fields(retained.pattern.fields)
-                                [(handle.arena_index()
-                                    - retained.pattern.fields.start().arena_index())
-                                    as usize]
-                                .clone();
-                            if let crate::source_state::expression::MatchFieldAction::Equal(value) =
-                                field.action
-                            {
+                        for field_handle in retained.pattern.fields.handles() {
+                            let equal_value = {
+                                let field = self.expression_table.match_field_mut(field_handle);
+                                field.field_symbol = remapped(field.field_symbol, symbols);
+                                match field.action {
+                                    crate::source_state::expression::MatchFieldAction::Equal(
+                                        value,
+                                    ) => Some(value),
+                                    _ => None,
+                                }
+                            };
+                            if let Some(value) = equal_value {
                                 self.expression_table.remap_symbols_in(value, symbols);
                             }
-                            self.expression_table.match_field_mut(handle).field_symbol =
-                                remapped(field.field_symbol, symbols);
                         }
                     }
 
                     self.statement_table.remap_transition_target_symbols(
-                        transition.target,
+                        target,
                         &mut self.expression_table,
                         symbols,
                     );
                     self.statement_table.remap_transition_target_symbols(
-                        transition.continuation,
+                        continuation,
                         &mut self.expression_table,
                         symbols,
                     );
-                    if let TransitionGuardNode::When(guard) = transition.guard {
+                    if let TransitionGuardNode::When(guard) = guard {
                         self.expression_table.remap_symbols_in(guard, symbols);
                     }
                 }
             }
-            let statement = self.statement_table.statement(handle).clone();
-            for block in self.statement_blocks(&statement) {
+            for block in self.statement_blocks(self.statement_table.statement(handle)) {
                 if let crate::source_state::expression::ExpressionNode::Block(found) =
                     *self.expression_table.expression(block)
                 {
@@ -573,34 +669,45 @@ impl TypedTreeTables {
                 membership.value = self
                     .expression_table
                     .copy_from(&source.expression_table, membership.value);
-                membership.domain = self.domain_path_members.insert_many(
-                    source
-                        .domain_path_members
-                        .span_or_empty(membership.domain)
+                membership.domain = if membership.domain.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    self.domain_path_members.insert_many(
+                        source
+                            .domain_path_members
+                            .span_or_empty(membership.domain)
+                            .iter()
+                            .cloned(),
+                    )
+                };
+                membership.domain_arguments = if membership.domain_arguments.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let arguments = source
+                        .type_reference_table
+                        .type_reference_handles(membership.domain_arguments)
                         .iter()
-                        .cloned(),
-                );
-                let arguments = source
-                    .type_reference_table
-                    .type_reference_handles(membership.domain_arguments)
-                    .iter()
-                    .map(|argument| self.copy_type_reference_from(source, *argument))
-                    .collect::<Vec<_>>();
-                membership.domain_arguments = self
-                    .type_reference_table
-                    .insert_type_reference_handles(arguments);
+                        .map(|argument| self.copy_type_reference_from(source, *argument))
+                        .collect::<Vec<_>>();
+                    self.type_reference_table
+                        .insert_type_reference_handles(arguments)
+                };
             }
             ProofFact::Proposition(application) => {
-                let arguments = source
-                    .expression_table
-                    .expression_handles(application.arguments)
-                    .iter()
-                    .map(|argument| {
-                        self.expression_table
-                            .copy_from(&source.expression_table, *argument)
-                    })
-                    .collect::<Vec<_>>();
-                application.arguments = self.expression_table.insert_expression_handles(arguments);
+                application.arguments = if application.arguments.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let arguments = source
+                        .expression_table
+                        .expression_handles(application.arguments)
+                        .iter()
+                        .map(|argument| {
+                            self.expression_table
+                                .copy_from(&source.expression_table, *argument)
+                        })
+                        .collect::<Vec<_>>();
+                    self.expression_table.insert_expression_handles(arguments)
+                };
             }
         }
         let copied = self.proof_facts.insert(fact);
@@ -618,40 +725,35 @@ impl TypedTreeTables {
         handle: Handle<ProofFact>,
         symbols: crate::source_state::SymbolRebinding<'_>,
     ) {
-        match self.proof_facts.get(handle) {
+        let mut membership_domain_arguments = HandleSpan::empty();
+        match self.proof_facts.get_mut(handle) {
             ProofFact::Expression(expression) => {
-                self.expression_table.remap_symbols_in(*expression, symbols);
+                let expression = *expression;
+                self.expression_table.remap_symbols_in(expression, symbols);
             }
             ProofFact::Membership(membership) => {
                 let value = membership.value;
+                membership.domain_symbol = remapped(membership.domain_symbol, symbols);
+                membership_domain_arguments = membership.domain_arguments;
                 self.expression_table.remap_symbols_in(value, symbols);
             }
             ProofFact::Proposition(application) => {
                 let arguments = application.arguments;
+                application.proposition = remapped(application.proposition, symbols);
+                for argument in &mut application.binder_arguments {
+                    argument.symbol = remapped(argument.symbol, symbols.authored());
+                }
                 for offset in 0..arguments.len() {
                     let expression = self.expression_table.expression_handles(arguments)[offset];
                     self.expression_table.remap_symbols_in(expression, symbols);
                 }
             }
         }
-        match self.proof_facts.get_mut(handle) {
-            ProofFact::Expression(_) => {}
-            ProofFact::Membership(membership) => {
-                membership.domain_symbol = remapped(membership.domain_symbol, symbols);
-                for argument in self
-                    .type_reference_table
-                    .type_reference_handles(membership.domain_arguments)
-                    .to_vec()
-                {
-                    self.remap_type_reference_symbols_in(argument, symbols);
-                }
-            }
-            ProofFact::Proposition(application) => {
-                application.proposition = remapped(application.proposition, symbols);
-                for argument in &mut application.binder_arguments {
-                    argument.symbol = remapped(argument.symbol, symbols.authored());
-                }
-            }
+        for offset in 0..membership_domain_arguments.len() {
+            let argument = self
+                .type_reference_table
+                .type_reference_handles(membership_domain_arguments)[offset];
+            self.remap_type_reference_symbols_in(argument, symbols);
         }
     }
 }

@@ -1,0 +1,151 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/statement_payloads_and_instances/`.
+
+use statement_payloads_and_instances.omg as spi;
+
+public trait StatementPayloadsAndInstancesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_assembly_edges_and_gating()
+    satisfies StatementPayloadsAndInstancesTests::run
+    crashes? Trap
+    terminates?
+{
+    let src_edges: [|spi|::AssemblyBlockEdge; 3] = [
+        |spi|::AssemblyBlockEdge {
+            exit_kind: |spi|::EXIT_JUMP,
+            target_block_id: 12u32,
+            when_set: false
+        },
+        |spi|::AssemblyBlockEdge {
+            exit_kind: |spi|::EXIT_ZERO_FLAG,
+            target_block_id: 10u32,
+            when_set: true
+        },
+        |spi|::AssemblyBlockEdge {
+            exit_kind: |spi|::EXIT_RETURN,
+            target_block_id: 0u32,
+            when_set: false
+        }
+    ];
+    mutable dst_edges: [|spi|::AssemblyBlockEdge; 3] = [
+        |spi|::AssemblyBlockEdge { exit_kind: 0u8, target_block_id: 0u32, when_set: false },
+        |spi|::AssemblyBlockEdge { exit_kind: 0u8, target_block_id: 0u32, when_set: false },
+        |spi|::AssemblyBlockEdge { exit_kind: 0u8, target_block_id: 0u32, when_set: false }
+    ];
+    let ok_res: |spi|::RemapAssemblyResult = |spi|::remap_assembly_block_edges(@src_edges[..], 10u32, 50u32, @mutable dst_edges[..]);
+    let t0: u32 = dst_edges[0].target_block_id;
+    let t1: u32 = dst_edges[1].target_block_id;
+    let w1: bool = dst_edges[1].when_set;
+    let e2: u8 = dst_edges[2].exit_kind;
+
+    let bad_edges: [|spi|::AssemblyBlockEdge; 1] = [|spi|::AssemblyBlockEdge { exit_kind: |spi|::EXIT_JUMP, target_block_id: 99u32, when_set: false }];
+    mutable bad_dst: [|spi|::AssemblyBlockEdge; 1] = [|spi|::AssemblyBlockEdge { exit_kind: 0u8, target_block_id: 0u32, when_set: false }];
+    let bad_res: |spi|::RemapAssemblyResult = |spi|::remap_assembly_block_edges(@bad_edges[..], 10u32, 50u32, @mutable bad_dst[..]);
+
+    let gating_ok: bool = !|spi|::statement_may_contain_blocks(|spi|::STMT_ASSEMBLY_ENTRY) && !|spi|::statement_may_contain_blocks(|spi|::STMT_ASSEMBLY_LABEL)
+        && |spi|::statement_may_contain_blocks(|spi|::STMT_CALL) && |spi|::statement_may_contain_blocks(|spi|::STMT_LOCAL_DATA) && |spi|::statement_may_contain_blocks(|spi|::STMT_TRANSITION);
+
+    require_true(ok_res.status == |spi|::STATUS_OK && ok_res.count == 3u64 && t0 == 52u32 && t1 == 50u32 && w1 && e2 == |spi|::EXIT_RETURN && bad_res.status == |spi|::STATUS_ERR_INVALID_TARGET
+        && gating_ok);
+}
+
+machine test_entry_and_instance_walks()
+    satisfies StatementPayloadsAndInstancesTests::run
+    crashes? Trap
+    terminates?
+{
+    let src_states: [u32; 2] = [101u32, 102u32];
+    let inst_states: [u32; 2] = [201u32, 202u32];
+    let corr_ok: [|spi|::StateCorrespondence; 2] = [
+        |spi|::StateCorrespondence { template_state: 101u32, instance_state: 201u32 },
+        |spi|::StateCorrespondence { template_state: 102u32, instance_state: 202u32 }
+    ];
+    let resolved_ok: |spi|::EntryTemplateResult = |spi|::resolve_entry_template(@src_states[..], @inst_states[..], @corr_ok[..], 202u32);
+
+    let corr_dup: [|spi|::StateCorrespondence; 2] = [
+        |spi|::StateCorrespondence { template_state: 101u32, instance_state: 201u32 },
+        |spi|::StateCorrespondence { template_state: 102u32, instance_state: 201u32 }
+    ];
+    let resolved_dup: |spi|::EntryTemplateResult = |spi|::resolve_entry_template(@src_states[..], @inst_states[..], @corr_dup[..], 201u32);
+
+    let corr_foreign: [|spi|::StateCorrespondence; 2] = [
+        |spi|::StateCorrespondence { template_state: 999u32, instance_state: 201u32 },
+        |spi|::StateCorrespondence { template_state: 102u32, instance_state: 202u32 }
+    ];
+    let resolved_foreign: |spi|::EntryTemplateResult = |spi|::resolve_entry_template(@src_states[..], @inst_states[..], @corr_foreign[..], 201u32);
+
+    // Two-step instantiation chain: machine 30 -> 20 -> 10 (states 301 -> 201 -> 101).
+    let receipts: [|spi|::InstantiationReceipt; 2] = [
+        |spi|::InstantiationReceipt {
+            instance_symbol: 30u32,
+            template_symbol: 20u32,
+            lexical_owner: 20u32,
+            states_start: 0u64,
+            states_len: 1u64
+        },
+        |spi|::InstantiationReceipt {
+            instance_symbol: 20u32,
+            template_symbol: 10u32,
+            lexical_owner: 20u32,
+            states_start: 1u64,
+            states_len: 1u64
+        }
+    ];
+    let all_corr: [|spi|::StateCorrespondence; 2] = [
+        |spi|::StateCorrespondence { template_state: 201u32, instance_state: 301u32 },
+        |spi|::StateCorrespondence { template_state: 101u32, instance_state: 201u32 }
+    ];
+    mutable visited: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let chain_match: bool = |spi|::verify_instantiated_state_matches(@receipts[..], @all_corr[..], 30u32, 10u32, 101u32, 301u32, @mutable visited[..]);
+    let chain_mismatch: bool = !|spi|::verify_instantiated_state_matches(@receipts[..], @all_corr[..], 30u32, 10u32, 102u32, 301u32, @mutable visited[..]);
+
+    // Enclosing frame walk: 30 -> 20 (self-owned terminal), and non-instantiated 99 -> 0 frames.
+    mutable frames_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let walk_chain: |spi|::FrameWalkResult = |spi|::walk_enclosing_frames(@receipts[..], 30u32, @mutable frames_out[..]);
+    let f0: u32 = frames_out[0];
+    let f1: u32 = frames_out[1];
+    mutable none_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let walk_none: |spi|::FrameWalkResult = |spi|::walk_enclosing_frames(@receipts[..], 99u32, @mutable none_out[..]);
+
+    // Cycle refusal: 40 -> 41 -> 40.
+    let cyclic: [|spi|::InstantiationReceipt; 2] = [
+        |spi|::InstantiationReceipt {
+            instance_symbol: 40u32,
+            template_symbol: 41u32,
+            lexical_owner: 41u32,
+            states_start: 0u64,
+            states_len: 0u64
+        },
+        |spi|::InstantiationReceipt {
+            instance_symbol: 41u32,
+            template_symbol: 40u32,
+            lexical_owner: 40u32,
+            states_start: 0u64,
+            states_len: 0u64
+        }
+    ];
+    mutable cyc_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let walk_cycle: |spi|::FrameWalkResult = |spi|::walk_enclosing_frames(@cyclic[..], 40u32, @mutable cyc_out[..]);
+
+    require_true(resolved_ok.status == |spi|::STATUS_OK && resolved_ok.template_state == 102u32 && resolved_dup.status == |spi|::STATUS_ERR_NON_UNIQUE_ENTRY
+        && resolved_foreign.status == |spi|::STATUS_ERR_FOREIGN_STATE && chain_match && chain_mismatch && walk_chain.status == |spi|::STATUS_OK
+        && walk_chain.count == 2u64 && f0 == 30u32 && f1 == 20u32 && walk_none.status == |spi|::STATUS_OK && walk_none.count == 0u64 && walk_cycle.status == |spi|::STATUS_ERR_CYCLE);
+}

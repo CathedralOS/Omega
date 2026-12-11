@@ -1,0 +1,8 @@
+use statement_payloads_and_instances_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_statement_payloads_and_instances" };
+    _ = builder.tests.group::<|tests|::StatementPayloadsAndInstancesTests::run>();
+}
