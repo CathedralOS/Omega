@@ -1,0 +1,510 @@
+// Port of Stage 06 `effects/operational.rs` (`has_reachable_normal_return`,
+// `compute_machine_must`) and `effects/ceilings.rs` (`well_formed_reach` /
+// `service_row`) using 2-bit must-effect masks and flat CSR tables.
+
+public const MUST_NONE: u8 = 0u8;
+public const MUST_SUSPEND: u8 = 1u8;
+public const MUST_BLOCK: u8 = 2u8;
+public const MUST_BOTH: u8 = 3u8;
+
+public const REACH_OK: u8 = 0u8;
+public const REACH_ERR_NOT_INCREASING: u8 = 1u8;
+public const REACH_ERR_UNDECLARED: u8 = 2u8;
+public const REACH_ERR_OMITS_PARENT: u8 = 3u8;
+
+public data OpEffectBlock [copy] {
+    is_return: bool;
+    // Bit 0: block ops/edge guarantee suspend; Bit 1: guarantee block.
+    body_must_mask: u8;
+    edge_must_mask: u8;
+    succ_start: u32;
+    succ_end: u32;
+}
+
+public data ServiceDeclRow [copy] {
+    service_id: u64;
+    parent_start: u32;
+    parent_end: u32;
+}
+
+machine clear_bools(
+    count: u64,
+    i: u64,
+    buf: @mutable [bool]
+) -> u64
+    requires count <= buf.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i == count {
+        true -> count,
+        false -> {
+            buf[i] = false;
+            clear_bools(count, i + 1u64, buf)
+        }
+    }
+}
+
+machine push_unvisited_succs(
+    s_idx: u64,
+    s_end: u64,
+    block_count: u64,
+    succs: @[u32],
+    reachable: @mutable [bool],
+    stack: @mutable [u32],
+    s_len: u64
+) -> u64
+    requires s_end <= succs.length
+    requires s_idx <= s_end
+    requires block_count <= reachable.length
+    requires s_len <= stack.length
+    terminates by s_end - s_idx
+{
+    transition s_idx == s_end {
+        true -> s_len,
+        false -> {
+            let nxt: u64 = succs[s_idx] as u64;
+            match nxt < block_count && nxt < reachable.length {
+                false -> push_unvisited_succs(s_idx + 1u64, s_end, block_count, succs, reachable, stack, s_len),
+                true ->
+                    match reachable[nxt] {
+                        true -> push_unvisited_succs(s_idx + 1u64, s_end, block_count, succs, reachable, stack, s_len),
+                        false -> {
+                            reachable[nxt] = true;
+                            match s_len < stack.length && nxt <= 4294967295u64 {
+                                true -> {
+                                    stack[s_len] = nxt as u32;
+                                    push_unvisited_succs(s_idx + 1u64, s_end, block_count, succs, reachable, stack, s_len + 1u64)
+                                },
+                                false -> push_unvisited_succs(s_idx + 1u64, s_end, block_count, succs, reachable, stack, s_len)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine dfs_normal_return(
+    budget: u64,
+    s_len: u64,
+    block_count: u64,
+    blocks: @[OpEffectBlock],
+    succs: @[u32],
+    reachable: @mutable [bool],
+    stack: @mutable [u32]
+) -> bool
+    requires block_count <=
+    blocks.length
+    requires block_count <= reachable.length
+    requires s_len <= stack.length
+    terminates by budget
+{
+    transition s_len == 0u64 || budget == 0u64 {
+        true -> false,
+        false -> {
+            let rem: u64 = s_len - 1u64;
+            let idx: u64 = stack[rem] as u64;
+            match idx < block_count && idx < blocks.length {
+                false -> dfs_normal_return(budget - 1u64, rem, block_count, blocks, succs, reachable, stack),
+                true -> {
+                    let blk: OpEffectBlock = blocks[idx];
+                    match blk.is_return {
+                        true -> true,
+                        false -> {
+                            let ss: u64 = blk.succ_start as u64;
+                            let se: u64 = blk.succ_end as u64;
+                            let next_len: u64 = match ss <= se && se <= succs.length {
+                                true -> push_unvisited_succs(ss, se, block_count, succs, reachable, stack, rem),
+                                false -> rem
+                            };
+                            match next_len <= stack.length {
+                                true -> dfs_normal_return(budget - 1u64, next_len, block_count, blocks, succs, reachable, stack),
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `operational::has_reachable_normal_return`.
+public machine has_reachable_normal_return(
+    block_count: u64,
+    entry_idx: u64,
+    blocks: @[OpEffectBlock],
+    succs: @[u32],
+    reachable: @mutable [bool],
+    stack: @mutable [u32]
+) -> bool
+    requires block_count <=
+    blocks.length
+    requires block_count <= reachable.length
+    requires stack.length > 0u64
+{
+    _ = clear_bools(block_count, 0u64, reachable);
+    match entry_idx < block_count && entry_idx < reachable.length && entry_idx <= 4294967295u64 {
+        false -> false,
+        true -> {
+            reachable[entry_idx] = true;
+            stack[0u64] = entry_idx as u32;
+            dfs_normal_return(1024u64, 1u64, block_count, blocks, succs, reachable, stack)
+        }
+    }
+}
+
+machine init_must_arrays(
+    count: u64,
+    i: u64,
+    reachable: @mutable [bool],
+    in_must: @mutable [u8]
+) -> u64
+    requires count <= reachable.length
+    requires count <= in_must.length
+    requires i <= count
+    terminates by count - i
+{
+    transition i == count {
+        true -> count,
+        false -> {
+            reachable[i] = false;
+            in_must[i] = 3u8;
+            init_must_arrays(count, i + 1u64, reachable, in_must)
+        }
+    }
+}
+
+machine propagate_must_succs(
+    s_idx: u64,
+    s_end: u64,
+    block_count: u64,
+    out_mask: u8,
+    succs: @[u32],
+    reachable: @mutable [bool],
+    in_must: @mutable [u8],
+    changed: bool
+) -> bool
+    requires s_end <= succs.length
+    requires s_idx <= s_end
+    requires block_count <= reachable.length
+    requires block_count <= in_must.length
+    terminates by s_end - s_idx
+{
+    transition s_idx == s_end {
+        true -> changed,
+        false -> {
+            let target: u64 = succs[s_idx] as u64;
+            match target < block_count && target < reachable.length && target < in_must.length {
+                false -> propagate_must_succs(s_idx + 1u64, s_end, block_count, out_mask, succs, reachable, in_must, changed),
+                true ->
+                    match !reachable[target] {
+                        true -> {
+                            reachable[target] = true;
+                            in_must[target] = out_mask;
+                            propagate_must_succs(s_idx + 1u64, s_end, block_count, out_mask, succs, reachable, in_must, true)
+                        },
+                        false -> {
+                            let next: u8 = in_must[target] & out_mask;
+                            match next != in_must[target] {
+                                true -> {
+                                    in_must[target] = next;
+                                    propagate_must_succs(s_idx + 1u64, s_end, block_count, out_mask, succs, reachable, in_must, true)
+                                },
+                                false -> propagate_must_succs(s_idx + 1u64, s_end, block_count, out_mask, succs, reachable, in_must, changed)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine must_round_step(
+    idx: u64,
+    block_count: u64,
+    blocks: @[OpEffectBlock],
+    succs: @[u32],
+    reachable: @mutable [bool],
+    in_must: @mutable [u8],
+    changed: bool
+) -> bool
+    requires block_count <=
+    blocks.length
+    requires block_count <= reachable.length
+    requires block_count <= in_must.length
+    requires idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx == block_count {
+        true -> changed,
+        false ->
+            match !reachable[idx] {
+                true -> must_round_step(idx + 1u64, block_count, blocks, succs, reachable, in_must, changed),
+                false -> {
+                    let blk: OpEffectBlock = blocks[idx];
+                    let cur: u8 = in_must[idx] | blk.body_must_mask | blk.edge_must_mask;
+                    let ss: u64 = blk.succ_start as u64;
+                    let se: u64 = blk.succ_end as u64;
+                    let ch2: bool = match !blk.is_return && ss <= se && se <= succs.length {
+                        true -> propagate_must_succs(ss, se, block_count, cur, succs, reachable, in_must, changed),
+                        false -> changed
+                    };
+                    must_round_step(idx + 1u64, block_count, blocks, succs, reachable, in_must, ch2)
+                }
+            }
+    }
+}
+
+machine must_fixpoint_loop(
+    budget: u64,
+    block_count: u64,
+    blocks: @[OpEffectBlock],
+    succs: @[u32],
+    reachable: @mutable [bool],
+    in_must: @mutable [u8]
+) -> u64
+    requires block_count <=
+    blocks.length
+    requires block_count <= reachable.length
+    requires block_count <= in_must.length
+    terminates by budget
+{
+    transition budget == 0u64 {
+        true -> 0u64,
+        false -> {
+            let changed: bool = must_round_step(0u64, block_count, blocks, succs, reachable, in_must, false);
+            match changed {
+                false -> 1u64,
+                true -> must_fixpoint_loop(budget - 1u64, block_count, blocks, succs, reachable, in_must)
+            }
+        }
+    }
+}
+
+data ReturnMustAcc [copy] {
+    saw_return: bool;
+    ret_must: u8;
+}
+
+machine intersect_returns_step(
+    idx: u64,
+    block_count: u64,
+    blocks: @[OpEffectBlock],
+    reachable: @[bool],
+    in_must: @[u8],
+    acc: ReturnMustAcc
+) -> ReturnMustAcc
+    requires block_count <=
+    blocks.length
+    requires block_count <= reachable.length
+    requires block_count <= in_must.length
+    requires idx <= block_count
+    terminates by block_count - idx
+{
+    transition idx == block_count {
+        true -> acc,
+        false ->
+            match reachable[idx] && blocks[idx].is_return {
+                false -> intersect_returns_step(idx + 1u64, block_count, blocks, reachable, in_must, acc),
+                true -> {
+                    let cur: u8 = in_must[idx] | blocks[idx].body_must_mask;
+                    intersect_returns_step(
+                        idx + 1u64,
+                        block_count,
+                        blocks,
+                        reachable,
+                        in_must,
+                        ReturnMustAcc { saw_return: true, ret_must: acc.ret_must & cur }
+                    )
+                }
+            }
+    }
+}
+
+// Mirrors `operational::compute_machine_must`: returns 2-bit mask
+// (bit 0 = must_suspend, bit 1 = must_block) guaranteed on every normal return.
+public machine compute_machine_must(
+    block_count: u64,
+    entry_idx: u64,
+    blocks: @[OpEffectBlock],
+    succs: @[u32],
+    reachable: @mutable [bool],
+    in_must: @mutable [u8]
+) -> u8
+    requires block_count <=
+    blocks.length
+    requires block_count <= reachable.length
+    requires block_count <= in_must.length
+{
+    _ = init_must_arrays(block_count, 0u64, reachable, in_must);
+    match entry_idx < block_count && entry_idx < reachable.length && entry_idx < in_must.length {
+        false -> 0u8,
+        true -> {
+            reachable[entry_idx] = true;
+            in_must[entry_idx] = 0u8;
+            _ = must_fixpoint_loop(128u64, block_count, blocks, succs, reachable, in_must);
+            let res: ReturnMustAcc = intersect_returns_step(0u64, block_count, blocks, reachable, in_must, ReturnMustAcc { saw_return: false, ret_must: 3u8 });
+            match res.saw_return {
+                true -> res.ret_must,
+                false -> 0u8
+            }
+        }
+    }
+}
+
+machine bsearch_u64(
+    arr: @[u64],
+    count: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    budget: u64
+) -> bool
+    requires count <= arr.length
+    requires lo <= hi
+    requires hi <= count
+    terminates by budget
+{
+    transition lo == hi || budget == 0u64 {
+        true -> false,
+        false -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            let v: u64 = arr[mid];
+            match v == target {
+                true -> true,
+                false ->
+                    match v < target {
+                        true -> bsearch_u64(arr, count, target, mid + 1u64, hi, budget - 1u64),
+                        false -> bsearch_u64(arr, count, target, lo, mid, budget - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_service_decl(
+    decls: @[ServiceDeclRow],
+    decl_count: u64,
+    target: u64,
+    idx: u64
+) -> u64
+    requires decl_count <= decls.length
+    requires idx <= decl_count
+    ensures result <= decl_count
+    terminates by decl_count - idx
+{
+    transition idx == decl_count {
+        true -> decl_count,
+        false ->
+            match decls[idx].service_id == target {
+                true -> idx,
+                false -> find_service_decl(decls, decl_count, target, idx + 1u64)
+            }
+    }
+}
+
+machine check_parents_present(
+    p_idx: u64,
+    p_end: u64,
+    parent_ids: @[u64],
+    row: @[u64],
+    row_len: u64
+) -> bool
+    requires p_end <= parent_ids.length
+    requires p_idx <= p_end
+    requires row_len <= row.length
+    terminates by p_end - p_idx
+{
+    transition p_idx == p_end {
+        true -> true,
+        false ->
+            match bsearch_u64(row, row_len, parent_ids[p_idx], 0u64, row_len, 64u64) {
+                false -> false,
+                true -> check_parents_present(p_idx + 1u64, p_end, parent_ids, row, row_len)
+            }
+    }
+}
+
+machine check_row_strictly_increasing(
+    idx: u64,
+    row_len: u64,
+    row: @[u64]
+) -> bool
+    requires row_len <= row.length
+    requires row_len < 18446744073709551615u64
+    requires idx <= row_len
+    terminates by row_len - idx
+{
+    transition idx + 1u64 >= row_len {
+        true -> true,
+        false ->
+            match row[idx] >= row[idx + 1u64] {
+                true -> false,
+                false -> check_row_strictly_increasing(idx + 1u64, row_len, row)
+            }
+    }
+}
+
+machine check_row_services_step(
+    idx: u64,
+    row_len: u64,
+    row: @[u64],
+    decls: @[ServiceDeclRow],
+    decl_count: u64,
+    parent_ids: @[u64],
+    check_parents: bool
+) -> u8
+    requires row_len <= row.length
+    requires decl_count <= decls.length
+    requires idx <= row_len
+    terminates by row_len - idx
+{
+    transition idx == row_len {
+        true -> 0u8,
+        false -> {
+            let sid: u64 = row[idx];
+            let pos: u64 = find_service_decl(decls, decl_count, sid, 0u64);
+            match pos < decl_count {
+                false -> 2u8,
+                true ->
+                    match check_parents {
+                        false -> check_row_services_step(idx + 1u64, row_len, row, decls, decl_count, parent_ids, check_parents),
+                        true -> {
+                            let ps: u64 = decls[pos].parent_start as u64;
+                            let pe: u64 = decls[pos].parent_end as u64;
+                            let ok: bool = match ps <= pe && pe <= parent_ids.length {
+                                true -> check_parents_present(ps, pe, parent_ids, row, row_len),
+                                false -> false
+                            };
+                            match ok {
+                                false -> 3u8,
+                                true -> check_row_services_step(idx + 1u64, row_len, row, decls, decl_count, parent_ids, check_parents)
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `ceilings::service_row` / `ceilings::well_formed_reach`.
+public machine validate_service_row(
+    row: @[u64],
+    row_len: u64,
+    decls: @[ServiceDeclRow],
+    decl_count: u64,
+    parent_ids: @[u64],
+    check_parents: bool
+) -> u8
+    requires row_len <= row.length
+    requires decl_count <= decls.length
+    requires row_len < 18446744073709551615u64
+{
+    match check_row_strictly_increasing(0u64, row_len, row) {
+        false -> 1u8,
+        true -> check_row_services_step(0u64, row_len, row, decls, decl_count, parent_ids, check_parents)
+    }
+}
