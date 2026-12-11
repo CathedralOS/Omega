@@ -25,7 +25,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
         return Ok(None);
     }
     let after_let = input.take_keyword(KeywordKind::Let, "let")?;
-    let (head, rows, rest) = if after_let.at_punctuation(PunctuationKind::LeftBrace) {
+    let (head, rows, after_pattern) = if after_let.at_punctuation(PunctuationKind::LeftBrace) {
         let (rows, rest) = named_rows(syntax_trees, after_let)?;
         (
             syntax_trees::types::TypeReferenceHandle::invalid(),
@@ -58,8 +58,8 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     } else {
         return Ok(None);
     };
-    let rest = rest.take_punctuation(PunctuationKind::Equal, "=")?;
-    let (value, after_value) = parse_expression_handle(syntax_trees, rest)?;
+    let initializer_start = after_pattern.take_punctuation(PunctuationKind::Equal, "=")?;
+    let (value, after_value) = parse_expression_handle(syntax_trees, initializer_start)?;
     let mut base = syntax_trees.expressions.expression(value);
     while let ExpressionNode::Member(member) = base {
         base = syntax_trees.expressions.expression(member.receiver);
@@ -70,7 +70,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
     } else {
         // Keep a computed record alive while its fields are bound. The
         // generated name cannot be written by source and is local to this let.
-        let subject_span = rest.source_span_until(after_value);
+        let subject_span = initializer_start.source_span_until(after_value);
         let name = Identifier::generated(format!("__pattern_subject#{}", subject_span.span.start));
         let capture = syntax_trees
             .statements
@@ -90,7 +90,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
             .set_source_span(subject, subject_span);
         subject
     };
-    let rest = after_value.take_punctuation(PunctuationKind::Semicolon, ";")?;
+    let after_statement = after_value.take_punctuation(PunctuationKind::Semicolon, ";")?;
 
     /*
         The marker local carries the pattern itself: every row the author
@@ -160,7 +160,7 @@ pub(crate) fn parse_data_pattern_let<'tokens, 'source>(
         statements.push_contiguous(syntax_trees.items.append_statement_handle(statement));
     }
 
-    Ok(Some((statements, rest)))
+    Ok(Some((statements, after_statement)))
 }
 
 /// `(value; proof: term)` and `(; proof: term)` bind a call's proof outputs.
