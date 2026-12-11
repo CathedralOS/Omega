@@ -1,0 +1,8 @@
+use selection_constraints_and_inputs_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "selection_constraints_and_inputs" };
+    _ = builder.tests.group::<|tests|::SelectionConstraintsAndInputsTests::run>();
+}

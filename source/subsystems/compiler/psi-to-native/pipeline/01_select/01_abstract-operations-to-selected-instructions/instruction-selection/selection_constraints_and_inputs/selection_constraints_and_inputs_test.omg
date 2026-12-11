@@ -1,0 +1,186 @@
+use selection_constraints_and_inputs.omg as sci;
+
+public trait SelectionConstraintsAndInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fixed_input_pinning_and_dedup()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    let views: [|sci|::RegViewBinding; 4] = [
+        |sci|::RegViewBinding { register_id: 1u64, fixed_view: 10u64 },
+        |sci|::RegViewBinding { register_id: 2u64, fixed_view: 20u64 },
+        |sci|::RegViewBinding { register_id: |sci|::REG_X86_RCX, fixed_view: 30u64 },
+        |sci|::RegViewBinding { register_id: |sci|::REG_X86_R11, fixed_view: 40u64 }
+    ];
+    let z: |sci|::FixedInputConstraint = |sci|::FixedInputConstraint {
+        machine_id: 0u64,
+        source_value: 0u64,
+        parameter_index: 0u64,
+        register_id: 0u64,
+        fixed_view: 0u64
+    };
+    mutable inputs: [|sci|::FixedInputConstraint; 8] = [z, z, z, z, z, z, z, z];
+
+    // Normal ABI function: required Register + IndirectRegister pinned, Stack & unrequired skipped, duplicates deduped.
+    let params: [|sci|::ParamLocation; 5] = [
+        |sci|::ParamLocation {
+            param_index: 0u64,
+            source_value: 100u64,
+            loc_kind: |sci|::LOC_REGISTER,
+            register_id: 1u64,
+            required: true
+        },
+        |sci|::ParamLocation {
+            param_index: 0u64,
+            source_value: 100u64,
+            loc_kind: |sci|::LOC_REGISTER,
+            register_id: 1u64,
+            required: true
+        },
+        |sci|::ParamLocation {
+            param_index: 1u64,
+            source_value: 101u64,
+            loc_kind: |sci|::LOC_INDIRECT_REGISTER,
+            register_id: 2u64,
+            required: true
+        },
+        |sci|::ParamLocation {
+            param_index: 2u64,
+            source_value: 102u64,
+            loc_kind: |sci|::LOC_STACK,
+            register_id: 1u64,
+            required: true
+        },
+        |sci|::ParamLocation {
+            param_index: 3u64,
+            source_value: 103u64,
+            loc_kind: |sci|::LOC_REGISTER,
+            register_id: 1u64,
+            required: false
+        }
+    ];
+    let len1: u64 = |sci|::collect_function_fixed_inputs(7u64, |sci|::HW_ENTRY_NONE, 4u64, @params[..], @views[..], @mutable inputs[..], 0u64);
+    assert_true(len1 == 2u64);
+    assert_true(inputs[0u64].fixed_view == 10u64 && inputs[1u64].fixed_view == 20u64);
+
+    // Hardware Syscall entry with 3 params: pins param 0 -> X86Rcx (if required) and param 1 -> X86R11 (if required).
+    let sys_params: [|sci|::ParamLocation; 3] = [
+        |sci|::ParamLocation {
+            param_index: 0u64,
+            source_value: 200u64,
+            loc_kind: |sci|::LOC_STACK,
+            register_id: 0u64,
+            required: true
+        },
+        |sci|::ParamLocation {
+            param_index: 1u64,
+            source_value: 201u64,
+            loc_kind: |sci|::LOC_STACK,
+            register_id: 0u64,
+            required: true
+        },
+        |sci|::ParamLocation {
+            param_index: 2u64,
+            source_value: 202u64,
+            loc_kind: |sci|::LOC_STACK,
+            register_id: 0u64,
+            required: true
+        }
+    ];
+    let len2: u64 = |sci|::collect_function_fixed_inputs(8u64, |sci|::HW_ENTRY_SYSCALL, 3u64, @sys_params[..], @views[..], @mutable inputs[..], len1);
+    assert_true(len2 == 4u64);
+    assert_true(inputs[2u64].register_id == |sci|::REG_X86_RCX && inputs[2u64].fixed_view == 30u64);
+    assert_true(inputs[3u64].register_id == |sci|::REG_X86_R11 && inputs[3u64].fixed_view == 40u64);
+
+    // Unique fixed-input lookup succeeds on unique match, fails on duplicate.
+    let found: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(@inputs[..], len2, 8u64, 201u64, 1u64, |sci|::REG_X86_R11);
+    assert_true(found.found && found.fixed_view == 40u64);
+    inputs[4u64] = inputs[3u64];
+    let dup: |sci|::FixedInputLookup = |sci|::find_unique_fixed_input_constraint(@inputs[..], 5u64, 8u64, 201u64, 1u64, |sci|::REG_X86_R11);
+    assert_true(!dup.found);
+}
+
+public machine test_constraint_rows_store_regs_and_receipt()
+    satisfies SelectionConstraintsAndInputsTests::run
+    crashes? Trap
+{
+    let req_keys: [u64; 3] = [1u64, 2u64, 3u64];
+    let ok_cat: [u64; 4] = [3u64, 1u64, 9u64, 2u64];
+    let bad_cat: [u64; 2] = [1u64, 3u64];
+    assert_true(|sci|::require_key_rows(@req_keys[..], @ok_cat[..]));
+    assert_true(!|sci|::require_key_rows(@req_keys[..], @bad_cat[..]));
+
+    // Build instruction operands.
+    let specs: [|sci|::ConstraintOperandSpec; 2] = [
+        |sci|::ConstraintOperandSpec {
+            operand: 0u64,
+            access: |sci|::ACCESS_USE,
+            class_id: 1u64,
+            fixed_view: |sci|::NO_VIEW,
+            has_tied: false,
+            early_clobber: false
+        },
+        |sci|::ConstraintOperandSpec {
+            operand: 1u64,
+            access: |sci|::ACCESS_DEF,
+            class_id: 1u64,
+            fixed_view: |sci|::NO_VIEW,
+            has_tied: false,
+            early_clobber: true
+        }
+    ];
+    let regs2: [u64; 2] = [10u64, 11u64];
+    let regs1: [u64; 1] = [10u64];
+    let zb: |sci|::BoundOperandRow = |sci|::BoundOperandRow {
+        operand: 0u64,
+        vreg: 0u64,
+        access: 0u64,
+        class_id: 0u64,
+        fixed_view: 0u64,
+        has_tied: false,
+        early_clobber: false
+    };
+    mutable out_ops: [|sci|::BoundOperandRow; 2] = [zb, zb];
+    assert_true(|sci|::build_instruction_operands(@specs[..], @regs2[..], @mutable out_ops[..]));
+    assert_true(out_ops[0u64].vreg == 10u64 && out_ops[1u64].vreg == 11u64 && out_ops[1u64].early_clobber);
+    assert_true(!|sci|::build_instruction_operands(@specs[..], @regs1[..], @mutable out_ops[..]));
+
+    // Store registers: 2-operand row allocates early-clobber scratch vreg.
+    let st_ok: |sci|::StoreRegResult = |sci|::build_store_registers(@regs1[..], @specs[..], 50u64);
+    assert_true(st_ok.ok && st_ok.count == 2u64 && st_ok.reg0 == 10u64 && st_ok.reg1 == 50u64 && st_ok.next_vreg == 51u64);
+
+    // Non-early-clobber scratch is rejected.
+    let bad_specs: [|sci|::ConstraintOperandSpec; 2] = [
+        specs[0u64],
+        |sci|::ConstraintOperandSpec {
+            operand: 1u64,
+            access: |sci|::ACCESS_DEF,
+            class_id: 1u64,
+            fixed_view: |sci|::NO_VIEW,
+            has_tied: false,
+            early_clobber: false
+        }
+    ];
+    assert_true(!|sci|::build_store_registers(@regs1[..], @bad_specs[..], 50u64).ok);
+
+    // Identity receipt projection.
+    let rcpt: |sci|::ValidationReceipt = |sci|::build_validation_receipt(77u64, 88u64);
+    assert_true(rcpt.optimization_unit == 77u64 && rcpt.work_schedule == 88u64);
+}
