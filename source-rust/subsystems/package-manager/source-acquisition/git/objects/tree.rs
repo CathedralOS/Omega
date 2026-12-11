@@ -11,7 +11,6 @@
 // trailing dots/spaces, and reserved Windows device names) before converting
 // slash-separated Git identity bytes into host-separator `PathBuf`s.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::source_acquisition::error::{
@@ -65,6 +64,29 @@ enum GitTreeInspectionScope {
     SelectedOnly,
 }
 
+fn insert_sorted_unique_path<'a>(seen: &mut Vec<&'a [u8]>, path: &'a [u8]) -> bool {
+    if let Some(&last) = seen.last() {
+        match last.cmp(path) {
+            std::cmp::Ordering::Less => {
+                seen.push(path);
+                return true;
+            }
+            std::cmp::Ordering::Equal => return false,
+            std::cmp::Ordering::Greater => {
+                return match seen[..seen.len() - 1].binary_search(&path) {
+                    Ok(_) => false,
+                    Err(insert_at) => {
+                        seen.insert(insert_at, path);
+                        true
+                    }
+                };
+            }
+        }
+    }
+    seen.push(path);
+    true
+}
+
 fn parse_git_tree_entries_with_policy(
     listing: &[u8],
     repository: &Path,
@@ -72,7 +94,7 @@ fn parse_git_tree_entries_with_policy(
     inspection_scope: GitTreeInspectionScope,
 ) -> Result<Vec<GitTreeEntry>, SourceResolveError> {
     let mut entries: Vec<GitTreeEntry> = Vec::new();
-    let mut seen_paths: Option<HashSet<&[u8]>> = None;
+    let mut seen_paths: Option<Vec<&[u8]>> = None;
     let mut entries_sorted = true;
     let mut blob_bytes = 0_u64;
     let mut submodule_edges: Vec<GitSubmoduleEdge> = Vec::new();
@@ -156,27 +178,29 @@ fn parse_git_tree_entries_with_policy(
             _ => return Err(git_tree_invalid(path, "unsupported Git tree entry")),
         };
         if let Some(seen) = &mut seen_paths {
-            if !seen.insert(path) {
+            if !insert_sorted_unique_path(seen, path) {
                 return Err(git_tree_invalid(path, "duplicate path"));
             }
         } else if entries
             .last()
             .is_some_and(|last| last.relative_bytes.as_slice() >= path)
         {
-            if entries
+            let insert_at = match entries
                 .binary_search_by(|candidate| candidate.relative_bytes.as_slice().cmp(path))
-                .is_ok()
             {
-                return Err(git_tree_invalid(path, "duplicate path"));
-            }
+                Ok(_) => return Err(git_tree_invalid(path, "duplicate path")),
+                Err(insert_at) => insert_at,
+            };
             entries_sorted = false;
-            let mut seen = HashSet::with_capacity(entries.len().saturating_add(16));
+            // Prior records were strictly ascending, so extending directly seeds
+            // a strictly sorted flat table without re-sorting.
+            let mut seen = Vec::with_capacity(entries.len().saturating_add(16));
             for prior in listing[..record_start].split(|byte| *byte == 0) {
                 if let Some(prior_tab) = prior.iter().position(|byte| *byte == b'\t') {
-                    seen.insert(&prior[prior_tab + 1..]);
+                    seen.push(&prior[prior_tab + 1..]);
                 }
             }
-            seen.insert(path);
+            seen.insert(insert_at, path);
             seen_paths = Some(seen);
         }
         let identity_entry_count = entries
