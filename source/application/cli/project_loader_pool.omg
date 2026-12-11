@@ -1884,7 +1884,7 @@ public machine is_emittable_bundled_rel(
         rel_s,
         rel_l,
         "families/posix/byte_view_calling.omg"
-    ) || buf_span_eq_lit(buf, rel_s, rel_l, "families/darwin/calling.omg")
+    ) || buf_span_eq_lit(buf, rel_s, rel_l, "families/darwin/calling.omg") || buf_span_eq_lit(buf, rel_s, rel_l, "aarch64_clobbers.omg")
 }
 
 // --- Build Disk Path for `(pkg_id, rel_path)` ---

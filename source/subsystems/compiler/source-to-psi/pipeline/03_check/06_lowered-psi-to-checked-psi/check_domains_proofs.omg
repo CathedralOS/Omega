@@ -1732,7 +1732,7 @@ public machine check_deref_field_write_inst(
                         let span: u64 = |cown|::data_leaf_count_chk(prog, ins.type_id);
                         match span > 0 && span <= 16 && f_idx <= fc && span <= fc - f_idx && base + f_idx < 128 && base + f_idx + span <= 128 {
                             true -> {
-                                let source: u64 = |cplc|::record_source_slot(ir, vid, idx, span);
+                                let source: u64 = |cplc|::record_source_slot(prog, ir, vid, idx, span);
                                 _ = |cplc|::write_record_bounds(base + f_idx, source, span, 0, cs);
                                 match |psi|::strip_domains(prog, ins.type_id) == |psi|::TY_ARRAY {
                                     true -> {

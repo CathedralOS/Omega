@@ -1,4 +1,5 @@
 use calling.omg as abi;
+use aarch64_clobbers.omg as clobbers;
 
 // :HostedArgumentAuthority
 // A calling policy tells the entry bridge where the OS puts each value.
@@ -162,5 +163,5 @@ machine hosted_entry_register_extent_value(
 
 machine hosted_entry_aarch64_platform_clobbers(
 ) -> |abi|::RegisterSet {
-    |abi|::hosted_entry_aarch64_platform_clobbers()
+    |clobbers|::hosted_entry_aarch64_platform_clobbers()
 }
