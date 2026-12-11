@@ -37,10 +37,15 @@ pub(crate) fn format_text_with_rules(source: &str, rules: &FormatRules) -> Resul
         };
         format_diagnostic(None, source.as_bytes(), span.start, span.end, &message)
     })?;
-    let token_model = stream::TokenModel::from_stream(source, &parsed_source.tokens);
-    let formatted_source = printer::print(&token_model, rules);
+    let formatter_tokens =
+        stream::FormatterTokenStream::from_source_tokens(source, &parsed_source.tokens);
+    let formatted_source = printer::print(&formatter_tokens, rules);
     if formatted_source != source {
-        verify::verify_preserved(source, &parsed_source.tokens, &formatted_source)?;
+        verify::verify_tokens_and_comments_preserved(
+            source,
+            &parsed_source.tokens,
+            &formatted_source,
+        )?;
     }
     Ok(formatted_source)
 }
@@ -97,13 +102,18 @@ pub fn format_file(path: &Path, check: bool) -> Result<FormatOutcome, String> {
         format_diagnostic(Some(path), &source_bytes, span.start, span.end, &message)
     })?;
 
-    let token_model = stream::TokenModel::from_stream(source_text, &parsed_source.tokens);
-    let formatted_source = printer::print(&token_model, &FormatRules::default());
+    let formatter_tokens =
+        stream::FormatterTokenStream::from_source_tokens(source_text, &parsed_source.tokens);
+    let formatted_source = printer::print(&formatter_tokens, &FormatRules::default());
     if formatted_source == source_text {
         return Ok(FormatOutcome::Unchanged);
     }
-    verify::verify_preserved(source_text, &parsed_source.tokens, &formatted_source)
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+    verify::verify_tokens_and_comments_preserved(
+        source_text,
+        &parsed_source.tokens,
+        &formatted_source,
+    )
+    .map_err(|error| format!("{}: {error}", path.display()))?;
 
     if !check {
         std::fs::write(path, formatted_source.as_bytes())

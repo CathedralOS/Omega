@@ -21,13 +21,13 @@ pub(crate) struct CodeToken<'a> {
     pub span: Span,
     /// Bitflags: `FLAG_TOUCHES_PREVIOUS_TOKEN`, `FLAG_BLANK_BEFORE`, `FLAG_MODULE_ALIAS_PART`.
     pub flags: u8,
-    /// Slice range in `TokenModel::comments` for standalone comments on lines before this token.
+    /// Slice range in `FormatterTokenStream::comments` for standalone comments on lines before this token.
     pub leading_comment_start_index: u32,
     pub leading_comment_count: u32,
-    /// Slice range in `TokenModel::comments` for inline block comments on the same line before this token.
+    /// Slice range in `FormatterTokenStream::comments` for inline block comments on the same line before this token.
     pub inline_comment_start_index: u32,
     pub inline_comment_count: u32,
-    /// 1-based index into `TokenModel::comments` for a trailing same-line comment (`0` = none).
+    /// 1-based index into `FormatterTokenStream::comments` for a trailing same-line comment (`0` = none).
     pub one_based_trailing_comment_index: u32,
 }
 
@@ -64,8 +64,8 @@ impl<'a> CodeToken<'a> {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct TokenModel<'a> {
-    pub tokens: Vec<CodeToken<'a>>,
+pub(crate) struct FormatterTokenStream<'a> {
+    pub code_tokens: Vec<CodeToken<'a>>,
     pub comments: Vec<Comment<'a>>,
     pub end_of_file_leading_comment_start_index: u32,
     pub end_of_file_leading_comment_count: u32,
@@ -74,10 +74,10 @@ pub(crate) struct TokenModel<'a> {
     pub source_byte_length: usize,
 }
 
-impl<'a> TokenModel<'a> {
+impl<'a> FormatterTokenStream<'a> {
     #[inline]
     pub(crate) fn leading_comments(&self, token_index: usize) -> &[Comment<'a>] {
-        let token = &self.tokens[token_index];
+        let token = &self.code_tokens[token_index];
         let first_comment_index = token.leading_comment_start_index as usize;
         &self.comments
             [first_comment_index..first_comment_index + token.leading_comment_count as usize]
@@ -85,7 +85,7 @@ impl<'a> TokenModel<'a> {
 
     #[inline]
     pub(crate) fn inline_comments_before(&self, token_index: usize) -> &[Comment<'a>] {
-        let token = &self.tokens[token_index];
+        let token = &self.code_tokens[token_index];
         let first_comment_index = token.inline_comment_start_index as usize;
         &self.comments
             [first_comment_index..first_comment_index + token.inline_comment_count as usize]
@@ -93,7 +93,8 @@ impl<'a> TokenModel<'a> {
 
     #[inline]
     pub(crate) fn trailing_comment(&self, token_index: usize) -> Option<Comment<'a>> {
-        let one_based_comment_index = self.tokens[token_index].one_based_trailing_comment_index;
+        let one_based_comment_index =
+            self.code_tokens[token_index].one_based_trailing_comment_index;
         if one_based_comment_index == 0 {
             None
         } else {
@@ -115,7 +116,7 @@ impl<'a> TokenModel<'a> {
             ..first_comment_index + self.end_of_file_inline_comment_count as usize]
     }
 
-    pub(crate) fn from_stream(source: &'a str, stream: &TokenStream<'a>) -> Self {
+    pub(crate) fn from_source_tokens(source: &'a str, stream: &TokenStream<'a>) -> Self {
         let mut code_tokens: Vec<CodeToken<'a>> = Vec::with_capacity(stream.len() / 2 + 1);
         let mut comments: Vec<Comment<'a>> = Vec::new();
         let mut first_pending_leading_comment_index: u32 = 0;
@@ -222,7 +223,7 @@ impl<'a> TokenModel<'a> {
         mark_module_alias_tokens(&mut code_tokens);
 
         Self {
-            tokens: code_tokens,
+            code_tokens,
             comments,
             end_of_file_leading_comment_start_index: first_pending_leading_comment_index,
             end_of_file_leading_comment_count: pending_leading_comment_count,

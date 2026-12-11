@@ -12,7 +12,7 @@
 
 use source_syntax::tokens::{KeywordKind, PunctuationKind, Token, TokenKind, TokenStream};
 
-pub(crate) fn verify_preserved(
+pub(crate) fn verify_tokens_and_comments_preserved(
     original_source: &str,
     original_tokens: &TokenStream<'_>,
     formatted_source: &str,
@@ -89,10 +89,13 @@ pub(crate) fn verify_preserved(
     ) {
         let original_token = &original_stream[original_token_index];
         let formatted_token = &formatted_stream[formatted_token_index];
-        let original_text = &original_source[original_token.span.start..original_token.span.end];
-        let formatted_text =
+        let original_token_text =
+            &original_source[original_token.span.start..original_token.span.end];
+        let formatted_token_text =
             &formatted_source[formatted_token.span.start..formatted_token.span.end];
-        if original_token.kind == formatted_token.kind && original_text == formatted_text {
+        if original_token.kind == formatted_token.kind
+            && original_token_text == formatted_token_text
+        {
             next_original_code_token_index =
                 next_code_token_index(original_stream, original_token_index + 1);
             next_formatted_code_token_index =
@@ -115,7 +118,7 @@ pub(crate) fn verify_preserved(
             original_code_token_ordinal += 2;
         } else {
             return Err(format!(
-                "internal formatter error: token stream diverged at original token {original_code_token_ordinal} (`{original_text}`) vs formatted token {formatted_code_token_ordinal} (`{formatted_text}`)"
+                "internal formatter error: token stream diverged at original token {original_code_token_ordinal} (`{original_token_text}`) vs formatted token {formatted_code_token_ordinal} (`{formatted_token_text}`)"
             ));
         }
     }

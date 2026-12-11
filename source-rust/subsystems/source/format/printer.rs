@@ -1,31 +1,36 @@
 //! Structured lossless formatter for Omega source files.
 //!
-//! Operates on a `TokenModel` produced from a parser-validated `TokenStream`
+//! Operates on a `FormatterTokenStream` produced from a parser-validated `TokenStream`
 //! so every code token and comment is emitted verbatim from the original
 //! source slice while enforcing `FormatRules`.
 
 use super::rules::{BraceStyle, FormatRules, ParameterLayout, RedundantImportAlias, TrailingComma};
-use super::stream::{CodeToken, Comment, TokenModel};
+use super::stream::{CodeToken, Comment, FormatterTokenStream};
 use source_syntax::tokens::{CommentKind, KeywordKind, PunctuationKind, TokenKind};
 
-pub(crate) fn print(model: &TokenModel<'_>, rules: &FormatRules) -> String {
-    let matching_delimiter_indexes = compute_matching_delimiter_indexes(&model.tokens);
-    let matching_generic_bracket_indexes =
-        compute_matching_generic_bracket_indexes(&model.tokens, &matching_delimiter_indexes);
+pub(crate) fn print(formatter_tokens: &FormatterTokenStream<'_>, rules: &FormatRules) -> String {
+    let matching_delimiter_indexes =
+        compute_matching_delimiter_indexes(&formatter_tokens.code_tokens);
+    let matching_generic_bracket_indexes = compute_matching_generic_bracket_indexes(
+        &formatter_tokens.code_tokens,
+        &matching_delimiter_indexes,
+    );
     let mut printer = Printer {
-        model,
-        tokens: &model.tokens,
+        formatter_tokens,
+        tokens: &formatter_tokens.code_tokens,
         rules: *rules,
-        output: String::with_capacity(model.source_byte_length + model.source_byte_length / 8),
+        output: String::with_capacity(
+            formatter_tokens.source_byte_length + formatter_tokens.source_byte_length / 8,
+        ),
         output_line_start_byte_offset: 0,
         matching_delimiter_indexes,
         matching_generic_bracket_indexes,
         scratch_item_token_ranges: Vec::with_capacity(64),
         scratch_clause_token_ranges: Vec::with_capacity(16),
     };
-    printer.format_block_items(0, model.tokens.len(), 0, BlockKind::File);
-    printer.emit_end_of_file_comments(model.end_of_file_leading_comments());
-    printer.emit_end_of_file_comments(model.end_of_file_inline_comments());
+    printer.format_block_items(0, formatter_tokens.code_tokens.len(), 0, BlockKind::File);
+    printer.emit_end_of_file_comments(formatter_tokens.end_of_file_leading_comments());
+    printer.emit_end_of_file_comments(formatter_tokens.end_of_file_inline_comments());
     if !printer.output.is_empty() && !printer.output.ends_with('\n') {
         printer.output.push('\n');
     }
@@ -41,7 +46,7 @@ enum BlockKind {
 }
 
 struct Printer<'a> {
-    model: &'a TokenModel<'a>,
+    formatter_tokens: &'a FormatterTokenStream<'a>,
     tokens: &'a [CodeToken<'a>],
     rules: FormatRules,
     output: String,
@@ -106,7 +111,7 @@ impl<'a> Printer<'a> {
         allow_leading_blank_line: bool,
     ) {
         let token = &self.tokens[token_index];
-        let leading_comments = self.model.leading_comments(token_index);
+        let leading_comments = self.formatter_tokens.leading_comments(token_index);
         if !leading_comments.is_empty() {
             for (comment_index, comment) in leading_comments.iter().enumerate() {
                 if (comment_index > 0 || allow_leading_blank_line) && comment.blank_line_before {
@@ -125,7 +130,7 @@ impl<'a> Printer<'a> {
     }
 
     fn emit_inline_comments_before(&mut self, token_index: usize) {
-        let inline_comments = self.model.inline_comments_before(token_index);
+        let inline_comments = self.formatter_tokens.inline_comments_before(token_index);
         for comment in inline_comments {
             if !self.output.is_empty() && !self.output.ends_with([' ', '\n', '(', '[']) {
                 self.output.push(' ');
@@ -136,7 +141,7 @@ impl<'a> Printer<'a> {
     }
 
     fn emit_trailing_comment(&mut self, token_index: usize) {
-        if let Some(comment) = self.model.trailing_comment(token_index) {
+        if let Some(comment) = self.formatter_tokens.trailing_comment(token_index) {
             self.output.push(' ');
             self.output.push_str(comment.text);
         }
@@ -2877,7 +2882,10 @@ impl<'a> Printer<'a> {
             {
                 inline_width_bytes += 1;
             }
-            for inline_comment in self.model.inline_comments_before(measured_token_index) {
+            for inline_comment in self
+                .formatter_tokens
+                .inline_comments_before(measured_token_index)
+            {
                 inline_width_bytes += inline_comment.text.len() + 2;
             }
             inline_width_bytes += self.tokens[measured_token_index].text.len();
@@ -2931,7 +2939,7 @@ impl<'a> Printer<'a> {
             if token_index > expression_start_token_index && token.has_leading_comments() {
                 return true;
             }
-            if let Some(comment) = self.model.trailing_comment(token_index)
+            if let Some(comment) = self.formatter_tokens.trailing_comment(token_index)
                 && comment.kind == CommentKind::Line
                 && token_index + 1 < expression_limit_token_index
             {
