@@ -117,9 +117,7 @@ public machine elf_selections_explicit(
 public machine elf_selections_effective(
     selections: ElfInterpreterSelections,
     target: u8
-) -> OptElfInterpreterPlan
-    terminates?
-{
+) -> OptElfInterpreterPlan {
     let explicit_plan: OptElfInterpreterPlan = elf_selections_explicit(selections, target);
     transition explicit_plan.some {
         true -> explicit_plan,
@@ -181,9 +179,7 @@ public machine x86_deployment_claim_admit_for(
     claim: u8,
     has_profile: bool,
     profile: u8
-) -> X86DeploymentAdmitResult
-    terminates?
-{
+) -> X86DeploymentAdmitResult {
     mutable empty_provider: |xf|::AdmittedX86ScalarFmaProvider;
     let admits_scalar_fma: bool = claim == X86_CLAIM_AVX_FMA3 || claim == X86_CLAIM_AVX_FMA3_AVX_VNNI;
     transition !admits_scalar_fma || !has_profile {

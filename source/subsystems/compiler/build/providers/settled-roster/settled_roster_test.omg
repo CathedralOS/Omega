@@ -2,8 +2,7 @@ use settled_roster.omg as sr;
 
 public trait SettledRosterTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -27,7 +26,6 @@ machine require_true(
 public machine test_selected_plan_roster_and_toolchain_settled_membership()
     satisfies SettledRosterTests::run
     crashes? Trap
-    terminates?
 {
     mutable ids: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable slots: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
