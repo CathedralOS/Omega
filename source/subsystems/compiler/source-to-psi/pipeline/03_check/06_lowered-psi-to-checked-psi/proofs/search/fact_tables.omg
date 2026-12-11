@@ -1,0 +1,1095 @@
+// Stage 06 proof-search fact indexing tables and search activity accounting.
+//
+// 1:1 port of `proofs/prove/search/fact_tables.rs` upgraded to flat two-pass CSR
+// storage for `BoundFacts` (`by_value_offsets`/`by_value_facts` and
+// `disj_offsets`/`disj_facts`) and zero-allocation sorted flat tables for
+// `ExactFacts` and `ImplicationConclusions`.
+
+public const INVALID_U64: u64 = 18446744073709551615u64;
+public const EXHAUSTED_SCOPE_ALLOWANCE: u64 = 4000u64;
+public const DEFAULT_PROOF_INDEX_EXPANSION_TERMS: u64 = 64u64;
+
+// Scalar leaf tags for non-recursive exact fact hashing.
+public const LEAF_VALUE: u64 = 0u64;
+public const LEAF_INT_LIT: u64 = 1u64;
+public const LEAF_BOOL: u64 = 2u64;
+public const LEAF_FLOAT: u64 = 3u64;
+public const LEAF_COMPLEX: u64 = 4u64;
+
+// Proposition node tags matching Stage 06 `Proposition`.
+public const PROP_TRUTH: u64 = 0u64;
+public const PROP_FALSEHOOD: u64 = 1u64;
+public const PROP_EQUAL: u64 = 2u64;
+public const PROP_LESS_THAN: u64 = 3u64;
+public const PROP_LESS_OR_EQUAL: u64 = 4u64;
+public const PROP_MATH_EQUAL: u64 = 5u64;
+public const PROP_MATH_LESS_THAN: u64 = 6u64;
+public const PROP_MATH_LESS_OR_EQUAL: u64 = 7u64;
+public const PROP_IMPLICATION: u64 = 8u64;
+public const PROP_CONJUNCTION: u64 = 9u64;
+public const PROP_DISJUNCTION: u64 = 10u64;
+
+// Automatic discharge modes.
+public const MODE_FULL: u64 = 0u64;
+public const MODE_FLOOR_ONLY: u64 = 1u64;
+
+public data ScalarLeaf [copy] {
+    kind: u64;
+    is_integer: bool;
+    payload: u64;
+    extra: u64;
+}
+
+public data PropNode [copy] {
+    kind: u64;
+    left: ScalarLeaf;
+    right: ScalarLeaf;
+    // For Implication: premise_or_start = premise node, conclusion_or_len = conclusion node.
+    // For Conjunction/Disjunction: premise_or_start = start in child_nodes, conclusion_or_len = len.
+    premise_or_start: u64;
+    conclusion_or_len: u64;
+    // Whether visit_value_ids is complete (false for opaque terms needing fallback).
+    complete_visit: bool;
+}
+
+public data KeyOrdinal [copy] {
+    has_key: bool;
+    key: u64;
+    ordinal: u64;
+}
+
+public data RangeU64 [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data BoundFactCursor [copy] {
+    value_position: u64;
+    fallback_position: u64;
+}
+
+public data NextBoundResult [copy] {
+    present: bool;
+    fact_index: u64;
+    cursor: BoundFactCursor;
+}
+
+public data DirectBound [copy] {
+    present: bool;
+    value_id: u64;
+    has_lower: bool;
+    has_upper: bool;
+}
+
+public data BoundFactsMeta [copy] {
+    has_mixed_or_shifted_order: bool;
+    by_value_total: u64;
+    disj_total: u64;
+    fallback_count: u64;
+}
+
+public data ProofSearchActivity [copy] {
+    mode: u64;
+    has_index_limit: bool;
+    index_expansion_terms: u64;
+    started: u64;
+    exhausted_steps: u64;
+    stack_depth: u64;
+    on_fresh_stack: bool;
+}
+
+// Branchless 64-bit wrapping addition: `(a % 2^63 + b % 2^63) ^ ((a ^ b) & 2^63)`.
+machine wrap_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    let half: u64 = 9223372036854775808u64;
+    let a_lo: u64 = a % half;
+    let b_lo: u64 = b % half;
+    (a_lo + b_lo) ^ ((a ^ b) & half)
+}
+
+// Deterministic 64-bit hash mixing (non-overflowing XOR + rotations/shifts).
+public machine mix_u64(
+    acc: u64,
+    v: u64
+) -> u64 {
+    let h1: u64 = wrap_add_u64(acc ^ v, 11400714819323198485u64);
+    let h2: u64 = h1 ^ (h1 >> 30u64);
+    let h3: u64 = wrap_add_u64(h2, h2 >> 17u64);
+    h3 ^ (h3 >> 27u64)
+}
+
+public machine leaf_is_hashable(
+    leaf: ScalarLeaf
+) -> bool {
+    leaf.kind == LEAF_VALUE || leaf.kind == LEAF_INT_LIT || leaf.kind == LEAF_BOOL || leaf.kind == LEAF_FLOAT
+}
+
+public machine leaf_equal(
+    a: ScalarLeaf,
+    b: ScalarLeaf
+) -> bool {
+    a.kind == b.kind && a.is_integer == b.is_integer && a.payload == b.payload && a.extra == b.extra
+}
+
+public machine hash_leaf(
+    leaf: ScalarLeaf
+) -> u64 {
+    let h0: u64 = mix_u64(14695981039346656037u64, leaf.kind);
+    let h1: u64 = mix_u64(
+        h0,
+        match leaf.is_integer {
+            true -> 1u64,
+            false -> 0u64
+        }
+    );
+    let h2: u64 = mix_u64(h1, leaf.payload);
+    mix_u64(h2, leaf.extra)
+}
+
+public machine exact_fact_hash_eligible(
+    p: PropNode
+) -> bool {
+    match p.kind == PROP_TRUTH || p.kind == PROP_FALSEHOOD {
+        true -> true,
+        false ->
+            match p.kind == PROP_EQUAL || p.kind == PROP_LESS_THAN || p.kind == PROP_LESS_OR_EQUAL {
+                true -> leaf_is_hashable(p.left) && leaf_is_hashable(p.right),
+                false -> false
+            }
+    }
+}
+
+public machine exact_fact_key(
+    p: PropNode
+) -> KeyOrdinal {
+    match exact_fact_hash_eligible(p) {
+        false -> KeyOrdinal { has_key: false, key: 0u64, ordinal: 0u64 },
+        true -> {
+            let h0: u64 = mix_u64(14695981039346656037u64, p.kind);
+            let h1: u64 = mix_u64(h0, hash_leaf(p.left));
+            let h2: u64 = mix_u64(h1, hash_leaf(p.right));
+            KeyOrdinal { has_key: true, key: h2, ordinal: 0u64 }
+        }
+    }
+}
+
+// Hash key for an implication conclusion: Equal hashes endpoints commutatively.
+public machine implication_conclusion_key(
+    p: PropNode
+) -> u64 {
+    let base: u64 = mix_u64(14695981039346656037u64, p.kind);
+    match exact_fact_hash_eligible(p) {
+        false -> mix_u64(base, 0u64),
+        true ->
+            match p.kind == PROP_EQUAL {
+                true -> {
+                    let kl: u64 = hash_leaf(p.left);
+                    let kr: u64 = hash_leaf(p.right);
+                    let lo: u64 = match kl <= kr {
+                        true -> kl,
+                        false -> kr
+                    };
+                    let hi: u64 = match kl <= kr {
+                        true -> kr,
+                        false -> kl
+                    };
+                    let h1: u64 = mix_u64(base, lo);
+                    mix_u64(h1, hi)
+                },
+                false -> {
+                    let ek: KeyOrdinal = exact_fact_key(p);
+                    mix_u64(base, ek.key)
+                }
+            }
+    }
+}
+
+// Compare two KeyOrdinals lexicographically by `(has_key, key, ordinal)`.
+machine key_ord_less(
+    a: KeyOrdinal,
+    b: KeyOrdinal
+) -> bool {
+    match a.has_key != b.has_key {
+        true -> !a.has_key,
+        false ->
+            match a.key != b.key {
+                true -> a.key < b.key,
+                false -> a.ordinal < b.ordinal
+            }
+    }
+}
+
+machine key_only_less(
+    a: KeyOrdinal,
+    has_key: bool,
+    key: u64
+) -> bool {
+    match a.has_key != has_key {
+        true -> !a.has_key,
+        false -> a.key < key
+    }
+}
+
+machine key_only_le(
+    a: KeyOrdinal,
+    has_key: bool,
+    key: u64
+) -> bool {
+    match a.has_key != has_key {
+        true -> !a.has_key,
+        false -> a.key <= key
+    }
+}
+
+// Insertion sort for flat KeyOrdinal tables (deterministic, zero scratch allocation).
+machine insert_key_ord(
+    buf: @mutable [KeyOrdinal],
+    pos: u64,
+    val: KeyOrdinal
+)
+    requires pos < buf.length
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = val;
+        },
+        false -> {
+            let prev: KeyOrdinal = buf[pos - 1u64];
+            match key_ord_less(val, prev) {
+                true -> {
+                    buf[pos] = prev;
+                    insert_key_ord(buf, pos - 1u64, val)
+                },
+                false -> {
+                    buf[pos] = val;
+                }
+            }
+        }
+    }
+}
+
+machine sort_key_ords(
+    buf: @mutable [KeyOrdinal],
+    pos: u64,
+    len: u64
+)
+    requires len <= buf.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> {
+        },
+        true -> {
+            let val: KeyOrdinal = buf[pos];
+            insert_key_ord(buf, pos, val);
+            sort_key_ords(buf, pos + 1u64, len)
+        }
+    }
+}
+
+machine partition_lower(
+    table: @[KeyOrdinal],
+    lo: u64,
+    hi: u64,
+    limit: u64,
+    has_key: bool,
+    key: u64
+) -> u64
+    requires limit <= table.length
+    requires hi <= limit
+    requires lo <= hi
+    ensures result <= limit
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match key_only_less(table[mid], has_key, key) {
+                true -> partition_lower(table, mid + 1u64, hi, limit, has_key, key),
+                false -> partition_lower(table, lo, mid, limit, has_key, key)
+            }
+        }
+    }
+}
+
+machine partition_upper(
+    table: @[KeyOrdinal],
+    lo: u64,
+    hi: u64,
+    limit: u64,
+    has_key: bool,
+    key: u64
+) -> u64
+    requires limit <= table.length
+    requires hi <= limit
+    requires lo <= hi
+    ensures result <= limit
+    terminates?
+{
+    match lo < hi {
+        false -> lo,
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match key_only_le(table[mid], has_key, key) {
+                true -> partition_upper(table, mid + 1u64, hi, limit, has_key, key),
+                false -> partition_upper(table, lo, mid, limit, has_key, key)
+            }
+        }
+    }
+}
+
+// Build `ImplicationConclusions` sorted table from facts `fact_nodes[0..fact_count]`.
+machine fill_implications(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_count: u64,
+    pos: u64,
+    out: @mutable [KeyOrdinal],
+    written: u64
+) -> u64
+    requires fact_count <= fact_nodes.length
+    requires pos <= fact_count
+    requires written <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    match pos < fact_count {
+        false -> written,
+        true -> {
+            let nid: u64 = fact_nodes[pos];
+            let next_w: u64 = match nid < nodes.length {
+                true -> {
+                    let p: PropNode = nodes[nid];
+                    match p.kind == PROP_IMPLICATION && p.conclusion_or_len < nodes.length {
+                        true ->
+                            match written < out.length {
+                                true -> {
+                                    let k: u64 = implication_conclusion_key(nodes[p.conclusion_or_len]);
+                                    out[written] = KeyOrdinal { has_key: true, key: k, ordinal: pos };
+                                    written + 1u64
+                                },
+                                false -> written
+                            },
+                        false -> written
+                    }
+                },
+                false -> written
+            };
+            fill_implications(nodes, fact_nodes, fact_count, pos + 1u64, out, next_w)
+        }
+    }
+}
+
+public machine build_implication_conclusions(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_count: u64,
+    out: @mutable [KeyOrdinal]
+) -> u64
+    requires fact_count <= fact_nodes.length
+    ensures result <= out.length
+    terminates?
+{
+    let n: u64 = fill_implications(nodes, fact_nodes, fact_count, 0u64, out, 0u64);
+    sort_key_ords(out, 0u64, n);
+    n
+}
+
+public machine implication_candidates(
+    table: @[KeyOrdinal],
+    table_len: u64,
+    goal: PropNode
+) -> RangeU64
+    requires table_len <= table.length
+    ensures result.start <= table_len
+    ensures result.end <= table_len
+    terminates?
+{
+    match table_len == 0u64 {
+        true -> RangeU64 { start: 0u64, end: 0u64 },
+        false -> {
+            let k: u64 = implication_conclusion_key(goal);
+            let s: u64 = partition_lower(table, 0u64, table_len, table_len, true, k);
+            let e: u64 = partition_upper(table, 0u64, table_len, table_len, true, k);
+            RangeU64 { start: s, end: e }
+        }
+    }
+}
+
+// Build `ExactFacts` sorted table from `fact_nodes[0..fact_count]`.
+machine fill_exact_facts(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_count: u64,
+    pos: u64,
+    out: @mutable [KeyOrdinal]
+)
+    requires fact_count <= fact_nodes.length
+    requires fact_count <= out.length
+    requires pos <= fact_count
+    terminates?
+{
+    match pos < fact_count {
+        false -> {
+        },
+        true -> {
+            let nid: u64 = fact_nodes[pos];
+            let entry: KeyOrdinal = match nid < nodes.length {
+                true -> {
+                    let ek: KeyOrdinal = exact_fact_key(nodes[nid]);
+                    KeyOrdinal { has_key: ek.has_key, key: ek.key, ordinal: pos }
+                },
+                false -> KeyOrdinal { has_key: false, key: 0u64, ordinal: pos }
+            };
+            out[pos] = entry;
+            fill_exact_facts(nodes, fact_nodes, fact_count, pos + 1u64, out)
+        }
+    }
+}
+
+public machine build_exact_facts(
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    fact_count: u64,
+    out: @mutable [KeyOrdinal]
+) -> u64
+    requires fact_count <= fact_nodes.length
+    requires fact_count <= out.length
+    ensures result == fact_count
+    terminates?
+{
+    fill_exact_facts(nodes, fact_nodes, fact_count, 0u64, out);
+    sort_key_ords(out, 0u64, fact_count);
+    fact_count
+}
+
+public machine prop_flat_equal(
+    a: PropNode,
+    b: PropNode
+) -> bool {
+    a.kind == b.kind && leaf_equal(a.left, b.left) && leaf_equal(a.right, b.right) && a.premise_or_start == b.premise_or_start && a.conclusion_or_len == b.conclusion_or_len
+}
+
+machine scan_exact_bucket(
+    table: @[KeyOrdinal],
+    pos: u64,
+    end: u64,
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    goal: PropNode
+) -> u64
+    requires end <= table.length
+    requires pos <= end
+    terminates?
+{
+    match pos < end {
+        false -> INVALID_U64,
+        true -> {
+            let ord: u64 = table[pos].ordinal;
+            let matched: bool = match ord < fact_nodes.length {
+                true -> {
+                    let nid: u64 = fact_nodes[ord];
+                    match nid < nodes.length {
+                        true -> prop_flat_equal(nodes[nid], goal),
+                        false -> false
+                    }
+                },
+                false -> false
+            };
+            match matched {
+                true -> ord,
+                false -> scan_exact_bucket(table, pos + 1u64, end, nodes, fact_nodes, goal)
+            }
+        }
+    }
+}
+
+public machine exact_fact_find(
+    table: @[KeyOrdinal],
+    table_len: u64,
+    nodes: @[PropNode],
+    fact_nodes: @[u64],
+    goal: PropNode
+) -> u64
+    requires table_len <= table.length
+    terminates?
+{
+    let ek: KeyOrdinal = exact_fact_key(goal);
+    let s: u64 = partition_lower(table, 0u64, table_len, table_len, ek.has_key, ek.key);
+    let e: u64 = partition_upper(table, 0u64, table_len, table_len, ek.has_key, ek.key);
+    match s <= e {
+        true -> scan_exact_bucket(table, s, e, nodes, fact_nodes, goal),
+        false -> INVALID_U64
+    }
+}
+
+// Direct scalar bound recognition (`fact_tables::direct_scalar_bound_value`).
+public machine direct_scalar_bound_value(
+    p: PropNode
+) -> DirectBound {
+    match p.kind == PROP_EQUAL {
+        true ->
+            match p.left.kind == LEAF_VALUE && p.left.is_integer && p.right.kind == LEAF_INT_LIT {
+                true -> DirectBound {
+                        present: true,
+                        value_id: p.left.payload,
+                        has_lower: true,
+                        has_upper: true
+                    },
+                false ->
+                    match p.right.kind == LEAF_VALUE && p.right.is_integer && p.left.kind == LEAF_INT_LIT {
+                        true -> DirectBound {
+                                present: true,
+                                value_id: p.right.payload,
+                                has_lower: true,
+                                has_upper: true
+                            },
+                        false -> DirectBound {
+                                present: false,
+                                value_id: 0u64,
+                                has_lower: false,
+                                has_upper: false
+                            }
+                    }
+            },
+        false ->
+            match p.kind == PROP_LESS_OR_EQUAL || p.kind == PROP_LESS_THAN {
+                true ->
+                    match p.left.kind == LEAF_VALUE && p.left.is_integer && p.right.kind == LEAF_INT_LIT {
+                        true -> DirectBound {
+                                present: true,
+                                value_id: p.left.payload,
+                                has_lower: false,
+                                has_upper: true
+                            },
+                        false ->
+                            match p.right.kind == LEAF_VALUE && p.right.is_integer && p.left.kind == LEAF_INT_LIT {
+                                true -> DirectBound {
+                                        present: true,
+                                        value_id: p.right.payload,
+                                        has_lower: true,
+                                        has_upper: false
+                                    },
+                                false -> DirectBound {
+                                        present: false,
+                                        value_id: 0u64,
+                                        has_lower: false,
+                                        has_upper: false
+                                    }
+                            }
+                    },
+                false -> DirectBound {
+                        present: false,
+                        value_id: 0u64,
+                        has_lower: false,
+                        has_upper: false
+                    }
+            }
+    }
+}
+
+// Push conjunction children onto a flat stack for iterative traversal.
+machine push_children(
+    children: @[u64],
+    pos: u64,
+    end: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> u64
+    requires end <= children.length
+    requires pos <= end
+    requires sp <= stack.length
+    ensures result <= stack.length
+    terminates?
+{
+    match pos < end {
+        false -> sp,
+        true ->
+            match sp < stack.length {
+                false -> sp,
+                true -> {
+                    stack[sp] = children[pos];
+                    push_children(children, pos + 1u64, end, stack, sp + 1u64)
+                }
+            }
+    }
+}
+
+machine arm_bound_dir_loop(
+    nodes: @[PropNode],
+    children: @[u64],
+    target: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    has_lower: bool,
+    has_upper: bool,
+    fuel: u64
+) -> DirectBound
+    requires sp <= stack.length
+    terminates?
+{
+    match fuel == 0u64 || sp == 0u64 {
+        true -> DirectBound {
+                present: has_lower || has_upper,
+                value_id: target,
+                has_lower: has_lower,
+                has_upper: has_upper
+            },
+        false -> {
+            let cur_id: u64 = stack[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            match cur_id < nodes.length {
+                false -> arm_bound_dir_loop(nodes, children, target, stack, next_sp, has_lower, has_upper, fuel - 1u64),
+                true -> {
+                    let cur: PropNode = nodes[cur_id];
+                    match cur.kind == PROP_CONJUNCTION {
+                        true -> {
+                            let s: u64 = cur.premise_or_start;
+                            let l: u64 = cur.conclusion_or_len;
+                            let sp2: u64 = match s <= children.length {
+                                true ->
+                                    match l <= children.length - s {
+                                        true -> push_children(children, s, s + l, stack, next_sp),
+                                        false -> next_sp
+                                    },
+                                false -> next_sp
+                            };
+                            arm_bound_dir_loop(nodes, children, target, stack, sp2, has_lower, has_upper, fuel - 1u64)
+                        },
+                        false -> {
+                            let db: DirectBound = direct_scalar_bound_value(cur);
+                            let nl: bool = match db.present && db.value_id == target {
+                                true -> has_lower || db.has_lower,
+                                false -> has_lower
+                            };
+                            let nu: bool = match db.present && db.value_id == target {
+                                true -> has_upper || db.has_upper,
+                                false -> has_upper
+                            };
+                            match nl && nu {
+                                true -> DirectBound {
+                                        present: true,
+                                        value_id: target,
+                                        has_lower: true,
+                                        has_upper: true
+                                    },
+                                false -> arm_bound_dir_loop(nodes, children, target, stack, next_sp, nl, nu, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine arm_direct_bound_directions(
+    nodes: @[PropNode],
+    children: @[u64],
+    arm_id: u64,
+    target: u64,
+    stack: @mutable [u64]
+) -> DirectBound
+    requires stack.length >= 1u64
+    terminates?
+{
+    stack[0u64] = arm_id;
+    let fuel: u64 = stack.length;
+    arm_bound_dir_loop(nodes, children, target, stack, 1u64, false, false, fuel)
+}
+
+machine slice_contains_u64(
+    buf: @[u64],
+    pos: u64,
+    len: u64,
+    val: u64
+) -> bool
+    requires len <= buf.length
+    requires pos <= len
+    terminates?
+{
+    match pos < len {
+        false -> false,
+        true ->
+            match buf[pos] == val {
+                true -> true,
+                false -> slice_contains_u64(buf, pos + 1u64, len, val)
+            }
+    }
+}
+
+machine collect_arm0_candidates(
+    nodes: @[PropNode],
+    children: @[u64],
+    stack: @mutable [u64],
+    sp: u64,
+    cands: @mutable [u64],
+    cand_len: u64,
+    fuel: u64
+) -> u64
+    requires sp <= stack.length
+    requires cand_len <= cands.length
+    ensures result <= cands.length
+    terminates?
+{
+    match fuel == 0u64 || sp == 0u64 {
+        true -> cand_len,
+        false -> {
+            let cur_id: u64 = stack[sp - 1u64];
+            let next_sp: u64 = sp - 1u64;
+            match cur_id < nodes.length {
+                false -> collect_arm0_candidates(nodes, children, stack, next_sp, cands, cand_len, fuel - 1u64),
+                true -> {
+                    let cur: PropNode = nodes[cur_id];
+                    match cur.kind == PROP_CONJUNCTION {
+                        true -> {
+                            let s: u64 = cur.premise_or_start;
+                            let l: u64 = cur.conclusion_or_len;
+                            let sp2: u64 = match s <= children.length {
+                                true ->
+                                    match l <= children.length - s {
+                                        true -> push_children(children, s, s + l, stack, next_sp),
+                                        false -> next_sp
+                                    },
+                                false -> next_sp
+                            };
+                            collect_arm0_candidates(nodes, children, stack, sp2, cands, cand_len, fuel - 1u64)
+                        },
+                        false -> {
+                            let db: DirectBound = direct_scalar_bound_value(cur);
+                            let next_cl: u64 = match db.present {
+                                true ->
+                                    match slice_contains_u64(cands, 0u64, cand_len, db.value_id) {
+                                        true -> cand_len,
+                                        false ->
+                                            match cand_len < cands.length {
+                                                true -> {
+                                                    cands[cand_len] = db.value_id;
+                                                    cand_len + 1u64
+                                                },
+                                                false -> cand_len
+                                            }
+                                    },
+                                false -> cand_len
+                            };
+                            collect_arm0_candidates(nodes, children, stack, next_sp, cands, next_cl, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_candidate_all_arms(
+    nodes: @[PropNode],
+    children: @[u64],
+    arm_start: u64,
+    arm_pos: u64,
+    arm_end: u64,
+    target: u64,
+    all_lower: bool,
+    all_upper: bool,
+    stack: @mutable [u64]
+) -> bool
+    requires arm_end <= children.length
+    requires arm_start <= arm_pos
+    requires arm_pos <= arm_end
+    requires stack.length >= 1u64
+    terminates?
+{
+    match !all_lower && !all_upper {
+        true -> false,
+        false ->
+            match arm_pos < arm_end {
+                false -> true,
+                true -> {
+                    let db: DirectBound = arm_direct_bound_directions(nodes, children, children[arm_pos], target, stack);
+                    check_candidate_all_arms(
+                        nodes,
+                        children,
+                        arm_start,
+                        arm_pos + 1u64,
+                        arm_end,
+                        target,
+                        all_lower && db.has_lower,
+                        all_upper && db.has_upper,
+                        stack
+                    )
+                }
+            }
+    }
+}
+
+machine filter_unanimous_cands(
+    nodes: @[PropNode],
+    children: @[u64],
+    arm_start: u64,
+    arm_end: u64,
+    cands: @[u64],
+    cand_pos: u64,
+    cand_len: u64,
+    stack: @mutable [u64],
+    out: @mutable [u64],
+    written: u64
+) -> u64
+    requires arm_end <= children.length
+    requires arm_start <= arm_end
+    requires cand_len <= cands.length
+    requires cand_pos <= cand_len
+    requires stack.length >= 1u64
+    requires written <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    match cand_pos < cand_len {
+        false -> written,
+        true -> {
+            let vid: u64 = cands[cand_pos];
+            let ok: bool = check_candidate_all_arms(nodes, children, arm_start, arm_start, arm_end, vid, true, true, stack);
+            let next_w: u64 = match ok && written < out.length {
+                true -> {
+                    out[written] = vid;
+                    written + 1u64
+                },
+                false -> written
+            };
+            filter_unanimous_cands(nodes, children, arm_start, arm_end, cands, cand_pos + 1u64, cand_len, stack, out, next_w)
+        }
+    }
+}
+
+// Find all values that have a unanimous lower or upper direct scalar bound across
+// every arm of disjunction `children[arm_start..arm_end]`.
+public machine unanimous_disjunction_bound_values(
+    nodes: @[PropNode],
+    children: @[u64],
+    arm_start: u64,
+    arm_end: u64,
+    stack: @mutable [u64],
+    cands: @mutable [u64],
+    out: @mutable [u64]
+) -> u64
+    requires arm_end <= children.length
+    requires arm_start <= arm_end
+    requires stack.length >= 1u64
+    ensures result <= out.length
+    terminates?
+{
+    match arm_start < arm_end && arm_end - arm_start <= 64u64 {
+        false -> 0u64,
+        true -> {
+            stack[0u64] = children[arm_start];
+            let fuel: u64 = stack.length;
+            let cl: u64 = collect_arm0_candidates(nodes, children, stack, 1u64, cands, 0u64, fuel);
+            filter_unanimous_cands(nodes, children, arm_start, arm_end, cands, 0u64, cl, stack, out, 0u64)
+        }
+    }
+}
+
+// Ordinal-preserving merge of local CSR slice `by_value_facts[local_start..local_end]`
+// and `fallback[0..fallback_len]`, deduplicating ties (`BoundFacts::next`).
+public machine bound_facts_next(
+    by_value_offsets: @[u64],
+    by_value_facts: @[u64],
+    fallback: @[u64],
+    fallback_len: u64,
+    value_id: u64,
+    value_count: u64,
+    cursor: BoundFactCursor
+) -> NextBoundResult
+    requires value_count < by_value_offsets.length
+    requires fallback_len <= fallback.length
+{
+    let has_local_range: bool = value_id < value_count;
+    let l_start: u64 = match has_local_range {
+        true -> by_value_offsets[value_id],
+        false -> 0u64
+    };
+    let l_end: u64 = match has_local_range {
+        true -> by_value_offsets[value_id + 1u64],
+        false -> 0u64
+    };
+    let local_valid: bool = has_local_range && l_start <= l_end && l_end <= by_value_facts.length;
+    let local_len: u64 = match local_valid {
+        true -> l_end - l_start,
+        false -> 0u64
+    };
+    let has_local: bool = local_valid && cursor.value_position < local_len;
+    let local_val: u64 = match has_local {
+        true ->
+            match l_start + cursor.value_position < by_value_facts.length {
+                true -> by_value_facts[l_start + cursor.value_position],
+                false -> 0u64
+            },
+        false -> 0u64
+    };
+    let has_fb: bool = cursor.fallback_position < fallback_len;
+    let fb_val: u64 = match has_fb {
+        true -> fallback[cursor.fallback_position],
+        false -> 0u64
+    };
+    match has_local && has_fb {
+        true -> {
+            let next_vp: u64 = match local_val <= fb_val {
+                true -> cursor.value_position + 1u64,
+                false -> cursor.value_position
+            };
+            let next_fp: u64 = match fb_val <= local_val {
+                true -> cursor.fallback_position + 1u64,
+                false -> cursor.fallback_position
+            };
+            let chosen: u64 = match local_val <= fb_val {
+                true -> local_val,
+                false -> fb_val
+            };
+            NextBoundResult {
+                present: true,
+                fact_index: chosen,
+                cursor: BoundFactCursor { value_position: next_vp, fallback_position: next_fp }
+            }
+        },
+        false ->
+            match has_local {
+                true ->
+                    NextBoundResult {
+                        present: true,
+                        fact_index: local_val,
+                        cursor: BoundFactCursor {
+                            value_position: cursor.value_position + 1u64,
+                            fallback_position: cursor.fallback_position
+                        }
+                    },
+                false ->
+                    match has_fb {
+                        true ->
+                            NextBoundResult {
+                                present: true,
+                                fact_index: fb_val,
+                                cursor: BoundFactCursor {
+                                    value_position: cursor.value_position,
+                                    fallback_position: cursor.fallback_position + 1u64
+                                }
+                            },
+                        false -> NextBoundResult { present: false, fact_index: 0u64, cursor: cursor }
+                    }
+            }
+    }
+}
+
+// `ProofSearchActivity` scope/continuation/budget helpers.
+public machine activity_with_mode(
+    mode: u64
+) -> ProofSearchActivity {
+    ProofSearchActivity {
+        mode: mode,
+        has_index_limit: false,
+        index_expansion_terms: 0u64,
+        started: 0u64,
+        exhausted_steps: 0u64,
+        stack_depth: 0u64,
+        on_fresh_stack: false
+    }
+}
+
+public machine activity_index_expansion_terms(
+    act: ProofSearchActivity
+) -> u64 {
+    match act.has_index_limit {
+        true -> act.index_expansion_terms,
+        false -> DEFAULT_PROOF_INDEX_EXPANSION_TERMS
+    }
+}
+
+public machine activity_has_constant_search_budget(
+    act: ProofSearchActivity
+) -> bool {
+    act.exhausted_steps == 0u64 || act.exhausted_steps >= EXHAUSTED_SCOPE_ALLOWANCE
+}
+
+public machine activity_independent_scope(
+    act: ProofSearchActivity
+) -> ProofSearchActivity {
+    ProofSearchActivity {
+        mode: act.mode,
+        has_index_limit: act.has_index_limit,
+        index_expansion_terms: act.index_expansion_terms,
+        started: 0u64,
+        exhausted_steps: 0u64,
+        stack_depth: 0u64,
+        on_fresh_stack: false
+    }
+}
+
+public machine activity_continuation(
+    act: ProofSearchActivity
+) -> ProofSearchActivity {
+    ProofSearchActivity {
+        mode: act.mode,
+        has_index_limit: act.has_index_limit,
+        index_expansion_terms: act.index_expansion_terms,
+        started: 0u64,
+        exhausted_steps: act.exhausted_steps,
+        stack_depth: 0u64,
+        on_fresh_stack: false
+    }
+}
+
+machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match b <= INVALID_U64 - a {
+        true -> a + b,
+        false -> INVALID_U64
+    }
+}
+
+public machine activity_merge(
+    dst: ProofSearchActivity,
+    other: ProofSearchActivity
+) -> ProofSearchActivity {
+    ProofSearchActivity {
+        mode: dst.mode,
+        has_index_limit: dst.has_index_limit,
+        index_expansion_terms: dst.index_expansion_terms,
+        started: sat_add_u64(dst.started, other.started),
+        exhausted_steps: sat_add_u64(dst.exhausted_steps, other.exhausted_steps),
+        stack_depth: dst.stack_depth,
+        on_fresh_stack: dst.on_fresh_stack
+    }
+}
+
+public data FinishContinuationResult [copy] {
+    activity: ProofSearchActivity;
+    crossed_threshold: bool;
+}
+
+public machine activity_finish_continuation(
+    dst: ProofSearchActivity,
+    searched: ProofSearchActivity
+) -> FinishContinuationResult {
+    let was_full: bool = dst.exhausted_steps < EXHAUSTED_SCOPE_ALLOWANCE;
+    let next_exhausted: u64 = match dst.exhausted_steps >= searched.exhausted_steps {
+        true -> dst.exhausted_steps,
+        false -> searched.exhausted_steps
+    };
+    let is_full: bool = next_exhausted < EXHAUSTED_SCOPE_ALLOWANCE;
+    FinishContinuationResult {
+        activity: ProofSearchActivity {
+            mode: dst.mode,
+            has_index_limit: dst.has_index_limit,
+            index_expansion_terms: dst.index_expansion_terms,
+            started: dst.started,
+            exhausted_steps: next_exhausted,
+            stack_depth: dst.stack_depth,
+            on_fresh_stack: dst.on_fresh_stack
+        },
+        crossed_threshold: was_full != is_full
+    }
+}

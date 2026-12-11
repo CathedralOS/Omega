@@ -1,0 +1,10 @@
+// Build plan for Stage 06 proof-search fact tables and reachability classifier.
+
+use search_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_proof_search" };
+    _ = builder.tests.group::<|test_mod|::SearchTests::run>();
+}
