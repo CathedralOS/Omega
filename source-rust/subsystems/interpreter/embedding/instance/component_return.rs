@@ -113,7 +113,21 @@ impl<'host, 'artifact> TerminalInstance<'host, 'artifact> {
                         .result
                         .structural()
                         .is_some_and(|signature| !signature.reference_sources.is_empty());
+                    let direct_opaque_match = !borrowed
+                        && matches!(
+                            execution.structural_host_atoms.get(
+                                &crate::boundary::values::StructuralRuntimePlace::from(
+                                    &returned.value
+                                ),
+                            ),
+                            Some(
+                                crate::storage::structural_storage::HostStructuralPayload::Opaque(
+                                    identity
+                                )
+                            ) if *identity == returned.value.opaque_identity
+                        );
                     if !borrowed
+                        && !direct_opaque_match
                         && !execution.structural_host_atoms.values().any(|payload| {
                             matches!(payload,
                 crate::storage::structural_storage::HostStructuralPayload::Opaque(identity)

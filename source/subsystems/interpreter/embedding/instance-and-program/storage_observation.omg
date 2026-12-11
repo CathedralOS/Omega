@@ -1,0 +1,443 @@
+// Omega port of `source-rust/subsystems/interpreter/embedding/instance/storage_observation/storage_observation.rs`.
+// Mirrors observation root admission, direct top-down walker eligibility (with root-scoped
+// byte-storage detection), scalar field observation validation, byte-view descriptor home
+// checks, sum-case path observation, and multi-dimensional scalar-array offset projection.
+
+public const OBS_OK: u32 = 0u32;
+public const OBS_ERR_CLOSED: u32 = 1u32;
+public const OBS_ERR_NORMAL_RETURN_REQUIRED: u32 = 2u32;
+public const OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED: u32 = 3u32;
+public const OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT: u32 = 4u32;
+public const OBS_ERR_NOT_STRUCTURAL_RESULT: u32 = 5u32;
+public const OBS_ERR_UNKNOWN_PATH: u32 = 6u32;
+public const OBS_ERR_OPAQUE_CONTENTS: u32 = 7u32;
+public const OBS_ERR_MALFORMED: u32 = 8u32;
+
+public const U64_MAXIMUM: u64 = 18446744073709551615u64;
+
+public const OBS_ROOT_RESULT: u32 = 0u32;
+public const OBS_ROOT_RETURNED_ARGUMENT: u32 = 1u32;
+public const OBS_ROOT_ARGUMENT_AT_HOST_CALL: u32 = 2u32;
+
+public const EXECUTION_RESULT_NONE: u32 = 0u32;
+public const EXECUTION_RESULT_UNIT: u32 = 1u32;
+public const EXECUTION_RESULT_SCALAR: u32 = 2u32;
+public const EXECUTION_RESULT_STRUCTURAL: u32 = 3u32;
+public const EXECUTION_RESULT_SCALAR_CASE: u32 = 4u32;
+public const EXECUTION_RESULT_SCALAR_ARRAY: u32 = 5u32;
+
+public const CURSOR_TARGET_NONE: u32 = 0u32;
+public const CURSOR_TARGET_BORROWED_ARGUMENT: u32 = 1u32;
+public const CURSOR_TARGET_STRUCTURAL_RESULT: u32 = 2u32;
+public const CURSOR_TARGET_RESULT_FALLBACK: u32 = 3u32;
+
+public const OBS_FIELD_SCALAR: u32 = 0u32;
+public const OBS_FIELD_ERASED: u32 = 1u32;
+public const OBS_FIELD_ATOMIC: u32 = 2u32;
+public const OBS_FIELD_ATOMIC_BOUNDED_INT: u32 = 3u32;
+public const OBS_FIELD_NON_SCALAR: u32 = 4u32;
+
+public data ObservationRootAdmitResult [copy] {
+    status: u32;
+    cursor_target_kind: u32;
+}
+
+public data LiveOwnerEntry [copy] {
+    opaque_identity: u64;
+    path_fingerprint: u64;
+    structural_type_id: u64;
+}
+
+public data DirectWalkerEligibility [copy] {
+    eligible: bool;
+    root_has_byte_storage: bool;
+}
+
+public data ArrayDimensionStep [copy] {
+    index_value: u64;
+    dimension_length: u64;
+    segment_is_fixed_index: bool;
+    shape_is_literal_fixed_array: bool;
+}
+
+public data ArrayOffsetResult [copy] {
+    status: u32;
+    linear_offset: u64;
+}
+
+public machine admit_observation_root(
+    instance_closed: bool,
+    root_kind: u32,
+    execution_result_kind: u32,
+    has_unparked_host_call: bool,
+    borrowed_argument_found: bool
+) -> ObservationRootAdmitResult {
+    match instance_closed {
+        true -> ObservationRootAdmitResult {
+                status: OBS_ERR_CLOSED,
+                cursor_target_kind: CURSOR_TARGET_NONE
+            },
+        false ->
+            match root_kind == OBS_ROOT_RETURNED_ARGUMENT {
+                true ->
+                    match execution_result_kind == EXECUTION_RESULT_NONE {
+                        true -> ObservationRootAdmitResult {
+                                status: OBS_ERR_NORMAL_RETURN_REQUIRED,
+                                cursor_target_kind: CURSOR_TARGET_NONE
+                            },
+                        false ->
+                            match borrowed_argument_found {
+                                true -> ObservationRootAdmitResult {
+                                        status: OBS_OK,
+                                        cursor_target_kind: CURSOR_TARGET_BORROWED_ARGUMENT
+                                    },
+                                false -> ObservationRootAdmitResult {
+                                        status: OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT,
+                                        cursor_target_kind: CURSOR_TARGET_NONE
+                                    }
+                            }
+                    },
+                false ->
+                    match root_kind == OBS_ROOT_ARGUMENT_AT_HOST_CALL {
+                        true ->
+                            match !has_unparked_host_call {
+                                true -> ObservationRootAdmitResult {
+                                        status: OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED,
+                                        cursor_target_kind: CURSOR_TARGET_NONE
+                                    },
+                                false ->
+                                    match borrowed_argument_found {
+                                        true -> ObservationRootAdmitResult {
+                                                status: OBS_OK,
+                                                cursor_target_kind: CURSOR_TARGET_BORROWED_ARGUMENT
+                                            },
+                                        false ->
+                                            ObservationRootAdmitResult {
+                                                status: OBS_ERR_NOT_BORROWED_ENTRY_ARGUMENT,
+                                                cursor_target_kind: CURSOR_TARGET_NONE
+                                            }
+                                    }
+                            },
+                        false ->
+                            match execution_result_kind == EXECUTION_RESULT_NONE {
+                                true -> ObservationRootAdmitResult {
+                                        status: OBS_ERR_NORMAL_RETURN_REQUIRED,
+                                        cursor_target_kind: CURSOR_TARGET_NONE
+                                    },
+                                false ->
+                                    match execution_result_kind == EXECUTION_RESULT_STRUCTURAL {
+                                        true -> ObservationRootAdmitResult {
+                                                status: OBS_OK,
+                                                cursor_target_kind: CURSOR_TARGET_STRUCTURAL_RESULT
+                                            },
+                                        false ->
+                                            match execution_result_kind == EXECUTION_RESULT_SCALAR_CASE || execution_result_kind == EXECUTION_RESULT_SCALAR_ARRAY {
+                                                true -> ObservationRootAdmitResult {
+                                                        status: OBS_OK,
+                                                        cursor_target_kind: CURSOR_TARGET_RESULT_FALLBACK
+                                                    },
+                                                false ->
+                                                    ObservationRootAdmitResult {
+                                                        status: OBS_ERR_NOT_STRUCTURAL_RESULT,
+                                                        cursor_target_kind: CURSOR_TARGET_NONE
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine verify_live_owners_for_walker(
+    live_owners: @[LiveOwnerEntry],
+    owner_index: u64,
+    owner_count: u64,
+    target_opaque_identity: u64,
+    target_path_fingerprint: u64,
+    target_structural_type_id: u64,
+    found_match: bool
+) -> bool
+    requires owner_index <= owner_count
+    terminates by owner_count - owner_index
+{
+    match owner_index == owner_count || owner_index >= live_owners.length {
+        true -> found_match,
+        false -> {
+            let owner: LiveOwnerEntry = live_owners[owner_index];
+            match owner.opaque_identity != target_opaque_identity {
+                true ->
+                    verify_live_owners_for_walker(
+                        live_owners,
+                        owner_index + 1u64,
+                        owner_count,
+                        target_opaque_identity,
+                        target_path_fingerprint,
+                        target_structural_type_id,
+                        found_match
+                    ),
+                false ->
+                    match owner.path_fingerprint != target_path_fingerprint || owner.structural_type_id != target_structural_type_id {
+                        true -> false,
+                        false ->
+                            verify_live_owners_for_walker(
+                                live_owners,
+                                owner_index + 1u64,
+                                owner_count,
+                                target_opaque_identity,
+                                target_path_fingerprint,
+                                target_structural_type_id,
+                                true
+                            )
+                    }
+            }
+        }
+    }
+}
+
+machine any_byte_storage_for_identity(
+    byte_storage_identities: @[u64],
+    entry_index: u64,
+    entry_count: u64,
+    target_opaque_identity: u64
+) -> bool
+    requires entry_index <= entry_count
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count || entry_index >= byte_storage_identities.length {
+        true -> false,
+        false ->
+            match byte_storage_identities[entry_index] == target_opaque_identity {
+                true -> true,
+                false -> any_byte_storage_for_identity(byte_storage_identities, entry_index + 1u64, entry_count, target_opaque_identity)
+            }
+    }
+}
+
+public machine evaluate_direct_walker_eligibility(
+    value_structural_type_id: u64,
+    expected_root_type_id: u64,
+    has_byte_region_overlays: bool,
+    is_backed_owner: bool,
+    has_conflicting_activation_owner: bool,
+    value_opaque_identity: u64,
+    value_path_fingerprint: u64,
+    live_owners: @[LiveOwnerEntry],
+    live_owner_count: u64,
+    byte_storage_identities: @[u64],
+    byte_storage_count: u64
+) -> DirectWalkerEligibility {
+    match value_structural_type_id != expected_root_type_id || has_byte_region_overlays || live_owner_count > live_owners.length || byte_storage_count > byte_storage_identities.length {
+        true -> DirectWalkerEligibility { eligible: false, root_has_byte_storage: false },
+        false -> {
+            let owners_valid: bool = match is_backed_owner {
+                true -> true,
+                false ->
+                    !has_conflicting_activation_owner && verify_live_owners_for_walker(
+                        live_owners,
+                        0u64,
+                        live_owner_count,
+                        value_opaque_identity,
+                        value_path_fingerprint,
+                        value_structural_type_id,
+                        false
+                    )
+            };
+            match owners_valid {
+                false -> DirectWalkerEligibility { eligible: false, root_has_byte_storage: false },
+                true ->
+                    DirectWalkerEligibility {
+                        eligible: true,
+                        root_has_byte_storage: any_byte_storage_for_identity(byte_storage_identities, 0u64, byte_storage_count, value_opaque_identity)
+                    }
+            }
+        }
+    }
+}
+
+machine count_matching_field_ids_capped(
+    field_ids: @[u64],
+    field_index: u64,
+    field_count: u64,
+    target_field_id: u64,
+    matches_found: u64
+) -> u64
+    requires field_index <= field_count
+    terminates by field_count - field_index
+{
+    match matches_found >= 2u64 || field_index == field_count || field_index >= field_ids.length {
+        true -> matches_found,
+        false -> {
+            let next_matches: u64 = match field_ids[field_index] == target_field_id {
+                true -> matches_found + 1u64,
+                false -> matches_found
+            };
+            count_matching_field_ids_capped(field_ids, field_index + 1u64, field_count, target_field_id, next_matches)
+        }
+    }
+}
+
+public machine validate_walker_scalar_field_observation(
+    field_is_erased: bool,
+    field_kind: u32,
+    storage_is_fragmented: bool,
+    field_ids: @[u64],
+    field_count: u64,
+    target_field_id: u64,
+    value_satisfies_field: bool
+) -> u32 {
+    match field_is_erased || field_kind == OBS_FIELD_ERASED || field_kind == OBS_FIELD_ATOMIC || field_kind == OBS_FIELD_ATOMIC_BOUNDED_INT {
+        true -> OBS_ERR_UNKNOWN_PATH,
+        false ->
+            match storage_is_fragmented || field_kind != OBS_FIELD_SCALAR || field_count > field_ids.length {
+                true -> OBS_ERR_MALFORMED,
+                false ->
+                    match count_matching_field_ids_capped(field_ids, 0u64, field_count, target_field_id, 0u64) != 1u64 || !value_satisfies_field {
+                        true -> OBS_ERR_MALFORMED,
+                        false -> OBS_OK
+                    }
+            }
+    }
+}
+
+public machine validate_byte_view_descriptor_home(
+    has_stored_descriptor: bool,
+    stored_home_present: bool,
+    home_type_matches: bool,
+    home_identity_matches: bool,
+    home_path_matches: bool,
+    binding_matches_shared_home: bool,
+    has_returned_root: bool,
+    path_is_empty: bool,
+    has_returned_byte_sequence: bool
+) -> u32 {
+    match has_stored_descriptor {
+        true ->
+            match stored_home_present && home_type_matches && home_identity_matches && home_path_matches && binding_matches_shared_home {
+                true -> OBS_OK,
+                false -> OBS_ERR_MALFORMED
+            },
+        false ->
+            match has_returned_root && path_is_empty && home_type_matches && home_identity_matches && home_path_matches && has_returned_byte_sequence
+                    && binding_matches_shared_home {
+                true -> OBS_OK,
+                false -> OBS_ERR_MALFORMED
+            }
+    }
+}
+
+public machine validate_case_observation_path(
+    has_selected_case: bool,
+    selected_case_id: u32,
+    path_length: u64,
+    path_is_case_then_field: bool,
+    requested_case_id: u32,
+    field_found: bool,
+    contents_is_scalar: bool,
+    stored_scalar_matches: bool
+) -> u32 {
+    match !has_selected_case {
+        true -> OBS_ERR_MALFORMED,
+        false ->
+            match path_length == 0u64 {
+                true -> OBS_OK,
+                false ->
+                    match path_length != 2u64 || !path_is_case_then_field || requested_case_id != selected_case_id || !field_found {
+                        true -> OBS_ERR_UNKNOWN_PATH,
+                        false ->
+                            match contents_is_scalar && stored_scalar_matches {
+                                true -> OBS_OK,
+                                false -> OBS_ERR_MALFORMED
+                            }
+                    }
+            }
+    }
+}
+
+machine multiply_u64_to_u128(
+    left_value: u64,
+    right_value: u64
+) -> u128 {
+    (left_value as u128) * (right_value as u128)
+}
+
+machine walk_scalar_array_dimensions(
+    steps: @[ArrayDimensionStep],
+    step_index: u64,
+    step_count: u64,
+    remaining_elements: u64,
+    accumulated_offset: u64
+) -> ArrayOffsetResult
+    requires step_index <= step_count
+    terminates by step_count - step_index
+{
+    match step_index == step_count || step_index >= steps.length {
+        true ->
+            match remaining_elements == 1u64 {
+                true -> ArrayOffsetResult { status: OBS_OK, linear_offset: accumulated_offset },
+                false -> ArrayOffsetResult { status: OBS_ERR_MALFORMED, linear_offset: 0u64 }
+            },
+        false -> {
+            let step: ArrayDimensionStep = steps[step_index];
+            match !step.segment_is_fixed_index || !step.shape_is_literal_fixed_array {
+                true -> ArrayOffsetResult { status: OBS_ERR_UNKNOWN_PATH, linear_offset: 0u64 },
+                false ->
+                    match step.dimension_length == 0u64 || step.index_value >= step.dimension_length {
+                        true -> ArrayOffsetResult { status: OBS_ERR_UNKNOWN_PATH, linear_offset: 0u64 },
+                        false ->
+                            match remaining_elements % step.dimension_length != 0u64 {
+                                true -> ArrayOffsetResult { status: OBS_ERR_MALFORMED, linear_offset: 0u64 },
+                                false -> {
+                                    let next_remaining: u64 = remaining_elements / step.dimension_length;
+                                    let stride_offset: u128 = multiply_u64_to_u128(step.index_value, next_remaining);
+                                    match stride_offset >(U64_MAXIMUM as u128) {
+                                        true -> ArrayOffsetResult { status: OBS_ERR_MALFORMED, linear_offset: 0u64 },
+                                        false -> {
+                                            let stride_u64: u64 = stride_offset as u64;
+                                            match stride_u64 > U64_MAXIMUM - accumulated_offset {
+                                                true -> ArrayOffsetResult { status: OBS_ERR_MALFORMED, linear_offset: 0u64 },
+                                                false ->
+                                                    walk_scalar_array_dimensions(
+                                                        steps,
+                                                        step_index + 1u64,
+                                                        step_count,
+                                                        next_remaining,
+                                                        accumulated_offset + stride_u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine compute_scalar_array_observation_offset(
+    total_elements: u64,
+    steps: @[ArrayDimensionStep],
+    step_count: u64,
+    terminal_is_primitive_scalar: bool,
+    element_scalar_type_matches: bool
+) -> ArrayOffsetResult {
+    match step_count > steps.length {
+        true -> ArrayOffsetResult { status: OBS_ERR_MALFORMED, linear_offset: 0u64 },
+        false -> {
+            let walked: ArrayOffsetResult = walk_scalar_array_dimensions(steps, 0u64, step_count, total_elements, 0u64);
+            match walked.status != OBS_OK {
+                true -> walked,
+                false ->
+                    match !terminal_is_primitive_scalar {
+                        true -> ArrayOffsetResult { status: OBS_ERR_UNKNOWN_PATH, linear_offset: 0u64 },
+                        false ->
+                            match !element_scalar_type_matches || walked.linear_offset >= total_elements {
+                                true -> ArrayOffsetResult { status: OBS_ERR_MALFORMED, linear_offset: 0u64 },
+                                false -> walked
+                            }
+                    }
+            }
+        }
+    }
+}

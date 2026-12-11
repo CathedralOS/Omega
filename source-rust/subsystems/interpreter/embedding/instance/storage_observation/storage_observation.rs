@@ -137,12 +137,16 @@ impl<'instance, 'artifact> TerminalStorageWalker<'instance, 'artifact> {
         let Some(scalar) = field.field_type.scalar_type() else {
             return Err(malformed().into());
         };
-        if fields
-            .iter()
-            .filter(|candidate| candidate.id == field.id)
-            .count()
-            != 1
-        {
+        let mut field_matches = 0_usize;
+        for candidate in fields {
+            if candidate.id == field.id {
+                field_matches += 1;
+                if field_matches > 1 {
+                    return Err(malformed().into());
+                }
+            }
+        }
+        if field_matches != 1 {
             return Err(malformed().into());
         }
         let cell = if payload {
@@ -350,7 +354,11 @@ impl<'instance, 'artifact> TerminalStorageCursor<'instance, 'artifact> {
             execution: self.execution,
             source: *source,
             place: StructuralRuntimePlace::from(value),
-            has_byte_storage: !self.execution.structural_byte_storage.is_empty(),
+            has_byte_storage: self
+                .execution
+                .structural_byte_storage
+                .keys()
+                .any(|array| array.opaque_identity == value.opaque_identity),
         })
     }
 
@@ -443,13 +451,14 @@ impl<'instance, 'artifact> TerminalStorageCursor<'instance, 'artifact> {
         if index_usize >= view.len() {
             return Err(malformed().into());
         }
+        let types = self.execution.structural_types();
         let (selected, suffix) = view.structural_projection(
-            &self.execution.structural_types(),
+            &types,
             &[terminal_psi::StructuralPathSegment::FixedIndex(index)],
             false,
         )?;
         let tip = terminal_semantics::runtime_structural_path_tip(
-            self.execution.structural_types(),
+            types,
             selected.structural_type,
             &suffix,
         )
@@ -457,12 +466,9 @@ impl<'instance, 'artifact> TerminalStorageCursor<'instance, 'artifact> {
         if tip.id != element {
             return Err(malformed().into());
         }
-        let actual = crate::engine::custody::project_structural_value(
-            &self.execution.structural_types(),
-            &selected,
-            &suffix,
-        )
-        .map_err(|error| error.in_argument_preparation("retain selected backing source"))?;
+        let actual =
+            crate::engine::custody::project_structural_value(&types, &selected, &suffix)
+                .map_err(|error| error.in_argument_preparation("retain selected backing source"))?;
         Ok(Self {
             execution: self.execution,
             target: CursorTarget::Structural {
@@ -545,13 +551,15 @@ impl TerminalInstance<'_, '_> {
             .iter()
             .find(|(index, _, _)| *index == argument_index)
             .ok_or_else(malformed)?;
+        let types = execution.structural_types();
         let mut home = StructuralRuntimePlace::from(root);
+        home.path.reserve(path.len());
         for (index, step) in path.iter().enumerate() {
             match step {
                 terminal_psi::StructuralPathSegment::Field(_) => {}
                 terminal_psi::StructuralPathSegment::Case(case) => {
                     let carrier = crate::engine::custody::resolve_structural_path_type(
-                        &execution.structural_types(),
+                        &types,
                         root.structural_type,
                         &path[..index],
                     )?;
@@ -859,7 +867,8 @@ impl StorageLeaf {
                         unsupported("observed byte field has no retained descriptor home")
                     })?;
                     if home.structural_type != *declaration
-                        || StructuralRuntimePlace::from(home) != *destination
+                        || home.opaque_identity != destination.opaque_identity
+                        || home.path != destination.path
                         || !binding.matches_shared_home(home)
                     {
                         return Err(unsupported(
@@ -872,7 +881,8 @@ impl StorageLeaf {
                         .filter(|root| {
                             path.is_empty()
                                 && root.structural_type == *declaration
-                                && StructuralRuntimePlace::from(*root) == *destination
+                                && root.opaque_identity == destination.opaque_identity
+                                && root.path == destination.path
                         })
                         .ok_or_else(|| {
                             unsupported("observed byte field has no retained descriptor binding")
@@ -923,7 +933,6 @@ fn observe_case(
     else {
         return Err(malformed().into());
     };
-    let scalar = scalar.clone();
     let actual_stored = *actual_stored;
     let declaration = execution.structural_declaration(value.structural_type)?;
     let cases = result_cases(&declaration.shape).ok_or(malformed())?;
@@ -940,7 +949,7 @@ fn observe_case(
     }
     Ok(TerminalStorageObservationValue::Storage(
         crate::TerminalStorageContents::Scalar {
-            value: scalar,
+            value: scalar.clone(),
             stored_scalar,
         },
     ))
@@ -988,13 +997,13 @@ fn observe_array(
     if remaining != 1 {
         return Err(malformed().into());
     }
-    let scalar = value.elements().get(offset).cloned().ok_or(malformed())?;
+    let scalar = value.elements().get(offset).ok_or(malformed())?;
     if scalar.scalar_type() != scalar_type {
         return Err(malformed().into());
     }
     Ok(TerminalStorageObservationValue::Storage(
         crate::TerminalStorageContents::Scalar {
-            value: scalar,
+            value: scalar.clone(),
             stored_scalar: scalar_type,
         },
     ))

@@ -1,5 +1,6 @@
 use declarations_and_instance.omg as dai;
 use call_observations_and_adapters.omg as coa;
+use storage_observation.omg as sobs;
 
 public trait InterpreterEmbeddingInstanceAndProgramTests {
     machine run()
@@ -235,4 +236,137 @@ public machine test_call_observations_adapters_and_case_preservation()
 
     let safe_unchanged: [|coa|::InactiveQualificationStep; 1] = [|coa|::InactiveQualificationStep { expected_case_id: 2u32, actual_case_id: 1u32, returned_case_id: 1u32 }];
     require_true(|coa|::validate_inactive_case_preservation_path(@safe_unchanged[..]) == |coa|::CASE_PRESERVE_OK);
+}
+
+public machine test_storage_observation_roots_walker_and_array_offsets()
+    satisfies InterpreterEmbeddingInstanceAndProgramTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Observation root admission across closed, pending host call, and return kinds.
+    require_true(|sobs|::admit_observation_root(true, |sobs|::OBS_ROOT_RESULT, |sobs|::EXECUTION_RESULT_STRUCTURAL, false, false).status == |sobs|::OBS_ERR_CLOSED);
+    let ret_arg_ok: |sobs|::ObservationRootAdmitResult = |sobs|::admit_observation_root(
+        false,
+        |sobs|::OBS_ROOT_RETURNED_ARGUMENT,
+        |sobs|::EXECUTION_RESULT_UNIT,
+        false,
+        true
+    );
+    require_true(ret_arg_ok.status == |sobs|::OBS_OK && ret_arg_ok.cursor_target_kind == |sobs|::CURSOR_TARGET_BORROWED_ARGUMENT);
+    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_ARGUMENT_AT_HOST_CALL, |sobs|::EXECUTION_RESULT_NONE, false, true).status == |sobs|::OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED);
+    let fallback_ok: |sobs|::ObservationRootAdmitResult = |sobs|::admit_observation_root(
+        false,
+        |sobs|::OBS_ROOT_RESULT,
+        |sobs|::EXECUTION_RESULT_SCALAR_ARRAY,
+        false,
+        false
+    );
+    require_true(fallback_ok.status == |sobs|::OBS_OK && fallback_ok.cursor_target_kind == |sobs|::CURSOR_TARGET_RESULT_FALLBACK);
+    require_true(|sobs|::admit_observation_root(false, |sobs|::OBS_ROOT_RESULT, |sobs|::EXECUTION_RESULT_SCALAR, false, false).status == |sobs|::OBS_ERR_NOT_STRUCTURAL_RESULT);
+
+    // 2. Direct walker eligibility & root-scoped byte-storage detection.
+    let owners: [|sobs|::LiveOwnerEntry; 2] = [
+        |sobs|::LiveOwnerEntry {
+            opaque_identity: 10u64,
+            path_fingerprint: 1u64,
+            structural_type_id: 5u64
+        },
+        |sobs|::LiveOwnerEntry {
+            opaque_identity: 20u64,
+            path_fingerprint: 2u64,
+            structural_type_id: 6u64
+        }
+    ];
+    let other_byte_storage: [u64; 1] = [20u64];
+    let walker_clean: |sobs|::DirectWalkerEligibility = |sobs|::evaluate_direct_walker_eligibility(
+        5u64,
+        5u64,
+        false,
+        false,
+        false,
+        10u64,
+        1u64,
+        @owners[..],
+        2u64,
+        @other_byte_storage[..],
+        1u64
+    );
+    require_true(walker_clean.eligible && !walker_clean.root_has_byte_storage);
+
+    let same_byte_storage: [u64; 1] = [10u64];
+    let walker_with_bytes: |sobs|::DirectWalkerEligibility = |sobs|::evaluate_direct_walker_eligibility(
+        5u64,
+        5u64,
+        false,
+        false,
+        false,
+        10u64,
+        1u64,
+        @owners[..],
+        2u64,
+        @same_byte_storage[..],
+        1u64
+    );
+    require_true(walker_with_bytes.eligible && walker_with_bytes.root_has_byte_storage);
+
+    let conflicting_owners: [|sobs|::LiveOwnerEntry; 2] = [
+        |sobs|::LiveOwnerEntry {
+            opaque_identity: 10u64,
+            path_fingerprint: 1u64,
+            structural_type_id: 5u64
+        },
+        |sobs|::LiveOwnerEntry {
+            opaque_identity: 10u64,
+            path_fingerprint: 9u64,
+            structural_type_id: 5u64
+        }
+    ];
+    require_true(!|sobs|::evaluate_direct_walker_eligibility(
+        5u64,
+        5u64,
+        false,
+        false,
+        false,
+        10u64,
+        1u64,
+        @conflicting_owners[..],
+        2u64,
+        @other_byte_storage[..],
+        1u64
+    ).eligible);
+
+    // 3. Walker scalar field validation & descriptor home check.
+    let unique_fields: [u64; 3] = [1u64, 2u64, 3u64];
+    let duplicate_fields: [u64; 3] = [1u64, 2u64, 2u64];
+    require_true(|sobs|::validate_walker_scalar_field_observation(false, |sobs|::OBS_FIELD_SCALAR, false, @unique_fields[..], 3u64, 2u64, true) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_walker_scalar_field_observation(false, |sobs|::OBS_FIELD_SCALAR, false, @duplicate_fields[..], 3u64, 2u64, true) == |sobs|::OBS_ERR_MALFORMED);
+    require_true(|sobs|::validate_walker_scalar_field_observation(false, |sobs|::OBS_FIELD_ATOMIC, false, @unique_fields[..], 3u64, 2u64, true) == |sobs|::OBS_ERR_UNKNOWN_PATH);
+
+    require_true(|sobs|::validate_byte_view_descriptor_home(true, true, true, true, true, true, false, false, false) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_byte_view_descriptor_home(false, false, true, true, true, true, true, true, true) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_byte_view_descriptor_home(false, false, true, true, true, true, true, false, true) == |sobs|::OBS_ERR_MALFORMED);
+
+    // 4. Sum-case path observation & multi-dimensional scalar array offset projection.
+    require_true(|sobs|::validate_case_observation_path(true, 3u32, 0u64, false, 0u32, false, false, false) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_case_observation_path(true, 3u32, 2u64, true, 3u32, true, true, true) == |sobs|::OBS_OK);
+    require_true(|sobs|::validate_case_observation_path(true, 3u32, 2u64, true, 4u32, true, true, true) == |sobs|::OBS_ERR_UNKNOWN_PATH);
+
+    // 3 x 4 array (12 elements), path [2, 1] -> offset 2*4 + 1 = 9.
+    let array_steps: [|sobs|::ArrayDimensionStep; 2] = [
+        |sobs|::ArrayDimensionStep {
+            index_value: 2u64,
+            dimension_length: 3u64,
+            segment_is_fixed_index: true,
+            shape_is_literal_fixed_array: true
+        },
+        |sobs|::ArrayDimensionStep {
+            index_value: 1u64,
+            dimension_length: 4u64,
+            segment_is_fixed_index: true,
+            shape_is_literal_fixed_array: true
+        }
+    ];
+    let offset_ok: |sobs|::ArrayOffsetResult = |sobs|::compute_scalar_array_observation_offset(12u64, @array_steps[..], 2u64, true, true);
+    require_true(offset_ok.status == |sobs|::OBS_OK && offset_ok.linear_offset == 9u64);
+    require_true(|sobs|::compute_scalar_array_observation_offset(12u64, @array_steps[..], 1u64, true, true).status == |sobs|::OBS_ERR_MALFORMED);
 }
