@@ -18,8 +18,8 @@ use crate::source_acquisition::git::executable::GitExecutor;
 use crate::source_acquisition::identity::GitObjectIdAlgorithm;
 
 use super::identity::{
-    decode_git_object_id_into, git_object_algorithm, git_object_identity, git_object_invalid,
-    is_object_id, verify_git_object_identity,
+    decode_git_object_id_into, git_object_algorithm, git_object_invalid, is_object_id,
+    verify_git_object_identity, verify_git_object_identity_with_message,
 };
 use super::{GitTreeEntry, GitTreeEntryKind};
 
@@ -133,14 +133,14 @@ pub(super) fn authenticate_git_tree_graph_iter<'a>(
     for entry in entries {
         insert_authenticated_git_entry(&mut root, entry)?;
     }
-    let actual_tree = authenticate_git_directory(&mut root, algorithm)?;
-    if actual_tree != expected_tree {
-        return Err(git_object_invalid(
-            expected_tree,
-            "authenticated tree graph does not reconstruct the selected root tree",
-        ));
-    }
-    Ok(())
+    let mut payload_scratch = Vec::new();
+    authenticate_git_directory(
+        expected_tree,
+        &mut root,
+        algorithm,
+        &mut payload_scratch,
+        "authenticated tree graph does not reconstruct the selected root tree",
+    )
 }
 
 pub(crate) fn authenticate_git_tree_payloads(
@@ -200,29 +200,46 @@ fn insert_authenticated_git_entry<'a>(
                     oid: entry.oid.as_str(),
                 },
             };
-            match directory
+            if directory
                 .entries
-                .binary_search_by(|(existing, _)| existing.cmp(&name))
+                .last()
+                .is_none_or(|(last, _)| *last < name)
             {
-                Ok(_) => {
-                    return Err(git_tree_invalid(
-                        &entry.relative_bytes,
-                        "authenticated tree contains a duplicate path",
-                    ));
+                directory.entries.push((name, node));
+            } else {
+                match directory
+                    .entries
+                    .binary_search_by(|(existing, _)| existing.cmp(&name))
+                {
+                    Ok(_) => {
+                        return Err(git_tree_invalid(
+                            &entry.relative_bytes,
+                            "authenticated tree contains a duplicate path",
+                        ));
+                    }
+                    Err(position) => directory.entries.insert(position, (name, node)),
                 }
-                Err(position) => directory.entries.insert(position, (name, node)),
             }
             return Ok(());
         }
 
-        let Ok(position) = directory
+        let position = if directory
             .entries
-            .binary_search_by(|(existing, _)| existing.cmp(&name))
-        else {
-            return Err(git_tree_invalid(
-                &entry.relative_bytes,
-                "authenticated tree path has no declared parent-tree edge",
-            ));
+            .last()
+            .is_some_and(|(last, _)| *last == name)
+        {
+            directory.entries.len() - 1
+        } else {
+            let Ok(position) = directory
+                .entries
+                .binary_search_by(|(existing, _)| existing.cmp(&name))
+            else {
+                return Err(git_tree_invalid(
+                    &entry.relative_bytes,
+                    "authenticated tree path has no declared parent-tree edge",
+                ));
+            };
+            position
         };
         let AuthenticatedGitTreeNode::Tree {
             directory: child, ..
@@ -242,42 +259,60 @@ fn insert_authenticated_git_entry<'a>(
 }
 
 fn authenticate_git_directory(
+    expected_oid: &str,
     directory: &mut AuthenticatedGitDirectory<'_>,
     algorithm: GitObjectIdAlgorithm,
-) -> Result<String, SourceResolveError> {
+    payload_scratch: &mut Vec<u8>,
+    mismatch_message: &'static str,
+) -> Result<(), SourceResolveError> {
     directory.entries.sort_unstable_by(git_tree_entry_order);
-    let mut payload = Vec::with_capacity(directory.entries.len().saturating_mul(48));
-    for (name, node) in &mut directory.entries {
-        let owned_oid: String;
+    for (_, node) in &mut directory.entries {
+        if let AuthenticatedGitTreeNode::Tree {
+            expected_oid: child_expected_oid,
+            directory: child_directory,
+        } = node
+        {
+            if git_object_algorithm(child_expected_oid)? != algorithm {
+                return Err(git_object_invalid(
+                    *child_expected_oid,
+                    "child tree uses a different hash algorithm than its graph",
+                ));
+            }
+            authenticate_git_directory(
+                child_expected_oid,
+                child_directory,
+                algorithm,
+                payload_scratch,
+                "child tree bytes do not match the declared tree edge",
+            )?;
+        }
+    }
+
+    payload_scratch.clear();
+    let estimated = directory.entries.len().saturating_mul(48);
+    if payload_scratch.capacity() < estimated {
+        payload_scratch.reserve(estimated);
+    }
+    for (name, node) in &directory.entries {
         let (mode, oid): (&'static [u8], &str) = match node {
             AuthenticatedGitTreeNode::Leaf { mode, oid } => (*mode, *oid),
-            AuthenticatedGitTreeNode::Tree {
-                expected_oid,
-                directory,
-            } => {
-                if git_object_algorithm(expected_oid)? != algorithm {
-                    return Err(git_object_invalid(
-                        *expected_oid,
-                        "child tree uses a different hash algorithm than its graph",
-                    ));
-                }
-                owned_oid = authenticate_git_directory(directory, algorithm)?;
-                if owned_oid != *expected_oid {
-                    return Err(git_object_invalid(
-                        *expected_oid,
-                        "child tree bytes do not match the declared tree edge",
-                    ));
-                }
-                (b"40000".as_slice(), owned_oid.as_str())
+            AuthenticatedGitTreeNode::Tree { expected_oid, .. } => {
+                (b"40000".as_slice(), *expected_oid)
             }
         };
-        payload.extend_from_slice(mode);
-        payload.push(b' ');
-        payload.extend_from_slice(name);
-        payload.push(0);
-        decode_git_object_id_into(oid, algorithm, &mut payload)?;
+        payload_scratch.extend_from_slice(mode);
+        payload_scratch.push(b' ');
+        payload_scratch.extend_from_slice(name);
+        payload_scratch.push(0);
+        decode_git_object_id_into(oid, algorithm, payload_scratch)?;
     }
-    git_object_identity(b"tree", &payload, algorithm)
+    verify_git_object_identity_with_message(
+        expected_oid,
+        b"tree",
+        payload_scratch,
+        algorithm,
+        mismatch_message,
+    )
 }
 
 fn git_tree_entry_order(

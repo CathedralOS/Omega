@@ -1,0 +1,8 @@
+use git_commit_and_tree_auth_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_git_commit_and_tree_auth" };
+    _ = builder.tests.group::<|tests|::GitCommitAndTreeAuthTests::run>();
+}
