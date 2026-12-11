@@ -789,14 +789,14 @@ fn parse_timings_stderr(stderr: &str) -> (Vec<StageSample>, WorkCounters) {
                 output_kind,
             });
         } else if in_counters && cols.len() >= 2 {
-            let val = cols[1].parse::<u64>().unwrap_or(0);
+            let counter_value = cols[1].parse::<u64>().unwrap_or(0);
             match cols[0] {
-                "kernel_verifications" => counters.kernel_verifications = val,
-                "join_prepares" => counters.join_prepares = val,
-                "join_plan_discards" => counters.join_plan_discards = val,
-                "result_summary_evals" => counters.result_summary_evals = val,
-                "compile_time_judgments" => counters.compile_time_judgments = val,
-                "lowered_machines" => counters.lowered_machines = val,
+                "kernel_verifications" => counters.kernel_verifications = counter_value,
+                "join_prepares" => counters.join_prepares = counter_value,
+                "join_plan_discards" => counters.join_plan_discards = counter_value,
+                "result_summary_evals" => counters.result_summary_evals = counter_value,
+                "compile_time_judgments" => counters.compile_time_judgments = counter_value,
+                "lowered_machines" => counters.lowered_machines = counter_value,
                 _ => {}
             }
         }
@@ -810,22 +810,26 @@ fn aggregate_stage_medians(
     let Some((first_stages, first_counters)) = runs.first() else {
         return (Vec::new(), WorkCounters::default());
     };
-    let mut out = Vec::with_capacity(first_stages.len());
-    for (idx, base) in first_stages.iter().enumerate() {
-        let mut us_vals: Vec<u64> = runs
+    let mut median_stage_samples = Vec::with_capacity(first_stages.len());
+    for (stage_index, first_stage_sample) in first_stages.iter().enumerate() {
+        let mut elapsed_microseconds: Vec<u64> = runs
             .iter()
-            .filter_map(|(stages, _)| stages.get(idx).map(|s| s.elapsed_us))
+            .filter_map(|(stages, _)| {
+                stages
+                    .get(stage_index)
+                    .map(|stage_sample| stage_sample.elapsed_us)
+            })
             .collect();
-        us_vals.sort_unstable();
-        let med_us = us_vals
-            .get(us_vals.len() / 2)
+        elapsed_microseconds.sort_unstable();
+        let median_microseconds = elapsed_microseconds
+            .get(elapsed_microseconds.len() / 2)
             .copied()
-            .unwrap_or(base.elapsed_us);
-        let mut sample = base.clone();
-        sample.elapsed_us = med_us;
-        out.push(sample);
+            .unwrap_or(first_stage_sample.elapsed_us);
+        let mut sample = first_stage_sample.clone();
+        sample.elapsed_us = median_microseconds;
+        median_stage_samples.push(sample);
     }
-    (out, first_counters.clone())
+    (median_stage_samples, first_counters.clone())
 }
 
 #[cfg(test)]
