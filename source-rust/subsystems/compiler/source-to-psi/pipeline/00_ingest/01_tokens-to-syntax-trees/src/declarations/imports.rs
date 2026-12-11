@@ -107,20 +107,23 @@ pub(crate) fn reject_packed_contract_imports(
             continue;
         };
         let root = import.root.as_ref().map(|name| name.as_str(trees));
-        let written: Vec<&str> = trees
-            .items
-            .identifier_path_members(import.components)
-            .iter()
-            .map(|component| component.as_str(trees))
-            .collect();
+        let components = trees.items.identifier_path_members(import.components);
         let names_contracts = match root {
             Some(root) => {
                 root == PACKED_INTEGER_CONTRACTS_ROOT
-                    && written == PACKED_INTEGER_CONTRACTS_COMPONENTS
+                    && components.len() == PACKED_INTEGER_CONTRACTS_COMPONENTS.len()
+                    && components
+                        .iter()
+                        .zip(PACKED_INTEGER_CONTRACTS_COMPONENTS)
+                        .all(|(component, expected)| component.as_str(trees) == expected)
             }
             None => {
-                written.first() == Some(&PACKED_INTEGER_CONTRACTS_ROOT)
-                    && written[1..] == PACKED_INTEGER_CONTRACTS_COMPONENTS
+                components.len() == PACKED_INTEGER_CONTRACTS_COMPONENTS.len() + 1
+                    && components[0].as_str(trees) == PACKED_INTEGER_CONTRACTS_ROOT
+                    && components[1..]
+                        .iter()
+                        .zip(PACKED_INTEGER_CONTRACTS_COMPONENTS)
+                        .all(|(component, expected)| component.as_str(trees) == expected)
             }
         };
         if names_contracts {
@@ -179,6 +182,9 @@ pub(crate) fn check_file_aliases(
     roots: &syntax_trees::ParsedRootItems,
     source: &str,
 ) -> Result<(), ParseError> {
+    if roots.import_range.len() <= 1 {
+        return Ok(());
+    }
     let mut aliases = roots.items[roots.import_range.clone()]
         .iter()
         .filter_map(|root| {

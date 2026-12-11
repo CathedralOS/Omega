@@ -1,0 +1,446 @@
+use {omega}/language/core/math/nat.omg;
+
+// Member kinds inside a `data { ... }` body or case payload.
+public const DATA_MEMBER_KIND_FIELD: u64 = 1u64;
+public const DATA_MEMBER_KIND_CASE: u64 = 2u64;
+public const DATA_MEMBER_KIND_RETIRED: u64 = 3u64;
+
+// Single-lookup member introducer classification in `parse_data_member`.
+public const MEMBER_WORD_OTHER: u64 = 0u64;
+public const MEMBER_WORD_RETIRED: u64 = 1u64;
+public const MEMBER_WORD_RESERVED: u64 = 2u64;
+public const MEMBER_WORD_VERSION: u64 = 3u64;
+public const MEMBER_WORD_CASE: u64 = 4u64;
+public const MEMBER_WORD_PUBLIC: u64 = 5u64;
+public const MEMBER_WORD_DATA: u64 = 6u64;
+
+public const MEMBER_NEXT_OTHER: u64 = 0u64;
+public const MEMBER_NEXT_HASH: u64 = 1u64;
+public const MEMBER_NEXT_INTEGER: u64 = 2u64;
+public const MEMBER_NEXT_NAME_BEFORE_BRACE: u64 = 3u64;
+public const MEMBER_NEXT_LEFT_BRACE: u64 = 4u64;
+public const MEMBER_NEXT_NAME: u64 = 5u64;
+public const MEMBER_NEXT_DATA: u64 = 6u64;
+
+// Member introducer outcomes matching `declarations/data/data.rs`.
+public const MEMBER_ACTION_ORDINARY_FIELD: u64 = 1u64;
+public const MEMBER_ACTION_RETIRED_IDENTITY: u64 = 2u64;
+public const MEMBER_ACTION_CASE_MEMBER: u64 = 3u64;
+public const MEMBER_ACTION_NESTED_DATA: u64 = 4u64;
+public const MEMBER_ACTION_REFUSE_RESERVED_RETIRED: u64 = 10u64;
+public const MEMBER_ACTION_REFUSE_VERSION_BLOCK: u64 = 11u64;
+public const MEMBER_ACTION_REFUSE_CASE_HASH_ORDER: u64 = 12u64;
+public const MEMBER_ACTION_REFUSE_CASE_BLOCK: u64 = 13u64;
+public const MEMBER_ACTION_REFUSE_PUBLIC_NESTED_DATA: u64 = 14u64;
+public const MEMBER_ACTION_REFUSE_MEMBER_AFTER_NESTED: u64 = 15u64;
+
+// Identity validation verdicts matching `validate_data_identity_modes` and
+// `validate_identity_scope`.
+public const IDENTITY_VALID: u64 = 0u64;
+public const IDENTITY_REFUSE_MIXED_FIELDS_AND_CASES: u64 = 1u64;
+public const IDENTITY_REFUSE_MIXED_NUMBERING_FIELDS: u64 = 2u64;
+public const IDENTITY_REFUSE_MIXED_NUMBERING_CASES: u64 = 3u64;
+public const IDENTITY_REFUSE_RETIRED_REQUIRES_NUMBERING_FIELDS: u64 = 4u64;
+public const IDENTITY_REFUSE_RETIRED_REQUIRES_NUMBERING_CASES: u64 = 5u64;
+public const IDENTITY_REFUSE_DUPLICATE_FIELD_IDENTITY: u64 = 6u64;
+public const IDENTITY_REFUSE_DUPLICATE_CASE_IDENTITY: u64 = 7u64;
+
+public data DataMemberEntry [copy] {
+    member_kind: u64;
+    has_identity: bool;
+    identity_number: u64;
+}
+
+public data IdentityValidationSummary [copy] {
+    verdict: u64;
+    field_count: u64;
+    numbered_field_count: u64;
+    case_count: u64;
+    numbered_case_count: u64;
+    retired_count: u64;
+}
+
+public machine classify_data_member_introducer(
+    leading_word: u64,
+    following_token: u64,
+    after_nested_declaration: bool
+) -> u64 {
+    match leading_word {
+        // MEMBER_WORD_PUBLIC
+        5u64 -> {
+            match following_token {
+                // MEMBER_NEXT_DATA
+                6u64 -> MEMBER_ACTION_REFUSE_PUBLIC_NESTED_DATA,
+                _ -> {
+                    match after_nested_declaration {
+                        true -> MEMBER_ACTION_REFUSE_MEMBER_AFTER_NESTED,
+                        false -> MEMBER_ACTION_ORDINARY_FIELD
+                    }
+                }
+            }
+        },
+        // MEMBER_WORD_DATA
+        6u64 -> MEMBER_ACTION_NESTED_DATA,
+        _ -> {
+            match after_nested_declaration {
+                true -> MEMBER_ACTION_REFUSE_MEMBER_AFTER_NESTED,
+                false -> {
+                    match leading_word {
+                        // MEMBER_WORD_RETIRED
+                        1u64 -> {
+                            match following_token {
+                                // MEMBER_NEXT_HASH
+                                1u64 -> MEMBER_ACTION_RETIRED_IDENTITY,
+                                _ -> MEMBER_ACTION_ORDINARY_FIELD
+                            }
+                        },
+                        // MEMBER_WORD_RESERVED
+                        2u64 -> {
+                            match following_token {
+                                // MEMBER_NEXT_INTEGER
+                                2u64 -> MEMBER_ACTION_REFUSE_RESERVED_RETIRED,
+                                _ -> MEMBER_ACTION_ORDINARY_FIELD
+                            }
+                        },
+                        // MEMBER_WORD_VERSION
+                        3u64 -> {
+                            match following_token {
+                                // MEMBER_NEXT_NAME_BEFORE_BRACE
+                                3u64 -> MEMBER_ACTION_REFUSE_VERSION_BLOCK,
+                                _ -> MEMBER_ACTION_ORDINARY_FIELD
+                            }
+                        },
+                        // MEMBER_WORD_CASE
+                        4u64 -> {
+                            match following_token {
+                                // MEMBER_NEXT_HASH
+                                1u64 -> MEMBER_ACTION_REFUSE_CASE_HASH_ORDER,
+                                // MEMBER_NEXT_LEFT_BRACE
+                                4u64 -> MEMBER_ACTION_REFUSE_CASE_BLOCK,
+                                // MEMBER_NEXT_NAME
+                                5u64 -> MEMBER_ACTION_CASE_MEMBER,
+                                _ -> MEMBER_ACTION_ORDINARY_FIELD
+                            }
+                        },
+                        _ -> MEMBER_ACTION_ORDINARY_FIELD
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine has_duplicate_identity(
+    members: [DataMemberEntry; 12],
+    member_count: u64,
+    target_member_kind: u64
+) -> bool
+    requires member_count <= 12u64
+{
+    scan_outer(members, member_count, target_member_kind, 0u64)
+
+    machine scan_outer(
+        entries: [DataMemberEntry; 12],
+        count: u64,
+        target_kind: u64,
+        outer_index: u64
+    ) -> bool
+        requires count <= 12u64
+        requires outer_index <= count
+        terminates by (count - outer_index) -> |nat|::Nat::Descending
+    {
+        transition outer_index == count {
+            true -> {
+                false
+            },
+            false -> {
+                let outer_entry: DataMemberEntry = entries[outer_index];
+                let outer_relevant: bool = (outer_entry.member_kind == target_kind && outer_entry.has_identity) || outer_entry.member_kind == DATA_MEMBER_KIND_RETIRED;
+                transition outer_relevant {
+                    false -> {
+                        scan_outer(entries, count, target_kind, outer_index + 1u64)
+                    },
+                    true -> {
+                        let found_duplicate: bool = scan_inner(entries, count, target_kind, outer_entry.identity_number, outer_index + 1u64);
+                        transition found_duplicate {
+                            true -> {
+                                true
+                            },
+                            false -> {
+                                scan_outer(entries, count, target_kind, outer_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_inner(
+        entries: [DataMemberEntry; 12],
+        count: u64,
+        target_kind: u64,
+        needle_identity: u64,
+        inner_index: u64
+    ) -> bool
+        requires count <= 12u64
+        requires inner_index <= count
+        terminates by (count - inner_index) -> |nat|::Nat::Descending
+    {
+        transition inner_index == count {
+            true -> {
+                false
+            },
+            false -> {
+                let inner_entry: DataMemberEntry = entries[inner_index];
+                let inner_relevant: bool = (inner_entry.member_kind == target_kind && inner_entry.has_identity) || inner_entry.member_kind == DATA_MEMBER_KIND_RETIRED;
+                transition inner_relevant && inner_entry.identity_number == needle_identity {
+                    true -> {
+                        true
+                    },
+                    false -> {
+                        scan_inner(entries, count, target_kind, needle_identity, inner_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_data_members_and_identities(
+    members: [DataMemberEntry; 12],
+    member_count: u64
+) -> IdentityValidationSummary
+    requires member_count <= 12u64
+{
+    let counts: IdentityValidationSummary = count_members(members, member_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
+    transition counts.field_count > 0u64 && counts.case_count > 0u64 {
+        true -> {
+            IdentityValidationSummary {
+                verdict: IDENTITY_REFUSE_MIXED_FIELDS_AND_CASES,
+                field_count: counts.field_count,
+                numbered_field_count: counts.numbered_field_count,
+                case_count: counts.case_count,
+                numbered_case_count: counts.numbered_case_count,
+                retired_count: counts.retired_count
+            }
+        },
+        false -> {
+            // Fast path: unnumbered records and sums with zero retired tombstones
+            // finish in a single pass with zero auxiliary storage.
+            transition counts.numbered_field_count == 0u64 && counts.numbered_case_count == 0u64 && counts.retired_count == 0u64 {
+                true -> {
+                    counts
+                },
+                false -> {
+                    transition counts.numbered_field_count > 0u64 && counts.numbered_field_count != counts.field_count {
+                        true -> {
+                            IdentityValidationSummary {
+                                verdict: IDENTITY_REFUSE_MIXED_NUMBERING_FIELDS,
+                                field_count: counts.field_count,
+                                numbered_field_count: counts.numbered_field_count,
+                                case_count: counts.case_count,
+                                numbered_case_count: counts.numbered_case_count,
+                                retired_count: counts.retired_count
+                            }
+                        },
+                        false -> {
+                            transition counts.numbered_case_count > 0u64 && counts.numbered_case_count != counts.case_count {
+                                true -> {
+                                    IdentityValidationSummary {
+                                        verdict: IDENTITY_REFUSE_MIXED_NUMBERING_CASES,
+                                        field_count: counts.field_count,
+                                        numbered_field_count: counts.numbered_field_count,
+                                        case_count: counts.case_count,
+                                        numbered_case_count: counts.numbered_case_count,
+                                        retired_count: counts.retired_count
+                                    }
+                                },
+                                false -> {
+                                    transition counts.retired_count > 0u64 && counts.case_count == 0u64 && counts.numbered_field_count != counts.field_count {
+                                        true -> {
+                                            IdentityValidationSummary {
+                                                verdict: IDENTITY_REFUSE_RETIRED_REQUIRES_NUMBERING_FIELDS,
+                                                field_count: counts.field_count,
+                                                numbered_field_count: counts.numbered_field_count,
+                                                case_count: counts.case_count,
+                                                numbered_case_count: counts.numbered_case_count,
+                                                retired_count: counts.retired_count
+                                            }
+                                        },
+                                        false -> {
+                                            transition counts.retired_count > 0u64 && counts.field_count == 0u64 && counts.numbered_case_count != counts.case_count {
+                                                true -> {
+                                                    IdentityValidationSummary {
+                                                        verdict: IDENTITY_REFUSE_RETIRED_REQUIRES_NUMBERING_CASES,
+                                                        field_count: counts.field_count,
+                                                        numbered_field_count: counts.numbered_field_count,
+                                                        case_count: counts.case_count,
+                                                        numbered_case_count: counts.numbered_case_count,
+                                                        retired_count: counts.retired_count
+                                                    }
+                                                },
+                                                false -> {
+                                                    transition counts.case_count == 0u64 {
+                                                        true -> {
+                                                            let duplicate_field: bool = has_duplicate_identity(members, member_count, DATA_MEMBER_KIND_FIELD);
+                                                            transition duplicate_field {
+                                                                true -> {
+                                                                    IdentityValidationSummary {
+                                                                        verdict: IDENTITY_REFUSE_DUPLICATE_FIELD_IDENTITY,
+                                                                        field_count: counts.field_count,
+                                                                        numbered_field_count: counts.numbered_field_count,
+                                                                        case_count: counts.case_count,
+                                                                        numbered_case_count: counts.numbered_case_count,
+                                                                        retired_count: counts.retired_count
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    counts
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let duplicate_case: bool = has_duplicate_identity(members, member_count, DATA_MEMBER_KIND_CASE);
+                                                            transition duplicate_case {
+                                                                true -> {
+                                                                    IdentityValidationSummary {
+                                                                        verdict: IDENTITY_REFUSE_DUPLICATE_CASE_IDENTITY,
+                                                                        field_count: counts.field_count,
+                                                                        numbered_field_count: counts.numbered_field_count,
+                                                                        case_count: counts.case_count,
+                                                                        numbered_case_count: counts.numbered_case_count,
+                                                                        retired_count: counts.retired_count
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                    counts
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine count_members(
+        entries: [DataMemberEntry; 12],
+        count: u64,
+        member_index: u64,
+        field_count: u64,
+        numbered_field_count: u64,
+        case_count: u64,
+        numbered_case_count: u64,
+        retired_count: u64
+    ) -> IdentityValidationSummary
+        requires count <= 12u64
+        requires member_index <= count
+        requires field_count <= member_index
+        requires numbered_field_count <= field_count
+        requires case_count <= member_index
+        requires numbered_case_count <= case_count
+        requires retired_count <= member_index
+        terminates by (count - member_index) -> |nat|::Nat::Descending
+    {
+        transition member_index == count {
+            true -> {
+                IdentityValidationSummary {
+                    verdict: IDENTITY_VALID,
+                    field_count: field_count,
+                    numbered_field_count: numbered_field_count,
+                    case_count: case_count,
+                    numbered_case_count: numbered_case_count,
+                    retired_count: retired_count
+                }
+            },
+            false -> {
+                let entry: DataMemberEntry = entries[member_index];
+                transition entry.member_kind {
+                    // DATA_MEMBER_KIND_FIELD
+                    1u64 -> {
+                        transition entry.has_identity {
+                            true -> {
+                                count_members(
+                                    entries,
+                                    count,
+                                    member_index + 1u64,
+                                    field_count + 1u64,
+                                    numbered_field_count + 1u64,
+                                    case_count,
+                                    numbered_case_count,
+                                    retired_count
+                                )
+                            },
+                            false -> {
+                                count_members(
+                                    entries,
+                                    count,
+                                    member_index + 1u64,
+                                    field_count + 1u64,
+                                    numbered_field_count,
+                                    case_count,
+                                    numbered_case_count,
+                                    retired_count
+                                )
+                            }
+                        }
+                    },
+                    // DATA_MEMBER_KIND_CASE
+                    2u64 -> {
+                        transition entry.has_identity {
+                            true -> {
+                                count_members(
+                                    entries,
+                                    count,
+                                    member_index + 1u64,
+                                    field_count,
+                                    numbered_field_count,
+                                    case_count + 1u64,
+                                    numbered_case_count + 1u64,
+                                    retired_count
+                                )
+                            },
+                            false -> {
+                                count_members(
+                                    entries,
+                                    count,
+                                    member_index + 1u64,
+                                    field_count,
+                                    numbered_field_count,
+                                    case_count + 1u64,
+                                    numbered_case_count,
+                                    retired_count
+                                )
+                            }
+                        }
+                    },
+                    // DATA_MEMBER_KIND_RETIRED
+                    3u64 -> {
+                        count_members(
+                            entries,
+                            count,
+                            member_index + 1u64,
+                            field_count,
+                            numbered_field_count,
+                            case_count,
+                            numbered_case_count,
+                            retired_count + 1u64
+                        )
+                    },
+                    _ -> {
+                        count_members(entries, count, member_index + 1u64, field_count, numbered_field_count, case_count, numbered_case_count, retired_count)
+                    }
+                }
+            }
+        }
+    }
+}

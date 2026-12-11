@@ -1,0 +1,368 @@
+use data_identity_and_members.omg;
+use domain_and_import_rules.omg;
+
+public trait Stage01DataAndDomainDeclarationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_data_member_introducer_classification()
+    satisfies Stage01DataAndDomainDeclarationsTests::run
+    crashes? Trap
+{
+    assert_true(|data_identity_and_members|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_PUBLIC,
+        |data_identity_and_members|::MEMBER_NEXT_DATA,
+        false
+    ) == |data_identity_and_members|::MEMBER_ACTION_REFUSE_PUBLIC_NESTED_DATA);
+
+    assert_true(|data_identity_and_members|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_DATA,
+        |data_identity_and_members|::MEMBER_NEXT_NAME,
+        true
+    ) == |data_identity_and_members|::MEMBER_ACTION_NESTED_DATA);
+
+    assert_true(|data_identity_and_members|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_OTHER,
+        |data_identity_and_members|::MEMBER_NEXT_OTHER,
+        true
+    ) == |data_identity_and_members|::MEMBER_ACTION_REFUSE_MEMBER_AFTER_NESTED);
+
+    assert_true(|data_identity_and_members|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_RETIRED,
+        |data_identity_and_members|::MEMBER_NEXT_HASH,
+        false
+    ) == |data_identity_and_members|::MEMBER_ACTION_RETIRED_IDENTITY);
+
+    assert_true(|data_identity_and_members|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_RETIRED,
+        |data_identity_and_members|::MEMBER_NEXT_OTHER,
+        false
+    ) == |data_identity_and_members|::MEMBER_ACTION_ORDINARY_FIELD);
+
+    assert_true(|data_identity_and_members|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_RESERVED,
+        |data_identity_and_members|::MEMBER_NEXT_INTEGER,
+        false
+    ) == |data_identity_and_members|::MEMBER_ACTION_REFUSE_RESERVED_RETIRED);
+
+    assert_true(|data_identity_and_members|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_VERSION,
+        |data_identity_and_members|::MEMBER_NEXT_NAME_BEFORE_BRACE,
+        false
+    ) == |data_identity_and_members|::MEMBER_ACTION_REFUSE_VERSION_BLOCK);
+
+    assert_true(|data_identity_and_members|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_CASE,
+        |data_identity_and_members|::MEMBER_NEXT_HASH,
+        false
+    ) == |data_identity_and_members|::MEMBER_ACTION_REFUSE_CASE_HASH_ORDER);
+
+    assert_true(|data_identity_and_members|::classify_data_member_introducer(
+        |data_identity_and_members|::MEMBER_WORD_CASE,
+        |data_identity_and_members|::MEMBER_NEXT_NAME,
+        false
+    ) == |data_identity_and_members|::MEMBER_ACTION_CASE_MEMBER);
+}
+
+machine test_data_identity_mode_validation()
+    satisfies Stage01DataAndDomainDeclarationsTests::run
+    crashes? Trap
+{
+    let empty_entry: |data_identity_and_members|::DataMemberEntry = |data_identity_and_members|::DataMemberEntry {
+        member_kind: 0u64,
+        has_identity: false,
+        identity_number: 0u64
+    };
+    let unnumbered_field: |data_identity_and_members|::DataMemberEntry = |data_identity_and_members|::DataMemberEntry {
+        member_kind: |data_identity_and_members|::DATA_MEMBER_KIND_FIELD,
+        has_identity: false,
+        identity_number: 0u64
+    };
+    let numbered_field_one: |data_identity_and_members|::DataMemberEntry = |data_identity_and_members|::DataMemberEntry {
+        member_kind: |data_identity_and_members|::DATA_MEMBER_KIND_FIELD,
+        has_identity: true,
+        identity_number: 1u64
+    };
+    let numbered_field_two: |data_identity_and_members|::DataMemberEntry = |data_identity_and_members|::DataMemberEntry {
+        member_kind: |data_identity_and_members|::DATA_MEMBER_KIND_FIELD,
+        has_identity: true,
+        identity_number: 2u64
+    };
+    let retired_two: |data_identity_and_members|::DataMemberEntry = |data_identity_and_members|::DataMemberEntry {
+        member_kind: |data_identity_and_members|::DATA_MEMBER_KIND_RETIRED,
+        has_identity: true,
+        identity_number: 2u64
+    };
+    let retired_three: |data_identity_and_members|::DataMemberEntry = |data_identity_and_members|::DataMemberEntry {
+        member_kind: |data_identity_and_members|::DATA_MEMBER_KIND_RETIRED,
+        has_identity: true,
+        identity_number: 3u64
+    };
+    let unnumbered_case: |data_identity_and_members|::DataMemberEntry = |data_identity_and_members|::DataMemberEntry {
+        member_kind: |data_identity_and_members|::DATA_MEMBER_KIND_CASE,
+        has_identity: false,
+        identity_number: 0u64
+    };
+
+    // Unnumbered fields fast path.
+    let plain_record: [|data_identity_and_members|::DataMemberEntry; 12] = [
+        unnumbered_field,
+        unnumbered_field,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    let plain_summary: |data_identity_and_members|::IdentityValidationSummary = |data_identity_and_members|::validate_data_members_and_identities(
+        plain_record,
+        2u64
+    );
+    assert_true(plain_summary.verdict == |data_identity_and_members|::IDENTITY_VALID);
+    assert_true(plain_summary.field_count == 2u64);
+
+    // Mixed fields and cases refused.
+    let mixed_members: [|data_identity_and_members|::DataMemberEntry; 12] = [
+        unnumbered_field,
+        unnumbered_case,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|data_identity_and_members|::validate_data_members_and_identities(mixed_members, 2u64).verdict == |data_identity_and_members|::IDENTITY_REFUSE_MIXED_FIELDS_AND_CASES);
+
+    // Mixed numbered and unnumbered fields refused.
+    let mixed_numbering: [|data_identity_and_members|::DataMemberEntry; 12] = [
+        numbered_field_one,
+        unnumbered_field,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|data_identity_and_members|::validate_data_members_and_identities(mixed_numbering, 2u64).verdict == |data_identity_and_members|::IDENTITY_REFUSE_MIXED_NUMBERING_FIELDS);
+
+    // Retired identity with unnumbered fields refused.
+    let retired_unnumbered: [|data_identity_and_members|::DataMemberEntry; 12] = [
+        unnumbered_field,
+        retired_three,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|data_identity_and_members|::validate_data_members_and_identities(retired_unnumbered, 2u64).verdict == |data_identity_and_members|::IDENTITY_REFUSE_RETIRED_REQUIRES_NUMBERING_FIELDS);
+
+    // Valid numbered fields with distinct retired identity.
+    let valid_numbered: [|data_identity_and_members|::DataMemberEntry; 12] = [
+        numbered_field_one,
+        numbered_field_two,
+        retired_three,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|data_identity_and_members|::validate_data_members_and_identities(valid_numbered, 3u64).verdict == |data_identity_and_members|::IDENTITY_VALID);
+
+    // Duplicate identity between live field and retired tombstone refused.
+    let duplicate_retired: [|data_identity_and_members|::DataMemberEntry; 12] = [
+        numbered_field_one,
+        numbered_field_two,
+        retired_two,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    assert_true(|data_identity_and_members|::validate_data_members_and_identities(duplicate_retired, 3u64).verdict == |data_identity_and_members|::IDENTITY_REFUSE_DUPLICATE_FIELD_IDENTITY);
+}
+
+machine test_domain_and_capability_clause_dispatch()
+    satisfies Stage01DataAndDomainDeclarationsTests::run
+    crashes? Trap
+{
+    assert_true(|domain_and_import_rules|::is_domain_requires_terminator(
+        |domain_and_import_rules|::WORD_ACCESS,
+        |domain_and_import_rules|::PUNCTUATION_NONE,
+        false,
+        true,
+        false
+    ));
+    assert_true(!|domain_and_import_rules|::is_domain_requires_terminator(
+        |domain_and_import_rules|::WORD_PUBLIC,
+        |domain_and_import_rules|::PUNCTUATION_NONE,
+        false,
+        true,
+        false
+    ));
+    assert_true(|domain_and_import_rules|::is_domain_requires_terminator(
+        |domain_and_import_rules|::WORD_PUBLIC,
+        |domain_and_import_rules|::PUNCTUATION_NONE,
+        false,
+        false,
+        false
+    ));
+
+    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
+        |domain_and_import_rules|::WORD_OTHER,
+        |domain_and_import_rules|::PUNCTUATION_SEMICOLON,
+        false,
+        false,
+        false
+    ) == |domain_and_import_rules|::DOMAIN_ACCESS_NONE_SEMICOLON);
+    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
+        |domain_and_import_rules|::WORD_ACCESS,
+        |domain_and_import_rules|::PUNCTUATION_NONE,
+        false,
+        true,
+        false
+    ) == |domain_and_import_rules|::DOMAIN_ACCESS_POLICY_CLAUSE);
+    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
+        |domain_and_import_rules|::WORD_SATISFIES,
+        |domain_and_import_rules|::PUNCTUATION_NONE,
+        false,
+        true,
+        false
+    ) == |domain_and_import_rules|::DOMAIN_ACCESS_REFUSE_LATE_SATISFIES);
+    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
+        |domain_and_import_rules|::WORD_ESTABLISHED,
+        |domain_and_import_rules|::PUNCTUATION_NONE,
+        false,
+        true,
+        false
+    ) == |domain_and_import_rules|::DOMAIN_ACCESS_REFUSE_RETIRED_ESTABLISHED);
+    assert_true(|domain_and_import_rules|::classify_domain_access_policy(
+        |domain_and_import_rules|::WORD_MACHINE,
+        |domain_and_import_rules|::PUNCTUATION_NONE,
+        false,
+        true,
+        false
+    ) == |domain_and_import_rules|::DOMAIN_ACCESS_NONE_NEXT_DECLARATION);
+
+    assert_true(|domain_and_import_rules|::classify_capability_contract(|domain_and_import_rules|::WORD_REQUIRES) == |domain_and_import_rules|::CAPABILITY_CONTRACT_REQUIRES);
+    assert_true(|domain_and_import_rules|::classify_capability_contract(|domain_and_import_rules|::WORD_ENSURES) == |domain_and_import_rules|::CAPABILITY_CONTRACT_ENSURES);
+    assert_true(|domain_and_import_rules|::classify_capability_contract(|domain_and_import_rules|::WORD_BOUNDARY) == |domain_and_import_rules|::CAPABILITY_CONTRACT_REFUSE_BOUNDARY);
+    assert_true(|domain_and_import_rules|::is_capability_contract_terminator(
+        |domain_and_import_rules|::WORD_STATE,
+        |domain_and_import_rules|::PUNCTUATION_NONE,
+        false
+    ));
+    assert_true(!|domain_and_import_rules|::is_capability_contract_terminator(
+        |domain_and_import_rules|::WORD_OTHER,
+        |domain_and_import_rules|::PUNCTUATION_NONE,
+        false
+    ));
+}
+
+machine test_import_packed_contracts_and_duplicate_aliases()
+    satisfies Stage01DataAndDomainDeclarationsTests::run
+    crashes? Trap
+{
+    let rooted_components: [u64; 8] = [
+        |domain_and_import_rules|::PATH_SEGMENT_LANGUAGE,
+        |domain_and_import_rules|::PATH_SEGMENT_CORE,
+        |domain_and_import_rules|::PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|domain_and_import_rules|::is_packed_contract_import_path(true, |domain_and_import_rules|::PATH_SEGMENT_OMEGA, rooted_components, 3u64));
+    assert_true(!|domain_and_import_rules|::is_packed_contract_import_path(true, |domain_and_import_rules|::PATH_SEGMENT_OTHER, rooted_components, 3u64));
+
+    let unrooted_components: [u64; 8] = [
+        |domain_and_import_rules|::PATH_SEGMENT_OMEGA,
+        |domain_and_import_rules|::PATH_SEGMENT_LANGUAGE,
+        |domain_and_import_rules|::PATH_SEGMENT_CORE,
+        |domain_and_import_rules|::PATH_SEGMENT_ASSEMBLY_PACKED_INTEGER,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|domain_and_import_rules|::is_packed_contract_import_path(false, 0u64, unrooted_components, 4u64));
+
+    let unique_aliases: [u64; 12] = [
+        11u64,
+        22u64,
+        33u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(!|domain_and_import_rules|::has_duplicate_import_alias(unique_aliases, 1u64));
+    assert_true(!|domain_and_import_rules|::has_duplicate_import_alias(unique_aliases, 3u64));
+
+    let duplicate_aliases: [u64; 12] = [
+        11u64,
+        22u64,
+        11u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    assert_true(|domain_and_import_rules|::has_duplicate_import_alias(duplicate_aliases, 3u64));
+}

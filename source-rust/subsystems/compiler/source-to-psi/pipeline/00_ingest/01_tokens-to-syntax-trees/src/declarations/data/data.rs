@@ -451,77 +451,97 @@ fn validate_data_identity_modes(
     members: &[DataMember],
     input: Input<'_, '_>,
 ) -> Result<(), crate::errors::parse_error::ParseError> {
-    let fields: Vec<Option<u64>> = members
-        .iter()
-        .filter_map(|member| match member {
-            DataMember::Field(field) => Some(field.identity),
-            _ => None,
-        })
-        .collect();
-    let cases: Vec<Option<u64>> = members
-        .iter()
-        .filter_map(|member| match member {
-            DataMember::Variant(case) => Some(case.identity),
-            _ => None,
-        })
-        .collect();
-    let retired: Vec<u64> = members
-        .iter()
-        .filter_map(|member| match member {
-            DataMember::Retired(identity) => Some(*identity),
-            _ => None,
-        })
-        .collect();
+    let mut field_count = 0usize;
+    let mut numbered_field_count = 0usize;
+    let mut case_count = 0usize;
+    let mut numbered_case_count = 0usize;
+    let mut retired_count = 0usize;
 
-    if !retired.is_empty() && !fields.is_empty() && !cases.is_empty() {
+    for member in members {
+        match member {
+            DataMember::Field(field) => {
+                field_count += 1;
+                if field.identity.is_some() {
+                    numbered_field_count += 1;
+                }
+            }
+            DataMember::Variant(case) => {
+                case_count += 1;
+                if case.identity.is_some() {
+                    numbered_case_count += 1;
+                }
+            }
+            DataMember::Retired(_) => {
+                retired_count += 1;
+            }
+        }
+    }
+
+    if numbered_field_count == 0 && numbered_case_count == 0 && retired_count == 0 {
+        return Ok(());
+    }
+
+    if retired_count > 0 && field_count > 0 && case_count > 0 {
         return Err(input.error_here(
             "`retired #N;` is ambiguous in mixed field-and-case data; publish separate record \
              and sum shapes so each retired identity has one structural scope",
         ));
     }
+
+    let field_retired_count = if case_count == 0 { retired_count } else { 0 };
     validate_identity_scope(
         "record fields",
-        &fields,
-        if cases.is_empty() { &retired } else { &[] },
+        field_count,
+        numbered_field_count,
+        field_retired_count,
+        members.iter().filter_map(|member| match member {
+            DataMember::Field(field) => field.identity,
+            DataMember::Retired(identity) if case_count == 0 => Some(*identity),
+            _ => None,
+        }),
         input,
     )?;
+
+    let case_retired_count = if field_count == 0 { retired_count } else { 0 };
     validate_identity_scope(
         "sum cases",
-        &cases,
-        if fields.is_empty() { &retired } else { &[] },
+        case_count,
+        numbered_case_count,
+        case_retired_count,
+        members.iter().filter_map(|member| match member {
+            DataMember::Variant(case) => case.identity,
+            DataMember::Retired(identity) if field_count == 0 => Some(*identity),
+            _ => None,
+        }),
         input,
     )
 }
 
 fn validate_identity_scope(
     scope: &str,
-    identities: &[Option<u64>],
-    retired: &[u64],
+    member_count: usize,
+    numbered_count: usize,
+    retired_count: usize,
+    identities: impl Iterator<Item = u64>,
     input: Input<'_, '_>,
 ) -> Result<(), crate::errors::parse_error::ParseError> {
-    let numbered = identities
-        .iter()
-        .filter(|identity| identity.is_some())
-        .count();
-    if numbered > 0 && numbered != identities.len() {
+    if numbered_count == 0 && retired_count == 0 {
+        return Ok(());
+    }
+    if numbered_count > 0 && numbered_count != member_count {
         return Err(input.error_here(format!(
             "stable identities are all-or-nothing for {scope}: number every member with `#N` \
              or number none of them"
         )));
     }
-    if !retired.is_empty() && identities.iter().any(Option::is_none) {
+    if retired_count > 0 && numbered_count != member_count {
         return Err(input.error_here(format!(
             "`retired #N;` enters numbered mode for {scope}: every live member also needs `#N`"
         )));
     }
 
-    let mut seen: Vec<u64> = Vec::new();
-    for identity in identities
-        .iter()
-        .flatten()
-        .copied()
-        .chain(retired.iter().copied())
-    {
+    let mut seen: Vec<u64> = Vec::with_capacity(numbered_count + retired_count);
+    for identity in identities {
         match seen.binary_search(&identity) {
             Ok(_) => {
                 return Err(input.error_here(format!(
@@ -552,31 +572,34 @@ fn parse_data_member<'tokens, 'source>(
     nested_names: &mut Vec<Identifier>,
     family: &mut NestedData,
 ) -> ParseResult<'tokens, 'source, DataMember> {
-    let (retired, after_retired) = take_retired_identity(input)?;
-    if let Some(identity) = retired {
-        let input = after_retired.take_punctuation(PunctuationKind::Semicolon, ";")?;
-        return Ok((DataMember::Retired(identity), input));
-    }
-
-    if input.at_contextual("reserved") {
-        let after_reserved = input.take_contextual("reserved")?;
-        if after_reserved.at_integer() {
-            return Err(input.error_here(
-                "`reserved` is retired: tombstone an identity number with `retired #N;`",
-            ));
+    match input.current_word_spelling() {
+        Some("retired") => {
+            let (retired, after_retired) = take_retired_identity(input)?;
+            if let Some(identity) = retired {
+                let input = after_retired.take_punctuation(PunctuationKind::Semicolon, ";")?;
+                return Ok((DataMember::Retired(identity), input));
+            }
         }
-    }
-
-    if input.at_contextual("version") {
-        let after_version = input.take_contextual("version")?;
-        if after_version.at_name_like() {
-            let (_, after_name) = after_version.take_identifier()?;
-            if after_name.at_punctuation(PunctuationKind::LeftBrace) {
+        Some("reserved") => {
+            let after_reserved = input.take_contextual("reserved")?;
+            if after_reserved.at_integer() {
                 return Err(input.error_here(
-                    "data `version` blocks are removed; declare immutable version data types and a sum type instead",
+                    "`reserved` is retired: tombstone an identity number with `retired #N;`",
                 ));
             }
         }
+        Some("version") => {
+            let after_version = input.take_contextual("version")?;
+            if after_version.at_name_like() {
+                let (_, after_name) = after_version.take_identifier()?;
+                if after_name.at_punctuation(PunctuationKind::LeftBrace) {
+                    return Err(input.error_here(
+                        "data `version` blocks are removed; declare immutable version data types and a sum type instead",
+                    ));
+                }
+            }
+        }
+        _ => {}
     }
 
     let (identity, mut input) = take_optional_identity(input)?;
@@ -755,16 +778,20 @@ fn parse_case_payload_fields<'tokens, 'source>(
     for field in fields {
         payload.push_contiguous(syntax_trees.items.append_data_payload_field(field));
     }
-    let identities: Vec<Option<u64>> = syntax_trees
-        .items
-        .data_payload_fields(payload)
+    let payload_fields = syntax_trees.items.data_payload_fields(payload);
+    let numbered_count = payload_fields
         .iter()
-        .map(|field| field.identity)
-        .collect();
+        .filter(|field| field.identity.is_some())
+        .count();
     validate_identity_scope(
         "structured case-payload fields",
-        &identities,
-        &retired_identities,
+        payload_fields.len(),
+        numbered_count,
+        retired_identities.len(),
+        payload_fields
+            .iter()
+            .filter_map(|field| field.identity)
+            .chain(retired_identities.iter().copied()),
         input,
     )?;
     Ok(((payload, retired_identities), input))
