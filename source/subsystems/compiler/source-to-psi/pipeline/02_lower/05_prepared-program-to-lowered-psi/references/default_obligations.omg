@@ -1,0 +1,674 @@
+// Stage 05 default-restoration obligation installation and referent read path
+// extraction.
+//
+// Ported from `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/references/default_obligations.rs`.
+//
+// Uses a lazy `u64` bitset (`existing_contents_mask`) built only when a
+// machine actually resolves borrowed referent reads, avoiding per-machine scans
+// of `values` when no referent read occurs.
+
+use ends.omg as re;
+
+public const READ_OP_OTHER: u8 = 0u8;
+public const READ_OP_PRIMITIVE_SCALAR_READ: u8 = 1u8;
+public const READ_OP_STRUCTURAL_LEAF_COPY: u8 = 2u8;
+public const READ_OP_SCALAR_STRUCTURAL_FIELD: u8 = 3u8;
+public const READ_OP_BOOLEAN_STRUCTURAL_FIELD: u8 = 4u8;
+public const READ_OP_STRUCTURAL_CASE_LEAF_COPY: u8 = 5u8;
+public const READ_OP_ESTABLISH_ZEROED: u8 = 6u8;
+
+public data DefaultOpSpec [copy] {
+    op_id: u64;
+    kind: u8;
+    has_scalar_result: bool;
+    scalar_type_id: u64;
+    source_place: u64;
+    path_start: u64;
+    path_count: u64;
+    field_id: u64;
+    clause_start: u64;
+    clause_count: u64;
+    backing_start: u64;
+    backing_count: u64;
+    origin_id: u64;
+}
+
+public data RequiredClauseSpec [copy] {
+    root_place: u64;
+    path_start: u64;
+    path_count: u64;
+    carrier_id: u64;
+}
+
+public data ResolvedBackingSpec [copy] {
+    backing_root: u64;
+    path_start: u64;
+    path_count: u64;
+}
+
+public data ValueOriginEntry [copy] {
+    is_storage_content: bool;
+    place_idx: u64;
+}
+
+public data DataDomainObligation [copy] {
+    op_id: u64;
+    clause_idx: u64;
+    created_at: |re|::ProgramPoint;
+}
+
+public data ExtraClauseDemand [copy] {
+    root_place: u64;
+    path_start: u64;
+    path_count: u64;
+    carrier_id: u64;
+}
+
+public data ExtraReadDemand [copy] {
+    backing_root: u64;
+    path_start: u64;
+    path_count: u64;
+    scalar_type_id: u64;
+}
+
+public data ReferentReadOut [copy] {
+    matched: bool;
+    source_place: u64;
+    path_count: u64;
+}
+
+public data InstallDefaultsResult [copy] {
+    ok: bool;
+    obligation_count: u64;
+    extra_clause_count: u64;
+    extra_read_count: u64;
+    built_contents_mask: bool;
+}
+
+machine bit_mask(
+    bit: u64
+) -> u64 {
+    match bit < 64u64 {
+        true -> 1u64 << bit,
+        false -> 0u64
+    }
+}
+
+machine path_contains_referent_step(
+    segments: @[|re|::PathSegment],
+    start: u64,
+    count: u64,
+    offset: u64
+) -> bool
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> false,
+        false ->
+            match start <= segments.length && offset < segments.length - start {
+                true ->
+                    match segments[start + offset].kind == |re|::SEG_REFERENT {
+                        true -> true,
+                        false -> path_contains_referent_step(segments, start, count, offset + 1u64)
+                    },
+                false -> false
+            }
+    }
+}
+
+machine copy_segments_step(
+    src: @[|re|::PathSegment],
+    src_start: u64,
+    count: u64,
+    offset: u64,
+    dst: @mutable [|re|::PathSegment]
+) -> u64
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> count,
+        false -> {
+            match src_start <= src.length && offset < src.length - src_start && offset < dst.length {
+                true -> {
+                    dst[offset] = src[src_start + offset];
+                },
+                false -> {
+                }
+            };
+            copy_segments_step(src, src_start, count, offset + 1u64, dst)
+        }
+    }
+}
+
+public machine referent_read_path(
+    op: DefaultOpSpec,
+    segments: @[|re|::PathSegment],
+    out_segments: @mutable [|re|::PathSegment]
+) -> ReferentReadOut {
+    let is_direct_read: bool = op.kind == READ_OP_PRIMITIVE_SCALAR_READ || op.kind == READ_OP_STRUCTURAL_LEAF_COPY || op.kind == READ_OP_STRUCTURAL_CASE_LEAF_COPY;
+    let is_field_read: bool = op.kind == READ_OP_SCALAR_STRUCTURAL_FIELD || op.kind == READ_OP_BOOLEAN_STRUCTURAL_FIELD;
+    match (is_direct_read || is_field_read) && path_contains_referent_step(segments, op.path_start, op.path_count, 0u64) {
+        false -> ReferentReadOut { matched: false, source_place: 0u64, path_count: 0u64 },
+        true ->
+            match is_field_read {
+                true ->
+                    match op.path_count < out_segments.length {
+                        true -> {
+                            _ = copy_segments_step(segments, op.path_start, op.path_count, 0u64, out_segments);
+                            out_segments[op.path_count] = |re|::PathSegment { kind: |re|::SEG_FIELD, value: op.field_id };
+                            ReferentReadOut {
+                                matched: true,
+                                source_place: op.source_place,
+                                path_count: op.path_count + 1u64
+                            }
+                        },
+                        false -> ReferentReadOut { matched: false, source_place: 0u64, path_count: 0u64 }
+                    },
+                false ->
+                    match op.path_count <= out_segments.length {
+                        true -> {
+                            _ = copy_segments_step(segments, op.path_start, op.path_count, 0u64, out_segments);
+                            ReferentReadOut {
+                                matched: true,
+                                source_place: op.source_place,
+                                path_count: op.path_count
+                            }
+                        },
+                        false -> ReferentReadOut { matched: false, source_place: 0u64, path_count: 0u64 }
+                    }
+            }
+    }
+}
+
+machine find_child_place_step(
+    places: @[|re|::PlaceNode],
+    parent: u64,
+    seg_kind: u8,
+    seg_value: u64,
+    idx: u64
+) -> u64
+    requires idx <= places.length
+    terminates by places.length - idx
+{
+    match idx == places.length {
+        true -> places.length,
+        false ->
+            match places[idx].parent_place == parent && places[idx].seg_kind == seg_kind && places[idx].seg_value == seg_value {
+                true -> idx,
+                false -> find_child_place_step(places, parent, seg_kind, seg_value, idx + 1u64)
+            }
+    }
+}
+
+// Resolves `root_place` followed by `segments[seg_start..seg_start+seg_count]`
+// in `places`; returns `places.length` if any segment is not interned.
+machine resolve_interned_place_step(
+    places: @[|re|::PlaceNode],
+    segments: @[|re|::PathSegment],
+    seg_start: u64,
+    seg_count: u64,
+    offset: u64,
+    cur_place: u64
+) -> u64
+    requires offset <= seg_count
+    terminates by seg_count - offset
+{
+    match offset == seg_count {
+        true -> cur_place,
+        false ->
+            match seg_start <= segments.length && offset < segments.length - seg_start {
+                true -> {
+                    let seg: |re|::PathSegment = segments[seg_start + offset];
+                    let next_place: u64 = find_child_place_step(places, cur_place, seg.kind, seg.value, 0u64);
+                    match next_place < places.length {
+                        true -> resolve_interned_place_step(places, segments, seg_start, seg_count, offset + 1u64, next_place),
+                        false -> places.length
+                    }
+                },
+                false -> places.length
+            }
+    }
+}
+
+machine build_existing_contents_mask_step(
+    values: @[ValueOriginEntry],
+    idx: u64,
+    mask: u64
+) -> u64
+    requires idx <= values.length
+    terminates by values.length - idx
+{
+    match idx == values.length {
+        true -> mask,
+        false -> {
+            let entry: ValueOriginEntry = values[idx];
+            let next_mask: u64 = match entry.is_storage_content {
+                true -> mask | bit_mask(entry.place_idx),
+                false -> mask
+            };
+            build_existing_contents_mask_step(values, idx + 1u64, next_mask)
+        }
+    }
+}
+
+machine collect_extra_clauses_step(
+    clauses: @[RequiredClauseSpec],
+    clause_start: u64,
+    clause_count: u64,
+    offset: u64,
+    places: @[|re|::PlaceNode],
+    segments: @[|re|::PathSegment],
+    out_extra_clauses: @mutable [ExtraClauseDemand],
+    extra_clause_count: u64
+) -> u64
+    requires offset <= clause_count
+    terminates by clause_count - offset
+{
+    match offset == clause_count {
+        true -> extra_clause_count,
+        false -> {
+            let next_ec: u64 = match clause_start <= clauses.length && offset < clauses.length - clause_start {
+                true -> {
+                    let item: RequiredClauseSpec = clauses[clause_start + offset];
+                    let leaf: u64 = resolve_interned_place_step(places, segments, item.path_start, item.path_count, 0u64, item.root_place);
+                    match leaf >= places.length && extra_clause_count < out_extra_clauses.length {
+                        true -> {
+                            out_extra_clauses[extra_clause_count] = ExtraClauseDemand {
+                                root_place: item.root_place,
+                                path_start: item.path_start,
+                                path_count: item.path_count,
+                                carrier_id: item.carrier_id
+                            };
+                            extra_clause_count + 1u64
+                        },
+                        false -> extra_clause_count
+                    }
+                },
+                false -> extra_clause_count
+            };
+            collect_extra_clauses_step(clauses, clause_start, clause_count, offset + 1u64, places, segments, out_extra_clauses, next_ec)
+        }
+    }
+}
+
+data ReadBackingsOut [copy] {
+    extra_read_count: u64;
+    contents_mask_built: bool;
+    contents_mask: u64;
+}
+
+machine collect_extra_reads_step(
+    backings: @[ResolvedBackingSpec],
+    backing_start: u64,
+    backing_count: u64,
+    offset: u64,
+    scalar_type_id: u64,
+    places: @[|re|::PlaceNode],
+    segments: @[|re|::PathSegment],
+    values: @[ValueOriginEntry],
+    contents_mask_built: bool,
+    contents_mask: u64,
+    out_extra_reads: @mutable [ExtraReadDemand],
+    extra_read_count: u64
+) -> ReadBackingsOut
+    requires offset <= backing_count
+    terminates by backing_count - offset
+{
+    match offset == backing_count {
+        true -> ReadBackingsOut {
+                extra_read_count: extra_read_count,
+                contents_mask_built: contents_mask_built,
+                contents_mask: contents_mask
+            },
+        false ->
+            match backing_start <= backings.length && offset < backings.length - backing_start {
+                true -> {
+                    let backing: ResolvedBackingSpec = backings[backing_start + offset];
+                    let leaf: u64 = resolve_interned_place_step(places, segments, backing.path_start, backing.path_count, 0u64, backing.backing_root);
+                    let mask_built_now: bool = match leaf < places.length {
+                        true -> true,
+                        false -> contents_mask_built
+                    };
+                    let mask_now: u64 = match leaf < places.length && !contents_mask_built {
+                        true -> build_existing_contents_mask_step(values, 0u64, 0u64),
+                        false -> contents_mask
+                    };
+                    let named: bool = leaf < places.length && (mask_now & bit_mask(leaf)) != 0u64;
+                    let next_er: u64 = match !named && extra_read_count < out_extra_reads.length {
+                        true -> {
+                            out_extra_reads[extra_read_count] = ExtraReadDemand {
+                                backing_root: backing.backing_root,
+                                path_start: backing.path_start,
+                                path_count: backing.path_count,
+                                scalar_type_id: scalar_type_id
+                            };
+                            extra_read_count + 1u64
+                        },
+                        false -> extra_read_count
+                    };
+                    collect_extra_reads_step(
+                        backings,
+                        backing_start,
+                        backing_count,
+                        offset + 1u64,
+                        scalar_type_id,
+                        places,
+                        segments,
+                        values,
+                        mask_built_now,
+                        mask_now,
+                        out_extra_reads,
+                        next_er
+                    )
+                },
+                false -> ReadBackingsOut {
+                        extra_read_count: extra_read_count,
+                        contents_mask_built: contents_mask_built,
+                        contents_mask: contents_mask
+                    }
+            }
+    }
+}
+
+data PushObsOut [copy] {
+    ok: bool;
+    ob_count: u64;
+}
+
+machine push_data_domain_obligations_step(
+    op_id: u64,
+    origin_id: u64,
+    at: |re|::ProgramPoint,
+    clause_count: u64,
+    clause_idx: u64,
+    out_obligations: @mutable [DataDomainObligation],
+    out_ob_origins: @mutable [u64],
+    ob_count: u64
+) -> PushObsOut
+    requires clause_idx <= clause_count
+    terminates by clause_count - clause_idx
+{
+    match clause_idx == clause_count {
+        true -> PushObsOut { ok: true, ob_count: ob_count },
+        false ->
+            match ob_count < out_obligations.length && ob_count < out_ob_origins.length {
+                true -> {
+                    out_obligations[ob_count] = DataDomainObligation { op_id: op_id, clause_idx: clause_idx, created_at: at };
+                    out_ob_origins[ob_count] = origin_id;
+                    push_data_domain_obligations_step(op_id, origin_id, at, clause_count, clause_idx + 1u64, out_obligations, out_ob_origins, ob_count + 1u64)
+                },
+                false -> PushObsOut { ok: false, ob_count: ob_count }
+            }
+    }
+}
+
+data DefaultsLoopOut [copy] {
+    ok: bool;
+    ob_count: u64;
+    extra_clause_count: u64;
+    extra_read_count: u64;
+    contents_mask_built: bool;
+    contents_mask: u64;
+}
+
+machine install_block_ops_defaults_step(
+    ops: @[DefaultOpSpec],
+    op_start: u64,
+    op_count: u64,
+    pos: u64,
+    at: |re|::ProgramPoint,
+    resolve_reads: bool,
+    clauses: @[RequiredClauseSpec],
+    backings: @[ResolvedBackingSpec],
+    places: @[|re|::PlaceNode],
+    segments: @[|re|::PathSegment],
+    values: @[ValueOriginEntry],
+    out_obligations: @mutable [DataDomainObligation],
+    out_ob_origins: @mutable [u64],
+    ob_count: u64,
+    out_extra_clauses: @mutable [ExtraClauseDemand],
+    extra_clause_count: u64,
+    out_extra_reads: @mutable [ExtraReadDemand],
+    extra_read_count: u64,
+    contents_mask_built: bool,
+    contents_mask: u64
+) -> DefaultsLoopOut
+    requires pos <= op_count
+    terminates by op_count - pos
+{
+    match pos == op_count {
+        true ->
+            DefaultsLoopOut {
+                ok: true,
+                ob_count: ob_count,
+                extra_clause_count: extra_clause_count,
+                extra_read_count: extra_read_count,
+                contents_mask_built: contents_mask_built,
+                contents_mask: contents_mask
+            },
+        false ->
+            match op_start <= ops.length && pos < ops.length - op_start {
+                true -> {
+                    let op: DefaultOpSpec = ops[op_start + pos];
+                    let next_ec: u64 = match op.kind != READ_OP_ESTABLISH_ZEROED {
+                        true ->
+                            collect_extra_clauses_step(clauses, op.clause_start, op.clause_count, 0u64, places, segments, out_extra_clauses, extra_clause_count),
+                        false -> extra_clause_count
+                    };
+                    mutable read_path_buf: [|re|::PathSegment; 16];
+                    let read_out: ReferentReadOut = match resolve_reads && op.has_scalar_result {
+                        true -> referent_read_path(op, segments, @mutable read_path_buf[..]),
+                        false -> ReferentReadOut { matched: false, source_place: 0u64, path_count: 0u64 }
+                    };
+                    let reads_res: ReadBackingsOut = match read_out.matched {
+                        true ->
+                            collect_extra_reads_step(
+                                backings,
+                                op.backing_start,
+                                op.backing_count,
+                                0u64,
+                                op.scalar_type_id,
+                                places,
+                                segments,
+                                values,
+                                contents_mask_built,
+                                contents_mask,
+                                out_extra_reads,
+                                extra_read_count
+                            ),
+                        false -> ReadBackingsOut {
+                                extra_read_count: extra_read_count,
+                                contents_mask_built: contents_mask_built,
+                                contents_mask: contents_mask
+                            }
+                    };
+                    let ob_res: PushObsOut = push_data_domain_obligations_step(
+                        op.op_id,
+                        op.origin_id,
+                        at,
+                        op.clause_count,
+                        0u64,
+                        out_obligations,
+                        out_ob_origins,
+                        ob_count
+                    );
+                    match ob_res.ok {
+                        true ->
+                            install_block_ops_defaults_step(
+                                ops,
+                                op_start,
+                                op_count,
+                                pos + 1u64,
+                                |re|::ProgramPoint { kind: |re|::POINT_AFTER_OP, id: op.op_id },
+                                resolve_reads,
+                                clauses,
+                                backings,
+                                places,
+                                segments,
+                                values,
+                                out_obligations,
+                                out_ob_origins,
+                                ob_res.ob_count,
+                                out_extra_clauses,
+                                next_ec,
+                                out_extra_reads,
+                                reads_res.extra_read_count,
+                                reads_res.contents_mask_built,
+                                reads_res.contents_mask
+                            ),
+                        false ->
+                            DefaultsLoopOut {
+                                ok: false,
+                                ob_count: ob_res.ob_count,
+                                extra_clause_count: next_ec,
+                                extra_read_count: reads_res.extra_read_count,
+                                contents_mask_built: reads_res.contents_mask_built,
+                                contents_mask: reads_res.contents_mask
+                            }
+                    }
+                },
+                false ->
+                    DefaultsLoopOut {
+                        ok: false,
+                        ob_count: ob_count,
+                        extra_clause_count: extra_clause_count,
+                        extra_read_count: extra_read_count,
+                        contents_mask_built: contents_mask_built,
+                        contents_mask: contents_mask
+                    }
+            }
+    }
+}
+
+machine install_blocks_defaults_step(
+    blocks: @[|re|::BlockSpan],
+    block_idx: u64,
+    ops: @[DefaultOpSpec],
+    resolve_reads: bool,
+    clauses: @[RequiredClauseSpec],
+    backings: @[ResolvedBackingSpec],
+    places: @[|re|::PlaceNode],
+    segments: @[|re|::PathSegment],
+    values: @[ValueOriginEntry],
+    out_obligations: @mutable [DataDomainObligation],
+    out_ob_origins: @mutable [u64],
+    ob_count: u64,
+    out_extra_clauses: @mutable [ExtraClauseDemand],
+    extra_clause_count: u64,
+    out_extra_reads: @mutable [ExtraReadDemand],
+    extra_read_count: u64,
+    contents_mask_built: bool,
+    contents_mask: u64
+) -> DefaultsLoopOut
+    requires block_idx <=
+    blocks.length
+    terminates by
+    blocks.length - block_idx
+{
+    match block_idx == blocks.length {
+        true ->
+            DefaultsLoopOut {
+                ok: true,
+                ob_count: ob_count,
+                extra_clause_count: extra_clause_count,
+                extra_read_count: extra_read_count,
+                contents_mask_built: contents_mask_built,
+                contents_mask: contents_mask
+            },
+        false -> {
+            let block: |re|::BlockSpan = blocks[block_idx];
+            let block_res: DefaultsLoopOut = install_block_ops_defaults_step(
+                ops,
+                block.op_start,
+                block.op_count,
+                0u64,
+                |re|::ProgramPoint { kind: |re|::POINT_BLOCK_ENTRY, id: block.block_id },
+                resolve_reads,
+                clauses,
+                backings,
+                places,
+                segments,
+                values,
+                out_obligations,
+                out_ob_origins,
+                ob_count,
+                out_extra_clauses,
+                extra_clause_count,
+                out_extra_reads,
+                extra_read_count,
+                contents_mask_built,
+                contents_mask
+            );
+            match block_res.ok {
+                true ->
+                    install_blocks_defaults_step(
+                        blocks,
+                        block_idx + 1u64,
+                        ops,
+                        resolve_reads,
+                        clauses,
+                        backings,
+                        places,
+                        segments,
+                        values,
+                        out_obligations,
+                        out_ob_origins,
+                        block_res.ob_count,
+                        out_extra_clauses,
+                        block_res.extra_clause_count,
+                        out_extra_reads,
+                        block_res.extra_read_count,
+                        block_res.contents_mask_built,
+                        block_res.contents_mask
+                    ),
+                false -> block_res
+            }
+        }
+    }
+}
+
+public machine install_machine_default_obligations(
+    blocks: @[|re|::BlockSpan],
+    ops: @[DefaultOpSpec],
+    resolve_reads: bool,
+    clauses: @[RequiredClauseSpec],
+    backings: @[ResolvedBackingSpec],
+    places: @[|re|::PlaceNode],
+    segments: @[|re|::PathSegment],
+    values: @[ValueOriginEntry],
+    out_obligations: @mutable [DataDomainObligation],
+    out_ob_origins: @mutable [u64],
+    out_extra_clauses: @mutable [ExtraClauseDemand],
+    out_extra_reads: @mutable [ExtraReadDemand]
+) -> InstallDefaultsResult {
+    let res: DefaultsLoopOut = install_blocks_defaults_step(
+        blocks,
+        0u64,
+        ops,
+        resolve_reads,
+        clauses,
+        backings,
+        places,
+        segments,
+        values,
+        out_obligations,
+        out_ob_origins,
+        0u64,
+        out_extra_clauses,
+        0u64,
+        out_extra_reads,
+        0u64,
+        false,
+        0u64
+    );
+    InstallDefaultsResult {
+        ok: res.ok,
+        obligation_count: res.ob_count,
+        extra_clause_count: res.extra_clause_count,
+        extra_read_count: res.extra_read_count,
+        built_contents_mask: res.contents_mask_built
+    }
+}
