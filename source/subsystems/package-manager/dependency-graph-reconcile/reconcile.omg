@@ -72,6 +72,7 @@ public data ResolvedEdge [copy] {
     dependency_index: u64;
     alias_id: u32;
     target_key: u32;
+    target_node_index: u64;
 }
 
 public data AcceptedNode [copy] {
@@ -288,25 +289,42 @@ machine find_node_by_key_loop(
     }
 }
 
-machine find_conflict_loop(
+machine find_conflict_in_package_order_loop(
     nodes: @[AcceptedNode],
-    idx: u64,
+    package_order: @[u64; 16],
+    order_index: u64,
     count: u64
 ) -> u64
-    requires count <= nodes.length && idx <= count
-    terminates by count - idx
+    requires count <= nodes.length && count <= MAX_PACKAGES && order_index <= count
+    terminates by count - order_index
 {
-    transition idx >= count {
+    transition order_index >= count {
         true -> NONE_IDX,
-        false ->
-            match nodes[idx].has_conflict {
-                true -> idx,
-                false -> find_conflict_loop(nodes, idx + 1u64, count)
+        false -> {
+            let node_index: u64 = package_order[order_index];
+            match node_index < count && nodes[node_index].has_conflict {
+                true -> node_index,
+                false -> find_conflict_in_package_order_loop(nodes, package_order, order_index + 1u64, count)
             }
+        }
     }
 }
 
-// Pre-resolves each edge's target node index once and accumulates node indegrees in O(V + E).
+machine resolve_edge_target_node_index(
+    nodes: @[AcceptedNode],
+    pkg_count: u64,
+    edge: ResolvedEdge
+) -> u64
+    requires pkg_count <= nodes.length && pkg_count <= MAX_PACKAGES
+{
+    match edge.target_node_index < pkg_count && nodes[edge.target_node_index].key_id == edge.target_key {
+        true -> edge.target_node_index,
+        false -> find_node_by_key_loop(nodes, 0u64, pkg_count, edge.target_key)
+    }
+}
+
+// Pre-resolves each edge's target node index in O(1) when recorded during
+// reconciliation (with key-scan fallback) and accumulates node indegrees in O(V + E).
 machine resolve_targets_and_indegrees_loop(
     nodes: @[AcceptedNode],
     pkg_count: u64,
@@ -324,7 +342,7 @@ machine resolve_targets_and_indegrees_loop(
         true -> {
         },
         false -> {
-            let target_node_index: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, edges[edge_index].target_key);
+            let target_node_index: u64 = resolve_edge_target_node_index(nodes, pkg_count, edges[edge_index]);
             edge_target_indices[edge_index] = target_node_index;
             match target_node_index < pkg_count && target_node_index < MAX_PACKAGES && indegrees[target_node_index] < MAX_EDGES {
                 true -> {
@@ -675,13 +693,6 @@ machine process_requester_edges_loop(
                                                         second_dup_occ: 0u64
                                                     },
                                                 false -> {
-                                                    out_edges[st.edge_count] = ResolvedEdge {
-                                                        requester_key: req_key,
-                                                        purpose: inp.purpose,
-                                                        dependency_index: dep_idx,
-                                                        alias_id: alias_id,
-                                                        target_key: child.key_id
-                                                    };
                                                     let lookup: PackageOrderSearch = binary_search_package_order_loop(
                                                         @nodes[..],
                                                         package_order,
@@ -692,6 +703,14 @@ machine process_requester_edges_loop(
                                                     );
                                                     match lookup.found && lookup.node_index < st.pkg_count && lookup.node_index < MAX_PACKAGES {
                                                         true -> {
+                                                            out_edges[st.edge_count] = ResolvedEdge {
+                                                                requester_key: req_key,
+                                                                purpose: inp.purpose,
+                                                                dependency_index: dep_idx,
+                                                                alias_id: alias_id,
+                                                                target_key: child.key_id,
+                                                                target_node_index: lookup.node_index
+                                                            };
                                                             match nodes[lookup.node_index].custody_hash != child.custody_hash {
                                                                 true -> {
                                                                     nodes[lookup.node_index].has_conflict = true;
@@ -743,6 +762,14 @@ machine process_requester_edges_loop(
                                                                     },
                                                                 false -> {
                                                                     let new_idx: u64 = st.pkg_count;
+                                                                    out_edges[st.edge_count] = ResolvedEdge {
+                                                                        requester_key: req_key,
+                                                                        purpose: inp.purpose,
+                                                                        dependency_index: dep_idx,
+                                                                        alias_id: alias_id,
+                                                                        target_key: child.key_id,
+                                                                        target_node_index: new_idx
+                                                                    };
                                                                     nodes[new_idx] = AcceptedNode {
                                                                         key_id: child.key_id,
                                                                         custody_hash: child.custody_hash,
@@ -1000,7 +1027,7 @@ public machine reconcile_source_closure(
                                 second_dup_occ: fin.second_dup_occ
                             },
                         false -> {
-                            let conflict_pos: u64 = find_conflict_loop(@nodes[..], 0u64, fin.pkg_count);
+                            let conflict_pos: u64 = find_conflict_in_package_order_loop(@nodes[..], @package_order, 0u64, fin.pkg_count);
                             match conflict_pos < fin.pkg_count && conflict_pos < MAX_PACKAGES {
                                 true ->
                                     ReconcileResult {
@@ -1087,7 +1114,7 @@ machine expand_node_edges_loop(
     transition e_idx >= e_len || st.stopped {
         true -> st,
         false -> {
-            let t_pos: u64 = find_node_by_key_loop(nodes, 0u64, pkg_count, edges[e_start + e_idx].target_key);
+            let t_pos: u64 = resolve_edge_target_node_index(nodes, pkg_count, edges[e_start + e_idx]);
             match t_pos >= pkg_count || t_pos >= MAX_PACKAGES || t_pos == root_pos || preds[t_pos].present {
                 true -> expand_node_edges_loop(nodes, pkg_count, edges, req_pos, root_pos, has_stop, stop_pos, e_start, e_idx + 1u64, e_len, preds, pending, st),
                 false -> {

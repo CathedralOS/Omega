@@ -595,7 +595,51 @@ machine test_sorted_package_order_and_kahn_queue_reconciliation(
         @mutable bufs.out_edges
     );
     require_true(diamond_result.status == |rec|::RECONCILE_OK && diamond_result.package_count == 4u64 && diamond_result.edge_count == 4u64);
+    require_true(bufs.out_edges[0u64].target_node_index == 1u64 && bufs.out_edges[1u64].target_node_index == 2u64);
+    require_true(bufs.out_edges[2u64].target_node_index == 3u64 && bufs.out_edges[3u64].target_node_index == 3u64);
     require_true(!|rec|::closure_has_cycle(@bufs.nodes[..], 4u64, @bufs.out_edges[0u64..4u64], 4u64));
+
+    // Multiple conflicting packages discovered out of key order (key 30 before key 10):
+    // conflict reporting follows sorted package_order and reports key 10 first.
+    bufs.custodies[4u64] = |rec|::PackageCustodyInput {
+        key_id: 30u32,
+        package_name_id: 31u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 301u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.custodies[5u64] = |rec|::PackageCustodyInput {
+        key_id: 10u32,
+        package_name_id: 11u32,
+        role: |rec|::ROLE_PACKAGE,
+        custody_hash: 101u64,
+        edges_start: 0u64,
+        edges_len: 0u64
+    };
+    bufs.dep_edges[4u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_BUILD,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 4u64
+    };
+    bufs.dep_edges[5u64] = |rec|::DependencyEdgeInput {
+        purpose: |rec|::PURPOSE_BUILD,
+        has_explicit_alias: false,
+        explicit_alias_id: 0u32,
+        resolved_custody_idx: 5u64
+    };
+    bufs.custodies[3u64].edges_start = 4u64;
+    bufs.custodies[3u64].edges_len = 2u64;
+    let sorted_conflict: |rec|::ReconcileResult = |rec|::reconcile_source_closure(
+        @bufs.custodies[0u64..6u64],
+        0u64,
+        @bufs.dep_edges[0u64..6u64],
+        default_limits(),
+        @mutable bufs.nodes,
+        @mutable bufs.out_edges
+    );
+    require_true(sorted_conflict.status == |rec|::RECONCILE_ERR_CONFLICTING_CUSTODY && sorted_conflict.conflict_key == 10u32);
 
     // Add a back-edge leaf(20) -> left(10) to form a 2-node cycle below root(50).
     bufs.dep_edges[4u64] = |rec|::DependencyEdgeInput {
