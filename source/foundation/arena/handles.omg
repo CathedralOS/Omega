@@ -23,6 +23,18 @@ public data OptHandleSpan [copy] {
     span: HandleSpan;
 }
 
+public data SpanHandlesIter [copy] {
+    span: HandleSpan;
+    next_offset: u32;
+    end_offset: u32;
+}
+
+public data SpanHandlesStep [copy] {
+    some: bool;
+    handle: Handle;
+    rest: SpanHandlesIter;
+}
+
 public machine handle_invalid(
 ) -> Handle {
     Handle { arena_index: 0u32, generation: 0u32 }
@@ -47,17 +59,23 @@ public machine handle_is_valid(
     h.arena_index != 0u32
 }
 
+public machine handle_packed(
+    h: Handle
+) -> u64 {
+    (h.arena_index as u64) | ((h.generation as u64) << 32u64)
+}
+
 public machine handle_eq(
     a: Handle,
     b: Handle
 ) -> bool {
-    a.arena_index == b.arena_index && a.generation == b.generation
+    handle_packed(a) == handle_packed(b)
 }
 
 public machine handle_hash(
     h: Handle
 ) -> u64 {
-    let key: u64 = (h.arena_index as u64) | ((h.generation as u64) << 32u64);
+    let key: u64 = handle_packed(h);
     let kw: u64 in |numeric_policy|::Wrapping = key as + |numeric_policy|::Wrapping;
     let cw: u64 in |numeric_policy|::Wrapping = 11400714819323198485u64 as + |numeric_policy|::Wrapping;
     let prod: u64 in |numeric_policy|::Wrapping = kw * cw;
@@ -159,6 +177,171 @@ public machine span_join_adjacent(
                         _ -> OptHandleSpan { some: false, span: span_empty() }
                     }
                 }
+            }
+    }
+}
+
+// Mirrors `HandleSpan::read` wire validation (`count == 0 || (start.is_valid() && start + (count - 1) <= u32::MAX)`).
+public machine span_validate_record(
+    span: HandleSpan
+) -> bool {
+    match span.count == 0u32 {
+        true -> true,
+        false ->
+            match handle_is_valid(span.start) {
+                false -> false,
+                true -> {
+                    let last_offset: u64 = (span.count - 1u32) as u64;
+                    ((span.start.arena_index as u64) + last_offset) <= 4294967295u64
+                }
+            }
+    }
+}
+
+public machine span_handles_new(
+    span: HandleSpan
+) -> SpanHandlesIter {
+    SpanHandlesIter { span: span, next_offset: 0u32, end_offset: span.count }
+}
+
+public machine span_handles_remaining(
+    iter: SpanHandlesIter
+) -> u32 {
+    match iter.end_offset >= iter.next_offset {
+        true -> iter.end_offset - iter.next_offset,
+        false -> 0u32
+    }
+}
+
+public machine span_handles_next(
+    iter: SpanHandlesIter
+) -> SpanHandlesStep {
+    match iter.next_offset < iter.end_offset {
+        false -> SpanHandlesStep { some: false, handle: handle_invalid(), rest: iter },
+        true -> {
+            let opt: OptHandle = span_handle_at(iter.span, iter.next_offset);
+            match opt.some {
+                false ->
+                    SpanHandlesStep {
+                        some: false,
+                        handle: handle_invalid(),
+                        rest: SpanHandlesIter {
+                            span: iter.span,
+                            next_offset: iter.end_offset,
+                            end_offset: iter.end_offset
+                        }
+                    },
+                true ->
+                    SpanHandlesStep {
+                        some: true,
+                        handle: opt.handle,
+                        rest: SpanHandlesIter {
+                            span: iter.span,
+                            next_offset: iter.next_offset + 1u32,
+                            end_offset: iter.end_offset
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine span_handles_next_back(
+    iter: SpanHandlesIter
+) -> SpanHandlesStep {
+    match iter.next_offset < iter.end_offset {
+        false -> SpanHandlesStep { some: false, handle: handle_invalid(), rest: iter },
+        true -> {
+            let new_end: u32 = iter.end_offset - 1u32;
+            let opt: OptHandle = span_handle_at(iter.span, new_end);
+            match opt.some {
+                false ->
+                    SpanHandlesStep {
+                        some: false,
+                        handle: handle_invalid(),
+                        rest: SpanHandlesIter {
+                            span: iter.span,
+                            next_offset: iter.next_offset,
+                            end_offset: iter.next_offset
+                        }
+                    },
+                true ->
+                    SpanHandlesStep {
+                        some: true,
+                        handle: opt.handle,
+                        rest: SpanHandlesIter {
+                            span: iter.span,
+                            next_offset: iter.next_offset,
+                            end_offset: new_end
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine span_handles_nth(
+    iter: SpanHandlesIter,
+    skip: u32
+) -> SpanHandlesStep {
+    let rem: u32 = span_handles_remaining(iter);
+    match skip < rem {
+        false ->
+            SpanHandlesStep {
+                some: false,
+                handle: handle_invalid(),
+                rest: SpanHandlesIter {
+                    span: iter.span,
+                    next_offset: iter.end_offset,
+                    end_offset: iter.end_offset
+                }
+            },
+        true ->
+            match iter.next_offset <= 4294967295u32 - skip {
+                false ->
+                    SpanHandlesStep {
+                        some: false,
+                        handle: handle_invalid(),
+                        rest: SpanHandlesIter {
+                            span: iter.span,
+                            next_offset: iter.end_offset,
+                            end_offset: iter.end_offset
+                        }
+                    },
+                true -> span_handles_next(SpanHandlesIter { span: iter.span, next_offset: iter.next_offset + skip, end_offset: iter.end_offset })
+            }
+    }
+}
+
+public machine span_handles_nth_back(
+    iter: SpanHandlesIter,
+    skip: u32
+) -> SpanHandlesStep {
+    let rem: u32 = span_handles_remaining(iter);
+    match skip < rem {
+        false ->
+            SpanHandlesStep {
+                some: false,
+                handle: handle_invalid(),
+                rest: SpanHandlesIter {
+                    span: iter.span,
+                    next_offset: iter.next_offset,
+                    end_offset: iter.next_offset
+                }
+            },
+        true ->
+            match skip <= iter.end_offset {
+                false ->
+                    SpanHandlesStep {
+                        some: false,
+                        handle: handle_invalid(),
+                        rest: SpanHandlesIter {
+                            span: iter.span,
+                            next_offset: iter.next_offset,
+                            end_offset: iter.next_offset
+                        }
+                    },
+                true -> span_handles_next_back(SpanHandlesIter { span: iter.span, next_offset: iter.next_offset, end_offset: iter.end_offset - skip })
             }
     }
 }
