@@ -1,0 +1,256 @@
+// Stage 02 domain access policy selection.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/selections/domain_establishment.rs.
+
+public const DOMAIN_POLICY_ABSENT: u32 = 4294967295u32;
+
+public const DOMAIN_POLICY_OK: u32 = 0u32;
+public const DOMAIN_POLICY_ALIAS_REJECTED: u32 = 1u32;
+public const DOMAIN_POLICY_NOT_FOUND: u32 = 2u32;
+public const DOMAIN_POLICY_AMBIGUOUS: u32 = 3u32;
+
+public data DomainDefinitionRow [copy] {
+    domain_symbol: u32;
+    has_alias: bool;
+    has_access_policy: bool;
+    policy_name_hash: u64;
+    selected_policy_symbol: u32;
+}
+
+// Sorted by `name_hash` ascending so lookup uses O(log C) partition_point.
+public data ConformanceCandidateRow [copy] {
+    name_hash: u64;
+    conformance_symbol: u32;
+    is_visible_from_use: bool;
+}
+
+public data StagedDomainPolicyUpdate [copy] {
+    domain_ordinal: u32;
+    policy_symbol: u32;
+}
+
+public data DomainPolicySelectionResult [copy] {
+    outcome_kind: u32;
+    failing_domain_symbol: u32;
+    updated_count: u32;
+}
+
+data CandidateMatchSummary [copy] {
+    match_count: u32;
+    first_conformance_symbol: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine lower_bound_conformance_hash(
+    candidates: @[ConformanceCandidateRow],
+    target_hash: u64,
+    low: u64,
+    high: u64
+) -> u64
+    terminates?
+{
+    transition low >= high {
+        true -> low,
+        false -> {
+            let middle: u64 = low +% ((high -% low) >> 1u64);
+            transition middle >= candidates.length {
+                true -> low,
+                false -> {
+                    let row: ConformanceCandidateRow = candidates[middle];
+                    transition row.name_hash < target_hash {
+                        true -> lower_bound_conformance_hash(candidates, target_hash, middle +% 1u64, high),
+                        false -> lower_bound_conformance_hash(candidates, target_hash, low, middle)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_matching_conformances(
+    candidates: @[ConformanceCandidateRow],
+    target_hash: u64,
+    candidate_index: u64,
+    accumulated: CandidateMatchSummary
+) -> CandidateMatchSummary
+    terminates?
+{
+    transition candidate_index >= candidates.length {
+        true -> accumulated,
+        false -> {
+            let row: ConformanceCandidateRow = candidates[candidate_index];
+            transition row.name_hash != target_hash {
+                true -> accumulated,
+                false -> {
+                    let updated: CandidateMatchSummary = match row.is_visible_from_use {
+                        false -> accumulated,
+                        true -> {
+                            let next_count: u32 = match accumulated.match_count < 4294967295u32 {
+                                true -> accumulated.match_count + 1u32,
+                                false -> accumulated.match_count
+                            };
+                            match accumulated.match_count == 0u32 {
+                                true -> CandidateMatchSummary {
+                                        match_count: next_count,
+                                        first_conformance_symbol: row.conformance_symbol
+                                    },
+                                false -> CandidateMatchSummary {
+                                        match_count: next_count,
+                                        first_conformance_symbol: accumulated.first_conformance_symbol
+                                    }
+                            }
+                        }
+                    };
+                    scan_matching_conformances(candidates, target_hash, candidate_index +% 1u64, updated)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors domain_establishment.rs::normalize_domain_establishment_routes.
+// Validates and stages every domain policy selection before mutating any row,
+// then applies staged updates in exact domain ordinal order in O(U) without
+// quadratic symbol rescans.
+public machine normalize_domain_establishment_routes(
+    domains: @mutable [DomainDefinitionRow],
+    first_domain: u64,
+    sorted_conformances: @[ConformanceCandidateRow],
+    staged_updates: @mutable [StagedDomainPolicyUpdate]
+) -> DomainPolicySelectionResult
+    terminates?
+{
+    let domain_count: u64 = domains.length;
+    transition first_domain >= domain_count {
+        true -> DomainPolicySelectionResult {
+                outcome_kind: DOMAIN_POLICY_OK,
+                failing_domain_symbol: DOMAIN_POLICY_ABSENT,
+                updated_count: 0u32
+            },
+        false -> stage_loop(domains, first_domain, domain_count, sorted_conformances, staged_updates, 0u64)
+    }
+
+    machine apply_staged_updates(
+        target_domains: @mutable [DomainDefinitionRow],
+        updates: @[StagedDomainPolicyUpdate],
+        update_index: u64,
+        update_count: u64
+    ) -> u32
+        terminates?
+    {
+        transition update_index >= update_count || update_index >= updates.length {
+            true -> clamp_u64_to_u32(update_count),
+            false -> {
+                let staged: StagedDomainPolicyUpdate = updates[update_index];
+                let slot: u64 = staged.domain_ordinal as u64;
+                match slot < target_domains.length {
+                    true -> {
+                        let existing: DomainDefinitionRow = target_domains[slot];
+                        target_domains[slot] = DomainDefinitionRow {
+                            domain_symbol: existing.domain_symbol,
+                            has_alias: existing.has_alias,
+                            has_access_policy: existing.has_access_policy,
+                            policy_name_hash: existing.policy_name_hash,
+                            selected_policy_symbol: staged.policy_symbol
+                        };
+                    },
+                    false -> {
+                    }
+                };
+                apply_staged_updates(target_domains, updates, update_index +% 1u64, update_count)
+            }
+        }
+    }
+
+    machine stage_loop(
+        target_domains: @mutable [DomainDefinitionRow],
+        domain_index: u64,
+        domain_total: u64,
+        candidates: @[ConformanceCandidateRow],
+        updates: @mutable [StagedDomainPolicyUpdate],
+        staged_count: u64
+    ) -> DomainPolicySelectionResult
+        terminates?
+    {
+        transition domain_index >= domain_total || domain_index >= target_domains.length {
+            true -> {
+                let applied: u32 = match staged_count == 0u64 {
+                    true -> 0u32,
+                    false -> apply_staged_updates(target_domains, updates, 0u64, staged_count)
+                };
+                DomainPolicySelectionResult {
+                    outcome_kind: DOMAIN_POLICY_OK,
+                    failing_domain_symbol: DOMAIN_POLICY_ABSENT,
+                    updated_count: applied
+                }
+            },
+            false -> {
+                let domain_row: DomainDefinitionRow = target_domains[domain_index];
+                transition !domain_row.has_access_policy {
+                    true -> stage_loop(target_domains, domain_index +% 1u64, domain_total, candidates, updates, staged_count),
+                    false -> {
+                        transition domain_row.has_alias {
+                            true ->
+                                DomainPolicySelectionResult {
+                                    outcome_kind: DOMAIN_POLICY_ALIAS_REJECTED,
+                                    failing_domain_symbol: domain_row.domain_symbol,
+                                    updated_count: 0u32
+                                },
+                            false -> {
+                                let start_slot: u64 = lower_bound_conformance_hash(candidates, domain_row.policy_name_hash, 0u64, candidates.length);
+                                let empty_summary: CandidateMatchSummary = CandidateMatchSummary {
+                                    match_count: 0u32,
+                                    first_conformance_symbol: DOMAIN_POLICY_ABSENT
+                                };
+                                let summary: CandidateMatchSummary = scan_matching_conformances(
+                                    candidates,
+                                    domain_row.policy_name_hash,
+                                    start_slot,
+                                    empty_summary
+                                );
+                                transition summary.match_count == 0u32 {
+                                    true ->
+                                        DomainPolicySelectionResult {
+                                            outcome_kind: DOMAIN_POLICY_NOT_FOUND,
+                                            failing_domain_symbol: domain_row.domain_symbol,
+                                            updated_count: 0u32
+                                        },
+                                    false -> {
+                                        transition summary.match_count > 1u32 {
+                                            true ->
+                                                DomainPolicySelectionResult {
+                                                    outcome_kind: DOMAIN_POLICY_AMBIGUOUS,
+                                                    failing_domain_symbol: domain_row.domain_symbol,
+                                                    updated_count: 0u32
+                                                },
+                                            false -> {
+                                                let next_staged: u64 = match staged_count < updates.length {
+                                                    true -> {
+                                                        updates[staged_count] = StagedDomainPolicyUpdate {
+                                                            domain_ordinal: clamp_u64_to_u32(domain_index),
+                                                            policy_symbol: summary.first_conformance_symbol
+                                                        };
+                                                        staged_count +% 1u64
+                                                    },
+                                                    false -> staged_count
+                                                };
+                                                stage_loop(target_domains, domain_index +% 1u64, domain_total, candidates, updates, next_staged)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

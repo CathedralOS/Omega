@@ -154,18 +154,23 @@ pub(crate) fn normalize_trait_machine_requirement_arguments(
                 }
                 continue;
             };
-            let rendered = name.as_str();
+            let is_trait_requirement = |candidate: symbols::SymbolHandle| {
+                let parent = program.symbols.get(candidate).parent;
+                parent.is_valid()
+                    && program.trait_definition(parent).is_some_and(|definition| {
+                        program
+                            .trait_machine_signatures(definition.machines)
+                            .iter()
+                            .any(|requirement| requirement.symbol == candidate)
+                    })
+            };
             let exact = if symbol.is_valid()
                 && program.symbols.get(*symbol).kind == symbols::SymbolKind::State
                 && program
                     .symbols
                     .source_reference_can_see_symbol(name.source_span(), *symbol)
-                && !program.traits.iter().any(|definition| {
-                    program
-                        .trait_machine_signatures(definition.machines)
-                        .iter()
-                        .any(|requirement| requirement.symbol == *symbol)
-                }) {
+                && !is_trait_requirement(*symbol)
+            {
                 *symbol
             } else {
                 let argument_path: Vec<DiagnosticName> = name
@@ -177,7 +182,8 @@ pub(crate) fn normalize_trait_machine_requirement_arguments(
                     .map(|exact| exact.requirement.symbol)
                     .map_err(|error| {
                         Diagnostic::error(format!(
-                            "trait machine requirement argument `{rendered}` {}",
+                            "trait machine requirement argument `{}` {}",
+                            name.as_str(),
                             requirement_resolution_reason(error)
                         ))
                         .with_refusal_kind(
@@ -185,15 +191,9 @@ pub(crate) fn normalize_trait_machine_requirement_arguments(
                         )
                     })?
             };
-            let handle = arena::Handle::from_parts(
-                conformance
-                    .arguments
-                    .start()
-                    .arena_index()
-                    .checked_add(u32::try_from(index).expect("trait argument index fits u32"))
-                    .expect("trait argument handle overflow"),
-                conformance.arguments.start().generation(),
-            );
+            let handle = conformance
+                .arguments
+                .handle_at(u32::try_from(index).expect("trait argument index fits u32"));
             replacements.push((handle, exact));
         }
     }

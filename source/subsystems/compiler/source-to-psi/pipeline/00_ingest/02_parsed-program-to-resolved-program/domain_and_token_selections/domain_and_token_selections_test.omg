@@ -1,0 +1,664 @@
+use domain_establishment.omg;
+use machine_parameter_requirements.omg;
+use machine_token_bindings.omg;
+
+public trait Stage02DomainAndTokenSelectionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Domain access policy selection: atomic lookup, alias rejection, and staged rollback.
+public machine test_domain_access_policy_selection()
+    satisfies Stage02DomainAndTokenSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable conformances: [|domain_establishment|::ConformanceCandidateRow; 4];
+    conformances[0u64] = |domain_establishment|::ConformanceCandidateRow {
+        name_hash: 100u64,
+        conformance_symbol: 901u32,
+        is_visible_from_use: true
+    };
+    conformances[1u64] = |domain_establishment|::ConformanceCandidateRow {
+        name_hash: 200u64,
+        conformance_symbol: 902u32,
+        is_visible_from_use: false
+    };
+    conformances[2u64] = |domain_establishment|::ConformanceCandidateRow {
+        name_hash: 300u64,
+        conformance_symbol: 903u32,
+        is_visible_from_use: true
+    };
+    conformances[3u64] = |domain_establishment|::ConformanceCandidateRow {
+        name_hash: 300u64,
+        conformance_symbol: 904u32,
+        is_visible_from_use: true
+    };
+
+    mutable domains: [|domain_establishment|::DomainDefinitionRow; 2];
+    domains[0u64] = |domain_establishment|::DomainDefinitionRow {
+        domain_symbol: 10u32,
+        has_alias: false,
+        has_access_policy: true,
+        policy_name_hash: 100u64,
+        selected_policy_symbol: |domain_establishment|::DOMAIN_POLICY_ABSENT
+    };
+    domains[1u64] = |domain_establishment|::DomainDefinitionRow {
+        domain_symbol: 11u32,
+        has_alias: false,
+        has_access_policy: false,
+        policy_name_hash: 0u64,
+        selected_policy_symbol: |domain_establishment|::DOMAIN_POLICY_ABSENT
+    };
+    mutable staged: [|domain_establishment|::StagedDomainPolicyUpdate; 4];
+
+    let ok_result: |domain_establishment|::DomainPolicySelectionResult = |domain_establishment|::normalize_domain_establishment_routes(
+        @mutable domains[..],
+        0u64,
+        @conformances[..],
+        @mutable staged[..]
+    );
+    assert_equal_u32(ok_result.outcome_kind, |domain_establishment|::DOMAIN_POLICY_OK);
+    assert_equal_u32(ok_result.updated_count, 1u32);
+    assert_equal_u32(domains[0u64].selected_policy_symbol, 901u32);
+
+    // Ambiguous second domain leaves first domain untouched (atomic staging).
+    mutable failing_domains: [|domain_establishment|::DomainDefinitionRow; 2];
+    failing_domains[0u64] = |domain_establishment|::DomainDefinitionRow {
+        domain_symbol: 20u32,
+        has_alias: false,
+        has_access_policy: true,
+        policy_name_hash: 100u64,
+        selected_policy_symbol: |domain_establishment|::DOMAIN_POLICY_ABSENT
+    };
+    failing_domains[1u64] = |domain_establishment|::DomainDefinitionRow {
+        domain_symbol: 21u32,
+        has_alias: false,
+        has_access_policy: true,
+        policy_name_hash: 300u64,
+        selected_policy_symbol: |domain_establishment|::DOMAIN_POLICY_ABSENT
+    };
+    let ambiguous_result: |domain_establishment|::DomainPolicySelectionResult = |domain_establishment|::normalize_domain_establishment_routes(
+        @mutable failing_domains[..],
+        0u64,
+        @conformances[..],
+        @mutable staged[..]
+    );
+    assert_equal_u32(ambiguous_result.outcome_kind, |domain_establishment|::DOMAIN_POLICY_AMBIGUOUS);
+    assert_equal_u32(ambiguous_result.failing_domain_symbol, 21u32);
+    assert_equal_u32(failing_domains[0u64].selected_policy_symbol, |domain_establishment|::DOMAIN_POLICY_ABSENT);
+
+    // Alias with an access policy is rejected.
+    mutable alias_domains: [|domain_establishment|::DomainDefinitionRow; 1];
+    alias_domains[0u64] = |domain_establishment|::DomainDefinitionRow {
+        domain_symbol: 30u32,
+        has_alias: true,
+        has_access_policy: true,
+        policy_name_hash: 100u64,
+        selected_policy_symbol: |domain_establishment|::DOMAIN_POLICY_ABSENT
+    };
+    let alias_result: |domain_establishment|::DomainPolicySelectionResult = |domain_establishment|::normalize_domain_establishment_routes(
+        @mutable alias_domains[..],
+        0u64,
+        @conformances[..],
+        @mutable staged[..]
+    );
+    assert_equal_u32(alias_result.outcome_kind, |domain_establishment|::DOMAIN_POLICY_ALIAS_REJECTED);
+    assert_equal_u32(alias_result.failing_domain_symbol, 30u32);
+}
+
+// 2. Nominal machine-parameter requirements and trait requirement-identity arguments.
+public machine test_nominal_and_trait_requirement_arguments()
+    satisfies Stage02DomainAndTokenSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable traits: [|machine_parameter_requirements|::TraitGraphNode; 2];
+    traits[0u64] = |machine_parameter_requirements|::TraitGraphNode {
+        trait_symbol: 100u32,
+        requirement_start: 0u32,
+        requirement_count: 1u32,
+        parent_edge_start: 0u32,
+        parent_edge_count: 1u32
+    };
+    traits[1u64] = |machine_parameter_requirements|::TraitGraphNode {
+        trait_symbol: 101u32,
+        requirement_start: 1u32,
+        requirement_count: 1u32,
+        parent_edge_start: 1u32,
+        parent_edge_count: 0u32
+    };
+    mutable requirements: [|machine_parameter_requirements|::TraitGraphRequirement; 2];
+    requirements[0u64] = |machine_parameter_requirements|::TraitGraphRequirement {
+        requirement_symbol: 500u32,
+        name_hash: 777u64,
+        is_visible_from_use: true
+    };
+    requirements[1u64] = |machine_parameter_requirements|::TraitGraphRequirement {
+        requirement_symbol: 501u32,
+        name_hash: 888u64,
+        is_visible_from_use: true
+    };
+    mutable parent_edges: [u32; 1];
+    parent_edges[0u64] = 1u32;
+    mutable visited: [u64; 1];
+    mutable work_stack: [u32; 8];
+
+    // Nominal machine parameter resolves inherited requirement 501 through child trait 0 -> parent trait 1.
+    mutable parameters: [|machine_parameter_requirements|::TypeParameterRequirementRow; 4];
+    parameters[0u64] = |machine_parameter_requirements|::TypeParameterRequirementRow {
+        parameter_symbol: 10u32,
+        parameter_kind: |machine_parameter_requirements|::TYPE_PARAM_KIND_MACHINE_NOMINAL_PENDING,
+        resolved_trait_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        resolved_requirement_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        path_segment_count: 2u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_UNIQUE,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 888u64
+    };
+    parameters[1u64] = |machine_parameter_requirements|::TypeParameterRequirementRow {
+        parameter_symbol: 11u32,
+        parameter_kind: |machine_parameter_requirements|::TYPE_PARAM_KIND_CONST_CALLABLE_INFO,
+        resolved_trait_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        resolved_requirement_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        path_segment_count: 0u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_NOT_FOUND,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 0u64
+    };
+    parameters[2u64] = |machine_parameter_requirements|::TypeParameterRequirementRow {
+        parameter_symbol: 12u32,
+        parameter_kind: |machine_parameter_requirements|::TYPE_PARAM_KIND_MACHINE_REQUIREMENT_IDENTITY,
+        resolved_trait_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        resolved_requirement_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        path_segment_count: 0u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_NOT_FOUND,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 0u64
+    };
+    parameters[3u64] = |machine_parameter_requirements|::TypeParameterRequirementRow {
+        parameter_symbol: 13u32,
+        parameter_kind: |machine_parameter_requirements|::TYPE_PARAM_KIND_MACHINE_REQUIREMENT_IDENTITY,
+        resolved_trait_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        resolved_requirement_symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        path_segment_count: 0u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_NOT_FOUND,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 0u64
+    };
+    mutable nominal_staged: [|machine_parameter_requirements|::StagedNominalReplacement; 4];
+    let nominal_result: |machine_parameter_requirements|::RequirementNormalizationResult = |machine_parameter_requirements|::normalize_nominal_machine_parameter_requirements(
+        @mutable parameters[..],
+        0u64,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable nominal_staged[..]
+    );
+    assert_equal_u32(nominal_result.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_OK);
+    assert_equal_u32(nominal_result.updated_count, 1u32);
+    assert_equal_u32(parameters[0u64].parameter_kind, |machine_parameter_requirements|::TYPE_PARAM_KIND_MACHINE_NOMINAL_RESOLVED);
+    assert_equal_u32(parameters[0u64].resolved_trait_symbol, 100u32);
+    assert_equal_u32(parameters[0u64].resolved_requirement_symbol, 501u32);
+
+    // Conformance arguments: [0] forwarded CallableInfo binder (symbol 11),
+    // [1] visible free-machine state (symbol 700, parent MACHINE) fast-accepted,
+    // [2] signature-free trait requirement path resolving to 500.
+    mutable conformances: [|machine_parameter_requirements|::ConformanceRequirementCheckRow; 1];
+    conformances[0u64] = |machine_parameter_requirements|::ConformanceRequirementCheckRow {
+        trait_parameter_start: 1u32,
+        trait_parameter_count: 3u32,
+        argument_start: 0u32,
+        argument_count: 3u32,
+        enclosing_parameter_start: 1u32,
+        enclosing_parameter_count: 1u32
+    };
+    mutable arguments: [|machine_parameter_requirements|::ConformanceArgumentRow; 3];
+    arguments[0u64] = |machine_parameter_requirements|::ConformanceArgumentRow {
+        argument_kind: |machine_parameter_requirements|::CONFORMANCE_ARG_CONST_FORWARDED_BINDER,
+        symbol: 11u32,
+        symbol_kind: |machine_parameter_requirements|::SYMBOL_KIND_OTHER,
+        symbol_parent_kind: |machine_parameter_requirements|::SYMBOL_KIND_OTHER,
+        is_visible_from_use: true,
+        path_segment_count: 1u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_NOT_FOUND,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 0u64
+    };
+    arguments[1u64] = |machine_parameter_requirements|::ConformanceArgumentRow {
+        argument_kind: |machine_parameter_requirements|::CONFORMANCE_ARG_NAMED,
+        symbol: 700u32,
+        symbol_kind: |machine_parameter_requirements|::SYMBOL_KIND_STATE,
+        symbol_parent_kind: |machine_parameter_requirements|::SYMBOL_KIND_MACHINE,
+        is_visible_from_use: true,
+        path_segment_count: 1u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_NOT_FOUND,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 0u64
+    };
+    arguments[2u64] = |machine_parameter_requirements|::ConformanceArgumentRow {
+        argument_kind: |machine_parameter_requirements|::CONFORMANCE_ARG_NAMED,
+        symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        symbol_kind: |machine_parameter_requirements|::SYMBOL_KIND_OTHER,
+        symbol_parent_kind: |machine_parameter_requirements|::SYMBOL_KIND_TRAIT,
+        is_visible_from_use: true,
+        path_segment_count: 2u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_UNIQUE,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 777u64
+    };
+    mutable argument_staged: [|machine_parameter_requirements|::StagedArgumentReplacement; 4];
+    let conformance_result: |machine_parameter_requirements|::RequirementNormalizationResult = |machine_parameter_requirements|::normalize_trait_machine_requirement_arguments(
+        @conformances[..],
+        0u64,
+        @parameters[..],
+        @mutable arguments[..],
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable argument_staged[..]
+    );
+    assert_equal_u32(conformance_result.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_OK);
+    assert_equal_u32(conformance_result.updated_count, 2u32);
+    assert_equal_u32(arguments[1u64].symbol, 700u32);
+    assert_equal_u32(arguments[2u64].symbol, 500u32);
+
+    // Non-callable scalar literal for requirement-identity parameter is rejected.
+    mutable bad_arguments: [|machine_parameter_requirements|::ConformanceArgumentRow; 3];
+    bad_arguments[0u64] = arguments[0u64];
+    bad_arguments[1u64] = |machine_parameter_requirements|::ConformanceArgumentRow {
+        argument_kind: |machine_parameter_requirements|::CONFORMANCE_ARG_NON_CALLABLE_TYPE_OR_LITERAL,
+        symbol: |machine_parameter_requirements|::PARAMETER_REQUIREMENT_ABSENT,
+        symbol_kind: |machine_parameter_requirements|::SYMBOL_KIND_OTHER,
+        symbol_parent_kind: |machine_parameter_requirements|::SYMBOL_KIND_OTHER,
+        is_visible_from_use: false,
+        path_segment_count: 0u32,
+        trait_lookup_kind: |machine_parameter_requirements|::TRAIT_LOOKUP_NOT_FOUND,
+        unique_trait_index: 0u32,
+        target_requirement_name_hash: 0u64
+    };
+    bad_arguments[2u64] = arguments[2u64];
+    let rejected: |machine_parameter_requirements|::RequirementNormalizationResult = |machine_parameter_requirements|::normalize_trait_machine_requirement_arguments(
+        @conformances[..],
+        0u64,
+        @parameters[..],
+        @mutable bad_arguments[..],
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable argument_staged[..]
+    );
+    assert_equal_u32(rejected.outcome_kind, |machine_parameter_requirements|::REQUIREMENT_NORMALIZE_NON_CALLABLE_ARGUMENT);
+    assert_equal_u32(rejected.failing_symbol, 12u32);
+}
+
+// 3. Semantic-home, foreign-package, and primitive-family token binding rules.
+public machine test_token_binding_home_and_custody_rules()
+    satisfies Stage02DomainAndTokenSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: Vec2 (owned declaration, pkg 1, symbol 50)
+    // Node 1: u64 (builtin, symbol 1)
+    // Node 2: ForeignData (owned declaration, pkg 2, symbol 60)
+    // Node 3: Constrained(u64 in Degrees[symbol 70, pkg 1])
+    mutable nodes: [|machine_token_bindings|::TypeShapeNode; 4];
+    nodes[0u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_NAMED,
+        symbol: 50u32,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_OWNED_DECLARATION,
+        symbol_package_id: 1u32,
+        domain_symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        primary_child_node: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        child_start: 0u32,
+        child_count: 0u32,
+        qualifier_tag: 0u64
+    };
+    nodes[1u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_NAMED,
+        symbol: 1u32,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_BUILTIN_OR_PARAM,
+        symbol_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        primary_child_node: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        child_start: 0u32,
+        child_count: 0u32,
+        qualifier_tag: 0u64
+    };
+    nodes[2u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_NAMED,
+        symbol: 60u32,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_OWNED_DECLARATION,
+        symbol_package_id: 2u32,
+        domain_symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        primary_child_node: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        child_start: 0u32,
+        child_count: 0u32,
+        qualifier_tag: 0u64
+    };
+    nodes[3u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_CONSTRAINED,
+        symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_BUILTIN_OR_PARAM,
+        symbol_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_symbol: 70u32,
+        domain_package_id: 1u32,
+        primary_child_node: 1u32,
+        child_start: 0u32,
+        child_count: 0u32,
+        qualifier_tag: 0u64
+    };
+    mutable child_indices: [u32; 1];
+    mutable binder_symbols: [u32; 1];
+    mutable operands: [|machine_token_bindings|::EntryOperandRow; 4];
+    operands[0u64] = |machine_token_bindings|::EntryOperandRow { is_mutable: false, is_const: false, root_type_node: 0u32 };
+    operands[1u64] = |machine_token_bindings|::EntryOperandRow { is_mutable: false, is_const: false, root_type_node: 1u32 };
+    operands[2u64] = |machine_token_bindings|::EntryOperandRow { is_mutable: false, is_const: false, root_type_node: 2u32 };
+    operands[3u64] = |machine_token_bindings|::EntryOperandRow { is_mutable: false, is_const: false, root_type_node: 3u32 };
+
+    // Binding 0: attached to Vec2(50) with operand u64 -> MISSING_HOME.
+    // Binding 1: free machine in pkg 1 with operand ForeignData(pkg 2) -> FOREIGN_HOME.
+    // Binding 2: non-toolchain free machine in pkg 1 with operand u64 -> PRIMITIVE_FAMILY.
+    // Binding 3: domain-homed Degrees(70) with operand (u64 in Degrees) -> accepted.
+    mutable bindings: [|machine_token_bindings|::TokenBindingRow; 4];
+    bindings[0u64] = |machine_token_bindings|::TokenBindingRow {
+        machine_symbol: 300u32,
+        spelling_code: 1u32,
+        owner_kind: |machine_token_bindings|::BINDING_OWNER_ATTACHED_DATA,
+        owner_symbol: 50u32,
+        owner_spelling_hash: 50u64,
+        owner_package_id: 1u32,
+        has_package_identity: true,
+        is_selected: true,
+        is_top_level_requirement: false,
+        is_toolchain_declaration: false,
+        has_source_origin: true,
+        binder_start: 0u32,
+        binder_count: 0u32,
+        operand_start: 1u32,
+        operand_count: 1u32
+    };
+    bindings[1u64] = |machine_token_bindings|::TokenBindingRow {
+        machine_symbol: 301u32,
+        spelling_code: 1u32,
+        owner_kind: |machine_token_bindings|::BINDING_OWNER_MODULE,
+        owner_symbol: 99u32,
+        owner_spelling_hash: 0u64,
+        owner_package_id: 1u32,
+        has_package_identity: true,
+        is_selected: true,
+        is_top_level_requirement: false,
+        is_toolchain_declaration: false,
+        has_source_origin: true,
+        binder_start: 0u32,
+        binder_count: 0u32,
+        operand_start: 2u32,
+        operand_count: 1u32
+    };
+    bindings[2u64] = |machine_token_bindings|::TokenBindingRow {
+        machine_symbol: 302u32,
+        spelling_code: 1u32,
+        owner_kind: |machine_token_bindings|::BINDING_OWNER_MODULE,
+        owner_symbol: 99u32,
+        owner_spelling_hash: 0u64,
+        owner_package_id: 1u32,
+        has_package_identity: true,
+        is_selected: true,
+        is_top_level_requirement: false,
+        is_toolchain_declaration: false,
+        has_source_origin: true,
+        binder_start: 0u32,
+        binder_count: 0u32,
+        operand_start: 1u32,
+        operand_count: 1u32
+    };
+    bindings[3u64] = |machine_token_bindings|::TokenBindingRow {
+        machine_symbol: 303u32,
+        spelling_code: 1u32,
+        owner_kind: |machine_token_bindings|::BINDING_OWNER_DOMAIN,
+        owner_symbol: 70u32,
+        owner_spelling_hash: 70u64,
+        owner_package_id: 1u32,
+        has_package_identity: true,
+        is_selected: true,
+        is_top_level_requirement: false,
+        is_toolchain_declaration: false,
+        has_source_origin: true,
+        binder_start: 0u32,
+        binder_count: 0u32,
+        operand_start: 3u32,
+        operand_count: 1u32
+    };
+    mutable query_stack: [u32; 8];
+    mutable binder_scratch: [|machine_token_bindings|::BinderOrdinalSlot; 4];
+    mutable frame_stack: [|machine_token_bindings|::WorkFrame; 16];
+    mutable recorded: [|machine_token_bindings|::RecordedTokenBinding; 4];
+    mutable diagnostics: [|machine_token_bindings|::TokenBindingDiagnosticRow; 4];
+    mutable pending: [|machine_token_bindings|::PendingTokenShapeComparisonRow; 4];
+
+    let result: |machine_token_bindings|::TokenBindingAuditResult = |machine_token_bindings|::reject_duplicate_direct_token_bindings(
+        @bindings[..],
+        @binder_symbols[..],
+        @operands[..],
+        @nodes[..],
+        @child_indices[..],
+        @mutable query_stack[..],
+        @mutable binder_scratch[..],
+        @mutable frame_stack[..],
+        @mutable recorded[..],
+        @mutable diagnostics[..],
+        @mutable pending[..]
+    );
+    assert_equal_u32(result.accepted_count, 1u32);
+    assert_equal_u32(result.diagnostic_count, 3u32);
+    assert_equal_u32(diagnostics[0u64].refusal_kind, |machine_token_bindings|::TOKEN_AUDIT_MISSING_HOME);
+    assert_equal_u32(diagnostics[0u64].machine_symbol, 300u32);
+    assert_equal_u32(diagnostics[1u64].refusal_kind, |machine_token_bindings|::TOKEN_AUDIT_FOREIGN_HOME);
+    assert_equal_u32(diagnostics[1u64].related_symbol, 60u32);
+    assert_equal_u32(diagnostics[2u64].refusal_kind, |machine_token_bindings|::TOKEN_AUDIT_PRIMITIVE_FAMILY);
+    assert_equal_u32(recorded[0u64].machine_symbol, 303u32);
+}
+
+// 4. Alpha-normalized generic binder collision and dependent callable pending pair.
+public machine test_alpha_normalized_shape_duplicates_and_pending()
+    satisfies Stage02DomainAndTokenSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: Box<T1> (Generic symbol 50, child [node 1])
+    // Node 1: T1 (binder symbol 801)
+    // Node 2: Box<U1> (Generic symbol 50, child [node 3])
+    // Node 3: U1 (binder symbol 802) -- alpha-equivalent to Box<T1>.
+    // Node 4: Callable taking ConstExpression (node 5) -> dependent callable operand.
+    // Node 5: ConstExpression
+    mutable nodes: [|machine_token_bindings|::TypeShapeNode; 6];
+    nodes[0u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_GENERIC,
+        symbol: 50u32,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_OWNED_DECLARATION,
+        symbol_package_id: 1u32,
+        domain_symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        primary_child_node: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        child_start: 0u32,
+        child_count: 1u32,
+        qualifier_tag: 0u64
+    };
+    nodes[1u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_NAMED,
+        symbol: 801u32,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_BUILTIN_OR_PARAM,
+        symbol_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        primary_child_node: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        child_start: 0u32,
+        child_count: 0u32,
+        qualifier_tag: 0u64
+    };
+    nodes[2u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_GENERIC,
+        symbol: 50u32,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_OWNED_DECLARATION,
+        symbol_package_id: 1u32,
+        domain_symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        primary_child_node: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        child_start: 1u32,
+        child_count: 1u32,
+        qualifier_tag: 0u64
+    };
+    nodes[3u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_NAMED,
+        symbol: 802u32,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_BUILTIN_OR_PARAM,
+        symbol_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        primary_child_node: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        child_start: 0u32,
+        child_count: 0u32,
+        qualifier_tag: 0u64
+    };
+    nodes[4u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_CALLABLE,
+        symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_BUILTIN_OR_PARAM,
+        symbol_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        primary_child_node: 0u32,
+        child_start: 2u32,
+        child_count: 1u32,
+        qualifier_tag: 0u64
+    };
+    nodes[5u64] = |machine_token_bindings|::TypeShapeNode {
+        node_kind: |machine_token_bindings|::TYPE_NODE_CONST_EXPRESSION,
+        symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        symbol_ownership_kind: |machine_token_bindings|::DECL_SYMBOL_BUILTIN_OR_PARAM,
+        symbol_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_symbol: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        domain_package_id: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        primary_child_node: |machine_token_bindings|::TOKEN_BINDING_ABSENT,
+        child_start: 0u32,
+        child_count: 0u32,
+        qualifier_tag: 42u64
+    };
+    mutable child_indices: [u32; 3];
+    child_indices[0u64] = 1u32;
+    child_indices[1u64] = 3u32;
+    child_indices[2u64] = 5u32;
+    mutable binder_symbols: [u32; 2];
+    binder_symbols[0u64] = 801u32;
+    binder_symbols[1u64] = 802u32;
+    mutable operands: [|machine_token_bindings|::EntryOperandRow; 3];
+    operands[0u64] = |machine_token_bindings|::EntryOperandRow { is_mutable: false, is_const: false, root_type_node: 0u32 };
+    operands[1u64] = |machine_token_bindings|::EntryOperandRow { is_mutable: false, is_const: false, root_type_node: 2u32 };
+    operands[2u64] = |machine_token_bindings|::EntryOperandRow { is_mutable: false, is_const: false, root_type_node: 4u32 };
+    mutable bindings: [|machine_token_bindings|::TokenBindingRow; 3];
+    bindings[0u64] = |machine_token_bindings|::TokenBindingRow {
+        machine_symbol: 400u32,
+        spelling_code: 7u32,
+        owner_kind: |machine_token_bindings|::BINDING_OWNER_ATTACHED_DATA,
+        owner_symbol: 50u32,
+        owner_spelling_hash: 50u64,
+        owner_package_id: 1u32,
+        has_package_identity: true,
+        is_selected: true,
+        is_top_level_requirement: false,
+        is_toolchain_declaration: false,
+        has_source_origin: true,
+        binder_start: 0u32,
+        binder_count: 1u32,
+        operand_start: 0u32,
+        operand_count: 1u32
+    };
+    bindings[1u64] = |machine_token_bindings|::TokenBindingRow {
+        machine_symbol: 401u32,
+        spelling_code: 7u32,
+        owner_kind: |machine_token_bindings|::BINDING_OWNER_ATTACHED_DATA,
+        owner_symbol: 50u32,
+        owner_spelling_hash: 50u64,
+        owner_package_id: 1u32,
+        has_package_identity: true,
+        is_selected: true,
+        is_top_level_requirement: false,
+        is_toolchain_declaration: false,
+        has_source_origin: true,
+        binder_start: 1u32,
+        binder_count: 1u32,
+        operand_start: 1u32,
+        operand_count: 1u32
+    };
+    bindings[2u64] = |machine_token_bindings|::TokenBindingRow {
+        machine_symbol: 402u32,
+        spelling_code: 7u32,
+        owner_kind: |machine_token_bindings|::BINDING_OWNER_ATTACHED_DATA,
+        owner_symbol: 50u32,
+        owner_spelling_hash: 50u64,
+        owner_package_id: 1u32,
+        has_package_identity: true,
+        is_selected: true,
+        is_top_level_requirement: false,
+        is_toolchain_declaration: false,
+        has_source_origin: true,
+        binder_start: 0u32,
+        binder_count: 1u32,
+        operand_start: 2u32,
+        operand_count: 1u32
+    };
+    mutable query_stack: [u32; 8];
+    mutable binder_scratch: [|machine_token_bindings|::BinderOrdinalSlot; 4];
+    mutable frame_stack: [|machine_token_bindings|::WorkFrame; 16];
+    mutable recorded: [|machine_token_bindings|::RecordedTokenBinding; 4];
+    mutable diagnostics: [|machine_token_bindings|::TokenBindingDiagnosticRow; 4];
+    mutable pending: [|machine_token_bindings|::PendingTokenShapeComparisonRow; 4];
+
+    let result: |machine_token_bindings|::TokenBindingAuditResult = |machine_token_bindings|::reject_duplicate_direct_token_bindings(
+        @bindings[..],
+        @binder_symbols[..],
+        @operands[..],
+        @nodes[..],
+        @child_indices[..],
+        @mutable query_stack[..],
+        @mutable binder_scratch[..],
+        @mutable frame_stack[..],
+        @mutable recorded[..],
+        @mutable diagnostics[..],
+        @mutable pending[..]
+    );
+    // 400 accepted, 401 rejected as alpha-equivalent duplicate of 400, 402 accepted as dependent callable with pending comparison against 400.
+    assert_equal_u32(result.accepted_count, 2u32);
+    assert_equal_u32(result.diagnostic_count, 1u32);
+    assert_equal_u32(diagnostics[0u64].refusal_kind, |machine_token_bindings|::TOKEN_AUDIT_DUPLICATE_BINDING);
+    assert_equal_u32(diagnostics[0u64].machine_symbol, 401u32);
+    assert_equal_u32(diagnostics[0u64].related_symbol, 400u32);
+    assert_equal_u32(result.pending_comparison_count, 1u32);
+    assert_equal_u32(pending[0u64].earlier_symbol, 400u32);
+    assert_equal_u32(pending[0u64].later_symbol, 402u32);
+}
