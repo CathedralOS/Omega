@@ -1,0 +1,8 @@
+use resident_references_test.omg as resident_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_resident_references" };
+    _ = builder.tests.group::<|resident_tests|::PsiSemanticsResidentReferencesTests::run>();
+}
