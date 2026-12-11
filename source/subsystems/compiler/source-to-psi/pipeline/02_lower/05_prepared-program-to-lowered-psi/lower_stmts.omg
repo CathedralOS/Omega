@@ -1042,7 +1042,7 @@ public machine lower_expr_top(
 
 // Tail-position transition arm evaluator: allows a nested `transition` arm via lower_nested_match
 // while keeping `transition` disallowed in non-tail expression positions.
-// A returned row literal has the same storage geometry as a named row literal.
+// Resolve aliases before choosing between a scalar array and an array of rows.
 machine lower_row_return(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -1090,8 +1090,25 @@ machine lower_row_return(
         };
         let inner_start: u64 = |lcor|::tok_abs_start(@types, 2, start);
         let inner_end: u64 = |lcor|::tok_abs_start(@types, semi, start);
-        transition valid && semi > 2 && inner_end > inner_start && inner_end <= src.length && outer.array_len <= 128 {
-            true -> {
+        transition {
+            outer.ok && outer.type_id == |psi|::TY_ARRAY && outer.elem_type != |psi|::TY_ARRAY && first > 0 -> {
+                let literal: |lcor|::ExprResult = |llfp|::lower_leaf(src, ts, first - 1, base, |psi|::TY_ARRAY, ir);
+                let definition: u64 = match literal.val_id > 0 && literal.val_id < |psi|::MAX_VALS {
+                    true -> ir.vals[literal.val_id].def_inst,
+                    _ -> 0
+                };
+                let storage: u64 = match definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_READ {
+                    true -> ir.insts[definition].arg0,
+                    _ -> 0
+                };
+                let after: u16 = |lcor|::tok_kind(ts, literal.next_tok);
+                transition storage > 0 && storage < |psi|::MAX_PLACES && ir.places[storage].type_id == |psi|::TY_ARRAY && ir.places[storage].elem_type == outer.elem_type
+                        && ir.places[storage].field_count == outer.array_len && (after == |lex|::TOK_RBRACE || after == |lex|::TOK_MACHINE) {
+                    true -> literal,
+                    _ -> |lcor|::err_expr_d(ir, 186, pos)
+                }
+            },
+            valid && semi > 2 && inner_end > inner_start && inner_end <= src.length && outer.array_len <= 128 -> {
                 let inner: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, mono, inner_start, inner_end - inner_start, @subst, depth);
                 transition inner.ok && inner.type_id == |psi|::TY_ARRAY && inner.array_len > 0 && inner.array_len <= 128 {
                     true -> {
@@ -1404,6 +1421,130 @@ machine lower_multi_transition(
     }
 
     machine step_guard(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        cur: u64,
+        pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        // A closed type equation selects the arm before its arguments are
+        // typed. Reading both calls would impose incompatible parameter types
+        // on the same specialized value.
+        let name: u64 = |lcor|::tok_abs_start(ts, cur, base);
+        let length: u64 = |lcor|::tok_len(ts, cur);
+        let template: u64 = mono.cur_subst.template_decl;
+        let equation: bool = template > 0 && cur < 4091 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_EQ2
+            && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_ARROW && |lcor|::lookup_place(src, ir, name, length) == 0 && |mono|::find_non_lt_gparam(
+            src,
+            prog,
+            template,
+            |arena|::GPARAM_TYPE,
+            name,
+            length
+        ) > 0;
+        transition equation && cur < 4091 {
+            true -> {
+                let guard: |lcor|::ExprResult = lower_expr(src, prog, mono, prov, ts, cur, base, |psi|::TY_BOOL, ir);
+                let instruction: u64 = ir.inst_count;
+                transition guard.val_id > 0 && guard.next_tok == cur + 3 && instruction > 0 && instruction < |psi|::MAX_INSTS && ir.insts[instruction].op == |psi|::OP_CONST_INT
+                        && ir.insts[instruction].dst == guard.val_id && ir.insts[instruction].type_id == |psi|::TY_BOOL {
+                    true -> {
+                        let end: u64 = arm_end(ts, cur + 4, 0);
+                        transition {
+                            end <= cur + 4 || end >= 4094 -> |lcor|::fail_ir_keep(ir, pos),
+                            ir.insts[instruction].imm == 1 -> finish_selected(src, prog, mono, prov, ts, cur + 4, end, pos, base, ir),
+                            ir.insts[instruction].imm == 0 && |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA ->
+                                walk_arms(src, prog, mono, prov, ts, end + 1, pos, base, ir),
+                            _ -> |lcor|::fail_ir_keep(ir, pos)
+                        }
+                    },
+                    _ -> |lcor|::fail_ir_keep(ir, pos)
+                }
+            },
+            _ -> runtime_guard(src, prog, mono, prov, ts, cur, pos, base, ir)
+        }
+    }
+
+    machine arm_end(
+        ts: @|lex|::TokenStream,
+        cursor: u64,
+        depth: u64
+    ) -> u64
+        terminates?
+    {
+        let token: u16 = |lcor|::tok_kind(ts, cursor);
+        transition {
+            cursor >= 4094 || cursor > ts.count || token == |lex|::TOK_EOF -> 0,
+            depth == 0 && (token == |lex|::TOK_COMMA || token == |lex|::TOK_RBRACE) -> cursor,
+            token == |lex|::TOK_LPAREN || token == |lex|::TOK_LBRACKET || token == |lex|::TOK_LBRACE ->
+                match depth < 4094 {
+                    true -> arm_end(ts, cursor + 1, depth + 1),
+                    _ -> 0
+                },
+            token == |lex|::TOK_RPAREN || token == |lex|::TOK_RBRACKET || token == |lex|::TOK_RBRACE ->
+                match depth > 0 {
+                    true -> arm_end(ts, cursor + 1, depth - 1),
+                    _ -> 0
+                },
+            _ -> arm_end(ts, cursor + 1, depth)
+        }
+    }
+
+    machine transition_end(
+        ts: @|lex|::TokenStream,
+        cursor: u64
+    ) -> u64
+        terminates?
+    {
+        let end: u64 = arm_end(ts, cursor, 0);
+        transition {
+            end <= cursor || end >= 4094 -> 0,
+            |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA -> transition_end(ts, end + 1),
+            _ -> end
+        }
+    }
+
+    machine finish_selected(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
+        ts: @|lex|::TokenStream,
+        start: u64,
+        end: u64,
+        pos: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires start < end, end < 4094
+        terminates?
+    {
+        let result_type: u16 = ir.ret_type;
+        let expected: u16 = match result_type == |psi|::TY_NEVER {
+            true -> |psi|::TY_NONE,
+            _ -> result_type
+        };
+        let result: |lcor|::ExprResult = match |lcor|::tok_kind(ts, start) == |lex|::TOK_LBRACE {
+            true -> |lmat|::lower_block_expr(src, prog, mono, prov, ts, start, base, expected, ir),
+            _ -> lower_transition_arm_expr(src, prog, mono, prov, ts, start, base, expected, ir)
+        };
+        let close: u64 = match |lcor|::tok_kind(ts, end) == |lex|::TOK_COMMA {
+            true -> transition_end(ts, end + 1),
+            _ -> end
+        };
+        transition result.val_id > 0 && result.next_tok == end && close >= end {
+            true -> close_default(src, prog, ts, result.val_id, close, result_type, result.type_id, pos, ir),
+            _ -> |lcor|::fail_ir_keep(ir, pos)
+        }
+    }
+
+    machine runtime_guard(
         src: @[u8],
         prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
@@ -6117,7 +6258,7 @@ machine lower_field_assignment_at_place(
             is_dyn_arr && fp.next_tok < 4092 -> do_dyn_arr_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, fp.byte_off, fp.member_slot, n_pos, base, ir),
             is_mut == 1 && is_bits && plan_id > 0 && plan_id < 64 && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ -> {
                 let field_ty: u16 = qualified_field_type(src, prog, fp);
-                do_bits_field_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, rec_ty, plan_id, fidx, field_ty, is_deref, n_pos, base, ir)
+                do_bits_field_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, rec_ty, plan_id, fidx, fp.leaf_slot, field_ty, is_deref, n_pos, base, ir)
             },
             is_mut == 1 && !is_bits && fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ -> {
                 // A path ending at a member uses its declared domains. An
@@ -6244,6 +6385,7 @@ machine lower_field_assignment_at_place(
         rec_ty: u16,
         plan_id: u64,
         fidx: u64,
+        leaf_slot: u64,
         f_ty: u16,
         is_deref: bool,
         n_pos: u64,
@@ -6270,7 +6412,14 @@ machine lower_field_assignment_at_place(
             n_pos,
             ir
         );
-        let inv_ok: bool = match wr_ok && pid > 0 && pid < 128 && edid > 0 && edid < |arena|::MAX_DECLS && prog.decls[edid].contract_count > 0
+        // A Bits field may span several fragments. Probe the logical value
+        // once, after the complete write, never the shared container.
+        let domains: u64 = |psi|::type_domain_mask(prog, f_ty);
+        let established: bool = match wr_ok && !is_deref && (domains & (~7u64)) != 0 {
+            true -> probe_scalar_store(src, prog, pid, leaf_slot, domains, rhs.val_id, n_pos, ir),
+            _ -> wr_ok
+        };
+        let inv_ok: bool = match established && pid > 0 && pid < 128 && edid > 0 && edid < |arena|::MAX_DECLS && prog.decls[edid].contract_count > 0
                 && (prog.decls[edid].flags & |arena|::FLAG_IS_SUM) == 0 {
             true ->
                 |lcor|::emit_est_probe_begin(pid, 0, n_pos, ir) && |lcon|::emit_decl_contracts_imm(
@@ -6286,7 +6435,7 @@ machine lower_field_assignment_at_place(
                     n_pos,
                     ir
                 ) && |lcor|::emit_est_probe_commit(pid, 0, n_pos, ir),
-            _ -> wr_ok
+            _ -> established
         };
         transition inv_ok && rhs.next_tok < 4095 {
             true -> (rhs.next_tok + 1),
@@ -6924,20 +7073,11 @@ machine lower_field_assignment_at_place(
                 let is_dom_scalar: bool = anc_ok && !is_deref && (dm & (~7u64)) != 0 && !|psi|::is_data_type(|psi|::strip_domains(prog, f_ty));
                 match is_dom_scalar {
                     true -> {
-                        let sp: u64 = |lcor|::pack_probe_span(leaf_slot, 1);
                         let old_em: u8 = ir.erased_mode;
                         ir.erased_mode = |psi|::INST_ERASED;
                         let rv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_FIELD_READ, f_ty, pid, leaf_slot, byte_off, pos, ir);
                         ir.erased_mode = old_em;
-                        |lcor|::emit_est_probe_begin_span(pid, 0, sp, pos, ir) && rv > 0 && |lcon|::emit_mask_domain_preds(
-                            src,
-                            prog,
-                            dm,
-                            |psi|::OP_ASSERT_REQ,
-                            rv,
-                            pos,
-                            ir
-                        ) && |lcor|::emit_est_probe_commit_span(pid, 0, sp, pos, ir)
+                        probe_scalar_store(src, prog, pid, leaf_slot, dm, rv, pos, ir)
                     },
                     _ -> anc_ok
                 }
@@ -6948,6 +7088,29 @@ machine lower_field_assignment_at_place(
             true -> next_i,
             _ -> 0
         }
+    }
+    machine probe_scalar_store(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        place: u64,
+        leaf: u64,
+        domains: u64,
+        value: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let span: u64 = |lcor|::pack_probe_span(leaf, 1);
+        value > 0 && |lcor|::emit_est_probe_begin_span(place, 0, span, position, ir) && |lcon|::emit_mask_domain_preds(
+            src,
+            prog,
+            domains,
+            |psi|::OP_ASSERT_REQ,
+            value,
+            position,
+            ir
+        ) && |lcor|::emit_est_probe_commit_span(place, 0, span, position, ir)
     }
     machine probe_field_ancestors(
         src: @[u8],

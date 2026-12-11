@@ -1292,7 +1292,13 @@ public machine check_store_inst(
             _ -> {
             }
         };
-        let decomposed: bool = |psi|::is_data_type(bty) && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0;
+        // Layout storage reserves the payload's logical field slots too.
+        // Seed every slot before the zero-initialization probes read them.
+        let definition: u64 = ir.vals[vid].def_inst;
+        let zero_layout: bool = |psi|::is_layout_storage_type(bty) && definition > 0 && definition < |psi|::MAX_INSTS && ir.insts[definition].op == |psi|::OP_CONST_INT
+            && ir.insts[definition].imm == 0 && ir.insts[definition].arg0 == 0;
+        let record_storage: bool = |psi|::is_data_type(bty) || zero_layout;
+        let decomposed: bool = record_storage && p.field_count >= 1 && p.field_count <= 16 && (ir.place_flags[pid] & |psi|::PLACE_COLLAPSE_SLOTS) == 0;
         let is_br_loc: bool = |psi|::is_borrow_type(bty) && p.elem_type != |psi|::TY_NONE;
         let sdi: u64 = ir.vals[vid].def_inst;
         let is_dummy_br: bool = is_br_loc && sdi > 0 && sdi < 1024 && is_dummy_br_op(ir.insts[sdi].op);
@@ -1956,7 +1962,10 @@ public machine check_field_read_inst(
         let erased: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let erased_obs: bool = erased && (ps == |cst|::PSTATE_MOVED || ps == |cst|::PSTATE_PARTIAL);
         let is_bits_rmw: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_BITS_RMW_READ) != 0;
-        let f_est_ok: bool = ir.places[pid].type_id != |psi|::TY_ARRAY && !collapsed_1 && (cs.arr_est_mask[pid] & mask) == mask;
+        // The physical container's slot cannot establish a different logical
+        // field. Require established storage before using its domain facts.
+        let container_read: bool = idx < |psi|::MAX_INSTS && (ir.inst_flags[idx] & |psi|::INST_BITS_FIELD_READ) != 0;
+        let f_est_ok: bool = !container_read && ir.places[pid].type_id != |psi|::TY_ARRAY && !collapsed_1 && (cs.arr_est_mask[pid] & mask) == mask;
         let acc_dom_mask: u64 = |psi|::type_domain_mask(prog, ir.places[pid].type_id);
         let acc_fidx: u64 = match idx < |psi|::MAX_INSTS && ir.inst_field_valid[idx] != 0 {
             true -> ir.inst_field_idx[idx] as u64,

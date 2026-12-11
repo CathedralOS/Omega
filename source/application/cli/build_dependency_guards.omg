@@ -444,6 +444,7 @@ machine literal_boolean_machine(
 public const REGISTRATION_NOT_REQUESTED: u8 = 0;
 public const REGISTRATION_PROVED: u8 = 1;
 public const REGISTRATION_UNPROVED: u8 = 2;
+public const REGISTRATION_AUTHORED: u8 = 3;
 
 // The loader recognizes one guarded handoff. Validate the selected arm against the
 // immutable handle issued in this Build activation. Unsupported requests fail closed.
@@ -451,7 +452,8 @@ public machine validate_registration_requests(
     source: @[u8],
     directory: @[u8],
     tokens: @|lex|::TokenStream,
-    uses: @|pool|::BuildUseMap
+    uses: @|pool|::BuildUseMap,
+    validation_site: @mutable u64
 ) -> u8
     blocks?
     reaches |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation
@@ -461,8 +463,10 @@ public machine validate_registration_requests(
     let guard_index: u64 = next_control(tokens, 1);
     transition {
         validation_index == 0 -> REGISTRATION_NOT_REQUESTED,
-        guard_index > 14 && guard_index < 4030 && guard_index + 54 <= tokens.count ->
-            blocks? check_handoff(source, directory, tokens, uses, guard_index, validation_index),
+        validation_index < 4096 && guard_index > 14 && guard_index < 4030 && guard_index + 54 <= tokens.count -> {
+            $validation_site = tokens.tokens[validation_index].start;
+            blocks? check_handoff(source, directory, tokens, uses, guard_index, validation_index)
+        },
         _ -> REGISTRATION_UNPROVED
     }
 }
@@ -636,9 +640,10 @@ machine check_handoff(
     transition exact {
         true -> {
             let selection: u8 = blocks? resolve_guard(source, directory, uses, tokens.tokens[guard_index + 2], tokens.tokens[guard_index + 5]);
-            match selection == GUARD_FALSE || (selection == GUARD_TRUE && is_copy) {
-                true -> REGISTRATION_PROVED,
-                false -> REGISTRATION_UNPROVED
+            match {
+                selection == GUARD_FALSE || (selection == GUARD_TRUE && is_copy) -> REGISTRATION_PROVED,
+                selection == GUARD_TRUE && is_authored -> REGISTRATION_AUTHORED,
+                _ -> REGISTRATION_UNPROVED
             }
         },
         false -> REGISTRATION_UNPROVED

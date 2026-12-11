@@ -727,20 +727,35 @@ public machine count_non_lt_gparams(
 ) -> u64
     terminates?
 {
+    count_parameters(prog, did, false)
+}
+
+public machine count_parameters(
+    prog: @|pops|::ProgramArena,
+    did: u64,
+    type_application: bool
+) -> u64
+    terminates?
+{
     transition did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS {
-        true -> start_c(prog, did),
+        true -> start_c(prog, did, type_application),
         _ -> 0
     }
     machine start_c(
         prog: @|pops|::ProgramArena,
-        did: u64
+        did: u64,
+        type_application: bool
     ) -> u64
         requires did < |arena|::MAX_DECLS
         terminates?
     {
         let d: |ptab|::Decl = prog.decls[did];
-        transition d.first_gparam <= |arena|::MAX_GPARAMS && d.gparam_count <= |arena|::MAX_GPARAMS && d.first_gparam + d.gparam_count <= |arena|::MAX_GPARAMS {
-            true -> walk(prog, d.first_gparam, d.gparam_count, 0, 0),
+        let count: u64 = match type_application && d.kind == |arena|::DECL_CALLABLE_ALIAS {
+            true -> prog.callables.alias_parameters[did] as u64,
+            _ -> d.gparam_count
+        };
+        transition d.first_gparam <= |arena|::MAX_GPARAMS && count <= |arena|::MAX_GPARAMS && d.first_gparam + count <= |arena|::MAX_GPARAMS {
+            true -> walk(prog, d.first_gparam, count, 0, 0),
             _ -> 0
         }
     }

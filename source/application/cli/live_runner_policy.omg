@@ -263,6 +263,22 @@ public machine report_load_fail_pool(
     transition {
         stage == |loader|::LOAD_ERR_UNDECLARED_DEP -> report_undeclared_dep(path, pool),
         stage == |loader|::LOAD_ERR_GIT_SOURCE -> report_git_source(path, pool),
+        stage == |pl_pool|::LOAD_ERR_AUTHORED_REGISTRATION && pool.err_build_source_start <= pool.err_dep_site && pool.err_dep_site < |pl_pool|::POOL_CAP -> {
+            let offset: u64 = pool.err_dep_site - pool.err_build_source_start;
+            let position: |diag|::LineSpan = |diag|::resolve_line_col(@pool.buf[pool.err_build_source_start..pool.err_dep_site + 1], offset);
+            |stderr_svc|::ErrorConsole::write("error: build ");
+            |stderr_svc|::ErrorConsole::write(path);
+            |stderr_svc|::ErrorConsole::write(" (err=16, stage=build, pos=");
+            |lr_hlp|::write_err_u64(offset);
+            |stderr_svc|::ErrorConsole::write_line("): Build::validate requires a registration this activation issued");
+            |stderr_svc|::ErrorConsole::write("  at ");
+            |stderr_svc|::ErrorConsole::write(path);
+            |stderr_svc|::ErrorConsole::write(":");
+            |lr_hlp|::write_err_u64(position.line as u64);
+            |stderr_svc|::ErrorConsole::write(":");
+            |lr_hlp|::write_err_u64(position.col as u64);
+            |stderr_svc|::ErrorConsole::write_line("");
+        },
         _ -> report_load_fail(path, stage, pool.err_is_sum_case_call, ts, prog)
     }
 

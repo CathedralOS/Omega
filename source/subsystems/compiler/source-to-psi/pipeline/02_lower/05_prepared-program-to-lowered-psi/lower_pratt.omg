@@ -1324,7 +1324,7 @@ public machine lower_qualified_atom(
             _ -> fi.type_id
         };
         |lcac|::stamp_projected_borrow(src, prog, d.file_id, fi, vid, ir);
-        transition vid > 0 && (expected_ty == |psi|::TY_NONE || exp_b == f_b) {
+        transition vid > 0 && (expected_ty == |psi|::TY_NONE || exp_b == f_b) && |lcst|::retain_field_domains(src, prog, fi.type_id, vid, f_pos, ir) {
             true -> |lcor|::ExprResult { val_id: vid, type_id: fi.type_id, next_tok: res.next_tok + 2 },
             _ -> |lcor|::err_expr_d(ir, 165, f_pos)
         }
@@ -2837,7 +2837,9 @@ public machine lower_qualified_atom(
 
     machine lower_float_intrinsic(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        prov: @|ptab|::ProviderTable,
         ts: @|lex|::TokenStream,
         n_s: u64,
         n_l: u64,
@@ -2860,8 +2862,8 @@ public machine lower_qualified_atom(
         let k_if32: [u8; 7] = "inf_f32";
         let k_if64: [u8; 7] = "inf_f64";
         transition {
-            |lcor|::span_eq(src, n_s, n_l, @k_tb[..]) -> do_to_bits(src, prog, ts, arg_i, pos, base, ir),
-            |lcor|::span_eq(src, n_s, n_l, @k_fb[..]) -> do_from_bits(src, ts, arg_i, pos, base, expected_ty, ir),
+            |lcor|::span_eq(src, n_s, n_l, @k_tb[..]) -> do_to_bits(src, prog, mono, prov, ts, arg_i, pos, base, ir),
+            |lcor|::span_eq(src, n_s, n_l, @k_fb[..]) -> do_from_bits(src, prog, mono, prov, ts, arg_i, pos, base, expected_ty, ir),
             |lcor|::span_eq(src, n_s, n_l, @k_nan[..]) -> do_fclass(src, prog, ts, arg_i, |psi|::FCLASS_IS_NAN, pos, base, ir),
             |lcor|::span_eq(src, n_s, n_l, @k_fin[..]) -> do_fclass(src, prog, ts, arg_i, |psi|::FCLASS_IS_FINITE, pos, base, ir),
             |lcor|::span_eq(src, n_s, n_l, @k_inf[..]) -> do_fclass(src, prog, ts, arg_i, |psi|::FCLASS_IS_INF, pos, base, ir),
@@ -2904,7 +2906,9 @@ public machine lower_qualified_atom(
         }
         machine do_to_bits(
             src: @[u8],
-            prog: @|pops|::ProgramArena,
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            prov: @|ptab|::ProviderTable,
             ts: @|lex|::TokenStream,
             arg_i: u64,
             pos: u64,
@@ -2913,7 +2917,7 @@ public machine lower_qualified_atom(
         ) -> |lcor|::ExprResult
             terminates?
         {
-            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, |psi|::TY_NONE, ir);
+            let a: |lcor|::ExprResult = bit_operand(src, prog, mono, prov, ts, arg_i, base, |psi|::TY_NONE, ir);
             let bty: u16 = |psi|::strip_domains(prog, a.type_id);
             let out_ty: u16 = match bty {
                 25 -> |psi|::TY_U32,
@@ -2930,8 +2934,29 @@ public machine lower_qualified_atom(
                 _ -> |lcor|::err_expr_d(ir, 165, pos)
             }
         }
+        machine bit_operand(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream,
+            operand: u64,
+            base: u64,
+            expected: u16,
+            ir: @mutable |psi|::TerminalMachine
+        ) -> |lcor|::ExprResult
+            terminates?
+        {
+            transition operand < 4094 && |lcor|::tok_kind(ts, operand) == |lex|::TOK_PIPE {
+                true -> |lcal|::lower_nested_arg_call(src, prog, mono, prov, ts, operand, |lcor|::tok_abs_start(ts, operand, base), base, expected, ir),
+                _ -> |llfp|::lower_arg_expr(src, ts, operand, base, expected, ir)
+            }
+        }
         machine do_from_bits(
             src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            prov: @|ptab|::ProviderTable,
             ts: @|lex|::TokenStream,
             arg_i: u64,
             pos: u64,
@@ -2946,7 +2971,7 @@ public machine lower_qualified_atom(
                 26 -> |psi|::TY_U64,
                 _ -> |psi|::TY_NONE
             };
-            let a: |lcor|::ExprResult = |llfp|::lower_arg_expr(src, ts, arg_i, base, arg_exp, ir);
+            let a: |lcor|::ExprResult = bit_operand(src, prog, mono, prov, ts, arg_i, base, arg_exp, ir);
             let out_ty: u16 = match a.type_id {
                 4 -> |psi|::TY_F32,
                 5 -> |psi|::TY_F64,
@@ -3140,7 +3165,7 @@ public machine lower_qualified_atom(
             |lcor|::span_eq(src, a_s, a_l, "activation") && is_act_op_name(src, n_s, n_l) ->
                 |lact|::lower_act_free_tf_call(src, prog, mono, prov, ts, n_s, n_l, 0, 0, arg_i, pos, base, expected_ty, ir),
             |lcal|::is_reflect_alias(src, a_s, a_l) -> |lcal|::lower_reflect_call(src, prog, ts, arg_i, cur_fid, n_s, n_l, pos, base, ir),
-            is_float_alias(src, a_s, a_l) -> lower_float_intrinsic(src, prog, ts, n_s, n_l, arg_i, pos, base, expected_ty, ir),
+            is_float_alias(src, a_s, a_l) -> lower_float_intrinsic(src, prog, mono, prov, ts, n_s, n_l, arg_i, pos, base, expected_ty, ir),
             is_integer_alias(src, a_s, a_l) -> {
                 let ib: |lcor|::ExprResult = lower_integer_intrinsic(src, prog, ts, n_s, n_l, arg_i, pos, base, ir);
                 match ib.val_id > 0 || !ir.ok {

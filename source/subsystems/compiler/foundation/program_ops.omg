@@ -1569,6 +1569,7 @@ public machine reset_callables(
         terminates by 2 * (|ptab|::MAX_DECLS - i)
     {
         ct.flags[i] = 0;
+        ct.alias_parameters[i] = 0;
         ct.ret_ty[i] = 0;
         ct.family_count[i] = 0;
         transition {

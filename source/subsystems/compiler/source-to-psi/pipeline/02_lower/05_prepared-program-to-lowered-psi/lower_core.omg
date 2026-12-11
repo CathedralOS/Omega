@@ -4187,6 +4187,13 @@ public machine emit_ls_bits_read_val(
         };
         let cv: u64 = emit_val_inst_local(rd_op, cty, pid, 0, coff, pos, ir);
         let riid: u64 = ir.inst_count;
+        match !is_deref && cv > 0 && riid > 0 && riid < |psi|::MAX_INSTS {
+            true -> {
+                ir.inst_flags[riid] = ir.inst_flags[riid] | |psi|::INST_BITS_FIELD_READ;
+            },
+            _ -> {
+            }
+        };
         stamp_inst_field(ir, riid, fidx, |psi|::ACC_OP_READ);
         let c64: u64 = match cv > 0 && cty != |psi|::TY_U64 {
             true -> emit_val_inst_local(|psi|::OP_CAST, |psi|::TY_U64, cv, 0, 0, pos, ir),
@@ -4238,11 +4245,19 @@ public machine emit_ls_bits_write_val(
 {
     let fe: u64 = prog.layout_plans.plan_first_entry[plan_id] as u64;
     let ec: u64 = prog.layout_plans.plan_entry_count[plan_id] as u64;
-    let r64: u64 = match rhs_ty != |psi|::TY_U64 {
-        true -> emit_val_inst_local(|psi|::OP_CAST, |psi|::TY_U64, rhs_v, 0, 0, pos, ir),
+    // The logical store checks the qualified value. Fragment arithmetic
+    // operates on its representation, with explicit qualification erasure.
+    let domains: u64 = |psi|::type_domain_mask(prog, rhs_ty);
+    let carrier: u16 = |psi|::strip_domains(prog, rhs_ty);
+    let raw: u64 = match domains != 0 {
+        true -> emit_val_inst_local(|psi|::OP_STRIP_DOMAIN, carrier, rhs_v, 0, domains, pos, ir),
         _ -> rhs_v
     };
-    walk(prog, pid, is_deref, fe, ec, fidx, r64, pos, 0, false, ir)
+    let r64: u64 = match raw > 0 && carrier != |psi|::TY_U64 {
+        true -> emit_val_inst_local(|psi|::OP_CAST, |psi|::TY_U64, raw, 0, 0, pos, ir),
+        _ -> raw
+    };
+    r64 > 0 && walk(prog, pid, is_deref, fe, ec, fidx, r64, pos, 0, false, ir)
     machine walk(
         prog: @|pops|::ProgramArena,
         pid: u64,

@@ -449,7 +449,7 @@ public const ATOMIC_PERM_TRY_EX_ONCE: u16 = 2048;
 
 public data AccessPolicyTable {
     dirty: u8; // 1 if any domain policy was written (O(1) fast-path skip)
-    has_policy: [u8; 64]; // 1 if domain declares `access Policy;`
+    has_policy: [u8; 64]; // 1 declared, 2 evaluated, 3 inherited only
     issuance_kind: [u8; 64]; // ISSUANCE_* (0 = Only, 1 = Unrestricted)
     issuance_first: [u16; 64]; // 1-based slice start into route_decls[]
     issuance_count: [u8; 64];
@@ -587,6 +587,7 @@ public const CALLF_TERMINATES: u8 = 8; // Explicit `terminates` clause
 public const CALLF_FINITE_FAM: u8 = 16; // Explicitly finite value-family roster
 
 public data CallableTable {
+    alias_parameters: [u16; 4096]; // Prefix owned by the alias, before machine binders.
     dirty: u8; // 1 if any callable alias metadata was written (O(1) fast-path skip)
     flags: [u8; 4096]; // CALLF_* bitmask per DeclId
     ret_ty: [u16; 4096]; // Resolved return TypeId per DeclId

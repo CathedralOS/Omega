@@ -1332,7 +1332,7 @@ machine tws_step_resolve(
             _ -> |arena|::MAX_FILES
         };
         let is_omega_desc: bool = desc_tid != 0 && ((target == 0 && !qn.is_qual) || (t_fid < |arena|::MAX_FILES && prog.mods.file_pkg_id[t_fid] == |arena|::PKG_OMEGA));
-        let want_cnt: u64 = |mcor|::count_non_lt_gparams(prog, target);
+        let want_cnt: u64 = |mcor|::count_parameters(prog, target, true);
         let cur_s: |mcor|::TypeSubst = stk.cur_sub;
         let pf: |mcor|::TypeFrame = |mcor|::TypeFrame {
             kind: |mcor|::TFRM_APP_ARGS,

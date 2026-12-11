@@ -138,7 +138,7 @@ public machine check_admit_domain_inst(
                 |cint|::reject(cs, |cst|::CHK_FLOAT_NOT_FINITE, idx, ins.src_tok),
             (src_mask & add_m) != 0 -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             |arena|::has_policy_conflict(src_mask | add_m) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
-            !|cown|::check_issuance_policy(prog, ir.decl_id, add_m) && !|cown|::val_issued_by_authorized_call(prog, ir, cs, a0, add_m) && !content_conservation_admits(prog, ir, add_m) ->
+            !|cown|::check_issuance_change(prog, ir.decl_id, src_mask, add_m) && !|cown|::val_issued_by_authorized_call(prog, ir, cs, a0, add_m) && !content_conservation_admits(prog, ir, add_m) ->
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             _ -> copy_facts(dst, a0, add_m, cs)
         }

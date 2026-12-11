@@ -142,6 +142,7 @@ public const INST_CONTRACT_OBSERVATION: u8 = 64; // Logical observation in a dec
 public const INST_INDEXED_RETURN_STORE: u8 = 32; // OP_STORE: lowering matched the selected return's exact domain indices.
 public const INST_ARR_FIELD_INIT: u8 = 32; // Intermediate element write of an array field inside a record literal.
 public const INST_BITS_RMW_READ: u8 = 128; // Synthetic container read for LayoutStorage FPLAN_BITS read-modify-write.
+public const INST_BITS_FIELD_READ: u8 = 32; // OP_FIELD_READ reads a shared container for a logical Bits field.
 
 public machine is_data_type(
     type_id: u16

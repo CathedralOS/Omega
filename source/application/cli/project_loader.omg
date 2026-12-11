@@ -1828,6 +1828,10 @@ public machine load_project_from_disk_for_target(
         let rel: @[u8] = @root_path[dlen..root_path.length];
         let rel_s: u64 = |pl_deps|::pool_append(pool, rel);
         let is_main: bool = |sa_cor|::span_eq(rel, 0, rel.length, "main.omg");
+        let fid_idx: u64 = match rel_s < |pl_pool|::POOL_CAP {
+            true -> |pl_stm|::enqueue_file(pool, |arena|::PKG_ROOT, rel_s, rel.length),
+            _ -> 0
+        };
         match is_main && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
             true -> blocks? load_sibling_build_deps_chain(dir_s, dir_l, "build.omg", 0, pool, ts, prog),
             _ -> {
@@ -1839,11 +1843,12 @@ public machine load_project_from_disk_for_target(
             _ -> {
             }
         };
-        let fid_idx: u64 = match rel_s < |pl_pool|::POOL_CAP {
-            true -> |pl_stm|::enqueue_file(pool, |arena|::PKG_ROOT, rel_s, rel.length),
-            _ -> 0
-        };
-        let load_ok: bool = fid_idx > 0 && fid_idx <= |pl_pool|::MAX_LOADED_FILES && blocks? load_and_index_queued_files(pool, ts, prog, sidx);
+        let load_ok: bool = pool.err_stage == 0 && fid_idx > 0 && fid_idx <= |pl_pool|::MAX_LOADED_FILES && blocks? load_and_index_queued_files(
+            pool,
+            ts,
+            prog,
+            sidx
+        );
         transition load_ok && fid_idx > 0 && fid_idx <= |pl_pool|::MAX_LOADED_FILES {
             true -> {
                 pool.entry_fid = pool.file_prog_fid[fid_idx - 1];
@@ -1972,6 +1977,22 @@ public machine load_project_from_disk_for_target(
             transition reg2 && nlen > 0 && nlen <= 256 {
                 true -> blocks? load_sibling_build_deps_chain(dir_s, dir_l, @next_f[0..nlen], depth + 1, pool, ts, prog),
                 _ -> {
+                    // A package can select providers from Build imports that the entry never names.
+                    // Queue their paths while the sibling Build source still occupies scratch space.
+                    match reg2 && info.is_package && uses.count > 0 {
+                        true -> {
+                            let queued: bool = resolve_build_uses(pool, @mutable uses, prog) && enqueue_all_bu(@uses, 0, pool);
+                            match !queued && pool.err_stage == 0 {
+                                true -> {
+                                    _ = |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_MISSING_DEP);
+                                },
+                                _ -> {
+                                }
+                            };
+                        },
+                        _ -> {
+                        }
+                    };
                 }
             }
         }
@@ -2145,11 +2166,12 @@ public machine load_project_from_disk_for_target(
         mutable deps: |sa_cor|::BuildDepList;
         |pl_deps|::inspect_build_tokens(@pool.buf[..], ts, @mutable uses, @mutable info);
         let dependencies_parsed: bool = |pl_deps|::parse_build_deps_loader(@pool.buf[..], ts, @mutable deps);
+        mutable validation_site: u64 = 0;
         let registration_status: u8 = match dependencies_parsed && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
-            true -> blocks? |dep_guards|::validate_registration_requests(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses),
+            true -> blocks? |dep_guards|::validate_registration_requests(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable validation_site),
             false -> |dep_guards|::REGISTRATION_NOT_REQUESTED
         };
-        let dep_ok: bool = dependencies_parsed && registration_status != |dep_guards|::REGISTRATION_UNPROVED;
+        let dep_ok: bool = dependencies_parsed && (registration_status == |dep_guards|::REGISTRATION_NOT_REQUESTED || registration_status == |dep_guards|::REGISTRATION_PROVED);
         match dep_ok && registration_status == |dep_guards|::REGISTRATION_NOT_REQUESTED && dir_s <= |pl_pool|::POOL_CAP && dir_l <= |pl_pool|::POOL_CAP - dir_s {
             true -> blocks? |dep_guards|::filter_path_dependencies(@pool.buf[..], @pool.buf[dir_s..dir_s + dir_l], ts, @uses, @mutable deps),
             _ -> {
@@ -2177,6 +2199,11 @@ public machine load_project_from_disk_for_target(
         let reg_ok: bool = reg1 && blocks? |pl_stm|::register_transitive_pkg_deps(pool, first_new_pkg, ts, prog);
         let uses_ok: bool = !reg_ok || chain_depth > 0 || resolve_build_uses(pool, @mutable uses, prog);
         transition {
+            registration_status == |dep_guards|::REGISTRATION_AUTHORED -> {
+                pool.err_dep_site = validation_site;
+                pool.err_build_source_start = bsrc_s;
+                |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_AUTHORED_REGISTRATION)
+            },
             registration_status == |dep_guards|::REGISTRATION_UNPROVED -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_BUILD_REGISTRATION),
             !dep_ok -> {
                 pool.err_is_sum_case_call = deps.is_sum_case_call;
