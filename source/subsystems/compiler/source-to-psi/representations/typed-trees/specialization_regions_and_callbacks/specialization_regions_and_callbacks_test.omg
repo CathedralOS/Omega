@@ -1,0 +1,280 @@
+use region_union_find.omg as ruf;
+use static_callback_roster.omg as scr;
+
+public trait SpecializationRegionsAndCallbacksTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_region_union_find_and_specialization_binding()
+    satisfies SpecializationRegionsAndCallbacksTests::run
+    crashes? Trap
+{
+    mutable entries: [|ruf|::RegionClassEntry; 4] = [
+        |ruf|::RegionClassEntry {
+            parent: 0u64,
+            has_pin: false,
+            pinned: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        },
+        |ruf|::RegionClassEntry {
+            parent: 0u64,
+            has_pin: false,
+            pinned: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        },
+        |ruf|::RegionClassEntry {
+            parent: 0u64,
+            has_pin: false,
+            pinned: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        },
+        |ruf|::RegionClassEntry {
+            parent: 0u64,
+            has_pin: false,
+            pinned: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        }
+    ];
+    |ruf|::init_uf_loop(@mutable entries[..], 4u64, 0u64);
+
+    let declared_a: |ruf|::RegionId = |ruf|::RegionId { declaration: 10u64, ordinal: 0u64 };
+    let declared_b: |ruf|::RegionId = |ruf|::RegionId { declaration: 10u64, ordinal: 1u64 };
+    require_true(|ruf|::uf_union(@mutable entries[..], 4u64, 0u64, 1u64) == |ruf|::UF_OK);
+    require_true(|ruf|::uf_pin(@mutable entries[..], 4u64, 1u64, declared_a) == |ruf|::UF_OK);
+    require_true(|ruf|::uf_pin(@mutable entries[..], 4u64, 0u64, declared_b) == |ruf|::UF_CONFLICT_DISTINCT_DECLARED);
+    require_true(|ruf|::uf_union(@mutable entries[..], 4u64, 2u64, 3u64) == |ruf|::UF_OK);
+
+    mutable class_formals: [|ruf|::AssignedRegion; 4] = [
+        |ruf|::AssignedRegion {
+            assigned: false,
+            region: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        },
+        |ruf|::AssignedRegion {
+            assigned: false,
+            region: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        },
+        |ruf|::AssignedRegion {
+            assigned: false,
+            region: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        },
+        |ruf|::AssignedRegion {
+            assigned: false,
+            region: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        }
+    ];
+    mutable out_formals: [|ruf|::RegionId; 4] = [
+        |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 },
+        |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 },
+        |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 },
+        |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+    ];
+    let next_ord: u64 = |ruf|::assign_class_formals_loop(@mutable entries[..], @mutable class_formals[..], @mutable out_formals[..], 4u64, 99u64, 0u64, 2u64);
+    require_true(next_ord == 3u64);
+    require_true(|ruf|::region_eq(out_formals[0u64], declared_a));
+    require_true(|ruf|::region_eq(out_formals[1u64], declared_a));
+    require_true(out_formals[2u64].declaration == 99u64 && out_formals[2u64].ordinal == 2u64);
+    require_true(|ruf|::region_eq(out_formals[2u64], out_formals[3u64]));
+
+    let actual_present: [bool; 4] = [true, true, false, true];
+    let actual_ok: [|ruf|::RegionId; 4] = [
+        |ruf|::RegionId { declaration: 50u64, ordinal: 0u64 },
+        |ruf|::RegionId { declaration: 50u64, ordinal: 0u64 },
+        |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 },
+        |ruf|::RegionId { declaration: 50u64, ordinal: 1u64 }
+    ];
+    let actual_conflict: [|ruf|::RegionId; 4] = [
+        |ruf|::RegionId { declaration: 50u64, ordinal: 0u64 },
+        |ruf|::RegionId { declaration: 50u64, ordinal: 7u64 },
+        |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 },
+        |ruf|::RegionId { declaration: 50u64, ordinal: 1u64 }
+    ];
+    mutable bound: [|ruf|::RegionBindingPair; 4] = [
+        |ruf|::RegionBindingPair {
+            formal: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 },
+            actual: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        },
+        |ruf|::RegionBindingPair {
+            formal: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 },
+            actual: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        },
+        |ruf|::RegionBindingPair {
+            formal: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 },
+            actual: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        },
+        |ruf|::RegionBindingPair {
+            formal: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 },
+            actual: |ruf|::RegionId { declaration: 0u64, ordinal: 0u64 }
+        }
+    ];
+    let ok_res: |ruf|::RegionBindingResult = |ruf|::bind_operand_regions_loop(
+        @out_formals[..],
+        @actual_present[..],
+        @actual_ok[..],
+        4u64,
+        @mutable bound[..],
+        4u64,
+        0u64,
+        0u64
+    );
+    require_true(ok_res.status == |ruf|::BIND_OK);
+    require_true(ok_res.bound_count == 2u64);
+
+    let bad_res: |ruf|::RegionBindingResult = |ruf|::bind_operand_regions_loop(
+        @out_formals[..],
+        @actual_present[..],
+        @actual_conflict[..],
+        4u64,
+        @mutable bound[..],
+        4u64,
+        0u64,
+        0u64
+    );
+    require_true(bad_res.status == |ruf|::BIND_FORMAL_DISAGREEMENT);
+}
+
+public machine test_static_callback_roster_validation()
+    satisfies SpecializationRegionsAndCallbacksTests::run
+    crashes? Trap
+{
+    let formals: [u64; 3] = [100u64, 200u64, 300u64];
+    let no_cb_bindings: [|scr|::StaticBindingEntry; 3] = [
+        |scr|::StaticBindingEntry {
+            parameter: 100u64,
+            kind: |scr|::BINDING_KIND_TYPE,
+            target: 1u64
+        },
+        |scr|::StaticBindingEntry {
+            parameter: 200u64,
+            kind: |scr|::BINDING_KIND_CONST,
+            target: 2u64
+        },
+        |scr|::StaticBindingEntry {
+            parameter: 300u64,
+            kind: |scr|::BINDING_KIND_TYPE,
+            target: 3u64
+        }
+    ];
+    let cb_bindings: [|scr|::StaticBindingEntry; 3] = [
+        |scr|::StaticBindingEntry {
+            parameter: 100u64,
+            kind: |scr|::BINDING_KIND_TYPE,
+            target: 1u64
+        },
+        |scr|::StaticBindingEntry {
+            parameter: 200u64,
+            kind: |scr|::BINDING_KIND_MACHINE,
+            target: 20u64
+        },
+        |scr|::StaticBindingEntry {
+            parameter: 300u64,
+            kind: |scr|::BINDING_KIND_MACHINE,
+            target: 30u64
+        }
+    ];
+    let rows_ok: [|scr|::PreparedCallbackRow; 2] = [
+        |scr|::PreparedCallbackRow {
+            parameter: 200u64,
+            application: 7u64,
+            lexical_owner: 11u64,
+            snapshot_id: 5u64,
+            lifetimes_id: 9u64,
+            source_matches: true
+        },
+        |scr|::PreparedCallbackRow {
+            parameter: 300u64,
+            application: 7u64,
+            lexical_owner: 11u64,
+            snapshot_id: 5u64,
+            lifetimes_id: 9u64,
+            source_matches: true
+        }
+    ];
+    let rows_split_context: [|scr|::PreparedCallbackRow; 2] = [
+        |scr|::PreparedCallbackRow {
+            parameter: 200u64,
+            application: 7u64,
+            lexical_owner: 11u64,
+            snapshot_id: 5u64,
+            lifetimes_id: 9u64,
+            source_matches: true
+        },
+        |scr|::PreparedCallbackRow {
+            parameter: 300u64,
+            application: 7u64,
+            lexical_owner: 11u64,
+            snapshot_id: 6u64,
+            lifetimes_id: 9u64,
+            source_matches: true
+        }
+    ];
+    mutable scratch: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let r_none: |scr|::CallbackRosterCheck = |scr|::validate_callback_preparation(
+        @formals[..],
+        3u64,
+        @no_cb_bindings[..],
+        3u64,
+        3u64,
+        7u64,
+        @rows_ok[..],
+        0u64,
+        @mutable scratch[..],
+        4u64
+    );
+    require_true(r_none.status == |scr|::CB_NO_CALLBACKS);
+
+    let r_ok: |scr|::CallbackRosterCheck = |scr|::validate_callback_preparation(
+        @formals[..],
+        3u64,
+        @cb_bindings[..],
+        3u64,
+        3u64,
+        7u64,
+        @rows_ok[..],
+        2u64,
+        @mutable scratch[..],
+        4u64
+    );
+    require_true(r_ok.status == |scr|::CB_OK);
+    require_true(r_ok.callback_count == 2u64);
+
+    let r_split: |scr|::CallbackRosterCheck = |scr|::validate_callback_preparation(
+        @formals[..],
+        3u64,
+        @cb_bindings[..],
+        3u64,
+        3u64,
+        7u64,
+        @rows_split_context[..],
+        2u64,
+        @mutable scratch[..],
+        4u64
+    );
+    require_true(r_split.status == |scr|::CB_SHARED_CONTEXT_MISMATCH);
+
+    let r_short: |scr|::CallbackRosterCheck = |scr|::validate_callback_preparation(
+        @formals[..],
+        3u64,
+        @cb_bindings[..],
+        3u64,
+        2u64,
+        7u64,
+        @rows_ok[..],
+        2u64,
+        @mutable scratch[..],
+        4u64
+    );
+    require_true(r_short.status == |scr|::CB_TUPLE_MISMATCH);
+}
