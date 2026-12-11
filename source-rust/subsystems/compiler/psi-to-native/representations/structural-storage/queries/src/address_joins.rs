@@ -230,7 +230,7 @@ mod tests {
         StructuralTypeId::new(raw).unwrap()
     }
 
-    fn idx(name: &str) -> terminal_psi::TerminalIdentityIndex {
+    fn fixture_identity_index(name: &str) -> terminal_psi::TerminalIdentityIndex {
         terminal_psi::TerminalIdentityIndex(match name {
             "line" => 1,
             "name" => 2,
@@ -277,7 +277,7 @@ mod tests {
                     fields: vec![
                         field(
                             1,
-                            idx("line"),
+                            fixture_identity_index("line"),
                             StructuralFieldType::PredicateByteSequence {
                                 carrier: OWNER,
                                 predicates: ByteSequencePredicateSet::from_bits(1).unwrap(),
@@ -285,7 +285,7 @@ mod tests {
                         ),
                         field(
                             2,
-                            idx("name"),
+                            fixture_identity_index("name"),
                             StructuralFieldType::ByteSequence(ByteSequenceCarrier::BorrowedView {
                                 access: Some(StructuralAccess::SharedBorrow),
                             }),
@@ -307,7 +307,7 @@ mod tests {
     #[test]
     fn an_owner_field_loan_names_the_owner_carrier() {
         let types = catalog();
-        let line = [StructuralPathSegment::Field(idx("line"))];
+        let line = [StructuralPathSegment::Field(fixture_identity_index("line"))];
         for access in [
             StructuralAccess::MutableBorrow,
             StructuralAccess::SharedBorrow,
@@ -332,7 +332,7 @@ mod tests {
     #[test]
     fn a_stored_view_field_is_a_descriptor_not_a_referent() {
         let types = catalog();
-        let name = [StructuralPathSegment::Field(idx("name"))];
+        let name = [StructuralPathSegment::Field(fixture_identity_index("name"))];
         assert_eq!(
             borrowed_referent_type(
                 types.iter(),
@@ -367,7 +367,7 @@ mod tests {
         );
         let field = [
             StructuralPathSegment::Referent,
-            StructuralPathSegment::Field(idx("line")),
+            StructuralPathSegment::Field(fixture_identity_index("line")),
         ];
         assert_eq!(
             borrowed_referent_type(
