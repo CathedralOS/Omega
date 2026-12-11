@@ -1,0 +1,140 @@
+use arithmetic_policies_and_shifts.omg as aps;
+
+public trait ArithmeticPoliciesAndShiftsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_conversion_and_float_result_policies()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    let t_bool: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_BOOL, signed: false, bits: 8u64 };
+    let t_u8: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 8u64 };
+    let t_i8: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 8u64 };
+    let t_i16: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 16u64 };
+    let t_i32: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: true, bits: 32u64 };
+    let t_u64: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: false, bits: 64u64 };
+    let t_f32: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_F32, signed: false, bits: 32u64 };
+
+    // Widen & exact cast reuse normalized 64-bit carrier (CopyI64).
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_WIDEN, t_u8, t_u64) == |aps|::NORM_COPY_I64);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_WIDEN, t_u8, t_i16) == |aps|::NORM_COPY_I64);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_WIDEN, t_i8, t_u64) == |aps|::NORM_NONE);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_EXACT_CAST, t_u64, t_u8) == |aps|::NORM_COPY_I64);
+
+    // Representation views re-extend at same width.
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_bool, t_i8) == |aps|::NORM_SEXT_I8);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_i8, t_bool) == |aps|::NORM_ZEXT_U8);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_f32, t_i32) == |aps|::NORM_SEXT_I32);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_i32, t_f32) == |aps|::NORM_ZEXT_U32);
+    assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, t_u8, t_i32) == |aps|::NORM_NONE);
+
+    // Float result policy admission.
+    let fp_ok: |aps|::FloatPolicySelection = |aps|::select_float_result_policy(true, |aps|::FLOAT_POLICY_SATURATING, |aps|::SCALAR_F64, true);
+    assert_true(fp_ok.ok && fp_ok.is_f64 && fp_ok.policy_kind == |aps|::FLOAT_POLICY_SATURATING);
+    assert_true(!|aps|::select_float_result_policy(true, |aps|::FLOAT_POLICY_TRAPPING, |aps|::SCALAR_F32, true).ok);
+    assert_true(!|aps|::select_float_result_policy(false, |aps|::FLOAT_POLICY_TRAPPING, |aps|::SCALAR_F32, false).ok);
+}
+
+public machine test_saturation_clamp_and_shift_count_reduction()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    // Unsigned u8 clamp: [0, 255].
+    assert_true(|aps|::clamp_saturating_word(120u64, false, 8u64) == 120u64);
+    assert_true(|aps|::clamp_saturating_word(300u64, false, 8u64) == 255u64);
+
+    // Signed i8 clamp: [-128, 127]. (-128 in u64 = 0xffffffffffffff80 = 18446744073709551488).
+    let neg_128: u64 = 18446744073709551488u64;
+    let neg_200: u64 = 18446744073709551416u64;
+    let neg_5: u64 = 18446744073709551611u64;
+    assert_true(|aps|::clamp_saturating_word(500u64, true, 8u64) == 127u64);
+    assert_true(|aps|::clamp_saturating_word(neg_200, true, 8u64) == neg_128);
+    assert_true(|aps|::clamp_saturating_word(neg_5, true, 8u64) == neg_5);
+
+    // Power-of-two shift counts.
+    assert_true(|aps|::wrapping_shift_count(67u64, false, 64u64) == 3u64);
+    assert_true(|aps|::wrapping_shift_count(18446744073709551615u64, true, 32u64) == 31u64);
+
+    // Non-power-of-two shift counts: unsigned and signed!
+    // Unsigned: 1000 mod 24 = 16; 0xffffffffffffffff mod 24 = 15 (since 2^64 = 16 mod 24 => 2^64-1 = 15 mod 24).
+    assert_true(|aps|::wrapping_shift_count(1000u64, false, 24u64) == 16u64);
+    assert_true(|aps|::wrapping_shift_count(18446744073709551615u64, false, 24u64) == 15u64);
+    assert_true(|aps|::wrapping_shift_count(123456789u64, false, 48u64) == (123456789u64 % 48u64));
+    assert_true(|aps|::wrapping_shift_count(123456789u64, false, 7u64) == (123456789u64 % 7u64));
+
+    // Signed negative: -1 mod 24 = 23; -25 mod 24 = 23; -1 mod 7 = 6; -100 mod 7 = 5.
+    let neg_1: u64 = 18446744073709551615u64;
+    let neg_25: u64 = 18446744073709551591u64;
+    let neg_100: u64 = 18446744073709551516u64;
+    assert_true(|aps|::wrapping_shift_count(neg_1, true, 24u64) == 23u64);
+    assert_true(|aps|::wrapping_shift_count(neg_25, true, 24u64) == 23u64);
+    assert_true(|aps|::wrapping_shift_count(neg_1, true, 7u64) == 6u64);
+    assert_true(|aps|::wrapping_shift_count(neg_100, true, 7u64) == 5u64);
+}
+
+public machine test_ieee_float_comparisons()
+    satisfies ArithmeticPoliciesAndShiftsTests::run
+    crashes? Trap
+{
+    // Binary32 bit patterns:
+    // +0.0 = 0x00000000, -0.0 = 0x80000000
+    // +1.0 = 0x3f800000 (1065353216), +2.0 = 0x40000000 (1073741824)
+    // -1.0 = 0xbf800000 (3212836864), -2.0 = 0xc0000000 (3221225472)
+    // qNaN = 0x7fc00000 (2143289344), -inf = 0xff800000 (4286578688)
+    let pzero32: u64 = 0u64;
+    let nzero32: u64 = 2147483648u64;
+    let p1_32: u64 = 1065353216u64;
+    let p2_32: u64 = 1073741824u64;
+    let n1_32: u64 = 3212836864u64;
+    let n2_32: u64 = 3221225472u64;
+    let nan32: u64 = 2143289344u64;
+    let ninf32: u64 = 4286578688u64;
+
+    // +0.0 == -0.0 and not <
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_EQ, false, pzero32, nzero32));
+    assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_NE, false, pzero32, nzero32));
+    assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_LT, false, nzero32, pzero32));
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_LE, false, pzero32, nzero32));
+
+    // Ordering: -inf < -2.0 < -1.0 < -0.0 < +1.0 < +2.0
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_LT, false, ninf32, n2_32));
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_LT, false, n2_32, n1_32));
+    assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_LT, false, n1_32, n2_32));
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_GT, false, n1_32, n2_32));
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_LT, false, n1_32, p1_32));
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_LT, false, p1_32, p2_32));
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_GE, false, p2_32, p1_32));
+
+    // NaN is unordered: ==, <, <=, >, >= are all false; != is true.
+    assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_EQ, false, nan32, nan32));
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_NE, false, nan32, nan32));
+    assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_LT, false, nan32, p1_32));
+    assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_LE, false, p1_32, nan32));
+    assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_GT, false, nan32, n1_32));
+    assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_GE, false, n1_32, nan32));
+
+    // Binary64: -0.0 == +0.0, -1.0 < +1.0, NaN != NaN
+    let p1_64: u64 = 4607182418800017408u64;
+    let n1_64: u64 = 13830554455654793216u64;
+    let nan64: u64 = 9221120237041090560u64;
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_EQ, true, 0u64, |aps|::SIGN_BIT_U64));
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_LT, true, n1_64, p1_64));
+    assert_true(!|aps|::ieee_float_compare(|aps|::FLOAT_REL_LE, true, nan64, p1_64));
+    assert_true(|aps|::ieee_float_compare(|aps|::FLOAT_REL_NE, true, nan64, nan64));
+}

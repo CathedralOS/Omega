@@ -1,0 +1,8 @@
+use arithmetic_policies_and_shifts_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "arithmetic_policies_and_shifts" };
+    _ = builder.tests.group::<|tests|::ArithmeticPoliciesAndShiftsTests::run>();
+}

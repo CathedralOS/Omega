@@ -34,16 +34,14 @@ pub(crate) fn emit(
             FloatResultPolicy::Saturating { .. } => FloatResultPolicyKind::Saturating,
         },
     };
-    let values = policy.operands();
-    let mut registers = values
-        .iter()
-        .map(|value| {
-            state
-                .resolve(*value)
-                .map(|(_, register, _, _)| register)
-                .ok_or(SelectedInstructionError::custody())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let mut values = policy.operands();
+    let mut registers = Vec::with_capacity(values.len() + 1);
+    for &value in &values {
+        let (_, register, _, _) = state
+            .resolve(value)
+            .ok_or(SelectedInstructionError::custody())?;
+        registers.push(register);
+    }
     let key = state
         .constraints
         .keys
@@ -51,14 +49,12 @@ pub(crate) fn emit(
         .ok_or(SelectedInstructionError::custody())?;
     let output = state.register(result.value, result.definition_site, result.scalar_type)?;
     registers.push(output);
+    values.push(result.value);
     state.emit(
         SelectedInstructionKind::FloatResultPolicy { form },
         key,
         &registers,
-        operation_provenance(
-            operation,
-            values.into_iter().chain([result.value]).collect(),
-        ),
+        operation_provenance(operation, values),
     )?;
     Ok(output)
 }
