@@ -168,7 +168,8 @@ pub fn packed_integer_array_type<'types>(
             | PackI32x8PairInLanesToI16x16Saturating
             | BroadcastPairI16x4ToI16x16,
             PackedArrayRole::Result,
-        ) => (IntegerSign::Signed, 16, 16),
+        )
+        | (MinI16x16 | MaxI16x16 | BitOrI16x16, _) => (IntegerSign::Signed, 16, 16),
         (BroadcastPairI16x4ToI16x16, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Signed, 16, 4)
         }
@@ -180,7 +181,12 @@ pub fn packed_integer_array_type<'types>(
             | WrappingSubI32x8
             | WrappingMulI32x8
             | UnpackLowDwordsInLanesI32x8
-            | UnpackHighDwordsInLanesI32x8,
+            | UnpackHighDwordsInLanesI32x8
+            | MinI32x8
+            | MaxI32x8
+            | BitAndI32x8
+            | BitOrI32x8
+            | PermuteVarI32x8,
             _,
         )
         | (MulAddWordsI16x16ToI32x8, PackedArrayRole::Result)
@@ -383,26 +389,33 @@ pub fn packed_integer_unary_array_type<'types>(
             PackedArrayRole::Input | PackedArrayRole::Result,
         ) => (IntegerSign::Signed, 32, 4),
         (
-            ShiftRightArithmeticI16x16 { count: 0..=15 },
+            ShiftRightArithmeticI16x16 { count: 0..=15 }
+            | ShiftLeftI16x16 { count: 0..=15 },
             PackedArrayRole::Input | PackedArrayRole::Result,
         )
         | (
             WidenU8x16ToI16x16 | WidenLowInLanesU8x32ToI16x16 | WidenHighInLanesU8x32ToI16x16,
             PackedArrayRole::Result,
-        ) => (IntegerSign::Signed, 16, 16),
+        )
+        | (BitcastI16x16ToU8x32, PackedArrayRole::Input) => (IntegerSign::Signed, 16, 16),
         (
             WidenLowInLanesU8x32ToI16x16
             | WidenHighInLanesU8x32ToI16x16
             | LowHalfU8x32
             | HighHalfU8x32,
             PackedArrayRole::Input,
-        ) => (IntegerSign::Unsigned, 8, 32),
+        )
+        | (BitcastI32x8ToU8x32 | BitcastI16x16ToU8x32, PackedArrayRole::Result) => {
+            (IntegerSign::Unsigned, 8, 32)
+        }
         (LowHalfU8x32 | HighHalfU8x32, PackedArrayRole::Result) => (IntegerSign::Unsigned, 8, 16),
         (
-            ShiftRightArithmeticI32x8 { count: 0..=31 },
+            ShiftRightArithmeticI32x8 { count: 0..=31 }
+            | ShiftRightLogicalI32x8 { count: 0..=31 },
             PackedArrayRole::Input | PackedArrayRole::Result,
         )
-        | (WidenI16x8ToI32x8 | WidenU8x8ToI32x8, PackedArrayRole::Result) => {
+        | (WidenI16x8ToI32x8 | WidenU8x8ToI32x8, PackedArrayRole::Result)
+        | (BitcastI32x8ToU8x32, PackedArrayRole::Input) => {
             (IntegerSign::Signed, 32, 8)
         }
         (WidenU8x16ToI16x16, PackedArrayRole::Input) => (IntegerSign::Unsigned, 8, 16),
@@ -425,7 +438,9 @@ pub fn packed_integer_unary_array_type<'types>(
             | RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating { .. }
             | RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating { .. }
             | ShiftRightArithmeticI16x16 { .. }
-            | ShiftRightArithmeticI32x8 { .. },
+            | ShiftLeftI16x16 { .. }
+            | ShiftRightArithmeticI32x8 { .. }
+            | ShiftRightLogicalI32x8 { .. },
             _,
         )
         | (_, PackedArrayRole::RightInput | PackedArrayRole::ThirdInput) => return None,

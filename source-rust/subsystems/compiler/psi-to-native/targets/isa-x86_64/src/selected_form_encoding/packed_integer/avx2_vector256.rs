@@ -88,6 +88,13 @@ pub(super) fn handles(kind: Kind) -> bool {
             | Kind::PackedNarrowI16x16ToU8x32Reg
             | Kind::PackedSraI16x16Reg { .. }
             | Kind::PackedSraI32x8Reg { .. }
+            | Kind::PackedMinI32x8Reg
+            | Kind::PackedMaxI32x8Reg
+            | Kind::PackedSrlI32x8Reg { .. }
+            | Kind::PackedPermuteVarI32x8Reg
+            | Kind::PackedMinI16x16Reg
+            | Kind::PackedMaxI16x16Reg
+            | Kind::PackedSllI16x16Reg { .. }
             | Kind::PackedWidenU8x16ToI16x16Reg
             | Kind::PackedWidenI16x8ToI32x8Reg
             | Kind::PackedWidenU8x8ToI32x8Reg
@@ -398,6 +405,11 @@ fn spec(
         | Kind::PackedAddI32x8Reg
         | Kind::PackedSubI32x8Reg
         | Kind::PackedMulI32x8Reg
+        | Kind::PackedMinI32x8Reg
+        | Kind::PackedMaxI32x8Reg
+        | Kind::PackedPermuteVarI32x8Reg
+        | Kind::PackedMinI16x16Reg
+        | Kind::PackedMaxI16x16Reg
         | Kind::PackedAddU8x32Reg
         | Kind::PackedSubU8x32Reg
         | Kind::PackedXorU8x32Reg
@@ -428,6 +440,11 @@ fn spec(
                 Kind::PackedAddI32x8Reg => Family::PackedAddI32x8Reg,
                 Kind::PackedSubI32x8Reg => Family::PackedSubI32x8Reg,
                 Kind::PackedMulI32x8Reg => Family::PackedMulI32x8Reg,
+                Kind::PackedMinI32x8Reg => Family::PackedMinI32x8Reg,
+                Kind::PackedMaxI32x8Reg => Family::PackedMaxI32x8Reg,
+                Kind::PackedPermuteVarI32x8Reg => Family::PackedPermuteVarI32x8Reg,
+                Kind::PackedMinI16x16Reg => Family::PackedMinI16x16Reg,
+                Kind::PackedMaxI16x16Reg => Family::PackedMaxI16x16Reg,
                 Kind::PackedAddU8x32Reg => Family::PackedAddU8x32Reg,
                 Kind::PackedSubU8x32Reg => Family::PackedSubU8x32Reg,
                 Kind::PackedXorU8x32Reg => Family::PackedXorU8x32Reg,
@@ -515,6 +532,31 @@ fn spec(
                     right_ymm,
                 },
                 Kind::PackedMulI32x8Reg => Insn::VpmulldYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMinI32x8Reg => Insn::VpminsdYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMaxI32x8Reg => Insn::VpmaxsdYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedPermuteVarI32x8Reg => Insn::VpermdYmm {
+                    destination_ymm,
+                    indices_ymm: right_ymm,
+                    values_ymm: left_ymm,
+                },
+                Kind::PackedMinI16x16Reg => Insn::VpminswYmm {
+                    destination_ymm,
+                    left_ymm,
+                    right_ymm,
+                },
+                Kind::PackedMaxI16x16Reg => Insn::VpmaxswYmm {
                     destination_ymm,
                     left_ymm,
                     right_ymm,
@@ -725,10 +767,15 @@ fn spec(
                 vec![2],
             ))
         }
-        Kind::PackedSraI16x16Reg { count } | Kind::PackedSraI32x8Reg { count } => {
+        Kind::PackedSraI16x16Reg { count }
+        | Kind::PackedSllI16x16Reg { count }
+        | Kind::PackedSraI32x8Reg { count }
+        | Kind::PackedSrlI32x8Reg { count } => {
             let family = match kind {
                 Kind::PackedSraI16x16Reg { .. } => Family::PackedSraI16x16Reg,
+                Kind::PackedSllI16x16Reg { .. } => Family::PackedSllI16x16Reg,
                 Kind::PackedSraI32x8Reg { .. } => Family::PackedSraI32x8Reg,
+                Kind::PackedSrlI32x8Reg { .. } => Family::PackedSrlI32x8Reg,
                 _ => unreachable!(),
             };
             check_alt(physical, alternative, family)?;
@@ -743,7 +790,17 @@ fn spec(
                     source_ymm,
                     count,
                 },
+                Kind::PackedSllI16x16Reg { .. } => Insn::VpsllwImmYmm {
+                    destination_ymm,
+                    source_ymm,
+                    count,
+                },
                 Kind::PackedSraI32x8Reg { .. } => Insn::VpsradImmYmm {
+                    destination_ymm,
+                    source_ymm,
+                    count,
+                },
+                Kind::PackedSrlI32x8Reg { .. } => Insn::VpsrldImmYmm {
                     destination_ymm,
                     source_ymm,
                     count,

@@ -1000,6 +1000,36 @@ pub enum Instruction {
         source_ymm: u8,
         count: u8,
     },
+    VpsrldImmYmm {
+        destination_ymm: u8,
+        source_ymm: u8,
+        count: u8,
+    },
+    VpminsdYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpmaxsdYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpermdYmm {
+        destination_ymm: u8,
+        indices_ymm: u8,
+        values_ymm: u8,
+    },
+    VpminswYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
+    VpmaxswYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
     VpmovzxbwYmm {
         destination_ymm: u8,
         source_xmm: u8,

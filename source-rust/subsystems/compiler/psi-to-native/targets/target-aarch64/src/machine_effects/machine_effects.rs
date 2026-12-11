@@ -2001,6 +2001,13 @@ fn encoded_effects(
         | S::PackedNarrowI16x16ToU8x32Reg
         | S::PackedSraI16x16Reg
         | S::PackedSraI32x8Reg
+        | S::PackedMinI32x8Reg
+        | S::PackedMaxI32x8Reg
+        | S::PackedSrlI32x8Reg
+        | S::PackedPermuteVarI32x8Reg
+        | S::PackedMinI16x16Reg
+        | S::PackedMaxI16x16Reg
+        | S::PackedSllI16x16Reg
         | S::PackedWidenU8x16ToI16x16Reg
         | S::PackedWidenI16x8ToI32x8Reg
         | S::PackedAddU8x32Reg
