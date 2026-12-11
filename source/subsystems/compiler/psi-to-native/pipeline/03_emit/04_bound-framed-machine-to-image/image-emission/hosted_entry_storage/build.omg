@@ -1,0 +1,8 @@
+use hosted_entry_storage_test.omg as hestest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "image_emission_hosted_entry_storage" };
+    _ = builder.tests.group::<|hestest|::HostedEntryStorageTests::run>();
+}

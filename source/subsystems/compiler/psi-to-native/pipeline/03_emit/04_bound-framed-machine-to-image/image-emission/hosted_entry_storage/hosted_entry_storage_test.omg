@@ -1,0 +1,76 @@
+use hosted_entry_storage.omg as hes;
+
+public trait HostedEntryStorageTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_hosted_entry_placement_and_alignment()
+    satisfies HostedEntryStorageTests::run
+    crashes? Trap
+{
+    let recipes: [|hes|::PrivateRamRecipe; 2] = [
+        |hes|::PrivateRamRecipe {
+            alignment: 64u64,
+            contents_bytes: 128u64,
+            observation_header_bytes: 24u64
+        },
+        |hes|::PrivateRamRecipe {
+            alignment: 32u64,
+            contents_bytes: 40u64,
+            observation_header_bytes: 16u64
+        }
+    ];
+    mutable placements: [|hes|::PrivateRamPlacement; 2];
+
+    // Existing BSS = 5 bytes -> saved_continuation at 16, stack at 32..288 (256 bytes)
+    // Recipe 0: aligned to 64 -> 320..448, header 448..472
+    // Recipe 1: aligned to 32 -> 480..520, header 520..536
+    let res: |hes|::PlaceResult = |hes|::place_hosted_entry_partitions(256u64, 5u64, @recipes[..], true, @mutable placements[..]);
+    assert_true(res.status == |hes|::STATUS_OK && res.placement_count == 2u64);
+    assert_true(res.partitions.saved_continuation_offset == 16u64);
+    assert_true(res.partitions.stack_offset == 32u64);
+    assert_true(res.partitions.allocation_offset == 288u64);
+    assert_true(res.partitions.end_offset == 536u64);
+    assert_true(placements[0u64].offset == 320u64 && placements[0u64].header_offset == 448u64 && placements[0u64].end == 472u64);
+    assert_true(placements[1u64].offset == 480u64 && placements[1u64].header_offset == 520u64 && placements[1u64].end == 536u64);
+    assert_true(|hes|::compute_bss_alignment(@recipes[..], 8u64) == 64u64);
+
+    // Validate partitions against aligned BSS base
+    assert_true(|hes|::validate_hosted_entry_partitions(true, 192u64, res.partitions, 5u64, 536u64, 0x4000u64) == |hes|::STATUS_OK);
+}
+
+public machine test_hosted_entry_rejects_bad_alignment_demand_and_bss_mismatch()
+    satisfies HostedEntryStorageTests::run
+    crashes? Trap
+{
+    // Non-power-of-two alignment fails closed
+    let bad_recipes: [|hes|::PrivateRamRecipe; 1] = [|hes|::PrivateRamRecipe { alignment: 24u64, contents_bytes: 16u64, observation_header_bytes: 8u64 }];
+    mutable placements: [|hes|::PrivateRamPlacement; 1];
+    assert_true(|hes|::place_hosted_entry_partitions(128u64, 0u64, @bad_recipes[..], false, @mutable placements[..]).status == |hes|::ERR_INVALID_BACKING);
+
+    let ok_recipes: [|hes|::PrivateRamRecipe; 1] = [|hes|::PrivateRamRecipe { alignment: 16u64, contents_bytes: 16u64, observation_header_bytes: 16u64 }];
+    let res: |hes|::PlaceResult = |hes|::place_hosted_entry_partitions(128u64, 0u64, @ok_recipes[..], false, @mutable placements[..]);
+    assert_true(res.status == |hes|::STATUS_OK);
+
+    // Unknown stack demand must report ERR_UNKNOWN_STACK_DEMAND
+    assert_true(|hes|::validate_hosted_entry_partitions(false, 0u64, res.partitions, 0u64, res.partitions.end_offset, 0x1000u64) == |hes|::ERR_UNKNOWN_STACK_DEMAND);
+    // Demand exceeding stack_byte_count fails closed
+    assert_true(|hes|::validate_hosted_entry_partitions(true, 256u64, res.partitions, 0u64, res.partitions.end_offset, 0x1000u64) == |hes|::ERR_INVALID_BACKING);
+    // Misaligned BSS base fails closed
+    assert_true(|hes|::validate_hosted_entry_partitions(true, 64u64, res.partitions, 0u64, res.partitions.end_offset, 0x1008u64) == |hes|::ERR_INVALID_BACKING);
+}
