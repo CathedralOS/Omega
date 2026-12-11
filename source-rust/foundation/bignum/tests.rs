@@ -61,29 +61,68 @@ fn ring_ops_match_i128_on_a_grid() {
         -(i128::from(u64::MAX) + 7),
         1 << 100,
     ];
-    for &a in samples {
-        for &b in samples {
-            assert_eq!(big(a).add(&big(b)), big(a + b), "{a} + {b}");
-            assert_eq!(big(a).sub(&big(b)), big(a - b), "{a} - {b}");
-            if let Some(product) = a.checked_mul(b) {
-                assert_eq!(big(a).mul(&big(b)), big(product), "{a} * {b}");
+    for &left_operand in samples {
+        for &right_operand in samples {
+            assert_eq!(
+                big(left_operand).add(&big(right_operand)),
+                big(left_operand + right_operand),
+                "{left_operand} + {right_operand}"
+            );
+            assert_eq!(
+                big(left_operand).sub(&big(right_operand)),
+                big(left_operand - right_operand),
+                "{left_operand} - {right_operand}"
+            );
+            if let Some(product) = left_operand.checked_mul(right_operand) {
+                assert_eq!(
+                    big(left_operand).mul(&big(right_operand)),
+                    big(product),
+                    "{left_operand} * {right_operand}"
+                );
             }
-            assert_eq!(big(a).cmp(&big(b)), a.cmp(&b), "cmp {a} {b}");
+            assert_eq!(
+                big(left_operand).cmp(&big(right_operand)),
+                left_operand.cmp(&right_operand),
+                "cmp {left_operand} {right_operand}"
+            );
             for (operation, expected) in [
-                (super::IntegerBitwiseOperation::And, a & b),
-                (super::IntegerBitwiseOperation::Or, a | b),
-                (super::IntegerBitwiseOperation::Xor, a ^ b),
+                (
+                    super::IntegerBitwiseOperation::And,
+                    left_operand & right_operand,
+                ),
+                (
+                    super::IntegerBitwiseOperation::Or,
+                    left_operand | right_operand,
+                ),
+                (
+                    super::IntegerBitwiseOperation::Xor,
+                    left_operand ^ right_operand,
+                ),
             ] {
-                assert_eq!(big(a).bitwise(&big(b), operation), big(expected));
+                assert_eq!(
+                    big(left_operand).bitwise(&big(right_operand), operation),
+                    big(expected)
+                );
             }
-            if b != 0 {
-                let (quotient, remainder) = big(a).div_rem(&big(b)).unwrap();
-                assert_eq!(quotient, big(a / b), "{a} / {b}");
-                assert_eq!(remainder, big(a % b), "{a} % {b}");
+            if right_operand != 0 {
+                let (quotient, remainder) = big(left_operand).div_rem(&big(right_operand)).unwrap();
+                assert_eq!(
+                    quotient,
+                    big(left_operand / right_operand),
+                    "{left_operand} / {right_operand}"
+                );
+                assert_eq!(
+                    remainder,
+                    big(left_operand % right_operand),
+                    "{left_operand} % {right_operand}"
+                );
             }
         }
         for amount in [0, 1, 63, 64, 65, 100, 127] {
-            assert_eq!(big(a).shr_bits(amount), big(a >> amount));
+            assert_eq!(
+                big(left_operand).shr_bits(amount),
+                big(left_operand >> amount)
+            );
         }
     }
     let wide = big(1).shl_bits(257).add(&big(17));
