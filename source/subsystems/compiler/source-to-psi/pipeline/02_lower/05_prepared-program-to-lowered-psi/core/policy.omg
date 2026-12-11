@@ -1,0 +1,451 @@
+// Stage 05 lowering policy: maps source arithmetic domains and binary operators
+// to canonical Terminal Psi operations, contract terms, and the branchless
+// saturating left-shift computation graph.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/policy.rs` 1:1.
+
+public const DOMAIN_EXACT: u8 = 0u8;
+public const DOMAIN_WRAPPING: u8 = 1u8;
+public const DOMAIN_SATURATING: u8 = 2u8;
+public const DOMAIN_TRAPPING: u8 = 3u8;
+
+public const POLICY_WRAPPING: u8 = 1u8;
+public const POLICY_SATURATING: u8 = 2u8;
+public const POLICY_TRAPPING: u8 = 3u8;
+
+public const SUFFIX_UNWRITTEN: u8 = 0u8;
+public const SUFFIX_TOTAL_WRAPPING: u8 = 1u8;
+public const SUFFIX_TOTAL_SATURATING: u8 = 2u8;
+public const SUFFIX_TRAPPING: u8 = 3u8;
+
+public const BINOP_ADD: u8 = 0u8;
+public const BINOP_SUBTRACT: u8 = 1u8;
+public const BINOP_MULTIPLY: u8 = 2u8;
+public const BINOP_DIVIDE: u8 = 3u8;
+public const BINOP_MODULO: u8 = 4u8;
+public const BINOP_SHIFT_LEFT: u8 = 5u8;
+public const BINOP_SHIFT_RIGHT: u8 = 6u8;
+public const BINOP_AND: u8 = 7u8;
+public const BINOP_OR: u8 = 8u8;
+public const BINOP_BITWISE_AND: u8 = 9u8;
+public const BINOP_BITWISE_OR: u8 = 10u8;
+public const BINOP_BITWISE_XOR: u8 = 11u8;
+public const BINOP_EQUAL: u8 = 12u8;
+public const BINOP_NOT_EQUAL: u8 = 13u8;
+public const BINOP_LESS: u8 = 14u8;
+public const BINOP_LESS_OR_EQUAL: u8 = 15u8;
+public const BINOP_GREATER: u8 = 16u8;
+public const BINOP_GREATER_OR_EQUAL: u8 = 17u8;
+public const BINOP_CASE_MEMBERSHIP: u8 = 18u8;
+
+public const STRICT_NONE: u8 = 0u8;
+public const STRICT_ADD: u8 = 1u8;
+public const STRICT_SUBTRACT: u8 = 2u8;
+public const STRICT_MULTIPLY: u8 = 3u8;
+public const STRICT_DIVIDE: u8 = 4u8;
+public const STRICT_REMAINDER: u8 = 5u8;
+public const STRICT_SHIFT_LEFT: u8 = 6u8;
+public const STRICT_SHIFT_RIGHT: u8 = 7u8;
+public const STRICT_BITWISE_AND: u8 = 8u8;
+public const STRICT_BITWISE_OR: u8 = 9u8;
+public const STRICT_BITWISE_XOR: u8 = 10u8;
+public const STRICT_EQUAL: u8 = 11u8;
+public const STRICT_NOT_EQUAL: u8 = 12u8;
+public const STRICT_LESS: u8 = 13u8;
+public const STRICT_LESS_OR_EQUAL: u8 = 14u8;
+public const STRICT_GREATER: u8 = 15u8;
+public const STRICT_GREATER_OR_EQUAL: u8 = 16u8;
+
+public const TOTAL_OP_NONE: u8 = 0u8;
+public const TOTAL_OP_WRAPPING_ADD: u8 = 1u8;
+public const TOTAL_OP_SATURATING_ADD: u8 = 2u8;
+public const TOTAL_OP_WRAPPING_SUBTRACT: u8 = 3u8;
+public const TOTAL_OP_SATURATING_SUBTRACT: u8 = 4u8;
+public const TOTAL_OP_WRAPPING_MULTIPLY: u8 = 5u8;
+public const TOTAL_OP_SATURATING_MULTIPLY: u8 = 6u8;
+public const TOTAL_OP_WRAPPING_SHIFT_LEFT: u8 = 7u8;
+public const TOTAL_OP_WRAPPING_SHIFT_RIGHT: u8 = 8u8;
+
+public const TERM_NONE: u8 = 0u8;
+public const TERM_EXACT_ADD: u8 = 1u8;
+public const TERM_EXACT_SUBTRACT: u8 = 2u8;
+public const TERM_EXACT_MULTIPLY: u8 = 3u8;
+public const TERM_EXACT_DIVIDE: u8 = 4u8;
+public const TERM_EXACT_REMAINDER: u8 = 5u8;
+public const TERM_WRAPPING_ADD: u8 = 6u8;
+public const TERM_WRAPPING_SUBTRACT: u8 = 7u8;
+public const TERM_WRAPPING_MULTIPLY: u8 = 8u8;
+public const TERM_WRAPPING_DIVIDE: u8 = 9u8;
+public const TERM_WRAPPING_REMAINDER: u8 = 10u8;
+public const TERM_SATURATING_ADD: u8 = 11u8;
+public const TERM_SATURATING_SUBTRACT: u8 = 12u8;
+public const TERM_SATURATING_MULTIPLY: u8 = 13u8;
+public const TERM_SATURATING_DIVIDE: u8 = 14u8;
+public const TERM_SATURATING_REMAINDER: u8 = 15u8;
+public const TERM_EXACT_SHIFT_LEFT: u8 = 16u8;
+public const TERM_EXACT_SHIFT_RIGHT: u8 = 17u8;
+public const TERM_WRAPPING_SHIFT_LEFT: u8 = 18u8;
+public const TERM_WRAPPING_SHIFT_RIGHT: u8 = 19u8;
+public const TERM_SATURATING_SHIFT_LEFT_DAG: u8 = 20u8;
+public const TERM_BITWISE_AND: u8 = 21u8;
+public const TERM_BITWISE_OR: u8 = 22u8;
+public const TERM_BITWISE_XOR: u8 = 23u8;
+
+public const DAG_OP_CONST_ZERO: u8 = 1u8;
+public const DAG_OP_CONST_HIGHEST: u8 = 2u8;
+public const DAG_OP_CONST_MAXIMUM: u8 = 3u8;
+public const DAG_OP_WRAPPING_SHL: u8 = 4u8;
+public const DAG_OP_EXACT_SHR: u8 = 5u8;
+public const DAG_OP_XOR: u8 = 6u8;
+public const DAG_OP_WRAPPING_SUB: u8 = 7u8;
+public const DAG_OP_OR: u8 = 8u8;
+public const DAG_OP_AND: u8 = 9u8;
+
+// Predefined input slots in a saturating-shift DAG:
+// slot 0 = value, slot 1 = count; emitted nodes start at slot 2.
+public const DAG_SLOT_VALUE: u8 = 0u8;
+public const DAG_SLOT_COUNT: u8 = 1u8;
+public const DAG_FIRST_NODE: u8 = 2u8;
+
+public data ShiftDagNode [copy] {
+    op: u8;
+    left: u8;
+    right: u8;
+}
+
+public data SaturatingShiftPlan [copy] {
+    node_count: u8;
+    result_slot: u8;
+}
+
+public machine empty_shift_node(
+) -> ShiftDagNode {
+    ShiftDagNode { op: 0u8, left: 0u8, right: 0u8 }
+}
+
+// Maps an authored arithmetic domain suffix to its lowering suffix classification.
+public machine suffix(
+    written: u8
+) -> u8 {
+    match written {
+        0u8 -> SUFFIX_UNWRITTEN,
+        1u8 -> SUFFIX_TOTAL_WRAPPING,
+        2u8 -> SUFFIX_TOTAL_SATURATING,
+        3u8 -> SUFFIX_TRAPPING,
+        _ -> SUFFIX_UNWRITTEN
+    }
+}
+
+// Maps a binary operator to the strict arithmetic/shift operation that may bear
+// a policy suffix. Returns `STRICT_NONE` for comparisons, logical, and bitwise ops.
+public machine suffixed(
+    operator: u8
+) -> u8 {
+    match operator {
+        0u8 -> STRICT_ADD,
+        1u8 -> STRICT_SUBTRACT,
+        2u8 -> STRICT_MULTIPLY,
+        3u8 -> STRICT_DIVIDE,
+        4u8 -> STRICT_REMAINDER,
+        5u8 -> STRICT_SHIFT_LEFT,
+        6u8 -> STRICT_SHIFT_RIGHT,
+        _ -> STRICT_NONE
+    }
+}
+
+// Whether an operation takes a shift count beside its value operand.
+public machine shifts(
+    operation: u8
+) -> bool {
+    operation == STRICT_SHIFT_LEFT || operation == STRICT_SHIFT_RIGHT
+}
+
+// Bitwise complement keeps the exact operand type only for non-address integer
+// scalars without domain qualifications.
+public machine bitwise_not_admitted(
+    is_integer_scalar: bool,
+    is_address: bool,
+    domain_count: u32
+) -> bool {
+    is_integer_scalar && !is_address && domain_count == 0u32
+}
+
+// Returns the total Terminal Psi operation under `policy`, or `TOTAL_OP_NONE`
+// when the operation still owes a proof obligation or traps.
+public machine total_operation(
+    operation: u8,
+    policy: u8
+) -> u8 {
+    match policy {
+        1u8 ->
+            match operation {
+                1u8 -> TOTAL_OP_WRAPPING_ADD,
+                2u8 -> TOTAL_OP_WRAPPING_SUBTRACT,
+                3u8 -> TOTAL_OP_WRAPPING_MULTIPLY,
+                6u8 -> TOTAL_OP_WRAPPING_SHIFT_LEFT,
+                7u8 -> TOTAL_OP_WRAPPING_SHIFT_RIGHT,
+                _ -> TOTAL_OP_NONE
+            },
+        2u8 ->
+            match operation {
+                1u8 -> TOTAL_OP_SATURATING_ADD,
+                2u8 -> TOTAL_OP_SATURATING_SUBTRACT,
+                3u8 -> TOTAL_OP_SATURATING_MULTIPLY,
+                _ -> TOTAL_OP_NONE
+            },
+        _ -> TOTAL_OP_NONE
+    }
+}
+
+// Maps a contract arithmetic/shift/bitwise operation + optional policy to its
+// canonical contract term constructor. Matches `policy::term` 1:1.
+public machine contract_term_kind(
+    operation: u8,
+    has_policy: bool,
+    policy: u8
+) -> u8 {
+    match has_policy {
+        false ->
+            match operation {
+                1u8 -> TERM_EXACT_ADD,
+                2u8 -> TERM_EXACT_SUBTRACT,
+                3u8 -> TERM_EXACT_MULTIPLY,
+                4u8 -> TERM_EXACT_DIVIDE,
+                5u8 -> TERM_EXACT_REMAINDER,
+                6u8 -> TERM_EXACT_SHIFT_LEFT,
+                7u8 -> TERM_EXACT_SHIFT_RIGHT,
+                8u8 -> TERM_BITWISE_AND,
+                9u8 -> TERM_BITWISE_OR,
+                10u8 -> TERM_BITWISE_XOR,
+                _ -> TERM_NONE
+            },
+        true ->
+            match policy {
+                1u8 ->
+                    match operation {
+                        1u8 -> TERM_WRAPPING_ADD,
+                        2u8 -> TERM_WRAPPING_SUBTRACT,
+                        3u8 -> TERM_WRAPPING_MULTIPLY,
+                        4u8 -> TERM_WRAPPING_DIVIDE,
+                        5u8 -> TERM_WRAPPING_REMAINDER,
+                        6u8 -> TERM_WRAPPING_SHIFT_LEFT,
+                        7u8 -> TERM_WRAPPING_SHIFT_RIGHT,
+                        _ -> TERM_NONE
+                    },
+                2u8 ->
+                    match operation {
+                        1u8 -> TERM_SATURATING_ADD,
+                        2u8 -> TERM_SATURATING_SUBTRACT,
+                        3u8 -> TERM_SATURATING_MULTIPLY,
+                        4u8 -> TERM_SATURATING_DIVIDE,
+                        5u8 -> TERM_SATURATING_REMAINDER,
+                        6u8 -> TERM_SATURATING_SHIFT_LEFT_DAG,
+                        7u8 -> TERM_EXACT_SHIFT_RIGHT,
+                        _ -> TERM_NONE
+                    },
+                _ -> TERM_NONE
+            }
+    }
+}
+
+// Emits the branchless saturating left-shift DAG into `nodes` (needs 16 slots).
+// Exact 1:1 correspondence with `policy::saturating_shift_left`.
+public machine build_saturating_shift_left_dag(
+    is_signed: bool,
+    nodes: @mutable [ShiftDagNode]
+) -> SaturatingShiftPlan
+    requires nodes.length >= 16u64
+{
+    // Slot 2: zero
+    nodes[0] = ShiftDagNode { op: DAG_OP_CONST_ZERO, left: 0u8, right: 0u8 };
+    // Slot 3: highest = bits - 1
+    nodes[1] = ShiftDagNode { op: DAG_OP_CONST_HIGHEST, left: 0u8, right: 0u8 };
+    // Slot 4: shifted = wrapping_shl(value, count)
+    nodes[2] = ShiftDagNode {
+        op: DAG_OP_WRAPPING_SHL,
+        left: DAG_SLOT_VALUE,
+        right: DAG_SLOT_COUNT
+    };
+    // Slot 5: restored = exact_shr(shifted, count)
+    nodes[3] = ShiftDagNode { op: DAG_OP_EXACT_SHR, left: 4u8, right: DAG_SLOT_COUNT };
+    // Slot 6: difference = value ^ restored
+    nodes[4] = ShiftDagNode { op: DAG_OP_XOR, left: DAG_SLOT_VALUE, right: 5u8 };
+    // Slot 7: negative = wrapping_sub(zero, difference)
+    nodes[5] = ShiftDagNode { op: DAG_OP_WRAPPING_SUB, left: 2u8, right: 6u8 };
+    // Slot 8: either = difference | negative
+    nodes[6] = ShiftDagNode { op: DAG_OP_OR, left: 6u8, right: 7u8 };
+    // Slot 9: sign = exact_shr(either, highest)
+    nodes[7] = ShiftDagNode { op: DAG_OP_EXACT_SHR, left: 8u8, right: 3u8 };
+
+    match is_signed {
+        true -> {
+            // Slot 10: maximum = (1 << (bits - 1)) - 1
+            nodes[8] = ShiftDagNode { op: DAG_OP_CONST_MAXIMUM, left: 0u8, right: 0u8 };
+            // Slot 11: val_sign = exact_shr(value, highest)
+            nodes[9] = ShiftDagNode { op: DAG_OP_EXACT_SHR, left: DAG_SLOT_VALUE, right: 3u8 };
+            // Slot 12: endpoint = maximum ^ val_sign
+            nodes[10] = ShiftDagNode { op: DAG_OP_XOR, left: 10u8, right: 11u8 };
+            // Slot 13: diff_end = shifted ^ endpoint
+            nodes[11] = ShiftDagNode { op: DAG_OP_XOR, left: 4u8, right: 12u8 };
+            // Slot 14: correction = diff_end & mask (slot 9)
+            nodes[12] = ShiftDagNode { op: DAG_OP_AND, left: 13u8, right: 9u8 };
+            // Slot 15: result = shifted ^ correction
+            nodes[13] = ShiftDagNode { op: DAG_OP_XOR, left: 4u8, right: 14u8 };
+            SaturatingShiftPlan { node_count: 14u8, result_slot: 15u8 }
+        },
+        false -> {
+            // Slot 10: mask = wrapping_sub(zero, sign)
+            nodes[8] = ShiftDagNode { op: DAG_OP_WRAPPING_SUB, left: 2u8, right: 9u8 };
+            // Slot 11: maximum = (1 << bits) - 1
+            nodes[9] = ShiftDagNode { op: DAG_OP_CONST_MAXIMUM, left: 0u8, right: 0u8 };
+            // Slot 12: diff_end = shifted ^ maximum
+            nodes[10] = ShiftDagNode { op: DAG_OP_XOR, left: 4u8, right: 11u8 };
+            // Slot 13: correction = diff_end & mask (slot 10)
+            nodes[11] = ShiftDagNode { op: DAG_OP_AND, left: 12u8, right: 10u8 };
+            // Slot 14: result = shifted ^ correction
+            nodes[12] = ShiftDagNode { op: DAG_OP_XOR, left: 4u8, right: 13u8 };
+            SaturatingShiftPlan { node_count: 13u8, result_slot: 14u8 }
+        }
+    }
+}
+
+machine width_mask(
+    bits: u64
+) -> u64
+    requires bits >= 1u64 && bits <= 64u64
+{
+    match bits == 64u64 {
+        true -> 18446744073709551615u64,
+        false -> (1u64 << bits) - 1u64
+    }
+}
+
+machine arithmetic_shr_width(
+    value: u64,
+    count: u64,
+    bits: u64
+) -> u64
+    requires bits >= 1u64 && bits <= 64u64
+    requires count < bits
+{
+    let mask: u64 = width_mask(bits);
+    let masked: u64 = value & mask;
+    let sign_bit: u64 = 1u64 << (bits - 1u64);
+    let shifted: u64 = masked >> count;
+    match (masked & sign_bit) != 0u64 && count > 0u64 {
+        true -> {
+            let fill_shift: u64 = bits - count;
+            let fill: u64 = mask ^ ((1u64 << fill_shift) - 1u64);
+            (shifted | fill) & mask
+        },
+        false -> shifted & mask
+    }
+}
+
+// Evaluates a saturating-shift DAG emitted by `build_saturating_shift_left_dag`
+// over a `bits`-wide signed or unsigned carrier (`1 <= bits <= 64`), returning
+// the bit pattern masked to `bits`.
+public machine eval_saturating_shift_left_dag(
+    is_signed: bool,
+    bits: u64,
+    value_bits: u64,
+    count: u64,
+    nodes: @[ShiftDagNode],
+    plan: SaturatingShiftPlan
+) -> u64
+    requires bits >= 1u64 && bits <= 64u64
+    requires count < bits
+    requires nodes.length >= 16u64
+    requires (plan.node_count as u64) <= 14u64
+    requires (plan.result_slot as u64) < 16u64
+{
+    let mask: u64 = width_mask(bits);
+    let highest: u64 = bits - 1u64;
+    let maximum: u64 = match is_signed {
+        true ->
+            match bits == 1u64 {
+                true -> 0u64,
+                false -> (1u64 << (bits - 1u64)) - 1u64
+            },
+        false -> mask
+    };
+    mutable slots: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    slots[0] = value_bits & mask;
+    slots[1] = count;
+    let limit: u64 = plan.node_count as u64;
+    step(is_signed, bits, mask, highest, maximum, nodes, @mutable slots[..], 0u64, limit, (plan.result_slot as u64) & 15u64)
+
+    machine step(
+        is_signed: bool,
+        bits: u64,
+        mask: u64,
+        highest: u64,
+        maximum: u64,
+        nodes: @[ShiftDagNode],
+        slots: @mutable [u64],
+        index: u64,
+        limit: u64,
+        result_slot: u64
+    ) -> u64
+        requires bits >= 1u64 && bits <= 64u64
+        requires nodes.length >= 16u64
+        requires slots.length >= 16u64
+        requires limit <= 14u64 && index <= limit
+        requires result_slot < 16u64
+        terminates by limit - index
+    {
+        transition index < limit {
+            true -> {
+                let node: ShiftDagNode = nodes[index];
+                let lhs_idx: u64 = (node.left as u64) & 15u64;
+                let rhs_idx: u64 = (node.right as u64) & 15u64;
+                let lhs: u64 = slots[lhs_idx];
+                let rhs: u64 = slots[rhs_idx];
+                let out: u64 = match node.op {
+                    1u8 -> 0u64,
+                    2u8 -> highest,
+                    3u8 -> maximum,
+                    4u8 ->
+                        match rhs < bits {
+                            true -> (lhs <<% rhs) & mask,
+                            false -> 0u64
+                        },
+                    5u8 ->
+                        match rhs < bits {
+                            true ->
+                                match is_signed {
+                                    true -> arithmetic_shr_width(lhs, rhs, bits),
+                                    false -> (lhs & mask) >> rhs
+                                },
+                            false -> 0u64
+                        },
+                    6u8 -> (lhs ^ rhs) & mask,
+                    7u8 -> (lhs -% rhs) & mask,
+                    8u8 -> (lhs | rhs) & mask,
+                    9u8 -> (lhs & rhs) & mask,
+                    _ -> 0u64
+                };
+                slots[index + 2u64] = out;
+                step(is_signed, bits, mask, highest, maximum, nodes, slots, index + 1u64, limit, result_slot)
+            },
+            _ -> slots[result_slot]
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use core_test.omg as ctest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_lowering_core" };
+    _ = builder.tests.group::<|ctest|::Stage05LoweringCoreTests::run>();
+}
