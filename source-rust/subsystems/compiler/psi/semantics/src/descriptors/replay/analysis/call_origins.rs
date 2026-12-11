@@ -50,6 +50,13 @@ impl DescriptorAnalysis<'_> {
             .cached_invocation_summary(call)
             .ok_or("callee descriptor summary could not be reconstructed")?;
         let summary = self.replay.result_for_arguments(identity, call, summary, 0);
+        if self.replay.follows_current_returns
+            && matches!(call.target, DescriptorInvocationTarget::Machine(_))
+            && summary.result.is_unobserved()
+        {
+            // The call has no result value on a normal continuation.
+            return Ok(Vec::new());
+        }
         if !summary.result.unknown().is_empty() {
             return Err("callee descriptor result has no established origin");
         }
