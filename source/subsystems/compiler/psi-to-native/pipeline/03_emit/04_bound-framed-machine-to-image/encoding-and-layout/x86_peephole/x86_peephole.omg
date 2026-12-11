@@ -1,0 +1,263 @@
+// Local x86-64 post-allocation peephole matchers, encoders, and linear RFLAGS liveness.
+// 1:1 port of encoding-and-layout/src/post_alloc_opt/x86_peephole.rs.
+
+public const FLAG_EVENT_NONE: u8 = 0u8;
+public const FLAG_EVENT_WRITE: u8 = 1u8;
+public const FLAG_EVENT_READ_OR_BARRIER: u8 = 2u8;
+
+public data RegMatch [copy] {
+    matched: bool;
+    reg: u8;
+}
+
+public data EncodedXorSelf [copy] {
+    len: u64;
+    b0: u8;
+    b1: u8;
+    b2: u8;
+}
+
+public data FlagsLivenessCursor [copy] {
+    valid: bool;
+    scan_start: u64;
+    next_event: u64;
+    dead_before_event: bool;
+}
+
+public data FlagsLivenessStep [copy] {
+    dead: bool;
+    cursor: FlagsLivenessCursor;
+}
+
+public machine match_logic64_reg_dst(
+    bytes: @[u8]
+) -> RegMatch {
+    match bytes.length < 3u64 {
+        true -> RegMatch { matched: false, reg: 0u8 },
+        false -> {
+            let rex: u8 = bytes[0u64];
+            let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+            let rex_x: u8 = (rex >> 1u8) & 1u8;
+            let rex_b: u8 = (rex & 1u8) << 3u8;
+            let op: u8 = bytes[1u64];
+            let modrm: u8 = bytes[2u64];
+            match (rex & 0xf8u8) == 0x48u8 && rex_x == 0u8 && (modrm >> 6u8) == 3u8 {
+                false -> RegMatch { matched: false, reg: 0u8 },
+                true -> {
+                    let subop: u8 = (modrm >> 3u8) & 7u8;
+                    let is_logic_imm: bool = (op == 0x83u8 && bytes.length == 4u64 && rex_r == 0u8) || (op == 0x81u8 && bytes.length == 7u64 && rex_r == 0u8);
+                    match is_logic_imm && (subop == 1u8 || subop == 4u8 || subop == 6u8) {
+                        true -> RegMatch { matched: true, reg: (modrm & 7u8) | rex_b },
+                        false ->
+                            match bytes.length == 3u64 && (op == 0x21u8 || op == 0x09u8 || op == 0x31u8) {
+                                true -> RegMatch { matched: true, reg: (modrm & 7u8) | rex_b },
+                                false ->
+                                    match bytes.length == 3u64 && (op == 0x23u8 || op == 0x0bu8 || op == 0x33u8) {
+                                        true -> RegMatch { matched: true, reg: subop | rex_r },
+                                        false -> RegMatch { matched: false, reg: 0u8 }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine match_test_r64_self(
+    bytes: @[u8]
+) -> RegMatch {
+    match bytes.length == 3u64 {
+        false -> RegMatch { matched: false, reg: 0u8 },
+        true -> {
+            let rex: u8 = bytes[0u64];
+            let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+            let rex_x: u8 = (rex >> 1u8) & 1u8;
+            let rex_b: u8 = (rex & 1u8) << 3u8;
+            let modrm: u8 = bytes[2u64];
+            match (rex & 0xf8u8) == 0x48u8 && bytes[1u64] == 0x85u8 && rex_x == 0u8 && (modrm >> 6u8) == 3u8 {
+                false -> RegMatch { matched: false, reg: 0u8 },
+                true -> {
+                    let reg: u8 = ((modrm >> 3u8) & 7u8) | rex_r;
+                    let rm: u8 = (modrm & 7u8) | rex_b;
+                    RegMatch { matched: reg == rm, reg: reg }
+                }
+            }
+        }
+    }
+}
+
+public machine match_mov_r32_zero(
+    bytes: @[u8]
+) -> RegMatch {
+    match bytes.length == 5u64 {
+        true -> {
+            let op: u8 = bytes[0u64];
+            let ok: bool = op >= 0xb8u8 && op <= 0xbfu8 && bytes[1u64] == 0u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8;
+            match ok {
+                true -> RegMatch { matched: true, reg: op - 0xb8u8 },
+                false -> RegMatch { matched: false, reg: 0u8 }
+            }
+        },
+        false ->
+            match bytes.length == 6u64 {
+                true -> {
+                    let op: u8 = bytes[1u64];
+                    let ok: bool = bytes[0u64] == 0x41u8 && op >= 0xb8u8 && op <= 0xbfu8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8
+                        && bytes[5u64] == 0u8;
+                    match ok {
+                        true -> RegMatch { matched: true, reg: 8u8 + (op - 0xb8u8) },
+                        false -> RegMatch { matched: false, reg: 0u8 }
+                    }
+                },
+                false -> RegMatch { matched: false, reg: 0u8 }
+            }
+    }
+}
+
+public machine encode_xor_r32_self(
+    reg: u8
+) -> EncodedXorSelf {
+    let low: u8 = reg & 7u8;
+    let modrm: u8 = 0xc0u8 | (low << 3u8) | low;
+    match reg >= 8u8 {
+        true -> EncodedXorSelf { len: 3u64, b0: 0x45u8, b1: 0x31u8, b2: modrm },
+        false -> EncodedXorSelf { len: 2u64, b0: 0x31u8, b1: modrm, b2: 0u8 }
+    }
+}
+
+public machine match_sete_r8(
+    bytes: @[u8]
+) -> RegMatch {
+    match bytes.length == 3u64 {
+        true -> {
+            let modrm: u8 = bytes[2u64];
+            let reg: u8 = modrm & 7u8;
+            let ok: bool = bytes[0u64] == 0x0fu8 && bytes[1u64] == 0x94u8 && (modrm >> 6u8) == 3u8 && ((modrm >> 3u8) & 7u8) == 0u8 && reg < 4u8;
+            RegMatch { matched: ok, reg: reg }
+        },
+        false ->
+            match bytes.length == 4u64 {
+                true -> {
+                    let rex: u8 = bytes[0u64];
+                    let modrm: u8 = bytes[3u64];
+                    let rex_b: u8 = (rex & 1u8) << 3u8;
+                    let reg: u8 = (modrm & 7u8) | rex_b;
+                    let ok: bool = (rex == 0x40u8 || rex == 0x41u8) && bytes[1u64] == 0x0fu8 && bytes[2u64] == 0x94u8 && (modrm >> 6u8) == 3u8
+                        && ((modrm >> 3u8) & 7u8) == 0u8;
+                    RegMatch { matched: ok, reg: reg }
+                },
+                false -> RegMatch { matched: false, reg: 0u8 }
+            }
+    }
+}
+
+public machine flip_sete_to_setne(
+    bytes: @mutable [u8]
+) {
+    match bytes.length == 3u64 {
+        true -> {
+            bytes[1u64] = 0x95u8;
+        },
+        false ->
+            match bytes.length == 4u64 {
+                true -> {
+                    bytes[2u64] = 0x95u8;
+                },
+                false -> {
+                }
+            }
+    }
+}
+
+public machine match_movzbl_same_reg(
+    bytes: @[u8],
+    target: u8
+) -> bool {
+    match bytes.length == 3u64 {
+        true -> {
+            let m: u8 = bytes[2u64];
+            target < 4u8 && bytes[0u64] == 0x0fu8 && bytes[1u64] == 0xb6u8 && (m >> 6u8) == 3u8 && ((m >> 3u8) & 7u8) == target && (m & 7u8) == target
+        },
+        false ->
+            match bytes.length == 4u64 {
+                true -> {
+                    let rex: u8 = bytes[0u64];
+                    let m: u8 = bytes[3u64];
+                    let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
+                    let rex_b: u8 = (rex & 1u8) << 3u8;
+                    let reg: u8 = ((m >> 3u8) & 7u8) | rex_r;
+                    let rm: u8 = (m & 7u8) | rex_b;
+                    (rex & 0xf0u8) == 0x40u8 && (rex & 0x0au8) == 0u8 && bytes[1u64] == 0x0fu8 && bytes[2u64] == 0xb6u8 && (m >> 6u8) == 3u8 && reg == target
+                        && rm == target
+                },
+                false -> false
+            }
+    }
+}
+
+machine scan_flags_event_loop(
+    events: @[u8],
+    scan_start: u64,
+    index: u64,
+    flags_dead_at_end: bool
+) -> FlagsLivenessStep
+    requires scan_start <= index && index <= events.length
+    terminates by events.length - index
+{
+    match index >= events.length {
+        true ->
+            FlagsLivenessStep {
+                dead: flags_dead_at_end,
+                cursor: FlagsLivenessCursor {
+                    valid: true,
+                    scan_start: scan_start,
+                    next_event: events.length,
+                    dead_before_event: flags_dead_at_end
+                }
+            },
+        false -> {
+            let ev: u8 = events[index];
+            match ev == FLAG_EVENT_READ_OR_BARRIER {
+                true ->
+                    FlagsLivenessStep {
+                        dead: false,
+                        cursor: FlagsLivenessCursor {
+                            valid: true,
+                            scan_start: scan_start,
+                            next_event: index,
+                            dead_before_event: false
+                        }
+                    },
+                false ->
+                    match ev == FLAG_EVENT_WRITE {
+                        true ->
+                            FlagsLivenessStep {
+                                dead: true,
+                                cursor: FlagsLivenessCursor {
+                                    valid: true,
+                                    scan_start: scan_start,
+                                    next_event: index,
+                                    dead_before_event: true
+                                }
+                            },
+                        false -> scan_flags_event_loop(events, scan_start, index + 1u64, flags_dead_at_end)
+                    }
+            }
+        }
+    }
+}
+
+public machine flags_dead_step(
+    cursor: FlagsLivenessCursor,
+    events: @[u8],
+    start: u64,
+    flags_dead_at_end: bool
+) -> FlagsLivenessStep
+    requires start <= events.length
+{
+    match cursor.valid && start >= cursor.scan_start && start <= cursor.next_event {
+        true -> FlagsLivenessStep { dead: cursor.dead_before_event, cursor: cursor },
+        false -> scan_flags_event_loop(events, start, start, flags_dead_at_end)
+    }
+}

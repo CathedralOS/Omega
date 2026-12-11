@@ -22,6 +22,7 @@ pub(super) fn optimize_x86_64_region(
 ) -> bool {
     let mut changed = false;
     let len = region.len();
+    let mut flags_cursor = FlagsLivenessCursor::default();
 
     // Pass 1: Collapse `sete; movzbl; test; sete; movzbl` -> `setne; movzbl`
     // and elide redundant `test r64, r64` after `and`/`or`/`xor` into `r64`.
@@ -38,7 +39,7 @@ pub(super) fn optimize_x86_64_region(
             && match_test_r64_self(&region[i + 2].bytes) == Some(r)
             && match_sete_r8(&region[i + 3].bytes) == Some(r)
             && match_movzbl_same_reg(&region[i + 4].bytes, r)
-            && flags_dead_from(region, i + 5, flags_dead_at_end)
+            && flags_cursor.is_dead_from(region, i + 5, flags_dead_at_end)
         {
             flip_sete_to_setne(&mut region[i].bytes);
             region[i + 2].bytes.clear();
@@ -61,7 +62,7 @@ pub(super) fn optimize_x86_64_region(
         }
         // `mov r32, 0` -> `xor r32, r32` when flags are dead.
         if let Some(dst) = match_mov_r32_zero(&region[i].bytes)
-            && flags_dead_from(region, i + 1, flags_dead_at_end)
+            && flags_cursor.is_dead_from(region, i + 1, flags_dead_at_end)
         {
             encode_xor_r32_self(dst, &mut region[i].bytes);
             changed = true;
@@ -72,27 +73,52 @@ pub(super) fn optimize_x86_64_region(
     changed
 }
 
-/// Returns `true` if `RFLAGS` is unconditionally overwritten by some later
-/// instruction in `region[start..]` before any instruction that reads `RFLAGS`
-/// or is a scheduling barrier.
-fn flags_dead_from(
-    region: &[FunctionFragmentInstructionSpan],
-    start: usize,
-    flags_dead_at_end: bool,
-) -> bool {
-    for row in &region[start..] {
-        if row.bytes.is_empty() {
-            continue;
+/// Forward-scanning cursor tracking the next instruction in `region` that
+/// either reads, writes, or acts as a barrier for `RFLAGS`. Keeps `RFLAGS`
+/// liveness checks linear across the whole region with zero allocations.
+#[derive(Default)]
+struct FlagsLivenessCursor {
+    valid: bool,
+    scan_start: usize,
+    next_event: usize,
+    dead_before_event: bool,
+}
+
+impl FlagsLivenessCursor {
+    /// Returns `true` if `RFLAGS` is unconditionally overwritten by some later
+    /// instruction in `region[start..]` before any instruction that reads
+    /// `RFLAGS` or is a scheduling barrier.
+    fn is_dead_from(
+        &mut self,
+        region: &[FunctionFragmentInstructionSpan],
+        start: usize,
+        flags_dead_at_end: bool,
+    ) -> bool {
+        if self.valid && start >= self.scan_start && start <= self.next_event {
+            return self.dead_before_event;
         }
-        let d = decode_x86_64(&row.bytes);
-        if d.is_barrier || (d.reads & REG_FLAGS) != 0 {
-            return false;
+        self.valid = true;
+        self.scan_start = start;
+        for (offset, row) in region[start..].iter().enumerate() {
+            if row.bytes.is_empty() {
+                continue;
+            }
+            let d = decode_x86_64(&row.bytes);
+            if d.is_barrier || (d.reads & REG_FLAGS) != 0 {
+                self.next_event = start + offset;
+                self.dead_before_event = false;
+                return false;
+            }
+            if (d.writes & REG_FLAGS) != 0 {
+                self.next_event = start + offset;
+                self.dead_before_event = true;
+                return true;
+            }
         }
-        if (d.writes & REG_FLAGS) != 0 {
-            return true;
-        }
+        self.next_event = region.len();
+        self.dead_before_event = flags_dead_at_end;
+        flags_dead_at_end
     }
-    flags_dead_at_end
 }
 
 /// Match 64-bit `and`/`or`/`xor` whose destination is a GPR `0..15`.

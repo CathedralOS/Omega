@@ -1,0 +1,106 @@
+use x86_peephole.omg as xp;
+
+public trait X86PeepholeTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_logic_test_and_mov_zero_peepholes()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // and rax, 0x7f (48 83 e0 7f)
+    let and_rax_imm8: [u8; 4] = [0x48u8, 0x83u8, 0xe0u8, 0x7fu8];
+    let m1: |xp|::RegMatch = |xp|::match_logic64_reg_dst(@and_rax_imm8[..]);
+    assert_true(m1.matched && m1.reg == 0u8);
+
+    // xor r9, r8 (4d 31 c1) -> dst r9 (reg 9)
+    let xor_r9_r8: [u8; 3] = [0x4du8, 0x31u8, 0xc1u8];
+    let m2: |xp|::RegMatch = |xp|::match_logic64_reg_dst(@xor_r9_r8[..]);
+    assert_true(m2.matched && m2.reg == 9u8);
+
+    // test r9, r9 (4d 85 c9)
+    let test_r9: [u8; 3] = [0x4du8, 0x85u8, 0xc9u8];
+    let t1: |xp|::RegMatch = |xp|::match_test_r64_self(@test_r9[..]);
+    assert_true(t1.matched && t1.reg == 9u8);
+
+    // test r9, r8 (4d 85 c1) -> mismatch
+    let test_mismatch: [u8; 3] = [0x4du8, 0x85u8, 0xc1u8];
+    assert_true(!|xp|::match_test_r64_self(@test_mismatch[..]).matched);
+
+    // mov eax, 0 (b8 00 00 00 00) -> xor eax, eax (31 c0)
+    let mov_eax_0: [u8; 5] = [0xb8u8, 0u8, 0u8, 0u8, 0u8];
+    let mz0: |xp|::RegMatch = |xp|::match_mov_r32_zero(@mov_eax_0[..]);
+    assert_true(mz0.matched && mz0.reg == 0u8);
+    let x0: |xp|::EncodedXorSelf = |xp|::encode_xor_r32_self(0u8);
+    assert_true(x0.len == 2u64 && x0.b0 == 0x31u8 && x0.b1 == 0xc0u8);
+
+    // mov r10d, 0 (41 ba 00 00 00 00) -> xor r10d, r10d (45 31 d2)
+    let mov_r10d_0: [u8; 6] = [0x41u8, 0xbau8, 0u8, 0u8, 0u8, 0u8];
+    let mz10: |xp|::RegMatch = |xp|::match_mov_r32_zero(@mov_r10d_0[..]);
+    assert_true(mz10.matched && mz10.reg == 10u8);
+    let x10: |xp|::EncodedXorSelf = |xp|::encode_xor_r32_self(10u8);
+    assert_true(x10.len == 3u64 && x10.b0 == 0x45u8 && x10.b1 == 0x31u8 && x10.b2 == 0xd2u8);
+}
+
+public machine test_sete_movzbl_and_linear_flags_cursor()
+    satisfies X86PeepholeTests::run
+    crashes? Trap
+{
+    // sete al (0f 94 c0) -> flip to setne al (0f 95 c0)
+    mutable sete_al: [u8; 3] = [0x0fu8, 0x94u8, 0xc0u8];
+    let s0: |xp|::RegMatch = |xp|::match_sete_r8(@sete_al[..]);
+    assert_true(s0.matched && s0.reg == 0u8);
+    |xp|::flip_sete_to_setne(@mutable sete_al[..]);
+    assert_true(sete_al[1u64] == 0x95u8);
+
+    // sete ah (0f 94 c4) without REX must reject
+    let sete_ah: [u8; 3] = [0x0fu8, 0x94u8, 0xc4u8];
+    assert_true(!|xp|::match_sete_r8(@sete_ah[..]).matched);
+
+    // sete sil (40 0f 94 c6) with REX -> reg 6
+    let sete_sil: [u8; 4] = [0x40u8, 0x0fu8, 0x94u8, 0xc6u8];
+    let s6: |xp|::RegMatch = |xp|::match_sete_r8(@sete_sil[..]);
+    assert_true(s6.matched && s6.reg == 6u8);
+
+    // movzbl eax, al (0f b6 c0) and movzbl r8d, r8b (45 0f b6 c0)
+    let movzbl_al: [u8; 3] = [0x0fu8, 0xb6u8, 0xc0u8];
+    assert_true(|xp|::match_movzbl_same_reg(@movzbl_al[..], 0u8));
+    assert_true(!|xp|::match_movzbl_same_reg(@movzbl_al[..], 1u8));
+    let movzbl_r8: [u8; 4] = [0x45u8, 0x0fu8, 0xb6u8, 0xc0u8];
+    assert_true(|xp|::match_movzbl_same_reg(@movzbl_r8[..], 8u8));
+
+    let events: [u8; 5] = [
+        |xp|::FLAG_EVENT_NONE,
+        |xp|::FLAG_EVENT_NONE,
+        |xp|::FLAG_EVENT_WRITE,
+        |xp|::FLAG_EVENT_NONE,
+        |xp|::FLAG_EVENT_READ_OR_BARRIER
+    ];
+    let init: |xp|::FlagsLivenessCursor = |xp|::FlagsLivenessCursor {
+        valid: false,
+        scan_start: 0u64,
+        next_event: 0u64,
+        dead_before_event: false
+    };
+    let step0: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(init, @events[..], 0u64, false);
+    assert_true(step0.dead && step0.cursor.next_event == 2u64);
+    let step1: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(step0.cursor, @events[..], 1u64, false);
+    assert_true(step1.dead && step1.cursor.next_event == 2u64);
+    let step3: |xp|::FlagsLivenessStep = |xp|::flags_dead_step(step1.cursor, @events[..], 3u64, true);
+    assert_true(!step3.dead && step3.cursor.next_event == 4u64);
+}
