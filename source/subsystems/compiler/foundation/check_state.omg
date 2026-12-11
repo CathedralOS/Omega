@@ -311,6 +311,7 @@ public data CfgStates {
     sum_a: [u16; 256]; // slot * 16 + k
     sum_b: [u16; 256]; // slot * 16 + k
     sum_hi: [u64; 256]; // slot * 16 + k
+    sum_endpoint: [u8; 256];
     sum_count: [u64; 16]; // slot
     elem_arr: [u8; 64]; // slot * 4 + k (cached array/slice PlaceId)
     elem_idx: [u8; 64]; // slot * 4 + k (cached index PlaceId)
@@ -450,6 +451,7 @@ public data CheckState {
     sum_a: [u64; 16];
     sum_b: [u64; 16];
     sum_hi: [u64; 16];
+    sum_endpoint: [u8; 16]; // For a one-past bound, sum_hi is the last representable address.
     sum_count: u64;
     slice_len_val: [u64; 128];
     place_le_val: [u16; 128];

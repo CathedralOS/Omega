@@ -1,5 +1,6 @@
 // Pass 3 difference-bound, relational comparison, and structural equivalence helpers.
 use {compiler_psi}/psi.omg;
+use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 
@@ -1597,6 +1598,46 @@ public machine has_rel_le(
     has_rel_le_fast(ir, cs, a, b) || db_prove_diff(ir, cs, a, b, |cint|::SmInt { neg: 0, mag: 0 }) || chk_sub_pair(ir, cs, a, b) || chk_mul_order(ir, cs, a, b)
 }
 
+public data AddressEndpointArguments [copy] {
+    base: u64;
+    length: u64;
+}
+
+public machine address_endpoint_arguments(
+    program: @|pops|::ProgramArena,
+    ir: @|psi|::TerminalMachine,
+    instruction: |psi|::Inst,
+    index: u64
+) -> AddressEndpointArguments
+    terminates?
+{
+    let first: u64 = instruction.arg1;
+    transition instruction.op == |psi|::OP_MATH_APP && index < |psi|::MAX_INSTS && (ir.inst_flags[index] & |psi|::INST_ADDRESS_ENDPOINT_PREDICATE) != 0
+            && instruction.imm == 2 && first > 0 && first < |psi|::MAX_CALL_ARGS - 1 {
+        true -> {
+            let base: u64 = ir.call_args[first];
+            let length: u64 = ir.call_args[first + 1];
+            match base > 0 && base < |psi|::MAX_VALS && length > 0 && length < |psi|::MAX_VALS && |psi|::strip_domains(program, ir.vals[base].type_id) == |psi|::TY_ADDRESS
+                    && |psi|::strip_domains(program, ir.vals[length].type_id) == |psi|::TY_U64 {
+                true -> AddressEndpointArguments { base: base, length: length },
+                _ -> AddressEndpointArguments { .. }
+            }
+        },
+        _ -> AddressEndpointArguments { .. }
+    }
+}
+
+public machine last_address(
+    ir: @|psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    match |psi|::machine_address_bytes(ir) == 4 {
+        true -> 4294967295u64,
+        _ -> |cint|::U64_MAX
+    }
+}
+
 public machine record_sum_hi(
     a: u64,
     b: u64,
@@ -1605,9 +1646,21 @@ public machine record_sum_hi(
 )
     terminates?
 {
+    record_sum_bound(a, b, hi_val, 0, cs);
+}
+
+public machine record_sum_bound(
+    left: u64,
+    right: u64,
+    upper: u64,
+    one_past: u8,
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
     let cnt: u64 = cs.sum_count;
     transition cnt < 16 {
-        true -> write_s(cnt, a, b, hi_val, cs),
+        true -> write_s(cnt, left, right, upper, one_past, cs),
         _ -> {
         }
     }
@@ -1616,6 +1669,7 @@ public machine record_sum_hi(
         a: u64,
         b: u64,
         hi_val: u64,
+        endpoint: u8,
         cs: @mutable |cst|::CheckState
     )
         requires idx < 16
@@ -1624,6 +1678,7 @@ public machine record_sum_hi(
         cs.sum_a[idx] = a;
         cs.sum_b[idx] = b;
         cs.sum_hi[idx] = hi_val;
+        cs.sum_endpoint[idx] = endpoint;
         cs.sum_count = idx + 1;
     }
 }
@@ -1665,7 +1720,7 @@ public machine lookup_sum_hi(
         let sb: u64 = cs.sum_b[k];
         let hit: bool = sa > 0 && sb > 0 && ((same_val_source(ir, cs, sa, a) && same_val_source(ir, cs, sb, b)) || (same_val_source(ir, cs, sa, b)
             && same_val_source(ir, cs, sb, a)));
-        transition hit {
+        transition hit && cs.sum_endpoint[k] == 0 {
             true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: cs.sum_hi[k] } },
             _ -> scan(ir, cs, a, b, k + 1)
         }

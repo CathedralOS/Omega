@@ -3065,6 +3065,12 @@ machine propagate_conjunct_facts(
             },
             ins.op == |psi|::OP_MATH_APP && def < |psi|::MAX_INSTS && (ir.inst_flags[def] & |psi|::INST_ERASED) != 0 -> {
                 |cown|::record_math_app_fact(ir, ins.arg0, ins.arg1, ins.imm, cs);
+                let arguments: |crel|::AddressEndpointArguments = |crel|::address_endpoint_arguments(prog, ir, ins, def);
+                match arguments.base > 0 && arguments.length > 0 {
+                    true -> |crel|::record_sum_bound(arguments.base, arguments.length, |crel|::last_address(ir), 1, cs),
+                    _ -> {
+                    }
+                };
                 walk_conjunction(prog, ir, pending, top, steps + 1, cs)
             },
             _ -> {

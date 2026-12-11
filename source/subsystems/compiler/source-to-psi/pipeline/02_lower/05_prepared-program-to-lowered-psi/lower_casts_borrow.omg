@@ -4177,8 +4177,7 @@ public machine remember_record_argument(
         terminates?
     {
         transition owner > 0 && owner < |arena|::MAX_DECLS && (prog.decls[owner].contract_count > 0 || prog.term.rank_view[owner] == |arena|::RANK_VIEW_RECORD_FIELDS)
-                && did > 0 && did < |arena|::MAX_DECLS && a.val_id > 0 && a.val_id < 1024 && ir.vals[a.val_id].def_inst == ir.inst_count && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0
-                && |psi|::type_cleanup_decl(prog, a.type_id) == 0 {
+                && did > 0 && did < |arena|::MAX_DECLS && a.val_id > 0 && a.val_id < 1024 && ir.vals[a.val_id].def_inst == ir.inst_count && (prog.decls[did].flags & |arena|::FLAG_IS_SUM) == 0 {
             true -> {
                 let fields: u64 = |llfp|::count_data_leaves(src, prog, did);
                 let pid: u64 = |psi|::push_place_erased(

@@ -3276,7 +3276,14 @@ machine test_check_math_app_forwarding_core(
     let neg_exec: [u8; 111] = "let ordered(a: u64, b: u64): Prop = embed(a) <= embed(b); machine bad(a: u64, b: u64) -> bool { ordered(a, b) }";
     let ok_n4: bool = !check_decl_id(@neg_exec[..], 2, ts, prog, mono, ir, cs);
 
-    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4
+    // An inclusive extent endpoint permits a strictly shorter executable
+    // prefix. At the full length the sum may equal the exclusive bound.
+    let strict_prefix: [u8; 258] = "let endpoint_fits(base: address, capacity: u64): Prop = embed(base) + embed(capacity) <= address::Bound; machine prefix(base: address, capacity: u64, requested: u64) -> address requires endpoint_fits(base, capacity), requested < capacity { base + requested }";
+    let strict_prefix_ok: bool = check_decl_id(@strict_prefix[..], 2, ts, prog, mono, ir, cs) && cs.ok;
+    let weak_prefix: [u8; 259] = "let endpoint_fits(base: address, capacity: u64): Prop = embed(base) + embed(capacity) <= address::Bound; machine prefix(base: address, capacity: u64, requested: u64) -> address requires endpoint_fits(base, capacity), requested <= capacity { base + requested }";
+    let weak_prefix_rejected: bool = !check_decl_id(@weak_prefix[..], 2, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_ADD_OVERFLOW;
+
+    ok_p1 && ok_p2 && ok_p3 && ok_n1 && ok_n2 && ok_n3 && ok_n4 && strict_prefix_ok && weak_prefix_rejected
 }
 
 machine test_check_math_app_forwarding_mutations(

@@ -8,6 +8,7 @@ use {compiler_psi}/semantics/constant_bytes.omg;
 use {compiler_foundation}/check_state.omg as cst;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_intervals.omg as cint;
 use pipeline/03_check/06_lowered-psi-to-checked-psi/check_ownership.omg as cown;
+use pipeline/03_check/06_lowered-psi-to-checked-psi/check_relations.omg as crel;
 
 machine atomic_type_size(
     prog: @|pops|::ProgramArena,
@@ -3291,7 +3292,7 @@ public machine check_math_app_inst(
     let args_range_ok: bool = argc == 0 || (argc <= 8 && first_arg > 0 && first_arg < |psi|::MAX_CALL_ARGS && first_arg + argc <= |psi|::MAX_CALL_ARGS);
     transition {
         !is_er -> |cint|::reject(cs, |cst|::CHK_MATH_TYPE_IN_RUNTIME, idx, ins.src_tok),
-        dst == 0 || dst >= |psi|::MAX_VALS || did == 0 || did >= |arena|::MAX_DECLS || argc > 8 || !args_range_ok ->
+        idx >= |psi|::MAX_INSTS || dst == 0 || dst >= |psi|::MAX_VALS || did == 0 || did >= |arena|::MAX_DECLS || argc > 8 || !args_range_ok ->
             |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
         !args_known(ir, cs, first_arg, argc, 0) -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
         true -> finish_ma(prog, ir, idx, dst, did, first_arg, argc, cs)
@@ -3328,19 +3329,51 @@ public machine check_math_app_inst(
         argc: u64,
         cs: @mutable |cst|::CheckState
     ) -> bool
-        requires dst < |psi|::MAX_VALS, argc <= 8
+        requires dst < |psi|::MAX_VALS, argc <= 8, idx < |psi|::MAX_INSTS
         terminates?
     {
         cs.val_erased[dst] = 1;
         cs.any_erased = 1;
         let issued: bool = argc == 1 && first_arg < |psi|::MAX_CALL_ARGS && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DOMAIN
             && stripped_issuance(prog, ir, cs, did, ir.call_args[first_arg], idx);
-        let proved: bool = cs.blk_dead != 0 || issued || |cown|::math_app_is_active(ir, cs, did, first_arg, argc);
+        let arguments: |crel|::AddressEndpointArguments = |crel|::address_endpoint_arguments(prog, ir, ir.insts[idx], idx);
+        let proved: bool = cs.blk_dead != 0 || issued || |cown|::math_app_is_active(ir, cs, did, first_arg, argc) || proves_address_endpoint(ir, cs, arguments);
         let lo: u64 = match proved {
             true -> 1,
             _ -> 0
         };
         |cint|::set_val_bounds(dst, |cint|::SmInt { neg: 0, mag: lo }, |cint|::SmInt { neg: 0, mag: 1 }, cs)
+    }
+
+    machine proves_address_endpoint(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        arguments: |crel|::AddressEndpointArguments
+    ) -> bool
+        terminates?
+    {
+        let base: u64 = arguments.base;
+        let length: u64 = arguments.length;
+        transition base > 0 && base < |psi|::MAX_VALS && length > 0 && length < |psi|::MAX_VALS && cs.val_known[base] == 1 && cs.val_known[length] == 1 {
+            true -> endpoint_fits(ir, cs, base, length),
+            _ -> false
+        }
+    }
+    machine endpoint_fits(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        base: u64,
+        length: u64
+    ) -> bool
+        requires base < |psi|::MAX_VALS, length < |psi|::MAX_VALS
+        terminates?
+    {
+        let maximum: u64 = |crel|::last_address(ir);
+        let base_upper: u64 = cs.val_hi[base];
+        let length_upper: u64 = cs.val_hi[length];
+        let sum: |cint|::SmOpt = |crel|::lookup_sum_hi(ir, cs, base, length);
+        let admitted_sum: bool = sum.ok && sum.val.neg == 0 && (sum.val.mag == 0 || sum.val.mag - 1 <= maximum);
+        admitted_sum || (cs.val_hi_neg[base] == 0 && cs.val_hi_neg[length] == 0 && base_upper <= maximum && (length_upper == 0 || length_upper - 1 <= maximum - base_upper))
     }
 
     // Removing a qualifier from an owned value preserves its exact issuance evidence.

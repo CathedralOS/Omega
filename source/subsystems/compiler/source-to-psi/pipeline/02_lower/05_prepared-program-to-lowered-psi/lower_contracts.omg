@@ -3305,6 +3305,14 @@ machine lower_predicate_atom(
                 ir.erased_mode = |psi|::INST_ERASED;
                 let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_MATH_APP, |psi|::TY_BOOL, mdid, first_arg, total_argc, pos, ir);
                 ir.erased_mode = old_er;
+                let instruction: u64 = ir.inst_count;
+                match vid > 0 && instruction < |psi|::MAX_INSTS && d.param_count == 2 && !is_gen && tf_hash == 0 && is_address_endpoint_predicate(src, prog, d) {
+                    true -> {
+                        ir.inst_flags[instruction] = ir.inst_flags[instruction] | |psi|::INST_ADDRESS_ENDPOINT_PREDICATE;
+                    },
+                    _ -> {
+                    }
+                };
                 match vid > 0 {
                     true -> |lcor|::ExprResult { val_id: vid, type_id: |psi|::TY_BOOL, next_tok: rp + 1 },
                     _ -> {
@@ -3318,6 +3326,86 @@ machine lower_predicate_atom(
                 |lcor|::err_expr_d(ir, 115, pos)
             }
         }
+    }
+
+    // Recognize the complete built-in expression, binding each occurrence to
+    // its formal parameter. The predicate name and caller spelling are irrelevant.
+    machine is_address_endpoint_predicate(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl
+    ) -> bool
+        terminates?
+    {
+        let start: u64 = declaration.body_start;
+        let length: u64 = declaration.body_len;
+        let first: u64 = declaration.first_param;
+        transition length > 0 && start <= source.length && length <= source.length - start && first > 0 && first < |arena|::MAX_PARAMS - 1 {
+            true -> inspect_address_endpoint(source, program, declaration, start, length, first),
+            _ -> false
+        }
+    }
+    machine inspect_address_endpoint(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        declaration: |ptab|::Decl,
+        start: u64,
+        length: u64,
+        first: u64
+    ) -> bool
+        requires start <= source.length, length <= source.length - start, first < |arena|::MAX_PARAMS - 1
+        terminates?
+    {
+        let address_parameter: |ptab|::Param = program.params[first];
+        let length_parameter: |ptab|::Param = program.params[first + 1];
+        mutable tokens: |lex|::SmallTokenStream;
+        let tokenized: bool = |lex|::lex_slice_small(@source[start..start + length], @mutable tokens);
+        tokenized && tokens.count == 13 && |lcor|::resolve_base_type_in_file(
+            source,
+            program,
+            declaration.file_id,
+            address_parameter.type_start,
+            address_parameter.type_len
+        ) == |psi|::TY_ADDRESS && |lcor|::resolve_base_type_in_file(
+            source,
+            program,
+            declaration.file_id,
+            length_parameter.type_start,
+            length_parameter.type_len
+        ) == |psi|::TY_U64 && matches_embedded_parameter(source, @tokens, start, 1, address_parameter) && |lcor|::ctok_kind(@tokens, 5) == |lex|::TOK_PLUS
+            && matches_embedded_parameter(source, @tokens, start, 6, length_parameter) && |lcor|::ctok_kind(@tokens, 10) == |lex|::TOK_LE && |lcor|::span_eq(
+            source,
+            |lcor|::ctok_abs_start(@tokens, 11, start),
+            |lcor|::ctok_len(@tokens, 11),
+            "address"
+        ) && |lcor|::ctok_kind(@tokens, 12) == |lex|::TOK_COLON2 && |lcor|::span_eq(
+            source,
+            |lcor|::ctok_abs_start(@tokens, 13, start),
+            |lcor|::ctok_len(@tokens, 13),
+            "Bound"
+        )
+    }
+    machine matches_embedded_parameter(
+        source: @[u8],
+        tokens: @|lex|::SmallTokenStream,
+        start: u64,
+        token: u64,
+        parameter: |ptab|::Param
+    ) -> bool
+        requires token <= 6
+        terminates?
+    {
+        |lcor|::span_eq(source, |lcor|::ctok_abs_start(tokens, token, start), |lcor|::ctok_len(tokens, token), "embed") && |lcor|::ctok_kind(tokens, token + 1) == |lex|::TOK_LPAREN
+            && |lcor|::ctok_kind(tokens, token + 2) == |lex|::TOK_IDENT && |lcor|::ctok_kind(tokens, token + 3) == |lex|::TOK_RPAREN && |lcor|::ctok_len(
+            tokens,
+            token + 2
+        ) == parameter.name_len && |ptab|::spans_equal_arena(
+            source,
+            parameter.name_start,
+            parameter.name_len,
+            |lcor|::ctok_abs_start(tokens, token + 2, start),
+            parameter.name_len
+        )
     }
 
     // The Rust path normalizes named propositions before checking their
