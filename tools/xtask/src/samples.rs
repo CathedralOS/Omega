@@ -119,26 +119,34 @@ impl SampleProject {
 }
 
 fn strip_comments(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
+    let mut uncommented_text = String::with_capacity(text.len());
     let bytes = text.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'/' {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
+    let mut byte_index = 0;
+    while byte_index < bytes.len() {
+        if byte_index + 1 < bytes.len()
+            && bytes[byte_index] == b'/'
+            && bytes[byte_index + 1] == b'/'
+        {
+            while byte_index < bytes.len() && bytes[byte_index] != b'\n' {
+                byte_index += 1;
             }
-        } else if i + 1 < bytes.len() && bytes[i] == b'/' && bytes[i + 1] == b'*' {
-            i += 2;
-            while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                i += 1;
+        } else if byte_index + 1 < bytes.len()
+            && bytes[byte_index] == b'/'
+            && bytes[byte_index + 1] == b'*'
+        {
+            byte_index += 2;
+            while byte_index + 1 < bytes.len()
+                && !(bytes[byte_index] == b'*' && bytes[byte_index + 1] == b'/')
+            {
+                byte_index += 1;
             }
-            i = (i + 2).min(bytes.len());
+            byte_index = (byte_index + 2).min(bytes.len());
         } else {
-            out.push(bytes[i] as char);
-            i += 1;
+            uncommented_text.push(bytes[byte_index] as char);
+            byte_index += 1;
         }
     }
-    out
+    uncommented_text
 }
 
 fn optional_text(path: &Path) -> Result<Option<String>, String> {
