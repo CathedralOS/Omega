@@ -229,23 +229,24 @@ impl Program<'_> {
         &self,
         machine: MachineId,
     ) -> Checked<Vec<terminal_check_tables::program::GenericStorageBinding>> {
+        if self.rigid_storage.is_empty() {
+            return Ok(Vec::new());
+        }
         self.rigid_storage
             .iter()
             .flatten()
             .map(|parameter| {
-                if self.records.get(parameter.storage).is_none() {
+                let Some(record) = self.records.get(parameter.storage) else {
                     return Err(identity(
                         machine,
                         "registered type parameter lost its storage carrier",
                     ));
-                }
+                };
                 Ok(terminal_check_tables::program::GenericStorageBinding {
                     parameter: parameter.declaration,
                     ordinal: parameter.rigid.0,
                     storage: parameter.storage,
-                    identity: self
-                        .typed
-                        .package_qualified_type_identity_text(parameter.reference),
+                    identity: record.identity.clone(),
                     multiplicity: parameter.multiplicity,
                 })
             })

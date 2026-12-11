@@ -27,9 +27,10 @@ impl<'t> Program<'t> {
         // An erased package can keep `Resident<P, S>` on its stored type. Only
         // hidden types bound in this declaration or opening allow a symbolic
         // application when reading an ordinary machine.
-        let scoped_rigid = self
+        let application = self
             .typed
-            .domain_application(domain.declaration, domain.identity)
+            .domain_application(domain.declaration, domain.identity);
+        let scoped_rigid = application
             .filter(|application| !application.is_closed)
             .is_some_and(|application| {
                 application
@@ -37,7 +38,7 @@ impl<'t> Program<'t> {
                     .iter()
                     .all(|argument| scope.admits_argument(self.typed, *argument))
             });
-        self.domain_theory_in_scope(id, domain, scoped_rigid.then_some(scope))
+        self.domain_theory_with_application(id, domain, scoped_rigid.then_some(scope), application)
     }
 
     /// Reads a domain theory symbolically in a generic schema when all
@@ -49,9 +50,21 @@ impl<'t> Program<'t> {
         domain: crate::body::DomainInstance,
         scope: Option<&crate::source_state::SourceTypeScope>,
     ) -> Checked<&'t crate::source_state::domain::DomainDefinition> {
-        if let Some(application) = self
+        let application = self
             .typed
-            .domain_application(domain.declaration, domain.identity)
+            .domain_application(domain.declaration, domain.identity);
+        self.domain_theory_with_application(id, domain, scope, application)
+    }
+
+    fn domain_theory_with_application(
+        &self,
+        id: MachineId,
+        domain: crate::body::DomainInstance,
+        scope: Option<&crate::source_state::SourceTypeScope>,
+        application: Option<&'t crate::source_state::domain::AppliedDomainApplication>,
+    ) -> Checked<&'t crate::source_state::domain::DomainDefinition> {
+        let mut resolved_definition = None;
+        if let Some(application) = application
             && !application.is_closed
             && !scope.is_some_and(|scope| {
                 let invariant_theory = self
@@ -64,14 +77,15 @@ impl<'t> Program<'t> {
                             .all(|parameter| {
                                 parameter.kind == crate::source_state::data::TypeParameterKind::Type
                             })
-                            && (definition.facts.is_empty()
-                                || self
-                                    .typed
-                                    .domain_definition_for_instance(
-                                        domain.declaration,
-                                        domain.identity,
-                                    )
-                                    .is_some())
+                            && (definition.facts.is_empty() || {
+                                let resolved = self.typed.domain_definition_for_instance(
+                                    domain.declaration,
+                                    domain.identity,
+                                );
+                                let present = resolved.is_some();
+                                resolved_definition = Some(resolved);
+                                present
+                            })
                     });
                 application.arguments.iter().all(|argument| {
                     let retained = self.typed.normalized_type_identity(*argument);
@@ -96,15 +110,14 @@ impl<'t> Program<'t> {
                 Unserved::Type("domain family application with an open carrier or index"),
             ));
         }
-        if let Some(definition) = self
-            .typed
-            .domain_definition_for_instance(domain.declaration, domain.identity)
-        {
+        let definition = resolved_definition.unwrap_or_else(|| {
+            self.typed
+                .domain_definition_for_instance(domain.declaration, domain.identity)
+        });
+        if let Some(definition) = definition {
             return Ok(definition);
         }
-        if let Some(application) = self
-            .typed
-            .domain_application(domain.declaration, domain.identity)
+        if let Some(application) = application
             && let Some(Err(reason)) = &application.theory
         {
             return Err(foreign_at(
@@ -371,8 +384,9 @@ impl Program<'_> {
                         .expect("qualified_scalar_type always returns a scalar carrier"));
                 }
                 TypeReferenceNode::Named { symbol, .. } => {
-                    if let Some((_, bound @ ValueType::Scalar(..))) =
-                        self.scope.iter().find(|(binder, _)| binder == symbol)
+                    if !self.scope.is_empty()
+                        && let Some((_, bound @ ValueType::Scalar(..))) =
+                            self.scope.iter().find(|(binder, _)| binder == symbol)
                     {
                         return Ok(*bound);
                     }
@@ -730,7 +744,12 @@ impl Program<'_> {
         at: crate::SourceOrigin,
     ) -> Checked<()> {
         let typed = self.typed;
-        for (index, parameter) in typed.domain_type_parameters(declaration).iter().enumerate() {
+        let parameters = typed.domain_type_parameters(declaration);
+        if parameters.is_empty() {
+            return Ok(());
+        }
+        let mut domain_arguments: Option<Option<&[TypeReferenceHandle]>> = None;
+        for (index, parameter) in parameters.iter().enumerate() {
             if parameter.bounds == crate::source_state::data::DataProperties::default() {
                 continue;
             }
@@ -747,8 +766,10 @@ impl Program<'_> {
             let subject = if names_carrier {
                 carrier
             } else {
-                let argument = typed
-                    .domain_arguments_for_instance(domain.declaration, domain.identity)
+                let arguments = *domain_arguments.get_or_insert_with(|| {
+                    typed.domain_arguments_for_instance(domain.declaration, domain.identity)
+                });
+                let argument = arguments
                     .and_then(|arguments| arguments.get(index))
                     .copied()
                     .ok_or_else(|| {
@@ -857,61 +878,106 @@ impl Program<'_> {
         use crate::source_state::domain::ProofFact;
         use crate::source_state::expression::BinaryOperator;
 
-        let table = &self.typed.expression_table;
         let facts = self.typed.proof_facts.span_or_empty(definition.facts);
-        let mut conjuncts = Vec::new();
+        if facts.is_empty() {
+            return Ok(());
+        }
+        let table = &self.typed.expression_table;
+        if facts.len() == 1
+            && let Some(ProofFact::Expression(expression)) = facts.iter().next()
+        {
+            let current = *expression;
+            if !current.is_valid() {
+                return Ok(());
+            }
+            let is_split_and = matches!(
+                table.expression(current),
+                ExpressionNode::Binary(binary) if binary.operator == BinaryOperator::And
+            ) && self.clause_truth(current).is_none();
+            if !is_split_and {
+                return self.check_domain_eligibility_conjunct(
+                    id,
+                    domain,
+                    definition.symbol,
+                    current,
+                    at,
+                );
+            }
+        }
+        let mut conjuncts = Vec::with_capacity(facts.len());
+        let mut pending = Vec::new();
         for fact in facts {
             let ProofFact::Expression(expression) = fact else {
                 continue;
             };
-            let mut pending = vec![*expression];
-            while let Some(current) = pending.pop() {
-                if !current.is_valid() {
-                    continue;
+            let current = *expression;
+            if !current.is_valid() {
+                continue;
+            }
+            if let ExpressionNode::Binary(binary) = table.expression(current)
+                && binary.operator == BinaryOperator::And
+                && self.clause_truth(current).is_none()
+            {
+                pending.push(binary.right);
+                pending.push(binary.left);
+                while let Some(next) = pending.pop() {
+                    if !next.is_valid() {
+                        continue;
+                    }
+                    if let ExpressionNode::Binary(binary) = table.expression(next)
+                        && binary.operator == BinaryOperator::And
+                        && self.clause_truth(next).is_none()
+                    {
+                        pending.push(binary.right);
+                        pending.push(binary.left);
+                    } else {
+                        conjuncts.push(next);
+                    }
                 }
-                if let ExpressionNode::Binary(binary) = table.expression(current)
-                    && binary.operator == BinaryOperator::And
-                    && self.clause_truth(current).is_none()
-                {
-                    pending.push(binary.right);
-                    pending.push(binary.left);
-                } else {
-                    conjuncts.push(current);
-                }
+            } else {
+                conjuncts.push(current);
             }
         }
         for conjunct in conjuncts {
-            match self.read_static_truth(id, definition.symbol, conjunct, Reading::Clause)? {
-                Some(TypeTruth::Known(true)) => {}
-                Some(TypeTruth::Known(false)) => {
-                    return Err(crate::reject(
-                        id,
-                        at,
-                        format!(
-                            "the carrier does not satisfy admission requirement `{}` of domain \
-                             {}: an ineligible carrier application is rejected, not an empty \
-                             domain",
-                            table.display_name(conjunct),
-                            self.domain_named(domain),
-                        ),
-                    ));
-                }
-                Some(TypeTruth::Open) if !self.reading_schema => {
-                    return Err(crate::reject(
-                        id,
-                        at,
-                        format!(
-                            "the generic body does not establish admission requirement `{}` of \
-                             domain {} for its type parameter",
-                            table.display_name(conjunct),
-                            self.domain_named(domain),
-                        ),
-                    ));
-                }
-                Some(TypeTruth::Open) | None => {}
-            }
+            self.check_domain_eligibility_conjunct(id, domain, definition.symbol, conjunct, at)?;
         }
         Ok(())
+    }
+
+    fn check_domain_eligibility_conjunct(
+        &mut self,
+        id: MachineId,
+        domain: crate::body::DomainInstance,
+        declaration_symbol: symbols::SymbolHandle,
+        conjunct: crate::source_state::expression::ExpressionHandle,
+        at: crate::SourceOrigin,
+    ) -> Checked<()> {
+        let table = &self.typed.expression_table;
+        match self.read_static_truth(id, declaration_symbol, conjunct, Reading::Clause)? {
+            Some(TypeTruth::Known(true)) => Ok(()),
+            Some(TypeTruth::Known(false)) => Err(crate::reject(
+                id,
+                at,
+                format!(
+                    "the carrier does not satisfy admission requirement `{}` of domain \
+                     {}: an ineligible carrier application is rejected, not an empty \
+                     domain",
+                    table.display_name(conjunct),
+                    self.domain_named(domain),
+                ),
+            )),
+            Some(TypeTruth::Open) if !self.reading_schema => Err(crate::reject(
+                id,
+                at,
+                format!(
+                    "the generic body does not establish admission requirement `{}` of \
+                     domain {} for its type parameter",
+                    table.display_name(conjunct),
+                    self.domain_named(domain),
+                ),
+            )),
+            Some(TypeTruth::Open) | None => Ok(()),
+        }
     }
 }
 
