@@ -1,9 +1,11 @@
 use super::*;
+use machine_code::{FunctionTargetFrameLayout, TargetFrameLayoutPlan};
 
 pub(crate) fn validate_frame_protocol_application(
     source: &FunctionFragmentEmissionPlan,
     protocol: &TargetFrameProtocolEncodingPlan,
     controls: &[EncodedControlIndex],
+    frame_plan: Option<&TargetFrameLayoutPlan>,
     candidate: &FunctionFragmentFrameApplication,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     if source.target != protocol.target {
@@ -18,6 +20,15 @@ pub(crate) fn validate_frame_protocol_application(
         return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
     }
     let pgo_profile = crate::pgo_layout::PgoProfile::from_env();
+    let mut frame_by_machine: Vec<_> = frame_plan
+        .map(|plan| {
+            plan.functions
+                .iter()
+                .map(|row| (row.machine, row))
+                .collect::<Vec<_>>()
+        })
+        .unwrap_or_default();
+    frame_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
     for (((source_function, candidate_function), application), controls) in source
         .functions
         .iter()
@@ -32,6 +43,10 @@ pub(crate) fn validate_frame_protocol_application(
         let epilogue = protocol_row.epilogue.bytes(&protocol.bytes).ok_or(
             FunctionFragmentFrameApplicationError::InvalidProtocolSpan(source_function.machine),
         )?;
+        let frame_layout = frame_by_machine
+            .binary_search_by_key(&source_function.machine, |(machine, _)| *machine)
+            .ok()
+            .map(|index| frame_by_machine[index].1);
         validate_function(
             source_function,
             candidate_function,
@@ -41,6 +56,7 @@ pub(crate) fn validate_frame_protocol_application(
             source.target.architecture,
             controls,
             &pgo_profile,
+            frame_layout,
         )?;
     }
     if protocol.functions.len() != source.functions.len() {
@@ -90,6 +106,7 @@ fn validate_function(
     architecture: Architecture,
     controls: &EncodedControlIndex,
     pgo_profile: &crate::pgo_layout::PgoProfile,
+    frame_layout: Option<&FunctionTargetFrameLayout>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let (reordered, resolved_controls) =
         crate::pgo_layout::replay_reordered_source(source, architecture, controls, pgo_profile)?;
@@ -97,6 +114,7 @@ fn validate_function(
         &reordered,
         architecture,
         Some(&resolved_controls),
+        frame_layout,
     )?;
     let source = &source;
     let controls = &resolved_controls;

@@ -70,6 +70,7 @@ pub(crate) fn validate_function_fragment_frame_application(
         staged.unframed(),
         &program.protocol,
         &program.control_alternatives,
+        Some(&program.frame),
         staged.application(),
     )
 }

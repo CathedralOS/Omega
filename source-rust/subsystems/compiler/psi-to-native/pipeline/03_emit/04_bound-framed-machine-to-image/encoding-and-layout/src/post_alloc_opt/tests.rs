@@ -344,7 +344,7 @@ fn x86_64_optimize_function_fragment_pins_trailing_flag_setter_before_branch() {
             instructions,
         }],
     };
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(fragment.bytes, bytes);
 }
 
@@ -432,8 +432,15 @@ fn optimize_function_fragment_and_replay_preserve_prologue_epilogue_and_offsets(
         byte_count: epilogue.len() as u64,
     }];
 
-    optimize_function_fragment(&mut framed, &mut epilogues, Architecture::Aarch64, None).unwrap();
-    let replayed = replay_optimized_source(&unframed, Architecture::Aarch64, None).unwrap();
+    optimize_function_fragment(
+        &mut framed,
+        &mut epilogues,
+        Architecture::Aarch64,
+        None,
+        None,
+    )
+    .unwrap();
+    let replayed = replay_optimized_source(&unframed, Architecture::Aarch64, None, None).unwrap();
 
     // 4 bytes saved by pairing `ldr x0` + `ldr x2` into `ldp x0, x2`!
     assert_eq!(framed.byte_count, 24);
@@ -524,8 +531,9 @@ fn x86_64_optimize_function_fragment_preserves_foreign_call_stack_argument_conti
         }],
     };
     let original_unframed = fragment.clone();
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None).unwrap();
-    let replayed = replay_optimized_source(&original_unframed, Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None).unwrap();
+    let replayed =
+        replay_optimized_source(&original_unframed, Architecture::X86_64, None, None).unwrap();
 
     // Rows 1 (`lea`) and 2 (`mov [rax], r8d`) must stay strictly adjacent and
     // contiguous so `place_foreign_call` finds an exact contiguous span.
@@ -580,23 +588,23 @@ fn x86_peephole_elides_redundant_test_and_folds_mov_zero_and_double_sete() {
     // 1. `and r12, 1; test r12, r12` -> elides `test r12, r12`.
     let mut f1 = make_frag(&[&[0x49, 0x83, 0xe4, 0x01], &[0x4d, 0x85, 0xe4]]);
     let f1_orig = f1.clone();
-    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f1.bytes, vec![0x49, 0x83, 0xe4, 0x01]);
     assert_eq!(
         f1.bytes,
-        replay_optimized_source(&f1_orig, Architecture::X86_64, None)
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
             .unwrap()
             .bytes
     );
 
     // 2. `mov eax, 0; add rcx, 1` -> `xor eax, eax; add rcx, 1` (flags dead).
     let mut f2 = make_frag(&[&[0xb8, 0, 0, 0, 0], &[0x48, 0x83, 0xc1, 0x01]]);
-    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f2.bytes, vec![0x31, 0xc0, 0x48, 0x83, 0xc1, 0x01]);
 
     // 3. `mov eax, 0` at end of region (flags may be live into branch) -> unchanged.
     let mut f3 = make_frag(&[&[0xb8, 0, 0, 0, 0]]);
-    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f3.bytes, vec![0xb8, 0, 0, 0, 0]);
 
     // 4. `sete r8b; movzbl r8b, r8d; test r8, r8; sete r8b; movzbl r8b, r8d; add rax, 1`
@@ -609,7 +617,7 @@ fn x86_peephole_elides_redundant_test_and_folds_mov_zero_and_double_sete() {
         &[0x45, 0x0f, 0xb6, 0xc0],
         &[0x48, 0x83, 0xc0, 0x01],
     ]);
-    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(
         f4.bytes,
         vec![
@@ -663,28 +671,28 @@ fn x86_64_spill_reload_elides_redundant_loads_and_forwards_stores() {
     // (a) Repeated reload into same register is deleted.
     let mut f_same = make_frag(&[ld_rcx, ld_rcx]);
     let f_same_orig = f_same.clone();
-    optimize_function_fragment(&mut f_same, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f_same, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f_same.bytes, ld_rcx);
     assert_eq!(
         f_same.bytes,
-        replay_optimized_source(&f_same_orig, Architecture::X86_64, None)
+        replay_optimized_source(&f_same_orig, Architecture::X86_64, None, None)
             .unwrap()
             .bytes
     );
 
     // (b) Store-to-load reload into same register is deleted.
     let mut f_st_same = make_frag(&[st_rcx, ld_rcx]);
-    optimize_function_fragment(&mut f_st_same, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f_st_same, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f_st_same.bytes, st_rcx);
 
     // (c) Store-to-load into different register becomes 3-byte `mov %rcx, %rax`.
     let mut f_st_diff = make_frag(&[st_rcx, ld_rax]);
-    optimize_function_fragment(&mut f_st_diff, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f_st_diff, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f_st_diff.bytes, [st_rcx, mov_rcx_rax].concat());
 
     // (d) Register clobber invalidates cached slot; reload is preserved.
     let mut f_clobber = make_frag(&[ld_rcx, add_rcx, ld_rcx]);
-    optimize_function_fragment(&mut f_clobber, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f_clobber, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f_clobber.bytes, [ld_rcx, add_rcx, ld_rcx].concat());
 }
 
@@ -776,14 +784,15 @@ fn x86_64_spill_reload_call_clobbers_caller_saved_and_preserves_callee_saved() {
     // Without stack escape: callee-saved `%rbx` reload after call is deleted,
     // while caller-saved `%rcx` reload after call is kept.
     let mut no_escape = build(false);
-    optimize_function_fragment(&mut no_escape, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut no_escape, &mut [], Architecture::X86_64, None, None).unwrap();
     assert!(no_escape.blocks[0].instructions[3].bytes.is_empty());
     assert_eq!(no_escape.blocks[0].instructions[4].bytes, ld_rcx);
 
     // With stack escape (`FrameAddress`): callee could alias stack slots, so
     // BOTH reloads after call are conservatively preserved.
     let mut with_escape = build(true);
-    optimize_function_fragment(&mut with_escape, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut with_escape, &mut [], Architecture::X86_64, None, None)
+        .unwrap();
     assert_eq!(with_escape.blocks[0].instructions[4].bytes, ld_rbx);
     assert_eq!(with_escape.blocks[0].instructions[5].bytes, ld_rcx);
 }
@@ -909,13 +918,13 @@ fn x86_64_spill_reload_propagates_across_switch_chain_blocks() {
     };
 
     let orig = fragment.clone();
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::X86_64, None, None).unwrap();
     // Block 1's redundant `mov 0x10(%rsp), %rcx` was deleted!
     assert!(fragment.blocks[1].instructions[0].bytes.is_empty());
     assert_eq!(fragment.blocks[0].instructions[0].bytes, ld_rcx);
     assert_eq!(
         fragment.bytes,
-        replay_optimized_source(&orig, Architecture::X86_64, None)
+        replay_optimized_source(&orig, Architecture::X86_64, None, None)
             .unwrap()
             .bytes
     );
@@ -965,13 +974,13 @@ fn aarch64_spill_reload_elides_same_reg_and_forwards_cross_reg() {
     };
 
     let orig = fragment.clone();
-    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None).unwrap();
+    optimize_function_fragment(&mut fragment, &mut [], Architecture::Aarch64, None, None).unwrap();
     assert_eq!(fragment.blocks[0].instructions[0].bytes, ldr_x0);
     assert!(fragment.blocks[0].instructions[1].bytes.is_empty());
     assert_eq!(fragment.blocks[0].instructions[2].bytes, mov_x2_x0);
     assert_eq!(
         fragment.bytes,
-        replay_optimized_source(&orig, Architecture::Aarch64, None)
+        replay_optimized_source(&orig, Architecture::Aarch64, None, None)
             .unwrap()
             .bytes
     );
@@ -1018,7 +1027,7 @@ fn x86_peephole_rule_a_folds_lea_into_scalar_and_vex_mem_ops_with_edge_cases() {
         &[0x31, 0xc0],             // xor %eax, %eax (kills %rax)
     ]);
     let f1_orig = f1.clone();
-    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(
         f1.bytes,
         vec![
@@ -1029,7 +1038,7 @@ fn x86_peephole_rule_a_folds_lea_into_scalar_and_vex_mem_ops_with_edge_cases() {
     );
     assert_eq!(
         f1.bytes,
-        replay_optimized_source(&f1_orig, Architecture::X86_64, None)
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
             .unwrap()
             .bytes
     );
@@ -1048,7 +1057,7 @@ fn x86_peephole_rule_a_folds_lea_into_scalar_and_vex_mem_ops_with_edge_cases() {
         &[0xc4, 0xc1, 0x7a, 0x7e, 0x04, 0x24],       // vmovq (%r12), %xmm0
         &[0x45, 0x31, 0xe4],                         // xor %r12d, %r12d (kills %r12)
     ]);
-    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(
         f2.bytes,
         vec![
@@ -1067,7 +1076,7 @@ fn x86_peephole_rule_a_folds_lea_into_scalar_and_vex_mem_ops_with_edge_cases() {
         &[0x4c, 0x8d, 0x04, 0x38], // lea (%rax, %rdi, 1), %r8
         &[0x4d, 0x8b, 0x00],       // mov (%r8), %r8
     ]);
-    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f3.bytes, vec![0x4c, 0x8b, 0x04, 0x38]); // mov (%rax, %rdi, 1), %r8
 
     // 4. Negative: `%tmp` live at end of region (store does not kill `%rax`) -> unchanged.
@@ -1076,7 +1085,7 @@ fn x86_peephole_rule_a_folds_lea_into_scalar_and_vex_mem_ops_with_edge_cases() {
         &[0xc5, 0xfc, 0x11, 0x00], // vmovups %ymm0, (%rax)
     ]);
     let f4_before = f4.bytes.clone();
-    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f4.bytes, f4_before);
 
     // 5. Negative: RIP-relative `lea 0x10(%rip), %rax; mov (%rax), %rax` -> unchanged.
@@ -1085,7 +1094,7 @@ fn x86_peephole_rule_a_folds_lea_into_scalar_and_vex_mem_ops_with_edge_cases() {
         &[0x48, 0x8b, 0x00],                         // mov (%rax), %rax
     ]);
     let f5_before = f5.bytes.clone();
-    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f5.bytes, f5_before);
 
     // 6. Negative: `mov %rax, (%rax)` (store reads `%rax` as value) -> unchanged.
@@ -1095,7 +1104,7 @@ fn x86_peephole_rule_a_folds_lea_into_scalar_and_vex_mem_ops_with_edge_cases() {
         &[0x31, 0xc0],             // xor %eax, %eax
     ]);
     let f6_before = f6.bytes.clone();
-    optimize_function_fragment(&mut f6, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f6, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f6.bytes, f6_before);
 }
 
@@ -1111,7 +1120,7 @@ fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
         &[0x31, 0xc0],                               // xor %eax, %eax
     ]);
     let f1_orig = f1.clone();
-    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(
         f1.bytes,
         vec![
@@ -1122,7 +1131,7 @@ fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
     );
     assert_eq!(
         f1.bytes,
-        replay_optimized_source(&f1_orig, Architecture::X86_64, None)
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
             .unwrap()
             .bytes
     );
@@ -1133,7 +1142,7 @@ fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
         &[0xc5, 0xfe, 0x6f, 0x17], // vmovdqu (%rdi), %ymm2
         &[0xc5, 0xed, 0xfd, 0xd3], // vpaddw %ymm3, %ymm2, %ymm2 (vvvv=2, rm=3, reg=2)
     ]);
-    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f2.bytes, vec![0xc5, 0xe5, 0xfd, 0x17]); // vpaddw (%rdi), %ymm3, %ymm2 (vvvv=3, rm=(%rdi), reg=2)
 
     // 3. Non-commutative `vpsubw`: does NOT swap when `vvvv == tmp` (`vpsubw %ymm3, %ymm2, %ymm2`).
@@ -1142,7 +1151,7 @@ fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
         &[0xc5, 0xed, 0xf9, 0xd3], // vpsubw %ymm3, %ymm2, %ymm2
     ]);
     let f3_before = f3.bytes.clone();
-    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f3.bytes, f3_before);
 
     // 4. Negative: width mismatch (128-bit load into 256-bit ALU) -> unchanged.
@@ -1151,7 +1160,7 @@ fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
         &[0xc5, 0xe5, 0xfd, 0xd2], // vpaddw %ymm2, %ymm3, %ymm2 (L=1)
     ]);
     let f4_before = f4.bytes.clone();
-    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f4.bytes, f4_before);
 
     // 5. Negative: `%ymm4` live at end (`dst == ymm5 != ymm4`) -> unchanged.
@@ -1160,7 +1169,7 @@ fn x86_peephole_rule_b_folds_vex_load_into_alu_and_chains_with_rule_a() {
         &[0xc5, 0xf5, 0xf5, 0xec], // vpmaddwd %ymm4, %ymm1, %ymm5
     ]);
     let f5_before = f5.bytes.clone();
-    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f5.bytes, f5_before);
 }
 
@@ -1174,7 +1183,7 @@ fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
         &[0x31, 0xc9],                   // xor %ecx, %ecx (kills %rcx)
     ]);
     let f1_orig = f1.clone();
-    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(
         f1.bytes,
         vec![
@@ -1184,7 +1193,7 @@ fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
     );
     assert_eq!(
         f1.bytes,
-        replay_optimized_source(&f1_orig, Architecture::X86_64, None)
+        replay_optimized_source(&f1_orig, Architecture::X86_64, None, None)
             .unwrap()
             .bytes
     );
@@ -1196,7 +1205,7 @@ fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
         &[0x48, 0x39, 0xc1],             // cmp %rax, %rcx (rcx - rax)
         &[0x31, 0xc9],                   // xor %ecx, %ecx
     ]);
-    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(
         f2.bytes,
         vec![
@@ -1211,7 +1220,7 @@ fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
         &[0x49, 0x29, 0xd2],             // sub %rdx, %r10 (r10 -= rdx)
         &[0x31, 0xd2],                   // xor %edx, %edx
     ]);
-    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(
         f3.bytes,
         vec![
@@ -1227,7 +1236,7 @@ fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
         &[0x31, 0xc9],             // xor %ecx, %ecx
     ]);
     let f4_before = f4.bytes.clone();
-    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f4.bytes, f4_before);
 
     // 5. Negative: `%rcx` live after `cmp` -> unchanged.
@@ -1236,6 +1245,312 @@ fn x86_peephole_rule_c_folds_mov_mem_into_alu_and_cmp() {
         &[0x48, 0x39, 0xc8],             // cmp %rcx, %rax
     ]);
     let f5_before = f5.bytes.clone();
-    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None).unwrap();
+    optimize_function_fragment(&mut f5, &mut [], Architecture::X86_64, None, None).unwrap();
     assert_eq!(f5.bytes, f5_before);
+}
+
+#[test]
+fn x86_64_spill_reload_disjoint_spill_slot_survives_non_sp_stores_and_vex_ops_while_escaped_local_invalidates()
+ {
+    use machine_code::{
+        FrameUnwindPlan, FunctionTargetFrameLayout, LocalStorageFrameSlot, OutgoingAbiFrameArea,
+        ReturnAddressFrameCustody, StackProbePlan,
+    };
+    use register_model::RegisterViewId;
+    use selected_instructions::LocalStorageSlotId;
+    use semantic_vocabulary::{OperationId, PlaceId};
+
+    let spill_slot_id = LocalStorageSlotId::Structural {
+        operation: OperationId::new(1).unwrap(),
+        place: PlaceId::new(1).unwrap(),
+    };
+    let escaped_slot_id = LocalStorageSlotId::Structural {
+        operation: OperationId::new(2).unwrap(),
+        place: PlaceId::new(2).unwrap(),
+    };
+    let layout = FunctionTargetFrameLayout {
+        machine: MachineId::new(1).unwrap(),
+        contains_call: false,
+        stack_pointer: RegisterViewId(0),
+        pre_call_stack_alignment: 16,
+        frame_size_bytes: 0x40,
+        red_zone_resident_bytes: 0,
+        abi_stack_alignment_bytes: 16,
+        outgoing_abi_area: OutgoingAbiFrameArea {
+            byte_size: 0,
+            shadow_bytes: 0,
+        },
+        local_storage_slots: vec![
+            LocalStorageFrameSlot {
+                id: spill_slot_id,
+                frame_offset_bytes: 0x10,
+                size_bytes: 8,
+                alignment_bytes: 8,
+            },
+            LocalStorageFrameSlot {
+                id: escaped_slot_id,
+                frame_offset_bytes: 0x20,
+                size_bytes: 8,
+                alignment_bytes: 8,
+            },
+        ],
+        stable_address_loans: vec![escaped_slot_id],
+        callee_save_slots: Vec::new(),
+        return_address: ReturnAddressFrameCustody::CallerActivationStack {
+            post_prologue_offset_bytes: 0x40,
+            size_bytes: 8,
+        },
+        stack_probe: StackProbePlan {
+            interval_bytes: 4096,
+            touches: 0,
+        },
+        unwind: FrameUnwindPlan {
+            restores: Vec::new(),
+            released_bytes: 0x40,
+            return_address: ReturnAddressFrameCustody::CallerActivationStack {
+                post_prologue_offset_bytes: 0x40,
+                size_bytes: 8,
+            },
+        },
+    };
+
+    let lea_escaped: &[u8] = &[0x48, 0x8d, 0x74, 0x24, 0x20]; // lea 0x20(%rsp), %rsi
+    let load_spill_rbx: &[u8] = &[0x48, 0x8b, 0x5c, 0x24, 0x10]; // mov 0x10(%rsp), %rbx
+    let load_escaped_r12: &[u8] = &[0x4c, 0x8b, 0x64, 0x24, 0x20]; // mov 0x20(%rsp), %r12
+    let store_non_sp: &[u8] = &[0x48, 0x89, 0x07]; // mov %rax, (%rdi)
+    let vex_alu: &[u8] = &[0xc5, 0xf5, 0xf5, 0xe4]; // vpmaddwd %ymm4, %ymm1, %ymm4
+    let vex_store_non_sp: &[u8] = &[0xc5, 0xfc, 0x11, 0x07]; // vmovups %ymm0, (%rdi)
+
+    let make_row_fam = |id: u32, offset: u64, bytes: &[u8], family: MachineAlternativeFamily| {
+        let mut row = make_row(
+            id,
+            offset,
+            bytes.to_vec(),
+            FunctionFragmentControlProvenance::None,
+        );
+        row.alternative.family = family;
+        row
+    };
+    let insns: &[(&[u8], MachineAlternativeFamily)] = &[
+        (lea_escaped, MachineAlternativeFamily::FrameAddress),
+        (load_spill_rbx, MachineAlternativeFamily::Load64Frame),
+        (load_escaped_r12, MachineAlternativeFamily::Load64Frame),
+        (store_non_sp, MachineAlternativeFamily::Store64),
+        (vex_alu, MachineAlternativeFamily::Load64Frame),
+        (vex_store_non_sp, MachineAlternativeFamily::Load64Frame),
+        (load_spill_rbx, MachineAlternativeFamily::Load64Frame), // redundant! spill slot is non-escaping
+        (load_escaped_r12, MachineAlternativeFamily::Load64Frame), // must stay! escaped local may alias store_non_sp
+    ];
+    let mut bytes = Vec::new();
+    let mut rows = Vec::new();
+    let mut offset = 0u64;
+    for (idx, &(b, fam)) in insns.iter().enumerate() {
+        bytes.extend_from_slice(b);
+        rows.push(make_row_fam(idx as u32, offset, b, fam));
+        offset += b.len() as u64;
+    }
+    let mut fragment = FunctionFragment {
+        machine: MachineId::new(1).unwrap(),
+        attachment: None,
+        provenance: Default::default(),
+        byte_count: offset,
+        bytes,
+        blocks: vec![FunctionFragmentBlockSpan {
+            block: SelectedBlockId(0),
+            offset: 0,
+            byte_count: offset,
+            instructions: rows,
+        }],
+    };
+    let orig = fragment.clone();
+    optimize_function_fragment(
+        &mut fragment,
+        &mut [],
+        Architecture::X86_64,
+        None,
+        Some(&layout),
+    )
+    .unwrap();
+
+    // Non-escaping spill reload at index 6 is eliminated, while escaped local reload at index 7 survives.
+    assert!(
+        fragment.blocks[0].instructions[6].bytes.is_empty(),
+        "expected redundant reload of non-escaping spill slot to be eliminated"
+    );
+    assert_eq!(
+        fragment.blocks[0].instructions[7].bytes, load_escaped_r12,
+        "expected reload of address-taken local slot to be preserved after non-SP store"
+    );
+    assert_eq!(
+        fragment.bytes,
+        replay_optimized_source(&orig, Architecture::X86_64, None, Some(&layout))
+            .unwrap()
+            .bytes
+    );
+}
+
+#[test]
+fn x86_peephole_cfg_live_out_gprs_unlocks_rule_c_and_rule_a_before_conditional_branch() {
+    use machine_code::{
+        FunctionFragmentBranchEvidence, FunctionFragmentConditionalBranchEvidence,
+        FunctionFragmentConditionalBranchPredicate,
+    };
+
+    let build_cfg = |b0_insns: &[&[u8]], b1_insns: &[&[u8]], b2_insns: &[&[u8]]| {
+        let mut bytes = Vec::new();
+        let mut offset = 0u64;
+        let mut next_id = 0u32;
+
+        let mut make_block = |bid: u32,
+                              insns: &[&[u8]],
+                              branch: Option<FunctionFragmentBranchEvidence>,
+                              ends_with_ret: bool| {
+            let block_start = offset;
+            let mut rows = Vec::new();
+            for &b in insns {
+                bytes.extend_from_slice(b);
+                rows.push(make_row(
+                    next_id,
+                    offset,
+                    b.to_vec(),
+                    FunctionFragmentControlProvenance::None,
+                ));
+                offset += b.len() as u64;
+                next_id += 1;
+            }
+            if let Some(br) = branch {
+                let jb: &[u8] = &[0x0f, 0x82, 0, 0, 0, 0];
+                bytes.extend_from_slice(jb);
+                let mut row = make_row(
+                    next_id,
+                    offset,
+                    jb.to_vec(),
+                    FunctionFragmentControlProvenance::None,
+                );
+                row.branch = Some(Box::new(br));
+                rows.push(row);
+                offset += jb.len() as u64;
+                next_id += 1;
+            }
+            if ends_with_ret {
+                let ret: &[u8] = &[0xc3];
+                bytes.extend_from_slice(ret);
+                rows.push(make_row(
+                    next_id,
+                    offset,
+                    ret.to_vec(),
+                    FunctionFragmentControlProvenance::Return {
+                        psi_return_edge: semantic_vocabulary::EdgeId::new(1).unwrap(),
+                    },
+                ));
+                offset += ret.len() as u64;
+                next_id += 1;
+            }
+            FunctionFragmentBlockSpan {
+                block: SelectedBlockId(bid),
+                offset: block_start,
+                byte_count: offset - block_start,
+                instructions: rows,
+            }
+        };
+
+        let cond_br = FunctionFragmentBranchEvidence::Conditional(
+            FunctionFragmentConditionalBranchEvidence {
+                predicate: FunctionFragmentConditionalBranchPredicate::ZeroV1,
+                source_block: SelectedBlockId(0),
+                when_taken_edge: None,
+                when_taken_block: SelectedBlockId(1),
+                when_taken_offset: 0,
+                when_fallthrough_edge: None,
+                when_fallthrough_block: SelectedBlockId(2),
+                when_fallthrough_offset: 0,
+                byte_displacement: 0,
+                decoded_register_reads: Vec::new(),
+                decoded_effects: selected_instructions::MachineEncodedEffects::fallthrough_v1(
+                    Vec::new(),
+                    Vec::new(),
+                ),
+            },
+        );
+        let blocks = vec![
+            make_block(0, b0_insns, Some(cond_br), false),
+            make_block(1, b1_insns, None, true),
+            make_block(2, b2_insns, None, true),
+        ];
+        FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: offset,
+            bytes,
+            blocks,
+        }
+    };
+
+    // 1. Positive (Rule C): `%rax` is overwritten in BOTH Block 1 (`xor %eax, %eax`)
+    //    and Block 2 (`mov 0x20(%rsp), %rax`), so `mov 0x18(%rsp), %rax; cmp %rax, %rcx; jb`
+    //    folds to `cmp 0x18(%rsp), %rcx; jb`.
+    let mut f_pos = build_cfg(
+        &[
+            &[0x48, 0x8b, 0x44, 0x24, 0x18], // mov 0x18(%rsp), %rax
+            &[0x48, 0x39, 0xc1],             // cmp %rax, %rcx (rcx - rax)
+        ],
+        &[&[0x31, 0xc0]],                   // xor %eax, %eax
+        &[&[0x48, 0x8b, 0x44, 0x24, 0x20]], // mov 0x20(%rsp), %rax
+    );
+    let f_pos_orig = f_pos.clone();
+    optimize_function_fragment(&mut f_pos, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f_pos.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f_pos.blocks[0].instructions[1].bytes,
+        vec![0x48, 0x3b, 0x4c, 0x24, 0x18] // cmp 0x18(%rsp), %rcx
+    );
+    assert_eq!(
+        f_pos.bytes,
+        replay_optimized_source(&f_pos_orig, Architecture::X86_64, None, None)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. Positive (Rule A): `lea 0x20(%rdi), %rax; vmovups %ymm0, (%rax); jb`
+    //    folds to `vmovups %ymm0, 0x20(%rdi); jb` when `%rax` is dead in both successors.
+    let mut f_lea = build_cfg(
+        &[
+            &[0x48, 0x8d, 0x47, 0x20], // lea 0x20(%rdi), %rax
+            &[0xc5, 0xfc, 0x11, 0x00], // vmovups %ymm0, (%rax)
+        ],
+        &[&[0x31, 0xc0]], // xor %eax, %eax
+        &[&[0x31, 0xc0]], // xor %eax, %eax
+    );
+    optimize_function_fragment(&mut f_lea, &mut [], Architecture::X86_64, None, None).unwrap();
+    assert!(f_lea.blocks[0].instructions[0].bytes.is_empty());
+    assert_eq!(
+        f_lea.blocks[0].instructions[1].bytes,
+        vec![0xc5, 0xfc, 0x11, 0x47, 0x20] // vmovups %ymm0, 0x20(%rdi)
+    );
+
+    // 3. Negative: `%rax` is READ in Block 1 (`add %rax, %rdx`), so Block 0 MUST NOT fold!
+    let mut f_neg = build_cfg(
+        &[
+            &[0x48, 0x8b, 0x44, 0x24, 0x18], // mov 0x18(%rsp), %rax
+            &[0x48, 0x39, 0xc1],             // cmp %rax, %rcx
+        ],
+        &[&[0x48, 0x01, 0xc2]],             // add %rax, %rdx (reads %rax!)
+        &[&[0x48, 0x8b, 0x44, 0x24, 0x20]], // mov 0x20(%rsp), %rax
+    );
+    let b0_before: Vec<Vec<u8>> = f_neg.blocks[0]
+        .instructions
+        .iter()
+        .map(|r| r.bytes.clone())
+        .collect();
+    optimize_function_fragment(&mut f_neg, &mut [], Architecture::X86_64, None, None).unwrap();
+    let b0_after: Vec<Vec<u8>> = f_neg.blocks[0]
+        .instructions
+        .iter()
+        .map(|r| r.bytes.clone())
+        .collect();
+    assert_eq!(
+        b0_after, b0_before,
+        "expected Rule C not to fold when %rax is live in taken successor"
+    );
 }

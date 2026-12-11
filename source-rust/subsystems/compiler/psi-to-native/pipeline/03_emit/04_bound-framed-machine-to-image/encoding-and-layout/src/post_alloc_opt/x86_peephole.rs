@@ -21,10 +21,13 @@ use super::x86_decode::decode_x86_64;
 use machine_code::FunctionFragmentInstructionSpan;
 
 /// Apply sound local x86-64 peepholes in place across a straight-line region.
+/// `live_gpr_at_end` is a conservative bitmask of GPRs (`0..15`) that may be read
+/// after the end of `region` (including across outgoing CFG edges).
 /// Returns `true` if any instruction bytes were modified or cleared.
 pub(super) fn optimize_x86_64_region(
     region: &mut [FunctionFragmentInstructionSpan],
     flags_dead_at_end: bool,
+    live_gpr_at_end: u16,
 ) -> bool {
     let mut changed = false;
     let len = region.len();
@@ -87,7 +90,7 @@ pub(super) fn optimize_x86_64_region(
         if let Some(j) = next_non_empty(region, i + 1)
             && let Some((tmp, addr)) = match_lea64(&region[i].bytes)
             && tmp != 4
-            && let Some(rewritten) = try_fold_lea_into_mem_op(region, j, tmp, addr)
+            && let Some(rewritten) = try_fold_lea_into_mem_op(region, j, tmp, addr, live_gpr_at_end)
         {
             region[i].bytes.clear();
             region[j].bytes = rewritten;
@@ -128,7 +131,7 @@ pub(super) fn optimize_x86_64_region(
         if let Some(j) = next_non_empty(region, i + 1)
             && let Some(load) = match_mov_mem_to_gpr(&region[i].bytes)
             && load.dst != 4
-            && let Some(rewritten) = try_fold_mov_into_alu_or_cmp(region, j, load)
+            && let Some(rewritten) = try_fold_mov_into_alu_or_cmp(region, j, load, live_gpr_at_end)
         {
             region[i].bytes.clear();
             region[j].bytes = rewritten;
@@ -576,15 +579,16 @@ fn try_fold_lea_into_mem_op(
     j: usize,
     tmp: u8,
     addr: MemAddr,
+    live_gpr_at_end: u16,
 ) -> Option<Vec<u8>> {
     let bytes = &region[j].bytes;
     if bytes.is_empty() {
         return None;
     }
     if matches!(bytes[0], 0xc4 | 0xc5) {
-        return try_fold_lea_into_vex_mem_op(region, j, tmp, addr);
+        return try_fold_lea_into_vex_mem_op(region, j, tmp, addr, live_gpr_at_end);
     }
-    try_fold_lea_into_scalar_mem_op(region, j, tmp, addr)
+    try_fold_lea_into_scalar_mem_op(region, j, tmp, addr, live_gpr_at_end)
 }
 
 fn try_fold_lea_into_vex_mem_op(
@@ -592,6 +596,7 @@ fn try_fold_lea_into_vex_mem_op(
     j: usize,
     tmp: u8,
     addr: MemAddr,
+    live_gpr_at_end: u16,
 ) -> Option<Vec<u8>> {
     let bytes = &region[j].bytes;
     let mut vex = VexPrefix::parse(bytes)?;
@@ -604,7 +609,7 @@ fn try_fold_lea_into_vex_mem_op(
         return None;
     }
     // VEX SIMD memory ops never overwrite GPR `tmp`; require `tmp` dead afterward.
-    if !is_gpr_dead_from(region, j + 1, tmp) {
+    if !is_gpr_dead_from(region, j + 1, tmp, live_gpr_at_end) {
         return None;
     }
     vex.x = addr.rex_x;
@@ -675,6 +680,7 @@ fn try_fold_lea_into_scalar_mem_op(
     j: usize,
     tmp: u8,
     addr: MemAddr,
+    live_gpr_at_end: u16,
 ) -> Option<Vec<u8>> {
     let bytes = &region[j].bytes;
     let mut idx = 0;
@@ -751,7 +757,7 @@ fn try_fold_lea_into_scalar_mem_op(
         return None;
     }
     let tmp_killed_by_self = overwrites_full_reg && reg == tmp;
-    if !tmp_killed_by_self && !is_gpr_dead_from(region, j + 1, tmp) {
+    if !tmp_killed_by_self && !is_gpr_dead_from(region, j + 1, tmp, live_gpr_at_end) {
         return None;
     }
 
@@ -919,6 +925,7 @@ fn try_fold_mov_into_alu_or_cmp(
     region: &[FunctionFragmentInstructionSpan],
     j: usize,
     load: GprMemLoad,
+    live_gpr_at_end: u16,
 ) -> Option<Vec<u8>> {
     let bytes = &region[j].bytes;
     let mut idx = 0;
@@ -978,7 +985,7 @@ fn try_fold_mov_into_alu_or_cmp(
         _ => return None,
     };
 
-    if !is_gpr_dead_from(region, j + 1, load.dst) {
+    if !is_gpr_dead_from(region, j + 1, load.dst, live_gpr_at_end) {
         return None;
     }
 
@@ -997,7 +1004,7 @@ fn try_fold_mov_into_alu_or_cmp(
 
 /// Returns `true` if `bytes` performs a partial (8-bit or 16-bit) GPR write that does
 /// not overwrite all 64 bits of the destination register.
-fn is_partial_gpr_write(bytes: &[u8]) -> bool {
+pub(super) fn is_partial_gpr_write(bytes: &[u8]) -> bool {
     if bytes.is_empty() {
         return false;
     }
@@ -1008,9 +1015,14 @@ fn is_partial_gpr_write(bytes: &[u8]) -> bool {
     matches!(bytes.get(op_idx), Some(0x88 | 0x8a))
 }
 
-/// Returns `true` if GPR `reg` (`0..15`, excluding `%rsp`) is provably overwritten
-/// in full by a later instruction in `region[start..]` before any read or barrier.
-fn is_gpr_dead_from(region: &[FunctionFragmentInstructionSpan], start: usize, reg: u8) -> bool {
+/// Returns `true` if GPR `reg` (`0..15`, excluding `%rsp`) is provably dead from
+/// `region[start..]` onward, taking `live_gpr_at_end` into account at region exit.
+fn is_gpr_dead_from(
+    region: &[FunctionFragmentInstructionSpan],
+    start: usize,
+    reg: u8,
+    live_gpr_at_end: u16,
+) -> bool {
     if reg == 4 {
         return false;
     }
@@ -1040,12 +1052,70 @@ fn is_gpr_dead_from(region: &[FunctionFragmentInstructionSpan], start: usize, re
         }
         return false;
     }
-    false
+    (live_gpr_at_end & reg_bit16) == 0
+}
+
+/// Memory-write classification for recognized VEX SIMD instructions (which never
+/// write GPRs). Used by `spill_reload` to avoid flushing cached spill slots across
+/// VEX SIMD loads, ALU ops, and non-escaping stores.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum VexMemEffect {
+    NoneOrLoad,
+    StoreSp { offset: i64, size: u8 },
+    StoreOther,
+}
+
+/// Classify a recognized VEX SIMD instruction's memory effect (returns `None` for
+/// unrecognized instructions or reg-reg `vmovd`/`vmovq` that touch GPRs).
+pub(super) fn classify_vex_simd_mem(bytes: &[u8]) -> Option<VexMemEffect> {
+    let vex = VexPrefix::parse(bytes)?;
+    let expected_imm = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode)?;
+    let modrm = *bytes.get(vex.modrm_idx)?;
+    if (modrm >> 6) == 3 {
+        if vex.map == 1 && matches!(vex.opcode, 0x6e | 0x7e) {
+            return None;
+        }
+        if vex.modrm_idx + 1 + usize::from(expected_imm) == bytes.len() {
+            return Some(VexMemEffect::NoneOrLoad);
+        }
+        return None;
+    }
+    let (_, addr, end) = MemAddr::parse(bytes, vex.modrm_idx, vex.x, vex.b)?;
+    if end + usize::from(expected_imm) != bytes.len() {
+        return None;
+    }
+    let is_store = match (vex.map, vex.opcode) {
+        (1, 0x11 | 0x13 | 0x17 | 0x29 | 0x7f | 0xd6) => true,
+        (1, 0x7e) if vex.pp == 1 => true,
+        (3, 0x19 | 0x39) => true,
+        _ => false,
+    };
+    if !is_store {
+        return Some(VexMemEffect::NoneOrLoad);
+    }
+    // Check if storing directly to `[rsp + disp]` (no index).
+    if addr.rm_low == 4
+        && let Some(sib) = addr.sib
+        && (sib & 7) == 4
+        && ((sib >> 3) & 7) == 4
+        && addr.rex_b == 0
+        && addr.rex_x == 0
+    {
+        let disp: i64 = match addr.disp_len {
+            0 => 0,
+            1 => i64::from(addr.disp[0] as i8),
+            4 => i64::from(i32::from_le_bytes(addr.disp)),
+            _ => return Some(VexMemEffect::StoreOther),
+        };
+        let size = if vex.l == 1 { 32 } else { 16 };
+        return Some(VexMemEffect::StoreSp { offset: disp, size });
+    }
+    Some(VexMemEffect::StoreOther)
 }
 
 /// Conservatively decode GPR reads for recognized VEX SIMD instructions (which never
 /// write GPRs). Returns `None` for any unrecognized or GPR-writing VEX instruction.
-fn decode_vex_simd_gpr_reads(bytes: &[u8]) -> Option<u16> {
+pub(super) fn decode_vex_simd_gpr_reads(bytes: &[u8]) -> Option<u16> {
     let vex = VexPrefix::parse(bytes)?;
     let expected_imm = vex_simd_mem_op_imm_len(vex.map, vex.pp, vex.opcode)?;
     let modrm = *bytes.get(vex.modrm_idx)?;

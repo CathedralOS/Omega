@@ -86,6 +86,13 @@ pub(super) fn emit_functions(
         .map(|row| (row.machine, row))
         .collect();
     protocol_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
+    let mut frame_by_machine: Vec<_> = program
+        .frame
+        .functions
+        .iter()
+        .map(|row| (row.machine, row))
+        .collect();
+    frame_by_machine.sort_unstable_by_key(|(machine, _)| *machine);
     let mut selected_machines: Vec<_> = selected.functions.iter().map(|f| f.machine).collect();
     selected_machines.sort_unstable();
     selected_machines.dedup();
@@ -135,11 +142,16 @@ pub(super) fn emit_functions(
                 controls,
                 &pgo_profile,
             )?;
+            let frame_layout = frame_by_machine
+                .binary_search_by_key(&function.machine, |(machine, _)| *machine)
+                .ok()
+                .map(|index| frame_by_machine[index].1);
             crate::post_alloc_opt::optimize_function_fragment(
                 &mut fragment,
                 &mut frame.epilogues,
                 selected.target.architecture,
                 Some(&resolved_controls),
+                frame_layout,
             )?;
             let branch_origins = check_branches
                 .then(|| crate::frame_application::branch_origins(&fragment, &resolved_controls));
