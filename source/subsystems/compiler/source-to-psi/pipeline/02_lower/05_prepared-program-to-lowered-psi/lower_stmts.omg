@@ -2299,8 +2299,12 @@ machine lower_nested_record_init(
         let fi: |lcor|::FieldInfo = |llfp|::find_data_field(src, prog, frame.decl_id, pos, |lcor|::tok_len(ts, cur));
         let sub: u64 = |fir|::data_decl_id(fi.type_id);
         let nested: bool = fi.found && sub > 0 && sub < |arena|::MAX_DECLS && !|lcor|::is_sum_decl(prog, sub);
+        // This path writes flattened leaves. A nested invariant needs its
+        // own construction obligation before such a record can descend here.
+        let flat_safe: bool = nested && sub < |arena|::MAX_DECLS && frame.decl_id > 0 && frame.decl_id < |arena|::MAX_DECLS && prog.decls[sub].contract_count == 0
+            && prog.decls[frame.decl_id].contract_count == 0;
         transition {
-            nested && depth < 32 && frame.leaf <= 64 && fi.leaf_slot <= 64 && frame.offset <= 1000000 && fi.byte_off <= 1000000 -> {
+            flat_safe && depth < 32 && frame.leaf <= 64 && fi.leaf_slot <= 64 && frame.offset <= 1000000 && fi.byte_off <= 1000000 -> {
                 let child: NestedRecordFrame = NestedRecordFrame {
                     decl_id: sub,
                     leaf: frame.leaf + fi.leaf_slot,
