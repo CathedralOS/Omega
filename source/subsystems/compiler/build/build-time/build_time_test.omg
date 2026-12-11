@@ -249,7 +249,7 @@ public machine test_projection_widths_finite_family_and_opaque_bindings()
     ];
     require_true(|prj|::project_finite_family_rows(@mis_rows[..]).status == |prj|::PROJ_ERR_FAMILY_MISMATCH);
 
-    // Complete field roster validation.
+    // Complete field roster validation (both small linear and O(F log F) sorted paths).
     let decls: [|prj|::FieldDeclSummary; 2] = [
         |prj|::FieldDeclSummary { name_hash: 1u64, is_erased: false },
         |prj|::FieldDeclSummary { name_hash: 2u64, is_erased: false }
@@ -258,6 +258,37 @@ public machine test_projection_widths_finite_family_and_opaque_bindings()
     let supplied_dup: [u64; 2] = [1u64, 1u64];
     require_true(|prj|::validate_field_roster_projection(@decls[..], @supplied_ok[..]) == |prj|::PROJ_OK);
     require_true(|prj|::validate_field_roster_projection(@decls[..], @supplied_dup[..]) == |prj|::PROJ_ERR_DUPLICATE_FIELD);
+
+    let large_decls: [|prj|::FieldDeclSummary; 6] = [
+        |prj|::FieldDeclSummary { name_hash: 40u64, is_erased: false },
+        |prj|::FieldDeclSummary { name_hash: 10u64, is_erased: false },
+        |prj|::FieldDeclSummary { name_hash: 60u64, is_erased: false },
+        |prj|::FieldDeclSummary { name_hash: 20u64, is_erased: false },
+        |prj|::FieldDeclSummary { name_hash: 50u64, is_erased: false },
+        |prj|::FieldDeclSummary { name_hash: 30u64, is_erased: false }
+    ];
+    let sorted_supplied_ok: [u64; 6] = [10u64, 20u64, 30u64, 40u64, 50u64, 60u64];
+    let sorted_supplied_dup: [u64; 6] = [10u64, 10u64, 30u64, 40u64, 50u64, 60u64];
+    let sorted_supplied_missing: [u64; 6] = [10u64, 20u64, 25u64, 40u64, 50u64, 60u64];
+    let unsorted_supplied: [u64; 6] = [20u64, 10u64, 30u64, 40u64, 50u64, 60u64];
+    require_true(|prj|::validate_sorted_field_roster_projection(@large_decls[..], @sorted_supplied_ok[..]) == |prj|::PROJ_OK);
+    require_true(|prj|::validate_sorted_field_roster_projection(@large_decls[..], @sorted_supplied_dup[..]) == |prj|::PROJ_ERR_DUPLICATE_FIELD);
+    require_true(|prj|::validate_sorted_field_roster_projection(@large_decls[..], @sorted_supplied_missing[..]) == |prj|::PROJ_ERR_MISSING_FIELD);
+    require_true(|prj|::validate_sorted_field_roster_projection(@large_decls[..], @unsorted_supplied[..]) == |prj|::PROJ_ERR_NONCANONICAL_SUPPLIED_FIELDS);
+
+    // Sum case selection & result integer width admission.
+    let case_hashes: [u64; 3] = [100u64, 200u64, 300u64];
+    let selected_case: |prj|::SumCaseSelectionResult = |prj|::select_sum_case_by_name(@case_hashes[..], 200u64);
+    require_true(selected_case.status == |prj|::PROJ_OK && selected_case.case_index == 1u64);
+    require_true(|prj|::select_sum_case_by_name(@case_hashes[..], 999u64).status == |prj|::PROJ_ERR_MISSING_SUM_CASE);
+    let ambiguous_cases: [u64; 3] = [100u64, 200u64, 200u64];
+    require_true(|prj|::select_sum_case_by_name(@ambiguous_cases[..], 200u64).status == |prj|::PROJ_ERR_AMBIGUOUS_SUM_CASE);
+
+    require_true(|prj|::admit_result_integer(true, 64u16, true, true) == |prj|::PROJ_OK);
+    require_true(|prj|::admit_result_integer(false, 128u16, true, true) == |prj|::PROJ_OK);
+    require_true(|prj|::admit_result_integer(true, 128u16, true, true) == |prj|::PROJ_ERR_RESULT_WIDTH);
+    require_true(|prj|::admit_result_integer(true, 64u16, true, false) == |prj|::PROJ_ERR_RESULT_SIGNED_OVERFLOW);
+    require_true(|prj|::admit_result_integer(true, 64u16, false, false) == |prj|::PROJ_ERR_RESULT_UNSIGNED_OVERFLOW);
 
     // Opaque binding canonical lookup and custody verification.
     let bindings: [|prj|::OpaqueBindingSummary; 2] = [
