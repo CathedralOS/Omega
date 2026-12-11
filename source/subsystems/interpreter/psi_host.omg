@@ -1501,39 +1501,13 @@ public machine complete_native_provider_result(
 ) -> u8
     terminates?
 {
-    let frame_index: u64 = request.frame;
-    let operation_index: u64 = request.oidx;
-    transition request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER && !module.build_invocation && module.has_native_provider_calls && request_step != 0
-            && request_step == state.steps && request_step == state.pending_native_provider_step && frame_index < |pw_cod|::PSI_MAX_FRAMES && state.frame_depth == frame_index + 1
-            && operation_index > 0 && operation_index <= module.op_count && operation_index < |pw_cod|::PSI_MAX_OPS {
-        true -> check_pending_site(module, state, frame_index, operation_index, request.cid, result_bytes),
-        _ -> CHK_HOST_DENIED
-    }
-}
-
-machine check_pending_site(
-    module: @|pw_cod|::PsiModule,
-    state: @mutable |pw_cod|::PsiExecState,
-    frame_index: u64,
-    operation_index: u64,
-    import_row: u64,
-    result_bytes: @[u8]
-) -> u8
-    requires frame_index < |pw_cod|::PSI_MAX_FRAMES, operation_index < |pw_cod|::PSI_MAX_OPS
-    terminates?
-{
-    let block_index: u64 = state.frame_blk[frame_index];
-    let program_counter: u64 = state.frame_pc[frame_index];
-    let operation_tag: u8 = module.op_tag[operation_index];
-    let is_call: bool = operation_tag == |pw_cod|::P_OP_CALL || operation_tag == |pw_cod|::P_OP_CALL_UNIT || operation_tag == |pw_cod|::P_OP_BOUND_CALL;
-    transition is_call && import_row > 0 && import_row == (module.op_native_provider_import[operation_index] as u64) && block_index > 0 && block_index < |pw_cod|::PSI_MAX_BLKS
-            && program_counter < |pw_cod|::PSI_MAX_OPS && program_counter < module.blk_op_count[block_index] && module.blk_first_op[block_index] <= operation_index
-            && program_counter == operation_index - module.blk_first_op[block_index] {
+    transition pending_provider_request(module, state, request, request_step) && request.frame < |pw_cod|::PSI_MAX_FRAMES && request.oidx < |pw_cod|::PSI_MAX_OPS {
         true -> {
-            let status: u8 = write_provider_result(module, state, frame_index, operation_index, result_bytes);
-            match status == CHK_HOST_OK {
+            let status: u8 = write_provider_result(module, state, request.frame, request.oidx, result_bytes);
+            let program_counter: u64 = state.frame_pc[request.frame];
+            match status == CHK_HOST_OK && program_counter < |pw_cod|::PSI_MAX_OPS {
                 true -> {
-                    state.frame_pc[frame_index] = program_counter + 1;
+                    state.frame_pc[request.frame] = program_counter + 1;
                     state.pending_native_provider_step = 0;
                 },
                 _ -> {
@@ -1542,6 +1516,166 @@ machine check_pending_site(
             status
         },
         _ -> CHK_HOST_DENIED
+    }
+}
+
+machine pending_provider_request(
+    module: @|pw_cod|::PsiModule,
+    state: @|pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64
+) -> bool
+    terminates?
+{
+    let frame_index: u64 = request.frame;
+    let operation_index: u64 = request.oidx;
+    transition request.status == |pw_cod|::PSI_STEP_NATIVE_PROVIDER && !module.build_invocation && module.has_native_provider_calls && request_step != 0
+            && request_step == state.steps && request_step == state.pending_native_provider_step && frame_index < |pw_cod|::PSI_MAX_FRAMES && state.frame_depth == frame_index + 1
+            && operation_index > 0 && operation_index <= module.op_count && operation_index < |pw_cod|::PSI_MAX_OPS {
+        true -> {
+            let block_index: u64 = state.frame_blk[frame_index];
+            let program_counter: u64 = state.frame_pc[frame_index];
+            let operation_tag: u8 = module.op_tag[operation_index];
+            let is_call: bool = operation_tag == |pw_cod|::P_OP_CALL || operation_tag == |pw_cod|::P_OP_CALL_UNIT || operation_tag == |pw_cod|::P_OP_BOUND_CALL;
+            is_call && request.cid > 0 && request.cid == (module.op_native_provider_import[operation_index] as u64) && block_index > 0 && block_index < |pw_cod|::PSI_MAX_BLKS
+                && program_counter < |pw_cod|::PSI_MAX_OPS && program_counter < module.blk_op_count[block_index] && module.blk_first_op[block_index] <= operation_index
+                && program_counter == operation_index - module.blk_first_op[block_index]
+        },
+        _ -> false
+    }
+}
+
+public const PROVIDER_ARGUMENT_SCALAR: u8 = 1;
+public const PROVIDER_ARGUMENT_AGGREGATE: u8 = 2;
+public const PROVIDER_ARGUMENT_BORROW: u8 = 3;
+
+public data ProviderArgument {
+    status: u8;
+    guest_address: u64;
+}
+
+// The host supplies the argument class and exact extent from the checked
+// calling application. Values are copied into staging, while a borrow reports
+// its original guest home so the worker can preserve that storage's identity.
+public machine read_native_provider_argument(
+    module: @|pw_cod|::PsiModule,
+    state: @|pw_cod|::PsiExecState,
+    request: |pw_cod|::PsiHostStep,
+    request_step: u64,
+    argument_index: u64,
+    argument_class: u8,
+    byte_count: u64,
+    staged_bytes: @mutable [u8]
+) -> ProviderArgument
+    terminates?
+{
+    let refused: ProviderArgument = ProviderArgument { status: CHK_HOST_DENIED, guest_address: 0 };
+    transition pending_provider_request(module, state, request, request_step) && request.frame < |pw_cod|::PSI_MAX_FRAMES && request.oidx < |pw_cod|::PSI_MAX_OPS
+            && byte_count > 0 && byte_count <= |pw_cod|::PSI_MAX_MEM {
+        true -> {
+            let first_argument: u64 = module.op_arg1[request.oidx];
+            transition argument_index < |pw_cod|::PSI_MAX_CALL_ARGS && argument_index < module.op_imm[request.oidx] && first_argument > 0 && first_argument < |pw_cod|::PSI_MAX_CALL_ARGS
+                    && argument_index < |pw_cod|::PSI_MAX_CALL_ARGS - first_argument && first_argument + argument_index <= module.call_arg_count {
+                true -> read_provider_value(state, request.frame, module.call_args[first_argument + argument_index], argument_class, byte_count, staged_bytes),
+                _ -> refused
+            }
+        },
+        _ -> refused
+    }
+}
+
+machine read_provider_value(
+    state: @|pw_cod|::PsiExecState,
+    frame_index: u64,
+    value_id: u64,
+    argument_class: u8,
+    byte_count: u64,
+    staged_bytes: @mutable [u8]
+) -> ProviderArgument
+    requires frame_index < |pw_cod|::PSI_MAX_FRAMES, byte_count > 0, byte_count <= |pw_cod|::PSI_MAX_MEM
+    terminates?
+{
+    let refused: ProviderArgument = ProviderArgument { status: CHK_HOST_DENIED, guest_address: 0 };
+    let available: bool = value_id > 0 && |pw_cod|::slot(state.frame_values[frame_index], value_id, |pw_cod|::PSI_MAX_SLOTS) < |pw_cod|::PSI_MAX_SLOTS;
+    let pointer_kind: u8 = |pw_cod|::get_val_ptr(state, frame_index, value_id);
+    let aggregate_kind: u8 = |pw_cod|::get_val_agg(state, frame_index, value_id);
+    let bits: u64 = |pw_cod|::get_val(state, frame_index, value_id);
+    let active_end: u64 = state.frame_mem_end[frame_index] as u64;
+    transition {
+        !available -> refused,
+        argument_class == PROVIDER_ARGUMENT_SCALAR && pointer_kind == 0 && aggregate_kind == 0 && byte_count <= 8 && byte_count <= staged_bytes.length -> {
+            let observed_width: u64 = |pw_cod|::value_width(state, frame_index, value_id) as u64;
+            transition observed_width == 0 || observed_width == byte_count {
+                true -> {
+                    stage_provider_scalar(bits, staged_bytes, byte_count, 0);
+                    ProviderArgument { status: CHK_HOST_OK, guest_address: 0 }
+                },
+                _ -> refused
+            }
+        },
+        bits < 64 || bits > active_end || byte_count > active_end - bits -> refused,
+        argument_class == PROVIDER_ARGUMENT_AGGREGATE && pointer_kind == 0 && aggregate_kind != 0 && |pw_cod|::get_val_agg_size(state, frame_index, value_id) == byte_count && byte_count <= staged_bytes.length -> {
+            let copied: u64 = |pw_cod|::psi_read_exec_mem(state, bits, byte_count, staged_bytes);
+            match copied == byte_count {
+                true -> ProviderArgument { status: CHK_HOST_OK, guest_address: 0 },
+                _ -> refused
+            }
+        },
+        argument_class == PROVIDER_ARGUMENT_BORROW && pointer_kind == 1 && aggregate_kind == 0 -> {
+            let places: |pw_cod|::FrameWindow = state.frame_places[frame_index];
+            match places.base <= |pw_cod|::PSI_MAX_SLOTS && places.count <= |pw_cod|::PSI_MAX_SLOTS - places.base && has_live_borrow_extent(
+                    state,
+                    bits,
+                    byte_count,
+                    0,
+                    places.base + places.count
+                ) {
+                true -> ProviderArgument { status: CHK_HOST_OK, guest_address: bits },
+                _ -> refused
+            }
+        },
+        _ -> refused
+    }
+}
+
+machine has_live_borrow_extent(
+    state: @|pw_cod|::PsiExecState,
+    borrow_address: u64,
+    borrow_extent: u64,
+    place_index: u64,
+    place_end: u64
+) -> bool
+    terminates?
+{
+    transition place_index < place_end && place_index < |pw_cod|::PSI_MAX_SLOTS {
+        true -> {
+            let place_address: u64 = state.place_offs[place_index] as u64;
+            let place_extent: u64 = state.place_sizes[place_index] as u64;
+            transition {
+                place_address >= 64 && borrow_address >= place_address && borrow_address - place_address <= place_extent && borrow_extent <= place_extent - (borrow_address - place_address) ->
+                    true,
+                _ -> has_live_borrow_extent(state, borrow_address, borrow_extent, place_index + 1, place_end)
+            }
+        },
+        _ -> false
+    }
+}
+
+machine stage_provider_scalar(
+    bits: u64,
+    staged_bytes: @mutable [u8],
+    byte_count: u64,
+    byte_index: u64
+)
+    terminates?
+{
+    transition byte_index < byte_count && byte_index < 8 && byte_index < staged_bytes.length {
+        true -> {
+            staged_bytes[byte_index] = ((bits >>(byte_index * 8)) & 255) as u8;
+            stage_provider_scalar(bits, staged_bytes, byte_count, byte_index + 1)
+        },
+        _ -> {
+        }
     }
 }
 
@@ -1713,29 +1847,6 @@ machine dispatch_host_svc_call(
                 }
             },
             _ -> CHK_HOST_DENIED
-        }
-    }
-
-    machine has_live_borrow_extent(
-        state: @|pw_cod|::PsiExecState,
-        borrow_address: u64,
-        borrow_extent: u64,
-        place_index: u64,
-        place_end: u64
-    ) -> bool
-        terminates?
-    {
-        transition place_index < place_end && place_index < |pw_cod|::PSI_MAX_SLOTS {
-            true -> {
-                let place_address: u64 = state.place_offs[place_index] as u64;
-                let place_extent: u64 = state.place_sizes[place_index] as u64;
-                transition {
-                    place_address >= 64 && borrow_address >= place_address && borrow_address - place_address <= place_extent && borrow_extent <= place_extent - (borrow_address - place_address) ->
-                        true,
-                    _ -> has_live_borrow_extent(state, borrow_address, borrow_extent, place_index + 1, place_end)
-                }
-            },
-            _ -> false
         }
     }
 
