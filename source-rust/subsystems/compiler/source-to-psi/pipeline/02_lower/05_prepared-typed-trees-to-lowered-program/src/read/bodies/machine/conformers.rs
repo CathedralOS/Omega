@@ -274,17 +274,26 @@ impl<'t> Program<'t> {
             id,
             "contract span",
         )?;
-        let authored = |kind| {
-            clauses
-                .iter()
-                .any(|clause| clause.kind == kind && clause.keyword_source_span.is_some())
-        };
-        let requires = !authored(SignatureContractKind::Requires);
-        let ensures = !authored(SignatureContractKind::Ensures);
+        let (mut has_authored_requires, mut has_authored_ensures) = (false, false);
+        for clause in clauses {
+            if clause.keyword_source_span.is_none() {
+                continue;
+            }
+            if clause.kind == SignatureContractKind::Requires {
+                has_authored_requires = true;
+            } else if clause.kind == SignatureContractKind::Ensures {
+                has_authored_ensures = true;
+            }
+            if has_authored_requires && has_authored_ensures {
+                break;
+            }
+        }
+        let requires = !has_authored_requires;
+        let ensures = !has_authored_ensures;
         if !requires && !ensures {
             return Ok(());
         }
-        let (inherited, inherited_names) =
+        let (inherited, mut inherited_names) =
             self.with_boundary_provider_requirement(requirement.symbol, |program| {
                 // The requirement is applied by this machine's implementation and
                 // names its binders; its view is read for this machine.
@@ -329,21 +338,23 @@ impl<'t> Program<'t> {
             signature
                 .termination_premises
                 .extend(inherited.termination_premises);
-            let mut clauses = std::mem::take(&mut signature.requires);
-            clauses.extend(inherited.requires);
-            let mut texts = std::mem::take(&mut names.requires);
-            texts.extend(inherited_names.requires);
-            signature.requires = canonical::clauses(clauses.clone(), Repeated::Merge, id)?;
-            names.requires = signature
-                .requires
-                .iter()
-                .map(|clause| {
-                    let position = clauses.iter().position(|candidate| candidate == clause);
-                    position
-                        .and_then(|position| texts.get(position).cloned())
-                        .unwrap_or_default()
-                })
-                .collect();
+            if !signature.requires.is_empty() || !inherited.requires.is_empty() {
+                let mut clauses = std::mem::take(&mut signature.requires);
+                clauses.extend(inherited.requires);
+                let mut texts = std::mem::take(&mut names.requires);
+                texts.extend(inherited_names.requires);
+                signature.requires = canonical::clauses(clauses.clone(), Repeated::Merge, id)?;
+                names.requires = signature
+                    .requires
+                    .iter()
+                    .map(|clause| {
+                        let position = clauses.iter().position(|candidate| candidate == clause);
+                        position
+                            .and_then(|position| texts.get(position).cloned())
+                            .unwrap_or_default()
+                    })
+                    .collect();
+            }
         }
         if ensures {
             signature
@@ -356,8 +367,8 @@ impl<'t> Program<'t> {
                     names.ensures.push(
                         inherited_names
                             .ensures
-                            .get(position)
-                            .cloned()
+                            .get_mut(position)
+                            .map(std::mem::take)
                             .unwrap_or_default(),
                     );
                 }
@@ -564,7 +575,10 @@ impl<'t> Program<'t> {
         if own.is_empty() != requirement.type_parameters.is_empty() {
             return Err(foreign(id, "type parameter span"));
         }
-        let mut parameters = Vec::new();
+        if !self.rigid && own.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut parameters = Vec::with_capacity(own.len());
         if self.rigid
             && let Some((owner, row)) = self
                 .signature_view_owner
@@ -607,6 +621,9 @@ impl<'t> Program<'t> {
         requirement: &StateSignature,
     ) -> Checked<Vec<(SymbolHandle, TypeReferenceHandle)>> {
         let parameters = self.requirement_parameters(id, requirement)?;
+        if parameters.is_empty() {
+            return Ok(Vec::new());
+        }
         let mut binders = Vec::with_capacity(parameters.len());
         for parameter in parameters {
             if parameter.kind == crate::source_state::data::TypeParameterKind::Type

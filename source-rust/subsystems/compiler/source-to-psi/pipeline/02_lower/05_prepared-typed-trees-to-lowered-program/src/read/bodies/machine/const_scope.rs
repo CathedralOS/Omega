@@ -22,45 +22,55 @@ impl<'t> Program<'t> {
         if self.mathematical && self.in_named_law(machine) {
             parameters.retain(|parameter| !self.mathematical_binder(parameter));
         }
-        for parameter in &parameters {
-            self.prepare_record_parameter(id, machine.symbol, parameter)?;
-        }
-        // A const record parameter, such as `const Algebra: IndexSemiring`,
-        // is no scalar input, but its operations name it in index
-        // expressions like `A * (B + C)`, so it is in scope like a const.
-        let record_binders = parameters
-            .iter()
-            .filter(|parameter| self.record_parameter(parameter.symbol).is_some())
-            .map(|parameter| parameter.symbol)
-            .collect::<Vec<_>>();
-        let binders = parameters
-            .iter()
-            .filter_map(|parameter| match parameter.kind {
-                TypeParameterKind::Const { .. } | TypeParameterKind::Value { .. }
-                    if self.record_parameter(parameter.symbol).is_some() =>
+        let mut record_binders = Vec::new();
+        let mut binders = Vec::new();
+        if !parameters.is_empty() {
+            for parameter in &parameters {
+                self.prepare_record_parameter(id, machine.symbol, parameter)?;
+            }
+            // A const record parameter, such as `const Algebra: IndexSemiring`,
+            // is no scalar input, but its operations name it in index
+            // expressions like `A * (B + C)`, so it is in scope like a const.
+            for parameter in &parameters {
+                if self.record_parameter(parameter.symbol).is_some() {
+                    record_binders.push(parameter.symbol);
+                } else if let TypeParameterKind::Const { type_reference }
+                | TypeParameterKind::Value { type_reference } = parameter.kind
                 {
-                    None
+                    // Skip mathematical data parameters (e.g. `C: Ctx`); they are not
+                    // machine inputs and appear only in family clauses (`families::index_place`).
+                    if !self.names_mathematical_data(id, type_reference) {
+                        binders.push((parameter.symbol, type_reference));
+                    }
                 }
-                TypeParameterKind::Const { type_reference }
-                | TypeParameterKind::Value { type_reference } => {
-                    Some((parameter.symbol, type_reference))
+            }
+        }
+        if !binders.is_empty() {
+            let key = |symbol: SymbolHandle| (symbol.arena_index(), symbol.generation());
+            let mut strictly_sorted = true;
+            let mut previous_key = None;
+            for &(symbol, _) in &binders {
+                if !symbol.is_valid() {
+                    return Err(foreign(id, "invalid or duplicate const binder"));
                 }
-                _ => None,
-            })
-            .collect::<Vec<_>>();
-        // Skip mathematical data parameters (e.g. `C: Ctx`); they are not
-        // machine inputs and appear only in family clauses (`families::index_place`).
-        let mut binders = binders;
-        binders.retain(|(_, type_reference)| !self.names_mathematical_data(id, *type_reference));
-        let mut symbols = binders
-            .iter()
-            .map(|(symbol, _)| *symbol)
-            .collect::<Vec<_>>();
-        symbols.sort_unstable_by_key(|symbol| (symbol.arena_index(), symbol.generation()));
-        if symbols.iter().any(|symbol| !symbol.is_valid())
-            || symbols.windows(2).any(|pair| pair[0] == pair[1])
-        {
-            return Err(foreign(id, "invalid or duplicate const binder"));
+                let current_key = key(symbol);
+                if let Some(prev) = previous_key
+                    && prev >= current_key
+                {
+                    strictly_sorted = false;
+                }
+                previous_key = Some(current_key);
+            }
+            if !strictly_sorted {
+                let mut symbols = binders
+                    .iter()
+                    .map(|(symbol, _)| *symbol)
+                    .collect::<Vec<_>>();
+                symbols.sort_unstable_by_key(|symbol| key(*symbol));
+                if symbols.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(foreign(id, "invalid or duplicate const binder"));
+                }
+            }
         }
         let (prepared, inputs) = self.const_inputs(
             id,
@@ -72,14 +82,16 @@ impl<'t> Program<'t> {
         self.const_scope = inputs;
         // Record these const binders in `source_scope` so record headers keep
         // symbolic array extents without fixing a concrete layout size.
-        let mut source = (*self.source_scope).clone();
-        source.rigid_parameters.extend(
-            self.const_scope
-                .iter()
-                .map(|binding| binding.symbol)
-                .chain(record_binders),
-        );
-        self.source_scope = std::sync::Arc::new(source);
+        if !self.const_scope.is_empty() || !record_binders.is_empty() {
+            let mut source = (*self.source_scope).clone();
+            source.rigid_parameters.extend(
+                self.const_scope
+                    .iter()
+                    .map(|binding| binding.symbol)
+                    .chain(record_binders),
+            );
+            self.source_scope = std::sync::Arc::new(source);
+        }
         Ok(prepared)
     }
 
@@ -140,8 +152,18 @@ impl<'t> Program<'t> {
         use crate::body::FormalValueShape;
 
         let typed = self.typed;
-        let mut scope = self.scope.clone();
-        scope.sort_unstable_by_key(|(symbol, _)| (symbol.arena_index(), symbol.generation()));
+        let mut scope = if self.scope.is_empty() {
+            Vec::new()
+        } else {
+            let mut scope = self.scope.clone();
+            if scope.len() > 1 {
+                scope.sort_unstable_by_key(|(symbol, _)| {
+                    (symbol.arena_index(), symbol.generation())
+                });
+            }
+            scope
+        };
+        let scope = scope.as_mut_slice();
         let mut shapes = Vec::with_capacity(formals.len() + binders.len() + extra_scalar_binders);
         for formal in formals {
             let (shape_type, borrowed) = match formal.type_reference.is_valid().then(|| {
@@ -164,7 +186,7 @@ impl<'t> Program<'t> {
                     .declared()
                     .is_some()
             } else {
-                self.declared_value_shape(id, shape_type, &scope)?
+                self.declared_value_shape(id, shape_type, scope)?
             };
             shapes.push(FormalValueShape {
                 declared,
@@ -174,7 +196,7 @@ impl<'t> Program<'t> {
         }
         for (_, type_reference) in binders {
             shapes.push(FormalValueShape {
-                declared: self.declared_value_shape(id, *type_reference, &scope)?,
+                declared: self.declared_value_shape(id, *type_reference, scope)?,
                 erased: false,
                 borrowed: false,
             });
@@ -191,33 +213,37 @@ impl<'t> Program<'t> {
                 typed.type_reference_table.type_reference(return_type),
                 TypeReferenceNode::Unit
             );
-        let result = result && self.declared_value_shape(id, return_type, &scope)?;
+        let result = result && self.declared_value_shape(id, return_type, scope)?;
         let values = crate::body::formal_value_ids(shapes.iter().copied(), result);
         let mut inputs = Vec::new();
-        for (position, (symbol, type_reference)) in binders.iter().enumerate() {
-            // Add only direct scalar binders here; width-dependent integer
-            // types are read later, and array extents require a closed type.
-            if !shapes[formals.len() + position].declared
-                || !matches!(
-                    typed.type_reference_table.type_reference(*type_reference),
-                    TypeReferenceNode::Named { .. }
-                )
-            {
-                continue;
+        if !binders.is_empty() {
+            for (position, (symbol, type_reference)) in binders.iter().enumerate() {
+                // Add only direct scalar binders here; width-dependent integer
+                // types are read later, and array extents require a closed type.
+                if !shapes[formals.len() + position].declared
+                    || !matches!(
+                        typed.type_reference_table.type_reference(*type_reference),
+                        TypeReferenceNode::Named { .. }
+                    )
+                {
+                    continue;
+                }
+                let scalar_type = self.scalar_type(id, *type_reference)?;
+                let value = values[formals.len() + position]
+                    .expect("declared non-erased const binder allocates an input identity");
+                inputs.push(crate::read::ConstBinding {
+                    symbol: *symbol,
+                    owner: id,
+                    value,
+                    scalar_type,
+                });
             }
-            let scalar_type = self.scalar_type(id, *type_reference)?;
-            let value = values[formals.len() + position]
-                .expect("declared non-erased const binder allocates an input identity");
-            inputs.push(crate::read::ConstBinding {
-                symbol: *symbol,
-                owner: id,
-                value,
-                scalar_type,
-            });
+            if inputs.len() > 1 {
+                inputs.sort_unstable_by_key(|binding| {
+                    (binding.symbol.arena_index(), binding.symbol.generation())
+                });
+            }
         }
-        inputs.sort_unstable_by_key(|binding| {
-            (binding.symbol.arena_index(), binding.symbol.generation())
-        });
         Ok((
             PreparedFormalValues {
                 shapes,
@@ -353,6 +379,9 @@ impl<'t> Program<'t> {
         id: MachineId,
         machine: &Machine,
     ) -> Checked<()> {
+        if machine.declared_type_equations.is_empty() {
+            return Ok(());
+        }
         let typed = self.typed;
         let mut definitions = Vec::with_capacity(machine.declared_type_equations.len());
         for equation in typed
@@ -385,19 +414,24 @@ impl<'t> Program<'t> {
                 definitions.push((*symbol, equation.definition));
             }
         }
+        if definitions.is_empty() {
+            return Ok(());
+        }
         let key = |symbol: SymbolHandle| (symbol.generation(), symbol.arena_index());
         let mut targets = definitions
             .iter()
             .enumerate()
             .map(|(index, (symbol, _))| (key(*symbol), index))
             .collect::<Vec<_>>();
-        targets.sort_unstable_by_key(|row| row.0);
-        if targets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-            return Err(crate::reject(
-                id,
-                self.declared_at(machine.symbol),
-                "a structural binder has more than one definition",
-            ));
+        if targets.len() > 1 {
+            targets.sort_unstable_by_key(|row| row.0);
+            if targets.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(crate::reject(
+                    id,
+                    self.declared_at(machine.symbol),
+                    "a structural binder has more than one definition",
+                ));
+            }
         }
         let mut states = vec![0u8; definitions.len()];
         let mut order = Vec::with_capacity(definitions.len());
