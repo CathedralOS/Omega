@@ -1,0 +1,8 @@
+use declaration_foundations_test.omg as dftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_declaration_foundations" };
+    _ = builder.tests.group::<|dftest|::DeclarationFoundationsTests::run>();
+}
