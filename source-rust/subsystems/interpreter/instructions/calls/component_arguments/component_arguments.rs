@@ -1,5 +1,5 @@
 use crate::engine::custody::validate_boundary_requirements;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use semantic_vocabulary::{BlockId, ClaimId, MachineId, PlaceId};
 use terminal_psi::{
@@ -482,7 +482,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                 .values()
                 .any(|binding| binding.access() == StructuralAccess::MutableBorrow))
         .then(crate::storage::scalar_storage::ScalarLoanScope::new);
-        let mut scalar_views = BTreeMap::new();
+        let mut scalar_views = Vec::new();
         let scalar_arguments = scalar_arguments
             .into_iter()
             .map(|argument| {

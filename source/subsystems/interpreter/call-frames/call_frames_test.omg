@@ -179,6 +179,17 @@ machine test_component_scalar_loans_and_addresses()
     // Conflicting address for existing key fails cleanly.
     let bad: |csa|::AddrInsertOutcome = |csa|::insert_borrowed_address(i2.map, 10u64, 8192u64);
     assert_true(bad.status == |csa|::ADDR_CONFLICT);
+
+    // Aligned destination-leaf lookup hits in O(1); reordered falls back to binary search.
+    let sorted_keys: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
+    let hit_fast: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 2u64, 30u64);
+    assert_true(hit_fast.matched && hit_fast.slot == 2u64 && hit_fast.aligned_fast_hit);
+
+    let hit_bsearch: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 0u64, 40u64);
+    assert_true(hit_bsearch.matched && hit_bsearch.slot == 3u64 && !hit_bsearch.aligned_fast_hit);
+
+    let miss: |csa|::LeafDestinationLookup = |csa|::lookup_sorted_destination_leaf(@sorted_keys[..], 4u64, 1u64, 25u64);
+    assert_true(!miss.matched);
 }
 
 machine test_call_arguments_element_views_and_component_references()

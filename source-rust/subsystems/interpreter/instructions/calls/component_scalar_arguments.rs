@@ -7,7 +7,6 @@ use crate::storage::scalar_storage::{ScalarCell, ScalarLoanAccess, ScalarLoanSco
 use crate::storage::storage_addresses::{ScalarStorageAddress, ScalarStorageAddressKey};
 use crate::storage::structural_storage::contents::{self, StorageLeafKind};
 use semantic_vocabulary::{CanonicalStructuralPathSegment, ScalarType, StructuralTypeId};
-use std::collections::BTreeMap;
 use terminal_psi::{StructuralAccess, StructuralFieldType};
 
 pub(crate) struct PreparedScalarArgument {
@@ -179,24 +178,32 @@ impl PreparedScalarArgument {
         self,
         source: &mut TerminalExecution<'_>,
         lifetime: &ScalarLoanScope,
-        views: &mut BTreeMap<ScalarStorageAddressKey, (ScalarLoanAccess, ScalarCell)>,
+        views: &mut Vec<(ScalarStorageAddressKey, ScalarLoanAccess, ScalarCell)>,
     ) -> Result<LentScalarArgument, TerminalInterpretError> {
         let mut cells = Vec::with_capacity(self.cells.len());
         for prepared in self.cells {
             let access = prepared.loan_access(self.access);
-            let borrowed = if let Some((prior, previous)) = views.get(&prepared.source) {
-                if !access.may_alias(*prior) {
-                    return Err(TerminalInterpretError::UnsupportedSemanticVariant(
-                        "component inputs overlap an exclusive scalar home",
-                    ));
-                }
-                previous.clone()
-            } else {
-                let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
-                let borrowed = lifetime.lend(original, access)?;
-                views.insert(prepared.source.clone(), (access, borrowed.clone()));
-                borrowed
-            };
+            let borrowed =
+                match views.binary_search_by(|(candidate, _, _)| candidate.cmp(&prepared.source)) {
+                    Ok(position) => {
+                        let (_, prior, previous) = &views[position];
+                        if !access.may_alias(*prior) {
+                            return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                                "component inputs overlap an exclusive scalar home",
+                            ));
+                        }
+                        previous.clone()
+                    }
+                    Err(position) => {
+                        let original = cell_mut(source, &prepared.source)?.ok_or(malformed())?;
+                        let borrowed = lifetime.lend(original, access)?;
+                        views.insert(
+                            position,
+                            (prepared.source.clone(), access, borrowed.clone()),
+                        );
+                        borrowed
+                    }
+                };
             cells.push((prepared, borrowed));
         }
         Ok(LentScalarArgument {
@@ -227,21 +234,45 @@ impl LentScalarArgument {
         {
             return Err(reject());
         }
-        let mut destinations = BTreeMap::new();
+        let mut destinations: Vec<(Vec<CanonicalStructuralPathSegment>, Option<StorageLeafKind>)> =
+            Vec::with_capacity(description.leaves.len());
         for leaf in description.leaves {
-            if destinations.insert(leaf.path, leaf.kind).is_some() {
-                return Err(malformed());
+            if destinations
+                .last()
+                .is_none_or(|(last, _)| last.as_slice() < leaf.path.as_slice())
+            {
+                destinations.push((leaf.path, Some(leaf.kind)));
+            } else {
+                match destinations.binary_search_by(|(candidate, _)| {
+                    candidate.as_slice().cmp(leaf.path.as_slice())
+                }) {
+                    Ok(_) => return Err(malformed()),
+                    Err(position) => destinations.insert(position, (leaf.path, Some(leaf.kind))),
+                }
             }
         }
         let mut bindings = Vec::with_capacity(self.cells.len());
-        let mut addresses = BTreeMap::new();
-        for (prepared, original) in &self.cells {
+        let mut addresses: Vec<(ScalarStorageAddressKey, ScalarStorageAddress)> =
+            Vec::with_capacity(self.cells.len());
+        for (cell_index, (prepared, original)) in self.cells.iter().enumerate() {
+            let destination_slot = if destinations
+                .get(cell_index)
+                .is_some_and(|(candidate, _)| candidate.as_slice() == prepared.path.as_slice())
+            {
+                Some(cell_index)
+            } else {
+                destinations
+                    .binary_search_by(|(candidate, _)| {
+                        candidate.as_slice().cmp(prepared.path.as_slice())
+                    })
+                    .ok()
+            };
             let Some(StorageLeafKind::Scalar {
                 destination,
                 scalar,
                 restriction,
                 stored_scalar,
-            }) = destinations.remove(&prepared.path)
+            }) = destination_slot.and_then(|slot| destinations[slot].1.take())
             else {
                 return Err(reject());
             };
@@ -292,7 +323,7 @@ impl LentScalarArgument {
                 insert_address(&mut addresses, key, &prepared.address)?;
             }
         }
-        if !destinations.is_empty() {
+        if destinations.iter().any(|(_, kind)| kind.is_some()) {
             return Err(malformed());
         }
         for (key, address) in &addresses {
@@ -326,18 +357,22 @@ impl LentScalarArgument {
 }
 
 fn insert_address(
-    addresses: &mut BTreeMap<ScalarStorageAddressKey, ScalarStorageAddress>,
+    addresses: &mut Vec<(ScalarStorageAddressKey, ScalarStorageAddress)>,
     key: ScalarStorageAddressKey,
     original: &ScalarStorageAddress,
 ) -> Result<(), TerminalInterpretError> {
-    match addresses.entry(key) {
-        std::collections::btree_map::Entry::Occupied(entry) => {
-            if entry.get() != original {
+    if addresses.last().is_none_or(|(last, _)| last < &key) {
+        addresses.push((key, original.clone()));
+        return Ok(());
+    }
+    match addresses.binary_search_by(|(candidate, _)| candidate.cmp(&key)) {
+        Ok(position) => {
+            if &addresses[position].1 != original {
                 return Err(malformed());
             }
         }
-        std::collections::btree_map::Entry::Vacant(entry) => {
-            entry.insert(original.clone());
+        Err(position) => {
+            addresses.insert(position, (key, original.clone()));
         }
     }
     Ok(())
