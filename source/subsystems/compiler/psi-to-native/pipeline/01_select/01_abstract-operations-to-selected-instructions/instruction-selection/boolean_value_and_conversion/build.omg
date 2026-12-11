@@ -1,0 +1,8 @@
+use boolean_value_and_conversion_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "boolean_value_and_conversion" };
+    _ = builder.tests.group::<|tests|::BooleanValueAndConversionTests::run>();
+}
