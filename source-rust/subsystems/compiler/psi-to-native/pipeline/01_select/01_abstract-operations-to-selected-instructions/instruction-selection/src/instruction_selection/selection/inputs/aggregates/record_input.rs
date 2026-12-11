@@ -174,6 +174,30 @@ pub(crate) fn field_shape(
             }
         }
         RecordFieldValue::Structural(argument) => {
+            if let Some(cell) = operand_type.atomic_cell_type() {
+                let declarations = source.geometry();
+                let carrier =
+                    terminal_semantics::inline_carrier_declaration(declarations.iter(), expected)?;
+                if carrier.shape != StructuralTypeShape::AtomicCell(cell)
+                    || matches!(
+                        expected.storage,
+                        Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(_))
+                    )
+                {
+                    return None;
+                }
+                let shape = structural_operand_shape(
+                    source,
+                    parent,
+                    argument,
+                    &StructuralFieldType::Structural(carrier.id),
+                )?;
+                return (shape
+                    == declarations
+                        .field_storage_shape(expected, parent.structural_type)
+                        .ok()?)
+                .then_some(shape);
+            }
             structural_operand_shape(source, parent, argument, operand_type)
         }
     }
