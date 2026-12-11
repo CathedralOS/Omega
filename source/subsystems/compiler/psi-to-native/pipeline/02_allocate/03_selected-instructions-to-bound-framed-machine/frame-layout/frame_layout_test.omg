@@ -3,8 +3,7 @@ use frame_layout.omg as fl;
 
 public trait FrameLayoutTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -70,7 +69,6 @@ machine assert_eq_u8(
 public machine test_callee_save_storage_derivation()
     satisfies FrameLayoutTests::run
     crashes? Trap
-    terminates?
 {
     // 3 catalog groups:
     //   group 0 (GPR rbx, 8 bytes align 8): units [3]
@@ -134,7 +132,6 @@ public machine test_callee_save_storage_derivation()
 public machine test_sysv_amd64_red_zone_and_call_frames()
     satisfies FrameLayoutTests::run
     crashes? Trap
-    terminates?
 {
     let sysv: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
         abi: |fl|::ABI_SYSV_AMD64,
@@ -230,7 +227,6 @@ public machine test_sysv_amd64_red_zone_and_call_frames()
 public machine test_microsoft_x64_shadow_and_stack_probe()
     satisfies FrameLayoutTests::run
     crashes? Trap
-    terminates?
 {
     let win64: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
         abi: |fl|::ABI_MICROSOFT_X64,
@@ -327,7 +323,6 @@ public machine test_microsoft_x64_shadow_and_stack_probe()
 public machine test_arm64_link_register_and_low_preservation()
     satisfies FrameLayoutTests::run
     crashes? Trap
-    terminates?
 {
     let arm64: |fl|::TargetFrameContract = |fl|::TargetFrameContract {
         abi: |fl|::ABI_AAPCS64,

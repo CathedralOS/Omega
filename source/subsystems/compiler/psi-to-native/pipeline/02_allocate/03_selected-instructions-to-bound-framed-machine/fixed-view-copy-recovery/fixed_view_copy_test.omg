@@ -2,8 +2,7 @@ use fixed_view_copy.omg as fvc;
 
 public trait FixedViewCopyRecoveryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_derive_boundaries_source_start_incoming_and_incompatible()
     satisfies FixedViewCopyRecoveryTests::run
     crashes? Trap
-    terminates?
 {
     // Fragment 0 (block 1): SourceRangeStartV1 (seg 0, domain 10, view 1) -> closing home for block 1.
     // Fragment 1 (block 2): IncomingSourceEdgeV1 from block 1 (seg 1, domain 10, view 1), followed by
@@ -120,7 +118,6 @@ public machine test_derive_boundaries_source_start_incoming_and_incompatible()
 public machine test_copy_emissions_shared_exit_vs_individual_fallback()
     satisfies FixedViewCopyRecoveryTests::run
     crashes? Trap
-    terminates?
 {
     // Group A (vreg 1, seg 0, view 1->2): 2 members sharing exit (block 1, term 50) => 1 shared emission.
     // Group B (vreg 2, seg 0, view 3->4): 2 members with mismatched exits (block 1 vs block 2) => 2 individual emissions.
@@ -201,7 +198,6 @@ public machine test_copy_emissions_shared_exit_vs_individual_fallback()
 public machine test_destination_uniqueness_accepts_distinct_and_rejects_duplicate()
     satisfies FixedViewCopyRecoveryTests::run
     crashes? Trap
-    terminates?
 {
     let b1: |fvc|::AuthenticatedBoundary = |fvc|::AuthenticatedBoundary {
         virtual_register: 1u32,

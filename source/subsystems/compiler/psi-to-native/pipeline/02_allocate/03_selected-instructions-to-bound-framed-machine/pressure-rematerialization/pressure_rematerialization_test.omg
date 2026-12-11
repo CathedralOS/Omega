@@ -5,8 +5,7 @@ use application.omg as ap;
 
 public trait Stage03PressureRematerializationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -28,7 +27,6 @@ machine assert_true(
 public machine test_dense_instruction_id_bitset_validation()
     satisfies Stage03PressureRematerializationTests::run
     crashes? Trap
-    terminates?
 {
     mutable seen: [u64; 2] = [0u64, 0u64];
     let perm_ok: [u64; 5] = [3u64, 0u64, 4u64, 1u64, 2u64];
@@ -50,7 +48,6 @@ public machine test_dense_instruction_id_bitset_validation()
 public machine test_candidate_action_policy_arity_and_validation()
     satisfies Stage03PressureRematerializationTests::run
     crashes? Trap
-    terminates?
 {
     let future_uses: [|cs|::FutureUseRow; 2] = [
         |cs|::FutureUseRow {
@@ -128,7 +125,6 @@ public machine test_candidate_action_policy_arity_and_validation()
 public machine test_apply_rewrites_shifts_settlements_and_inserts()
     satisfies Stage03PressureRematerializationTests::run
     crashes? Trap
-    terminates?
 {
     let future_uses: [|cs|::FutureUseRow; 2] = [
         |cs|::FutureUseRow {
@@ -223,7 +219,6 @@ public machine test_apply_rewrites_shifts_settlements_and_inserts()
 public machine test_terminator_apply_and_work_budget()
     satisfies Stage03PressureRematerializationTests::run
     crashes? Trap
-    terminates?
 {
     let future_uses: [|cs|::FutureUseRow; 1] = [|cs|::FutureUseRow { block_id: 1u64, point: 20u64, instruction_id: 9u64, operand_slot: 0u64 }];
     let action: |cs|::DerivedAction = |cs|::DerivedAction {

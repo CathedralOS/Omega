@@ -233,30 +233,25 @@ impl BlockSettlements {
             };
         }
         let block_count = function.blocks.len();
-        let mut counts = vec![0usize; block_count];
-        let mut total = 0usize;
+        let mut offsets = vec![0usize; block_count + 1];
         for settlement in &function.boundary_settlements {
             if let Some(block_index) = block_index_by_id(&function.blocks, settlement.block) {
-                counts[block_index] += 1;
-                total += 1;
+                offsets[block_index + 1] += 1;
             }
         }
-        let mut offsets = Vec::with_capacity(block_count + 1);
-        let mut cursor = 0usize;
-        for count in &counts {
-            offsets.push(cursor);
-            cursor += *count;
+        for block_index in 0..block_count {
+            offsets[block_index + 1] += offsets[block_index];
         }
-        offsets.push(cursor);
-        let mut next_pos = offsets[..block_count].to_vec();
-        let mut indices = vec![0usize; total];
+        let mut indices = vec![0usize; offsets[block_count]];
         for (settlement_index, settlement) in function.boundary_settlements.iter().enumerate() {
             if let Some(block_index) = block_index_by_id(&function.blocks, settlement.block) {
-                let slot = next_pos[block_index];
+                let slot = offsets[block_index];
                 indices[slot] = settlement_index;
-                next_pos[block_index] = slot + 1;
+                offsets[block_index] = slot + 1;
             }
         }
+        offsets.copy_within(0..block_count, 1);
+        offsets[0] = 0;
         Self { offsets, indices }
     }
 

@@ -6,8 +6,7 @@ use rewrite_and_before_use.omg as rw;
 
 public trait Stage03RuntimeSplitTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -29,7 +28,6 @@ machine assert_true(
 public machine test_def_split_admission_payload_and_structural_rejection()
     satisfies Stage03RuntimeSplitTests::run
     crashes? Trap
-    terminates?
 {
     let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
         available: true,
@@ -161,7 +159,6 @@ public machine test_def_split_admission_payload_and_structural_rejection()
 public machine test_def_split_dominance_and_edge_parameter_rejection()
     satisfies Stage03RuntimeSplitTests::run
     crashes? Trap
-    terminates?
 {
     let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
         available: true,
@@ -257,7 +254,6 @@ public machine test_def_split_dominance_and_edge_parameter_rejection()
 public machine test_def_split_rewrite_and_settlement_shift()
     satisfies Stage03RuntimeSplitTests::run
     crashes? Trap
-    terminates?
 {
     let admitted: |ad|::SplitAdmissionResult = |ad|::SplitAdmissionResult {
         status: |ad|::SPLIT_OK,
@@ -342,7 +338,6 @@ public machine test_def_split_rewrite_and_settlement_shift()
 public machine test_before_fixed_use_split_and_tied_rejection()
     satisfies Stage03RuntimeSplitTests::run
     crashes? Trap
-    terminates?
 {
     let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
         available: true,

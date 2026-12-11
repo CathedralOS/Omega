@@ -4,8 +4,7 @@ use uses.omg as u;
 
 public trait RuntimeSpillRecoveryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -31,7 +30,6 @@ machine require_true(
 public machine test_candidates_loop_weights_and_neighbors()
     satisfies RuntimeSpillRecoveryTests::run
     crashes? Trap
-    terminates?
 {
     // Loop depth weights: depth 0 -> 0, depth 1 -> 1, depth 2 -> 8, depth 3 -> 64, clamped at depth 17 -> 2^48.
     require_true(|cand|::loop_depth_weight(0u32) == 0u64);
@@ -84,7 +82,6 @@ public machine test_candidates_loop_weights_and_neighbors()
 public machine test_spill_widths_and_established_stores()
     satisfies RuntimeSpillRecoveryTests::run
     crashes? Trap
-    terminates?
 {
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 64u16) == |u|::SPILL_WIDTH_WORD);
     require_true(|u|::classify_spill_width(|cand|::SCALAR_INTEGER, 128u16) == |u|::SPILL_WIDTH_PACKED128);

@@ -2,8 +2,7 @@ use ipra.omg;
 
 public trait AllocateIpraTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_call_graph_tarjan_order_and_eligibility()
     satisfies AllocateIpraTests::run
     crashes? Trap
-    terminates?
 {
     // Nodes:
     // 0: caller -> 1
@@ -86,7 +84,6 @@ public machine test_call_graph_tarjan_order_and_eligibility()
 public machine test_record_function_exact_clobbers_and_callee_saved_subtraction()
     satisfies AllocateIpraTests::run
     crashes? Trap
-    terminates?
 {
     // Allocatable units: 0, 1, 2, 3, 16, 17, 64; Flags (non-allocatable): 70.
     // Callee-saved: 3 and 64. Frame scratch (e.g. AArch64 x16/x17): 16, 17.
@@ -132,7 +129,6 @@ public machine test_record_function_exact_clobbers_and_callee_saved_subtraction(
 public machine test_refine_caller_legality_filters_candidates_with_soundness_guard()
     satisfies AllocateIpraTests::run
     crashes? Trap
-    terminates?
 {
     let alloc: |ipra|::UnitMask128 = |ipra|::unit_mask_insert(|ipra|::unit_mask_insert(|ipra|::unit_mask_single(0u16), 1u16), 2u16);
     let eff: |ipra|::UnitMask128 = |ipra|::effective_call_site_clobbers(

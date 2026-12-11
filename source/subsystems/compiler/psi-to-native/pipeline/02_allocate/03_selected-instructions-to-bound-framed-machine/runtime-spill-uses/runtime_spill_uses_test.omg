@@ -2,8 +2,7 @@ use runtime_spill_uses.omg as u;
 
 public trait RuntimeSpillUsesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -23,7 +22,6 @@ machine require_ok(
 public machine test_operand_scan_usedef_conflict_and_established_store()
     satisfies RuntimeSpillUsesTests::run
     crashes? Trap
-    terminates?
 {
     // Valid UseDef followed by no duplicate Def succeeds and records both redef and usedef.
     let ok_usedef: [|u|::OperandEvent; 1] = [|u|::OperandEvent { inst_idx: 3u64, operand_idx: 0u16, access: |u|::ACCESS_USE_DEF, matches_victim_class: true, is_primary_def: false, is_established_store: false, is_valid_established_store_kind: false, is_fixed_view: false, has_tied_to: false, is_early_clobber: false, has_tied_def_early_clobber_with_co_use: false, has_invalid_tied_def: false }];
@@ -65,7 +63,6 @@ public machine test_operand_scan_usedef_conflict_and_established_store()
 public machine test_dedicated_early_clobber_tie_detection()
     satisfies RuntimeSpillUsesTests::run
     crashes? Trap
-    terminates?
 {
     let tied_use: [|u|::OperandEvent; 2] = [
         |u|::OperandEvent {
@@ -106,7 +103,6 @@ public machine test_dedicated_early_clobber_tie_detection()
 public machine test_post_def_use_retention_along_shared_span()
     satisfies RuntimeSpillUsesTests::run
     crashes? Trap
-    terminates?
 {
     // Def at 0, immediate use at 1 (1 op), subsequent unpinned uses at 3 (1 op), 5 (1 op), 8 (1 op).
     // Span close at 6 blocks inst 8, and total_reloaded_uses = 4 leaves 1 reloaded use!
