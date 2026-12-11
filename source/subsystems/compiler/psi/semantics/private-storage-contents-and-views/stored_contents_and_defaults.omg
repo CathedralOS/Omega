@@ -1,0 +1,255 @@
+// 1:1 port of private-cell `Stored` contents, `FieldDefault`, case admission,
+// uniform scalar reads, branch-filtered alternatives, and CAS observation effects
+// (source-rust/.../storage/synchronization/private_cells/storage/contents.rs).
+
+public const FILL_ZERO: u64 = 0u64;
+public const FILL_INCOMING: u64 = 1u64;
+public const FILL_PENDING_PROVIDER: u64 = 2u64;
+public const FILL_PENDING_OR_ZERO: u64 = 3u64;
+public const FILL_UNKNOWN: u64 = 4u64;
+
+public const STORED_UNIFORM: u64 = 0u64;
+public const STORED_SCALAR: u64 = 1u64;
+public const STORED_ALTERNATIVES: u64 = 2u64;
+public const STORED_AGGREGATE: u64 = 3u64;
+public const STORED_UNKNOWN: u64 = 4u64;
+
+public const CAS_UNCHANGED: u64 = 0u64;
+public const CAS_REPLACE: u64 = 1u64;
+public const CAS_APPLY_UPDATE: u64 = 2u64;
+public const CAS_UNKNOWN: u64 = 3u64;
+
+public data StoredFillSpec [copy] {
+    kind: u64;
+    fill: u64;
+    pending_provider: bool;
+    alt_count: u64;
+    first_is_zero: bool;
+}
+
+public data AltRow [copy] {
+    is_zero: bool;
+    val: u64;
+    compatible_with_path: bool;
+}
+
+public data ScalarReadRes [copy] {
+    has_scalar: bool;
+    val: u64;
+}
+
+public data UnderRes [copy] {
+    became_unknown: bool;
+    kept_count: u64;
+}
+
+machine is_zero_or_pending_fill(
+    f: u64
+) -> bool {
+    f == FILL_ZERO || f == FILL_PENDING_PROVIDER || f == FILL_PENDING_OR_ZERO
+}
+
+/// 1:1 port of `FieldDefault::join`.
+public machine field_default_join(
+    left: u64,
+    right: u64
+) -> u64 {
+    transition (left == right) {
+        true -> left,
+        false -> {
+            transition (is_zero_or_pending_fill(left) && is_zero_or_pending_fill(right)) {
+                true -> FILL_PENDING_OR_ZERO,
+                false -> FILL_UNKNOWN
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Stored::fill`.
+public machine stored_fill(
+    spec: StoredFillSpec
+) -> u64 {
+    transition (spec.kind == STORED_UNIFORM || spec.kind == STORED_AGGREGATE) {
+        true -> spec.fill,
+        false -> {
+            transition (spec.kind == STORED_ALTERNATIVES && spec.pending_provider && spec.alt_count == 1u64 && spec.first_is_zero) {
+                true -> FILL_PENDING_OR_ZERO,
+                false -> FILL_UNKNOWN
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Stored::includes_pending_provider`.
+public machine stored_includes_pending_provider(
+    spec: StoredFillSpec
+) -> bool {
+    (spec.kind == STORED_UNIFORM && (spec.fill == FILL_PENDING_PROVIDER || spec.fill == FILL_PENDING_OR_ZERO)) || (spec.kind == STORED_ALTERNATIVES
+        && spec.pending_provider)
+}
+
+/// 1:1 port of case admission check in `Stored::join_with`.
+public machine case_key_admitted(
+    is_case_key: bool,
+    key_case_tag: u64,
+    tags: @[u64]
+) -> bool {
+    transition (!is_case_key || tags.length == 0u64) {
+        true -> true,
+        false -> contains_tag_loop(tags, 0u64, key_case_tag)
+    }
+}
+
+machine contains_tag_loop(
+    tags: @[u64],
+    idx: u64,
+    target: u64
+) -> bool
+    requires idx <= tags.length
+    terminates by tags.length - idx
+{
+    transition (idx < tags.length) {
+        false -> false,
+        true -> {
+            transition (tags[idx] == target) {
+                true -> true,
+                false -> contains_tag_loop(tags, idx + 1u64, target)
+            }
+        }
+    }
+}
+
+machine row_scalar_val(
+    r: AltRow
+) -> u64 {
+    transition (r.is_zero) {
+        true -> 0u64,
+        false -> r.val
+    }
+}
+
+machine all_alts_equal_loop(
+    alts: @[AltRow],
+    idx: u64,
+    expected: u64
+) -> bool
+    requires idx <= alts.length
+    terminates by alts.length - idx
+{
+    transition (idx < alts.length) {
+        false -> true,
+        true -> {
+            let v: u64 = row_scalar_val(alts[idx]);
+            transition (v == expected) {
+                false -> false,
+                true -> all_alts_equal_loop(alts, idx + 1u64, expected)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Stored::scalar`.
+public machine stored_scalar_uniform(
+    kind: u64,
+    fill: u64,
+    scalar_val: u64,
+    pending_provider: bool,
+    alts: @[AltRow]
+) -> ScalarReadRes {
+    transition (kind == STORED_UNIFORM && fill == FILL_ZERO) {
+        true -> ScalarReadRes { has_scalar: true, val: 0u64 },
+        false -> {
+            transition (kind == STORED_SCALAR) {
+                true -> ScalarReadRes { has_scalar: true, val: scalar_val },
+                false -> {
+                    transition (kind == STORED_ALTERNATIVES && !pending_provider && alts.length > 0u64) {
+                        false -> ScalarReadRes { has_scalar: false, val: 0u64 },
+                        true -> {
+                            let first_v: u64 = row_scalar_val(alts[0u64]);
+                            transition (all_alts_equal_loop(alts, 1u64, first_v)) {
+                                true -> ScalarReadRes { has_scalar: true, val: first_v },
+                                false -> ScalarReadRes { has_scalar: false, val: 0u64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine count_compatible_alts(
+    alts: @[AltRow],
+    idx: u64,
+    acc: u64
+) -> u64
+    requires idx <= alts.length
+    requires acc <= idx
+    terminates by alts.length - idx
+{
+    transition (idx < alts.length) {
+        false -> acc,
+        true -> {
+            let r: AltRow = alts[idx];
+            transition (r.compatible_with_path) {
+                true -> count_compatible_alts(alts, idx + 1u64, acc + 1u64),
+                false -> count_compatible_alts(alts, idx + 1u64, acc)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Stored::under` alternative filtering.
+public machine stored_under_filter(
+    path_unrestricted: bool,
+    pending_provider: bool,
+    alts: @[AltRow]
+) -> UnderRes {
+    transition (path_unrestricted) {
+        true -> UnderRes { became_unknown: false, kept_count: alts.length },
+        false -> {
+            let kept: u64 = count_compatible_alts(alts, 0u64, 0u64);
+            UnderRes {
+                became_unknown: kept == 0u64 && !pending_provider,
+                kept_count: kept
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Stored::after_observation` for `CellUpdate::CompareExchange`.
+public machine cas_observation_effect(
+    has_observed: bool,
+    observed_is_lit: bool,
+    observed_val: u64,
+    has_expected: bool,
+    expected_is_lit: bool,
+    expected_val: u64,
+    has_replacement: bool,
+    replacement_val: u64
+) -> u64 {
+    transition (!has_expected) {
+        true -> CAS_UNKNOWN,
+        false -> {
+            transition (has_observed && observed_val == expected_val) {
+                true -> CAS_REPLACE,
+                false -> {
+                    transition (has_replacement && replacement_val == expected_val) {
+                        true -> CAS_UNCHANGED,
+                        false -> {
+                            transition (has_replacement) {
+                                true -> CAS_APPLY_UPDATE,
+                                false -> {
+                                    transition (expected_is_lit && has_observed && observed_is_lit) {
+                                        true -> CAS_UNCHANGED,
+                                        false -> CAS_UNKNOWN
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

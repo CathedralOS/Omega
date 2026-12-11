@@ -32,22 +32,30 @@ impl Stored {
     /// Visit each explicit resident and each default that supplies at least one
     /// unwritten element in the window. Cost depends on stored facts, not extent.
     fn index_keys(&self, start: u64, end: u64) -> Vec<Segment> {
+        let Self::Aggregate(array) = self else {
+            return if start < end {
+                vec![from_index(start)]
+            } else {
+                Vec::new()
+            };
+        };
         let mut elements = Vec::new();
         let mut boundaries = vec![start, end];
-        if let Self::Aggregate(array) = self {
-            for (key, _) in &array.fields {
-                match *key {
-                    Segment::FixedIndex(i) if (start..end).contains(&i) => elements.push(i),
-                    Segment::FixedRange { start: i, .. } if start < i && i < end => {
-                        boundaries.push(i)
-                    }
-                    _ => {}
-                }
+        for (key, _) in &array.fields {
+            match *key {
+                Segment::FixedIndex(i) if (start..end).contains(&i) => elements.push(i),
+                Segment::FixedRange { start: i, .. } if start < i && i < end => boundaries.push(i),
+                _ => {}
             }
         }
-        elements.sort_unstable();
-        boundaries.sort_unstable();
-        let mut keys: Vec<_> = elements.iter().copied().map(Segment::FixedIndex).collect();
+        if elements.len() > 1 {
+            elements.sort_unstable();
+        }
+        if boundaries.len() > 2 || start > end {
+            boundaries.sort_unstable();
+        }
+        let mut keys = Vec::with_capacity(elements.len() + boundaries.len() - 1);
+        keys.extend(elements.iter().copied().map(Segment::FixedIndex));
         let mut remaining = elements.as_slice();
         for window in boundaries.windows(2) {
             let count = remaining.partition_point(|i| *i < window[1]);
@@ -83,6 +91,9 @@ impl Stored {
                     let Some(window) = window else {
                         return Self::Unknown;
                     };
+                    if window.is_empty() {
+                        return Self::Unknown;
+                    }
                     // Each possible octet contributes once, regardless of the literal's length.
                     let mut present = [false; 256];
                     for byte in window {

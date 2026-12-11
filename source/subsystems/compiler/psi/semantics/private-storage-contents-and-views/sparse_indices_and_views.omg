@@ -1,0 +1,230 @@
+// 1:1 port of sparse array range-default resolution (`storage/contents/indices.rs`)
+// and slice view windows (`storage/views.rs`).
+
+public data SparseEntry [copy] {
+    is_range: bool;
+    index_or_start: u64;
+    value: u64;
+}
+
+public data IndexKeysSummary [copy] {
+    explicit_count: u64;
+    has_unwritten_default: bool;
+}
+
+public data ViewWindow [copy] {
+    backing_id: u64;
+    start: u64;
+    end: u64;
+}
+
+public data LengthBounds [copy] {
+    min_len: u64;
+    max_len: u64;
+}
+
+public data SubsliceRes [copy] {
+    valid: bool;
+    start: u64;
+    end: u64;
+}
+
+public data FixedElemRes [copy] {
+    valid: bool;
+    index: u64;
+}
+
+machine default_for_loop(
+    entries: @[SparseEntry],
+    idx: u64,
+    query_index: u64,
+    found: bool,
+    best_start: u64,
+    best_val: u64
+) -> u64
+    requires idx <= entries.length
+    terminates by entries.length - idx
+{
+    transition (idx < entries.length) {
+        false -> best_val,
+        true -> {
+            let e: SparseEntry = entries[idx];
+            transition (e.is_range && e.index_or_start <= query_index && (!found || e.index_or_start >= best_start)) {
+                true -> default_for_loop(entries, idx + 1u64, query_index, true, e.index_or_start, e.value),
+                false -> default_for_loop(entries, idx + 1u64, query_index, found, best_start, best_val)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Aggregate::default_for` in `storage/contents/indices.rs`.
+public machine aggregate_default_for(
+    entries: @[SparseEntry],
+    fill_val: u64,
+    query_index: u64
+) -> u64 {
+    default_for_loop(entries, 0u64, query_index, false, 0u64, fill_val)
+}
+
+machine count_explicit_in_window(
+    entries: @[SparseEntry],
+    idx: u64,
+    start: u64,
+    end: u64,
+    acc: u64
+) -> u64
+    requires idx <= entries.length
+    requires acc <= idx
+    terminates by entries.length - idx
+{
+    transition (idx < entries.length) {
+        false -> acc,
+        true -> {
+            let e: SparseEntry = entries[idx];
+            transition (!e.is_range && e.index_or_start >= start && e.index_or_start < end) {
+                true -> count_explicit_in_window(entries, idx + 1u64, start, end, acc + 1u64),
+                false -> count_explicit_in_window(entries, idx + 1u64, start, end, acc)
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Stored::index_keys` summary with non-aggregate fast path.
+public machine sparse_index_keys_summary(
+    is_aggregate: bool,
+    entries: @[SparseEntry],
+    start: u64,
+    end: u64
+) -> IndexKeysSummary {
+    transition (start >= end) {
+        true -> IndexKeysSummary { explicit_count: 0u64, has_unwritten_default: false },
+        false -> {
+            transition (!is_aggregate) {
+                true -> IndexKeysSummary { explicit_count: 0u64, has_unwritten_default: true },
+                false -> {
+                    let span: u64 = end - start;
+                    let explicit: u64 = count_explicit_in_window(entries, 0u64, start, end, 0u64);
+                    IndexKeysSummary {
+                        explicit_count: explicit,
+                        has_unwritten_default: explicit < span
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine min_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a <= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    transition (a >= b) {
+        true -> a,
+        false -> b
+    }
+}
+
+machine window_len(
+    w: ViewWindow
+) -> u64 {
+    transition (w.start <= w.end) {
+        true -> {
+            w.end - w.start
+        },
+        false -> 0u64
+    }
+}
+
+machine view_lengths_loop(
+    windows: @[ViewWindow],
+    idx: u64,
+    lo: u64,
+    hi: u64
+) -> LengthBounds
+    requires idx <= windows.length
+    terminates by windows.length - idx
+{
+    transition (idx < windows.length) {
+        false -> LengthBounds { min_len: lo, max_len: hi },
+        true -> {
+            let l: u64 = window_len(windows[idx]);
+            view_lengths_loop(windows, idx + 1u64, min_u64(lo, l), max_u64(hi, l))
+        }
+    }
+}
+
+/// 1:1 port of `Views::lengths`.
+public machine view_lengths(
+    windows: @[ViewWindow]
+) -> LengthBounds {
+    transition (windows.length == 0u64) {
+        true -> LengthBounds { min_len: 0u64, max_len: 0u64 },
+        false -> {
+            let first_len: u64 = window_len(windows[0u64]);
+            view_lengths_loop(windows, 1u64, first_len, first_len)
+        }
+    }
+}
+
+/// 1:1 port of `Views::has_single_length_value`.
+public machine view_has_single_length(
+    has_length_identity: bool,
+    windows: @[ViewWindow]
+) -> bool {
+    transition (has_length_identity) {
+        true -> true,
+        false -> {
+            let b: LengthBounds = view_lengths(windows);
+            b.min_len == b.max_len
+        }
+    }
+}
+
+/// 1:1 port of `Views::subslice` window narrowing with overflow-safe bounds checks.
+public machine window_subslice(
+    w: ViewWindow,
+    rel_start: u64,
+    rel_end: u64
+) -> SubsliceRes {
+    transition (w.start > w.end || rel_start > rel_end) {
+        true -> SubsliceRes { valid: false, start: 0u64, end: 0u64 },
+        false -> {
+            let avail: u64 = w.end - w.start;
+            transition (rel_end > avail) {
+                true -> SubsliceRes { valid: false, start: 0u64, end: 0u64 },
+                false -> SubsliceRes {
+                        valid: true,
+                        start: w.start + rel_start,
+                        end: w.start + rel_end
+                    }
+            }
+        }
+    }
+}
+
+/// 1:1 port of `Views::fixed_element` with overflow-safe bounds check.
+public machine window_fixed_element(
+    w: ViewWindow,
+    offset: u64
+) -> FixedElemRes {
+    transition (w.start >= w.end) {
+        true -> FixedElemRes { valid: false, index: 0u64 },
+        false -> {
+            let avail: u64 = w.end - w.start;
+            transition (offset >= avail) {
+                true -> FixedElemRes { valid: false, index: 0u64 },
+                false -> FixedElemRes { valid: true, index: w.start + offset }
+            }
+        }
+    }
+}
