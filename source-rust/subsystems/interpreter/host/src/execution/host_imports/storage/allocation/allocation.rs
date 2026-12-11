@@ -28,7 +28,6 @@ pub(in crate::execution::host_imports) use backing::AllocationStorage;
 use super::super::TerminalRuntimeError;
 use calling_conventions::BoundaryCallingApplication;
 use semantic_vocabulary::{IntegerSign, IntegerType, IntegerValue};
-use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
 use target_vocabulary::NormalizedForeignCallBinding;
 use terminal_interpreter::{
@@ -58,7 +57,7 @@ pub(in crate::execution::host_imports) struct AllocationValues {
     allocations: Vec<Allocation>,
     next_address: u64,
     wasm_next_page: u64,
-    host_addresses: BTreeSet<u64>,
+    host_addresses: Vec<u64>,
     account: Option<build_model::accounting::EvaluationInvocationAccount>,
 }
 
@@ -75,7 +74,15 @@ impl AllocationValues {
     }
 
     fn host_range_overlaps(&self, start: u64, end: u64) -> bool {
-        start < end && self.host_addresses.range(start..end).next().is_some()
+        if start >= end || self.host_addresses.is_empty() {
+            return false;
+        }
+        let pos = self
+            .host_addresses
+            .partition_point(|&address| address < start);
+        self.host_addresses
+            .get(pos)
+            .is_some_and(|&address| address < end)
     }
 
     // `allocate` is the only writer of `allocations`, and it places each new
@@ -246,20 +253,32 @@ impl AllocationValues {
         &mut self,
         address: u64,
     ) -> Result<(), TerminalEffectRejection> {
-        if address == 0 || self.host_addresses.contains(&address) {
+        if address == 0 {
             return Ok(());
         }
+        let insert_at = if self
+            .host_addresses
+            .last()
+            .is_some_and(|&last| last < address)
+        {
+            self.host_addresses.len()
+        } else {
+            match self.host_addresses.binary_search(&address) {
+                Ok(_) => return Ok(()),
+                Err(position) => position,
+            }
+        };
         if (16..self.next_address).contains(&address) {
             return Err(TerminalEffectRejection::new(
                 "native import returned an address inside the emulated allocation span",
             ));
         }
-        self.host_addresses.insert(address);
+        self.host_addresses.insert(insert_at, address);
         Ok(())
     }
 
     pub(in crate::execution::host_imports) fn is_host_address(&self, address: u64) -> bool {
-        address == 0 || self.host_addresses.contains(&address)
+        address == 0 || self.host_addresses.binary_search(&address).is_ok()
     }
 
     pub(in crate::execution::host_imports) fn release(
@@ -654,7 +673,14 @@ mod tests {
         assert!(!values.is_host_address(emulated));
         let host = emulated + 64;
         values.admit_host_address(host).unwrap();
+        values.admit_host_address(host).unwrap();
+        values.admit_host_address(host + 128).unwrap();
+        values.admit_host_address(host + 32).unwrap();
+        assert!(values.is_host_address(0));
         assert!(values.is_host_address(host));
+        assert!(values.is_host_address(host + 32));
+        assert!(values.is_host_address(host + 128));
+        assert!(!values.is_host_address(host + 16));
         assert!(values.allocate(4, 16, 7).is_err());
         assert!(values.release(host).is_err());
     }

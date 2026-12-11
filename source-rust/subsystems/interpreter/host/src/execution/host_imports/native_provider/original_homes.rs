@@ -18,7 +18,7 @@ use runtime_abi::NativeBorrowedStorageLayout;
 use semantic_vocabulary::{CanonicalStructuralPathSegment as Path, ScalarType, StructuralTypeId};
 use std::{
     cell::RefCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     rc::Rc,
     sync::{Arc, Mutex},
     time::Duration,
@@ -359,7 +359,7 @@ impl NativeContext {
     ) -> Result<TerminalOriginalScalarBackings, TerminalEffectRejection> {
         let mut result = Vec::with_capacity(requests.len());
         let mut homes = self.homes.borrow_mut();
-        let mut established_here: BTreeSet<(u64, u64, &[Path])> = BTreeSet::new();
+        let mut established_here: Vec<(u64, u64, &[Path])> = Vec::new();
         for request in requests {
             let layout = if request.byte_extent().is_some() {
                 None
@@ -471,7 +471,7 @@ impl NativeContext {
         original: &mut OriginalHome,
         layout: Option<&NativeBorrowedStorageLayout>,
         extent: usize,
-        established_here: &mut BTreeSet<(u64, u64, &'req [Path])>,
+        established_here: &mut Vec<(u64, u64, &'req [Path])>,
         value: &'req TerminalOriginalScalarValue,
         resident: bool,
     ) -> Result<Option<Rc<dyn TerminalScalarBacking>>, TerminalEffectRejection> {
@@ -504,11 +504,13 @@ impl NativeContext {
                 || existing.stored != stored
                 || match value.backing() {
                     Some(actual) => !Rc::ptr_eq(actual, &backing),
-                    None => !established_here.contains(&(
-                        original.root.namespace(),
-                        original.root.allocation(),
-                        value.path(),
-                    )),
+                    None => established_here
+                        .binary_search(&(
+                            original.root.namespace(),
+                            original.root.allocation(),
+                            value.path(),
+                        ))
+                        .is_err(),
                 }
                 || backing.read()? != value.value()
             {
@@ -542,11 +544,16 @@ impl NativeContext {
         original
             .cells
             .insert(value.path().to_vec(), resident_cell.clone());
-        established_here.insert((
+        let key = (
             original.root.namespace(),
             original.root.allocation(),
             value.path(),
-        ));
+        );
+        if established_here.last().is_none_or(|last| last < &key) {
+            established_here.push(key);
+        } else if let Err(position) = established_here.binary_search(&key) {
+            established_here.insert(position, key);
+        }
         Ok(Some(resident_cell as Rc<dyn TerminalScalarBacking>))
     }
 

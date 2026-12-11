@@ -94,39 +94,28 @@ public machine coalesce_sorted_intervals(
 // interval satisfies start_offset >= interval.start_offset && end_offset <= interval.end_offset.
 machine first_interval_ending_after_loop(
     coalesced: @[ByteRangeInterval],
+    interval_count: u64,
     low_index: u64,
-    high_index: u64,
-    target_start: u64,
-    remaining: u64
+    span: u64,
+    target_start: u64
 ) -> u64
-    requires high_index <= coalesced.length
-    requires low_index <= high_index
-    requires remaining == high_index - low_index
-    terminates by remaining
+    requires interval_count <= coalesced.length
+    requires low_index <= interval_count
+    requires span <= interval_count - low_index
+    terminates by span
 {
-    match low_index == high_index {
+    match span == 0u64 {
         true -> low_index,
         false -> {
-            let mid_index: u64 = low_index + (remaining / 2u64);
-            match coalesced[mid_index].end_offset <= target_start {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < interval_count - low_index {
+                false -> low_index,
                 true -> {
-                    let next_low: u64 = mid_index + 1u64;
-                    match next_low <= high_index {
-                        false -> high_index,
-                        true -> {
-                            let next_rem: u64 = high_index - next_low;
-                            match next_rem < remaining {
-                                true -> first_interval_ending_after_loop(coalesced, next_low, high_index, target_start, next_rem),
-                                false -> low_index
-                            }
-                        }
-                    }
-                },
-                false -> {
-                    let next_rem: u64 = mid_index - low_index;
-                    match next_rem < remaining {
-                        true -> first_interval_ending_after_loop(coalesced, low_index, mid_index, target_start, next_rem),
-                        false -> low_index
+                    let mid_index: u64 = low_index + half;
+                    match coalesced[mid_index].end_offset <= target_start {
+                        true -> first_interval_ending_after_loop(coalesced, interval_count, mid_index + 1u64, span_minus_one - half, target_start),
+                        false -> first_interval_ending_after_loop(coalesced, interval_count, low_index, half, target_start)
                     }
                 }
             }
@@ -146,7 +135,7 @@ public machine range_is_covered_coalesced(
             match interval_count > coalesced.length {
                 true -> false,
                 false -> {
-                    let candidate_index: u64 = first_interval_ending_after_loop(coalesced, 0u64, interval_count, start_offset, interval_count);
+                    let candidate_index: u64 = first_interval_ending_after_loop(coalesced, interval_count, 0u64, interval_count, start_offset);
                     match candidate_index < interval_count {
                         false -> false,
                         true -> {
