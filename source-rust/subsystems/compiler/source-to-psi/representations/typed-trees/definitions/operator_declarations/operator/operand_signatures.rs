@@ -23,31 +23,66 @@ pub(crate) fn operand_signature(
     declared: impl Iterator<Item = SymbolHandle>,
     parameters: arena::RootRows<'_, crate::source_state::signature::StateParameter>,
 ) -> Result<String, crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError> {
+    if parameters.is_empty() {
+        return Ok(String::new());
+    }
     let mut normalizer = TypeParameterNormalizer::new(declared.collect());
-    let callable_operands = normalized_operand_parameters(parameters)
-        .map(|parameter| {
-            collect_type_parameter_occurrences(program, parameter.type_reference, &mut normalizer)
-        })
-        .collect::<Vec<_>>();
+    let mut callable_mask = 0u64;
+    let mut callable_overflow = if parameters.len() > 64 {
+        vec![false; parameters.len()]
+    } else {
+        Vec::new()
+    };
+    {
+        let mut occurrences = OperandOccurrences {
+            program,
+            normalizer: &mut normalizer,
+            active_types: Vec::new(),
+            active_expressions: Vec::new(),
+            active_signatures: Vec::new(),
+            contains_callable: false,
+        };
+        for (index, parameter) in normalized_operand_parameters(parameters).enumerate() {
+            occurrences.contains_callable = false;
+            occurrences.reference(parameter.type_reference);
+            if occurrences.contains_callable {
+                if index < 64 {
+                    callable_mask |= 1u64 << index;
+                } else {
+                    callable_overflow[index] = true;
+                }
+            }
+        }
+    }
     let binders = normalizer.bindings();
-    normalized_operand_parameters(parameters)
-        .zip(callable_operands)
-        .map(|(parameter, contains_callable)| {
-            if !program.contains_type_reference(parameter.type_reference) {
-                return Err(crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError::UnresolvedType);
-            }
-            let request = TypeIdentityRequest {
-                binders: &binders,
-                ..TypeIdentityRequest::ordinary(parameter.type_reference)
-            };
-            if contains_callable {
-                program.runtime_callable_operand_shape(request)
-            } else {
-                Ok(program.type_identity_request_text(request))
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(|operands| operands.join(", "))
+    let mut signature = String::new();
+    for (index, parameter) in normalized_operand_parameters(parameters).enumerate() {
+        if !program.contains_type_reference(parameter.type_reference) {
+            return Err(
+                crate::source_state::runtime_callable_identity::RuntimeCallableIdentityError::UnresolvedType,
+            );
+        }
+        if index > 0 {
+            signature.push_str(", ");
+        }
+        let contains_callable = if index < 64 {
+            (callable_mask & (1u64 << index)) != 0
+        } else {
+            callable_overflow[index]
+        };
+        let request = TypeIdentityRequest {
+            binders: &binders,
+            ..TypeIdentityRequest::ordinary(parameter.type_reference)
+        };
+        if contains_callable {
+            let text = program.runtime_callable_operand_shape(request)?;
+            signature.push_str(&text);
+        } else {
+            let text = program.type_identity_request_text(request);
+            signature.push_str(&text);
+        }
+    }
+    Ok(signature)
 }
 
 pub(crate) fn normalized_operand_parameters(
@@ -59,23 +94,6 @@ pub(crate) fn normalized_operand_parameters(
 // Follow free occurrences in the callable's operand telescope, not its
 // predicates or effects. Its own declarations shadow exact symbols;
 // surrounding binders keep the order of their first free occurrence.
-pub(crate) fn collect_type_parameter_occurrences(
-    program: &TypedTrees,
-    type_reference: TypeReferenceHandle,
-    normalizer: &mut TypeParameterNormalizer,
-) -> bool {
-    let mut occurrences = OperandOccurrences {
-        program,
-        normalizer,
-        active_types: Vec::new(),
-        active_expressions: Vec::new(),
-        active_signatures: Vec::new(),
-        contains_callable: false,
-    };
-    occurrences.reference(type_reference);
-    occurrences.contains_callable
-}
-
 struct OperandOccurrences<'program, 'normalizer> {
     program: &'program TypedTrees,
     normalizer: &'normalizer mut TypeParameterNormalizer,
@@ -87,6 +105,9 @@ struct OperandOccurrences<'program, 'normalizer> {
 
 impl<'program> OperandOccurrences<'program, '_> {
     fn reference(&mut self, reference: TypeReferenceHandle) {
+        if self.contains_callable && self.normalizer.declared.is_empty() {
+            return;
+        }
         let program = self.program;
         if !program.contains_type_reference(reference) || self.active_types.contains(&reference) {
             return;
@@ -95,7 +116,9 @@ impl<'program> OperandOccurrences<'program, '_> {
         match program.type_reference_table.type_reference(reference) {
             TypeReferenceNode::Callable { contract } => {
                 self.contains_callable = true;
-                if program.runtime_callable_contracts.is_valid(*contract) {
+                if !self.normalizer.declared.is_empty()
+                    && program.runtime_callable_contracts.is_valid(*contract)
+                {
                     self.signature(&program.runtime_callable_contracts.get(*contract).signature);
                 }
             }
@@ -296,7 +319,10 @@ impl TypeParameterNormalizer {
     }
 
     fn canonical_index(&mut self, symbol: SymbolHandle) -> Option<usize> {
-        if self.masked.contains(&symbol) || !self.declared.contains(&symbol) {
+        if self.declared.is_empty()
+            || self.masked.contains(&symbol)
+            || !self.declared.contains(&symbol)
+        {
             return None;
         }
         if let Some((_, index)) = self
@@ -312,9 +338,13 @@ impl TypeParameterNormalizer {
     }
 
     pub(crate) fn bindings(&self) -> Vec<(SymbolHandle, String)> {
-        self.canonical
-            .iter()
-            .map(|(symbol, index)| (*symbol, format!("${index}")))
-            .collect()
+        if self.canonical.is_empty() {
+            return Vec::new();
+        }
+        let mut bindings = Vec::with_capacity(self.canonical.len());
+        for &(symbol, index) in &self.canonical {
+            bindings.push((symbol, format!("${index}")));
+        }
+        bindings
     }
 }

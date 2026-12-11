@@ -1,6 +1,37 @@
 use crate::source_state::TypedTrees;
 use crate::source_state::declarations::operator::OperatorDefinition;
+use crate::source_state::name::Identifier;
 use symbols::SymbolHandle;
+
+fn is_static_namespace_kind(kind: symbols::SymbolKind) -> bool {
+    matches!(
+        kind,
+        symbols::SymbolKind::Module
+            | symbols::SymbolKind::BuiltinType
+            | symbols::SymbolKind::Data
+            | symbols::SymbolKind::Domain
+            | symbols::SymbolKind::Machine
+            | symbols::SymbolKind::Trait
+    )
+}
+
+fn expression_call_use_site(
+    program: &TypedTrees,
+    call: &crate::source_state::expression::TableCallExpression,
+    argument_handles: &[crate::source_state::expression::ExpressionHandle],
+) -> source_text::SourceSpan {
+    call.receiver
+        .is_valid()
+        .then(|| program.expression_table.source_span(call.receiver))
+        .filter(|span| span.span.start != span.span.end)
+        .or_else(|| {
+            argument_handles
+                .iter()
+                .map(|argument| program.expression_table.source_span(*argument))
+                .find(|span| span.span.start != span.span.end)
+        })
+        .unwrap_or_default()
+}
 
 pub fn resolve_named_expression_call<'program>(
     program: &'program TypedTrees,
@@ -12,11 +43,33 @@ pub fn resolve_named_expression_call<'program>(
     if call.target_symbol.is_valid() {
         return program.operator_definition_by_symbol(call.target_symbol);
     }
-    let candidates = named_expression_call_candidates(program, call);
-    let [selected] = candidates.as_slice() else {
-        return None;
-    };
-    Some(*selected)
+    let static_receiver_segments = expression_static_receiver_segments(program, call);
+    let has_value_receiver = call.receiver.is_valid() && static_receiver_segments.is_none();
+    let argument_handles = program.expression_table.expression_handles(call.arguments);
+    let argument_count = argument_handles.len();
+    let use_site = expression_call_use_site(program, call, argument_handles);
+    let mut selected = None;
+    for operator in program
+        .operators()
+        .iter()
+        .chain(program.machine_token_bindings())
+    {
+        if named_operator_is_visible_candidate(
+            program,
+            operator,
+            use_site,
+            static_receiver_segments,
+            call.target.as_str(),
+            argument_count,
+            has_value_receiver,
+        ) {
+            if selected.is_some() {
+                return None;
+            }
+            selected = Some(operator);
+        }
+    }
+    selected
 }
 
 pub fn named_expression_call_candidates<'program>(
@@ -32,23 +85,11 @@ pub fn named_expression_call_candidates<'program>(
             .chain(program.machine_token_bindings_by_symbol(call.target_symbol))
             .collect();
     }
-    let static_segments = expression_static_receiver_segments(program, call);
-    let has_value_receiver = call.receiver.is_valid() && static_segments.is_none();
-    let static_receiver_segments = static_segments.as_deref();
+    let static_receiver_segments = expression_static_receiver_segments(program, call);
+    let has_value_receiver = call.receiver.is_valid() && static_receiver_segments.is_none();
     let argument_handles = program.expression_table.expression_handles(call.arguments);
     let argument_count = argument_handles.len();
-    let use_site = call
-        .receiver
-        .is_valid()
-        .then(|| program.expression_table.source_span(call.receiver))
-        .filter(|span| span.span.start != span.span.end)
-        .or_else(|| {
-            argument_handles
-                .iter()
-                .map(|argument| program.expression_table.source_span(*argument))
-                .find(|span| span.span.start != span.span.end)
-        })
-        .unwrap_or_default();
+    let use_site = expression_call_use_site(program, call, argument_handles);
     program
         .operators()
         .iter()
@@ -71,7 +112,7 @@ fn named_operator_is_visible_candidate(
     program: &TypedTrees,
     operator: &OperatorDefinition,
     use_site: source_text::SourceSpan,
-    static_receiver_segments: Option<&[&str]>,
+    static_receiver_segments: Option<&[Identifier]>,
     target_name: &str,
     argument_count: usize,
     has_value_receiver: bool,
@@ -101,13 +142,13 @@ pub fn selected_named_expression_call_has_no_runtime_receiver(
     let Some(namespace) = expression_static_receiver_segments(program, call) else {
         return false;
     };
-    named_operator_path_matches_call(program, operator, Some(&namespace), call.target.as_str())
+    named_operator_path_matches_call(program, operator, Some(namespace), call.target.as_str())
 }
 
 fn expression_static_receiver_segments<'program>(
     program: &'program TypedTrees,
     call: &crate::source_state::expression::TableCallExpression,
-) -> Option<Vec<&'program str>> {
+) -> Option<&'program [Identifier]> {
     if !program.expression_table.expression_is_valid(call.receiver) {
         return None;
     }
@@ -122,15 +163,7 @@ fn expression_static_receiver_segments<'program>(
     }
     let is_known_static_namespace = path.symbol.is_valid()
         && path.symbol.arena_index() as usize <= program.symbols.symbols().len()
-        && matches!(
-            program.symbols.get(path.symbol).kind,
-            symbols::SymbolKind::Module
-                | symbols::SymbolKind::BuiltinType
-                | symbols::SymbolKind::Data
-                | symbols::SymbolKind::Domain
-                | symbols::SymbolKind::Machine
-                | symbols::SymbolKind::Trait
-        );
+        && is_static_namespace_kind(program.symbols.get(path.symbol).kind);
     let is_operator_namespace = !path.symbol.is_valid()
         && program
             .operators()
@@ -142,19 +175,10 @@ fn expression_static_receiver_segments<'program>(
                     .split_last()
                     .is_some_and(|(member, namespace)| {
                         member.as_str() == call.target.as_str()
-                            && namespace.len() == receiver_members.len()
-                            && namespace
-                                .iter()
-                                .zip(receiver_members)
-                                .all(|(expected, actual)| expected == actual)
+                            && namespace == receiver_members.into()
                     })
             });
-    (is_known_static_namespace || is_operator_namespace).then(|| {
-        receiver_members
-            .iter()
-            .map(|member| member.as_str())
-            .collect()
-    })
+    (is_known_static_namespace || is_operator_namespace).then_some(receiver_members)
 }
 
 pub fn named_statement_call_candidates<'program>(
@@ -190,7 +214,7 @@ pub fn named_statement_call_candidates<'program>(
                 program,
                 operator,
                 use_site,
-                static_segments.as_deref(),
+                static_segments,
                 call.target.as_str(),
                 argument_count,
                 has_value_receiver,
@@ -202,7 +226,7 @@ pub fn named_statement_call_candidates<'program>(
 fn named_operator_path_matches_call(
     program: &TypedTrees,
     operator: &OperatorDefinition,
-    static_receiver_segments: Option<&[&str]>,
+    static_receiver_segments: Option<&[Identifier]>,
     target_name: &str,
 ) -> bool {
     let path = program.operator_path_members(operator.name);
@@ -214,13 +238,7 @@ fn named_operator_path_matches_call(
     }
 
     match static_receiver_segments {
-        Some(segments) => {
-            prefix.len() == segments.len()
-                && prefix
-                    .iter()
-                    .zip(segments.iter())
-                    .all(|(member, segment)| member.as_str() == *segment)
-        }
+        Some(segments) => prefix == segments.into(),
         None => true,
     }
 }
@@ -242,18 +260,10 @@ fn named_operator_arity_fits_call(
 fn statement_static_receiver_segments<'program>(
     program: &'program TypedTrees,
     call: &crate::source_state::statement::TableCall,
-) -> Option<Vec<&'program str>> {
+) -> Option<&'program [Identifier]> {
     let receiver = program.statement_table.name_path_members(call.receiver);
     let receiver_resolves_to_namespace = call.receiver_symbol.is_valid()
-        && matches!(
-            program.symbols.get(call.receiver_symbol).kind,
-            symbols::SymbolKind::Module
-                | symbols::SymbolKind::BuiltinType
-                | symbols::SymbolKind::Data
-                | symbols::SymbolKind::Domain
-                | symbols::SymbolKind::Machine
-                | symbols::SymbolKind::Trait
-        );
+        && is_static_namespace_kind(program.symbols.get(call.receiver_symbol).kind);
     let is_operator_namespace = !call.receiver_symbol.is_valid()
         && !receiver.is_empty()
         && program.operators().iter().any(|operator| {
@@ -261,21 +271,10 @@ fn statement_static_receiver_segments<'program>(
             operator_path
                 .split_last()
                 .is_some_and(|(member, namespace)| {
-                    member.as_str() == call.target.as_str()
-                        && namespace.len() == receiver.len()
-                        && namespace
-                            .iter()
-                            .zip(receiver.iter())
-                            .all(|(expected, actual)| expected == actual)
+                    member.as_str() == call.target.as_str() && namespace == receiver.into()
                 })
         });
-    let is_static_namespace = receiver_resolves_to_namespace || is_operator_namespace;
-    is_static_namespace.then(|| {
-        receiver
-            .iter()
-            .map(|segment| segment.as_str())
-            .collect::<Vec<_>>()
-    })
+    (receiver_resolves_to_namespace || is_operator_namespace).then_some(receiver)
 }
 
 /*
@@ -303,17 +302,7 @@ pub fn named_call_family_path<'name>(
     if receiver_missing {
         return Some(std::borrow::Cow::Borrowed(target));
     }
-    if !receiver.is_valid()
-        || !matches!(
-            program.symbols.get(receiver).kind,
-            symbols::SymbolKind::Module
-                | symbols::SymbolKind::Data
-                | symbols::SymbolKind::BuiltinType
-                | symbols::SymbolKind::Domain
-                | symbols::SymbolKind::Trait
-                | symbols::SymbolKind::Machine
-        )
-    {
+    if !receiver.is_valid() || !is_static_namespace_kind(program.symbols.get(receiver).kind) {
         return None;
     }
     Some(std::borrow::Cow::Owned(format!(

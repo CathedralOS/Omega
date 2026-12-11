@@ -1,0 +1,187 @@
+use operator_named_calls.omg as nc;
+use operand_signature_normalizer.omg as osn;
+
+public trait OperatorNamedCallsAndSignaturesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_named_call_resolution_and_static_receivers()
+    satisfies OperatorNamedCallsAndSignaturesTests::run
+    crashes? Trap
+{
+    // Segment pool:
+    // [0..2]: math::add  (10, 20)
+    // [2..4]: math::add  (10, 20)
+    // [4..5]: scale      (30)
+    let segments: [u32; 5] = [10u32, 20u32, 10u32, 20u32, 30u32];
+    let ops: [|nc|::NamedOperatorRow; 3] = [
+        |nc|::NamedOperatorRow {
+            symbol: 100u32,
+            path_start: 0u32,
+            path_len: 2u32,
+            param_count: 2u32,
+            is_visible: true
+        },
+        |nc|::NamedOperatorRow {
+            symbol: 101u32,
+            path_start: 2u32,
+            path_len: 2u32,
+            param_count: 2u32,
+            is_visible: false
+        },
+        |nc|::NamedOperatorRow {
+            symbol: 102u32,
+            path_start: 4u32,
+            path_len: 1u32,
+            param_count: 2u32,
+            is_visible: true
+        }
+    ];
+    let receiver: [u32; 1] = [10u32];
+    let wrong_receiver: [u32; 1] = [99u32];
+
+    require_true(|nc|::is_operator_namespace_loop(@ops[..], @segments[..], @receiver[..], 20u32, 0u64));
+    require_true(!|nc|::is_operator_namespace_loop(@ops[..], @segments[..], @wrong_receiver[..], 20u32, 0u64));
+
+    // Unique static-namespace call math::add(a, b) resolves to 100 (101 is invisible).
+    let resolved: u32 = |nc|::resolve_unique_named_call(@ops[..], @segments[..], true, @receiver[..], 20u32, 2u32, false);
+    require_true(resolved == 100u32);
+
+    // Value receiver call x.scale(y) has 1 explicit argument -> needs 2 params.
+    let method_resolved: u32 = |nc|::resolve_unique_named_call(@ops[..], @segments[..], false, @receiver[..], 30u32, 1u32, true);
+    require_true(method_resolved == 102u32);
+
+    // Two visible candidates -> ambiguous -> INVALID_ID.
+    let ambig_ops: [|nc|::NamedOperatorRow; 2] = [
+        |nc|::NamedOperatorRow {
+            symbol: 200u32,
+            path_start: 0u32,
+            path_len: 2u32,
+            param_count: 2u32,
+            is_visible: true
+        },
+        |nc|::NamedOperatorRow {
+            symbol: 201u32,
+            path_start: 2u32,
+            path_len: 2u32,
+            param_count: 2u32,
+            is_visible: true
+        }
+    ];
+    let ambig: u32 = |nc|::resolve_unique_named_call(@ambig_ops[..], @segments[..], true, @receiver[..], 20u32, 2u32, false);
+    require_true(ambig == |nc|::INVALID_ID);
+
+    require_true(|nc|::selected_call_has_no_runtime_receiver(@segments[..], ops[0u64], 2u32, true, true, @receiver[..], 20u32));
+    require_true(!|nc|::selected_call_has_no_runtime_receiver(@segments[..], ops[0u64], 2u32, true, false, @receiver[..], 20u32));
+    require_true(|nc|::named_call_family_path_allowed(true, false, |nc|::SYM_OTHER));
+    require_true(|nc|::named_call_family_path_allowed(false, true, |nc|::SYM_MODULE));
+    require_true(!|nc|::named_call_family_path_allowed(false, true, |nc|::SYM_OTHER));
+}
+
+public machine test_operand_signature_normalizer_and_bitmask()
+    satisfies OperatorNamedCallsAndSignaturesTests::run
+    crashes? Trap
+{
+    // Declared type params: [10 (A), 20 (B)]
+    // Nodes:
+    // 0: Named(20)  -> B
+    // 1: Named(10)  -> A
+    // 2: Generic(99, args=[0, 1]) -> Box<B, A> (B encountered before A!)
+    // 3: Callable(child=0, masked=20) -> shadows B inside callable, marks callable bit
+    // 4: Unary(child=1) -> @A
+    let nodes: [|osn|::OperandTypeNode; 5] = [
+        |osn|::OperandTypeNode {
+            tag: |osn|::TYPE_TAG_NAMED,
+            symbol: 20u32,
+            child: 0u32,
+            args_start: 0u32,
+            args_len: 0u32,
+            masked_symbol: 0u32,
+            has_masked_symbol: false
+        },
+        |osn|::OperandTypeNode {
+            tag: |osn|::TYPE_TAG_NAMED,
+            symbol: 10u32,
+            child: 0u32,
+            args_start: 0u32,
+            args_len: 0u32,
+            masked_symbol: 0u32,
+            has_masked_symbol: false
+        },
+        |osn|::OperandTypeNode {
+            tag: |osn|::TYPE_TAG_GENERIC,
+            symbol: 99u32,
+            child: 0u32,
+            args_start: 0u32,
+            args_len: 2u32,
+            masked_symbol: 0u32,
+            has_masked_symbol: false
+        },
+        |osn|::OperandTypeNode {
+            tag: |osn|::TYPE_TAG_CALLABLE,
+            symbol: 0u32,
+            child: 0u32,
+            args_start: 0u32,
+            args_len: 0u32,
+            masked_symbol: 20u32,
+            has_masked_symbol: true
+        },
+        |osn|::OperandTypeNode {
+            tag: |osn|::TYPE_TAG_UNARY,
+            symbol: 0u32,
+            child: 1u32,
+            args_start: 0u32,
+            args_len: 0u32,
+            masked_symbol: 0u32,
+            has_masked_symbol: false
+        }
+    ];
+    let arg_handles: [u32; 2] = [0u32, 1u32];
+    let declared: [u32; 2] = [10u32, 20u32];
+    // Operand 0: Callable(masks B, mentions B) -> callable bit 0 set, B shadowed!
+    // Operand 1: @A -> records A as $0
+    // Operand 2: Box<B, A> -> records B as $1 (A already $0)
+    let roots: [u32; 3] = [3u32, 4u32, 2u32];
+    mutable masked: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable canonical: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    mutable work: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    let scan: |osn|::OperandScanResult = |osn|::scan_operand_signature(
+        @nodes[..],
+        @arg_handles[..],
+        @declared[..],
+        @roots[..],
+        @mutable masked[..],
+        @mutable canonical[..],
+        @mutable work[..]
+    );
+    require_true(scan.callable_mask == 1u64);
+    require_true(scan.canonical_len == 2u64);
+    require_true(canonical[0u64] == 10u32 && canonical[1u64] == 20u32);
+
+    // Single-buffer comma-separated signature writer: "$0" + ", " + "$1" -> "$0, $1"
+    let pool: [u8; 4] = [36u8, 48u8, 36u8, 49u8];
+    let spans: [|osn|::TextSpan; 2] = [
+        |osn|::TextSpan { start: 0u32, len: 2u32 },
+        |osn|::TextSpan { start: 2u32, len: 2u32 }
+    ];
+    mutable out: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    let written: u64 = |osn|::write_joined_operand_signature(@pool[..], @spans[..], @mutable out[..]);
+    require_true(written == 6u64 && out[0u64] == 36u8 && out[1u64] == 48u8 && out[2u64] == 44u8 && out[3u64] == 32u8 && out[4u64] == 36u8 && out[5u64] == 49u8);
+}
