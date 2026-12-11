@@ -576,7 +576,7 @@ machine lower_contract_atom(
             requires pid < |psi|::MAX_PLACES
             terminates?
         {
-            let bv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_BORROW, |psi|::TY_BORROW, pid, 0, |psi|::ACCESS_SHARED, pos, ir);
+            let bv: u64 = |lcor|::emit_val_inst_local(|psi|::OP_BORROW, |psi|::TY_BORROW, pid, 0, 0, pos, ir);
             let rv: u64 = match bv > 0 {
                 true -> |lcor|::emit_val_inst_local(|psi|::OP_RECAST, |psi|::TY_BORROW, bv, dst_pt as u64, |psi|::ACCESS_SHARED, pos, ir),
                 _ -> 0
