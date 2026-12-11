@@ -5134,7 +5134,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine loaded_entry_bounds(state_index: i32) {
         let row: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition (self.construction.compact_parameters == 1) && (row.lexical_parent >= 0) &&
-            (row.requirement_count > 0) {
+            ((row.requirement_count > 0) || (self.rank_kinds[state_index] >= 3)) {
             true -> bound_parameters(state_index, row.first_parameter, row.parameter_count)
             _ -> checked_entry_bounds(state_index)
         }
@@ -5153,6 +5153,12 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     }
     machine checked_entry_bounds(state_index: i32) {
         transition self.decode_entry_bounds(source, state_index) {
+            1 -> checked_rank_entry(state_index)
+            _ -> return
+        }
+    }
+    machine checked_rank_entry(state_index: i32) {
+        transition self.check_difference_rank_entry(source, state_index) {
             1 -> check_entry_bounds(state_index + 1)
             _ -> return
         }
@@ -5572,28 +5578,7 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         }
     }
     machine terminal_tail_check(index: i32, state_index: i32, expression: i32, before_invocations: i32) {
-        transition self.value_kinds[expression] {
-            OmegaCheckedValueKind::Call -> terminal_tail_call(index, state_index, expression, before_invocations,
-                self.parser.call_expressions[self.parser.expressions[expression].payload0])
-            _ -> check_postconditions(index, state_index, expression)
-        }
-    }
-    machine terminal_tail_call(index: i32, state_index: i32, expression: i32, before_invocations: i32, call: OmegaCallExpressionSyntax) {
-        transition (self.state_invocation_count > before_invocations) &&
-            (self.call_borrows_local(call.first_argument, call.argument_count) == 0) {
-            true -> terminal_tail_edge(index, state_index, expression, self.state_invocation_count - 1)
-            _ -> check_postconditions(index, state_index, expression)
-        }
-    }
-    machine terminal_tail_edge(index: i32, state_index: i32, expression: i32, edge: i32) {
-        transition (self.state_invocations[edge].caller == state_index) &&
-            (self.state_invocations[edge].target == self.value_payloads[expression]) {
-            true -> terminal_clear_ordinary(index, state_index, expression, edge)
-            _ -> check_postconditions(index, state_index, expression)
-        }
-    }
-    machine terminal_clear_ordinary(index: i32, state_index: i32, expression: i32, edge: i32) {
-        self.state_invocations[edge].ordinary_call = 0;
+        self.clear_tail_call_ordinary(state_index, expression, before_invocations);
         transition true { true -> check_postconditions(index, state_index, expression) }
     }
 

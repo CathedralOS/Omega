@@ -529,6 +529,7 @@ machine OmegaScalarCompiler::index_construction_units(@mutable self, source: @[u
             OmegaMachineClauseKind::Blocks -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::BlocksFalse -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::Reaches -> clauses(unit, local, row, offset + 1)
+            OmegaMachineClauseKind::Terminates -> clauses(unit, local, row, offset + 1)
             OmegaMachineClauseKind::EventualTermination -> clauses(unit, local, row, offset + 1)
             _ -> mark_ineligible(unit, self.parser.machine_clauses[row.first_clause + offset].start)
         }

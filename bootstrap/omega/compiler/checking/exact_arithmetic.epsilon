@@ -1370,10 +1370,12 @@ machine omega_u64_sub_wide(value: OmegaWordUpper, sub_low: i32, sub_high: i32) -
     }
 }
 
-// For unsigned `lo + ((hi - lo) / d)` (or `>> k`), when `lo <= hi` and `d >= 1`
-// the sum stays in `[lo, hi]` with no overflow. When `lo < hi` and `d >= 2`
-// (or `k >= 1`), `floor((hi - lo) / d) <= hi - lo - 1`, so the sum is strictly
-// below `hi`. Returns the upper endpoint expression `hi`, or -1 if unproved.
+// For unsigned `lo + delta`, when `delta` is `(hi - lo) / d` (or `>> k`),
+// `hi - lo` directly (when `strict_needed == 0`), or a pure/read-only `match`
+// expression whose arms are all bounded by an `ExactSubtraction(hi, lo)`
+// (`<=` for `strict_needed == 0`, `<` for `strict_needed == 1`), the sum stays
+// in `[lo, hi]` with no overflow (and strictly below `hi` when `strict_needed == 1`).
+// Returns the upper endpoint expression `hi`, or -1 if unproved.
 machine OmegaScalarCompiler::midpoint_upper_operand(
     @mutable self, source: @[u8], state: i32, before: i32,
     left: i32, right: i32, guard: i32, truth: i32,
@@ -1384,7 +1386,54 @@ machine OmegaScalarCompiler::midpoint_upper_operand(
         let q: i32 = self.immutable_value_source(b);
         transition self.value_kinds[q] {
             OmegaCheckedValueKind::WordOperation -> op_width(a, b, q, retry)
+            OmegaCheckedValueKind::ExactSubtraction -> direct_diff(a, b, q, retry)
+            OmegaCheckedValueKind::MatchExpr -> match_diff(a, b, q, self.parser.expressions[q], retry)
             _ -> swapped(retry)
+        }
+    }
+    machine direct_diff(a: i32, b: i32, q: i32, retry: i32) {
+        transition strict_needed == 0 {
+            true -> check_sub(a, (require_stable == 1) || (q != b),
+                self.parser.binary_expressions[self.value_payloads[q]], retry)
+            _ -> swapped(retry)
+        }
+    }
+    machine match_diff(a: i32, b: i32, q: i32, row: OmegaExpressionSyntax, retry: i32) {
+        transition true { true -> match_cand(a, b, q, row, row.payload1, row.payload0, retry) }
+    }
+    machine match_next_arm(a: i32, b: i32, q: i32, row: OmegaExpressionSyntax, arm_index: i32, retry: i32) {
+        transition arm_index >= 0 {
+            true -> match_arm(a, b, q, row, self.parser.match_arms[arm_index], retry)
+            _ -> swapped(retry)
+        }
+    }
+    machine match_arm(a: i32, b: i32, q: i32, row: OmegaExpressionSyntax, choice: OmegaValueMatchArm, retry: i32) {
+        transition true { true -> match_cand(a, b, q, row, choice.value, choice.next_arm, retry) }
+    }
+    machine match_cand(
+        a: i32, b: i32, q: i32, row: OmegaExpressionSyntax, cand: i32, next_arm: i32, retry: i32
+    ) {
+        let diff: i32 = self.immutable_value_source(cand);
+        transition self.value_kinds[diff] {
+            OmegaCheckedValueKind::ExactSubtraction -> match_sub(a, b, q, row, cand, diff,
+                (require_stable == 1) || (q != b) || (diff != cand),
+                self.parser.binary_expressions[self.value_payloads[diff]], next_arm, retry)
+            _ -> match_next_arm(a, b, q, row, next_arm, retry)
+        }
+    }
+    machine match_sub(
+        a: i32, b: i32, q: i32, row: OmegaExpressionSyntax, cand: i32, diff: i32,
+        need_stable: i32, srow: OmegaBinaryExpressionSyntax, next_arm: i32, retry: i32
+    ) {
+        transition ((need_stable == 0) ||
+            ((self.stable_predicate(state, srow.left) == 1) && (self.stable_predicate(state, srow.right) == 1))) &&
+            ((q == b) || (self.stable_predicate(state, cand) == 1)) &&
+            (self.same_unsigned_value(a, srow.right) == 1) &&
+            (self.prove_actual_scalar_order(source, state, before, srow.right, srow.left, guard, truth, 0) == 1) &&
+            (self.match_meets_bound(source, state, self.value_befores[q], row,
+                OmegaMatchBound::ScalarUpper(cand, strict_needed)) == 1) {
+            true -> return srow.left
+            _ -> match_next_arm(a, b, q, row, next_arm, retry)
         }
     }
     machine op_width(a: i32, b: i32, q: i32, retry: i32) {
@@ -1421,8 +1470,7 @@ machine OmegaScalarCompiler::midpoint_upper_operand(
     }
     machine check_sub(a: i32, need_stable: i32, srow: OmegaBinaryExpressionSyntax, retry: i32) {
         transition ((need_stable == 0) ||
-            (((self.immutable_integer_place(state, srow.left) == 1) || (self.interval_literal(srow.left) >= 0)) &&
-             ((self.immutable_integer_place(state, srow.right) == 1) || (self.interval_literal(srow.right) >= 0)))) &&
+            ((self.stable_predicate(state, srow.left) == 1) && (self.stable_predicate(state, srow.right) == 1))) &&
             (self.same_unsigned_value(a, srow.right) == 1) &&
             (self.prove_actual_scalar_order(source, state, before, srow.right, srow.left, guard, truth, strict_needed) == 1) {
             true -> return srow.left

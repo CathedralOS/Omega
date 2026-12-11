@@ -84,6 +84,61 @@ machine OmegaScalarCompiler::arm_value_expected(@mutable self, source: @[u8], st
     }
 }
 
+machine OmegaScalarCompiler::clear_tail_call_ordinary(
+    @mutable self, state: i32, expression: i32, before_invocations: i32
+) {
+    transition expression >= 0 {
+        true -> kind()
+        _ -> return
+    }
+    machine kind() {
+        transition self.value_kinds[expression] {
+            OmegaCheckedValueKind::Call -> call_node(
+                self.parser.call_expressions[self.parser.expressions[expression].payload0])
+            OmegaCheckedValueKind::MatchExpr -> match_node(self.parser.expressions[expression])
+            _ -> return
+        }
+    }
+    machine call_node(call: OmegaCallExpressionSyntax) {
+        transition (self.state_invocation_count > before_invocations) &&
+            (self.call_borrows_local(call.first_argument, call.argument_count) == 0) {
+            true -> find_edge(self.state_invocation_count - 1, call.start)
+            _ -> return
+        }
+    }
+    machine find_edge(edge: i32, site: i32) {
+        transition edge >= before_invocations {
+            true -> check_edge(edge, site, self.state_invocations[edge])
+            _ -> return
+        }
+    }
+    machine check_edge(edge: i32, site: i32, row: OmegaStateInvocation) {
+        transition (row.caller == state) && (row.target == self.value_payloads[expression]) &&
+            (row.coordinate == site) {
+            true -> clear_edge(edge)
+            _ -> find_edge(edge - 1, site)
+        }
+    }
+    machine clear_edge(edge: i32) {
+        self.state_invocations[edge].ordinary_call = 0;
+        return;
+    }
+    machine match_node(row: OmegaExpressionSyntax) {
+        self.clear_tail_call_ordinary(state, row.payload1, before_invocations);
+        transition true { true -> match_arms(row.payload0) }
+    }
+    machine match_arms(arm_index: i32) {
+        transition arm_index >= 0 {
+            true -> match_arm(self.parser.match_arms[arm_index])
+            _ -> return
+        }
+    }
+    machine match_arm(choice: OmegaValueMatchArm) {
+        self.clear_tail_call_ordinary(state, choice.value, before_invocations);
+        transition true { true -> match_arms(choice.next_arm) }
+    }
+}
+
 machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner: i32,
     state: i32, before: i32, expression: i32, terminal: i32, at: i32) -> i32 {
     let statement: i32 = self.parser.machine_states[self.local_state_row(state)].first_statement + before;
@@ -98,8 +153,21 @@ machine OmegaScalarCompiler::check_arm_value(@mutable self, source: @[u8], owner
         transition expression >= 0 { true -> value(expected) _ -> unit(expected) }
     }
     machine value(expected: i32) {
-        return (self.check_result_value(source, owner, state, before, expression, expected) == 1) &&
-            ((terminal == 0) || (self.check_result_contract(source, state, expression, before) == 1));
+        let before_invocations: i32 = self.state_invocation_count;
+        transition self.check_result_value(source, owner, state, before, expression, expected) {
+            1 -> tail_check(before_invocations)
+            _ -> return 0
+        }
+    }
+    machine tail_check(before_invocations: i32) {
+        transition terminal {
+            1 -> clear_and_contract(before_invocations)
+            _ -> return 1
+        }
+    }
+    machine clear_and_contract(before_invocations: i32) {
+        self.clear_tail_call_ordinary(state, expression, before_invocations);
+        return self.check_result_contract(source, state, expression, before);
     }
     machine unit(expected: i32) {
         transition expected == 2 {
