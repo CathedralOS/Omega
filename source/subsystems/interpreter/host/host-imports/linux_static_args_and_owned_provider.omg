@@ -350,38 +350,29 @@ machine lower_bound_identity_loop(
     entries: @[SortedBoundaryEntry],
     target_identity_hash: u64,
     low: u64,
-    high: u64,
-    remaining: u64
+    span: u64
 ) -> u64
-    requires low <= high
-    requires high <= entries.length
-    requires remaining == high - low
+    requires low <= entries.length
+    requires span <= entries.length - low
     ensures result <= entries.length
-    terminates by remaining
+    terminates by span
 {
-    match low < high {
-        true -> {
-            let half: u64 = (high - low) / 2u64;
-            let middle: u64 = low + half;
-            match entries[middle].identity_hash < target_identity_hash {
+    match span == 0u64 {
+        true -> low,
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < entries.length - low {
+                false -> low,
                 true -> {
-                    let next_low: u64 = middle + 1u64;
-                    let next_rem: u64 = high - next_low;
-                    match next_rem < remaining {
-                        true -> lower_bound_identity_loop(entries, target_identity_hash, next_low, high, next_rem),
-                        false -> low
-                    }
-                },
-                false -> {
-                    let next_rem: u64 = middle - low;
-                    match next_rem < remaining {
-                        true -> lower_bound_identity_loop(entries, target_identity_hash, low, middle, next_rem),
-                        false -> low
+                    let middle: u64 = low + half;
+                    match entries[middle].identity_hash < target_identity_hash {
+                        true -> lower_bound_identity_loop(entries, target_identity_hash, middle + 1u64, span_minus_one - half),
+                        false -> lower_bound_identity_loop(entries, target_identity_hash, low, half)
                     }
                 }
             }
-        },
-        false -> low
+        }
     }
 }
 
@@ -437,6 +428,6 @@ public machine lookup_unique_boundary_by_identity_sorted(
     target_identity_hash: u64,
     target_owner_hash: u64
 ) -> BoundaryLookupResult {
-    let start_index: u64 = lower_bound_identity_loop(entries, target_identity_hash, 0u64, entries.length, entries.length);
+    let start_index: u64 = lower_bound_identity_loop(entries, target_identity_hash, 0u64, entries.length);
     scan_matching_identity_bucket(entries, target_identity_hash, target_owner_hash, start_index, 0u64, 0u64)
 }

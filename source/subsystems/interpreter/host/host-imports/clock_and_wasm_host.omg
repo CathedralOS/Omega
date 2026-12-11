@@ -313,36 +313,28 @@ public machine cabi_bump_allocate(
 
 machine find_cabi_span_upper_bound_loop(
     spans: @[CabiAllocationSpan],
+    count: u64,
     low_index: u64,
-    high_index: u64,
-    remaining: u64,
+    span: u64,
     target_address: u64
 ) -> u64
-    requires high_index <= spans.length
-    requires low_index <= high_index
-    requires remaining == high_index - low_index
-    terminates by remaining
+    requires count <= spans.length
+    requires low_index <= count
+    requires span <= count - low_index
+    terminates by span
 {
-    match low_index == high_index {
+    match span == 0u64 {
         true -> low_index,
         false -> {
-            let span: u64 = high_index - low_index;
+            let span_minus_one: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            let mid_index: u64 = low_index + half;
-            match spans[mid_index].base_address <= target_address {
+            match half <= span_minus_one && half < count - low_index {
+                false -> low_index,
                 true -> {
-                    let next_low: u64 = mid_index + 1u64;
-                    let next_rem: u64 = high_index - next_low;
-                    match next_rem < remaining {
-                        true -> find_cabi_span_upper_bound_loop(spans, next_low, high_index, next_rem, target_address),
-                        false -> low_index
-                    }
-                },
-                false -> {
-                    let next_rem: u64 = mid_index - low_index;
-                    match next_rem < remaining {
-                        true -> find_cabi_span_upper_bound_loop(spans, low_index, mid_index, next_rem, target_address),
-                        false -> low_index
+                    let mid_index: u64 = low_index + half;
+                    match spans[mid_index].base_address <= target_address {
+                        true -> find_cabi_span_upper_bound_loop(spans, count, mid_index + 1u64, span_minus_one - half, target_address),
+                        false -> find_cabi_span_upper_bound_loop(spans, count, low_index, half, target_address)
                     }
                 }
             }
@@ -359,7 +351,7 @@ public machine find_cabi_span_for_range(
     match span_count > spans.length || byte_length >(18446744073709551615u64 - address) {
         true -> CABI_SPAN_NOT_FOUND,
         false -> {
-            let upper_index: u64 = find_cabi_span_upper_bound_loop(spans, 0u64, span_count, span_count, address);
+            let upper_index: u64 = find_cabi_span_upper_bound_loop(spans, span_count, 0u64, span_count, address);
             match upper_index == 0u64 || upper_index > span_count {
                 true -> CABI_SPAN_NOT_FOUND,
                 false -> {

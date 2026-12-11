@@ -126,43 +126,36 @@ machine verify_placements_strictly_sorted_loop(
 
 machine binary_search_placement_loop(
     sorted_placements: @[FieldPlacementEntry],
+    count: u64,
     target_path_key: u64,
     low_index: u64,
-    high_index: u64,
-    remaining: u64
+    span: u64
 ) -> PlacementLookup
-    requires high_index <= sorted_placements.length
-    requires low_index <= high_index
-    requires remaining == high_index - low_index
-    ensures !result.found || result.placement_index < high_index
-    terminates by remaining
+    requires count <= sorted_placements.length
+    requires low_index <= count
+    requires span <= count - low_index
+    ensures !result.found || result.placement_index < count
+    terminates by span
 {
-    match low_index < high_index {
-        false -> PlacementLookup { found: false, placement_index: 0u64 },
-        true -> {
-            let half_span: u64 = (high_index - low_index) / 2u64;
-            let middle_index: u64 = low_index + half_span;
-            let middle_key: u64 = sorted_placements[middle_index].canonical_path_key;
-            match middle_key == target_path_key {
-                true -> PlacementLookup { found: true, placement_index: middle_index },
-                false ->
-                    match middle_key < target_path_key {
-                        true -> {
-                            let next_low: u64 = middle_index + 1u64;
-                            let next_rem: u64 = high_index - next_low;
-                            match next_rem < remaining {
-                                true -> binary_search_placement_loop(sorted_placements, target_path_key, next_low, high_index, next_rem),
-                                false -> PlacementLookup { found: false, placement_index: 0u64 }
+    match span == 0u64 {
+        true -> PlacementLookup { found: false, placement_index: 0u64 },
+        false -> {
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_minus_one && half < count - low_index {
+                false -> PlacementLookup { found: false, placement_index: 0u64 },
+                true -> {
+                    let middle_index: u64 = low_index + half;
+                    let middle_key: u64 = sorted_placements[middle_index].canonical_path_key;
+                    match middle_key == target_path_key {
+                        true -> PlacementLookup { found: true, placement_index: middle_index },
+                        false ->
+                            match middle_key < target_path_key {
+                                true -> binary_search_placement_loop(sorted_placements, count, target_path_key, middle_index + 1u64, span_minus_one - half),
+                                false -> binary_search_placement_loop(sorted_placements, count, target_path_key, low_index, half)
                             }
-                        },
-                        false -> {
-                            let next_rem: u64 = middle_index - low_index;
-                            match next_rem < remaining {
-                                true -> binary_search_placement_loop(sorted_placements, target_path_key, low_index, middle_index, next_rem),
-                                false -> PlacementLookup { found: false, placement_index: 0u64 }
-                            }
-                        }
                     }
+                }
             }
         }
     }
@@ -184,7 +177,7 @@ machine match_semantic_requests_loop(
         false -> PLACEMENT_MATCH_OK,
         true -> {
             let request: SemanticFieldRequest = requests[request_index];
-            let lookup: PlacementLookup = binary_search_placement_loop(sorted_placements, request.canonical_path_key, 0u64, placement_count, placement_count);
+            let lookup: PlacementLookup = binary_search_placement_loop(sorted_placements, placement_count, request.canonical_path_key, 0u64, placement_count);
             match lookup.found {
                 false -> PLACEMENT_MATCH_MISSING_PATH,
                 true ->
