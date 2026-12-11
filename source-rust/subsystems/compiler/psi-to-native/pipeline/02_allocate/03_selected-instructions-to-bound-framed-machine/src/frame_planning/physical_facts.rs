@@ -98,19 +98,26 @@ pub fn port_writes(
 ) -> Result<Vec<machine_code::function_metadata::PhysicalPortWrite>, &'static str> {
     let mut rows = Vec::new();
     for function in program.functions.iter() {
-        rows.extend(port_writes_for_function(
-            function.machine,
-            function.instructions(),
-        )?);
+        extend_port_writes_for_function(function.machine, function.instructions(), &mut rows)?;
     }
     Ok(rows)
 }
 
+#[cfg(feature = "test-support")]
 pub fn port_writes_for_function<'a>(
     machine: semantic_vocabulary::MachineId,
     instructions: impl IntoIterator<Item = &'a selected_instructions::SelectedInstruction>,
 ) -> Result<Vec<machine_code::function_metadata::PhysicalPortWrite>, &'static str> {
     let mut rows = Vec::new();
+    extend_port_writes_for_function(machine, instructions, &mut rows)?;
+    Ok(rows)
+}
+
+fn extend_port_writes_for_function<'a>(
+    machine: semantic_vocabulary::MachineId,
+    instructions: impl IntoIterator<Item = &'a selected_instructions::SelectedInstruction>,
+    rows: &mut Vec<machine_code::function_metadata::PhysicalPortWrite>,
+) -> Result<(), &'static str> {
     for instruction in instructions {
         let selected_instructions::SelectedInstructionKind::PortWrite {
             service,
@@ -132,5 +139,5 @@ pub fn port_writes_for_function<'a>(
             value,
         });
     }
-    Ok(rows)
+    Ok(())
 }

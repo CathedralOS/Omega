@@ -46,10 +46,14 @@ pub fn durable_home_offsets(
             }
         }
     }
-    producers.sort_by_key(|(instruction, _, _)| instruction.0);
-    producers.dedup_by_key(|(_, operation, _)| *operation);
+    if producers.len() > 1 {
+        if !producers.windows(2).all(|pair| pair[0].0.0 <= pair[1].0.0) {
+            producers.sort_by_key(|(instruction, _, _)| instruction.0);
+        }
+        producers.dedup_by_key(|(_, operation, _)| *operation);
+    }
     let mut cursor = 0u32;
-    let mut offsets = Vec::new();
+    let mut offsets = Vec::with_capacity(producers.len());
     for (_, operation, byte_size) in producers {
         let Some(aligned) = cursor.checked_add(7).map(|cursor| cursor & !7) else {
             return Vec::new();
