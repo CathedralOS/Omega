@@ -290,6 +290,7 @@ public machine reset_check_state(
     cs.ok = false;
     cs.err_kind = |cst|::CHK_OK;
     cs.err_inst = 0;
+    cs.expansion_required = 0;
     cs.cur_ret_seen = 0;
     cs.cur_ret_ge_mask = 255;
     cs.cur_ret_le_mask = 255;

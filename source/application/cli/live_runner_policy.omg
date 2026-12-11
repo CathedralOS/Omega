@@ -1104,6 +1104,7 @@ public machine load_build_policies_leaf(
             pol.err_msg_kind = match {
                 pol.unsafe_parent_rejected -> 5,
                 pol.err_code == |arena|::CHK_BEHAVIOR_EXCLUDED -> 6,
+                pol.err_code == |arena|::CHK_OPT_INVALID -> 17,
                 _ -> 7
             };
             false
@@ -1302,6 +1303,7 @@ public machine load_build_policies_leaf(
                         }
                     };
                     pol.prov.admitted_unsafe_mask = pol.prov.admitted_unsafe_mask | step_prov.admitted_unsafe_mask;
+                    prog.index_expansion_terms = cfg.index_expansion_terms;
                     pol.unqual_unsafe_mask = pol.unqual_unsafe_mask | |cli|::cli_cfg_unqual_unsafe_mask(cfg);
                     pol.excl_svc_mask = step_svc_mask;
                     pol.excl_std_mask = pol.excl_std_mask | step_std_mask;

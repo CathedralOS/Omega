@@ -61,6 +61,7 @@ public data BuildUseEntry [copy] {
 }
 
 public data BuildConfig {
+    index_expansion_terms: u64;
     product_name_start: u64;
     product_name_len: u64;
     entry_src_start: u64;
@@ -308,6 +309,7 @@ public machine reset_build_config(
     cfg.interp_entry_len = 0;
     cfg.has_build_machine = false;
     cfg.build_machine_idx = 0;
+    cfg.index_expansion_terms = DEFAULT_INDEX_EXPANSION_TERMS;
     cfg.reachable_m_lo = 0;
     cfg.reachable_m_hi = 0;
     cfg.excl_svc_count = 0;
@@ -630,6 +632,8 @@ public data BuildScanState {
     dep_reg_m_lo: u64;
     dep_reg_m_hi: u64;
     non_prov_m_lo: u64;
+    expansion_position: [u64; 128];
+    expansion_terms: [u64; 128];
     non_prov_m_hi: u64;
     prog_launch_m_lo: u64;
     prog_launch_m_hi: u64;

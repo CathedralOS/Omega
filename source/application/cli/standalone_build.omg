@@ -1666,6 +1666,8 @@ machine parse_build_file_ex(
             terminates?
         {
             st.m_name_start[idx] = nt.start;
+            st.expansion_position[idx] = 0;
+            st.expansion_terms[idx] = 0;
             st.m_name_len[idx] = nt.len;
             st.m_count = idx + 1;
             let nid: u8 = idx as u8;
@@ -1889,6 +1891,26 @@ machine parse_build_file_ex(
             let is_grp_call: bool = sf_kind == 6 && |sa_cor|::span_eq(src, last_id.start, last_id.len, "group") && k <= ts.count && k < 4096 && (ts.tokens[k].kind == |lex|::TOK_COLON2
                 || ts.tokens[k].kind == |lex|::TOK_LPAREN);
             let is_assign: bool = k < 4095 && k + 1 <= ts.count && ts.tokens[k].kind == |lex|::TOK_EQ;
+            let owner: u64 = st.cur_m as u64;
+            match sf_kind == 5 && owner < 128 && k < 4094 && k + 2 <= ts.count && is_assign && |sa_cor|::span_eq(
+                    src,
+                    last_id.start,
+                    last_id.len,
+                    "index_expansion_terms"
+                ) {
+                true -> {
+                    let value: |lex|::Token = ts.tokens[k + 1];
+                    let parsed: |lex|::ParsedInt = |lex|::parse_int_span(src, value.start, value.len);
+                    // Only a complete literal assignment establishes a grant.
+                    st.expansion_position[owner] = value.start;
+                    st.expansion_terms[owner] = match value.kind == |lex|::TOK_INT && parsed.ok && ts.tokens[k + 2].kind == |lex|::TOK_SEMI {
+                        true -> parsed.val,
+                        _ -> 0
+                    };
+                },
+                _ -> {
+                }
+            };
             let is_def: bool = match is_assign {
                 true -> is_default_setting_rhs(src, ts, k + 1, sf_kind),
                 _ -> true
@@ -2106,8 +2128,42 @@ machine parse_build_file_ex(
                 prov.admitted_unsafe_mask = 0;
                 reapply_eu(cfg, prov, 0);
                 cfg.admitted_unsafe_mask = prov.admitted_unsafe_mask;
-                cfg.ok = binds_ok;
-                binds_ok
+                let proof_ok: bool = binds_ok && apply_expansion_policy(cfg, st, rm, 0);
+                cfg.ok = proof_ok;
+                proof_ok
+            }
+        }
+    }
+    machine apply_expansion_policy(
+        cfg: @mutable |sa_cor|::BuildConfig,
+        st: @|sa_cor|::BuildScanState,
+        reachable: |sa_cor|::ReachMask128,
+        owner: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            owner >= st.m_count || owner >= 128 -> true,
+            _ -> {
+                let active: bool = st.expansion_position[owner] != 0 && |sa_cor|::reach128_has(reachable, owner);
+                let terms: u64 = st.expansion_terms[owner];
+                transition active && |sa_cor|::validate_index_expansion_terms(terms, true, |sa_cor|::DEFAULT_INDEX_EXPANSION_TERMS) != 0 {
+                    true -> {
+                        cfg.err_pos = st.expansion_position[owner];
+                        cfg.err_code = |arena|::CHK_OPT_INVALID;
+                        false
+                    },
+                    _ -> {
+                        match active {
+                            true -> {
+                                cfg.index_expansion_terms = terms;
+                            },
+                            _ -> {
+                            }
+                        };
+                        apply_expansion_policy(cfg, st, reachable, owner + 1)
+                    }
+                }
             }
         }
     }

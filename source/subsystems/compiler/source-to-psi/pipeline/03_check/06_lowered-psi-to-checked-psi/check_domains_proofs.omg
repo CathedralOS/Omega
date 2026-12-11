@@ -4015,6 +4015,11 @@ machine proves_live_integer_order(
     }
 }
 
+data ProductExpansion {
+    summands: u64;
+    required_terms: u64;
+}
+
 data PolyTarget [copy] {
     kind: u8; // 0 = failed, 1 = atom (place_id, leaf_slot), 2 = inst (inst_index)
     first: u64;
@@ -4294,7 +4299,18 @@ public machine check_assert_inst(
         };
         transition {
             proof_assertion_holds(ir, ins, idx, cs) -> true,
-            ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && natural_identity(ir, ins.arg1, idx) && proves_poly_eq(prog, ir, ins.arg1, idx, true) -> true,
+            ins.arg1 > 0 && ins.arg1 < |psi|::MAX_VALS && natural_identity(ir, ins.arg1, idx) -> {
+                mutable expansion: ProductExpansion = ProductExpansion { summands: 1, required_terms: 0 };
+                let proved: bool = proves_poly_eq(prog, ir, ins.arg1, idx, true, @mutable expansion);
+                transition {
+                    proved -> true,
+                    expansion.required_terms > 0 -> {
+                        cs.expansion_required = expansion.required_terms;
+                        |cint|::reject(cs, |cst|::CHK_INDEX_EXPANSION_INCOMPLETE, idx, ins.src_tok)
+                    },
+                    _ -> |cint|::reject(cs, reason, idx, ins.src_tok)
+                }
+            },
             _ -> |cint|::reject(cs, reason, idx, ins.src_tok)
         }
     }
@@ -4602,6 +4618,7 @@ public machine check_assert_inst(
         ) -> bool
             terminates?
         {
+            mutable expansion: ProductExpansion = ProductExpansion { summands: 1, required_terms: 0 };
             transition cv < 1024 {
                 true ->
                     (cs.val_known[cv] == 1 && cs.val_lo_neg[cv] == 0 && cs.val_hi_neg[cv] == 0 && cs.val_lo[cv] == 1 && cs.val_hi[cv] == 1) || is_cmp_eq_struct_ok(
@@ -4619,7 +4636,8 @@ public machine check_assert_inst(
                         ir,
                         cv,
                         idx,
-                        false
+                        false,
+                        @mutable expansion
                     ),
                 _ -> false
             }
@@ -4806,7 +4824,8 @@ public machine check_assert_inst(
         ir: @|psi|::TerminalMachine,
         cv: u64,
         before: u64,
-        direct_only: bool
+        direct_only: bool,
+        expansion: @mutable ProductExpansion
     ) -> bool
         requires cv < 1024
         terminates?
@@ -4815,9 +4834,9 @@ public machine check_assert_inst(
         transition def_index > 0 && def_index < |psi|::MAX_INSTS && (ir.insts[def_index].op == |psi|::OP_CMP_EQ || ir.insts[def_index].op == |psi|::OP_CMP_LE) {
             true -> {
                 let cmp_inst: |psi|::Inst = ir.insts[def_index];
-                let left: |polynomial|::PolyResult = eval_poly_0(prog, ir, cmp_inst.arg0, def_index);
+                let left: |polynomial|::PolyResult = eval_poly_0(prog, ir, cmp_inst.arg0, def_index, expansion);
                 let right: |polynomial|::PolyResult = match left.status == |polynomial|::POLY_OK {
-                    true -> eval_poly_0(prog, ir, cmp_inst.arg1, def_index),
+                    true -> eval_poly_0(prog, ir, cmp_inst.arg1, def_index, expansion),
                     _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
                 };
                 let direct_eq: bool = match left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
@@ -4877,9 +4896,10 @@ public machine check_assert_inst(
                             match assume_def > 0 && assume_def < |psi|::MAX_INSTS && ir.insts[assume_def].op == |psi|::OP_CMP_EQ {
                                 true -> {
                                     let eq_inst: |psi|::Inst = ir.insts[assume_def];
-                                    let p_left: |polynomial|::PolyResult = eval_poly_0(prog, ir, eq_inst.arg0, assume_def);
+                                    mutable premise: ProductExpansion = ProductExpansion { summands: 1, required_terms: 0 };
+                                    let p_left: |polynomial|::PolyResult = eval_poly_0(prog, ir, eq_inst.arg0, assume_def, @mutable premise);
                                     let p_right: |polynomial|::PolyResult = match p_left.status == |polynomial|::POLY_OK {
-                                        true -> eval_poly_0(prog, ir, eq_inst.arg1, assume_def),
+                                        true -> eval_poly_0(prog, ir, eq_inst.arg1, assume_def, @mutable premise),
                                         _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
                                     };
                                     match p_left.status == |polynomial|::POLY_OK && p_right.status == |polynomial|::POLY_OK {
@@ -4937,9 +4957,10 @@ public machine check_assert_inst(
                             match op_ok && assume_def > 0 && assume_def < |psi|::MAX_INSTS {
                                 true -> {
                                     let eq_inst: |psi|::Inst = ir.insts[assume_def];
-                                    let p_left: |polynomial|::PolyResult = eval_poly_0(prog, ir, eq_inst.arg0, assume_def);
+                                    mutable premise: ProductExpansion = ProductExpansion { summands: 1, required_terms: 0 };
+                                    let p_left: |polynomial|::PolyResult = eval_poly_0(prog, ir, eq_inst.arg0, assume_def, @mutable premise);
                                     let p_right: |polynomial|::PolyResult = match p_left.status == |polynomial|::POLY_OK {
-                                        true -> eval_poly_0(prog, ir, eq_inst.arg1, assume_def),
+                                        true -> eval_poly_0(prog, ir, eq_inst.arg1, assume_def, @mutable premise),
                                         _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
                                     };
                                     match p_left.status == |polynomial|::POLY_OK && p_right.status == |polynomial|::POLY_OK {
@@ -5164,6 +5185,10 @@ public machine check_assert_inst(
             }
         }
         machine combine_poly(
+            limit: u64,
+            expansion: @mutable ProductExpansion,
+            left_count: u64,
+            right_count: u64,
             inst: |psi|::Inst,
             left: |polynomial|::PolyResult,
             right: |polynomial|::PolyResult
@@ -5172,13 +5197,25 @@ public machine check_assert_inst(
         {
             let is_sub: bool = inst.op == |psi|::OP_SUB_TRAP || (inst.op == |psi|::OP_MATH_BINOP && inst.imm == |psi|::MATH_OP_SUB);
             let is_mul: bool = inst.op == |psi|::OP_MUL_TRAP || (inst.op == |psi|::OP_MATH_BINOP && inst.imm == |psi|::MATH_OP_MUL);
-            transition left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
-                true ->
-                    match is_mul {
-                        true -> |polynomial|::poly_product(left.form, right.form, 0i64),
-                        _ -> |polynomial|::poly_merge(left.form, right.form, is_sub, 0i64)
-                    },
-                _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+            transition {
+                left.status != |polynomial|::POLY_OK || right.status != |polynomial|::POLY_OK || left_count > |polynomial|::POLY_MAX_TERMS || right_count > |polynomial|::POLY_MAX_TERMS ->
+                    |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. },
+                !is_mul -> {
+                    expansion.summands = left_count + right_count;
+                    |polynomial|::poly_merge(left.form, right.form, is_sub, 0i64)
+                },
+                _ -> {
+                    // Count syntactic summands even when identical terms share a coefficient.
+                    let count: u64 = left_count * right_count;
+                    expansion.summands = count;
+                    transition count > limit {
+                        true -> {
+                            expansion.required_terms = count;
+                            |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                        },
+                        _ -> |polynomial|::poly_product(left.form, right.form, 0i64)
+                    }
+                }
             }
         }
         machine is_poly_binop(
@@ -5193,7 +5230,8 @@ public machine check_assert_inst(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             value_id: u64,
-            before: u64
+            before: u64,
+            expansion: @mutable ProductExpansion
         ) -> |polynomial|::PolyResult
             terminates?
         {
@@ -5203,16 +5241,20 @@ public machine check_assert_inst(
                     let inst: |psi|::Inst = ir.insts[target.first];
                     let left: |polynomial|::PolyResult = eval_poly_leaf(prog, ir, inst.arg0, target.first);
                     let right: |polynomial|::PolyResult = eval_poly_leaf(prog, ir, inst.arg1, target.first);
-                    combine_poly(inst, left, right)
+                    combine_poly(prog.index_expansion_terms, expansion, 1, 1, inst, left, right)
                 },
-                _ -> eval_poly_leaf(prog, ir, value_id, before)
+                _ -> {
+                    expansion.summands = 1;
+                    eval_poly_leaf(prog, ir, value_id, before)
+                }
             }
         }
         machine eval_poly_1(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             value_id: u64,
-            before: u64
+            before: u64,
+            expansion: @mutable ProductExpansion
         ) -> |polynomial|::PolyResult
             terminates?
         {
@@ -5220,18 +5262,24 @@ public machine check_assert_inst(
             transition target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && is_poly_binop(ir.insts[target.first]) {
                 true -> {
                     let inst: |psi|::Inst = ir.insts[target.first];
-                    let left: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg0, target.first);
-                    let right: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg1, target.first);
-                    combine_poly(inst, left, right)
+                    let left: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg0, target.first, expansion);
+                    let left_count: u64 = expansion.summands;
+                    let right: |polynomial|::PolyResult = eval_poly_2(prog, ir, inst.arg1, target.first, expansion);
+                    let right_count: u64 = expansion.summands;
+                    combine_poly(prog.index_expansion_terms, expansion, left_count, right_count, inst, left, right)
                 },
-                _ -> eval_poly_leaf(prog, ir, value_id, before)
+                _ -> {
+                    expansion.summands = 1;
+                    eval_poly_leaf(prog, ir, value_id, before)
+                }
             }
         }
         machine eval_poly_0(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
             value_id: u64,
-            before: u64
+            before: u64,
+            expansion: @mutable ProductExpansion
         ) -> |polynomial|::PolyResult
             terminates?
         {
@@ -5239,11 +5287,16 @@ public machine check_assert_inst(
             transition target.kind == 2 && target.first > 0 && target.first < |psi|::MAX_INSTS && is_poly_binop(ir.insts[target.first]) {
                 true -> {
                     let inst: |psi|::Inst = ir.insts[target.first];
-                    let left: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg0, target.first);
-                    let right: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg1, target.first);
-                    combine_poly(inst, left, right)
+                    let left: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg0, target.first, expansion);
+                    let left_count: u64 = expansion.summands;
+                    let right: |polynomial|::PolyResult = eval_poly_1(prog, ir, inst.arg1, target.first, expansion);
+                    let right_count: u64 = expansion.summands;
+                    combine_poly(prog.index_expansion_terms, expansion, left_count, right_count, inst, left, right)
                 },
-                _ -> eval_poly_leaf(prog, ir, value_id, before)
+                _ -> {
+                    expansion.summands = 1;
+                    eval_poly_leaf(prog, ir, value_id, before)
+                }
             }
         }
     }

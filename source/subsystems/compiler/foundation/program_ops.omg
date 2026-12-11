@@ -24,6 +24,7 @@ public machine foreign_binding_requirement(
 public data ProgramArena {
     has_atomic_types: bool;
     private_progress_checked: bool;
+    index_expansion_terms: u64;
     // Written by Pass 1, read-only afterward:
     files: [|ptab|::SourceFile; 256]; // :ProgramSentinelZero â€” live entries 1..=file_count.
     file_count: u64; // Always <= 255.

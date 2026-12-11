@@ -221,6 +221,7 @@ public const CHK_SNAPSHOT_DRIFT: u8 = 232;
 public const CHK_DATA_INVARIANT_UNPROVED: u8 = 238;
 public const CHK_UNESTABLISHED: u8 = 233;
 public const CHK_PRIVATE_PROGRESS_UNPROVED: u8 = 244;
+public const CHK_INDEX_EXPANSION_INCOMPLETE: u8 = 245;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
 public const FLT_KNOWN_FINITE: u8 = 1;
@@ -569,6 +570,7 @@ public data CheckState {
 
     // M19 per-machine scalar counters (<= 32 bytes; 0 bytes added to CfgStates!):
     proof_step_budget: u64;
+    expansion_required: u64;
     proof_steps_used: u64;
     proof_assumption_mask: u32;
     classicality_ok: u8;
