@@ -8279,6 +8279,25 @@ fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
         report.contains("test `main`") && report.contains("passed on Psi interpreter"),
         "{report}"
     );
+    if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        let scratch = project_source(source);
+        let (output, report) = observations::run(
+            &scratch,
+            &["build", "--target", "linux_x86_64"],
+            &["build.omg"],
+        );
+        assert!(output.status.success(), "{report}");
+        let binary = scratch.path().join("out-linux_x86_64/omega-program");
+        let disassembly = disassemble_linux_x86_64(&binary);
+        for mnemonic in ["vpmaddubsw", "vpmaddwd", "vpaddd", "vcvtph2ps", "vcvtps2ph"] {
+            assert!(
+                disassembly
+                    .lines()
+                    .any(|line| line.contains(mnemonic) && line.contains("ymm")),
+                "missing YMM form of {mnemonic}:\n{disassembly}"
+            );
+        }
+    }
     let scratch = project_source(source);
     let (output, report) = observations::run(
         &scratch,

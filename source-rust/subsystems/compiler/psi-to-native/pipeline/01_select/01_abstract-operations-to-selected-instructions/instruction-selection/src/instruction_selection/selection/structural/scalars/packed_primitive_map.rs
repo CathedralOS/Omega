@@ -336,6 +336,8 @@ pub(super) fn packed_instruction_primitive(
                 semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4 => {
                     P::SdotAddI8x16ToI32x4
                 }
+                semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8 => P::SdotAddI8x32ToI32x8,
+                semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => P::UsdotAddU8I8x32ToI32x8,
                 semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => {
                     P::UsdotAddU8I8x16ToI32x4
                 }
@@ -375,6 +377,8 @@ pub(super) fn packed_instruction_primitive(
                 FU::ConvertI32x4ToF32x4 => P::ConvertI32x4ToF32x4,
                 FU::ConvertF16x4ToF32x4 => P::ConvertF16x4ToF32x4,
                 FU::ConvertF32x4ToF16x4 => P::ConvertF32x4ToF16x4,
+                FU::ConvertF16x8ToF32x8 => P::ConvertF16x8ToF32x8,
+                FU::ConvertF32x8ToF16x8 => P::ConvertF32x8ToF16x8,
                 FU::ConvertF32x4ToI32x4Saturating => P::ConvertF32x4ToI32x4Saturating,
                 FU::SplatF32x8 => P::SplatF32x8,
                 FU::HsumF32x8 => P::HsumF32x8,
@@ -1373,6 +1377,10 @@ pub(super) fn packed_consumer_admits_vector(
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertI32x4ToF32x4 => {
                     SelectedInstructionKind::PackedConvertI32x4ToF32x4
                 }
+                semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8
+                | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8 => {
+                    return false;
+                }
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4 => {
                     SelectedInstructionKind::PackedConvertF16x4ToF32x4Reg
                 }
@@ -1450,6 +1458,10 @@ pub(super) fn packed_consumer_admits_vector(
                     16,
                     16,
                 ),
+                semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+                | semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
+                    return false;
+                }
                 semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => (
                     SelectedInstructionKind::PackedUsdotAddU8I8x16ToI32x4,
                     16,

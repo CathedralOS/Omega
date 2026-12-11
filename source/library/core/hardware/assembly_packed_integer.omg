@@ -1868,3 +1868,31 @@ public machine bitcast_i16x16_to_u8x32<'input>(
     source: @'input[i16; 16]
 ) -> [u8; 32]
     reaches none;
+
+// Eight IEEE binary16 encodings widen to binary32, quieting signaling NaNs.
+public machine vcvtph2ps_f16x8<'input>(
+    source: @'input[u16; 8]
+) -> [f32; 8]
+    reaches none;
+
+// Eight binary32 lanes narrow to IEEE binary16 with nearest-even rounding.
+public machine vcvtps2ph_f32x8<'input>(
+    source: @'input[f32; 8]
+) -> [u16; 8]
+    reaches none;
+
+// Each accumulator receives four exact signed products modulo 2^32.
+public machine vsdot_add_i8x32<'a, 'b, 'acc>(
+    a: @'a[i8; 32],
+    b: @'b[i8; 32],
+    acc: @'acc[i32; 8]
+) -> [i32; 8]
+    reaches none;
+
+// Each accumulator receives four exact unsigned-by-signed products modulo 2^32.
+public machine vusdot_add_u8_i8_x32<'a, 'b, 'acc>(
+    a: @'a[u8; 32],
+    b: @'b[i8; 32],
+    acc: @'acc[i32; 8]
+) -> [i32; 8]
+    reaches none;

@@ -884,6 +884,18 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedSubF32x8Reg => return self.rows.packed_sub_f32x8_reg,
             MachineSemanticKind::PackedMulF32x8Reg => return self.rows.packed_mul_f32x8_reg,
             MachineSemanticKind::PackedFmaF32x8Reg => return self.rows.packed_fma_f32x8_reg,
+            MachineSemanticKind::PackedSdotAddI8x32ToI32x8Reg => {
+                return self.rows.packed_sdot_add_i8x32_to_i32x8_reg;
+            }
+            MachineSemanticKind::PackedUsdotAddU8I8x32ToI32x8Reg => {
+                return self.rows.packed_usdot_add_u8_i8x32_to_i32x8_reg;
+            }
+            MachineSemanticKind::PackedConvertF16x8ToF32x8Reg => {
+                return self.rows.packed_convert_f16x8_to_f32x8_reg;
+            }
+            MachineSemanticKind::PackedConvertF32x8ToF16x8Reg => {
+                return self.rows.packed_convert_f32x8_to_f16x8_reg;
+            }
             MachineSemanticKind::PackedHsumF32x8ToF32Reg => {
                 return self.rows.packed_hsum_f32x8_to_f32_reg;
             }

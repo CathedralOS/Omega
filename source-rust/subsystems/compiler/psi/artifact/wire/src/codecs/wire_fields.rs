@@ -961,7 +961,9 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             LoadLeF64x2 => writer.u8(19),
             StoreLeF64x2 => writer.u8(20),
             ConvertF16x4ToF32x4 => writer.u8(21),
+            ConvertF16x8ToF32x8 => writer.u8(23),
             ConvertF32x4ToF16x4 => writer.u8(22),
+            ConvertF32x8ToF16x8 => writer.u8(24),
         }
         Ok(())
     }
@@ -994,7 +996,9 @@ impl Field<semantic_vocabulary::PackedFloatUnaryOperation> for PackedFloatUnary 
             19 => LoadLeF64x2,
             20 => StoreLeF64x2,
             21 => ConvertF16x4ToF32x4,
+            23 => ConvertF16x8ToF32x8,
             22 => ConvertF32x4ToF16x4,
+            24 => ConvertF32x8ToF16x8,
             tag => return Err(CodecError::InvalidTag("PackedFloatUnaryOperation", tag)),
         })
     }
@@ -1077,7 +1081,9 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             WidenMulAddU8x8ToU16x8 => writer.u8(3),
             UdotAddU8x16ToU32x4 => writer.u8(4),
             SdotAddI8x16ToI32x4 => writer.u8(5),
+            SdotAddI8x32ToI32x8 => writer.u8(7),
             UsdotAddU8I8x16ToI32x4 => writer.u8(6),
+            UsdotAddU8I8x32ToI32x8 => writer.u8(8),
         }
         Ok(())
     }
@@ -1092,7 +1098,9 @@ impl Field<semantic_vocabulary::PackedIntegerTernaryOperation> for PackedInteger
             3 => WidenMulAddU8x8ToU16x8,
             4 => UdotAddU8x16ToU32x4,
             5 => SdotAddI8x16ToI32x4,
+            7 => SdotAddI8x32ToI32x8,
             6 => UsdotAddU8I8x16ToI32x4,
+            8 => UsdotAddU8I8x32ToI32x8,
             tag => {
                 return Err(CodecError::InvalidTag("PackedIntegerTernaryOperation", tag));
             }

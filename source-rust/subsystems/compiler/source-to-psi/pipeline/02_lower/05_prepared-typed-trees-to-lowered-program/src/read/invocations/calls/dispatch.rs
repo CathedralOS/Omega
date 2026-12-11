@@ -255,9 +255,19 @@ impl<'t> Program<'t> {
                     semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4,
                 )
             }
+            PackedIntegerPrimitive::SdotAddI8x32ToI32x8 => {
+                crate::body::PackedIntegerOperation::Ternary(
+                    semantic_vocabulary::PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8,
+                )
+            }
             PackedIntegerPrimitive::UsdotAddU8I8x16ToI32x4 => {
                 crate::body::PackedIntegerOperation::Ternary(
                     semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4,
+                )
+            }
+            PackedIntegerPrimitive::UsdotAddU8I8x32ToI32x8 => {
+                crate::body::PackedIntegerOperation::Ternary(
+                    semantic_vocabulary::PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8,
                 )
             }
             PackedIntegerPrimitive::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating => {
@@ -905,9 +915,19 @@ impl<'t> Program<'t> {
                     semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4,
                 )
             }
+            PackedIntegerPrimitive::ConvertF16x8ToF32x8 => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8,
+                )
+            }
             PackedIntegerPrimitive::ConvertF32x4ToF16x4 => {
                 crate::body::PackedIntegerOperation::FloatUnary(
                     semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToF16x4,
+                )
+            }
+            PackedIntegerPrimitive::ConvertF32x8ToF16x8 => {
+                crate::body::PackedIntegerOperation::FloatUnary(
+                    semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8,
                 )
             }
             PackedIntegerPrimitive::ShiftRightLogicalI16x8 => {

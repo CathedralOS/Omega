@@ -1698,6 +1698,8 @@ pub(super) fn lower_operation(
                 operation,
                 semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x4ToF32x4
                     | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x4ToF16x4
+                    | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF16x8ToF32x8
+                    | semantic_vocabulary::PackedFloatUnaryOperation::ConvertF32x8ToF16x8
             ) {
                 return Err(vec![Diagnostic::error(
                     "packed binary16 conversions are unsupported on Wasm targets",

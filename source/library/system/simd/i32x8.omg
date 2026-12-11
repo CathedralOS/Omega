@@ -1,4 +1,3 @@
-use simd/i32x4.omg;
 use simd/simd.omg;
 
 // Portable 8-lane signed 32-bit SIMD operations (256-bit width).
@@ -174,83 +173,19 @@ public machine dot_add_i8x32(
     a: @[i8; 32],
     b: @[i8; 32]
 ) -> |simd|::Lanes<i32, 8> {
-    let acc_lo: |simd|::Lanes<i32, 4> = low(acc);
-    let acc_hi: |simd|::Lanes<i32, 4> = high(acc);
-    let a_lo: [i8; 16] = [
-        a[0],
-        a[1],
-        a[2],
-        a[3],
-        a[4],
-        a[5],
-        a[6],
-        a[7],
-        a[8],
-        a[9],
-        a[10],
-        a[11],
-        a[12],
-        a[13],
-        a[14],
-        a[15]
-    ];
-    let a_hi: [i8; 16] = [
-        a[16],
-        a[17],
-        a[18],
-        a[19],
-        a[20],
-        a[21],
-        a[22],
-        a[23],
-        a[24],
-        a[25],
-        a[26],
-        a[27],
-        a[28],
-        a[29],
-        a[30],
-        a[31]
-    ];
-    let b_lo: [i8; 16] = [
-        b[0],
-        b[1],
-        b[2],
-        b[3],
-        b[4],
-        b[5],
-        b[6],
-        b[7],
-        b[8],
-        b[9],
-        b[10],
-        b[11],
-        b[12],
-        b[13],
-        b[14],
-        b[15]
-    ];
-    let b_hi: [i8; 16] = [
-        b[16],
-        b[17],
-        b[18],
-        b[19],
-        b[20],
-        b[21],
-        b[22],
-        b[23],
-        b[24],
-        b[25],
-        b[26],
-        b[27],
-        b[28],
-        b[29],
-        b[30],
-        b[31]
-    ];
-    let lo: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_i8x16(@acc_lo, @a_lo, @b_lo);
-    let hi: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_i8x16(@acc_hi, @a_hi, @b_hi);
-    from_halves(@lo, @hi)
+    mutable values: [i32; 8];
+    asm { vsdot_add_i8x32 values, a, b, acc.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine dot_add_i8x32_lanes(
+    acc: @|simd|::Lanes<i32, 8>,
+    a: @|simd|::Lanes<i8, 32>,
+    b: @|simd|::Lanes<i8, 32>
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vsdot_add_i8x32 values, a.values, b.values, acc.values }
+    |simd|::Lanes { values: values }
 }
 
 // Add each group of four unsigned-by-signed byte products, wrapping at 32 bits.
@@ -259,83 +194,19 @@ public machine dot_add_u8_i8_x32(
     a: @[u8; 32],
     b: @[i8; 32]
 ) -> |simd|::Lanes<i32, 8> {
-    let acc_lo: |simd|::Lanes<i32, 4> = low(acc);
-    let acc_hi: |simd|::Lanes<i32, 4> = high(acc);
-    let a_lo: [u8; 16] = [
-        a[0],
-        a[1],
-        a[2],
-        a[3],
-        a[4],
-        a[5],
-        a[6],
-        a[7],
-        a[8],
-        a[9],
-        a[10],
-        a[11],
-        a[12],
-        a[13],
-        a[14],
-        a[15]
-    ];
-    let a_hi: [u8; 16] = [
-        a[16],
-        a[17],
-        a[18],
-        a[19],
-        a[20],
-        a[21],
-        a[22],
-        a[23],
-        a[24],
-        a[25],
-        a[26],
-        a[27],
-        a[28],
-        a[29],
-        a[30],
-        a[31]
-    ];
-    let b_lo: [i8; 16] = [
-        b[0],
-        b[1],
-        b[2],
-        b[3],
-        b[4],
-        b[5],
-        b[6],
-        b[7],
-        b[8],
-        b[9],
-        b[10],
-        b[11],
-        b[12],
-        b[13],
-        b[14],
-        b[15]
-    ];
-    let b_hi: [i8; 16] = [
-        b[16],
-        b[17],
-        b[18],
-        b[19],
-        b[20],
-        b[21],
-        b[22],
-        b[23],
-        b[24],
-        b[25],
-        b[26],
-        b[27],
-        b[28],
-        b[29],
-        b[30],
-        b[31]
-    ];
-    let lo: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_u8_i8_x16(@acc_lo, @a_lo, @b_lo);
-    let hi: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_u8_i8_x16(@acc_hi, @a_hi, @b_hi);
-    from_halves(@lo, @hi)
+    mutable values: [i32; 8];
+    asm { vusdot_add_u8_i8_x32 values, a, b, acc.values }
+    |simd|::Lanes { values: values }
+}
+
+public machine dot_add_u8_i8_x32_lanes(
+    acc: @|simd|::Lanes<i32, 8>,
+    a: @|simd|::Lanes<u8, 32>,
+    b: @|simd|::Lanes<i8, 32>
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vusdot_add_u8_i8_x32 values, a.values, b.values, acc.values }
+    |simd|::Lanes { values: values }
 }
 
 // Lane-wise signed minimum across eight i32 lanes.

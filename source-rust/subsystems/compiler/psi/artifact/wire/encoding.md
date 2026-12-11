@@ -1310,10 +1310,10 @@ crossing id binding the call-side suspension demand; 0 records none).
 | 150 | MachineAddress | machine id |
 | 151 | ByteSequenceRead | source place id + structural access + structural path + index value id + length value id + obligation id |
 | 152 | ByteSequenceWrite | destination place id + structural access + structural path + index value id + value id + length value id + obligation id |
-| 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4, 7 ShuffleF32x4 + `u8` control mask, 8 AbsF32x4, 9 AbsF64x2, 10 NegF64x2, 11 HsumF32x4, 12 HminF32x4, 13 HmaxF32x4, 14 HsumF64x2, 15 HminF64x2, 16 HmaxF64x2, 17 LoadLeF32x4, 18 StoreLeF32x4, 19 LoadLeF64x2, 20 StoreLeF64x2, 21 ConvertF16x4ToF32x4, 22 ConvertF32x4ToF16x4), source structural argument |
+| 153 | PackedFloatUnary | selector byte (0 SplatF32x8, 1 HsumF32x8, 2 SqrtF32x4, 3 SqrtF64x2, 4 ConvertI32x4ToF32x4, 5 ConvertF32x4ToI32x4Saturating, 6 NegF32x4, 7 ShuffleF32x4 + `u8` control mask, 8 AbsF32x4, 9 AbsF64x2, 10 NegF64x2, 11 HsumF32x4, 12 HminF32x4, 13 HmaxF32x4, 14 HsumF64x2, 15 HminF64x2, 16 HmaxF64x2, 17 LoadLeF32x4, 18 StoreLeF32x4, 19 LoadLeF64x2, 20 StoreLeF64x2, 21 ConvertF16x4ToF32x4, 22 ConvertF32x4ToF16x4, 23 ConvertF16x8ToF32x8, 24 ConvertF32x8ToF16x8), source structural argument |
 | 154 | FxState | `u8` operation (0 Save, 1 Restore) + structural argument |
 | 155 | IntegerBitOp | `u8` operation (0 TrailingZeros, 1 LeadingZeros, 2 SwapBytes) + operand value id |
-| 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8, 4 UdotAddU8x16ToU32x4, 5 SdotAddI8x16ToI32x4, 6 UsdotAddU8I8x16ToI32x4), a, b, and c structural arguments |
+| 156 | PackedIntegerTernary | selector byte (0 TableLookup2U8x16, 1 MulAddI16x8, 2 MulSubI16x8, 3 WidenMulAddU8x8ToU16x8, 4 UdotAddU8x16ToU32x4, 5 SdotAddI8x16ToI32x4, 6 UsdotAddU8I8x16ToI32x4, 7 SdotAddI8x32ToI32x8, 8 UsdotAddU8I8x32ToI32x8), a, b, and c structural arguments |
 | 157 | StoreStructuralField (streaming discardable replacement) | destination place id + structural path + field id + structural argument |
 
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction

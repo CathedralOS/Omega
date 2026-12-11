@@ -1717,7 +1717,9 @@ pub fn emit_packed_integer_ternary(
         }
         PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4
         | PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4
-        | PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4 => {
+        | PackedIntegerTernaryOperation::UsdotAddU8I8x16ToI32x4
+        | PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+        | PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8 => {
             let extensions = |signed| {
                 if signed {
                     (
@@ -1731,46 +1733,60 @@ pub fn emit_packed_integer_ternary(
                     )
                 }
             };
-            let (a_low, a_high) =
-                extensions(op == PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4);
+            let (a_low, a_high) = extensions(matches!(
+                op,
+                PackedIntegerTernaryOperation::SdotAddI8x16ToI32x4
+                    | PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+            ));
             let (b_low, b_high) =
                 extensions(op != PackedIntegerTernaryOperation::UdotAddU8x16ToU32x4);
             let a = alloc.alloc_local(ValType::V128);
             let b = alloc.alloc_local(ValType::V128);
             let lo = alloc.alloc_local(ValType::V128);
             let hi = alloc.alloc_local(ValType::V128);
-            out.extend([
-                Instruction::LocalGet(a_ptr),
-                v128_load(0),
-                Instruction::LocalSet(a),
-                Instruction::LocalGet(b_ptr),
-                v128_load(0),
-                Instruction::LocalSet(b),
-                Instruction::LocalGet(a),
-                simd_op(a_low),
-                Instruction::LocalGet(b),
-                simd_op(b_low),
-                simd_op(SUBOP_I32X4_DOT_I16X8_S),
-                Instruction::LocalSet(lo),
-                Instruction::LocalGet(a),
-                simd_op(a_high),
-                Instruction::LocalGet(b),
-                simd_op(b_high),
-                simd_op(SUBOP_I32X4_DOT_I16X8_S),
-                Instruction::LocalSet(hi),
-                Instruction::LocalGet(dst_ptr),
-                Instruction::LocalGet(c_ptr),
-                v128_load(0),
-                Instruction::LocalGet(lo),
-                Instruction::LocalGet(hi),
-                i8x16_shuffle([0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27]),
-                Instruction::LocalGet(lo),
-                Instruction::LocalGet(hi),
-                i8x16_shuffle([4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31]),
-                simd_op(SUBOP_I32X4_ADD),
-                simd_op(SUBOP_I32X4_ADD),
-                v128_store(0),
-            ]);
+            let offsets: &[u64] = if matches!(
+                op,
+                PackedIntegerTernaryOperation::SdotAddI8x32ToI32x8
+                    | PackedIntegerTernaryOperation::UsdotAddU8I8x32ToI32x8
+            ) {
+                &[0, 16]
+            } else {
+                &[0]
+            };
+            for &offset in offsets {
+                out.extend([
+                    Instruction::LocalGet(a_ptr),
+                    v128_load(offset),
+                    Instruction::LocalSet(a),
+                    Instruction::LocalGet(b_ptr),
+                    v128_load(offset),
+                    Instruction::LocalSet(b),
+                    Instruction::LocalGet(a),
+                    simd_op(a_low),
+                    Instruction::LocalGet(b),
+                    simd_op(b_low),
+                    simd_op(SUBOP_I32X4_DOT_I16X8_S),
+                    Instruction::LocalSet(lo),
+                    Instruction::LocalGet(a),
+                    simd_op(a_high),
+                    Instruction::LocalGet(b),
+                    simd_op(b_high),
+                    simd_op(SUBOP_I32X4_DOT_I16X8_S),
+                    Instruction::LocalSet(hi),
+                    Instruction::LocalGet(dst_ptr),
+                    Instruction::LocalGet(c_ptr),
+                    v128_load(offset),
+                    Instruction::LocalGet(lo),
+                    Instruction::LocalGet(hi),
+                    i8x16_shuffle([0, 1, 2, 3, 8, 9, 10, 11, 16, 17, 18, 19, 24, 25, 26, 27]),
+                    Instruction::LocalGet(lo),
+                    Instruction::LocalGet(hi),
+                    i8x16_shuffle([4, 5, 6, 7, 12, 13, 14, 15, 20, 21, 22, 23, 28, 29, 30, 31]),
+                    simd_op(SUBOP_I32X4_ADD),
+                    simd_op(SUBOP_I32X4_ADD),
+                    v128_store(offset),
+                ]);
+            }
         }
     }
 }
@@ -1785,7 +1801,9 @@ pub fn emit_packed_float_unary(
 ) {
     match op {
         PackedFloatUnaryOperation::ConvertF16x4ToF32x4
-        | PackedFloatUnaryOperation::ConvertF32x4ToF16x4 => {
+        | PackedFloatUnaryOperation::ConvertF32x4ToF16x4
+        | PackedFloatUnaryOperation::ConvertF16x8ToF32x8
+        | PackedFloatUnaryOperation::ConvertF32x8ToF16x8 => {
             unreachable!("rejected by Wasm lowering")
         }
         PackedFloatUnaryOperation::SplatF32x8 => {
