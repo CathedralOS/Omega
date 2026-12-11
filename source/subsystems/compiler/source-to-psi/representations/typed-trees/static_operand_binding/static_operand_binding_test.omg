@@ -311,3 +311,83 @@ machine test_bounds_nominal_lifetimes_and_requirement_prep()
         && lt_ok.count == 1u64 && lt_bad.status == |sob|::BIND_REJECTED_LIFETIME_CONFLICT && req_ok == |sob|::BIND_OK && req_skip == |sob|::BIND_SKIPPED_OPEN_OR_UNCHANGED
         && req_bad_arity == |sob|::BIND_UNSERVED_PARAM_ARITY && req_open == |sob|::BIND_SKIPPED_OPEN_OR_UNCHANGED);
 }
+
+machine test_owner_lifetime_match_and_fast_paths()
+    satisfies StaticOperandBindingTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable bound_req: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable bound_act: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    // Non-owner region is ignored with BIND_OK and count unchanged.
+    let r_other: |sob|::OwnerLifetimeRecordResult = |sob|::record_inferred_owner_lifetime_match(
+        10u64,
+        99u64,
+        1u64,
+        2u64,
+        false,
+        @mutable bound_req[..],
+        @mutable bound_act[..],
+        0u64
+    );
+    require_true(r_other.status == |sob|::BIND_OK && r_other.count == 0u64);
+
+    // Owner region with valid supplier binds slot 0.
+    let r1: |sob|::OwnerLifetimeRecordResult = |sob|::record_inferred_owner_lifetime_match(
+        10u64,
+        10u64,
+        1u64,
+        7u64,
+        true,
+        @mutable bound_req[..],
+        @mutable bound_act[..],
+        0u64
+    );
+    require_true(r1.status == |sob|::BIND_OK && r1.count == 1u64 && bound_req[0u64] == 1u64 && bound_act[0u64] == 7u64);
+
+    // Identical repeat deduplicates cleanly without incrementing count.
+    let r_dup: |sob|::OwnerLifetimeRecordResult = |sob|::record_inferred_owner_lifetime_match(
+        10u64,
+        10u64,
+        1u64,
+        7u64,
+        true,
+        @mutable bound_req[..],
+        @mutable bound_act[..],
+        1u64
+    );
+    require_true(r_dup.status == |sob|::BIND_OK && r_dup.count == 1u64);
+
+    // Conflicting actual region for same req_region fails closed.
+    let r_conflict: |sob|::OwnerLifetimeRecordResult = |sob|::record_inferred_owner_lifetime_match(
+        10u64,
+        10u64,
+        1u64,
+        8u64,
+        true,
+        @mutable bound_req[..],
+        @mutable bound_act[..],
+        1u64
+    );
+    require_true(r_conflict.status == |sob|::BIND_REJECTED_LIFETIME_CONFLICT);
+
+    // Supplier mismatch fails closed before touching bindings.
+    let r_sup: |sob|::OwnerLifetimeRecordResult = |sob|::record_inferred_owner_lifetime_match(
+        10u64,
+        10u64,
+        2u64,
+        9u64,
+        false,
+        @mutable bound_req[..],
+        @mutable bound_act[..],
+        1u64
+    );
+    require_true(r_sup.status == |sob|::BIND_REJECTED_LIFETIME_CONFLICT && r_sup.count == 1u64);
+
+    require_true(!|sob|::needs_applied_schema_instantiation(0u64, 0u64));
+    require_true(|sob|::needs_applied_schema_instantiation(1u64, 0u64));
+    require_true(!|sob|::bound_argument_needs_substitution(0u64, 42u64, 42u64));
+    require_true(|sob|::bound_argument_needs_substitution(0u64, 42u64, 43u64));
+    require_true(|sob|::bound_argument_needs_substitution(1u64, 42u64, 42u64));
+}
