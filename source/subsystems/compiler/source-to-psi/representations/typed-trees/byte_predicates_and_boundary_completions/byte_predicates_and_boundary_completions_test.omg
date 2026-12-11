@@ -1,0 +1,214 @@
+use byte_predicates.omg as bp;
+use boundary_completions_and_records.omg as bcr;
+
+public trait BytePredicatesAndBoundaryCompletionsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_byte_predicate_subject_and_literal_bytes()
+    satisfies BytePredicatesAndBoundaryCompletionsTests::run
+    crashes? Trap
+{
+    // Exprs:
+    // 0: backing array (EXPR_OTHER)
+    // 1: full range .. (EXPR_RANGE, invalid, invalid, !inclusive)
+    // 2: partial range 0.. (EXPR_RANGE, child0=0, invalid, !inclusive)
+    // 3: Indexed(0, 1) -> arr[..]
+    // 4: Indexed(0, 2) -> arr[0..]
+    // 5: Shared Borrow(3) -> @arr[..] -> whole subject is 0
+    // 6: Shared Borrow(4) -> @arr[0..] -> partial range -> INVALID_ID
+    // 7: Mutable Borrow(3) -> @mutable arr[..] -> INVALID_ID
+    // 8: Int(65)
+    // 9: Int(256) -> out of u8 range
+    let exprs: [|bp|::ByteExprNode; 10] = [
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_OTHER,
+            access: 0u8,
+            child0: 0u32,
+            child1: 0u32,
+            end_inclusive: false,
+            int_value: 0u64
+        },
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_RANGE,
+            access: 0u8,
+            child0: |bp|::INVALID_ID,
+            child1: |bp|::INVALID_ID,
+            end_inclusive: false,
+            int_value: 0u64
+        },
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_RANGE,
+            access: 0u8,
+            child0: 0u32,
+            child1: |bp|::INVALID_ID,
+            end_inclusive: false,
+            int_value: 0u64
+        },
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_INDEXED,
+            access: 0u8,
+            child0: 0u32,
+            child1: 1u32,
+            end_inclusive: false,
+            int_value: 0u64
+        },
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_INDEXED,
+            access: 0u8,
+            child0: 0u32,
+            child1: 2u32,
+            end_inclusive: false,
+            int_value: 0u64
+        },
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_BORROW,
+            access: |bp|::ACCESS_SHARED,
+            child0: 3u32,
+            child1: 0u32,
+            end_inclusive: false,
+            int_value: 0u64
+        },
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_BORROW,
+            access: |bp|::ACCESS_SHARED,
+            child0: 4u32,
+            child1: 0u32,
+            end_inclusive: false,
+            int_value: 0u64
+        },
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_BORROW,
+            access: |bp|::ACCESS_MUTABLE,
+            child0: 3u32,
+            child1: 0u32,
+            end_inclusive: false,
+            int_value: 0u64
+        },
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_INT,
+            access: 0u8,
+            child0: 0u32,
+            child1: 0u32,
+            end_inclusive: false,
+            int_value: 65u64
+        },
+        |bp|::ByteExprNode {
+            tag: |bp|::EXPR_INT,
+            access: 0u8,
+            child0: 0u32,
+            child1: 0u32,
+            end_inclusive: false,
+            int_value: 256u64
+        }
+    ];
+
+    require_true(|bp|::whole_byte_observation_subject(@exprs[..], 5u32) == 0u32);
+    require_true(|bp|::whole_byte_observation_subject(@exprs[..], 6u32) == |bp|::INVALID_ID);
+    require_true(|bp|::whole_byte_observation_subject(@exprs[..], 7u32) == |bp|::INVALID_ID);
+
+    require_true(|bp|::byte_carrier_matches(|bp|::TYPE_SLICE_U8, |bp|::CARRIER_SLICE_ONLY));
+    require_true(!|bp|::byte_carrier_matches(|bp|::TYPE_FIXED_ARRAY_U8, |bp|::CARRIER_SLICE_ONLY));
+    require_true(|bp|::byte_carrier_matches(|bp|::TYPE_FIXED_ARRAY_U8, |bp|::CARRIER_SLICE_OR_ARRAY));
+
+    let good_elems: [u32; 1] = [8u32];
+    let bad_elems: [u32; 2] = [8u32, 9u32];
+    mutable out_bytes: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let n1: u64 = |bp|::extract_literal_bytes(@exprs[..], @good_elems[..], @mutable out_bytes[..]);
+    let n2: u64 = |bp|::extract_literal_bytes(@exprs[..], @bad_elems[..], @mutable out_bytes[..]);
+    require_true(n1 == 1u64 && out_bytes[0u64] == 65u8 && n2 == |bp|::INVALID_LEN);
+}
+
+public machine test_boundary_completions_and_static_records()
+    satisfies BytePredicatesAndBoundaryCompletionsTests::run
+    crashes? Trap
+{
+    let exit_req: |bcr|::ProcessExitReqCandidate = |bcr|::ProcessExitReqCandidate {
+        is_boundary: true,
+        is_public: true,
+        trait_lifetime_count: 0u32,
+        trait_type_param_count: 0u32,
+        trait_sig_count: 1u32,
+        sig_symbol_matches: true,
+        sig_name_is_exit_process: true,
+        sig_lifetime_count: 0u32,
+        sig_type_param_count: 0u32,
+        sig_native_cb_count: 0u32,
+        suspends: false,
+        blocks: false,
+        no_crash_route: true,
+        unconditional_terminates: true,
+        has_single_live_i32_param: true,
+        return_is_never_data: true,
+        is_sealed_process_exit: true
+    };
+    require_true(|bcr|::exact_process_exit_requirement(exit_req));
+
+    let edges: [u8; 2] = [|bcr|::COMPL_NORMAL_RETURN, |bcr|::COMPL_PROCESS_EXIT];
+    require_true(|bcr|::resolve_machine_boundary_completion(false, @edges[..], |bcr|::COMPL_NORMAL_RETURN) == |bcr|::COMPL_PROCESS_EXIT);
+    require_true(|bcr|::resolve_machine_boundary_completion(true, @edges[..], |bcr|::COMPL_NORMAL_RETURN) == |bcr|::COMPL_NORMAL_RETURN);
+
+    // Const 0 -> alias 1 (computed, unevaluated) => returns 1
+    // Const 2 (evaluated) => returns INVALID_ID
+    let consts: [|bcr|::RecordConstRow; 3] = [
+        |bcr|::RecordConstRow {
+            has_evaluated_conformance: false,
+            has_record_schema: true,
+            init_kind: |bcr|::INIT_NAME,
+            alias_target: 1u32
+        },
+        |bcr|::RecordConstRow {
+            has_evaluated_conformance: false,
+            has_record_schema: true,
+            init_kind: |bcr|::INIT_COMPUTED,
+            alias_target: |bcr|::INVALID_ID
+        },
+        |bcr|::RecordConstRow {
+            has_evaluated_conformance: true,
+            has_record_schema: true,
+            init_kind: |bcr|::INIT_COMPUTED,
+            alias_target: |bcr|::INVALID_ID
+        }
+    ];
+    mutable visited: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    require_true(|bcr|::pending_computed_record_constant(@consts[..], 0u32, @mutable visited[..]) == 1u32);
+    require_true(|bcr|::pending_computed_record_constant(@consts[..], 2u32, @mutable visited[..]) == |bcr|::INVALID_ID);
+
+    let ok_slot: |bcr|::BoundarySlotViewCandidate = |bcr|::BoundarySlotViewCandidate {
+        slot_is_boundary: true,
+        required_is_boundary: false,
+        slot_is_generic_or_lifetime: false,
+        matching_parent_count: 1u32,
+        parent_has_witness_fields: false,
+        parent_has_closed_reaches: true,
+        parent_has_closed_crashes: true
+    };
+    require_true(|bcr|::judge_boundary_slot_view(ok_slot) == |bcr|::SLOT_VIEW_OK);
+
+    let open_slot: |bcr|::BoundarySlotViewCandidate = |bcr|::BoundarySlotViewCandidate {
+        slot_is_boundary: true,
+        required_is_boundary: false,
+        slot_is_generic_or_lifetime: false,
+        matching_parent_count: 1u32,
+        parent_has_witness_fields: false,
+        parent_has_closed_reaches: true,
+        parent_has_closed_crashes: false
+    };
+    require_true(|bcr|::judge_boundary_slot_view(open_slot) == |bcr|::SLOT_VIEW_ERR_OPEN_CONTRACT);
+}

@@ -1,0 +1,151 @@
+/*
+    Byte-sequence predicate call validation, whole-range observation subject
+    peeling, byte carrier matching, and array-literal byte extraction
+    (`proofs/evidence_and_inspection/evidence/byte_predicates.rs`).
+*/
+
+public const INVALID_ID: u32 = 4294967295u32;
+public const INVALID_LEN: u64 = 18446744073709551615u64;
+
+public const EXPR_OTHER: u8 = 0u8;
+public const EXPR_BORROW: u8 = 1u8;
+public const EXPR_INDEXED: u8 = 2u8;
+public const EXPR_RANGE: u8 = 3u8;
+public const EXPR_INT: u8 = 4u8;
+
+public const ACCESS_SHARED: u8 = 1u8;
+public const ACCESS_MUTABLE: u8 = 2u8;
+
+public const CARRIER_SLICE_ONLY: u8 = 0u8;
+public const CARRIER_SLICE_OR_ARRAY: u8 = 1u8;
+
+public const TYPE_OTHER: u8 = 0u8;
+public const TYPE_SLICE_U8: u8 = 1u8;
+public const TYPE_FIXED_ARRAY_U8: u8 = 2u8;
+
+public data ByteExprNode [copy] {
+    tag: u8;
+    access: u8;
+    child0: u32;
+    child1: u32;
+    end_inclusive: bool;
+    int_value: u64;
+}
+
+public data BytePredicateCallMeta [copy] {
+    arg_count: u32;
+    target_valid: bool;
+    receiver_valid_or_absent: bool;
+    no_runtime_receiver: bool;
+    has_extra_metadata: bool;
+    is_byte_observation_primitive: bool;
+}
+
+public machine whole_byte_observation_subject(
+    exprs: @[ByteExprNode],
+    argument: u32
+) -> u32 {
+    let idx: u64 = argument as u64;
+    match argument == INVALID_ID || idx >= exprs.length {
+        true -> INVALID_ID,
+        false -> {
+            let node: ByteExprNode = exprs[idx];
+            match node.tag == EXPR_BORROW {
+                false -> argument,
+                true ->
+                    match node.access == ACCESS_SHARED {
+                        false -> INVALID_ID,
+                        true -> {
+                            let target: u32 = node.child0;
+                            let tidx: u64 = target as u64;
+                            match target == INVALID_ID || tidx >= exprs.length {
+                                true -> INVALID_ID,
+                                false -> {
+                                    let tnode: ByteExprNode = exprs[tidx];
+                                    match tnode.tag == EXPR_INDEXED {
+                                        false -> target,
+                                        true -> {
+                                            let ridx: u64 = tnode.child1 as u64;
+                                            match tnode.child1 == INVALID_ID || ridx >= exprs.length {
+                                                true -> target,
+                                                false -> {
+                                                    let rnode: ByteExprNode = exprs[ridx];
+                                                    match rnode.tag == EXPR_RANGE {
+                                                        false -> target,
+                                                        true ->
+                                                            match rnode.child0 == INVALID_ID && rnode.child1 == INVALID_ID && !rnode.end_inclusive {
+                                                                true -> tnode.child0,
+                                                                false -> INVALID_ID
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine byte_predicate_call_admitted(
+    meta: BytePredicateCallMeta
+) -> bool {
+    meta.arg_count == 1u32 && meta.target_valid && meta.receiver_valid_or_absent && !meta.has_extra_metadata && meta.no_runtime_receiver && meta.is_byte_observation_primitive
+}
+
+public machine byte_carrier_matches(
+    type_tag: u8,
+    carrier_mode: u8
+) -> bool {
+    match type_tag == TYPE_SLICE_U8 {
+        true -> true,
+        false -> type_tag == TYPE_FIXED_ARRAY_U8 && carrier_mode == CARRIER_SLICE_OR_ARRAY
+    }
+}
+
+machine extract_literal_bytes_loop(
+    exprs: @[ByteExprNode],
+    elem_handles: @[u32],
+    idx: u64,
+    out: @mutable [u8]
+) -> u64
+    requires idx <= elem_handles.length
+    requires elem_handles.length <= out.length
+    terminates by elem_handles.length - idx
+{
+    match idx == elem_handles.length {
+        true -> elem_handles.length,
+        false -> {
+            let h: u32 = elem_handles[idx];
+            let eidx: u64 = h as u64;
+            match h == INVALID_ID || eidx >= exprs.length {
+                true -> INVALID_LEN,
+                false -> {
+                    let node: ByteExprNode = exprs[eidx];
+                    match node.tag == EXPR_INT && node.int_value <= 255u64 {
+                        false -> INVALID_LEN,
+                        true -> {
+                            out[idx] = node.int_value as u8;
+                            extract_literal_bytes_loop(exprs, elem_handles, idx + 1u64, out)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine extract_literal_bytes(
+    exprs: @[ByteExprNode],
+    elem_handles: @[u32],
+    out: @mutable [u8]
+) -> u64 {
+    match elem_handles.length > out.length {
+        true -> INVALID_LEN,
+        false -> extract_literal_bytes_loop(exprs, elem_handles, 0u64, out)
+    }
+}

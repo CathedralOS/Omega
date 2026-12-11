@@ -310,9 +310,6 @@ impl TypedTrees {
         constant: &ConstDeclaration,
     ) -> Result<Option<(NamedRecordSelection, CanonicalConstValue)>, String> {
         if constant.evaluation_entry.is_valid()
-            || self
-                .static_record_schema(constant.declared_type, constant.symbol)
-                .is_none()
             || !self
                 .expression_table
                 .expression_is_valid(constant.authored_initializer)
@@ -321,6 +318,9 @@ impl TypedTrees {
                     .expression(constant.authored_initializer),
                 ExpressionNode::Name(_)
             )
+            || self
+                .static_record_schema(constant.declared_type, constant.symbol)
+                .is_none()
             || self
                 .pending_computed_record_constant(constant.symbol)
                 .is_some()
@@ -413,13 +413,11 @@ impl TypedTrees {
         &self,
         mut symbol: SymbolHandle,
     ) -> Option<SymbolHandle> {
-        let mut visited = Vec::new();
+        let mut visited: Option<Vec<SymbolHandle>> = None;
         while let Some(constant) = self.const_declaration_by_symbol(symbol) {
-            if visited.contains(&symbol) {
+            if visited.as_ref().is_some_and(|seen| seen.contains(&symbol)) {
                 return None;
             }
-            visited.push(symbol);
-            self.static_record_schema(constant.declared_type, symbol)?;
             if constant.evaluated_record_conformance.is_valid() {
                 return None;
             }
@@ -427,8 +425,12 @@ impl TypedTrees {
             if !self.expression_table.expression_is_valid(initializer) {
                 return None;
             }
+            self.static_record_schema(constant.declared_type, symbol)?;
             match self.expression_table.expression(initializer) {
-                ExpressionNode::Name(path) => symbol = path.symbol,
+                ExpressionNode::Name(path) => {
+                    visited.get_or_insert_with(Vec::new).push(symbol);
+                    symbol = path.symbol;
+                }
                 _ => return Some(symbol),
             }
         }

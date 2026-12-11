@@ -47,9 +47,9 @@ fn declared_completion(
     let external = program.symbols.symbols().nodes().is_valid(requirement)
         && program
             .trait_machine_signature(requirement)
-            .is_some_and(|(owner, _)| {
+            .is_some_and(|(owner, signature)| {
                 program.symbols.symbols().nodes().is_valid(owner.symbol)
-                    && exact_process_exit_requirement(program, owner, requirement)
+                    && exact_process_exit_requirement(program, owner, signature, requirement)
             });
     if external {
         BoundaryCompletion::External(ExternalCompletionKind::ProcessExit)
@@ -61,47 +61,43 @@ fn declared_completion(
 fn exact_process_exit_requirement(
     program: &TypedTrees,
     definition: &crate::source_state::trait_definition::TraitDefinition,
+    signature: &crate::source_state::signature::StateSignature,
     requirement: SymbolHandle,
 ) -> bool {
     use language_core::sealed_intrinsics::{HostedOperation, SealedIntrinsic};
     if !requirement.is_valid()
+        || signature.symbol != requirement
+        || signature.name.as_str() != "exit_process"
         || !definition.is_boundary
         || !definition.is_public
         || !definition.lifetime_parameters.is_empty()
         || !program.trait_type_parameters(definition).is_empty()
-        || program
-            .symbols
-            .sealed_member_intrinsic(definition.symbol, "exit_process")
-            != Some(SealedIntrinsic::HostedRequirement(
-                HostedOperation::ProcessExit,
-            ))
+        || program.trait_machine_signatures(definition).len() != 1
+        || !signature.lifetime_parameters.is_empty()
+        || !program
+            .state_signature_type_parameters(signature)
+            .is_empty()
+        || !signature.native_callback_parameters.is_empty()
+        || signature.suspends
+        || signature.blocks
+        || !signature.contract_axes.declares_no_crash_route()
+        || !matches!(&signature.termination_guarantee,
+            source_declarations::TerminationGuarantee::Terminates { premises }
+            if premises.is_empty())
+        || !exact_process_exit_signature(
+            program,
+            program.state_signature_parameters(signature),
+            signature.return_type,
+        )
     {
         return false;
     }
-    let signatures = program.trait_machine_signatures(definition);
-    if signatures.len() != 1 {
-        return false;
-    }
-    signatures.iter().any(|signature| {
-        signature.symbol == requirement
-            && signature.name.as_str() == "exit_process"
-            && signature.lifetime_parameters.is_empty()
-            && program
-                .state_signature_type_parameters(signature)
-                .is_empty()
-            && signature.native_callback_parameters.is_empty()
-            && !signature.suspends
-            && !signature.blocks
-            && signature.contract_axes.declares_no_crash_route()
-            && matches!(&signature.termination_guarantee,
-                source_declarations::TerminationGuarantee::Terminates { premises }
-                if premises.is_empty())
-            && exact_process_exit_signature(
-                program,
-                program.state_signature_parameters(signature),
-                signature.return_type,
-            )
-    })
+    program
+        .symbols
+        .sealed_member_intrinsic(definition.symbol, "exit_process")
+        == Some(SealedIntrinsic::HostedRequirement(
+            HostedOperation::ProcessExit,
+        ))
 }
 
 /// The canonical requirement names the exact bundled ordinary result
