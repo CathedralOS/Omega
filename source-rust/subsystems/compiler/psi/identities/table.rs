@@ -152,7 +152,9 @@ impl TerminalIdentityTable {
         if self.invocation.is_none() || self.private_results.is_some() {
             return Err("private result receipts require fresh invocation identities");
         }
-        rows.sort_unstable_by_key(|row| (row.machine, row.ordinal));
+        if rows.len() > 1 && !rows.is_sorted_by_key(|row| (row.machine, row.ordinal)) {
+            rows.sort_unstable_by_key(|row| (row.machine, row.ordinal));
+        }
         if rows
             .windows(2)
             .any(|pair| (pair[0].machine, pair[0].ordinal) == (pair[1].machine, pair[1].ordinal))
@@ -180,7 +182,11 @@ impl TerminalIdentityTable {
     }
 
     pub fn is_invocation_local(&self, identity: TerminalIdentityIndex) -> bool {
-        self.invocation_local.contains(&identity)
+        if self.invocation_local.len() <= 16 {
+            self.invocation_local.contains(&identity)
+        } else {
+            self.invocation_local.binary_search(&identity).is_ok()
+        }
     }
 
     pub fn invocation_scope(&self) -> Option<&InvocationCodeScope> {
@@ -195,19 +201,26 @@ impl TerminalIdentityTable {
         &self.entries
     }
 
-    fn probe_bucket(&self, text: &str) -> Option<u32> {
-        let mask = self.buckets.len().checked_sub(1)?;
-        let mut slot = (hash_identity_text(text) as usize) & mask;
+    fn probe_slot(&self, text: &str, hash: u64) -> Result<u32, usize> {
+        let mask = self.buckets.len() - 1;
+        let mut slot = (hash as usize) & mask;
         loop {
             let position = self.buckets[slot];
             if position == EMPTY_BUCKET {
-                return None;
+                return Err(slot);
             }
             if self.entries[position as usize] == text {
-                return Some(position);
+                return Ok(position);
             }
             slot = (slot + 1) & mask;
         }
+    }
+
+    fn probe_bucket(&self, text: &str) -> Option<u32> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        self.probe_slot(text, hash_identity_text(text)).ok()
     }
 
     fn insert_bucket_overwrite(buckets: &mut [u32], entries: &[String], text: &str, position: u32) {
@@ -304,7 +317,7 @@ impl TerminalIdentityTableBuilder {
             );
         }
         if let Some(identity) = self.index_of(coordinate) {
-            if !self.table.invocation_local.contains(&identity) {
+            if !self.table.is_invocation_local(identity) {
                 return Err("invocation-local coordinate collides with a portable identity");
             }
             return Ok(identity);
@@ -315,9 +328,24 @@ impl TerminalIdentityTableBuilder {
     }
 
     pub fn intern(&mut self, text: &str) -> TerminalIdentityIndex {
-        if let Some(existing) = self.table.index_of(text) {
-            return existing;
-        }
+        let empty_slot = if self.table.buckets.is_empty() {
+            if let Some(existing) = self
+                .table
+                .entries
+                .iter()
+                .rposition(|entry| entry == text)
+                .map(|position| TerminalIdentityIndex(position as u32))
+            {
+                return existing;
+            }
+            None
+        } else {
+            let hash = hash_identity_text(text);
+            match self.table.probe_slot(text, hash) {
+                Ok(existing) => return TerminalIdentityIndex(existing),
+                Err(slot) => Some(slot),
+            }
+        };
         let position = u32::try_from(self.table.entries.len())
             .ok()
             .filter(|&position| position < EMPTY_BUCKET)
@@ -325,13 +353,10 @@ impl TerminalIdentityTableBuilder {
         self.table.entries.push(text.to_owned());
         let previous_capacity = self.table.buckets.len();
         self.table.ensure_bucket_capacity(self.table.entries.len());
-        if self.table.buckets.len() == previous_capacity {
-            TerminalIdentityTable::insert_bucket_overwrite(
-                &mut self.table.buckets,
-                &self.table.entries,
-                text,
-                position,
-            );
+        if self.table.buckets.len() == previous_capacity
+            && let Some(slot) = empty_slot
+        {
+            self.table.buckets[slot] = position;
         }
         TerminalIdentityIndex(position)
     }
@@ -466,5 +491,24 @@ mod tests {
         assert_eq!(from_vec, snapshot);
         assert_eq!(from_vec.index_of("pkg::alpha"), Some(alpha));
         assert_eq!(from_vec.index_of("pkg::beta"), Some(beta));
+    }
+
+    #[test]
+    fn invocation_local_lookup_and_single_probe_intern_scale_past_linear_threshold() {
+        let mut builder = TerminalIdentityTableBuilder::for_invocation();
+        let portable = builder.intern("pkg::portable");
+        let mut local_ids = Vec::new();
+        for ordinal in 0..24 {
+            let coord = format!("inv::local_{ordinal}");
+            let id = builder.intern_invocation_local(&coord).unwrap();
+            assert_eq!(builder.intern_invocation_local(&coord).unwrap(), id);
+            local_ids.push(id);
+        }
+        let table = builder.build();
+        assert!(!table.is_invocation_local(TerminalIdentityIndex::ABSENT));
+        assert!(!table.is_invocation_local(portable));
+        for &id in &local_ids {
+            assert!(table.is_invocation_local(id));
+        }
     }
 }

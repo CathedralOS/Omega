@@ -106,9 +106,7 @@ public machine terminator_collect_edges(
     terminator: TerminatorData,
     successors: @[EdgeRow],
     output_ids: @mutable [u32]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
         true -> {
             transition terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
@@ -174,9 +172,7 @@ public machine terminator_collect_successor_targets(
     successors: @[EdgeRow],
     only_runtime_args: bool,
     output_ids: @mutable [u32]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition terminator.kind == TERM_JUMP || terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
         true -> {
             transition terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
@@ -257,7 +253,6 @@ machine append_range_checked(
 ) -> u64
     requires output_count <= output_ids.length
     ensures result <= output_ids.length
-    terminates?
 {
     transition range_start <= source_places.length && range_length <= source_places.length - range_start {
         true -> push_place_range_step(source_places, range_start, 0u64, range_length, output_ids, output_count),
@@ -271,7 +266,6 @@ machine append_terminator_head_uses(
     output_ids: @mutable [u32]
 ) -> u64
     ensures result <= output_ids.length
-    terminates?
 {
     transition terminator.kind == TERM_INVOKE_NO_NORMAL || terminator.kind == TERM_EXTERNAL_COMPLETION {
         true -> append_range_checked(argument_places, terminator.call_arg_start, terminator.call_arg_len, output_ids, 0u64),
@@ -296,7 +290,6 @@ public machine terminator_execution_storage_uses(
     output_ids: @mutable [u32]
 ) -> u64
     ensures result <= output_ids.length
-    terminates?
 {
     let after_head_count: u64 = append_terminator_head_uses(terminator, argument_places, output_ids);
     transition terminator.kind == TERM_JUMP || terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
@@ -327,7 +320,6 @@ public machine terminator_all_storage_uses(
     output_ids: @mutable [u32]
 ) -> u64
     ensures result <= output_ids.length
-    terminates?
 {
     let after_execution_count: u64 = terminator_execution_storage_uses(terminator, successors, argument_places, output_ids);
     transition terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {

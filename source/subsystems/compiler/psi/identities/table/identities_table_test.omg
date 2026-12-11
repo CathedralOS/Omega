@@ -11,15 +11,13 @@ public trait IdentitiesTableTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -45,7 +43,6 @@ public machine table_intern_and_invocation_local_test(
 )
     satisfies IdentitiesTableTests::run
     crashes? Trap
-    terminates?
 {
     mutable t: |tbl|::IdentityTable = |tbl|::table_new_portable();
     require_true(|tbl|::index_is_absent(|tbl|::table_index_of(@t, @bufs.buf[..], 0u64)));
@@ -89,7 +86,6 @@ public machine nominal_identity_cross_table_test(
 )
     satisfies IdentitiesTableTests::run
     crashes? Trap
-    terminates?
 {
     mutable caller: |tbl|::IdentityTable = |tbl|::table_new_portable();
     mutable callee: |tbl|::IdentityTable = |tbl|::table_new_portable();
@@ -126,7 +122,6 @@ public machine checked_machine_declaration_test(
 )
     satisfies IdentitiesTableTests::run
     crashes? Trap
-    terminates?
 {
     mutable ta: |tbl|::IdentityTable = |tbl|::table_new_portable();
     mutable tb: |tbl|::IdentityTable = |tbl|::table_new_portable();

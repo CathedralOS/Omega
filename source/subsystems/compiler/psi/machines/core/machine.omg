@@ -82,7 +82,6 @@ public machine machine_block_index(
 ) -> u64
     requires blocks_count <=
     blocks.length
-    terminates?
 {
     transition block_id > 0u32 {
         true -> {
@@ -136,41 +135,74 @@ machine operation_block_partition_point(
     blocks: @[BlockSummary],
     operations: @[MachineOpSummary],
     low_index: u64,
-    high_index: u64,
+    remaining_span: u64,
     operation_id: u32
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <=
+    requires low_index <=
     blocks.length
-    terminates?
+    requires remaining_span <=
+    blocks.length - low_index
+    terminates by remaining_span
 {
-    transition low_index == high_index {
+    transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            let candidate_index: u64 = next_nonempty_block_index(blocks, middle_index, high_index, operations.length);
-            transition candidate_index == high_index {
-                true -> operation_block_partition_point(blocks, operations, low_index, middle_index, operation_id),
-                false -> {
-                    let block_summary: BlockSummary = blocks[candidate_index];
-                    let operations_start: u64 = block_summary.ops_start;
-                    let operations_count: u64 = block_summary.ops_len;
-                    transition operations_count > 0u64 && operations_start <= operations.length {
-                        false -> operation_block_partition_point(blocks, operations, low_index, candidate_index, operation_id),
+            let half_span: u64 = remaining_span / 2u64;
+            let high_index: u64 = low_index + remaining_span;
+            transition half_span < remaining_span && half_span <= blocks.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    let candidate_index: u64 = next_nonempty_block_index(blocks, middle_index, high_index, operations.length);
+                    transition candidate_index >= low_index && candidate_index < high_index && candidate_index < blocks.length {
+                        false -> operation_block_partition_point(blocks, operations, low_index, half_span, operation_id),
                         true -> {
-                            transition operations_count <= operations.length - operations_start {
-                                false -> operation_block_partition_point(blocks, operations, low_index, candidate_index, operation_id),
+                            let block_summary: BlockSummary = blocks[candidate_index];
+                            let operations_start: u64 = block_summary.ops_start;
+                            let operations_count: u64 = block_summary.ops_len;
+                            let left_span: u64 = candidate_index - low_index;
+                            transition left_span < remaining_span && left_span <= blocks.length - low_index {
+                                false -> low_index,
                                 true -> {
-                                    let last_operation_index: u64 = operations_start + (operations_count - 1u64);
-                                    transition operations[last_operation_index].op_id < operation_id {
-                                        true -> operation_block_partition_point(blocks, operations, candidate_index + 1u64, high_index, operation_id),
-                                        false -> operation_block_partition_point(blocks, operations, low_index, candidate_index, operation_id)
+                                    transition operations_count > 0u64 && operations_start <= operations.length {
+                                        false -> operation_block_partition_point(blocks, operations, low_index, left_span, operation_id),
+                                        true -> {
+                                            transition operations_count <= operations.length - operations_start {
+                                                false -> operation_block_partition_point(blocks, operations, low_index, left_span, operation_id),
+                                                true -> {
+                                                    let last_operation_index: u64 = operations_start + (operations_count - 1u64);
+                                                    transition operations[last_operation_index].op_id < operation_id {
+                                                        true -> {
+                                                            let next_low: u64 = candidate_index + 1u64;
+                                                            transition next_low <= high_index && next_low <= blocks.length {
+                                                                false -> low_index,
+                                                                true -> {
+                                                                    let right_span: u64 = high_index - next_low;
+                                                                    transition right_span < remaining_span && right_span <= blocks.length - next_low {
+                                                                        true ->
+                                                                            operation_block_partition_point(
+                                                                                blocks,
+                                                                                operations,
+                                                                                next_low,
+                                                                                right_span,
+                                                                                operation_id
+                                                                            ),
+                                                                        false -> low_index
+                                                                    }
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> operation_block_partition_point(blocks, operations, low_index, left_span, operation_id)
+                                                    }
+                                                }
+                                            }
+                                        }
                                     }
                                 }
                             }
                         }
                     }
-                }
+                },
+                false -> low_index
             }
         }
     }
@@ -179,20 +211,32 @@ machine operation_block_partition_point(
 machine operation_in_block_partition_point(
     operations: @[MachineOpSummary],
     low_index: u64,
-    high_index: u64,
+    remaining_span: u64,
     operation_id: u32
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= operations.length
-    terminates?
+    requires low_index <= operations.length
+    requires remaining_span <= operations.length - low_index
+    terminates by remaining_span
 {
-    transition low_index == high_index {
+    transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition operations[middle_index].op_id < operation_id {
-                true -> operation_in_block_partition_point(operations, middle_index + 1u64, high_index, operation_id),
-                false -> operation_in_block_partition_point(operations, low_index, middle_index, operation_id)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= operations.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    transition operations[middle_index].op_id < operation_id {
+                        true -> {
+                            let tail_span: u64 = remaining_span - half_span;
+                            transition tail_span > 0u64 && middle_index + 1u64 <= operations.length && tail_span - 1u64 <= operations.length - (middle_index + 1u64) {
+                                true -> operation_in_block_partition_point(operations, middle_index + 1u64, tail_span - 1u64, operation_id),
+                                false -> low_index
+                            }
+                        },
+                        false -> operation_in_block_partition_point(operations, low_index, half_span, operation_id)
+                    }
+                },
+                false -> low_index
             }
         }
     }
@@ -260,7 +304,6 @@ public machine machine_operation_index(
 ) -> u64
     requires blocks_count <=
     blocks.length
-    terminates?
 {
     let partition_block_index: u64 = operation_block_partition_point(blocks, operations, 0u64, blocks_count, operation_id);
     transition partition_block_index <= blocks_count {
@@ -277,7 +320,7 @@ public machine machine_operation_index(
                         false -> scan_operations_across_blocks_step(blocks, 0u64, blocks_count, operations, operation_id),
                         true -> {
                             let operations_end: u64 = operations_start + operations_count;
-                            let slot_index: u64 = operation_in_block_partition_point(operations, operations_start, operations_end, operation_id);
+                            let slot_index: u64 = operation_in_block_partition_point(operations, operations_start, operations_count, operation_id);
                             transition slot_index < operations_end && slot_index < operations.length {
                                 true -> {
                                     transition operations[slot_index].op_id == operation_id {
@@ -298,20 +341,32 @@ public machine machine_operation_index(
 machine place_partition_point(
     places: @[StructuralPlaceDecl],
     low_index: u64,
-    high_index: u64,
+    remaining_span: u64,
     place_id: u32
 ) -> u64
-    requires low_index <= high_index
-    requires high_index <= places.length
-    terminates?
+    requires low_index <= places.length
+    requires remaining_span <= places.length - low_index
+    terminates by remaining_span
 {
-    transition low_index == high_index {
+    transition remaining_span == 0u64 {
         true -> low_index,
         false -> {
-            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition places[middle_index].id < place_id {
-                true -> place_partition_point(places, middle_index + 1u64, high_index, place_id),
-                false -> place_partition_point(places, low_index, middle_index, place_id)
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= places.length - low_index {
+                true -> {
+                    let middle_index: u64 = low_index + half_span;
+                    transition places[middle_index].id < place_id {
+                        true -> {
+                            let tail_span: u64 = remaining_span - half_span;
+                            transition tail_span > 0u64 && middle_index + 1u64 <= places.length && tail_span - 1u64 <= places.length - (middle_index + 1u64) {
+                                true -> place_partition_point(places, middle_index + 1u64, tail_span - 1u64, place_id),
+                                false -> low_index
+                            }
+                        },
+                        false -> place_partition_point(places, low_index, half_span, place_id)
+                    }
+                },
+                false -> low_index
             }
         }
     }
@@ -345,7 +400,6 @@ public machine machine_structural_place_index(
     place_id: u32
 ) -> u64
     requires places_count <= places.length
-    terminates?
 {
     let slot_position: u64 = place_partition_point(places, 0u64, places_count, place_id);
     transition slot_position < places_count {
@@ -393,7 +447,6 @@ public machine machine_structural_place_type(
 ) -> OptionalType
     requires parameters_count <= parameters.length
     requires places_count <= places.length
-    terminates?
 {
     let from_parameter: OptionalType = find_parameter_type_step(parameters, 0u64, parameters_count, place_id);
     transition from_parameter.present {
@@ -436,7 +489,6 @@ public machine machine_direct_partial_initializer(
 ) -> bool
     requires blocks_count <=
     blocks.length
-    terminates?
 {
     transition source_access != ACCESS_OWNED || source_path_length != 0u64 || store_position == 0u64 {
         true -> false,
@@ -501,7 +553,6 @@ public machine machine_hardware_entry(
 ) -> OptionalHwEntry
     requires blocks_count <=
     blocks.length
-    terminates?
 {
     hardware_entry_step(blocks, 0u64, blocks_count)
 }
