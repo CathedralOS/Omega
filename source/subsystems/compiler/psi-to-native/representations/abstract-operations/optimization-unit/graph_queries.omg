@@ -106,9 +106,7 @@ public data CallMachineReference [copy] {
 public machine function_index(
     functions: @[FunctionIndexRow],
     machine_id: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     transition machine_id >= 1u64 {
         true -> {
             let guess: u64 = machine_id - 1u64;
@@ -116,10 +114,10 @@ public machine function_index(
                 true -> {
                     transition functions[guess].machine_id == machine_id {
                         true -> OptIndex { found: true, index: guess },
-                        _ -> bsearch(functions, machine_id, 0u64, functions.length)
+                        _ -> bsearch(functions, machine_id, 0u64, functions.length, functions.length)
                     }
                 },
-                _ -> bsearch(functions, machine_id, 0u64, functions.length)
+                _ -> bsearch(functions, machine_id, 0u64, functions.length, functions.length)
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
@@ -129,12 +127,13 @@ public machine function_index(
         functions: @[FunctionIndexRow],
         machine_id: u64,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> OptIndex
         requires lo <= hi && hi <= functions.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let mid_id: u64 = functions[mid].machine_id;
@@ -142,8 +141,8 @@ public machine function_index(
                     true -> OptIndex { found: true, index: mid },
                     _ -> {
                         transition mid_id < machine_id {
-                            true -> bsearch(functions, machine_id, mid + 1u64, hi),
-                            _ -> bsearch(functions, machine_id, lo, mid)
+                            true -> bsearch(functions, machine_id, mid + 1u64, hi, remaining - 1u64),
+                            _ -> bsearch(functions, machine_id, lo, mid, remaining - 1u64)
                         }
                     }
                 }
@@ -157,9 +156,7 @@ public machine function_index(
 public machine boundary_machine_index(
     rows: @[BoundaryMachineRow],
     boundary_id: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     transition boundary_id >= 1u64 {
         true -> {
             let guess: u64 = boundary_id - 1u64;
@@ -182,7 +179,7 @@ public machine boundary_machine_index(
         i: u64
     ) -> OptIndex
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -200,9 +197,7 @@ public machine boundary_machine_index(
 public machine block_index(
     blocks: @[BlockIndexRow],
     block_id: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     transition block_id >= 1u64 {
         true -> {
             let guess: u64 = block_id - 1u64;
@@ -210,10 +205,10 @@ public machine block_index(
                 true -> {
                     transition blocks[guess].block_id == block_id {
                         true -> OptIndex { found: true, index: guess },
-                        _ -> bsearch(blocks, block_id, 0u64, blocks.length)
+                        _ -> bsearch(blocks, block_id, 0u64, blocks.length, blocks.length)
                     }
                 },
-                _ -> bsearch(blocks, block_id, 0u64, blocks.length)
+                _ -> bsearch(blocks, block_id, 0u64, blocks.length, blocks.length)
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
@@ -223,13 +218,14 @@ public machine block_index(
         blocks: @[BlockIndexRow],
         block_id: u64,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> OptIndex
         requires lo <= hi && hi <=
         blocks.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let mid_id: u64 = blocks[mid].block_id;
@@ -237,8 +233,8 @@ public machine block_index(
                     true -> OptIndex { found: true, index: mid },
                     _ -> {
                         transition mid_id < block_id {
-                            true -> bsearch(blocks, block_id, mid + 1u64, hi),
-                            _ -> bsearch(blocks, block_id, lo, mid)
+                            true -> bsearch(blocks, block_id, mid + 1u64, hi, remaining - 1u64),
+                            _ -> bsearch(blocks, block_id, lo, mid, remaining - 1u64)
                         }
                     }
                 }
@@ -252,9 +248,7 @@ public machine block_index(
 public machine structural_place_index(
     places: @[StructuralPlaceRow],
     place_id: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     transition place_id >= 1u64 {
         true -> {
             let guess: u64 = place_id - 1u64;
@@ -277,7 +271,7 @@ public machine structural_place_index(
         i: u64
     ) -> OptIndex
         requires i <= places.length
-        terminates?
+        terminates by places.length - i
     {
         transition i < places.length {
             true -> {
@@ -295,9 +289,7 @@ public machine structural_place_index(
 public machine find_edge(
     edges: @[EdgeRow],
     psi_edge: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     scan(edges, psi_edge, 0u64)
 
     machine scan(
@@ -306,7 +298,7 @@ public machine find_edge(
         i: u64
     ) -> OptIndex
         requires i <= edges.length
-        terminates?
+        terminates by edges.length - i
     {
         transition i < edges.length {
             true -> {
@@ -323,9 +315,7 @@ public machine find_edge(
 public machine find_binding(
     bindings: @[BindingRow],
     parameter_id: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     scan(bindings, parameter_id, 0u64)
 
     machine scan(
@@ -334,7 +324,7 @@ public machine find_binding(
         i: u64
     ) -> OptIndex
         requires i <= bindings.length
-        terminates?
+        terminates by bindings.length - i
     {
         transition i < bindings.length {
             true -> {
@@ -361,9 +351,7 @@ public machine root_producer_operation(
 public machine find_root_producer(
     decl: StructuralPlaceRow,
     nodes: @[ProducerNodeRow]
-) -> RootProducer
-    terminates?
-{
+) -> RootProducer {
     transition decl.kind != PLACE_OP_RESULT {
         true -> RootProducer { kind: ROOT_PROD_NONE, operation: 0u64, variant_case: 0u64 },
         _ -> scan(decl.place_id, decl.producer_op, nodes, 0u64)
@@ -376,7 +364,7 @@ public machine find_root_producer(
         i: u64
     ) -> RootProducer
         requires i <= nodes.length
-        terminates?
+        terminates by nodes.length - i
     {
         transition i < nodes.length {
             true -> {
@@ -426,9 +414,7 @@ public machine declared_structural_type(
     has_result: bool,
     result_place: u64,
     result_type: u64
-) -> OptU64
-    terminates?
-{
+) -> OptU64 {
     transition decl.kind == PLACE_OP_RESULT || decl.kind == PLACE_BYTE_SEQ_LITERAL || decl.kind == PLACE_TRIVIAL_AFFINE_LOCAL || decl.kind == PLACE_PROVIDER_ATTACHMENT {
         true -> OptU64 { some: true, value: decl.structural_type },
         _ -> {
@@ -455,7 +441,7 @@ public machine declared_structural_type(
         i: u64
     ) -> OptU64
         requires i <= params.length
-        terminates?
+        terminates by params.length - i
     {
         transition i < params.length {
             true -> {

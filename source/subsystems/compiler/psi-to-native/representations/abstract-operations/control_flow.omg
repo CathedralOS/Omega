@@ -37,9 +37,7 @@ public data OptIndex [copy] {
 public machine find_id_row_dense(
     rows: @[IdRow],
     id: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     transition id >= 1u64 {
         true -> {
             let guess: u64 = id - 1u64;
@@ -62,7 +60,7 @@ public machine find_id_row_dense(
         i: u64
     ) -> OptIndex
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -80,9 +78,7 @@ public machine find_id_row_dense(
 public machine find_function_dense(
     functions: @[AbstractFunctionRow],
     machine_id: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     transition machine_id >= 1u64 {
         true -> {
             let guess: u64 = machine_id - 1u64;
@@ -105,7 +101,7 @@ public machine find_function_dense(
         i: u64
     ) -> OptIndex
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true -> {
@@ -124,9 +120,7 @@ public machine find_function_dense(
 public machine find_block_dense(
     blocks: @[AbstractBlockRow],
     block_id: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     transition block_id >= 1u64 {
         true -> {
             let guess: u64 = block_id - 1u64;
@@ -134,10 +128,10 @@ public machine find_block_dense(
                 true -> {
                     transition blocks[guess].block_id == block_id {
                         true -> OptIndex { found: true, index: guess },
-                        _ -> bsearch(blocks, block_id, 0u64, blocks.length)
+                        _ -> bsearch(blocks, block_id, 0u64, blocks.length, blocks.length)
                     }
                 },
-                _ -> bsearch(blocks, block_id, 0u64, blocks.length)
+                _ -> bsearch(blocks, block_id, 0u64, blocks.length, blocks.length)
             }
         },
         _ -> OptIndex { found: false, index: 0u64 }
@@ -147,13 +141,14 @@ public machine find_block_dense(
         blocks: @[AbstractBlockRow],
         block_id: u64,
         lo: u64,
-        hi: u64
+        hi: u64,
+        remaining: u64
     ) -> OptIndex
         requires lo <= hi && hi <=
         blocks.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let mid_id: u64 = blocks[mid].block_id;
@@ -161,8 +156,8 @@ public machine find_block_dense(
                     true -> OptIndex { found: true, index: mid },
                     _ -> {
                         transition mid_id < block_id {
-                            true -> bsearch(blocks, block_id, mid + 1u64, hi),
-                            _ -> bsearch(blocks, block_id, lo, mid)
+                            true -> bsearch(blocks, block_id, mid + 1u64, hi, remaining - 1u64),
+                            _ -> bsearch(blocks, block_id, lo, mid, remaining - 1u64)
                         }
                     }
                 }
@@ -175,9 +170,7 @@ public machine find_block_dense(
 // Mirrors `AbstractOperationPlan::operation_count`.
 public machine plan_operation_count(
     blocks: @[AbstractBlockRow]
-) -> u64
-    terminates?
-{
+) -> u64 {
     sum_ops(blocks, 0u64, 0u64)
 
     machine sum_ops(
@@ -187,7 +180,8 @@ public machine plan_operation_count(
     ) -> u64
         requires i <=
         blocks.length
-        terminates?
+        terminates by
+        blocks.length - i
     {
         transition i < blocks.length {
             true -> {
@@ -202,6 +196,12 @@ public machine plan_operation_count(
     }
 }
 
+data BlockParamScanResult [copy] {
+    ok: bool;
+    has_found: bool;
+    found_idx: u64;
+}
+
 // Mirrors `AbstractFunction::arrival_parameter`:
 // Resolves a unique place across function entrance structural parameters and non-entry
 // block parameters (requiring exact positional order and failing closed on duplicates or
@@ -211,9 +211,7 @@ public machine find_arrival_parameter(
     params_pool: @[|calls|::StructuralParamRow],
     blocks_pool: @[AbstractBlockRow],
     place: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     let fs_start: u64 = func.struct_params_start;
     let fs_len: u64 = func.struct_params_len;
     let b_start: u64 = func.blocks_start;
@@ -243,7 +241,7 @@ public machine find_arrival_parameter(
         found_idx: u64
     ) -> OptIndex
         requires i <= end && end <= params_pool.length
-        terminates?
+        terminates by end - i
     {
         transition i < end {
             true -> {
@@ -272,7 +270,8 @@ public machine find_arrival_parameter(
     ) -> OptIndex
         requires bi <=
         blocks.length
-        terminates?
+        terminates by
+        blocks.length - bi
     {
         transition bi < blocks.length {
             true -> {
@@ -282,7 +281,23 @@ public machine find_arrival_parameter(
                 transition ps <= params_pool.length {
                     true -> {
                         transition pl <= params_pool.length - ps {
-                            true -> scan_block_params(entry_block_id, blk.block_id, params_pool, blocks, place, bi, ps, pl, 0u64, has_found, found_idx),
+                            true -> {
+                                let res: BlockParamScanResult = scan_block_params(
+                                    entry_block_id,
+                                    blk.block_id,
+                                    params_pool,
+                                    place,
+                                    ps,
+                                    pl,
+                                    0u64,
+                                    has_found,
+                                    found_idx
+                                );
+                                transition res.ok {
+                                    true -> scan_blocks(entry_block_id, params_pool, blocks, place, bi + 1u64, res.has_found, res.found_idx),
+                                    _ -> OptIndex { found: false, index: 0u64 }
+                                }
+                            },
                             _ -> OptIndex { found: false, index: 0u64 }
                         }
                     },
@@ -297,35 +312,32 @@ public machine find_arrival_parameter(
         entry_block_id: u64,
         block_id: u64,
         params_pool: @[|calls|::StructuralParamRow],
-        blocks: @[AbstractBlockRow],
         place: u64,
-        bi: u64,
         ps: u64,
         pl: u64,
         pos: u64,
         has_found: bool,
         found_idx: u64
-    ) -> OptIndex
-        requires bi <
-        blocks.length && ps <= params_pool.length && pl <= params_pool.length - ps && pos <= pl
-        terminates?
+    ) -> BlockParamScanResult
+        requires ps <= params_pool.length && pl <= params_pool.length - ps && pos <= pl
+        terminates by pl - pos
     {
         transition pos < pl {
             true -> {
                 let idx: u64 = ps + pos;
                 let row: |calls|::StructuralParamRow = params_pool[idx];
                 transition row.place != place {
-                    true -> scan_block_params(entry_block_id, block_id, params_pool, blocks, place, bi, ps, pl, pos + 1u64, has_found, found_idx),
+                    true -> scan_block_params(entry_block_id, block_id, params_pool, place, ps, pl, pos + 1u64, has_found, found_idx),
                     _ -> {
                         let pos_u64: u64 = row.position as u64;
                         transition block_id == entry_block_id || pos_u64 != pos || has_found {
-                            true -> OptIndex { found: false, index: 0u64 },
-                            _ -> scan_block_params(entry_block_id, block_id, params_pool, blocks, place, bi, ps, pl, pos + 1u64, true, idx)
+                            true -> BlockParamScanResult { ok: false, has_found: false, found_idx: 0u64 },
+                            _ -> scan_block_params(entry_block_id, block_id, params_pool, place, ps, pl, pos + 1u64, true, idx)
                         }
                     }
                 }
             },
-            _ -> scan_blocks(entry_block_id, params_pool, blocks, place, bi + 1u64, has_found, found_idx)
+            _ -> BlockParamScanResult { ok: true, has_found: has_found, found_idx: found_idx }
         }
     }
 }
@@ -334,9 +346,7 @@ public machine find_arrival_parameter(
 public machine find_structural_binding(
     bindings: @[StructuralBindingRow],
     parameter_place: u64
-) -> OptIndex
-    terminates?
-{
+) -> OptIndex {
     scan(bindings, parameter_place, 0u64)
 
     machine scan(
@@ -345,7 +355,7 @@ public machine find_structural_binding(
         i: u64
     ) -> OptIndex
         requires i <= bindings.length
-        terminates?
+        terminates by bindings.length - i
     {
         transition i < bindings.length {
             true -> {

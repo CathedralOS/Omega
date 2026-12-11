@@ -10,11 +10,10 @@ public data OuTestBufs {
     sorted_facts: [|pg|::AcceptedObligationFactRecord; 64];
 }
 
-public data OuTestFn = machine(bufs: @mutable OuTestBufs) crashes? Trap terminates?;
+public data OuTestFn = machine(bufs: @mutable OuTestBufs) crashes? Trap;
 
 public machine with_ou_bufs<const Test: OuTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: OuTestBufs;
     Test(@mutable bufs);
@@ -24,8 +23,7 @@ public trait OptimizationUnitTests {
     machine run(
         bufs: @mutable OuTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -103,7 +101,6 @@ public machine test_dominance_diamond_loop_and_word_boundary(
 )
     satisfies OptimizationUnitTests::run
     crashes? Trap
-    terminates?
 {
     // Graph:
     //   10 (entry) -> 20, 30
@@ -158,7 +155,6 @@ public machine test_obligation_fact_identity_and_cleanup_custody(
 )
     satisfies OptimizationUnitTests::run
     crashes? Trap
-    terminates?
 {
     mutable fp1: [u8; 32];
     mutable fp2: [u8; 32];
@@ -327,7 +323,6 @@ public machine test_seed_order_unoptimized_and_structural_descent(
 )
     satisfies OptimizationUnitTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.sets.block_count == 0u64);
     let good_fns: [|pg|::SeedFunctionHeader; 2] = [
@@ -430,7 +425,6 @@ public machine test_graph_queries_and_producers(
 )
     satisfies OptimizationUnitTests::run
     crashes? Trap
-    terminates?
 {
     // Dense + fallback lookups for functions, boundary machines, blocks, and places.
     let funcs: [|gq|::FunctionIndexRow; 3] = [

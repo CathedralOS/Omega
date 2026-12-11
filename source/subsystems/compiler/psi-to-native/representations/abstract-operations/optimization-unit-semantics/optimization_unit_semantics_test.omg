@@ -7,11 +7,10 @@ public data OusTestBufs {
     kv: |rc|::SortedKvTable;
 }
 
-public data OusTestFn = machine(bufs: @mutable OusTestBufs) crashes? Trap terminates?;
+public data OusTestFn = machine(bufs: @mutable OusTestBufs) crashes? Trap;
 
 public machine with_ous_bufs<const Test: OusTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: OusTestBufs;
     Test(@mutable bufs);
@@ -21,8 +20,7 @@ public trait OptimizationUnitSemanticsTests {
     machine run(
         bufs: @mutable OusTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -44,7 +42,6 @@ public machine test_loan_freedom_and_structural_access_lattice(
 )
     satisfies OptimizationUnitSemanticsTests::run
     crashes? Trap
-    terminates?
 {
     // 4x4 structural access supply lattice.
     require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_OWNED));
@@ -265,7 +262,6 @@ public machine test_access_results_derive_agree_and_reconcile(
 )
     satisfies OptimizationUnitSemanticsTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.kv.count == 0u64);
     let unanimous: [|rc|::OptU64; 3] = [
@@ -324,7 +320,6 @@ public machine test_case_conditions_and_sorted_kv_tables(
 )
     satisfies OptimizationUnitSemanticsTests::run
     crashes? Trap
-    terminates?
 {
     // Value 1: StructuralCaseMembership(subject=77, case=3) at block 10, node 0
     // Value 2: BooleanNot(1) at block 10, node 1

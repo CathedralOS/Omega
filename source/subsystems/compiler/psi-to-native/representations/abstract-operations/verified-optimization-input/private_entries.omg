@@ -68,7 +68,7 @@ machine shift_u64_right(
     target: u64
 )
     requires pos < arr.length && target <= pos
-    terminates?
+    terminates by pos - target
 {
     transition pos > target {
         true -> {
@@ -86,7 +86,8 @@ machine insert_sorted_unique_u64(
     val: u64,
     i: u64
 ) -> u8
-    terminates?
+    requires i <= arr.length
+    terminates by arr.length - i
 {
     let n: u64 = $count;
     transition n > arr.length || i > n {
@@ -137,7 +138,7 @@ machine collect_unique_ids_loop(
     out_count: @mutable u64
 ) -> u8
     requires i <= requested.length
-    terminates?
+    terminates by requested.length - i
 {
     transition i < requested.length {
         true -> {
@@ -157,7 +158,7 @@ machine find_machine_loop(
     i: u64
 ) -> u64
     requires i <= machines.length
-    terminates?
+    terminates by machines.length - i
 {
     transition i < machines.length {
         true -> {
@@ -178,7 +179,7 @@ machine resolve_selected_machines_loop(
     out_indices: @mutable [u64]
 ) -> u8
     requires id_count <= ids.length && id_count <= out_indices.length && i <= id_count
-    terminates?
+    terminates by id_count - i
 {
     transition i < id_count {
         true -> {
@@ -201,9 +202,7 @@ public machine select_root_machines(
     out_ids: @mutable [u64],
     out_indices: @mutable [u64],
     out_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     $out_count = 0u64;
     let st: u8 = collect_unique_ids_loop(requested_ids, 0u64, out_ids, out_count);
     transition st != PE_OK {
@@ -224,7 +223,7 @@ machine find_worker_loop(
     i: u64
 ) -> u64
     requires i <= workers.length
-    terminates?
+    terminates by workers.length - i
 {
     transition i < workers.length {
         true -> {
@@ -244,7 +243,7 @@ machine has_admitted_helper_loop(
     i: u64
 ) -> bool
     requires i <= helpers.length
-    terminates?
+    terminates by helpers.length - i
 {
     transition i < helpers.length {
         true -> {
@@ -265,7 +264,7 @@ machine find_installed_helper_group_loop(
     i: u64
 ) -> u64
     requires i <= groups.length
-    terminates?
+    terminates by groups.length - i
 {
     transition i < groups.length {
         true -> {
@@ -288,7 +287,7 @@ machine append_u64_slice_loop(
     out_count: @mutable u64
 ) -> u8
     requires start <= src.length && len <= src.length - start && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -311,7 +310,7 @@ machine collect_matching_callbacks_loop(
     out_count: @mutable u64
 ) -> u8
     requires i <= callbacks.length
-    terminates?
+    terminates by callbacks.length - i
 {
     transition i < callbacks.length {
         true -> {
@@ -340,7 +339,7 @@ machine collect_matching_interrupt_entries_loop(
     out_count: @mutable u64
 ) -> u8
     requires i <= entries.length
-    terminates?
+    terminates by entries.length - i
 {
     transition i < entries.length {
         true -> {
@@ -368,7 +367,7 @@ machine copy_entries_to_flat_loop(
     dst_count: @mutable u64
 ) -> u8
     requires len <= src.length && i <= len
-    terminates?
+    terminates by len - i
 {
     transition i < len {
         true -> {
@@ -402,7 +401,7 @@ machine shift_roots_right(
     target: u64
 )
     requires pos < arr.length && target <= pos
-    terminates?
+    terminates by pos - target
 {
     transition pos > target {
         true -> {
@@ -420,7 +419,8 @@ machine insert_sorted_root_reject_dup(
     item: CallableInvocationRootSlice,
     i: u64
 ) -> u8
-    terminates?
+    requires i <= arr.length
+    terminates by arr.length - i
 {
     let n: u64 = $count;
     transition n > arr.length || i > n {
@@ -483,7 +483,7 @@ machine collect_machine_op_roots_loop(
     out_flat_count: @mutable u64
 ) -> u8
     requires bc_start <= boundary_calls.length && bc_len <= boundary_calls.length - bc_start && bi <= bc_len
-    terminates?
+    terminates by bc_len - bi
 {
     transition bi < bc_len {
         true -> {
@@ -610,9 +610,7 @@ machine maybe_insert_worker(
     widx: u64,
     op_entries_buf: @mutable [u64],
     ec: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition widx < workers.length {
         true -> insert_sorted_unique_u64(op_entries_buf, ec, workers[widx].entry_machine_id, 0u64),
         _ -> PE_OK
@@ -627,9 +625,7 @@ machine maybe_collect_helper_roots(
     entries: @[u64],
     op_entries_buf: @mutable [u64],
     ec: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition !has_h {
         true -> PE_OK,
         _ -> {
@@ -679,7 +675,7 @@ machine collect_selected_machines_roots_loop(
     out_flat_count: @mutable u64
 ) -> u8
     requires sel_count <= selected_indices.length && si <= sel_count
-    terminates?
+    terminates by sel_count - si
 {
     transition si < sel_count {
         true -> {
@@ -762,9 +758,7 @@ public machine private_entry_roots_for_machines(
     out_root_count: @mutable u64,
     out_flat_entries: @mutable [u64],
     out_flat_count: @mutable u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     $out_root_count = 0u64;
     $out_flat_count = 0u64;
     mutable sel_count: u64 = 0u64;
