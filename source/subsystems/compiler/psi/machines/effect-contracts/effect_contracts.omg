@@ -27,7 +27,7 @@ machine insert_sorted_u32_step(
     key: u32
 ) -> u64
     requires j < buf.length
-    terminates?
+    terminates by j
 {
     transition j == 0u64 {
         true -> {
@@ -56,7 +56,8 @@ machine sort_u32_loop(
     len: u64
 ) -> u64
     requires len <= buf.length
-    terminates?
+    requires i <= len
+    terminates by len - i
 {
     transition i >= len {
         true -> 0u64,
@@ -78,7 +79,7 @@ machine dedup_sorted_u32_loop(
     requires w <= r
     requires w > 0u64
     requires r <= len
-    terminates?
+    terminates by len - r
 {
     transition r >= len {
         true -> w,
@@ -101,7 +102,6 @@ public machine sort_and_dedup_u32(
     len: u64
 ) -> u64
     requires len <= buf.length
-    terminates?
 {
     transition len <= 1u64 {
         true -> len,
@@ -119,7 +119,7 @@ machine is_strictly_increasing_u32_loop(
 ) -> bool
     requires len <= buf.length
     requires idx < len
-    terminates?
+    terminates by len - idx
 {
     transition idx + 1u64 >= len {
         true -> true,
@@ -137,7 +137,6 @@ public machine is_strictly_increasing_u32(
     len: u64
 ) -> bool
     requires len <= buf.length
-    terminates?
 {
     transition len <= 1u64 {
         true -> true,
@@ -151,7 +150,6 @@ public machine bool_dep_normalize(
     param_count: u64
 ) -> BoolDepResult
     requires param_count <= params.length
-    terminates?
 {
     transition concrete {
         true -> BoolDepResult { concrete: true, param_count: 0u64 },
@@ -168,7 +166,6 @@ public machine bool_dep_is_normalized(
     param_count: u64
 ) -> bool
     requires param_count <= params.length
-    terminates?
 {
     transition concrete && param_count > 0u64 {
         true -> false,
@@ -184,7 +181,8 @@ machine append_u32_loop(
     src_len: u64
 ) -> u64
     requires src_len <= src.length
-    terminates?
+    requires src_idx <= src_len
+    terminates by src_len - src_idx
 {
     let dcap: u64 = dst.length;
     transition src_idx >= src_len || dst_len >= dcap {
@@ -206,7 +204,6 @@ public machine bool_dep_join(
 ) -> BoolDepResult
     requires dst_len <= dst_params.length
     requires src_len <= src_params.length
-    terminates?
 {
     transition dst_concrete || src_concrete {
         true -> BoolDepResult { concrete: true, param_count: 0u64 },
@@ -232,7 +229,8 @@ machine eval_bool_params_loop(
     acc: bool
 ) -> bool
     requires param_count <= params.length
-    terminates?
+    requires idx <= param_count
+    terminates by param_count - idx
 {
     transition idx >= param_count {
         true -> acc,
@@ -251,7 +249,6 @@ public machine bool_dep_evaluate(
     selected: @[u8]
 ) -> bool
     requires param_count <= params.length
-    terminates?
 {
     transition concrete {
         true -> true,
@@ -266,7 +263,6 @@ public machine validate_published_bool_dep(
     telescope_len: u64
 ) -> u8
     requires param_count <= params.length
-    terminates?
 {
     transition !bool_dep_is_normalized(concrete, params, param_count) {
         true -> EC_ERR_NOT_NORMALIZED,
@@ -285,6 +281,32 @@ public machine validate_published_bool_dep(
     }
 }
 
+public machine bool_dep_insert_parameter(
+    concrete: bool,
+    params: @mutable [u32],
+    param_count: u64,
+    parameter: u32
+) -> BoolDepResult
+    requires param_count <= params.length
+{
+    transition concrete {
+        true -> BoolDepResult { concrete: true, param_count: 0u64 },
+        false -> {
+            let cap: u64 = params.length;
+            transition param_count < cap {
+                true -> {
+                    params[param_count] = parameter;
+                    BoolDepResult {
+                        concrete: false,
+                        param_count: sort_and_dedup_u32(params, param_count + 1u64)
+                    }
+                },
+                false -> BoolDepResult { concrete: false, param_count: param_count }
+            }
+        }
+    }
+}
+
 public machine set_dep_normalize(
     concrete: @mutable [u32],
     concrete_len: u64,
@@ -293,10 +315,39 @@ public machine set_dep_normalize(
 ) -> SetDepResult
     requires concrete_len <= concrete.length
     requires param_len <= params.length
-    terminates?
 {
     let nc: u64 = sort_and_dedup_u32(concrete, concrete_len);
     let np: u64 = sort_and_dedup_u32(params, param_len);
+    SetDepResult { concrete_count: nc, param_count: np }
+}
+
+public machine set_dep_join(
+    dst_concrete: @mutable [u32],
+    dst_concrete_len: u64,
+    dst_params: @mutable [u32],
+    dst_param_len: u64,
+    src_concrete: @[u32],
+    src_concrete_len: u64,
+    src_params: @[u32],
+    src_param_len: u64
+) -> SetDepResult
+    requires dst_concrete_len <= dst_concrete.length
+    requires dst_param_len <= dst_params.length
+    requires src_concrete_len <= src_concrete.length
+    requires src_param_len <= src_params.length
+{
+    let comb_c: u64 = append_u32_loop(dst_concrete, dst_concrete_len, src_concrete, 0u64, src_concrete_len);
+    let comb_p: u64 = append_u32_loop(dst_params, dst_param_len, src_params, 0u64, src_param_len);
+    let ccap: u64 = dst_concrete.length;
+    let pcap: u64 = dst_params.length;
+    let nc: u64 = match comb_c <= ccap {
+        true -> sort_and_dedup_u32(dst_concrete, comb_c),
+        _ -> ccap
+    };
+    let np: u64 = match comb_p <= pcap {
+        true -> sort_and_dedup_u32(dst_params, comb_p),
+        _ -> pcap
+    };
     SetDepResult { concrete_count: nc, param_count: np }
 }
 
@@ -309,7 +360,6 @@ public machine validate_published_set_dep(
 ) -> u8
     requires concrete_len <= concrete.length
     requires param_len <= params.length
-    terminates?
 {
     transition !is_strictly_increasing_u32(concrete, concrete_len) || !is_strictly_increasing_u32(params, param_len) {
         true -> EC_ERR_NOT_NORMALIZED,

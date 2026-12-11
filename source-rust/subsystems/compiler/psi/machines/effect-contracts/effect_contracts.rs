@@ -73,6 +73,44 @@ impl<Parameter> ContractDependency<bool, Vec<Parameter>> {
     }
 }
 
+fn is_strictly_increasing<T: Ord>(items: &[T]) -> bool {
+    items.windows(2).all(|pair| pair[0] < pair[1])
+}
+
+fn sort_and_dedup<T: Ord>(items: &mut Vec<T>) {
+    if items.len() <= 1 || is_strictly_increasing(items) {
+        return;
+    }
+    items.sort_unstable();
+    items.dedup();
+}
+
+fn extend_sorted_dedup<T: Ord + Copy>(dst: &mut Vec<T>, src: &[T]) {
+    if src.is_empty() {
+        return;
+    }
+    if dst.is_empty() {
+        dst.extend_from_slice(src);
+        sort_and_dedup(dst);
+        return;
+    }
+    if is_strictly_increasing(dst) {
+        if src.len() == 1 {
+            let item = src[0];
+            if let Err(position) = dst.binary_search(&item) {
+                dst.insert(position, item);
+            }
+            return;
+        }
+        if src.iter().all(|item| dst.binary_search(item).is_ok()) {
+            return;
+        }
+    }
+    dst.extend_from_slice(src);
+    dst.sort_unstable();
+    dst.dedup();
+}
+
 impl<Parameter: Ord + Copy> ContractDependency<bool, Vec<Parameter>> {
     /// Normalize an OR term associatively, commutatively and idempotently.
     /// `true` absorbs every binder projection.
@@ -80,14 +118,12 @@ impl<Parameter: Ord + Copy> ContractDependency<bool, Vec<Parameter>> {
         if self.concrete {
             self.parameters.clear();
         } else {
-            self.parameters.sort_unstable();
-            self.parameters.dedup();
+            sort_and_dedup(&mut self.parameters);
         }
     }
 
     pub fn is_normalized(&self) -> bool {
-        !(self.concrete && !self.parameters.is_empty())
-            && self.parameters.windows(2).all(|pair| pair[0] < pair[1])
+        !(self.concrete && !self.parameters.is_empty()) && is_strictly_increasing(&self.parameters)
     }
 
     pub fn insert_parameter(&mut self, parameter: Parameter) {
@@ -106,12 +142,7 @@ impl<Parameter: Ord + Copy> ContractDependency<bool, Vec<Parameter>> {
             self.parameters.clear();
             return;
         }
-        if other.parameters.is_empty() {
-            return;
-        }
-        self.parameters.extend_from_slice(&other.parameters);
-        self.parameters.sort_unstable();
-        self.parameters.dedup();
+        extend_sorted_dedup(&mut self.parameters, &other.parameters);
     }
 
     /// Substitute each binder projection with its selected boolean contract.
@@ -153,24 +184,16 @@ impl<Parameter: Ord + Copy> ContractDependency<bool, Vec<Parameter>> {
 impl<Item: Ord + Copy, Parameter: Ord + Copy> ContractDependency<Vec<Item>, Vec<Parameter>> {
     /// Normalize a set-union term associatively, commutatively and idempotently.
     pub fn normalize(&mut self) {
-        self.concrete.sort_unstable();
-        self.concrete.dedup();
-        self.parameters.sort_unstable();
-        self.parameters.dedup();
+        sort_and_dedup(&mut self.concrete);
+        sort_and_dedup(&mut self.parameters);
     }
 
     pub fn is_normalized(&self) -> bool {
-        self.concrete.windows(2).all(|pair| pair[0] < pair[1])
-            && self.parameters.windows(2).all(|pair| pair[0] < pair[1])
+        is_strictly_increasing(&self.concrete) && is_strictly_increasing(&self.parameters)
     }
 
     pub fn extend_concrete(&mut self, items: &[Item]) {
-        if items.is_empty() {
-            return;
-        }
-        self.concrete.extend_from_slice(items);
-        self.concrete.sort_unstable();
-        self.concrete.dedup();
+        extend_sorted_dedup(&mut self.concrete, items);
     }
 
     pub fn insert_parameter(&mut self, parameter: Parameter) {
@@ -181,13 +204,8 @@ impl<Item: Ord + Copy, Parameter: Ord + Copy> ContractDependency<Vec<Item>, Vec<
 
     /// Join another set-union term into `self`, keeping canonical form.
     pub fn join(&mut self, other: &Self) {
-        self.extend_concrete(&other.concrete);
-        if other.parameters.is_empty() {
-            return;
-        }
-        self.parameters.extend_from_slice(&other.parameters);
-        self.parameters.sort_unstable();
-        self.parameters.dedup();
+        extend_sorted_dedup(&mut self.concrete, &other.concrete);
+        extend_sorted_dedup(&mut self.parameters, &other.parameters);
     }
 
     /// Evaluate the union against each binder's selected concrete set.
@@ -202,8 +220,7 @@ impl<Item: Ord + Copy, Parameter: Ord + Copy> ContractDependency<Vec<Item>, Vec<
         for &parameter in &self.parameters {
             union.extend_from_slice(selected(parameter)?);
         }
-        union.sort_unstable();
-        union.dedup();
+        sort_and_dedup(&mut union);
         Ok(union)
     }
 
