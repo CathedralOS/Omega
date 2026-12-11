@@ -22,19 +22,21 @@ pub fn place(
         .filter(|address| address_source(address).is_some())
         .copied()
         .collect::<Vec<_>>();
+    if addresses.is_empty() {
+        return Ok((None, Vec::new()));
+    }
     let mut selected = addresses
         .iter()
         .filter_map(|address| address.machine_descriptor())
         .collect::<Vec<_>>();
-    selected.sort();
+    if !selected.is_sorted() {
+        selected.sort_unstable();
+    }
     selected.dedup();
     if selected.is_empty() {
-        if !addresses.is_empty() {
-            return Err(Error::Mismatch(
-                "code descriptor addresses have no retained catalog",
-            ));
-        }
-        return Ok((None, Vec::new()));
+        return Err(Error::Mismatch(
+            "code descriptor addresses have no retained catalog",
+        ));
     }
     let mut data = Vec::new();
     let mut descriptors = Vec::with_capacity(selected.len());

@@ -46,9 +46,13 @@ fn unique_identities(
             Ok((identity.to_bytes(), position, identity))
         })
         .collect::<Result<Vec<_>, _>>()?;
-    rows.sort_unstable_by_key(|(key, position, _)| (*key, *position));
+    if !rows.is_sorted_by_key(|(key, position, _)| (*key, *position)) {
+        rows.sort_unstable_by_key(|(key, position, _)| (*key, *position));
+    }
     rows.dedup_by_key(|(key, _, _)| *key);
-    rows.sort_unstable_by_key(|(_, position, _)| *position);
+    if !rows.is_sorted_by_key(|(_, position, _)| *position) {
+        rows.sort_unstable_by_key(|(_, position, _)| *position);
+    }
     Ok(rows.into_iter().map(|(_, _, identity)| identity).collect())
 }
 
@@ -61,13 +65,18 @@ pub(super) fn declare(
             "private function symbols were already declared",
         ));
     }
+    if identities.is_empty() {
+        return Ok(());
+    }
     let mut existing_names = object
         .layout
         .symbols
         .iter()
         .map(|(_, row)| row.name.clone())
         .collect::<Vec<_>>();
-    existing_names.sort_unstable();
+    if !existing_names.is_sorted() {
+        existing_names.sort_unstable();
+    }
     for identity in identities {
         let name = crate::private_function_symbol_name(*identity).ok_or(Error::Mismatch(
             "private reference has no function identity",
@@ -103,7 +112,9 @@ pub fn records(
         .iter()
         .map(|(_, row)| (row.identity.to_bytes(), row.symbol))
         .collect::<Vec<_>>();
-    symbols.sort_unstable_by_key(|(key, _)| *key);
+    if !symbols.is_sorted_by_key(|(key, _)| *key) {
+        symbols.sort_unstable_by_key(|(key, _)| *key);
+    }
     if symbols.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(Error::Mismatch(
             "private function symbol identity is duplicated",
@@ -114,7 +125,9 @@ pub fn records(
         .map(AsRef::as_ref)
         .map(|row| (row.machine, row.symbol))
         .collect::<Vec<_>>();
-    owners.sort_unstable_by_key(|(key, _)| *key);
+    if !owners.is_sorted_by_key(|(key, _)| *key) {
+        owners.sort_unstable_by_key(|(key, _)| *key);
+    }
     if owners.windows(2).any(|pair| pair[0].0 == pair[1].0) {
         return Err(Error::Mismatch(
             "private address has duplicate caller functions",

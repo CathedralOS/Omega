@@ -46,9 +46,7 @@ public machine enc_neon_rrr(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     base | ((rm & 31) << 16) | ((rn & 31) << 5) | (rd & 31)
 }
 
@@ -56,9 +54,7 @@ public machine enc_neon_rr(
     base: u32,
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     base | ((rn & 31) << 5) | (rd & 31)
 }
 
@@ -69,9 +65,7 @@ public machine a64_add_sp_off(
     rd: u32,
     off: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         off <= 4095 -> emit_word(out, enc_add_imm(rd, REG_SP, off)),
         off <= 16777215 -> emit_split(rd, off, out),
@@ -81,9 +75,7 @@ public machine a64_add_sp_off(
         rd: u32,
         off: u32,
         out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let hi: u32 = (off >> 12) & 4095;
         let lo: u32 = off & 4095;
         let ok_hi: bool = emit_word(out, enc_add_imm_lsl12(rd, REG_SP, hi));
@@ -94,9 +86,7 @@ public machine a64_add_sp_off(
     }
     machine fail_off(
         out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         out.ok = false;
         false
     }
@@ -111,9 +101,7 @@ public machine a64_load_packed_val(
     vid: u64,
     vt: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition |ra|::rematerializes_packed_zero(plan, vid) {
         true -> emit_word(out, 1862329344u32 | (vt & 31u32)), // movi Vt.2d, #0
         _ -> a64_ldr_q_sp(vt, val_off(plan, pc, vid), out)
@@ -124,9 +112,7 @@ public machine a64_ldr_q_sp(
     vt: u32,
     off: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         (off & 15) == 0 && off <= 65520 -> emit_word(out, enc_ldr_q(vt, REG_SP, off)),
         off <= 255 -> emit_word(out, (1019215872u32 | ((off & 511) << 12) | (REG_SP << 5) | (vt & 31))),
@@ -138,9 +124,7 @@ public machine a64_str_q_sp(
     vt: u32,
     off: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         (off & 15) == 0 && off <= 65520 -> emit_word(out, enc_str_q(vt, REG_SP, off)),
         off <= 255 -> emit_word(out, (1015021568u32 | ((off & 511) << 12) | (REG_SP << 5) | (vt & 31))),
@@ -152,9 +136,7 @@ public machine a64_mov_v16b(
     vd: u32,
     vn: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition vd == vn {
         true -> true,
         _ -> emit_word(out, enc_neon_rrr(1319115776u32, vd, vn, vn))
@@ -183,9 +165,7 @@ public machine enc_add_reg(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2332033024u32 as + |numeric_policy|::Wrapping; // 0x8B000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -195,9 +175,7 @@ public machine enc_add_imm(
     rd: u32,
     rn: u32,
     imm12: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2432696320u32 as + |numeric_policy|::Wrapping; // 0x91000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((imm12 & 4095) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -208,9 +186,7 @@ public machine enc_add_imm_lsl12(
     rd: u32,
     rn: u32,
     imm12: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2436890624u32 as + |numeric_policy|::Wrapping; // 0x91400000
     let w: u32 in |numeric_policy|::Wrapping = base | (((imm12 & 4095) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -220,9 +196,7 @@ public machine enc_sub_reg(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3405774848u32 as + |numeric_policy|::Wrapping; // 0xCB000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -233,9 +207,7 @@ public machine enc_sub_ext_uxtx(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3407896576u32 as + |numeric_policy|::Wrapping; // 0xCB206000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -245,9 +217,7 @@ public machine enc_sub_imm(
     rd: u32,
     rn: u32,
     imm12: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3506438144u32 as + |numeric_policy|::Wrapping; // 0xD1000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((imm12 & 4095) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -258,9 +228,7 @@ public machine enc_sub_imm_lsl12(
     rd: u32,
     rn: u32,
     imm12: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3510632448u32 as + |numeric_policy|::Wrapping; // 0xD1400000
     let w: u32 in |numeric_policy|::Wrapping = base | (((imm12 & 4095) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -270,9 +238,7 @@ public machine enc_mul(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2600500224u32 as + |numeric_policy|::Wrapping; // 0x9B007C00
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -283,9 +249,7 @@ public machine enc_madd(
     rn: u32,
     rm: u32,
     ra: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2600468480u32 as + |numeric_policy|::Wrapping; // 0x9B000000: MADD Xd, Xn, Xm, Xa (Xa + Xn*Xm)
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((ra & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -296,9 +260,7 @@ public machine enc_msub(
     rn: u32,
     rm: u32,
     ra: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2600501248u32 as + |numeric_policy|::Wrapping; // 0x9B008000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((ra & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -308,9 +270,7 @@ public machine enc_sdiv(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2596277248u32 as + |numeric_policy|::Wrapping; // 0x9AC00C00
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -320,9 +280,7 @@ public machine enc_udiv(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2596276224u32 as + |numeric_policy|::Wrapping; // 0x9AC00800
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -332,9 +290,7 @@ public machine enc_and(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2315255808u32 as + |numeric_policy|::Wrapping; // 0x8A000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -344,9 +300,7 @@ public machine enc_orr(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2852126720u32 as + |numeric_policy|::Wrapping; // 0xAA000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -356,9 +310,7 @@ public machine enc_eor(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3388997632u32 as + |numeric_policy|::Wrapping; // 0xCA000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -368,9 +320,7 @@ public machine enc_lsl(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2596282368u32 as + |numeric_policy|::Wrapping; // 0x9AC02000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -380,9 +330,7 @@ public machine enc_lsr(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2596283392u32 as + |numeric_policy|::Wrapping; // 0x9AC02400
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -392,9 +340,7 @@ public machine enc_asr(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2596284416u32 as + |numeric_policy|::Wrapping; // 0x9AC02800
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -403,9 +349,7 @@ public machine enc_asr(
 public machine enc_neg(
     rd: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3405775840u32 as + |numeric_policy|::Wrapping; // 0xCB0003E0
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -414,9 +358,7 @@ public machine enc_neg(
 public machine enc_mvn(
     rd: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2854224864u32 as + |numeric_policy|::Wrapping; // 0xAA2003E0
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -425,9 +367,7 @@ public machine enc_mvn(
 public machine enc_cmp(
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3942645791u32 as + |numeric_policy|::Wrapping; // 0xEB00001F
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -436,9 +376,7 @@ public machine enc_cmp(
 public machine enc_cmp_imm(
     rn: u32,
     imm12: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 4043309087u32 as + |numeric_policy|::Wrapping; // 0xF100001F: SUBS XZR, Xn, #imm12
     let w: u32 in |numeric_policy|::Wrapping = base | (((imm12 & 4095) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -447,18 +385,14 @@ public machine enc_cmp_imm(
 public machine enc_mov_reg(
     rd: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     enc_orr(rd, 31, rm) // ORR Xd, XZR, Xm
 }
 
 public machine enc_fmov_d(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509624320u32 as + |numeric_policy|::Wrapping; // 0x1E604000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -466,9 +400,7 @@ public machine enc_fmov_d(
 public machine enc_fmov_s(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505430016u32 as + |numeric_policy|::Wrapping; // 0x1E204000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -479,9 +411,7 @@ public machine enc_fcsel_d(
     rn: u32,
     rm: u32,
     cond: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509611008u32 as + |numeric_policy|::Wrapping; // 0x1E600C00
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((cond & 15) << 12) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -492,9 +422,7 @@ public machine enc_fcsel_s(
     rn: u32,
     rm: u32,
     cond: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505416704u32 as + |numeric_policy|::Wrapping; // 0x1E200C00
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((cond & 15) << 12) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -502,9 +430,7 @@ public machine enc_fcsel_s(
 // MOVI Dd, #0 (0x2F00E400 | rd): zeroes 64-bit D register (and upper 64 bits of Vd) for +0.0 f32/f64.
 public machine enc_movi_d_zero(
     rd: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 788587520u32 as + |numeric_policy|::Wrapping; // 0x2F00E400
     (base | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -513,9 +439,7 @@ public machine enc_movi_d_zero(
 public machine enc_fmov_d_imm8(
     rd: u32,
     imm8: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509612032u32 as + |numeric_policy|::Wrapping; // 0x1E601000
     (base | (((imm8 & 255) << 13) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -524,9 +448,7 @@ public machine enc_fmov_d_imm8(
 public machine enc_fmov_s_imm8(
     rd: u32,
     imm8: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505417728u32 as + |numeric_policy|::Wrapping; // 0x1E201000
     (base | (((imm8 & 255) << 13) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -541,9 +463,7 @@ public const A64_FIMM_IMM8_BASE: u32 = 256;
 public machine a64_scalar_float_imm_enc(
     is_f64: bool,
     bits: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition bits == 0 {
         true -> A64_FIMM_ZERO,
         _ ->
@@ -554,9 +474,7 @@ public machine a64_scalar_float_imm_enc(
     }
     machine enc_f64_imm8(
         bits: u64
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         let low_zero: bool = (bits & 281474976710655u64) == 0; // 0x0000_FFFF_FFFF_FFFF
         let exp: u64 = (bits >> 52) & 2047u64;
         transition low_zero && exp >= 1020u64 && exp <= 1027u64 {
@@ -566,9 +484,7 @@ public machine a64_scalar_float_imm_enc(
     }
     machine enc_f32_imm8(
         bits: u64
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         let hi_zero: bool = (bits >> 32) == 0;
         let low_zero: bool = (bits & 524287u64) == 0; // 0x0007_FFFF
         let exp: u64 = (bits >> 23) & 255u64;
@@ -582,9 +498,7 @@ public machine a64_scalar_float_imm_enc(
         b_neg: bool,
         cd: u32,
         efgh: u32
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         let b: u32 = match b_neg {
             true -> 1u32,
             _ -> 0u32
@@ -597,9 +511,7 @@ public machine a64_scalar_float_imm_enc(
 public machine enc_cset(
     rd: u32,
     cond: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2594113504u32 as + |numeric_policy|::Wrapping; // 0x9A9F07E0
     let inv_c: u32 = (cond ^ 1) & 15;
     let w: u32 in |numeric_policy|::Wrapping = base | ((inv_c << 12) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
@@ -608,9 +520,7 @@ public machine enc_cset(
 
 public machine enc_b(
     simm26: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 335544320u32 as + |numeric_policy|::Wrapping; // 0x14000000
     let w: u32 in |numeric_policy|::Wrapping = base | ((simm26 & 67108863) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -618,9 +528,7 @@ public machine enc_b(
 
 public machine enc_bl(
     simm26: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2483027968u32 as + |numeric_policy|::Wrapping; // 0x94000000
     let w: u32 in |numeric_policy|::Wrapping = base | ((simm26 & 67108863) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -629,9 +537,7 @@ public machine enc_bl(
 public machine enc_b_cond(
     cond: u32,
     simm19: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1409286144u32 as + |numeric_policy|::Wrapping; // 0x54000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((simm19 & 524287) << 5) as + |numeric_policy|::Wrapping) | ((cond & 15) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -640,9 +546,7 @@ public machine enc_b_cond(
 public machine enc_cbz(
     rt: u32,
     simm19: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3019898880u32 as + |numeric_policy|::Wrapping; // 0xB4000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((simm19 & 524287) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -651,9 +555,7 @@ public machine enc_cbz(
 public machine enc_cbnz(
     rt: u32,
     simm19: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3036676096u32 as + |numeric_policy|::Wrapping; // 0xB5000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((simm19 & 524287) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -661,9 +563,7 @@ public machine enc_cbnz(
 
 public machine enc_br(
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3592355840u32 as + |numeric_policy|::Wrapping; // 0xD61F0000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -671,18 +571,14 @@ public machine enc_br(
 
 public machine enc_blr(
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3594452992u32 as + |numeric_policy|::Wrapping; // 0xD63F0000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
 }
 
 public machine enc_ret(
-) -> u32
-    terminates?
-{
+) -> u32 {
     3596551104 // 0xD65F03C0
 }
 
@@ -690,9 +586,7 @@ public machine enc_ldr_uimm(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 4181721088u32 as + |numeric_policy|::Wrapping; // 0xF9400000
     let imm12: u32 = (byte_off >> 3) & 4095;
     let w: u32 in |numeric_policy|::Wrapping = base | ((imm12 << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
@@ -703,9 +597,7 @@ public machine enc_str_uimm(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 4177526784u32 as + |numeric_policy|::Wrapping; // 0xF9000000
     let imm12: u32 = (byte_off >> 3) & 4095;
     let w: u32 in |numeric_policy|::Wrapping = base | ((imm12 << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
@@ -719,9 +611,7 @@ public machine enc_ldr_reg_typed(
     rm: u32,
     ty: u16,
     scaled: bool
-) -> u32
-    terminates?
-{
+) -> u32 {
     let sz: u64 = |psi|::scalar_byte_size(ty);
     let sig: bool = |psi|::is_signed_type(ty);
     let op: u32 = match {
@@ -749,9 +639,7 @@ public machine enc_str_reg_typed(
     rm: u32,
     ty: u16,
     scaled: bool
-) -> u32
-    terminates?
-{
+) -> u32 {
     let sz: u64 = |psi|::scalar_byte_size(ty);
     let op: u32 = match {
         sz == 1 -> 941647872u32, // STRB Wt, [Xn, Xm] (0x38206800)
@@ -776,9 +664,7 @@ public machine a64_add_reg_off(
     rn: u32,
     off: u64,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         off == 0 && rd == rn -> true,
         off == 0 && rn == REG_SP -> emit_word(out, enc_add_imm(rd, REG_SP, 0)),
@@ -793,9 +679,7 @@ public machine a64_add_reg_off(
         rn: u32,
         off: u32,
         out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let hi: u32 = (off >> 12) & 4095;
         let lo: u32 = off & 4095;
         let ok_hi: bool = emit_word(out, enc_add_imm_lsl12(rd, rn, hi));
@@ -812,9 +696,7 @@ public machine enc_ldr_uimm_typed(
     rn: u32,
     byte_off: u32,
     ty: u16
-) -> u32
-    terminates?
-{
+) -> u32 {
     let sz: u64 = |psi|::scalar_byte_size(ty);
     let sig: bool = |psi|::is_signed_type(ty);
     let op: u32 = match {
@@ -843,9 +725,7 @@ public machine enc_str_uimm_typed(
     rn: u32,
     byte_off: u32,
     ty: u16
-) -> u32
-    terminates?
-{
+) -> u32 {
     let sz: u64 = |psi|::scalar_byte_size(ty);
     let op: u32 = match {
         sz == 1 -> 956301312u32, // STRB Wt, [Xn, #imm12]   (0x39000000)
@@ -872,9 +752,7 @@ public machine a64_ldr_uimm_typed(
     byte_off: u64,
     ty: u16,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     let sz: u64 = |psi|::scalar_byte_size(ty);
     let direct: bool = match {
         sz == 1 -> byte_off <= 4095,
@@ -900,9 +778,7 @@ public machine a64_str_uimm_typed(
     byte_off: u64,
     ty: u16,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     let sz: u64 = |psi|::scalar_byte_size(ty);
     let direct: bool = match {
         sz == 1 -> byte_off <= 4095,
@@ -925,9 +801,7 @@ public machine a64_str_uimm_typed(
 public machine enc_adr(
     rd: u32,
     simm21: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let immlo: u32 = simm21 & 3;
     let immhi: u32 = (simm21 >> 2) & 524287;
     let base: u32 in |numeric_policy|::Wrapping = 268435456u32 as + |numeric_policy|::Wrapping; // 0x10000000
@@ -941,9 +815,7 @@ public machine enc_add_reg_lsl(
     rn: u32,
     rm: u32,
     shift: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2332033024u32 as + |numeric_policy|::Wrapping; // 0x8B000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((shift & 63) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -957,9 +829,7 @@ public machine a64_add_scaled_reg(
     rm: u32,
     stride: u64,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         stride == 1 -> emit_word(out, enc_add_reg(rd, rn, rm)),
         stride >= 2 && stride <= 16777216 -> do_scaled(rd, rn, rm, stride, out),
@@ -973,7 +843,6 @@ public machine a64_add_scaled_reg(
         out: @mutable |obuf|::OutputBuffer
     ) -> bool
         requires stride >= 2, stride <= 16777216
-        terminates?
     {
         transition (stride & (stride - 1)) == 0 {
             true -> emit_word(out, enc_add_reg_lsl(rd, rn, rm, pow2_sh(stride, 0))),
@@ -984,7 +853,8 @@ public machine a64_add_scaled_reg(
         v: u64,
         acc: u32
     ) -> u32
-        terminates?
+        requires acc <= 63
+        terminates by 63u32 - acc
     {
         transition v > 1 && acc < 63 {
             true -> pow2_sh(v >> 1, acc + 1),
@@ -997,9 +867,7 @@ public machine a64_add_scaled_reg(
 public machine enc_rev16_w(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1522533376u32 as + |numeric_policy|::Wrapping; // 0x5AC00400
     let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1008,9 +876,7 @@ public machine enc_rev16_w(
 public machine enc_rev_w(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1522534400u32 as + |numeric_policy|::Wrapping; // 0x5AC00800
     let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1019,9 +885,7 @@ public machine enc_rev_w(
 public machine enc_rev_x(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3670019072u32 as + |numeric_policy|::Wrapping; // 0xDAC00C00
     let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1032,9 +896,7 @@ public machine enc_sxt_x(
     rd: u32,
     rn: u32,
     width: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     let op: u32 = match width {
         1 -> 2470452224u32, // SXTB Xd, Wn (0x93401C00)
         2 -> 2470460416u32, // SXTH Xd, Wn (0x93403C00)
@@ -1053,7 +915,6 @@ public machine enc_ubfx(
     width: u32
 ) -> u32
     requires width >= 1, lsb <= 63, width <= 64, lsb + width <= 64
-    terminates?
 {
     let base: u32 in |numeric_policy|::Wrapping = 3544186880u32 as + |numeric_policy|::Wrapping; // 0xD3400000
     let imms: u32 = (lsb + width - 1) & 63;
@@ -1069,7 +930,6 @@ public machine enc_bfi(
     width: u32
 ) -> u32
     requires width >= 1, lsb <= 63, width <= 64, lsb + width <= 64
-    terminates?
 {
     let base: u32 in |numeric_policy|::Wrapping = 3007315968u32 as + |numeric_policy|::Wrapping; // 0xB3400000
     let immr: u32 = (64 - lsb) & 63;
@@ -1085,9 +945,7 @@ public machine enc_ror_imm(
     rn: u32,
     shift: u32,
     is_64: bool
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base_raw: u32 = match is_64 {
         true -> 2478833664u32,
         _ -> 327155712u32
@@ -1103,16 +961,12 @@ public machine enc_ror_imm(
 }
 
 public machine enc_stp_fp_lr_pre(
-) -> u32
-    terminates?
-{
+) -> u32 {
     2847898621 // 0xA9BF7BFD: stp x29, x30, [sp, #-16]!
 }
 
 public machine enc_ldp_fp_lr_post(
-) -> u32
-    terminates?
-{
+) -> u32 {
     2831252477 // 0xA8C17BFD: ldp x29, x30, [sp], #16
 }
 
@@ -1122,9 +976,7 @@ public machine enc_stp_uimm(
     rt2: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2835349504u32 as + |numeric_policy|::Wrapping; // 0xA9000000
     let imm7: u32 = (byte_off >> 3) & 63;
     let w: u32 in |numeric_policy|::Wrapping = base | ((imm7 << 15) as + |numeric_policy|::Wrapping) | (((rt2 & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt1 & 31) as + |numeric_policy|::Wrapping);
@@ -1136,9 +988,7 @@ public machine enc_ldp_uimm(
     rt2: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2839543808u32 as + |numeric_policy|::Wrapping; // 0xA9400000
     let imm7: u32 = (byte_off >> 3) & 63;
     let w: u32 in |numeric_policy|::Wrapping = base | ((imm7 << 15) as + |numeric_policy|::Wrapping) | (((rt2 & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt1 & 31) as + |numeric_policy|::Wrapping);
@@ -1151,9 +1001,7 @@ public machine enc_stp_d_uimm(
     dt2: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1828716544u32 as + |numeric_policy|::Wrapping; // 0x6D000000
     let imm7: u32 = (byte_off >> 3) & 63;
     let w: u32 in |numeric_policy|::Wrapping = base | ((imm7 << 15) as + |numeric_policy|::Wrapping) | (((dt2 & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((dt1 & 31) as + |numeric_policy|::Wrapping);
@@ -1165,9 +1013,7 @@ public machine enc_ldp_d_uimm(
     dt2: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1832910848u32 as + |numeric_policy|::Wrapping; // 0x6D400000
     let imm7: u32 = (byte_off >> 3) & 63;
     let w: u32 in |numeric_policy|::Wrapping = base | ((imm7 << 15) as + |numeric_policy|::Wrapping) | (((dt2 & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((dt1 & 31) as + |numeric_policy|::Wrapping);
@@ -1178,9 +1024,7 @@ public machine enc_movz(
     rd: u32,
     imm16: u32,
     hw: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3531603968u32 as + |numeric_policy|::Wrapping; // 0xD2800000
     let w: u32 in |numeric_policy|::Wrapping = base | (((hw & 3) << 21) as + |numeric_policy|::Wrapping) | (((imm16 & 65535) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1190,9 +1034,7 @@ public machine enc_movn(
     rd: u32,
     imm16: u32,
     hw: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2457862144u32 as + |numeric_policy|::Wrapping; // 0x92800000
     let w: u32 in |numeric_policy|::Wrapping = base | (((hw & 3) << 21) as + |numeric_policy|::Wrapping) | (((imm16 & 65535) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1202,9 +1044,7 @@ public machine enc_movk(
     rd: u32,
     imm16: u32,
     hw: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 4068474880u32 as + |numeric_policy|::Wrapping; // 0xF2800000
     let w: u32 in |numeric_policy|::Wrapping = base | (((hw & 3) << 21) as + |numeric_policy|::Wrapping) | (((imm16 & 65535) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1213,9 +1053,7 @@ public machine enc_movk(
 public machine enc_adrp(
     rd: u32,
     page_delta: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2415919104u32 as + |numeric_policy|::Wrapping; // 0x90000000
     let immlo: u32 = page_delta & 3;
     let immhi: u32 = (page_delta >> 2) & 524287;
@@ -1225,9 +1063,7 @@ public machine enc_adrp(
 
 public machine enc_svc(
     imm16: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3556769793u32 as + |numeric_policy|::Wrapping; // 0xD4000001
     let w: u32 in |numeric_policy|::Wrapping = base | (((imm16 & 65535) << 5) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1235,9 +1071,7 @@ public machine enc_svc(
 
 public machine enc_brk(
     imm16: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3558866944u32 as + |numeric_policy|::Wrapping; // 0xD4200000
     let w: u32 in |numeric_policy|::Wrapping = base | (((imm16 & 65535) << 5) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1248,9 +1082,7 @@ public machine enc_csel(
     rn: u32,
     rm: u32,
     cond: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2592079872u32 as + |numeric_policy|::Wrapping; // 0x9A800000
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((cond & 15) << 12) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1262,9 +1094,7 @@ public machine enc_ldar(
     sz_code: u32,
     rt: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 148896768u32 as + |numeric_policy|::Wrapping; // 0x08DFFC00
     let w: u32 in |numeric_policy|::Wrapping = (((sz_code & 3) << 30) as + |numeric_policy|::Wrapping) | base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1274,9 +1104,7 @@ public machine enc_stlr(
     sz_code: u32,
     rt: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 144702464u32 as + |numeric_policy|::Wrapping; // 0x089FFC00
     let w: u32 in |numeric_policy|::Wrapping = (((sz_code & 3) << 30) as + |numeric_policy|::Wrapping) | base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1286,9 +1114,7 @@ public machine enc_ldaxr(
     sz_code: u32,
     rt: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 140508160u32 as + |numeric_policy|::Wrapping; // 0x085FFC00
     let w: u32 in |numeric_policy|::Wrapping = (((sz_code & 3) << 30) as + |numeric_policy|::Wrapping) | base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1299,55 +1125,41 @@ public machine enc_stlxr(
     rs: u32,
     rt: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 134282240u32 as + |numeric_policy|::Wrapping; // 0x0800FC00
     let w: u32 in |numeric_policy|::Wrapping = (((sz_code & 3) << 30) as + |numeric_policy|::Wrapping) | base | (((rs & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
 }
 
 public machine enc_clrex(
-) -> u32
-    terminates?
-{
+) -> u32 {
     3573759839u32 // 0xD5033F5F
 }
 
 public machine enc_dmb_ish(
-) -> u32
-    terminates?
-{
+) -> u32 {
     3573758911u32 // 0xD5033BBF
 }
 
 public machine enc_dmb_ishld(
-) -> u32
-    terminates?
-{
+) -> u32 {
     3573758399u32 // 0xD50339BF
 }
 
 public machine enc_dmb_ishst(
-) -> u32
-    terminates?
-{
+) -> u32 {
     3573758655u32 // 0xD5033ABF
 }
 
 public machine enc_dmb_sy(
-) -> u32
-    terminates?
-{
+) -> u32 {
     3573759935u32 // 0xD5033FBF
 }
 
 public machine enc_cbnz_w(
     rt: u32,
     simm19: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 889192448u32 as + |numeric_policy|::Wrapping; // 0x35000000
     let w: u32 in |numeric_policy|::Wrapping = base | (((simm19 & 524287) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1356,9 +1168,7 @@ public machine enc_cbnz_w(
 public machine enc_cmp_w(
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1795162143u32 as + |numeric_policy|::Wrapping; // 0x6B00001F
     let w: u32 in |numeric_policy|::Wrapping = base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1367,9 +1177,7 @@ public machine enc_cmp_w(
 public machine enc_uxtb(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1392516096u32 as + |numeric_policy|::Wrapping; // 0x53001C00
     let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1378,9 +1186,7 @@ public machine enc_uxtb(
 public machine enc_uxth(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1392524288u32 as + |numeric_policy|::Wrapping; // 0x53003C00
     let w: u32 in |numeric_policy|::Wrapping = base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1392,9 +1198,7 @@ public machine enc_ubfm(
     rn: u32,
     immr: u32,
     imms: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 3544186880u32 as + |numeric_policy|::Wrapping; // 0xD3400000
     let w: u32 in |numeric_policy|::Wrapping = base | (((immr & 63) << 16) as + |numeric_policy|::Wrapping) | (((imms & 63) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1406,9 +1210,7 @@ public machine enc_sbfm(
     rn: u32,
     immr: u32,
     imms: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2470445056u32 as + |numeric_policy|::Wrapping; // 0x93400000
     let w: u32 in |numeric_policy|::Wrapping = base | (((immr & 63) << 16) as + |numeric_policy|::Wrapping) | (((imms & 63) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping);
     w as - |numeric_policy|::Wrapping
@@ -1419,9 +1221,7 @@ public machine enc_lsl_imm(
     rd: u32,
     rn: u32,
     shift: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let k: u32 = shift & 63;
     transition k >= 1 && k <= 63 {
         true -> enc_ubfm(rd, rn, 64 - k, 63 - k),
@@ -1434,9 +1234,7 @@ public machine enc_lsr_imm(
     rd: u32,
     rn: u32,
     shift: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     enc_ubfm(rd, rn, shift & 63, 63)
 }
 
@@ -1445,9 +1243,7 @@ public machine enc_asr_imm(
     rd: u32,
     rn: u32,
     shift: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     enc_sbfm(rd, rn, shift & 63, 63)
 }
 
@@ -1457,9 +1253,7 @@ public machine enc_alu_w_or_x(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let wide: u32 in |numeric_policy|::Wrapping = match is_64 {
         true -> (2147483648u32 as + |numeric_policy|::Wrapping),
         _ -> (0u32 as + |numeric_policy|::Wrapping)
@@ -1475,9 +1269,7 @@ public machine enc_fadd_s(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505423872u32 as + |numeric_policy|::Wrapping; // 0x1E202800
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1485,9 +1277,7 @@ public machine enc_fadd_d(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509618176u32 as + |numeric_policy|::Wrapping; // 0x1E602800
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1495,9 +1285,7 @@ public machine enc_fsub_s(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505427968u32 as + |numeric_policy|::Wrapping; // 0x1E203800
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1505,9 +1293,7 @@ public machine enc_fsub_d(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509622272u32 as + |numeric_policy|::Wrapping; // 0x1E603800
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1515,9 +1301,7 @@ public machine enc_fmul_s(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505415680u32 as + |numeric_policy|::Wrapping; // 0x1E200800
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1525,9 +1309,7 @@ public machine enc_fmul_d(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509609984u32 as + |numeric_policy|::Wrapping; // 0x1E600800
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1535,9 +1317,7 @@ public machine enc_fdiv_s(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505419776u32 as + |numeric_policy|::Wrapping; // 0x1E201800
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1545,27 +1325,21 @@ public machine enc_fdiv_d(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509614080u32 as + |numeric_policy|::Wrapping; // 0x1E601800
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_fneg_s(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505495552u32 as + |numeric_policy|::Wrapping; // 0x1E214000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_fneg_d(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509689856u32 as + |numeric_policy|::Wrapping; // 0x1E614000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1574,9 +1348,7 @@ public machine enc_fmadd_s(
     rn: u32,
     rm: u32,
     ra: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 520093696u32 as + |numeric_policy|::Wrapping; // 0x1F000000
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((ra & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1585,45 +1357,35 @@ public machine enc_fmadd_d(
     rn: u32,
     rm: u32,
     ra: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 524288000u32 as + |numeric_policy|::Wrapping; // 0x1F400000
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((ra & 31) << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_fcmp_s(
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505421824u32 as + |numeric_policy|::Wrapping; // 0x1E202000
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_fcmp_d(
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509616128u32 as + |numeric_policy|::Wrapping; // 0x1E602000
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_fmov_x_to_d(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2657550336u32 as + |numeric_policy|::Wrapping; // 0x9E670000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_fmov_d_to_x(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2657484800u32 as + |numeric_policy|::Wrapping; // 0x9E660000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1631,9 +1393,7 @@ public machine enc_fmov_d_to_x(
 public machine enc_umov_d1_to_x(
     rd: u32,
     vn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1310211072u32 as + |numeric_policy|::Wrapping; // 0x4E183C00
     (base | (((vn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1641,45 +1401,35 @@ public machine enc_umov_d1_to_x(
 public machine enc_ins_x_to_d1(
     vd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1310202880u32 as + |numeric_policy|::Wrapping; // 0x4E181C00
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((vd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_fcvt_s_to_d(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 505593856u32 as + |numeric_policy|::Wrapping; // 0x1E22C000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_fcvt_d_to_s(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 509755392u32 as + |numeric_policy|::Wrapping; // 0x1E624000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_scvtf_x_to_d(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2657222656u32 as + |numeric_policy|::Wrapping; // 0x9E620000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_fcvtzs_d_to_x(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 2658664448u32 as + |numeric_policy|::Wrapping; // 0x9E780000
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1687,9 +1437,7 @@ public machine enc_ldr_q(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1035993088u32 as + |numeric_policy|::Wrapping; // 0x3DC00000
     let scaled: u32 = (byte_off >> 4) & 4095;
     (base | ((scaled << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
@@ -1698,9 +1446,7 @@ public machine enc_str_q(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1031798784u32 as + |numeric_policy|::Wrapping; // 0x3D800000
     let scaled: u32 = (byte_off >> 4) & 4095;
     (base | ((scaled << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
@@ -1710,9 +1456,7 @@ public machine enc_ldr_d_uimm(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 4248829952u32 as + |numeric_policy|::Wrapping; // 0xFD400000
     let scaled: u32 = (byte_off >> 3) & 4095;
     (base | ((scaled << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
@@ -1722,9 +1466,7 @@ public machine enc_str_d_uimm(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 4244635648u32 as + |numeric_policy|::Wrapping; // 0xFD000000
     let scaled: u32 = (byte_off >> 3) & 4095;
     (base | ((scaled << 10) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rt & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
@@ -1732,54 +1474,42 @@ public machine enc_str_d_uimm(
 public machine enc_dup_v16b(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1308691456u32 as + |numeric_policy|::Wrapping; // 0x4E010C00
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_dup_v8h(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1308756992u32 as + |numeric_policy|::Wrapping; // 0x4E020C00
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_dup_v4s(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1308888064u32 as + |numeric_policy|::Wrapping; // 0x4E040C00
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_dup_v2d(
     rd: u32,
     rn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1309150208u32 as + |numeric_policy|::Wrapping; // 0x4E080C00
     (base | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_dup_v4s_elem(
     rd: u32,
     vn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1308886016u32 as + |numeric_policy|::Wrapping; // 0x4E040400 (dup vD.4s, vN.s[0])
     (base | (((vn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
 public machine enc_dup_v2d_elem(
     rd: u32,
     vn: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1309148160u32 as + |numeric_policy|::Wrapping; // 0x4E080400 (dup vD.2d, vN.d[0])
     (base | (((vn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1787,9 +1517,7 @@ public machine enc_add_v8h(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1314948096u32 as + |numeric_policy|::Wrapping; // 0x4E608400
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1797,9 +1525,7 @@ public machine enc_sub_v8h(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1851819008u32 as + |numeric_policy|::Wrapping; // 0x6E608400
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1807,9 +1533,7 @@ public machine enc_smin_v8h(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1314941952u32 as + |numeric_policy|::Wrapping; // 0x4E606C00
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1817,9 +1541,7 @@ public machine enc_cmgt_v8h(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1314927616u32 as + |numeric_policy|::Wrapping; // 0x4E603400
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1827,9 +1549,7 @@ public machine enc_and_v16b(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1310727168u32 as + |numeric_policy|::Wrapping; // 0x4E201C00
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1837,9 +1557,7 @@ public machine enc_bic_v16b(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1314921472u32 as + |numeric_policy|::Wrapping; // 0x4E601C00
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1847,9 +1565,7 @@ public machine enc_fadd_v4s(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1310774272u32 as + |numeric_policy|::Wrapping; // 0x4E20D400
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1857,9 +1573,7 @@ public machine enc_fadd_v2d(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1314968576u32 as + |numeric_policy|::Wrapping; // 0x4E60D400
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1867,9 +1581,7 @@ public machine enc_fsub_v4s(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1319162880u32 as + |numeric_policy|::Wrapping; // 0x4EA0D400
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1877,9 +1589,7 @@ public machine enc_fsub_v2d(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1323357184u32 as + |numeric_policy|::Wrapping; // 0x4EE0D400
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1887,9 +1597,7 @@ public machine enc_fmul_v4s(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1847647232u32 as + |numeric_policy|::Wrapping; // 0x6E20DC00
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1897,9 +1605,7 @@ public machine enc_fmul_v2d(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1851841536u32 as + |numeric_policy|::Wrapping; // 0x6E60DC00
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1907,9 +1613,7 @@ public machine enc_fdiv_v4s(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1847655424u32 as + |numeric_policy|::Wrapping; // 0x6E20FC00
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1917,9 +1621,7 @@ public machine enc_fdiv_v2d(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 in |numeric_policy|::Wrapping = 1851849728u32 as + |numeric_policy|::Wrapping; // 0x6E60FC00
     (base | (((rm & 31) << 16) as + |numeric_policy|::Wrapping) | (((rn & 31) << 5) as + |numeric_policy|::Wrapping) | ((rd & 31) as + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping
 }
@@ -1929,9 +1631,7 @@ public machine enc_fdiv_v2d(
 public machine emit_word(
     out: @mutable |obuf|::OutputBuffer,
     w: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition out.len <= 65532 {
         true -> wr(out, w),
         _ -> fail_w(out)
@@ -1941,7 +1641,6 @@ public machine emit_word(
         w: u32
     ) -> bool
         requires out.len <= 65532
-        terminates?
     {
         let p: u64 = out.len;
         out.bytes[p] = (w & 255) as u8;
@@ -1953,9 +1652,7 @@ public machine emit_word(
     }
     machine fail_w(
         out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         out.ok = false;
         false
     }
@@ -1966,9 +1663,7 @@ public machine push_a64_fixup(
     kind: u8,
     patch_pos: u64,
     target_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition out.fixup_count < 2048 && patch_pos <= 65532 && target_id <= 4294967295 {
         true -> wr(out, kind, patch_pos, target_id),
         _ -> fail_f(out)
@@ -1980,7 +1675,6 @@ public machine push_a64_fixup(
         target_id: u64
     ) -> bool
         requires out.fixup_count < 2048, patch_pos <= 65532, target_id <= 4294967295
-        terminates?
     {
         let idx: u64 = out.fixup_count;
         out.fixups[idx] = |obuf|::Fixup {
@@ -1993,9 +1687,7 @@ public machine push_a64_fixup(
     }
     machine fail_f(
         out: @mutable |obuf|::OutputBuffer
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         out.ok = false;
         false
     }
@@ -2009,9 +1701,7 @@ public machine emit_mov_imm64(
     out: @mutable |obuf|::OutputBuffer,
     rd: u32,
     val: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let hw0: u32 = (val & 65535) as u32;
     let hw1: u32 = ((val >> 16) & 65535) as u32;
     let hw2: u32 = ((val >> 32) & 65535) as u32;
@@ -2070,9 +1760,7 @@ public machine emit_mov_imm64(
         hw1: u32,
         hw2: u32,
         hw3: u32
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let first: u32 = match hw0 != 65535 {
             true -> 0,
             _ ->
@@ -2117,9 +1805,7 @@ public machine emit_mov_imm64(
         hw1: u32,
         hw2: u32,
         hw3: u32
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let first: u32 = match hw0 != 0 {
             true -> 0,
             _ ->
@@ -2160,9 +1846,7 @@ public machine emit_mov_imm64(
 
 public machine place_off(
     pid: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition pid >= 1 && pid < 128 {
         true -> ((pid - 1) * 8) as u32,
         _ -> 0
@@ -2171,9 +1855,7 @@ public machine place_off(
 
 public machine a64_places_bytes(
     ir: @|psi|::TerminalMachine
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition {
         ir.frame_bytes > 0 && ir.frame_bytes <= 24560 -> |psi|::align_up(ir.frame_bytes, 16),
         ir.frame_bytes == 0 && ir.place_count < 128 -> |psi|::align_up(ir.place_count * 8, 16),
@@ -2183,9 +1865,7 @@ public machine a64_places_bytes(
 
 public machine a64_places_slots(
     ir: @|psi|::TerminalMachine
-) -> u64
-    terminates?
-{
+) -> u64 {
     a64_places_bytes(ir) >> 3
 }
 
@@ -2194,9 +1874,7 @@ public machine a64_places_slots(
 public machine a64_place_off(
     ir: @|psi|::TerminalMachine,
     pid: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition ir.frame_bytes > 0 && ir.frame_bytes <= 24560 && pid >= 1 && pid < 128 {
         true -> do_po(ir, pid),
         _ -> place_off(pid)
@@ -2206,7 +1884,6 @@ public machine a64_place_off(
         pid: u64
     ) -> u32
         requires ir.frame_bytes <= 24560, pid < 128
-        terminates?
     {
         let pb: u64 = |psi|::align_up(ir.frame_bytes, 16);
         let bo: u64 = ir.places[pid].byte_offset;
@@ -2221,9 +1898,7 @@ public machine a64_place_off(
 public machine a64_place_span(
     ir: @|psi|::TerminalMachine,
     pid: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition {
         ir.frame_bytes == 0 && pid >= 1 && pid < 128 -> 8,
         ir.frame_bytes > 0 && ir.frame_bytes <= 24560 && pid >= 1 && pid < 128 -> do_span(ir, pid),
@@ -2234,7 +1909,6 @@ public machine a64_place_span(
         pid: u64
     ) -> u64
         requires pid >= 1, pid < 128
-        terminates?
     {
         let bo: u64 = ir.places[pid].byte_offset;
         let prev: u64 = prev_end(ir, pid - 1);
@@ -2245,26 +1919,19 @@ public machine a64_place_span(
     }
     machine prev_end(
         ir: @|psi|::TerminalMachine,
-        k: u64
+        place_index: u64
     ) -> u64
-        terminates?
+        terminates by place_index
     {
-        transition k >= 1 && k < 128 {
-            true -> step_pe(ir, k),
+        transition place_index >= 1 && place_index < 128 {
+            true -> {
+                let bo: u64 = ir.places[place_index].byte_offset;
+                transition bo > 0 {
+                    true -> bo,
+                    _ -> prev_end(ir, place_index - 1)
+                }
+            },
             _ -> 0
-        }
-    }
-    machine step_pe(
-        ir: @|psi|::TerminalMachine,
-        k: u64
-    ) -> u64
-        requires k >= 1, k < 128
-        terminates?
-    {
-        let bo: u64 = ir.places[k].byte_offset;
-        transition bo > 0 {
-            true -> bo,
-            _ -> prev_end(ir, k - 1)
         }
     }
 }
@@ -2273,9 +1940,7 @@ public machine val_off(
     plan: @|ra|::RegAllocPlan,
     place_slots: u64,
     vid: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     let slot: u64 = |ra|::get_val_spill_slot(plan, vid);
     let is_2: bool = vid > 0 && vid < 1024 && (plan.val_flags[vid] & |ra|::VF_SIMD_2SLOT) != 0;
     let rel: u64 = match is_2 && slot >= 2 {
@@ -2309,9 +1974,7 @@ public machine a64_mov_rr(
     out: @mutable |obuf|::OutputBuffer,
     rd: u32,
     rm: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition rd == rm {
         true -> true,
         _ -> emit_word(out, enc_mov_reg(rd, rm))
@@ -2323,9 +1986,7 @@ public machine a64_fmov_rr(
     is_f64: bool,
     rd: u32,
     rn: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     transition rd == rn {
         true -> true,
         _ ->
@@ -2343,9 +2004,7 @@ public machine a64_ldr_x_sp(
     rt: u32,
     off: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         (off & 7) == 0 && off <= 32760 -> emit_word(out, enc_ldr_uimm(rt, REG_SP, off)),
         _ -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_ldr_uimm(rt, REG_X16, 0)))
@@ -2356,9 +2015,7 @@ public machine a64_str_x_sp(
     rt: u32,
     off: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     let base: u32 = match rt == REG_X16 {
         true -> REG_X17,
         _ -> REG_X16
@@ -2373,9 +2030,7 @@ public machine a64_ldr_d_sp(
     vt: u32,
     off: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         (off & 7) == 0 && off <= 32760 -> emit_word(out, enc_ldr_d_uimm(vt, REG_SP, off)),
         _ -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_ldr_d_uimm(vt, REG_X16, 0)))
@@ -2386,9 +2041,7 @@ public machine a64_str_d_sp(
     vt: u32,
     off: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         (off & 7) == 0 && off <= 32760 -> emit_word(out, enc_str_d_uimm(vt, REG_SP, off)),
         _ -> (a64_add_sp_off(REG_X16, off, out) && emit_word(out, enc_str_d_uimm(vt, REG_X16, 0)))
@@ -2402,9 +2055,7 @@ public machine a64_load_val_gpr(
     vid: u64,
     dst_r: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition {
         vr != |ra|::REG_NONE -> a64_mov_rr(out, dst_r, vr as u32),
@@ -2419,9 +2070,7 @@ public machine a64_store_gpr_val(
     src_r: u32,
     vid: u64,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_mov_rr(out, vr as u32, src_r),
@@ -2436,9 +2085,7 @@ public machine a64_load_val_fp(
     dst_v: u32,
     is_f64: bool,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_fmov_rr(out, is_f64, dst_v, vr as u32),
@@ -2453,9 +2100,7 @@ public machine a64_store_fp_val(
     vid: u64,
     is_f64: bool,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     let vr: u8 = |ra|::get_val_reg(plan, vid);
     transition vr != |ra|::REG_NONE {
         true -> a64_fmov_rr(out, is_f64, vr as u32, src_v),
@@ -2468,9 +2113,7 @@ public machine a64_ldr_pair_sp(
     rt2: u32,
     off: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         off <= 504 && (off & 7) == 0 -> emit_word(out, enc_ldp_uimm(rt1, rt2, REG_SP, off)),
         off <= 32752 && (off & 7) == 0 -> (emit_word(out, enc_ldr_uimm(rt1, REG_SP, off)) && emit_word(out, enc_ldr_uimm(rt2, REG_SP, off + 8))),
@@ -2484,9 +2127,7 @@ public machine a64_str_pair_sp(
     rt2: u32,
     off: u32,
     out: @mutable |obuf|::OutputBuffer
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         off <= 504 && (off & 7) == 0 -> emit_word(out, enc_stp_uimm(rt1, rt2, REG_SP, off)),
         off <= 32752 && (off & 7) == 0 -> (emit_word(out, enc_str_uimm(rt1, REG_SP, off)) && emit_word(out, enc_str_uimm(rt2, REG_SP, off + 8))),
@@ -2517,9 +2158,7 @@ public machine enc_alu_shifted(
     rn: u32,
     rm: u32,
     shift: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     let base: u32 = match op_kind {
         0 -> 2332033024u32, // ADD (0x8B00_0000)
         1 -> 3405774848u32, // SUB (0xCB00_0000)
