@@ -359,8 +359,9 @@ fn project_callable_values<'m>(
                 if let Some((target, scalar, structural)) = invocation(&operation.kind) {
                     let site =
                         CallableInvocationSite::Invocation(InvocationSite::Operation(operation.id));
-                    match project_callable_invocation(
+                    match project_callable_invocation_indexed(
                         &module.types.structural_types,
+                        type_index,
                         flow,
                         site,
                         match operation.kind {
@@ -406,7 +407,8 @@ fn project_callable_values<'m>(
                             .place_types
                             .get(&source.place)
                             .ok_or("callable element view read lost its structural type")?;
-                        let mut selected = source.path.clone();
+                        let mut selected = Vec::with_capacity(source.path.len() + 1 + path.len());
+                        selected.extend_from_slice(&source.path);
                         selected.push(terminal_psi::StructuralPathSegment::RuntimeIndex {
                             index: *index,
                             obligation: *obligation,
@@ -467,8 +469,9 @@ fn project_callable_values<'m>(
                 _ => None,
             };
             if let Some((site, target, boundary, scalar, structural)) = terminal_call {
-                match project_callable_invocation(
+                match project_callable_invocation_indexed(
                     &module.types.structural_types,
+                    type_index,
                     flow,
                     site,
                     boundary,
@@ -485,6 +488,7 @@ fn project_callable_values<'m>(
                     }
                 }
             }
+            let mut successor_edges: Option<Vec<(EdgeId, BlockId)>> = None;
             for (edge, actions) in block.terminator.cleanup_rosters() {
                 if body
                     .retain_cleanup_actions(edge, actions.to_vec())
@@ -492,14 +496,12 @@ fn project_callable_values<'m>(
                 {
                     return Err("callable cleanup has an ambiguous owning edge".into());
                 }
-                let successor = block
-                    .terminator
-                    .successor_edges()
-                    .iter()
-                    .position(|(id, _)| *id == edge);
                 for (ordinal, action) in actions.iter().enumerate() {
                     if let terminal_psi::TerminalAffineCleanupAction::InvokeOwned(cleanup) = action
                     {
+                        let edges = successor_edges
+                            .get_or_insert_with(|| block.terminator.successor_edges());
+                        let successor = edges.iter().position(|(id, _)| *id == edge);
                         cleanups.push((
                             machine.id,
                             position,
@@ -520,8 +522,29 @@ fn project_callable_values<'m>(
                 _ => {}
             }
         }
+        let sorted_blocks = if machine.blocks.len() > 8 {
+            let mut entries: Vec<_> = machine
+                .blocks
+                .iter()
+                .enumerate()
+                .map(|(position, block)| (block.id, position))
+                .collect();
+            entries.sort_unstable_by_key(|(id, _)| *id);
+            Some(entries)
+        } else {
+            None
+        };
         body.retain_unexposed_call_inputs(flow, &module.execution.callables, |(id, index)| {
-            let block = machine.block(&id)?;
+            let block = match sorted_blocks.as_deref() {
+                Some(entries) => {
+                    let first = entries.partition_point(|(entry_id, _)| *entry_id < id);
+                    entries
+                        .get(first)
+                        .filter(|(entry_id, _)| *entry_id == id)
+                        .map(|(_, position)| &machine.blocks[*position])?
+                }
+                None => machine.block(&id)?,
+            };
             if let Some(operation) = block.operations.get(index as usize) {
                 Some(
                     operation
@@ -549,8 +572,9 @@ fn project_callable_values<'m>(
                 edge,
                 action_ordinal: ordinal,
             };
-            let call = project_owned_cleanup_invocation(
+            let call = project_owned_cleanup_invocation_indexed(
                 &module.types.structural_types,
+                type_index,
                 flow,
                 position,
                 edge,
@@ -672,6 +696,56 @@ pub fn project_callable_invocation(
     scalar_arguments: &[ValueId],
     structural_arguments: &[terminal_psi::StructuralArgument],
 ) -> CallableValueResult<CallableInvocation> {
+    project_callable_invocation_with(
+        types,
+        None,
+        flow,
+        site,
+        boundary,
+        position,
+        target,
+        scalar_arguments,
+        structural_arguments,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_callable_invocation_indexed(
+    types: &[StructuralTypeDeclaration],
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    flow: &DescriptorMachine,
+    site: CallableInvocationSite,
+    boundary: Option<BoundaryMachineId>,
+    position: DescriptorPosition,
+    target: CallableInvocationTarget,
+    scalar_arguments: &[ValueId],
+    structural_arguments: &[terminal_psi::StructuralArgument],
+) -> CallableValueResult<CallableInvocation> {
+    project_callable_invocation_with(
+        types,
+        Some(type_index),
+        flow,
+        site,
+        boundary,
+        position,
+        target,
+        scalar_arguments,
+        structural_arguments,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_callable_invocation_with(
+    types: &[StructuralTypeDeclaration],
+    type_index: Option<&crate::descriptor_lifetimes::StructuralTypeIndex<'_>>,
+    flow: &DescriptorMachine,
+    site: CallableInvocationSite,
+    boundary: Option<BoundaryMachineId>,
+    position: DescriptorPosition,
+    target: CallableInvocationTarget,
+    scalar_arguments: &[ValueId],
+    structural_arguments: &[terminal_psi::StructuralArgument],
+) -> CallableValueResult<CallableInvocation> {
     let mut locations = Vec::with_capacity(structural_arguments.len());
     let mut structural_actual_types = Vec::with_capacity(structural_arguments.len());
     for actual in structural_arguments {
@@ -681,14 +755,25 @@ pub fn project_callable_invocation(
             .ok_or("callable actual lost its exact structural declaration")?;
         // A lent element of a byte sequence has no declaration of its own; its
         // actual type is the primitive carrier the borrowed formal declares.
-        let projected = crate::borrowed_projection_type(types.iter(), root, &actual.path, None)
-            .ok_or("callable actual has no exact structural type")?;
+        let projected = match type_index {
+            Some(indexed) => crate::runtime_structural_path_tip(indexed, root, &actual.path)
+                .map(|selected| selected.id)
+                .or_else(|| {
+                    crate::borrowed_projection_type(types.iter(), root, &actual.path, None)
+                }),
+            None => crate::borrowed_projection_type(types.iter(), root, &actual.path, None),
+        }
+        .ok_or("callable actual has no exact structural type")?;
         // The invocation records its actual at this evaluation point. A
         // query that substitutes a stored callable must separately resolve
         // the descriptor contents at that point.
+        let resolved_path = match type_index {
+            Some(indexed) => crate::resolved_structural_path(indexed, root, &actual.path)?,
+            None => crate::resolved_structural_path(types.iter(), root, &actual.path)?,
+        };
         locations.push(DescriptorLocation {
             root: actual.place,
-            path: crate::resolved_structural_path(types.iter(), root, &actual.path)?,
+            path: resolved_path,
         });
         structural_actual_types.push((projected, actual.access));
     }
@@ -718,6 +803,52 @@ pub fn project_owned_cleanup_invocation(
     action_ordinal: u32,
     cleanup: &terminal_psi::OwnedCleanupInvocation,
 ) -> CallableValueResult<CallableInvocation> {
+    project_owned_cleanup_invocation_with(
+        types,
+        None,
+        flow,
+        position,
+        edge,
+        successor,
+        action_ordinal,
+        cleanup,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_owned_cleanup_invocation_indexed(
+    types: &[StructuralTypeDeclaration],
+    type_index: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    flow: &DescriptorMachine,
+    position: DescriptorPosition,
+    edge: EdgeId,
+    successor: Option<usize>,
+    action_ordinal: u32,
+    cleanup: &terminal_psi::OwnedCleanupInvocation,
+) -> CallableValueResult<CallableInvocation> {
+    project_owned_cleanup_invocation_with(
+        types,
+        Some(type_index),
+        flow,
+        position,
+        edge,
+        successor,
+        action_ordinal,
+        cleanup,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn project_owned_cleanup_invocation_with(
+    types: &[StructuralTypeDeclaration],
+    type_index: Option<&crate::descriptor_lifetimes::StructuralTypeIndex<'_>>,
+    flow: &DescriptorMachine,
+    position: DescriptorPosition,
+    edge: EdgeId,
+    successor: Option<usize>,
+    action_ordinal: u32,
+    cleanup: &terminal_psi::OwnedCleanupInvocation,
+) -> CallableValueResult<CallableInvocation> {
     let retained = flow
         .invocation(
             position,
@@ -728,8 +859,9 @@ pub fn project_owned_cleanup_invocation(
         )
         .ok_or("callable cleanup lost its exact retained owned call")?;
     let actuals = cleanup.module_invocation();
-    let mut invocation = project_callable_invocation(
+    let mut invocation = project_callable_invocation_with(
         types,
+        type_index,
         flow,
         CallableInvocationSite::CleanupAction {
             edge,
@@ -773,15 +905,12 @@ pub fn stored_callable_definition(
             .filter_map(|(location, term)| {
                 matches!(term, ScalarTerm::Value { id, .. } if *id == value).then_some(location)
             });
-    let location = reads.next()?.clone();
-    reads
-        .next()
-        .is_none()
-        .then_some(CallableDefinition::Stored {
-            position,
-            location,
-            storage_contract: None,
-        })
+    let location = reads.next()?;
+    reads.next().is_none().then(|| CallableDefinition::Stored {
+        position,
+        location: location.clone(),
+        storage_contract: None,
+    })
 }
 
 #[cfg(test)]
