@@ -223,7 +223,7 @@ impl TerminalExecution<'_> {
                 source: source_layout,
                 target: target_layout,
             } = terminal_semantics::element_view_shape_region_geometry(
-                self.structural_types().values(),
+                self.structural_types(),
                 &collection_shape,
                 element,
                 region,
@@ -310,7 +310,7 @@ impl TerminalExecution<'_> {
             return Ok(OperationFlow::Advance);
         }
         let collection = terminal_semantics::element_view_shape_region_geometry(
-            self.structural_types().values(),
+            self.structural_types(),
             &collection_shape,
             element,
             ElementViewRegion::WholeCollection,
@@ -656,11 +656,7 @@ impl TerminalExecution<'_> {
             terminal_semantics::canonical_primitive_read_path
         } else {
             terminal_semantics::canonical_primitive_path
-        }(
-            self.structural_types().values(),
-            collection.structural_type,
-            &path,
-        )
+        }(self.structural_types(), collection.structural_type, &path)
         .ok_or(malformed())?;
         self.primitive_view_access(collection, canonical.as_slice(), scalar, shared)
     }
@@ -1050,9 +1046,8 @@ impl TerminalExecution<'_> {
                 self.element_view_argument(source, &source_value)?.clone()
             }
             shape if shape.is_borrowed_byte_view() => {
-                let layout =
-                    terminal_semantics::representation_element_layout(types.values(), element)
-                        .ok_or(malformed())?;
+                let layout = terminal_semantics::representation_element_layout(types, element)
+                    .ok_or(malformed())?;
                 let binding = self.byte_descriptor_binding(source, &source_value)?;
                 let bytes = usize::try_from(self.byte_descriptor_length(&binding, &source_value)?)
                     .map_err(|_| malformed())?;

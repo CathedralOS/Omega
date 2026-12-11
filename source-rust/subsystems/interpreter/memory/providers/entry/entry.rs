@@ -179,7 +179,7 @@ impl TerminalExecution<'_> {
                                     return false;
                                 };
                                 terminal_semantics::projection_stays_in_inline_storage(
-                                    self.structural_types().values(),
+                                    self.structural_types(),
                                     selected.structural_type,
                                     relative,
                                 ) && case_projection_in_value_is_active(

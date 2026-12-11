@@ -508,12 +508,9 @@ impl TerminalExecution<'_> {
                 } else {
                     terminal_semantics::primitive_read_projection_type
                 };
-                let scalar_type = projection_type(
-                    self.structural_types().values(),
-                    owner.structural_type,
-                    path,
-                )
-                .ok_or(malformed())?;
+                let scalar_type =
+                    projection_type(self.structural_types(), owner.structural_type, path)
+                        .ok_or(malformed())?;
                 return Ok(Some((storage, scalar_type, !writing)));
             }
             let (referent, view) = self
@@ -543,12 +540,9 @@ impl TerminalExecution<'_> {
             } else {
                 terminal_semantics::primitive_read_projection_type
             };
-            let scalar_type = projection_type(
-                self.structural_types().values(),
-                referent.structural_type,
-                suffix,
-            )
-            .ok_or(malformed())?;
+            let scalar_type =
+                projection_type(self.structural_types(), referent.structural_type, suffix)
+                    .ok_or(malformed())?;
             if suffix.is_empty() {
                 let (carrier, _) = self
                     .resolve_reference_view_path(owner, &path[..crossing], access)?
@@ -575,12 +569,9 @@ impl TerminalExecution<'_> {
             } else {
                 terminal_semantics::canonical_primitive_read_path
             };
-            let canonical = canonical_path(
-                self.structural_types().values(),
-                referent.structural_type,
-                suffix,
-            )
-            .ok_or(malformed())?;
+            let canonical =
+                canonical_path(self.structural_types(), referent.structural_type, suffix)
+                    .ok_or(malformed())?;
             return self
                 .primitive_view_access(&referent, canonical.as_slice(), scalar_type, false)
                 .map(Some);
@@ -602,7 +593,7 @@ impl TerminalExecution<'_> {
             ));
         }
         terminal_semantics::primitive_projection_type(
-            self.structural_types().values(),
+            self.structural_types(),
             structural_type,
             path,
         )
@@ -693,7 +684,7 @@ impl TerminalExecution<'_> {
         match home {
             Some(home) => {
                 let suffix = terminal_semantics::canonical_structural_storage_path(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     referent.structural_type,
                     path,
                 )
@@ -755,7 +746,7 @@ impl TerminalExecution<'_> {
                     None => (whole, projected),
                 };
                 terminal_semantics::primitive_store_restriction(
-                    self.structural_types().values(),
+                    self.structural_types(),
                     self.program.catalogs.types.structural_domains.iter(),
                     root,
                     whole,

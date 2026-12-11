@@ -1,5 +1,6 @@
-use scalar_slots.omg as slots;
+use resident_custody.omg as rc;
 use runtime_rows.omg as rr;
+use scalar_slots.omg as slots;
 use scalar_storage.omg as ss;
 use structural_identities.omg as si;
 
@@ -158,4 +159,82 @@ machine test_structural_identities()
     assert_true(|si|::validate_reserve_host_at_cursor(@reserved[..], 3u64, true, 5u64, true, 3u64, 9u64) == |si|::RESERVE_MALFORMED);
     assert_true(|si|::validate_reserve_host_at_cursor(@reserved[..], 3u64, true, 5u64, true, 5u64, 2u64) == |si|::RESERVE_ALIASING);
     assert_true(|si|::validate_reserve_host_at_cursor(@reserved[..], 3u64, true, 5u64, true, 5u64, 7u64) == |si|::RESERVE_OK);
+}
+
+machine test_resident_custody_transfer_and_receipts()
+    satisfies InterpreterMemoryStorageTests::run
+    crashes? Trap
+{
+    let projected_one: [|rc|::ProjectedClaimEntry; 1] = [|rc|::ProjectedClaimEntry { claim_identity: 7u64, path_tag: 3u64 }];
+    let receipt_ok: [|rc|::CompletionReceiptEntry; 1] = [|rc|::CompletionReceiptEntry { argument_index: 1u64, claim_identity: 7u64, path_tag: 3u64 }];
+    let receipt_wrong_arg: [|rc|::CompletionReceiptEntry; 1] = [|rc|::CompletionReceiptEntry { argument_index: 0u64, claim_identity: 7u64, path_tag: 3u64 }];
+    let empty_projected: [|rc|::ProjectedClaimEntry; 0] = [];
+    let empty_receipts: [|rc|::CompletionReceiptEntry; 0] = [];
+
+    assert_true(|rc|::validate_replacement_receipts_sorted(@empty_projected[..], @empty_receipts[..]));
+    assert_true(|rc|::validate_replacement_receipts_sorted(@projected_one[..], @receipt_ok[..]));
+    assert_true(!|rc|::validate_replacement_receipts_sorted(@projected_one[..], @receipt_wrong_arg[..]));
+    assert_true(!|rc|::validate_replacement_receipts_sorted(@projected_one[..], @empty_receipts[..]));
+
+    let write_vacant_ok: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
+        accessor_kind: |rc|::ACCESSOR_KIND_WRITE,
+        argument_count: 2u64,
+        second_argument_access: |rc|::CUSTODY_ACCESS_OWNED,
+        projection_is_active: true,
+        selected_type_matches_value_type: true,
+        declaration_is_copyable: false,
+        expected_claim_count: 0u64,
+        field_is_vacant: true,
+        store_value_discardable: false,
+        operation_result_kind: |rc|::RESIDENT_RESULT_UNIT,
+        has_decoded_value: false,
+        result_place_in_use: false,
+        result_type_matches: true,
+        decoded_type_matches: true,
+        result_multiplicity_matches: true,
+        result_establishments_empty: true,
+        result_qualifications_covered: true
+    };
+    let write_occupied_nondiscardable: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
+        accessor_kind: |rc|::ACCESSOR_KIND_WRITE,
+        argument_count: 2u64,
+        second_argument_access: |rc|::CUSTODY_ACCESS_OWNED,
+        projection_is_active: true,
+        selected_type_matches_value_type: true,
+        declaration_is_copyable: false,
+        expected_claim_count: 1u64,
+        field_is_vacant: false,
+        store_value_discardable: false,
+        operation_result_kind: |rc|::RESIDENT_RESULT_UNIT,
+        has_decoded_value: false,
+        result_place_in_use: false,
+        result_type_matches: true,
+        decoded_type_matches: true,
+        result_multiplicity_matches: true,
+        result_establishments_empty: true,
+        result_qualifications_covered: true
+    };
+    let swap_ok: |rc|::ResidentTransferInput = |rc|::ResidentTransferInput {
+        accessor_kind: |rc|::ACCESSOR_KIND_SWAP,
+        argument_count: 2u64,
+        second_argument_access: |rc|::CUSTODY_ACCESS_OWNED,
+        projection_is_active: true,
+        selected_type_matches_value_type: true,
+        declaration_is_copyable: false,
+        expected_claim_count: 1u64,
+        field_is_vacant: false,
+        store_value_discardable: false,
+        operation_result_kind: |rc|::RESIDENT_RESULT_STRUCTURAL,
+        has_decoded_value: true,
+        result_place_in_use: false,
+        result_type_matches: true,
+        decoded_type_matches: true,
+        result_multiplicity_matches: true,
+        result_establishments_empty: true,
+        result_qualifications_covered: true
+    };
+    assert_true(|rc|::validate_resident_custody_transfer(write_vacant_ok, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_OK);
+    assert_true(|rc|::validate_resident_custody_transfer(write_occupied_nondiscardable, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_CLAIM_TRANSFER_MISMATCH);
+    assert_true(|rc|::validate_resident_custody_transfer(swap_ok, @projected_one[..], @receipt_ok[..]) == |rc|::RESIDENT_CUSTODY_OK);
+    assert_true(|rc|::validate_resident_custody_transfer(swap_ok, @projected_one[..], @receipt_wrong_arg[..]) == |rc|::RESIDENT_CUSTODY_COMPLETION_RECEIPT_MISMATCH);
 }

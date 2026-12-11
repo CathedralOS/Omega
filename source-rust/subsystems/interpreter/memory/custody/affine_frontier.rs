@@ -25,10 +25,7 @@ pub(crate) fn bind_affine_frontier_types(
     for parameter in parameters.iter().filter(|parameter| {
         parameter.multiplicity == StructuralMultiplicity::Affine
             && (parameter.access == StructuralAccess::Owned
-                || terminal_semantics::view_descriptor_parameter(
-                    parameter,
-                    structural_types.values(),
-                ))
+                || terminal_semantics::view_descriptor_parameter(parameter, *structural_types))
     }) {
         let structural_type = source_type(parameter.place).ok_or(
             TerminalInterpretError::VerifiedStructuralPlaceMissing(parameter.place),

@@ -408,7 +408,7 @@ impl crate::engine::execution::TerminalExecution<'_> {
             .structural_parameter(argument.place)
             .is_some_and(|parameter| parameter.access != StructuralAccess::Owned)
             || !terminal_semantics::projection_stays_in_inline_storage(
-                self.structural_types().values(),
+                self.structural_types(),
                 root_type,
                 &argument.path,
             )

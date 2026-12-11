@@ -43,7 +43,7 @@ impl TerminalExecution<'_> {
             || start > end
             || end > length
             || !terminal_semantics::descriptor_reborrow_matches(
-                self.structural_types().values(),
+                self.structural_types(),
                 source_value.structural_type,
                 source.access,
                 Some(binding.access()),
@@ -119,7 +119,7 @@ impl TerminalExecution<'_> {
         if window.start > window.end
             || !matches!(access, terminal_psi::reading_borrow_pair_pattern!())
             || !terminal_semantics::descriptor_reborrow_matches(
-                self.structural_types().values(),
+                self.structural_types(),
                 source.structural_type,
                 access,
                 Some(binding.access()),

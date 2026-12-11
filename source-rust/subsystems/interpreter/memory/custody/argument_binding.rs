@@ -209,12 +209,12 @@ fn retains_source_lender(
                         !matches!(segment, StructuralPathSegment::RepresentationView { .. })
                     })
                     || !terminal_semantics::projection_stays_in_inline_storage(
-                        types.values(),
+                        types,
                         arguments[lender].structural_type,
                         suffix,
                     )
                     || !terminal_semantics::projection_stays_in_inline_storage(
-                        types.values(),
+                        types,
                         source_parameter.structural_type,
                         &lender_source.path,
                     )

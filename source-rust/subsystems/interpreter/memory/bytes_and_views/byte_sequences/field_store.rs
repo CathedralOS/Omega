@@ -163,7 +163,7 @@ impl TerminalExecution<'_> {
             Some(destination_field) => {
                 let types = self.structural_types();
                 let selected = terminal_semantics::projected_field_declaration(
-                    types.values(),
+                    types,
                     self.live_structural_type(*destination)?,
                     path,
                     destination_field.field,

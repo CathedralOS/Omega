@@ -125,7 +125,7 @@ impl TerminalExecution<'_> {
                 .strip_prefix(anchor.path.as_slice())
                 .ok_or(malformed())?;
             let geometry = terminal_semantics::reference_storage_region(
-                self.structural_types().values(),
+                self.structural_types(),
                 anchor.structural_type,
                 path,
             )

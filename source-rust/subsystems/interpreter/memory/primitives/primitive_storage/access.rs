@@ -149,15 +149,14 @@ impl TerminalExecution<'_> {
         } else {
             terminal_semantics::primitive_read_projection_type
         };
-        let scalar_type = projection_type(self.structural_types().values(), structural_type, path)
-            .ok_or(malformed())?;
+        let types = self.structural_types();
+        let scalar_type = projection_type(types, structural_type, path).ok_or(malformed())?;
         let canonical_path = if writing {
             terminal_semantics::canonical_primitive_path
         } else {
             terminal_semantics::canonical_primitive_read_path
         };
-        let path = canonical_path(self.structural_types().values(), structural_type, path)
-            .ok_or(malformed())?;
+        let path = canonical_path(types, structural_type, path).ok_or(malformed())?;
         let path = path.as_slice();
         if let Some(array) = scalar_array_values.backing(&place) {
             if array.structural_type != structural_type || structural_values.contains_key(&place) {
@@ -256,7 +255,7 @@ impl TerminalExecution<'_> {
     ) -> Result<(PrimitiveStorage, ScalarType, bool), TerminalInterpretError> {
         if path.contains(&semantic_vocabulary::CanonicalStructuralPathSegment::Referent) {
             let physical = terminal_semantics::canonical_structural_storage_path(
-                self.structural_types().values(),
+                self.structural_types(),
                 view.structural_type,
                 path,
             )
@@ -475,13 +474,9 @@ impl TerminalExecution<'_> {
             if field.identity != *identity || field.field_type.atomic_cell_type() != Some(cell) {
                 return Err(malformed());
             }
-            let (canonical, _) = terminal_semantics::static_field_projection(
-                types.values(),
-                declared,
-                prefix,
-                field.id,
-            )
-            .ok_or(malformed())?;
+            let (canonical, _) =
+                terminal_semantics::static_field_projection(types, declared, prefix, field.id)
+                    .ok_or(malformed())?;
             PrimitiveStorageEndpoint::ScalarField(
                 self.observed_field_cell_in(parent, view, &canonical, field.id)?,
             )

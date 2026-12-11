@@ -256,17 +256,12 @@ impl TerminalExecution<'_> {
         start: usize,
         end: usize,
     ) -> Result<RepresentationView, TerminalInterpretError> {
-        let extent = terminal_semantics::representation_byte_extent(
-            self.structural_types().values(),
-            collection,
-        )
-        .and_then(|extent| usize::try_from(extent).ok())
-        .ok_or(malformed())?;
-        let layout = terminal_semantics::representation_element_layout(
-            self.structural_types().values(),
-            element,
-        )
-        .ok_or(malformed())?;
+        let types = self.structural_types();
+        let extent = terminal_semantics::representation_byte_extent(types, collection)
+            .and_then(|extent| usize::try_from(extent).ok())
+            .ok_or(malformed())?;
+        let layout =
+            terminal_semantics::representation_element_layout(types, element).ok_or(malformed())?;
         let stride = usize::try_from(layout.size).map_err(|_| malformed())?;
         if start > end || end > extent || stride == 0 || !(end - start).is_multiple_of(stride) {
             return Err(malformed());

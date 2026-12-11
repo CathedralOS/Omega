@@ -760,13 +760,13 @@ impl ElementView {
             }
             let element = elements.element(position).ok_or(malformed())?;
             let scalar = terminal_semantics::primitive_read_projection_type(
-                execution.structural_types().values(),
+                execution.structural_types(),
                 element.structural_type,
                 suffix,
             )
             .ok_or(malformed())?;
             let path = terminal_semantics::canonical_primitive_read_path(
-                execution.structural_types().values(),
+                execution.structural_types(),
                 element.structural_type,
                 suffix,
             )
@@ -780,7 +780,7 @@ impl ElementView {
             } else {
                 terminal_semantics::primitive_read_projection_type
             }(
-                execution.structural_types().values(),
+                execution.structural_types(),
                 element.structural_type,
                 suffix,
             )
@@ -790,7 +790,7 @@ impl ElementView {
             } else {
                 terminal_semantics::canonical_primitive_read_path
             }(
-                execution.structural_types().values(),
+                execution.structural_types(),
                 element.structural_type,
                 suffix,
             )
@@ -828,7 +828,7 @@ impl ElementView {
             } else {
                 terminal_semantics::primitive_read_projection_type
             }(
-                execution.structural_types().values(),
+                execution.structural_types(),
                 collection.structural_type,
                 &selected,
             )
