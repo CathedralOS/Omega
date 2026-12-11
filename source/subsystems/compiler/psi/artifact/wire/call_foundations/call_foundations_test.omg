@@ -1,0 +1,308 @@
+use call_foundations.omg as cf;
+
+public trait CallFoundationsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_invocations_machine_and_structural_calls()
+    satisfies CallFoundationsTests::run
+    crashes? Trap
+{
+    let scalar_types: [u64; 2] = [1u64, 2u64];
+    let erased_types: [u64; 1] = [5u64];
+    let obligs_ok: [u64; 2] = [10u64, 11u64];
+    let obligs_dup: [u64; 2] = [10u64, 10u64];
+    let transfers_ok: [|cf|::ClaimTransferEntry; 1] = [|cf|::ClaimTransferEntry { argument_index: 0u32, target_key: 42u64 }];
+    let transfers_oob: [|cf|::ClaimTransferEntry; 1] = [|cf|::ClaimTransferEntry { argument_index: 1u32, target_key: 42u64 }];
+    let inv_spec: |cf|::ModuleInvocationSpec = |cf|::ModuleInvocationSpec {
+        callee_found: true,
+        actual_args: 2u64,
+        formal_args: 2u64,
+        actual_erased: 1u64,
+        formal_erased: 1u64,
+        actual_proofs: 0u64,
+        formal_proofs: 0u64,
+        actual_struct: 1u64,
+        formal_struct: 1u64,
+        actual_obligs: 2u64,
+        formal_obligs: 2u64
+    };
+    assert_eq_u32(
+        |cf|::validate_module_invocation_entry(
+            inv_spec,
+            @scalar_types[..],
+            @scalar_types[..],
+            @erased_types[..],
+            @erased_types[..],
+            @obligs_ok[..],
+            @transfers_ok[..]
+        ),
+        |cf|::OK
+    );
+    assert_eq_u32(
+        |cf|::validate_module_invocation_entry(
+            inv_spec,
+            @scalar_types[..],
+            @scalar_types[..],
+            @erased_types[..],
+            @erased_types[..],
+            @obligs_dup[..],
+            @transfers_ok[..]
+        ),
+        |cf|::ERR_DUPLICATE_OBLIGATION
+    );
+    assert_eq_u32(
+        |cf|::validate_module_invocation_entry(
+            inv_spec,
+            @scalar_types[..],
+            @scalar_types[..],
+            @erased_types[..],
+            @erased_types[..],
+            @obligs_ok[..],
+            @transfers_oob[..]
+        ),
+        |cf|::ERR_CLAIM_TRANSFER_FORMAL
+    );
+
+    // No-normal invocation tests (empty result, false ensures, selected contract rejection).
+    let formals_ok: [u64; 2] = [7u64, 8u64];
+    let nn_empty: |cf|::NoNormalSpec = |cf|::NoNormalSpec {
+        contract_found: true,
+        result_proved_empty: true,
+        has_required_contract: true,
+        any_ensures_false: false,
+        callee_normal_completion_possible: true
+    };
+    assert_eq_u32(|cf|::validate_no_normal_invocation(nn_empty, @formals_ok[..], @scalar_types[..], @scalar_types[..]), |cf|::OK);
+    let nn_selected_fail: |cf|::NoNormalSpec = |cf|::NoNormalSpec {
+        contract_found: true,
+        result_proved_empty: false,
+        has_required_contract: true,
+        any_ensures_false: false,
+        callee_normal_completion_possible: false
+    };
+    assert_eq_u32(
+        |cf|::validate_no_normal_invocation(nn_selected_fail, @formals_ok[..], @scalar_types[..], @scalar_types[..]),
+        |cf|::ERR_NO_NORMAL_NO_EXCLUSION
+    );
+
+    // CallMachine & ResultClaimShape.
+    let result_claims: [|cf|::ResultClaimEntry; 1] = [|cf|::ResultClaimEntry { claim_id: 99u64, is_whole_root: true, target_key: 100u64 }];
+    let expected_keys: [u64; 1] = [100u64];
+    assert_eq_u32(
+        |cf|::validate_call_machine(true, true, true, @obligs_ok[..], @transfers_ok[..], @transfers_ok[..], @result_claims[..], @expected_keys[..]),
+        |cf|::OK
+    );
+    assert_eq_u32(|cf|::validate_result_claim_shape(true, |cf|::MULT_LINEAR, @result_claims[..]), |cf|::OK);
+    assert_eq_u32(|cf|::validate_result_claim_shape(true, |cf|::MULT_UNRESTRICTED, @result_claims[..]), |cf|::ERR_RESULT_CLAIM_MULTIPLICITY);
+
+    // CallStructural lazy payloadless + preserved projection check.
+    let res_spec: |cf|::StructuralResultSpec = |cf|::StructuralResultSpec {
+        kind: |cf|::RESULT_STRUCTURAL,
+        scalar_type: 0u64,
+        structural_type: 30u64,
+        multiplicity: |cf|::MULT_UNRESTRICTED,
+        qual_start: 0u64,
+        qual_count: 1u64,
+        proj_start: 0u64,
+        proj_count: 2u64
+    };
+    let exp_spec: |cf|::StructuralResultSpec = |cf|::StructuralResultSpec {
+        kind: |cf|::RESULT_STRUCTURAL,
+        scalar_type: 0u64,
+        structural_type: 30u64,
+        multiplicity: |cf|::MULT_UNRESTRICTED,
+        qual_start: 0u64,
+        qual_count: 1u64,
+        proj_start: 0u64,
+        proj_count: 1u64
+    };
+    let quals: [u64; 1] = [500u64];
+    let act_proj: [u64; 2] = [601u64, 602u64];
+    let exp_proj: [u64; 1] = [601u64];
+    let preserved_ok: [u64; 1] = [602u64];
+    let preserved_empty: [u64; 0] = [];
+    assert_eq_u32(
+        |cf|::validate_call_structural(
+            true,
+            0u64,
+            0u64,
+            1u64,
+            1u64,
+            0u64,
+            true,
+            false,
+            res_spec,
+            exp_spec,
+            @quals[..],
+            @quals[..],
+            @act_proj[..],
+            @exp_proj[..],
+            @preserved_ok[..],
+            0u64,
+            0u64
+        ),
+        |cf|::OK
+    );
+    assert_eq_u32(
+        |cf|::validate_call_structural(
+            true,
+            0u64,
+            0u64,
+            1u64,
+            1u64,
+            0u64,
+            true,
+            false,
+            res_spec,
+            exp_spec,
+            @quals[..],
+            @quals[..],
+            @act_proj[..],
+            @exp_proj[..],
+            @preserved_empty[..],
+            0u64,
+            0u64
+        ),
+        |cf|::ERR_STRUCTURAL_CALL_UNPRESERVED
+    );
+}
+
+public machine test_boundary_external_register_and_outcomes()
+    satisfies CallFoundationsTests::run
+    crashes? Trap
+{
+    assert_eq_u32(|cf|::validate_call_unit(|cf|::RESULT_UNIT, true, |cf|::RESULT_UNIT, 1u64, 1u64), |cf|::OK);
+    assert_eq_u32(|cf|::validate_call_structural_scalar(true, 1u64, 1u64, |cf|::RESULT_SCALAR, 9u64, |cf|::RESULT_SCALAR, 9u64, 0u64, 0u64), |cf|::OK);
+
+    // External completion canonical process-exit signature.
+    assert_eq_u32(
+        |cf|::validate_external_completion(true, |cf|::ROLE_CALLABLE, true, |cf|::RESULT_UNIT, false, 1u64, true, 0u64, 1u64, 0u64, 0u64, 0u64, true),
+        |cf|::OK
+    );
+    assert_eq_u32(
+        |cf|::validate_external_completion(true, |cf|::ROLE_CALLABLE, true, |cf|::RESULT_SCALAR, false, 1u64, true, 0u64, 1u64, 0u64, 0u64, 0u64, true),
+        |cf|::ERR_EXT_COMPLETION_SIG
+    );
+
+    // BoundaryCall zero-clone comparison + lazy provider check.
+    let res: |cf|::StructuralResultSpec = |cf|::StructuralResultSpec {
+        kind: |cf|::RESULT_STRUCTURAL,
+        scalar_type: 0u64,
+        structural_type: 40u64,
+        multiplicity: |cf|::MULT_AFFINE,
+        qual_start: 0u64,
+        qual_count: 1u64,
+        proj_start: 0u64,
+        proj_count: 1u64
+    };
+    let quals: [u64; 1] = [700u64];
+    let proj: [u64; 1] = [800u64];
+    let receipts: [|cf|::ClaimTransferEntry; 1] = [|cf|::ClaimTransferEntry { argument_index: 0u32, target_key: 1u64 }];
+    let bc_ok: |cf|::BoundaryCallSpec = |cf|::BoundaryCallSpec {
+        boundary_found: true,
+        completion: |cf|::COMPLETION_NORMAL,
+        role: |cf|::ROLE_CALLABLE,
+        expected_result: res,
+        actual_result: res,
+        actual_scalar_args: 1u64,
+        formal_scalar_args: 1u64,
+        actual_struct_args: 1u64,
+        formal_struct_args: 1u64,
+        actual_obligs: 0u64,
+        formal_obligs: 0u64,
+        matching_provider_count: 0u64,
+        providers_claims_match: false
+    };
+    assert_eq_u32(|cf|::validate_boundary_call(bc_ok, @quals[..], @quals[..], @proj[..], @proj[..], @receipts[..]), |cf|::OK);
+
+    let bc_bad_provider: |cf|::BoundaryCallSpec = |cf|::BoundaryCallSpec {
+        boundary_found: true,
+        completion: |cf|::COMPLETION_NORMAL,
+        role: |cf|::ROLE_CALLABLE,
+        expected_result: res,
+        actual_result: res,
+        actual_scalar_args: 1u64,
+        formal_scalar_args: 1u64,
+        actual_struct_args: 1u64,
+        formal_struct_args: 1u64,
+        actual_obligs: 0u64,
+        formal_obligs: 0u64,
+        matching_provider_count: 1u64,
+        providers_claims_match: false
+    };
+    assert_eq_u32(
+        |cf|::validate_boundary_call(bc_bad_provider, @quals[..], @quals[..], @proj[..], @proj[..], @receipts[..]),
+        |cf|::ERR_BOUNDARY_CALL_PROVIDER_CLAIMS
+    );
+
+    // PortWrite & RegisterAccess.
+    assert_eq_u32(|cf|::validate_port_write(|cf|::RESULT_UNIT, true), |cf|::OK);
+    assert_eq_u32(|cf|::validate_port_write(|cf|::RESULT_SCALAR, true), |cf|::ERR_PORT_WRITE_RESULT);
+
+    let reg_inputs: [|cf|::RegisterInputSpec; 1] = [|cf|::RegisterInputSpec { expected_bits: 64u16, is_unsigned_non_addr: true, actual_bits: 64u16 }];
+    let reg_ok: |cf|::RegisterAccessSpec = |cf|::RegisterAccessSpec {
+        op_admitted: true,
+        has_service: true,
+        requires_service: true,
+        service_known: true,
+        expects_result: true,
+        expected_result_bits: 64u16,
+        actual_result_is_unit: false,
+        actual_result_is_unsigned_non_addr: true,
+        actual_result_bits: 64u16,
+        is_prefetch: true,
+        prefetch_source_is_byte_seq: true,
+        is_msr_write: false,
+        msr_target_known: false
+    };
+    assert_eq_u32(|cf|::validate_register_access(reg_ok, @reg_inputs[..]), |cf|::OK);
+
+    // Outcome subjects strictly increasing positions + structural projection check.
+    let subjects_ok: [|cf|::OutcomeSubjectEntry; 2] = [
+        |cf|::OutcomeSubjectEntry {
+            argument_position: 0u32,
+            parameter_position: 0u32,
+            is_structural: false,
+            structural_field_projection_valid: false
+        },
+        |cf|::OutcomeSubjectEntry {
+            argument_position: 2u32,
+            parameter_position: 0u32,
+            is_structural: true,
+            structural_field_projection_valid: true
+        }
+    ];
+    let subjects_dup: [|cf|::OutcomeSubjectEntry; 2] = [
+        |cf|::OutcomeSubjectEntry {
+            argument_position: 1u32,
+            parameter_position: 0u32,
+            is_structural: false,
+            structural_field_projection_valid: false
+        },
+        |cf|::OutcomeSubjectEntry {
+            argument_position: 1u32,
+            parameter_position: 0u32,
+            is_structural: false,
+            structural_field_projection_valid: false
+        }
+    ];
+    assert_eq_u32(|cf|::validate_outcome_subjects(true, 3u64, 1u64, 1u64, @subjects_ok[..]), |cf|::OK);
+    assert_eq_u32(|cf|::validate_outcome_subjects(true, 3u64, 1u64, 1u64, @subjects_dup[..]), |cf|::ERR_OUTCOME_SUBJECT_POSITIONS);
+}

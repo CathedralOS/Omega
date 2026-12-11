@@ -1,0 +1,8 @@
+use call_foundations_test.omg as cftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_call_foundations" };
+    _ = builder.tests.group::<|cftest|::CallFoundationsTests::run>();
+}

@@ -1,0 +1,1028 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi/artifact/wire/src/foundation_validation/calls/call_foundations.rs
+//
+// Validates module invocations, no-normal invocations, unit/machine/structural-scalar/structural
+// calls, result claim shape, external completions, boundary calls, port writes, register accesses,
+// and guarded outcome evidence subjects with lazy payloadless checks and zero-clone comparisons.
+
+public const OK: u32 = 0u32;
+public const ERR_UNKNOWN_CALLEE: u32 = 1u32;
+public const ERR_WRONG_ARITY: u32 = 2u32;
+public const ERR_SCALAR_ARG_TYPE: u32 = 3u32;
+public const ERR_ERASED_ARG_CARRIER: u32 = 4u32;
+public const ERR_DUPLICATE_OBLIGATION: u32 = 5u32;
+public const ERR_CLAIM_TRANSFER_FORMAL: u32 = 6u32;
+public const ERR_NO_NORMAL_DUPLICATE_FORMAL: u32 = 7u32;
+public const ERR_NO_NORMAL_NO_EXCLUSION: u32 = 8u32;
+public const ERR_NO_NORMAL_HAS_RETURN: u32 = 9u32;
+public const ERR_UNIT_CALL_RESULT: u32 = 10u32;
+public const ERR_UNIT_CALL_CALLEE_SIG: u32 = 11u32;
+public const ERR_MACHINE_CALL_CALLEE_CARRIER: u32 = 12u32;
+public const ERR_MACHINE_CALL_SHAPE: u32 = 13u32;
+public const ERR_MACHINE_CALL_TRANSFER_MISMATCH: u32 = 14u32;
+public const ERR_MACHINE_CALL_RESULT_CLAIMS: u32 = 15u32;
+public const ERR_STRUCTURAL_SCALAR_SIG: u32 = 16u32;
+public const ERR_STRUCTURAL_CALL_SIG: u32 = 17u32;
+public const ERR_STRUCTURAL_CALL_EVIDENCE: u32 = 18u32;
+public const ERR_STRUCTURAL_CALL_UNPRESERVED: u32 = 19u32;
+public const ERR_STRUCTURAL_CALL_OBLIGATIONS: u32 = 20u32;
+public const ERR_RESULT_CLAIM_MULTIPLICITY: u32 = 21u32;
+public const ERR_EXT_COMPLETION_SIG: u32 = 22u32;
+public const ERR_EXT_COMPLETION_ARITY: u32 = 23u32;
+public const ERR_EXT_COMPLETION_ARG_TYPE: u32 = 24u32;
+public const ERR_BOUNDARY_CALL_COMPLETION: u32 = 25u32;
+public const ERR_BOUNDARY_CALL_ROLE: u32 = 26u32;
+public const ERR_BOUNDARY_CALL_RESULT: u32 = 27u32;
+public const ERR_BOUNDARY_CALL_PROVIDER_CLAIMS: u32 = 28u32;
+public const ERR_BOUNDARY_CALL_ARITY: u32 = 29u32;
+public const ERR_BOUNDARY_CALL_RECEIPT_FORMAL: u32 = 30u32;
+public const ERR_PORT_WRITE_RESULT: u32 = 31u32;
+public const ERR_PORT_WRITE_SERVICE: u32 = 32u32;
+public const ERR_REGISTER_AUTHORITY: u32 = 33u32;
+public const ERR_REGISTER_SIGNATURE: u32 = 34u32;
+public const ERR_REGISTER_PREFETCH_TYPE: u32 = 35u32;
+public const ERR_REGISTER_MSR_TARGET: u32 = 36u32;
+public const ERR_OUTCOME_SUBJECT_NON_ATOM: u32 = 37u32;
+public const ERR_OUTCOME_SUBJECT_POSITIONS: u32 = 38u32;
+public const ERR_OUTCOME_SUBJECT_PROJECTION: u32 = 39u32;
+
+public const RESULT_UNIT: u8 = 0u8;
+public const RESULT_SCALAR: u8 = 1u8;
+public const RESULT_STRUCTURAL: u8 = 2u8;
+
+public const MULT_UNRESTRICTED: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const COMPLETION_NORMAL: u8 = 0u8;
+public const COMPLETION_EXTERNAL: u8 = 1u8;
+
+public const ROLE_CALLABLE: u8 = 0u8;
+public const ROLE_CONTRACT_EVIDENCE: u8 = 1u8;
+
+public data ClaimTransferEntry [copy] {
+    argument_index: u32;
+    target_key: u64;
+}
+
+public data ResultClaimEntry [copy] {
+    claim_id: u64;
+    is_whole_root: bool;
+    target_key: u64;
+}
+
+public data OutcomeSubjectEntry [copy] {
+    argument_position: u32;
+    parameter_position: u32;
+    is_structural: bool;
+    structural_field_projection_valid: bool;
+}
+
+public data ModuleInvocationSpec [copy] {
+    callee_found: bool;
+    actual_args: u64;
+    formal_args: u64;
+    actual_erased: u64;
+    formal_erased: u64;
+    actual_proofs: u64;
+    formal_proofs: u64;
+    actual_struct: u64;
+    formal_struct: u64;
+    actual_obligs: u64;
+    formal_obligs: u64;
+}
+
+public data NoNormalSpec [copy] {
+    contract_found: bool;
+    result_proved_empty: bool;
+    has_required_contract: bool;
+    any_ensures_false: bool;
+    callee_normal_completion_possible: bool;
+}
+
+public data StructuralResultSpec [copy] {
+    kind: u8;
+    scalar_type: u64;
+    structural_type: u64;
+    multiplicity: u8;
+    qual_start: u64;
+    qual_count: u64;
+    proj_start: u64;
+    proj_count: u64;
+}
+
+public data BoundaryCallSpec [copy] {
+    boundary_found: bool;
+    completion: u8;
+    role: u8;
+    expected_result: StructuralResultSpec;
+    actual_result: StructuralResultSpec;
+    actual_scalar_args: u64;
+    formal_scalar_args: u64;
+    actual_struct_args: u64;
+    formal_struct_args: u64;
+    actual_obligs: u64;
+    formal_obligs: u64;
+    matching_provider_count: u64;
+    providers_claims_match: bool;
+}
+
+public data RegisterAccessSpec [copy] {
+    op_admitted: bool;
+    has_service: bool;
+    requires_service: bool;
+    service_known: bool;
+    expects_result: bool;
+    expected_result_bits: u16;
+    actual_result_is_unit: bool;
+    actual_result_is_unsigned_non_addr: bool;
+    actual_result_bits: u16;
+    is_prefetch: bool;
+    prefetch_source_is_byte_seq: bool;
+    is_msr_write: bool;
+    msr_target_known: bool;
+}
+
+public data RegisterInputSpec [copy] {
+    expected_bits: u16;
+    is_unsigned_non_addr: bool;
+    actual_bits: u16;
+}
+
+machine has_duplicate_from(
+    items: @[u64],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx >= items.length {
+        true -> false,
+        false ->
+            match items[idx] == needle {
+                true -> true,
+                false -> has_duplicate_from(items, needle, idx + 1u64)
+            }
+    }
+}
+
+machine all_distinct_loop(
+    items: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx >= items.length {
+        true -> true,
+        false ->
+            match has_duplicate_from(items, items[idx], idx + 1u64) {
+                true -> false,
+                false -> all_distinct_loop(items, idx + 1u64)
+            }
+    }
+}
+
+public machine all_distinct_u64(
+    items: @[u64]
+) -> bool {
+    all_distinct_loop(items, 0u64)
+}
+
+machine slices_equal_u64(
+    a: @[u64],
+    a_start: u64,
+    b: @[u64],
+    b_start: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> true,
+        false ->
+            match a_start >= a.length {
+                true -> false,
+                false ->
+                    match b_start >= b.length {
+                        true -> false,
+                        false ->
+                            match a[a_start] == b[b_start] {
+                                false -> false,
+                                true -> slices_equal_u64(a, a_start +% 1u64, b, b_start +% 1u64, rem - 1u64)
+                            }
+                    }
+            }
+    }
+}
+
+machine slice_contains_u64(
+    items: @[u64],
+    start: u64,
+    rem: u64,
+    needle: u64
+) -> bool
+    terminates by rem
+{
+    match rem == 0u64 {
+        true -> false,
+        false ->
+            match start >= items.length {
+                true -> false,
+                false ->
+                    match items[start] == needle {
+                        true -> true,
+                        false -> slice_contains_u64(items, start +% 1u64, rem - 1u64, needle)
+                    }
+            }
+    }
+}
+
+machine strictly_increasing_u64(
+    items: @[u64],
+    idx: u64,
+    prev: u64
+) -> bool
+    requires idx <= items.length
+    terminates by items.length - idx
+{
+    match idx >= items.length {
+        true -> true,
+        false ->
+            match items[idx] <= prev {
+                true -> false,
+                false -> strictly_increasing_u64(items, idx + 1u64, items[idx])
+            }
+    }
+}
+
+machine binary_search_u64(
+    items: @[u64],
+    needle: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= items.length
+    terminates by fuel
+{
+    match lo >= hi {
+        true -> false,
+        false ->
+            match fuel == 0u64 {
+                true -> false,
+                false -> {
+                    let mid: u64 = lo + ((hi - lo) / 2u64);
+                    let v: u64 = items[mid];
+                    match v == needle {
+                        true -> true,
+                        false ->
+                            match v < needle {
+                                true -> binary_search_u64(items, needle, mid + 1u64, hi, fuel - 1u64),
+                                false -> binary_search_u64(items, needle, lo, mid, fuel - 1u64)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine check_transfers_in_bounds(
+    transfers: @[ClaimTransferEntry],
+    formal_struct_count: u64,
+    idx: u64
+) -> bool
+    requires idx <= transfers.length
+    terminates by transfers.length - idx
+{
+    match idx >= transfers.length {
+        true -> true,
+        false -> {
+            let arg_idx: u64 = transfers[idx].argument_index as u64;
+            match arg_idx >= formal_struct_count {
+                true -> false,
+                false -> check_transfers_in_bounds(transfers, formal_struct_count, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_module_invocation_entry(
+    spec: ModuleInvocationSpec,
+    actual_scalar_types: @[u64],
+    formal_scalar_types: @[u64],
+    actual_erased_types: @[u64],
+    formal_erased_types: @[u64],
+    obligations: @[u64],
+    transfers: @[ClaimTransferEntry]
+) -> u32 {
+    match spec.callee_found {
+        false -> ERR_UNKNOWN_CALLEE,
+        true -> {
+            let arity_ok: bool = spec.actual_args == spec.formal_args && spec.actual_erased == spec.formal_erased && spec.actual_proofs == spec.formal_proofs
+                && spec.actual_struct == spec.formal_struct && spec.actual_obligs == spec.formal_obligs && actual_scalar_types.length == spec.actual_args
+                && formal_scalar_types.length == spec.formal_args && actual_erased_types.length == spec.actual_erased && formal_erased_types.length == spec.formal_erased;
+            match arity_ok {
+                false -> ERR_WRONG_ARITY,
+                true ->
+                    match slices_equal_u64(actual_scalar_types, 0u64, formal_scalar_types, 0u64, spec.actual_args) {
+                        false -> ERR_SCALAR_ARG_TYPE,
+                        true ->
+                            match slices_equal_u64(actual_erased_types, 0u64, formal_erased_types, 0u64, spec.actual_erased) {
+                                false -> ERR_ERASED_ARG_CARRIER,
+                                true ->
+                                    match all_distinct_u64(obligations) {
+                                        false -> ERR_DUPLICATE_OBLIGATION,
+                                        true ->
+                                            match check_transfers_in_bounds(transfers, spec.formal_struct, 0u64) {
+                                                false -> ERR_CLAIM_TRANSFER_FORMAL,
+                                                true -> OK
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_no_normal_invocation(
+    spec: NoNormalSpec,
+    formal_ids: @[u64],
+    actual_scalar_types: @[u64],
+    formal_scalar_types: @[u64]
+) -> u32 {
+    match spec.contract_found {
+        false -> ERR_UNKNOWN_CALLEE,
+        true ->
+            match spec.result_proved_empty {
+                true -> OK,
+                false ->
+                    match actual_scalar_types.length == formal_scalar_types.length {
+                        false -> ERR_WRONG_ARITY,
+                        true ->
+                            match slices_equal_u64(actual_scalar_types, 0u64, formal_scalar_types, 0u64, actual_scalar_types.length) {
+                                false -> ERR_SCALAR_ARG_TYPE,
+                                true ->
+                                    match all_distinct_u64(formal_ids) {
+                                        false -> ERR_NO_NORMAL_DUPLICATE_FORMAL,
+                                        true ->
+                                            match spec.any_ensures_false {
+                                                true -> OK,
+                                                false ->
+                                                    match spec.has_required_contract {
+                                                        true -> ERR_NO_NORMAL_NO_EXCLUSION,
+                                                        false ->
+                                                            match spec.callee_normal_completion_possible {
+                                                                true -> ERR_NO_NORMAL_HAS_RETURN,
+                                                                false -> OK
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_call_unit(
+    op_result_kind: u8,
+    callee_found: bool,
+    callee_result_kind: u8,
+    actual_struct_args: u64,
+    callee_struct_params: u64
+) -> u32 {
+    match op_result_kind == RESULT_UNIT {
+        false -> ERR_UNIT_CALL_RESULT,
+        true ->
+            match callee_found {
+                false -> ERR_UNKNOWN_CALLEE,
+                true ->
+                    match callee_result_kind == RESULT_UNIT {
+                        false -> ERR_UNIT_CALL_CALLEE_SIG,
+                        true ->
+                            match actual_struct_args == callee_struct_params {
+                                false -> ERR_UNIT_CALL_CALLEE_SIG,
+                                true -> OK
+                            }
+                    }
+            }
+    }
+}
+
+machine transfer_matches_entry_list(
+    entry_transfers: @[ClaimTransferEntry],
+    t: ClaimTransferEntry,
+    idx: u64
+) -> bool
+    requires idx <= entry_transfers.length
+    terminates by entry_transfers.length - idx
+{
+    match idx >= entry_transfers.length {
+        true -> false,
+        false -> {
+            let e: ClaimTransferEntry = entry_transfers[idx];
+            match e.argument_index == t.argument_index {
+                true ->
+                    match e.target_key == t.target_key {
+                        true -> true,
+                        false -> transfer_matches_entry_list(entry_transfers, t, idx + 1u64)
+                    },
+                false -> transfer_matches_entry_list(entry_transfers, t, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine all_transfers_match_contract(
+    actual: @[ClaimTransferEntry],
+    expected: @[ClaimTransferEntry],
+    idx: u64
+) -> bool
+    requires idx <= actual.length
+    terminates by actual.length - idx
+{
+    match idx >= actual.length {
+        true -> true,
+        false ->
+            match transfer_matches_entry_list(expected, actual[idx], 0u64) {
+                false -> false,
+                true -> all_transfers_match_contract(actual, expected, idx + 1u64)
+            }
+    }
+}
+
+machine all_result_claims_in_sorted_expected(
+    bindings: @[ResultClaimEntry],
+    expected_keys: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx >= bindings.length {
+        true -> true,
+        false ->
+            match binary_search_u64(expected_keys, bindings[idx].target_key, 0u64, expected_keys.length, expected_keys.length) {
+                false -> false,
+                true -> all_result_claims_in_sorted_expected(bindings, expected_keys, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_call_machine(
+    contract_found: bool,
+    callee_carrier_matches: bool,
+    shape_matches: bool,
+    obligations: @[u64],
+    actual_transfers: @[ClaimTransferEntry],
+    expected_entry_transfers: @[ClaimTransferEntry],
+    result_bindings: @[ResultClaimEntry],
+    expected_result_keys: @[u64]
+) -> u32 {
+    match contract_found {
+        false -> ERR_UNKNOWN_CALLEE,
+        true ->
+            match callee_carrier_matches {
+                false -> ERR_MACHINE_CALL_CALLEE_CARRIER,
+                true ->
+                    match shape_matches {
+                        false -> ERR_MACHINE_CALL_SHAPE,
+                        true ->
+                            match all_distinct_u64(obligations) {
+                                false -> ERR_DUPLICATE_OBLIGATION,
+                                true ->
+                                    match all_transfers_match_contract(actual_transfers, expected_entry_transfers, 0u64) {
+                                        false -> ERR_MACHINE_CALL_TRANSFER_MISMATCH,
+                                        true -> {
+                                            let expected_sorted: bool = match expected_result_keys.length <= 1u64 {
+                                                true -> true,
+                                                false -> strictly_increasing_u64(expected_result_keys, 1u64, expected_result_keys[0u64])
+                                            };
+                                            match expected_sorted {
+                                                false -> ERR_MACHINE_CALL_RESULT_CLAIMS,
+                                                true ->
+                                                    match result_bindings.length == expected_result_keys.length {
+                                                        false -> ERR_MACHINE_CALL_RESULT_CLAIMS,
+                                                        true ->
+                                                            match all_result_claims_in_sorted_expected(result_bindings, expected_result_keys, 0u64) {
+                                                                false -> ERR_MACHINE_CALL_RESULT_CLAIMS,
+                                                                true -> OK
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_call_structural_scalar(
+    callee_found: bool,
+    actual_args: u64,
+    callee_args: u64,
+    op_result_kind: u8,
+    op_result_scalar: u64,
+    callee_result_kind: u8,
+    callee_result_scalar: u64,
+    actual_struct_args: u64,
+    callee_struct_params: u64
+) -> u32 {
+    match callee_found {
+        false -> ERR_UNKNOWN_CALLEE,
+        true -> {
+            let ok: bool = actual_args == callee_args && op_result_kind == RESULT_SCALAR && callee_result_kind == RESULT_SCALAR && op_result_scalar == callee_result_scalar
+                && actual_struct_args == callee_struct_params;
+            match ok {
+                false -> ERR_STRUCTURAL_SCALAR_SIG,
+                true -> OK
+            }
+        }
+    }
+}
+
+machine all_expected_in_actual(
+    expected: @[u64],
+    e_start: u64,
+    e_rem: u64,
+    actual: @[u64],
+    a_start: u64,
+    a_count: u64
+) -> bool
+    terminates by e_rem
+{
+    match e_rem == 0u64 {
+        true -> true,
+        false ->
+            match e_start >= expected.length {
+                true -> false,
+                false ->
+                    match slice_contains_u64(actual, a_start, a_count, expected[e_start]) {
+                        false -> false,
+                        true -> all_expected_in_actual(expected, e_start +% 1u64, e_rem - 1u64, actual, a_start, a_count)
+                    }
+            }
+    }
+}
+
+machine has_extra_unpreserved(
+    actual: @[u64],
+    a_start: u64,
+    a_rem: u64,
+    expected: @[u64],
+    e_start: u64,
+    e_count: u64,
+    preserved: @[u64]
+) -> bool
+    terminates by a_rem
+{
+    match a_rem == 0u64 {
+        true -> false,
+        false ->
+            match a_start >= actual.length {
+                true -> false,
+                false -> {
+                    let row: u64 = actual[a_start];
+                    match slice_contains_u64(expected, e_start, e_count, row) {
+                        true -> has_extra_unpreserved(actual, a_start +% 1u64, a_rem - 1u64, expected, e_start, e_count, preserved),
+                        false ->
+                            match slice_contains_u64(preserved, 0u64, preserved.length, row) {
+                                false -> true,
+                                true -> has_extra_unpreserved(actual, a_start +% 1u64, a_rem - 1u64, expected, e_start, e_count, preserved)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_call_structural(
+    callee_found: bool,
+    actual_args: u64,
+    callee_args: u64,
+    actual_struct_args: u64,
+    callee_struct_params: u64,
+    selected_evidence_count: u64,
+    selected_evidence_matches: bool,
+    exact_payloadless: bool,
+    actual_result: StructuralResultSpec,
+    expected_result: StructuralResultSpec,
+    actual_quals: @[u64],
+    expected_quals: @[u64],
+    actual_proj: @[u64],
+    expected_proj: @[u64],
+    preserved_proj: @[u64],
+    actual_obligs: u64,
+    callee_obligs: u64
+) -> u32 {
+    match callee_found {
+        false -> ERR_UNKNOWN_CALLEE,
+        true -> {
+            let evidence_payloadless_ok: bool = match selected_evidence_count == 0u64 {
+                true -> true,
+                false -> exact_payloadless
+            };
+            let quals_eq: bool = match actual_result.qual_count == expected_result.qual_count {
+                false -> false,
+                true -> slices_equal_u64(actual_quals, actual_result.qual_start, expected_quals, expected_result.qual_start, actual_result.qual_count)
+            };
+            let sig_ok: bool = actual_args == callee_args && actual_struct_args == callee_struct_params && evidence_payloadless_ok && actual_result.structural_type == expected_result.structural_type
+                && actual_result.multiplicity == expected_result.multiplicity && quals_eq && all_expected_in_actual(
+                expected_proj,
+                expected_result.proj_start,
+                expected_result.proj_count,
+                actual_proj,
+                actual_result.proj_start,
+                actual_result.proj_count
+            );
+            match sig_ok {
+                false -> ERR_STRUCTURAL_CALL_SIG,
+                true ->
+                    match selected_evidence_matches {
+                        false -> ERR_STRUCTURAL_CALL_EVIDENCE,
+                        true ->
+                            match has_extra_unpreserved(
+                                    actual_proj,
+                                    actual_result.proj_start,
+                                    actual_result.proj_count,
+                                    expected_proj,
+                                    expected_result.proj_start,
+                                    expected_result.proj_count,
+                                    preserved_proj
+                                ) {
+                                true -> ERR_STRUCTURAL_CALL_UNPRESERVED,
+                                false ->
+                                    match actual_obligs == callee_obligs {
+                                        true -> OK,
+                                        false ->
+                                            match exact_payloadless {
+                                                true -> OK,
+                                                false -> ERR_STRUCTURAL_CALL_OBLIGATIONS
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine claims_ids_distinct_from(
+    claims: @[ResultClaimEntry],
+    needle: u64,
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    match idx >= claims.length {
+        true -> true,
+        false ->
+            match claims[idx].claim_id == needle {
+                true -> false,
+                false -> claims_ids_distinct_from(claims, needle, idx + 1u64)
+            }
+    }
+}
+
+machine claims_ids_distinct(
+    claims: @[ResultClaimEntry],
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    match idx >= claims.length {
+        true -> true,
+        false ->
+            match claims_ids_distinct_from(claims, claims[idx].claim_id, idx + 1u64) {
+                false -> false,
+                true -> claims_ids_distinct(claims, idx + 1u64)
+            }
+    }
+}
+
+machine any_whole_root_claim(
+    claims: @[ResultClaimEntry],
+    idx: u64
+) -> bool
+    requires idx <= claims.length
+    terminates by claims.length - idx
+{
+    match idx >= claims.length {
+        true -> false,
+        false ->
+            match claims[idx].is_whole_root {
+                true -> true,
+                false -> any_whole_root_claim(claims, idx + 1u64)
+            }
+    }
+}
+
+public machine validate_result_claim_shape(
+    owns_linear_claim: bool,
+    multiplicity: u8,
+    claims: @[ResultClaimEntry]
+) -> u32 {
+    let whole_root_only: bool = match claims.length == 1u64 {
+        true -> claims[0u64].is_whole_root,
+        false -> false
+    };
+    let linear_ok: bool = match owns_linear_claim {
+        true -> whole_root_only,
+        false -> !any_whole_root_claim(claims, 0u64)
+    };
+    let unrestricted_ok: bool = match multiplicity == MULT_UNRESTRICTED {
+        true -> claims.length == 0u64,
+        false -> true
+    };
+    match claims_ids_distinct(claims, 0u64) {
+        false -> ERR_RESULT_CLAIM_MULTIPLICITY,
+        true ->
+            match linear_ok {
+                false -> ERR_RESULT_CLAIM_MULTIPLICITY,
+                true ->
+                    match unrestricted_ok {
+                        false -> ERR_RESULT_CLAIM_MULTIPLICITY,
+                        true -> OK
+                    }
+            }
+    }
+}
+
+public machine validate_external_completion(
+    boundary_found: bool,
+    role: u8,
+    completion_matches: bool,
+    result_kind: u8,
+    result_proved_empty: bool,
+    formal_scalar_count: u64,
+    first_formal_is_i32_non_addr: bool,
+    formal_struct_count: u64,
+    actual_args: u64,
+    actual_struct_args: u64,
+    actual_obligs: u64,
+    formal_obligs: u64,
+    all_arg_types_match: bool
+) -> u32 {
+    match boundary_found {
+        false -> ERR_UNKNOWN_CALLEE,
+        true -> {
+            let result_ok: bool = match result_kind == RESULT_UNIT {
+                true -> true,
+                false ->
+                    match result_kind == RESULT_STRUCTURAL {
+                        true -> result_proved_empty,
+                        false -> false
+                    }
+            };
+            let sig_ok: bool = role == ROLE_CALLABLE && completion_matches && result_ok && formal_scalar_count == 1u64 && first_formal_is_i32_non_addr
+                && formal_struct_count == 0u64;
+            match sig_ok {
+                false -> ERR_EXT_COMPLETION_SIG,
+                true -> {
+                    let arity_ok: bool = actual_args == formal_scalar_count && actual_struct_args == formal_struct_count && actual_obligs == formal_obligs;
+                    match arity_ok {
+                        false -> ERR_EXT_COMPLETION_ARITY,
+                        true ->
+                            match all_arg_types_match {
+                                false -> ERR_EXT_COMPLETION_ARG_TYPE,
+                                true -> OK
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine boundary_results_equal(
+    expected: StructuralResultSpec,
+    actual: StructuralResultSpec,
+    expected_quals: @[u64],
+    actual_quals: @[u64],
+    expected_proj: @[u64],
+    actual_proj: @[u64]
+) -> bool {
+    match expected.kind == actual.kind {
+        false -> false,
+        true ->
+            match expected.kind == RESULT_UNIT {
+                true -> true,
+                false ->
+                    match expected.kind == RESULT_SCALAR {
+                        true -> expected.scalar_type == actual.scalar_type,
+                        false ->
+                            expected.structural_type == actual.structural_type && expected.multiplicity == actual.multiplicity && expected.qual_count == actual.qual_count
+                                && expected.proj_count == actual.proj_count && slices_equal_u64(
+                                expected_quals,
+                                expected.qual_start,
+                                actual_quals,
+                                actual.qual_start,
+                                expected.qual_count
+                            ) && slices_equal_u64(expected_proj, expected.proj_start, actual_proj, actual.proj_start, expected.proj_count)
+                    }
+            }
+    }
+}
+
+public machine validate_boundary_call(
+    spec: BoundaryCallSpec,
+    expected_quals: @[u64],
+    actual_quals: @[u64],
+    expected_proj: @[u64],
+    actual_proj: @[u64],
+    receipts: @[ClaimTransferEntry]
+) -> u32 {
+    match spec.boundary_found {
+        false -> ERR_UNKNOWN_CALLEE,
+        true ->
+            match spec.completion == COMPLETION_NORMAL {
+                false -> ERR_BOUNDARY_CALL_COMPLETION,
+                true ->
+                    match spec.role == ROLE_CALLABLE {
+                        false -> ERR_BOUNDARY_CALL_ROLE,
+                        true ->
+                            match boundary_results_equal(spec.expected_result, spec.actual_result, expected_quals, actual_quals, expected_proj, actual_proj) {
+                                false -> ERR_BOUNDARY_CALL_RESULT,
+                                true -> {
+                                    let providers_ok: bool = match spec.actual_result.kind == RESULT_STRUCTURAL {
+                                        false -> true,
+                                        true ->
+                                            match spec.matching_provider_count == 0u64 {
+                                                true -> true,
+                                                false -> spec.providers_claims_match
+                                            }
+                                    };
+                                    match providers_ok {
+                                        false -> ERR_BOUNDARY_CALL_PROVIDER_CLAIMS,
+                                        true -> {
+                                            let arity_ok: bool = spec.actual_scalar_args == spec.formal_scalar_args && spec.actual_struct_args == spec.formal_struct_args
+                                                && spec.actual_obligs == spec.formal_obligs;
+                                            match arity_ok {
+                                                false -> ERR_BOUNDARY_CALL_ARITY,
+                                                true ->
+                                                    match check_transfers_in_bounds(receipts, spec.formal_struct_args, 0u64) {
+                                                        false -> ERR_BOUNDARY_CALL_RECEIPT_FORMAL,
+                                                        true -> OK
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_port_write(
+    op_result_kind: u8,
+    service_known: bool
+) -> u32 {
+    match op_result_kind == RESULT_UNIT {
+        false -> ERR_PORT_WRITE_RESULT,
+        true ->
+            match service_known {
+                false -> ERR_PORT_WRITE_SERVICE,
+                true -> OK
+            }
+    }
+}
+
+machine check_register_inputs(
+    inputs: @[RegisterInputSpec],
+    idx: u64
+) -> bool
+    requires idx <= inputs.length
+    terminates by inputs.length - idx
+{
+    match idx >= inputs.length {
+        true -> true,
+        false -> {
+            let inp: RegisterInputSpec = inputs[idx];
+            match inp.is_unsigned_non_addr {
+                false -> false,
+                true ->
+                    match inp.actual_bits == inp.expected_bits {
+                        false -> false,
+                        true -> check_register_inputs(inputs, idx + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_register_access(
+    spec: RegisterAccessSpec,
+    inputs: @[RegisterInputSpec]
+) -> u32 {
+    let auth_ok: bool = spec.op_admitted && spec.has_service == spec.requires_service && (!spec.has_service || spec.service_known);
+    match auth_ok {
+        false -> ERR_REGISTER_AUTHORITY,
+        true -> {
+            let res_ok: bool = match spec.expects_result {
+                false -> spec.actual_result_is_unit,
+                true -> !spec.actual_result_is_unit && spec.actual_result_is_unsigned_non_addr && spec.actual_result_bits == spec.expected_result_bits
+            };
+            match res_ok {
+                false -> ERR_REGISTER_SIGNATURE,
+                true ->
+                    match check_register_inputs(inputs, 0u64) {
+                        false -> ERR_REGISTER_SIGNATURE,
+                        true ->
+                            match spec.is_prefetch {
+                                true ->
+                                    match spec.prefetch_source_is_byte_seq {
+                                        false -> ERR_REGISTER_PREFETCH_TYPE,
+                                        true ->
+                                            match spec.is_msr_write {
+                                                true ->
+                                                    match spec.msr_target_known {
+                                                        false -> ERR_REGISTER_MSR_TARGET,
+                                                        true -> OK
+                                                    },
+                                                false -> OK
+                                            }
+                                    },
+                                false ->
+                                    match spec.is_msr_write {
+                                        true ->
+                                            match spec.msr_target_known {
+                                                false -> ERR_REGISTER_MSR_TARGET,
+                                                true -> OK
+                                            },
+                                        false -> OK
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine check_outcome_subjects_loop(
+    subjects: @[OutcomeSubjectEntry],
+    prop_arg_count: u64,
+    scalar_param_count: u64,
+    struct_param_count: u64,
+    idx: u64,
+    has_prev: bool,
+    prev_pos: u32
+) -> u32
+    requires idx <= subjects.length
+    terminates by subjects.length - idx
+{
+    match idx >= subjects.length {
+        true -> OK,
+        false -> {
+            let s: OutcomeSubjectEntry = subjects[idx];
+            let arg_pos_u64: u64 = s.argument_position as u64;
+            let pos_bad: bool = match has_prev {
+                true ->
+                    match prev_pos >= s.argument_position {
+                        true -> true,
+                        false -> arg_pos_u64 >= prop_arg_count
+                    },
+                false -> arg_pos_u64 >= prop_arg_count
+            };
+            match pos_bad {
+                true -> ERR_OUTCOME_SUBJECT_POSITIONS,
+                false -> {
+                    let param_pos_u64: u64 = s.parameter_position as u64;
+                    let valid: bool = match s.is_structural {
+                        false -> param_pos_u64 < scalar_param_count,
+                        true ->
+                            match param_pos_u64 < struct_param_count {
+                                false -> false,
+                                true -> s.structural_field_projection_valid
+                            }
+                    };
+                    match valid {
+                        false -> ERR_OUTCOME_SUBJECT_PROJECTION,
+                        true ->
+                            check_outcome_subjects_loop(subjects, prop_arg_count, scalar_param_count, struct_param_count, idx + 1u64, true, s.argument_position)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_outcome_subjects(
+    is_atom_proposition: bool,
+    prop_arg_count: u64,
+    scalar_param_count: u64,
+    struct_param_count: u64,
+    subjects: @[OutcomeSubjectEntry]
+) -> u32 {
+    match is_atom_proposition {
+        false -> ERR_OUTCOME_SUBJECT_NON_ATOM,
+        true -> check_outcome_subjects_loop(subjects, prop_arg_count, scalar_param_count, struct_param_count, 0u64, false, 0u32)
+    }
+}

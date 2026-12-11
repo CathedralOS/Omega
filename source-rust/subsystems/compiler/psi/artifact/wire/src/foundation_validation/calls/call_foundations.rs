@@ -7,13 +7,12 @@ use super::super::{
 use crate::codec_error::{CodecError, malformed};
 use semantic_vocabulary::{IntegerValue, ScalarTerm, ScalarType, ValueId};
 use terminal_psi::{
-    Block, BoundaryDeclarationRole, BoundaryMachineResult, BoundaryStructuralResultDeclaration,
-    ClaimTransfer, ModuleInvocationInputs, Operation, OperationKind, OperationResult,
-    RegisterCarrier, StructuralAccess, StructuralArgument, StructuralMultiplicity,
-    StructuralOperationResult, StructuralParameterDeclaration, StructuralPathSegment,
-    StructuralResultClaimBinding, TerminalMachine, TerminalMachineResult, TerminalModule,
-    Terminator, call_structural_pair_pattern, find_boundary_machine,
-    structural_type_has_borrowed_storage_by,
+    Block, BoundaryDeclarationRole, BoundaryMachineResult, ClaimTransfer, ModuleInvocationInputs,
+    Operation, OperationKind, OperationResult, RegisterCarrier, StructuralAccess,
+    StructuralArgument, StructuralMultiplicity, StructuralOperationResult,
+    StructuralParameterDeclaration, StructuralPathSegment, StructuralResultClaimBinding,
+    TerminalMachine, TerminalMachineResult, TerminalModule, Terminator,
+    call_structural_pair_pattern, find_boundary_machine, structural_type_has_borrowed_storage_by,
 };
 
 fn all_distinct_by<T, K: Copy + Ord>(items: &[T], key: impl Fn(&T) -> K) -> bool {
@@ -215,6 +214,11 @@ fn published_postcondition_is_false(
     // Looking a callee result/foreign ID up directly in the caller's
     // constant index would let coincident numeric IDs invent a promise.
     // Bind once, then borrow each retained clause without copying trees.
+    if arguments.is_empty() && erased_arguments.is_empty() {
+        return Ok(contract.ensures.iter().any(|clause| {
+            predicates_are_false_with(std::slice::from_ref(&clause.proposition), |_| None)
+        }));
+    }
     let mut known_actuals = Vec::with_capacity(arguments.len() + erased_arguments.len());
     for (formal, actual) in contract.parameters.iter().zip(arguments) {
         if sources.scalar_type(*actual) != Some(formal.scalar_type) {
@@ -231,9 +235,13 @@ fn published_postcondition_is_false(
             known_scalar_value_with(actual, |value| scalar_actual(value, scalar_index, sources));
         known_actuals.push((formal.id, known));
     }
-    known_actuals.sort_unstable_by_key(|(formal, _)| *formal);
-    if known_actuals.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return malformed("no-normal invocation repeats a scalar formal identity");
+    if known_actuals.len() > 1 {
+        if !known_actuals.windows(2).all(|pair| pair[0].0 <= pair[1].0) {
+            known_actuals.sort_unstable_by_key(|(formal, _)| *formal);
+        }
+        if known_actuals.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return malformed("no-normal invocation repeats a scalar formal identity");
+        }
     }
     Ok(contract.ensures.iter().any(|clause| {
         predicates_are_false_with(std::slice::from_ref(&clause.proposition), |value| {
@@ -370,9 +378,9 @@ pub(crate) fn validate_call_machine(
         .invocation_contract(machine.id, operation.id)
         .is_some()
     {
-        for (i, formal) in parameters.to_mut().iter_mut().enumerate() {
+        for i in 0..contract.structural_parameters.len() {
             if let Some(published) = packages.borrowed_argument(machine.id, operation.id, i) {
-                formal.structural_type = published;
+                parameters.to_mut()[i].structural_type = published;
             }
         }
     }
@@ -448,37 +456,37 @@ pub(crate) fn validate_call_structural(
     let Some(actual_result) = operation.result.structural() else {
         return malformed("structural call has no structural operation result");
     };
-    let exact_payloadless = callee.structural_parameters.iter().all(|parameter| {
-        parameter.access == StructuralAccess::Owned
-            && parameter.multiplicity == StructuralMultiplicity::Unrestricted
-            && parameter.qualifications.is_empty()
-            && parameter.projected_qualifications.is_empty()
-            && !structural_type_has_borrowed_storage_by(
-                |id| module.structural_type(id),
-                parameter.structural_type,
-            )
-    }) && callee.entry_claims.is_empty()
-        && callee.content_entry_claims.is_empty()
-        && callee.contract.requires.is_empty()
-        && callee.contract.ensures.is_empty()
-        && callee.contract.crash_routes.is_empty()
-        && module
-            .proofs
-            .evidence_contract_lanes
-            .iter()
-            .all(|lane| lane.owner != terminal_psi::EvidenceCallableOwner::Machine(callee.id))
-        && claim_transfers.is_empty()
-        && requirement_obligations.is_empty()
-        && crash_continuations.is_empty()
-        && actual_result.multiplicity == StructuralMultiplicity::Unrestricted
-        && expected_result.multiplicity == StructuralMultiplicity::Unrestricted
-        && actual_result.qualifications.is_empty()
-        && expected_result.qualifications.is_empty()
-        && actual_result.claims.is_empty()
-        && callee_exact_payloadless_return(callee);
+    let is_exact_payloadless =
+        || {
+            callee.structural_parameters.iter().all(|parameter| {
+                parameter.access == StructuralAccess::Owned
+                    && parameter.multiplicity == StructuralMultiplicity::Unrestricted
+                    && parameter.qualifications.is_empty()
+                    && parameter.projected_qualifications.is_empty()
+                    && !structural_type_has_borrowed_storage_by(
+                        |id| module.structural_type(id),
+                        parameter.structural_type,
+                    )
+            }) && callee.entry_claims.is_empty()
+                && callee.content_entry_claims.is_empty()
+                && callee.contract.requires.is_empty()
+                && callee.contract.ensures.is_empty()
+                && callee.contract.crash_routes.is_empty()
+                && module.proofs.evidence_contract_lanes.iter().all(|lane| {
+                    lane.owner != terminal_psi::EvidenceCallableOwner::Machine(callee.id)
+                })
+                && claim_transfers.is_empty()
+                && requirement_obligations.is_empty()
+                && crash_continuations.is_empty()
+                && actual_result.multiplicity == StructuralMultiplicity::Unrestricted
+                && expected_result.multiplicity == StructuralMultiplicity::Unrestricted
+                && actual_result.qualifications.is_empty()
+                && expected_result.qualifications.is_empty()
+                && actual_result.claims.is_empty()
+                && callee_exact_payloadless_return(callee)
+        };
     if arguments.len() != callee.parameters.len()
         || structural_arguments.len() != callee.structural_parameters.len()
-        || (!selected_evidence.is_empty() && !exact_payloadless)
         || actual_result.structural_type != expected_result.structural_type
         || actual_result.multiplicity != expected_result.multiplicity
         || actual_result.qualifications != expected_result.qualifications
@@ -486,6 +494,7 @@ pub(crate) fn validate_call_structural(
             .projected_qualifications
             .iter()
             .all(|row| actual_result.projected_qualifications.contains(row))
+        || (!selected_evidence.is_empty() && !is_exact_payloadless())
     {
         return malformed("structural call has the wrong callee signature or structural arity");
     }
@@ -515,14 +524,17 @@ pub(crate) fn validate_call_structural(
         let preserved = terminal_semantics::ReferenceResultMemberships::new_in(analyses)
             .for_operation(machine, operation)
             .map_err(CodecError::MalformedStructuralFoundation)?;
-        let unpreserved = actual_result
-            .projected_qualifications
-            .iter()
-            .filter(|row| {
-                !expected_result.projected_qualifications.contains(row) && !preserved.contains(row)
-            })
-            .collect::<Vec<_>>();
-        if !unpreserved.is_empty() {
+        if actual_result.projected_qualifications.iter().any(|row| {
+            !expected_result.projected_qualifications.contains(row) && !preserved.contains(row)
+        }) {
+            let unpreserved = actual_result
+                .projected_qualifications
+                .iter()
+                .filter(|row| {
+                    !expected_result.projected_qualifications.contains(row)
+                        && !preserved.contains(row)
+                })
+                .collect::<Vec<_>>();
             return Err(CodecError::MalformedStructuralOperation {
                 machine: format!("{:?}", machine.id),
                 operation: operation.id,
@@ -538,7 +550,7 @@ pub(crate) fn validate_call_structural(
         }
     }
     validate_structural_call_result_declaration(module, machine, operation, actual_result)?;
-    if !exact_payloadless && requirement_obligations.len() != callee.contract.requires.len() {
+    if requirement_obligations.len() != callee.contract.requires.len() && !is_exact_payloadless() {
         return malformed("structural call obligations disagree with its callee contract");
     }
     validate_result_claim_shape(
@@ -554,9 +566,6 @@ pub(crate) fn validate_call_structural(
                 _ => None,
             }),
     )?;
-    if exact_payloadless {
-        return Ok(());
-    }
     Ok(())
 }
 
@@ -725,52 +734,60 @@ pub(crate) fn validate_boundary_call(
     if boundary.role != BoundaryDeclarationRole::Callable {
         return malformed("boundary call references contract evidence rather than a callable");
     }
-    let actual_result = match &operation.result {
-        OperationResult::Unit => Some(BoundaryMachineResult::Unit),
-        OperationResult::Scalar(result) => Some(BoundaryMachineResult::Scalar(result.value_type())),
-        OperationResult::Structural(result) => {
-            validate_result_claim_shape(module, result, std::iter::empty())?;
-            Some(BoundaryMachineResult::Structural(
-                BoundaryStructuralResultDeclaration {
-                    structural_type: result.structural_type,
-                    multiplicity: result.multiplicity,
-                    qualifications: result.qualifications.clone(),
-                    projected_qualifications: result.projected_qualifications.clone(),
-                },
-            ))
+    let result_matches = match (&operation.result, &boundary.result) {
+        (OperationResult::Unit, BoundaryMachineResult::Unit) => true,
+        (OperationResult::Scalar(actual), BoundaryMachineResult::Scalar(expected)) => {
+            actual.value_type() == *expected
         }
+        (OperationResult::Structural(actual), BoundaryMachineResult::Structural(expected)) => {
+            validate_result_claim_shape(module, actual, std::iter::empty())?;
+            actual.structural_type == expected.structural_type
+                && actual.multiplicity == expected.multiplicity
+                && actual.qualifications == expected.qualifications
+                && actual.projected_qualifications == expected.projected_qualifications
+        }
+        (OperationResult::Structural(actual), _) => {
+            validate_result_claim_shape(module, actual, std::iter::empty())?;
+            false
+        }
+        _ => false,
     };
-    if actual_result.as_ref() != Some(&boundary.result) {
+    if !result_matches {
         return malformed("boundary call result disagrees with its declaration");
     }
     if let OperationResult::Structural(result) = &operation.result {
-        let paths = result
-            .claims
-            .iter()
-            .map(|row| row.path.clone())
-            .collect::<Vec<_>>();
-        for candidate in module
+        let mut candidates = module
             .interfaces
             .provider_candidates
             .iter()
             .filter(|candidate| candidate.boundary == boundary.id)
-        {
-            let Some(provider) = module.machine(candidate.candidate) else {
-                return malformed("boundary result provider has no machine");
-            };
-            if !terminal_semantics::result_claim_paths_match_returns(
-                &paths,
-                provider
-                    .blocks
-                    .iter()
-                    .filter_map(|block| match &block.terminator {
-                        Terminator::ReturnStructural {
-                            returned_claims, ..
-                        } => Some(returned_claims.as_slice()),
-                        _ => None,
-                    }),
-            ) {
-                return malformed("boundary provider return claims disagree with its result paths");
+            .peekable();
+        if candidates.peek().is_some() {
+            let paths = result
+                .claims
+                .iter()
+                .map(|row| row.path.clone())
+                .collect::<Vec<_>>();
+            for candidate in candidates {
+                let Some(provider) = module.machine(candidate.candidate) else {
+                    return malformed("boundary result provider has no machine");
+                };
+                if !terminal_semantics::result_claim_paths_match_returns(
+                    &paths,
+                    provider
+                        .blocks
+                        .iter()
+                        .filter_map(|block| match &block.terminator {
+                            Terminator::ReturnStructural {
+                                returned_claims, ..
+                            } => Some(returned_claims.as_slice()),
+                            _ => None,
+                        }),
+                ) {
+                    return malformed(
+                        "boundary provider return claims disagree with its result paths",
+                    );
+                }
             }
         }
     }
