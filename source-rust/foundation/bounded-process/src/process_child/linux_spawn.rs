@@ -463,11 +463,11 @@ impl LinuxTrampolineChild {
     }
 
     pub(crate) fn try_wait(&mut self, observe_resources: bool) -> io::Result<Option<ExitStatus>> {
-        let Some(ctrl) = self.ctrl.as_mut() else {
+        let Some(control_stream) = self.ctrl.as_mut() else {
             return Ok(None);
         };
         while self.completion_len < 152 {
-            match ctrl.read(&mut self.completion_buf[self.completion_len..]) {
+            match control_stream.read(&mut self.completion_buf[self.completion_len..]) {
                 Ok(0) => {
                     self.ctrl = None;
                     self.reap_helper();
@@ -476,22 +476,31 @@ impl LinuxTrampolineChild {
                         "Linux spawn trampoline exited before reporting child status",
                     ));
                 }
-                Ok(n) => {
-                    self.completion_len += n;
+                Ok(byte_count) => {
+                    self.completion_len += byte_count;
                 }
-                Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
-                Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Ok(None),
-                Err(err) => return Err(err),
+                Err(completion_read_error)
+                    if completion_read_error.kind() == io::ErrorKind::Interrupted =>
+                {
+                    continue;
+                }
+                Err(completion_read_error)
+                    if completion_read_error.kind() == io::ErrorKind::WouldBlock =>
+                {
+                    return Ok(None);
+                }
+                Err(completion_read_error) => return Err(completion_read_error),
             }
         }
-        let raw_status = i32::from_le_bytes(self.completion_buf[0..4].try_into().unwrap());
-        let raw_rusage: [u8; 144] = self.completion_buf[8..152].try_into().unwrap();
+        let raw_exit_status = i32::from_le_bytes(self.completion_buf[0..4].try_into().unwrap());
+        let resource_usage_bytes: [u8; 144] = self.completion_buf[8..152].try_into().unwrap();
         if observe_resources {
-            self.resource_usage = Some(resource_usage::from_raw_rusage_bytes(&raw_rusage));
+            self.resource_usage =
+                Some(resource_usage::from_raw_rusage_bytes(&resource_usage_bytes));
         }
         self.ctrl = None;
         self.reap_helper();
-        Ok(Some(ExitStatus::from_raw(raw_status)))
+        Ok(Some(ExitStatus::from_raw(raw_exit_status)))
     }
 
     pub(crate) fn take_resource_usage(&mut self) -> Option<ProcessResourceUsage> {

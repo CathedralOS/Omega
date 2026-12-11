@@ -308,9 +308,9 @@ fn retains_only_explicitly_retained_descriptors_at_their_exact_numbers() {
     drop(amb_owned);
     drop(amb_read);
 
-    let mut buf = Vec::new();
-    keep_read.read_to_end(&mut buf).unwrap();
-    assert_eq!(buf, b"retained");
+    let mut retained_bytes = Vec::new();
+    keep_read.read_to_end(&mut retained_bytes).unwrap();
+    assert_eq!(retained_bytes, b"retained");
 }
 
 #[test]

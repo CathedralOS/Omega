@@ -201,57 +201,63 @@ fn last_errno() -> c_int {
     unsafe { *__errno_location() }
 }
 
-struct CtrlStream;
+struct LaunchControlStream;
 
-impl Read for CtrlStream {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+impl Read for LaunchControlStream {
+    fn read(&mut self, destination_bytes: &mut [u8]) -> io::Result<usize> {
         loop {
-            // SAFETY: `CTRL_FD` is open and `buf` is valid for `buf.len()` bytes.
-            let n = unsafe { read(CTRL_FD, buf.as_mut_ptr().cast(), buf.len()) };
-            if n < 0 {
-                let err = last_errno();
-                if err == 4 {
+            // SAFETY: `CTRL_FD` is open and `destination_bytes` is valid for `destination_bytes.len()` bytes.
+            let read_result = unsafe {
+                read(
+                    CTRL_FD,
+                    destination_bytes.as_mut_ptr().cast(),
+                    destination_bytes.len(),
+                )
+            };
+            if read_result < 0 {
+                let read_errno = last_errno();
+                if read_errno == 4 {
                     continue;
                 }
-                return Err(io::Error::from_raw_os_error(err));
+                return Err(io::Error::from_raw_os_error(read_errno));
             }
-            return Ok(n as usize);
+            return Ok(read_result as usize);
         }
     }
 }
 
-fn read_u8(control_stream: &mut CtrlStream) -> io::Result<u8> {
+fn read_u8(control_stream: &mut LaunchControlStream) -> io::Result<u8> {
     let mut encoded_bytes = [0u8; 1];
     control_stream.read_exact(&mut encoded_bytes)?;
     Ok(encoded_bytes[0])
 }
 
-fn read_u32(control_stream: &mut CtrlStream) -> io::Result<u32> {
+fn read_u32(control_stream: &mut LaunchControlStream) -> io::Result<u32> {
     let mut encoded_bytes = [0u8; 4];
     control_stream.read_exact(&mut encoded_bytes)?;
     Ok(u32::from_le_bytes(encoded_bytes))
 }
 
-fn read_i32(control_stream: &mut CtrlStream) -> io::Result<i32> {
+fn read_i32(control_stream: &mut LaunchControlStream) -> io::Result<i32> {
     let mut encoded_bytes = [0u8; 4];
     control_stream.read_exact(&mut encoded_bytes)?;
     Ok(i32::from_le_bytes(encoded_bytes))
 }
 
-fn read_u64(control_stream: &mut CtrlStream) -> io::Result<u64> {
+fn read_u64(control_stream: &mut LaunchControlStream) -> io::Result<u64> {
     let mut encoded_bytes = [0u8; 8];
     control_stream.read_exact(&mut encoded_bytes)?;
     Ok(u64::from_le_bytes(encoded_bytes))
 }
 
-fn read_bytes(control_stream: &mut CtrlStream) -> io::Result<Vec<u8>> {
+fn read_bytes(control_stream: &mut LaunchControlStream) -> io::Result<Vec<u8>> {
     let payload_byte_count = read_u32(control_stream)? as usize;
     let mut payload_bytes = vec![0u8; payload_byte_count];
     control_stream.read_exact(&mut payload_bytes)?;
     Ok(payload_bytes)
 }
 
-fn read_u64_words(control_stream: &mut CtrlStream) -> io::Result<Vec<u64>> {
+fn read_u64_words(control_stream: &mut LaunchControlStream) -> io::Result<Vec<u64>> {
     let byte_count = read_u32(control_stream)? as usize;
     if !byte_count.is_multiple_of(8) {
         return Err(io::Error::from_raw_os_error(22));
@@ -267,12 +273,12 @@ fn read_u64_words(control_stream: &mut CtrlStream) -> io::Result<Vec<u64>> {
     Ok(words)
 }
 
-fn read_cstring(control_stream: &mut CtrlStream) -> io::Result<CString> {
+fn read_cstring(control_stream: &mut LaunchControlStream) -> io::Result<CString> {
     let bytes = read_bytes(control_stream)?;
     CString::new(bytes).map_err(|_| io::Error::from_raw_os_error(22))
 }
 
-fn read_cstring_vec(control_stream: &mut CtrlStream) -> io::Result<Vec<CString>> {
+fn read_cstring_vec(control_stream: &mut LaunchControlStream) -> io::Result<Vec<CString>> {
     let string_count = read_u32(control_stream)? as usize;
     let mut strings = Vec::with_capacity(string_count);
     for _ in 0..string_count {
@@ -413,7 +419,7 @@ fn recv_fd_batch(
 }
 
 fn read_request() -> io::Result<LaunchRequest> {
-    let mut r = CtrlStream;
+    let mut r = LaunchControlStream;
     let magic = read_u32(&mut r)?;
     if magic != MAGIC {
         return Err(io::Error::from_raw_os_error(22));
