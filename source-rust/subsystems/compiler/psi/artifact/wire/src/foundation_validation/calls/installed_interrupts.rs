@@ -1,8 +1,69 @@
 use super::super::*;
 use terminal_psi::{CheckedBoundaryExecution, OperationKind};
 
+const DENSE_CALLBACK_LIMIT: usize = 65_536;
+
+struct CallbackIdSet {
+    dense: Vec<bool>,
+    sparse: Vec<u32>,
+}
+
+impl CallbackIdSet {
+    fn from_applications(rows: &[terminal_psi::TerminalCallbackApplication]) -> Self {
+        let mut dense_max = 0usize;
+        for row in rows {
+            let index = row.application_index as usize;
+            if index < DENSE_CALLBACK_LIMIT {
+                dense_max = dense_max.max(index + 1);
+            }
+        }
+        let mut dense = vec![false; dense_max];
+        let mut sparse = Vec::new();
+        for row in rows {
+            let index = row.application_index as usize;
+            if index < DENSE_CALLBACK_LIMIT {
+                dense[index] = true;
+            } else {
+                sparse.push(row.application_index);
+            }
+        }
+        if sparse.len() > 1 {
+            sparse.sort_unstable();
+            sparse.dedup();
+        }
+        Self { dense, sparse }
+    }
+
+    fn insert(&mut self, id: u32) -> bool {
+        let index = id as usize;
+        if index < DENSE_CALLBACK_LIMIT {
+            if index >= self.dense.len() {
+                self.dense.resize(index + 1, false);
+            }
+            if self.dense[index] {
+                return false;
+            }
+            self.dense[index] = true;
+            true
+        } else if self.sparse.last().is_some_and(|&last| last < id) {
+            self.sparse.push(id);
+            true
+        } else {
+            match self.sparse.binary_search(&id) {
+                Ok(_) => false,
+                Err(slot) => {
+                    self.sparse.insert(slot, id);
+                    true
+                }
+            }
+        }
+    }
+}
+
 pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     let mut calls = Vec::new();
+    let mut calls_sorted_unique = true;
+    let mut last_call_key = None;
     for (machine, operation) in module.machines.iter().flat_map(|machine| {
         machine
             .operations()
@@ -22,10 +83,11 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             })
         {
             let key = (machine, operation.id);
-            match calls.binary_search_by_key(&key, |&(existing, _, _)| existing) {
-                Ok(slot) => calls[slot].1 = boundary,
-                Err(slot) => calls.insert(slot, (key, boundary, false)),
+            if last_call_key.is_some_and(|previous| previous >= key) {
+                calls_sorted_unique = false;
             }
+            last_call_key = Some(key);
+            calls.push((key, boundary, false));
         }
     }
     if calls.is_empty()
@@ -36,15 +98,23 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
     {
         return Ok(());
     }
+    if !calls_sorted_unique {
+        // Stable sort preserves last-seen boundary when duplicate (machine, operation) keys exist.
+        calls.sort_by_key(|&(key, _, _)| key);
+        let mut write = 0usize;
+        for read in 0..calls.len() {
+            if write > 0 && calls[write - 1].0 == calls[read].0 {
+                calls[write - 1].1 = calls[read].1;
+            } else {
+                calls[write] = calls[read];
+                write += 1;
+            }
+        }
+        calls.truncate(write);
+    }
     let mut previous = None;
-    let mut callback_ids: Vec<u32> = module
-        .interfaces
-        .callback_applications
-        .iter()
-        .map(|row| row.application_index)
-        .collect();
-    callback_ids.sort_unstable();
-    callback_ids.dedup();
+    let mut callback_ids =
+        CallbackIdSet::from_applications(&module.interfaces.callback_applications);
     for registration in &module.interfaces.installed_interrupt_registrations {
         let key = (registration.machine, registration.operation);
         if previous.is_some_and(|previous| previous >= key) {
@@ -121,13 +191,8 @@ pub(crate) fn validate(module: &TerminalModule) -> Result<(), CodecError> {
             {
                 return malformed("interrupt callback does not belong to its exact installation");
             }
-            match callback_ids.binary_search(&callback.application_index) {
-                Ok(_) => {
-                    return malformed(
-                        "interrupt callback does not belong to its exact installation",
-                    );
-                }
-                Err(slot) => callback_ids.insert(slot, callback.application_index),
+            if !callback_ids.insert(callback.application_index) {
+                return malformed("interrupt callback does not belong to its exact installation");
             }
             previous_callback = Some(callback.application_index);
         }

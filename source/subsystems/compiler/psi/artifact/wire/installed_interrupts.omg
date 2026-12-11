@@ -52,7 +52,6 @@ machine ii_call_key_lt(
     b_op: u32
 ) -> bool
     reaches none
-    terminates?
 {
     a_m < b_m || (a_m == b_m && a_op < b_op)
 }
@@ -60,22 +59,33 @@ machine ii_call_key_lt(
 machine ii_calls_lb(
     scratch: @InstalledInterruptsScratch,
     lo: u64,
-    hi: u64,
+    span: u64,
     m_id: u32,
     op_id: u32
 ) -> u64
-    requires lo <= hi && hi <= II_MAX_ITEMS
-    ensures result >= lo, result <= hi
+    requires lo <= II_MAX_ITEMS && span <= II_MAX_ITEMS - lo
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let c: InterruptInstallCall = scratch.calls[mid];
-            transition ii_call_key_lt(c.machine_id, c.operation_id, m_id, op_id) {
-                true -> ii_calls_lb(scratch, mid + 1u64, hi, m_id, op_id),
-                _ -> ii_calls_lb(scratch, lo, mid, m_id, op_id)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= II_MAX_ITEMS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let c: InterruptInstallCall = scratch.calls[mid];
+                    transition ii_call_key_lt(c.machine_id, c.operation_id, m_id, op_id) {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem > 0u64 && mid + 1u64 <= II_MAX_ITEMS && rem - 1u64 <= II_MAX_ITEMS - (mid + 1u64) {
+                                true -> ii_calls_lb(scratch, mid + 1u64, rem - 1u64, m_id, op_id),
+                                _ -> lo
+                            }
+                        },
+                        _ -> ii_calls_lb(scratch, lo, half, m_id, op_id)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -89,7 +99,7 @@ machine ii_calls_shift(
 )
     requires pos <= cur && cur < II_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -109,7 +119,7 @@ machine ii_load_calls(
 ) -> u8
     requires i <= install_calls.length
     reaches none
-    terminates?
+    terminates by install_calls.length - i
 {
     transition i < install_calls.length {
         true -> {
@@ -117,38 +127,73 @@ machine ii_load_calls(
             let clen: u64 = scratch.calls_len;
             transition clen <= II_MAX_ITEMS {
                 true -> {
-                    let pos: u64 = ii_calls_lb(scratch, 0u64, clen, c.machine_id, c.operation_id);
-                    transition pos < clen {
+                    transition clen == 0u64 {
                         true -> {
-                            transition scratch.calls[pos].machine_id == c.machine_id && scratch.calls[pos].operation_id == c.operation_id {
-                                true -> {
-                                    scratch.calls[pos].installer_boundary = c.installer_boundary;
-                                    ii_load_calls(install_calls, scratch, i + 1u64)
-                                },
-                                _ -> {
-                                    transition clen < II_MAX_ITEMS {
-                                        true -> {
-                                            ii_calls_shift(scratch, pos, clen);
-                                            scratch.calls[pos] = c;
-                                            scratch.calls_matched[pos] = false;
-                                            scratch.calls_len = clen + 1u64;
-                                            ii_load_calls(install_calls, scratch, i + 1u64)
-                                        },
-                                        _ -> II_ERR_OVERFLOW
-                                    }
-                                }
-                            }
+                            scratch.calls[0u64] = c;
+                            scratch.calls_matched[0u64] = false;
+                            scratch.calls_len = 1u64;
+                            ii_load_calls(install_calls, scratch, i + 1u64)
                         },
                         _ -> {
                             transition clen < II_MAX_ITEMS {
                                 true -> {
-                                    ii_calls_shift(scratch, pos, clen);
-                                    scratch.calls[pos] = c;
-                                    scratch.calls_matched[pos] = false;
-                                    scratch.calls_len = clen + 1u64;
-                                    ii_load_calls(install_calls, scratch, i + 1u64)
+                                    let last: InterruptInstallCall = scratch.calls[clen - 1u64];
+                                    transition ii_call_key_lt(last.machine_id, last.operation_id, c.machine_id, c.operation_id) {
+                                        true -> {
+                                            scratch.calls[clen] = c;
+                                            scratch.calls_matched[clen] = false;
+                                            scratch.calls_len = clen + 1u64;
+                                            ii_load_calls(install_calls, scratch, i + 1u64)
+                                        },
+                                        _ -> {
+                                            let pos: u64 = ii_calls_lb(scratch, 0u64, clen, c.machine_id, c.operation_id);
+                                            transition pos < clen {
+                                                true -> {
+                                                    transition scratch.calls[pos].machine_id == c.machine_id && scratch.calls[pos].operation_id == c.operation_id {
+                                                        true -> {
+                                                            scratch.calls[pos].installer_boundary = c.installer_boundary;
+                                                            ii_load_calls(install_calls, scratch, i + 1u64)
+                                                        },
+                                                        _ -> {
+                                                            ii_calls_shift(scratch, pos, clen);
+                                                            scratch.calls[pos] = c;
+                                                            scratch.calls_matched[pos] = false;
+                                                            scratch.calls_len = clen + 1u64;
+                                                            ii_load_calls(install_calls, scratch, i + 1u64)
+                                                        }
+                                                    }
+                                                },
+                                                _ -> {
+                                                    transition pos <= clen {
+                                                        true -> {
+                                                            ii_calls_shift(scratch, pos, clen);
+                                                            scratch.calls[pos] = c;
+                                                            scratch.calls_matched[pos] = false;
+                                                            scratch.calls_len = clen + 1u64;
+                                                            ii_load_calls(install_calls, scratch, i + 1u64)
+                                                        },
+                                                        _ -> II_ERR_OVERFLOW
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 },
-                                _ -> II_ERR_OVERFLOW
+                                _ -> {
+                                    let pos: u64 = ii_calls_lb(scratch, 0u64, clen, c.machine_id, c.operation_id);
+                                    transition pos < clen {
+                                        true -> {
+                                            transition scratch.calls[pos].machine_id == c.machine_id && scratch.calls[pos].operation_id == c.operation_id {
+                                                true -> {
+                                                    scratch.calls[pos].installer_boundary = c.installer_boundary;
+                                                    ii_load_calls(install_calls, scratch, i + 1u64)
+                                                },
+                                                _ -> II_ERR_OVERFLOW
+                                            }
+                                        },
+                                        _ -> II_ERR_OVERFLOW
+                                    }
+                                }
                             }
                         }
                     }
@@ -163,20 +208,31 @@ machine ii_load_calls(
 machine ii_cb_lb(
     scratch: @InstalledInterruptsScratch,
     lo: u64,
-    hi: u64,
+    span: u64,
     target: u32
 ) -> u64
-    requires lo <= hi && hi <= II_MAX_ITEMS
-    ensures result >= lo, result <= hi
+    requires lo <= II_MAX_ITEMS && span <= II_MAX_ITEMS - lo
     reaches none
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition scratch.callback_ids[mid] < target {
-                true -> ii_cb_lb(scratch, mid + 1u64, hi, target),
-                _ -> ii_cb_lb(scratch, lo, mid, target)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= II_MAX_ITEMS - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    transition scratch.callback_ids[mid] < target {
+                        true -> {
+                            let rem: u64 = span - half;
+                            transition rem > 0u64 && mid + 1u64 <= II_MAX_ITEMS && rem - 1u64 <= II_MAX_ITEMS - (mid + 1u64) {
+                                true -> ii_cb_lb(scratch, mid + 1u64, rem - 1u64, target),
+                                _ -> lo
+                            }
+                        },
+                        _ -> ii_cb_lb(scratch, lo, half, target)
+                    }
+                },
+                _ -> lo
             }
         },
         _ -> lo
@@ -190,7 +246,7 @@ machine ii_cb_shift(
 )
     requires pos <= cur && cur < II_MAX_ITEMS
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -208,38 +264,66 @@ machine ii_cb_insert(
     app_idx: u32
 ) -> u8
     reaches none
-    terminates?
 {
     let n: u64 = scratch.callback_ids_len;
     transition n <= II_MAX_ITEMS {
         true -> {
-            let pos: u64 = ii_cb_lb(scratch, 0u64, n, app_idx);
-            transition pos < n {
+            transition n == 0u64 {
                 true -> {
-                    transition scratch.callback_ids[pos] == app_idx {
-                        true -> 1u8,
-                        _ -> {
-                            transition n < II_MAX_ITEMS {
+                    scratch.callback_ids[0u64] = app_idx;
+                    scratch.callback_ids_len = 1u64;
+                    0u8
+                },
+                _ -> {
+                    transition n < II_MAX_ITEMS {
+                        true -> {
+                            transition scratch.callback_ids[n - 1u64] < app_idx {
                                 true -> {
-                                    ii_cb_shift(scratch, pos, n);
-                                    scratch.callback_ids[pos] = app_idx;
+                                    scratch.callback_ids[n] = app_idx;
                                     scratch.callback_ids_len = n + 1u64;
                                     0u8
+                                },
+                                _ -> {
+                                    let pos: u64 = ii_cb_lb(scratch, 0u64, n, app_idx);
+                                    transition pos < n {
+                                        true -> {
+                                            transition scratch.callback_ids[pos] == app_idx {
+                                                true -> 1u8,
+                                                _ -> {
+                                                    ii_cb_shift(scratch, pos, n);
+                                                    scratch.callback_ids[pos] = app_idx;
+                                                    scratch.callback_ids_len = n + 1u64;
+                                                    0u8
+                                                }
+                                            }
+                                        },
+                                        _ -> {
+                                            transition pos <= n {
+                                                true -> {
+                                                    ii_cb_shift(scratch, pos, n);
+                                                    scratch.callback_ids[pos] = app_idx;
+                                                    scratch.callback_ids_len = n + 1u64;
+                                                    0u8
+                                                },
+                                                _ -> 2u8
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            let pos: u64 = ii_cb_lb(scratch, 0u64, n, app_idx);
+                            transition pos < n {
+                                true -> {
+                                    transition scratch.callback_ids[pos] == app_idx {
+                                        true -> 1u8,
+                                        _ -> 2u8
+                                    }
                                 },
                                 _ -> 2u8
                             }
                         }
-                    }
-                },
-                _ -> {
-                    transition n < II_MAX_ITEMS && pos <= n {
-                        true -> {
-                            ii_cb_shift(scratch, pos, n);
-                            scratch.callback_ids[pos] = app_idx;
-                            scratch.callback_ids_len = n + 1u64;
-                            0u8
-                        },
-                        _ -> 2u8
                     }
                 }
             }
@@ -255,7 +339,7 @@ machine ii_seed_existing_callbacks(
 ) -> u8
     requires i <= existing_cb_ids.length
     reaches none
-    terminates?
+    terminates by existing_cb_ids.length - i
 {
     transition i < existing_cb_ids.length {
         true -> {
@@ -281,7 +365,7 @@ machine ii_check_reg_callbacks(
 ) -> u8
     requires i <= end && end <= callbacks.length
     reaches none
-    terminates?
+    terminates by end - i
 {
     transition i < end {
         true -> {
@@ -317,7 +401,7 @@ machine ii_check_registrations(
 ) -> u8
     requires i <= regs.length
     reaches none
-    terminates?
+    terminates by regs.length - i
 {
     transition i < regs.length {
         true -> {
@@ -395,7 +479,7 @@ machine ii_all_calls_matched(
 ) -> u8
     requires n <= II_MAX_ITEMS && i <= n
     reaches none
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true -> {
@@ -416,7 +500,6 @@ public machine ii_validate_installed_interrupts(
     scratch: @mutable InstalledInterruptsScratch
 ) -> u8
     reaches none
-    terminates?
 {
     // Zero-work fast path when a module has no static interrupt installations.
     transition install_calls.length == 0u64 && regs.length == 0u64 {

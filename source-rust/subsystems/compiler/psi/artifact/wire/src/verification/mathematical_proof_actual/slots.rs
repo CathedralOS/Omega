@@ -28,6 +28,91 @@ fn all_distinct_fast<T: Copy + Ord>(values: impl Iterator<Item = T>, scratch: &m
     scratch.windows(2).all(|pair| pair[0] != pair[1])
 }
 
+const DENSE_CARRIER_LIMIT: usize = 65_536;
+
+#[derive(Default)]
+struct CarrierIndex {
+    dense: Vec<bool>,
+    sparse: Vec<u32>,
+}
+
+impl CarrierIndex {
+    fn from_module(module: &TerminalModule) -> Self {
+        let carriers = &module.types.mathematical_carriers;
+        if carriers.is_empty() {
+            return Self::default();
+        }
+        let mut dense_max = 0usize;
+        for row in carriers {
+            let index = row.type_identity.0 as usize;
+            if index < DENSE_CARRIER_LIMIT {
+                dense_max = dense_max.max(index + 1);
+            }
+        }
+        let mut dense = vec![false; dense_max];
+        let mut sparse = Vec::new();
+        for row in carriers {
+            let index = row.type_identity.0 as usize;
+            if index < DENSE_CARRIER_LIMIT {
+                dense[index] = true;
+            } else {
+                sparse.push(row.type_identity.0);
+            }
+        }
+        if sparse.len() > 1 {
+            sparse.sort_unstable();
+            sparse.dedup();
+        }
+        Self { dense, sparse }
+    }
+
+    fn insert(&mut self, id: terminal_psi::TerminalIdentityIndex) -> bool {
+        let index = id.0 as usize;
+        if index < DENSE_CARRIER_LIMIT {
+            if index >= self.dense.len() {
+                self.dense.resize(index + 1, false);
+            }
+            if self.dense[index] {
+                return false;
+            }
+            self.dense[index] = true;
+            true
+        } else if self.sparse.last().is_some_and(|&last| last < id.0) {
+            self.sparse.push(id.0);
+            true
+        } else {
+            match self.sparse.binary_search(&id.0) {
+                Ok(_) => false,
+                Err(slot) => {
+                    self.sparse.insert(slot, id.0);
+                    true
+                }
+            }
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.dense.is_empty() && self.sparse.is_empty()
+    }
+
+    fn contains(&self, id: terminal_psi::TerminalIdentityIndex) -> bool {
+        let index = id.0 as usize;
+        if index < DENSE_CARRIER_LIMIT {
+            self.dense.get(index).copied().unwrap_or(false)
+        } else {
+            self.sparse.binary_search(&id.0).is_ok()
+        }
+    }
+}
+
+fn find_block_by_id(blocks: &[Block], id: semantic_vocabulary::BlockId) -> Option<&Block> {
+    let position = blocks.partition_point(|block| block.id < id);
+    match blocks.get(position) {
+        Some(block) if block.id == id => Some(block),
+        _ => blocks.iter().find(|block| block.id == id),
+    }
+}
+
 pub(crate) struct Slot<'a> {
     pub key: (u64, u64, u8, u64, u64),
     pub target: (u64, u64),
@@ -38,8 +123,8 @@ pub(crate) struct Slot<'a> {
     pub actuals: &'a [ProofTerm],
 }
 
-pub(crate) fn contains_mathematical(
-    module: &TerminalModule,
+fn contains_mathematical_with(
+    carriers: &CarrierIndex,
     term: &ProofTerm,
     caller: &[ErasedProofFormal],
     invocation: &[ErasedProofFormal],
@@ -51,16 +136,16 @@ pub(crate) fn contains_mathematical(
                 return true;
             }
             ProofTerm::Formal { position }
-                if caller.get(*position as usize).is_some_and(|formal| {
-                    has_mathematical(module, std::slice::from_ref(formal))
-                }) =>
+                if caller
+                    .get(*position as usize)
+                    .is_some_and(|formal| carriers.contains(formal.type_identity)) =>
             {
                 return true;
             }
             ProofTerm::InvocationFormal { position }
-                if invocation.get(*position as usize).is_some_and(|formal| {
-                    has_mathematical(module, std::slice::from_ref(formal))
-                }) =>
+                if invocation
+                    .get(*position as usize)
+                    .is_some_and(|formal| carriers.contains(formal.type_identity)) =>
             {
                 return true;
             }
@@ -73,14 +158,24 @@ pub(crate) fn contains_mathematical(
     }
     false
 }
-fn has_mathematical(module: &TerminalModule, formals: &[ErasedProofFormal]) -> bool {
-    formals.iter().any(|formal| {
-        module
-            .types
-            .mathematical_carriers
-            .iter()
-            .any(|carrier| carrier.type_identity == formal.type_identity)
-    })
+
+pub(crate) fn contains_mathematical(
+    module: &TerminalModule,
+    term: &ProofTerm,
+    caller: &[ErasedProofFormal],
+    invocation: &[ErasedProofFormal],
+) -> bool {
+    let carriers = CarrierIndex::from_module(module);
+    contains_mathematical_with(&carriers, term, caller, invocation)
+}
+
+fn has_mathematical_with(carriers: &CarrierIndex, formals: &[ErasedProofFormal]) -> bool {
+    if carriers.is_empty() {
+        return false;
+    }
+    formals
+        .iter()
+        .any(|formal| carriers.contains(formal.type_identity))
 }
 pub(crate) fn same_formals(
     left: &TerminalModule,
@@ -150,22 +245,35 @@ pub(crate) fn bind_slot(
 }
 
 pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
+    let mut carriers = CarrierIndex::default();
     if !module.types.mathematical_carriers.is_empty() {
-        let mut identities = Vec::with_capacity(module.types.mathematical_carriers.len());
         let mut texts = Vec::with_capacity(module.types.mathematical_carriers.len());
+        let mut texts_strictly_inc = true;
+        let mut prev_text: Option<&str> = None;
         for row in &module.types.mathematical_carriers {
-            match identities.binary_search(&row.type_identity) {
-                Ok(_) => return Err(Error::KernelCarrierMismatch),
-                Err(slot) => identities.insert(slot, row.type_identity),
+            if !carriers.insert(row.type_identity) {
+                return Err(Error::KernelCarrierMismatch);
             }
             let text = module
                 .identities
                 .text(row.type_identity)
                 .filter(|text| !text.is_empty())
                 .ok_or(Error::SourceCarrierMismatch)?;
-            match texts.binary_search(&text) {
-                Ok(_) => return Err(Error::SourceCarrierMismatch),
-                Err(slot) => texts.insert(slot, text),
+            if let Some(prev) = prev_text {
+                if text == prev {
+                    return Err(Error::SourceCarrierMismatch);
+                }
+                if text < prev {
+                    texts_strictly_inc = false;
+                }
+            }
+            prev_text = Some(text);
+            texts.push(text);
+        }
+        if !texts_strictly_inc {
+            texts.sort_unstable();
+            if texts.windows(2).any(|pair| pair[0] == pair[1]) {
+                return Err(Error::SourceCarrierMismatch);
             }
         }
     }
@@ -208,22 +316,17 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                     _ => None,
                 };
                 if let Some((kind, callee, actuals)) = direct {
-                    let mut candidates = module
-                        .machines
-                        .iter()
-                        .filter(|machine| machine.id == *callee);
-                    candidates.next().ok_or(Error::SourceCarrierMismatch)?;
-                    if candidates.next().is_some() {
-                        return Err(Error::SourceCarrierMismatch);
-                    }
+                    module
+                        .machine(*callee)
+                        .ok_or(Error::SourceCarrierMismatch)?;
                     let contract = module
                         .invocation_machine_contract(*callee, operation.required_contract)
                         .ok_or(Error::SourceCarrierMismatch)?;
                     let formals = &contract.erased_proof_formals;
-                    if has_mathematical(module, formals)
+                    if has_mathematical_with(&carriers, formals)
                         || actuals.iter().any(|term| {
-                            contains_mathematical(
-                                module,
+                            contains_mathematical_with(
+                                &carriers,
                                 term,
                                 &block.erased_proof_formals,
                                 &owner.contract.erased_proof_formals,
@@ -249,23 +352,18 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                 }
             }
             if let Some(invocation) = block.terminator.module_invocation() {
-                let mut candidates = module
-                    .machines
-                    .iter()
-                    .filter(|machine| machine.id == invocation.callee);
-                candidates.next().ok_or(Error::SourceCarrierMismatch)?;
-                if candidates.next().is_some() {
-                    return Err(Error::SourceCarrierMismatch);
-                }
+                module
+                    .machine(invocation.callee)
+                    .ok_or(Error::SourceCarrierMismatch)?;
                 let contract = module
                     .invocation_machine_contract(invocation.callee, invocation.required_contract)
                     .ok_or(Error::SourceCarrierMismatch)?;
                 let formals = &contract.erased_proof_formals;
                 let actuals = invocation.erased_proof_arguments;
-                if has_mathematical(module, formals)
+                if has_mathematical_with(&carriers, formals)
                     || actuals.iter().any(|term| {
-                        contains_mathematical(
-                            module,
+                        contains_mathematical_with(
+                            &carriers,
                             term,
                             &block.erased_proof_formals,
                             &owner.contract.erased_proof_formals,
@@ -323,16 +421,13 @@ pub(crate) fn collect(module: &TerminalModule) -> Result<Vec<Slot<'_>>, Error> {
                 _ => (0, [None, None]),
             };
             for (kind, edge, target, actuals) in edges[..edge_count].iter().flatten().copied() {
-                let mut candidates = owner.blocks.iter().filter(|block| block.id == target);
-                let destination = candidates.next().ok_or(Error::SourceCarrierMismatch)?;
-                if candidates.next().is_some() {
-                    return Err(Error::SourceCarrierMismatch);
-                }
+                let destination =
+                    find_block_by_id(&owner.blocks, target).ok_or(Error::SourceCarrierMismatch)?;
                 let formals = &destination.erased_proof_formals;
-                if has_mathematical(module, formals)
+                if has_mathematical_with(&carriers, formals)
                     || actuals.iter().any(|term| {
-                        contains_mathematical(
-                            module,
+                        contains_mathematical_with(
+                            &carriers,
                             term,
                             &block.erased_proof_formals,
                             &owner.contract.erased_proof_formals,
@@ -363,25 +458,29 @@ pub(crate) fn bind_rosters(
     actual: &TerminalModule,
     expected: &TerminalModule,
 ) -> Result<(), Error> {
-    for (left, right) in [(actual, expected), (expected, actual)] {
+    let actual_carriers = CarrierIndex::from_module(actual);
+    let expected_carriers = CarrierIndex::from_module(expected);
+    for (left, left_carriers, right) in [
+        (actual, &actual_carriers, expected),
+        (expected, &expected_carriers, actual),
+    ] {
+        if left_carriers.is_empty() {
+            continue;
+        }
         for owner in &left.machines {
-            let math_contract = has_mathematical(left, &owner.contract.erased_proof_formals);
+            let math_contract =
+                has_mathematical_with(left_carriers, &owner.contract.erased_proof_formals);
             let math_blocks = owner
                 .blocks
                 .iter()
-                .filter(|block| has_mathematical(left, &block.erased_proof_formals))
+                .filter(|block| has_mathematical_with(left_carriers, &block.erased_proof_formals))
                 .collect::<Vec<_>>();
             if !math_contract && math_blocks.is_empty() {
                 continue;
             }
-            let mut candidates = right
-                .machines
-                .iter()
-                .filter(|machine| machine.id == owner.id);
-            let other = candidates.next().ok_or(Error::SourceCarrierMismatch)?;
-            if candidates.next().is_some() {
-                return Err(Error::SourceCarrierMismatch);
-            }
+            let other = right
+                .machine(owner.id)
+                .ok_or(Error::SourceCarrierMismatch)?;
             same_declaration(
                 left,
                 owner.declaration.as_ref(),
@@ -397,14 +496,8 @@ pub(crate) fn bind_rosters(
                 )?;
             }
             for block in math_blocks {
-                let mut candidates = other
-                    .blocks
-                    .iter()
-                    .filter(|candidate| candidate.id == block.id);
-                let other = candidates.next().ok_or(Error::SourceCarrierMismatch)?;
-                if candidates.next().is_some() {
-                    return Err(Error::SourceCarrierMismatch);
-                }
+                let other = find_block_by_id(&other.blocks, block.id)
+                    .ok_or(Error::SourceCarrierMismatch)?;
                 same_formals(
                     left,
                     &block.erased_proof_formals,
