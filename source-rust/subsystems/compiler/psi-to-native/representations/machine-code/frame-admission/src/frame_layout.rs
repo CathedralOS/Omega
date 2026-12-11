@@ -563,22 +563,22 @@ fn reconstruct_storage_functions(
             for bucket in &mut modified_by_group {
                 bucket.clear();
             }
-            let mut active_groups = 0usize;
+            let mut active_group_count = 0usize;
             for requirement in &function.modified_units {
-                let pos = unit_groups
+                let unit_group_entry_index = unit_groups
                     .binary_search_by_key(&requirement.unit, |&(unit, _)| unit)
                     .map_err(|_| {
                         NonAuthoritativeCalleeSaveStorageError::UnknownPreservedUnit(
                             requirement.unit,
                         )
                     })?;
-                let bucket = &mut modified_by_group[unit_groups[pos].1];
+                let bucket = &mut modified_by_group[unit_groups[unit_group_entry_index].1];
                 if bucket.is_empty() {
-                    active_groups += 1;
+                    active_group_count += 1;
                 }
                 bucket.push(requirement.clone());
             }
-            let mut slots = Vec::with_capacity(active_groups);
+            let mut slots = Vec::with_capacity(active_group_count);
             let mut extent = 0_u64;
             let mut max_alignment = 1_u64;
             for (group, bucket) in groups.iter().zip(&mut modified_by_group) {
