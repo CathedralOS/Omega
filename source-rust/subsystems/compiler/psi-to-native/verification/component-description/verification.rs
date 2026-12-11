@@ -651,7 +651,7 @@ fn check_outgoing(
     derived_keys.sort_by(|a, b| a.0.cmp(&b.0));
     derived_keys.dedup_by(|a, b| a.0 == b.0);
 
-    let mut sealed: Vec<(String, [u8; 32])> = Vec::new();
+    let mut sealed_by_identity = std::collections::BTreeMap::<String, [u8; 32]>::new();
     for row in &description.outgoing {
         let expected = derived_keys
             .binary_search_by(|((c, id), _)| {
@@ -686,10 +686,7 @@ fn check_outgoing(
                         row.identity.clone(),
                     ));
                 }
-                match sealed.binary_search_by(|(id, _)| id.as_str().cmp(&row.identity)) {
-                    Ok(idx) => sealed[idx].1 = plan_digest,
-                    Err(idx) => sealed.insert(idx, (row.identity.clone(), plan_digest)),
-                }
+                sealed_by_identity.insert(row.identity.clone(), plan_digest);
             }
             (OutgoingAuthorityClass::ServiceCeiling, OutgoingEvidence::ModuleDerived, true) => {}
             (
@@ -735,13 +732,13 @@ fn check_outgoing(
 
     // Each called requirement reads the first boundary-requirement row that
     // names it, so keep only the first evidence per identity.
-    let mut boundary_evidence: Vec<(&str, OutgoingEvidence)> = Vec::new();
+    let mut boundary_evidence_by_identity =
+        std::collections::BTreeMap::<&str, OutgoingEvidence>::new();
     for row in &description.outgoing {
-        if row.class == OutgoingAuthorityClass::BoundaryRequirement
-            && let Err(idx) =
-                boundary_evidence.binary_search_by(|(id, _)| (*id).cmp(row.identity.as_str()))
-        {
-            boundary_evidence.insert(idx, (row.identity.as_str(), row.evidence));
+        if row.class == OutgoingAuthorityClass::BoundaryRequirement {
+            boundary_evidence_by_identity
+                .entry(row.identity.as_str())
+                .or_insert(row.evidence);
         }
     }
     let mut imported: Vec<&str> = description
@@ -749,13 +746,14 @@ fn check_outgoing(
         .iter()
         .map(|slot| slot.requirement_identity.as_str())
         .collect();
-    imported.sort_unstable();
+    if !imported.is_sorted() {
+        imported.sort_unstable();
+    }
     imported.dedup();
     for requirement in &inventory.called_requirement_identities {
-        let ev = boundary_evidence
-            .binary_search_by(|(id, _)| (*id).cmp(requirement.as_str()))
-            .ok()
-            .map(|idx| boundary_evidence[idx].1);
+        let ev = boundary_evidence_by_identity
+            .get(requirement.as_str())
+            .copied();
         match ev {
             Some(OutgoingEvidence::ProviderSealed(_)) => {}
             Some(OutgoingEvidence::ModuleDerived) => {
@@ -772,7 +770,7 @@ fn check_outgoing(
             }
         }
     }
-    Ok(sealed)
+    Ok(sealed_by_identity.into_iter().collect())
 }
 
 fn check_providers(
@@ -788,16 +786,13 @@ fn check_providers(
         .collect();
     called.sort_unstable();
     called.dedup();
-    let mut claimed: Vec<&str> = Vec::new();
-    let mut plan_digests: Vec<[u8; 32]> = Vec::with_capacity(description.providers.len());
+    let mut claimed_requirements = std::collections::BTreeSet::<&str>::new();
+    let mut seen_plan_digests = std::collections::BTreeSet::<[u8; 32]>::new();
     for provider in &description.providers {
-        match plan_digests.binary_search(&provider.plan_digest) {
-            Ok(_) => {
-                return Err(ComponentVerificationRejection::InconsistentProviderClosure(
-                    "two retained providers share one plan digest",
-                ));
-            }
-            Err(idx) => plan_digests.insert(idx, provider.plan_digest),
+        if !seen_plan_digests.insert(provider.plan_digest) {
+            return Err(ComponentVerificationRejection::InconsistentProviderClosure(
+                "two retained providers share one plan digest",
+            ));
         }
         if provider.plan_digest == [0; 32] {
             return Err(ComponentVerificationRejection::InconsistentProviderClosure(
@@ -854,13 +849,10 @@ fn check_providers(
                     requirement.to_owned(),
                 ));
             }
-            match claimed.binary_search(&requirement) {
-                Ok(_) => {
-                    return Err(ComponentVerificationRejection::InconsistentProviderClosure(
-                        "two providers claim the same requirement",
-                    ));
-                }
-                Err(idx) => claimed.insert(idx, requirement),
+            if !claimed_requirements.insert(requirement) {
+                return Err(ComponentVerificationRejection::InconsistentProviderClosure(
+                    "two providers claim the same requirement",
+                ));
             }
         }
     }

@@ -194,7 +194,7 @@ pub(crate) struct SelectedPolicies<'program, 'artifact, 'analyses> {
     requests: Vec<(TerminalIdentityIndex, &'artifact CallingPolicyInstance)>,
     provider_reach: psi_provider_selections::logical_reach::ProviderReach<'artifact>,
     empty_providers: Option<psi_provider_selections::AdmittedProviderSelections>,
-    evaluated: Vec<((usize, CallingSignatureId), BoundaryCallingApplication)>,
+    evaluated: std::collections::BTreeMap<(usize, CallingSignatureId), BoundaryCallingApplication>,
 }
 
 impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'analyses> {
@@ -230,7 +230,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
                 artifact.view().identity(),
             ),
             empty_providers: None,
-            evaluated: Vec::new(),
+            evaluated: std::collections::BTreeMap::new(),
         })
     }
 
@@ -239,12 +239,9 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
         index: usize,
         signature: CallingSignatureId,
     ) -> Result<BoundaryCallingApplication, Vec<Diagnostic>> {
-        let cache_key = (index, signature);
-        if let Ok(pos) = self
-            .evaluated
-            .binary_search_by_key(&cache_key, |&(key, _)| key)
-        {
-            return Ok(self.evaluated[pos].1.clone());
+        let evaluation_key = (index, signature);
+        if let Some(existing) = self.evaluated.get(&evaluation_key) {
+            return Ok(existing.clone());
         }
         let (declaration, instance) = self.requests[index];
         let artifact = &self.calling.artifact;
@@ -296,13 +293,7 @@ impl<'program, 'artifact, 'analyses> SelectedPolicies<'program, 'artifact, 'anal
             .calling
             .evaluate(analysis, instance, self.profile, signature, &[], admission)
             .map_err(refuse_policy)?;
-        match self
-            .evaluated
-            .binary_search_by_key(&cache_key, |&(key, _)| key)
-        {
-            Ok(pos) => self.evaluated[pos].1 = application.clone(),
-            Err(pos) => self.evaluated.insert(pos, (cache_key, application.clone())),
-        }
+        self.evaluated.insert(evaluation_key, application.clone());
         Ok(application)
     }
 
