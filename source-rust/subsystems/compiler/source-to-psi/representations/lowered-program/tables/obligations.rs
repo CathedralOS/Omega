@@ -430,7 +430,9 @@ fn parameter_inputs(
         for (parent, range) in child_ranges.iter().enumerate() {
             reverse.extend(children[range.clone()].iter().map(|child| (*child, parent)));
         }
-        reverse.sort_unstable();
+        if reverse.len() > 1 {
+            reverse.sort_unstable();
+        }
         let mut reverse_ranges = Vec::with_capacity(catalog.len());
         let mut cursor = 0;
         for child in 0..catalog.len() {
@@ -460,6 +462,7 @@ fn parameter_inputs(
     // cost one catalog traversal for the entire module; epochs deduplicate
     // the remaining selected branches without clearing a catalog per owner.
     let mut output = Vec::with_capacity(module.machines.len());
+    let mut inputs = Vec::new();
     let applications = &module.scalars.scalar_applications;
     let has_dependent_layouts = !seeds.is_empty()
         && applications.declarations().iter().any(|row| {
@@ -537,13 +540,23 @@ fn parameter_inputs(
             }
         }
         if symbolic.is_empty() {
-            for root in &roots {
-                width_type_index(*root, &catalog, &referents, machine.id)?;
+            let mut last_root = None;
+            for &root in &roots {
+                if last_root == Some(root) {
+                    continue;
+                }
+                last_root = Some(root);
+                width_type_index(root, &catalog, &referents, machine.id)?;
             }
         } else {
             pending.clear();
-            for root in &roots {
-                if let Some(index) = width_type_index(*root, &catalog, &referents, machine.id)?
+            let mut last_root = None;
+            for &root in &roots {
+                if last_root == Some(root) {
+                    continue;
+                }
+                last_root = Some(root);
+                if let Some(index) = width_type_index(root, &catalog, &referents, machine.id)?
                     && symbolic[index]
                 {
                     pending.push(index);
@@ -561,19 +574,25 @@ fn parameter_inputs(
                     children[child_ranges[index].clone()]
                         .iter()
                         .copied()
-                        .filter(|child| symbolic[*child]),
+                        .filter(|child| symbolic[*child] && visited[*child] != epoch),
                 );
             }
         }
         if !widths.is_empty() {
-            widths.sort_unstable();
-            widths.dedup();
-            let mut inputs = machine
-                .parameters
-                .iter()
-                .map(|value| (value.id, value.scalar_type))
-                .collect::<Vec<_>>();
-            inputs.sort_unstable_by_key(|(value, _)| *value);
+            if widths.len() > 1 {
+                widths.sort_unstable();
+                widths.dedup();
+            }
+            inputs.clear();
+            inputs.extend(
+                machine
+                    .parameters
+                    .iter()
+                    .map(|value| (value.id, value.scalar_type)),
+            );
+            if inputs.len() > 1 && !inputs.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+                inputs.sort_unstable_by_key(|(value, _)| *value);
+            }
             let carrier = ScalarType::Integer(
                 IntegerType::new(IntegerSign::Unsigned, 64).expect("u64 is a carrier"),
             );
@@ -655,6 +674,13 @@ fn width_type_index(
     referents: &[semantic_vocabulary::StructuralTypeId],
     owner: semantic_vocabulary::MachineId,
 ) -> Result<Option<usize>, (semantic_vocabulary::MachineId, &'static str)> {
+    if let Ok(direct) = usize::try_from(identity.get() - 1)
+        && catalog
+            .get(direct)
+            .is_some_and(|declaration| declaration.id == identity)
+    {
+        return Ok(Some(direct));
+    }
     match catalog.binary_search_by_key(&identity, |declaration| declaration.id) {
         Ok(index) => Ok(Some(index)),
         // Abstract referents have no numeric type.

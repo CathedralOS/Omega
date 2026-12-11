@@ -1,0 +1,409 @@
+// Pure-Omega port of lowered-program dependent integer-width and array-extent
+// parameter inventory: dense direct-index catalog lookup, reverse symbolic
+// reachability closure, epoch-deduplicated machine traversal, owner checks,
+// and carrier validation.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/lowered-program/tables/obligations.rs`
+
+public const LOOKUP_MISSING: u8 = 0u8;
+public const LOOKUP_CATALOG: u8 = 1u8;
+public const LOOKUP_REFERENT: u8 = 2u8;
+
+public const INVENTORY_OK: u8 = 0u8;
+public const INVENTORY_MISSING_TYPE: u8 = 1u8;
+public const INVENTORY_FOREIGN_OWNER: u8 = 2u8;
+public const INVENTORY_UNDECLARED_INPUT: u8 = 3u8;
+public const INVENTORY_INVALID_CARRIER: u8 = 4u8;
+
+public data CatalogLookup [copy] {
+    kind: u8;
+    index: u64;
+}
+
+public data TypeEdge [copy] {
+    parent: u64;
+    child: u64;
+}
+
+public data WidthSeed [copy] {
+    type_index: u64;
+    owner_machine: u64;
+    value_id: u64;
+}
+
+public data ScalarInputCarrier [copy] {
+    value_id: u64;
+    is_unsigned: bool;
+    is_address: bool;
+    bits: u16;
+}
+
+public data MachineInventoryResult [copy] {
+    status: u8;
+    collected_count: u64;
+}
+
+// 1:1 port of `width_type_index`: O(1) direct-index fast path for dense
+// 1-based structural type IDs, falling back to binary search on sparse sorted
+// catalogs and sorted referent IDs.
+public machine lookup_width_type(
+    identity: u64,
+    catalog_ids: @[u64],
+    referent_ids: @[u64]
+) -> CatalogLookup
+    reaches none
+{
+    match identity > 0u64 {
+        true -> {
+            let direct: u64 = identity - 1u64;
+            match direct < catalog_ids.length && catalog_ids[direct] == identity {
+                true -> CatalogLookup { kind: LOOKUP_CATALOG, index: direct },
+                false -> search_sparse(identity, catalog_ids, referent_ids)
+            }
+        },
+        false -> search_sparse(identity, catalog_ids, referent_ids)
+    }
+
+    machine binary_search_u64(
+        haystack: @[u64],
+        needle: u64,
+        lo: u64,
+        len: u64
+    ) -> u64
+        requires lo <= haystack.length
+        requires len <= haystack.length - lo
+        reaches none
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> haystack.length,
+            false -> {
+                let half: u64 = len / 2u64;
+                let rem: u64 = len - half;
+                match half < len && half <= haystack.length - lo {
+                    false -> haystack.length,
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let val: u64 = haystack[mid];
+                        match val == needle {
+                            true -> mid,
+                            false ->
+                                match val < needle {
+                                    true ->
+                                        match rem >= 1u64 {
+                                            false -> haystack.length,
+                                            true -> {
+                                                let right_lo: u64 = mid + 1u64;
+                                                let right_len: u64 = rem - 1u64;
+                                                match right_lo <= haystack.length && right_len <= haystack.length - right_lo {
+                                                    true -> binary_search_u64(haystack, needle, right_lo, right_len),
+                                                    false -> haystack.length
+                                                }
+                                            }
+                                        },
+                                    false -> binary_search_u64(haystack, needle, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine search_sparse(
+        id: u64,
+        cat: @[u64],
+        refs: @[u64]
+    ) -> CatalogLookup
+        reaches none
+    {
+        let pos: u64 = binary_search_u64(cat, id, 0u64, cat.length);
+        match pos < cat.length {
+            true -> CatalogLookup { kind: LOOKUP_CATALOG, index: pos },
+            false -> {
+                let ref_pos: u64 = binary_search_u64(refs, id, 0u64, refs.length);
+                match ref_pos < refs.length {
+                    true -> CatalogLookup { kind: LOOKUP_REFERENT, index: ref_pos },
+                    false -> CatalogLookup { kind: LOOKUP_MISSING, index: 0u64 }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of reverse symbolic propagation in `parameter_inputs`: marks every
+// structural type index that owns a seed directly or reaches one through
+// `edges` (including zero-sized arrays and nested references).
+public machine propagate_symbolic_reachability(
+    seeds: @[WidthSeed],
+    edges: @[TypeEdge],
+    symbolic: @mutable [bool]
+) -> bool
+    reaches none
+{
+    let seeded: bool = mark_seeds(seeds, symbolic, 0u64, false);
+    match seeded {
+        false -> false,
+        true -> {
+            let max_passes: u64 = symbolic.length;
+            propagate_loop(edges, symbolic, max_passes);
+            true
+        }
+    }
+
+    machine mark_seeds(
+        ss: @[WidthSeed],
+        sym: @mutable [bool],
+        idx: u64,
+        any_marked: bool
+    ) -> bool
+        requires idx <= ss.length
+        reaches none
+        terminates by ss.length - idx
+    {
+        match idx < ss.length {
+            false -> any_marked,
+            true -> {
+                let ti: u64 = ss[idx].type_index;
+                match ti < sym.length {
+                    true -> {
+                        sym[ti] = true;
+                        mark_seeds(ss, sym, idx + 1u64, true)
+                    },
+                    false -> mark_seeds(ss, sym, idx + 1u64, any_marked)
+                }
+            }
+        }
+    }
+
+    machine one_reverse_pass(
+        es: @[TypeEdge],
+        sym: @mutable [bool],
+        idx: u64,
+        changed: bool
+    ) -> bool
+        requires idx <= es.length
+        reaches none
+        terminates by es.length - idx
+    {
+        match idx < es.length {
+            false -> changed,
+            true -> {
+                let edge: TypeEdge = es[idx];
+                match edge.parent < sym.length && edge.child < sym.length && sym[edge.child] && !sym[edge.parent] {
+                    true -> {
+                        sym[edge.parent] = true;
+                        one_reverse_pass(es, sym, idx + 1u64, true)
+                    },
+                    false -> one_reverse_pass(es, sym, idx + 1u64, changed)
+                }
+            }
+        }
+    }
+
+    machine propagate_loop(
+        es: @[TypeEdge],
+        sym: @mutable [bool],
+        remaining: u64
+    )
+        reaches none
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {
+            },
+            false ->
+                match one_reverse_pass(es, sym, 0u64, false) {
+                    false -> {
+                    },
+                    true -> propagate_loop(es, sym, remaining - 1u64)
+                }
+        }
+    }
+}
+
+// 1:1 port of per-machine width/extent validation in `parameter_inputs`:
+// validates every root type exists in `catalog_ids`/`referent_ids`, traverses
+// only symbolic branches using `visited_epoch == epoch`, rejects foreign width
+// owners, and validates carrier rules (exact u64 for integer widths, unsigned
+// non-address <= 64 bits for array extents).
+public machine verify_machine_width_inputs(
+    machine_id: u64,
+    epoch: u64,
+    extents: bool,
+    catalog_ids: @[u64],
+    referent_ids: @[u64],
+    symbolic: @[bool],
+    edges: @[TypeEdge],
+    seeds: @[WidthSeed],
+    roots: @[u64],
+    declared_inputs: @[ScalarInputCarrier],
+    visited_epoch: @mutable [u64]
+) -> MachineInventoryResult
+    requires catalog_ids.length == symbolic.length
+    requires catalog_ids.length == visited_epoch.length
+    reaches none
+{
+    match mark_roots(roots, catalog_ids, referent_ids, symbolic, visited_epoch, epoch, 0u64) {
+        false -> MachineInventoryResult { status: INVENTORY_MISSING_TYPE, collected_count: 0u64 },
+        true -> {
+            let max_passes: u64 = visited_epoch.length;
+            expand_symbolic(edges, symbolic, visited_epoch, epoch, max_passes);
+            check_seeds(seeds, visited_epoch, epoch, machine_id, extents, declared_inputs, 0u64, 0u64)
+        }
+    }
+
+    machine mark_roots(
+        rs: @[u64],
+        cat: @[u64],
+        refs: @[u64],
+        sym: @[bool],
+        vis: @mutable [u64],
+        ep: u64,
+        idx: u64
+    ) -> bool
+        requires cat.length == sym.length
+        requires cat.length == vis.length
+        requires idx <= rs.length
+        reaches none
+        terminates by rs.length - idx
+    {
+        match idx < rs.length {
+            false -> true,
+            true -> {
+                let found: CatalogLookup = lookup_width_type(rs[idx], cat, refs);
+                match found.kind == LOOKUP_MISSING {
+                    true -> false,
+                    false -> {
+                        match found.kind == LOOKUP_CATALOG && found.index < vis.length && sym[found.index] {
+                            true -> {
+                                vis[found.index] = ep;
+                            },
+                            false -> {
+                            }
+                        };
+                        mark_roots(rs, cat, refs, sym, vis, ep, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine expand_pass(
+        es: @[TypeEdge],
+        sym: @[bool],
+        vis: @mutable [u64],
+        ep: u64,
+        idx: u64,
+        changed: bool
+    ) -> bool
+        requires sym.length == vis.length
+        requires idx <= es.length
+        reaches none
+        terminates by es.length - idx
+    {
+        match idx < es.length {
+            false -> changed,
+            true -> {
+                let e: TypeEdge = es[idx];
+                match e.parent < vis.length && e.child < vis.length && vis[e.parent] == ep && sym[e.child] && vis[e.child] != ep {
+                    true -> {
+                        vis[e.child] = ep;
+                        expand_pass(es, sym, vis, ep, idx + 1u64, true)
+                    },
+                    false -> expand_pass(es, sym, vis, ep, idx + 1u64, changed)
+                }
+            }
+        }
+    }
+
+    machine expand_symbolic(
+        es: @[TypeEdge],
+        sym: @[bool],
+        vis: @mutable [u64],
+        ep: u64,
+        remaining: u64
+    )
+        requires sym.length == vis.length
+        reaches none
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> {
+            },
+            false ->
+                match expand_pass(es, sym, vis, ep, 0u64, false) {
+                    false -> {
+                    },
+                    true -> expand_symbolic(es, sym, vis, ep, remaining - 1u64)
+                }
+        }
+    }
+
+    machine find_input(
+        ins: @[ScalarInputCarrier],
+        target_id: u64,
+        idx: u64
+    ) -> u64
+        requires idx <= ins.length
+        reaches none
+        terminates by ins.length - idx
+    {
+        match idx < ins.length {
+            false -> ins.length,
+            true ->
+                match ins[idx].value_id == target_id {
+                    true -> idx,
+                    false -> find_input(ins, target_id, idx + 1u64)
+                }
+        }
+    }
+
+    machine check_seeds(
+        ss: @[WidthSeed],
+        vis: @[u64],
+        ep: u64,
+        owner: u64,
+        is_extents: bool,
+        ins: @[ScalarInputCarrier],
+        idx: u64,
+        count: u64
+    ) -> MachineInventoryResult
+        requires idx <= ss.length
+        requires count <= idx
+        reaches none
+        terminates by ss.length - idx
+    {
+        match idx < ss.length {
+            false -> MachineInventoryResult { status: INVENTORY_OK, collected_count: count },
+            true -> {
+                let seed: WidthSeed = ss[idx];
+                match seed.type_index < vis.length && vis[seed.type_index] == ep {
+                    false -> check_seeds(ss, vis, ep, owner, is_extents, ins, idx + 1u64, count),
+                    true ->
+                        match seed.owner_machine == owner {
+                            false -> MachineInventoryResult { status: INVENTORY_FOREIGN_OWNER, collected_count: 0u64 },
+                            true -> {
+                                let pos: u64 = find_input(ins, seed.value_id, 0u64);
+                                match pos < ins.length {
+                                    false -> MachineInventoryResult { status: INVENTORY_UNDECLARED_INPUT, collected_count: 0u64 },
+                                    true -> {
+                                        let carrier: ScalarInputCarrier = ins[pos];
+                                        let valid: bool = match is_extents {
+                                            true -> !carrier.is_address && carrier.is_unsigned && carrier.bits <= 64u16,
+                                            false -> !carrier.is_address && carrier.is_unsigned && carrier.bits == 64u16
+                                        };
+                                        match valid {
+                                            false -> MachineInventoryResult { status: INVENTORY_INVALID_CARRIER, collected_count: 0u64 },
+                                            true -> check_seeds(ss, vis, ep, owner, is_extents, ins, idx + 1u64, count + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}

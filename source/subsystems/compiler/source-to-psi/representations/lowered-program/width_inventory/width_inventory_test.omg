@@ -1,0 +1,135 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/lowered-program/width_inventory/`.
+
+use width_inventory.omg as wi;
+
+public trait WidthInventoryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_dense_and_sparse_catalog_lookups()
+    satisfies WidthInventoryTests::run
+    crashes? Trap
+    terminates?
+{
+    let dense: [u64; 3] = [1u64, 2u64, 3u64];
+    let sparse: [u64; 3] = [1000000u64, 2000000u64, 3000000u64];
+    let refs: [u64; 1] = [5000000u64];
+
+    let d_hit: |wi|::CatalogLookup = |wi|::lookup_width_type(2u64, @dense[..], @refs[..]);
+    require_true(d_hit.kind == |wi|::LOOKUP_CATALOG && d_hit.index == 1u64);
+
+    let s_hit: |wi|::CatalogLookup = |wi|::lookup_width_type(3000000u64, @sparse[..], @refs[..]);
+    require_true(s_hit.kind == |wi|::LOOKUP_CATALOG && s_hit.index == 2u64);
+
+    let r_hit: |wi|::CatalogLookup = |wi|::lookup_width_type(5000000u64, @sparse[..], @refs[..]);
+    require_true(r_hit.kind == |wi|::LOOKUP_REFERENT && r_hit.index == 0u64);
+
+    let miss: |wi|::CatalogLookup = |wi|::lookup_width_type(9999999u64, @sparse[..], @refs[..]);
+    require_true(miss.kind == |wi|::LOOKUP_MISSING);
+}
+
+machine test_symbolic_propagation_owner_check_and_carriers()
+    satisfies WidthInventoryTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors `zero_array_headers_retain_the_width_owner_through_shared_types`:
+    // type 0 (id 1_000_000) holds symbolic width owned by machine 1, value 1.
+    // type 1 (id 2_000_000) is FixedArray<0>(element = 0).
+    // type 2 (id 3_000_000) is Ref(referent = 1).
+    let catalog: [u64; 3] = [1000000u64, 2000000u64, 3000000u64];
+    let empty_refs: [u64; 0] = [];
+    let edges: [|wi|::TypeEdge; 2] = [
+        |wi|::TypeEdge { parent: 1u64, child: 0u64 },
+        |wi|::TypeEdge { parent: 2u64, child: 1u64 }
+    ];
+    let seeds: [|wi|::WidthSeed; 1] = [|wi|::WidthSeed { type_index: 0u64, owner_machine: 1u64, value_id: 1u64 }];
+    mutable symbolic: [bool; 3] = [false, false, false];
+    require_true(|wi|::propagate_symbolic_reachability(@seeds[..], @edges[..], @mutable symbolic[..]));
+    require_true(symbolic[0u64] && symbolic[1u64] && symbolic[2u64]);
+
+    let roots: [u64; 1] = [3000000u64];
+    let u64_input: [|wi|::ScalarInputCarrier; 1] = [|wi|::ScalarInputCarrier { value_id: 1u64, is_unsigned: true, is_address: false, bits: 64u16 }];
+    let u32_input: [|wi|::ScalarInputCarrier; 1] = [|wi|::ScalarInputCarrier { value_id: 1u64, is_unsigned: true, is_address: false, bits: 32u16 }];
+    mutable visited: [u64; 3] = [0u64, 0u64, 0u64];
+
+    // Machine 1 with exact u64 carrier passes integer-width inventory.
+    let m1: |wi|::MachineInventoryResult = |wi|::verify_machine_width_inputs(
+        1u64,
+        1u64,
+        false,
+        @catalog[..],
+        @empty_refs[..],
+        @symbolic[..],
+        @edges[..],
+        @seeds[..],
+        @roots[..],
+        @u64_input[..],
+        @mutable visited[..]
+    );
+    require_true(m1.status == |wi|::INVENTORY_OK && m1.collected_count == 1u64);
+
+    // Machine 2 referencing machine 1's shared symbolic type fails closed (foreign owner).
+    let m2: |wi|::MachineInventoryResult = |wi|::verify_machine_width_inputs(
+        2u64,
+        2u64,
+        false,
+        @catalog[..],
+        @empty_refs[..],
+        @symbolic[..],
+        @edges[..],
+        @seeds[..],
+        @roots[..],
+        @u64_input[..],
+        @mutable visited[..]
+    );
+    require_true(m2.status == |wi|::INVENTORY_FOREIGN_OWNER);
+
+    // u32 carrier is rejected for integer widths (exact u64 required) but accepted for array extents.
+    let bad_width: |wi|::MachineInventoryResult = |wi|::verify_machine_width_inputs(
+        1u64,
+        3u64,
+        false,
+        @catalog[..],
+        @empty_refs[..],
+        @symbolic[..],
+        @edges[..],
+        @seeds[..],
+        @roots[..],
+        @u32_input[..],
+        @mutable visited[..]
+    );
+    require_true(bad_width.status == |wi|::INVENTORY_INVALID_CARRIER);
+
+    let ok_extent: |wi|::MachineInventoryResult = |wi|::verify_machine_width_inputs(
+        1u64,
+        4u64,
+        true,
+        @catalog[..],
+        @empty_refs[..],
+        @symbolic[..],
+        @edges[..],
+        @seeds[..],
+        @roots[..],
+        @u32_input[..],
+        @mutable visited[..]
+    );
+    require_true(ok_extent.status == |wi|::INVENTORY_OK && ok_extent.collected_count == 1u64);
+}

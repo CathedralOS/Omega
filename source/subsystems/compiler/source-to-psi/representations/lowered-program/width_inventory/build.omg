@@ -1,0 +1,8 @@
+use width_inventory_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lowered_program_width_inventory" };
+    _ = builder.tests.group::<|tests|::WidthInventoryTests::run>();
+}
