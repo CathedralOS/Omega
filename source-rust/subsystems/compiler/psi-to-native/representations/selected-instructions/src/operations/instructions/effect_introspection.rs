@@ -469,6 +469,13 @@ impl SelectedInstructionKind {
             | Self::PackedNarrowI16x16ToU8x32Reg
             | Self::PackedSraI16x16Reg { .. }
             | Self::PackedSraI32x8Reg { .. }
+            | Self::PackedMinI32x8Reg
+            | Self::PackedMaxI32x8Reg
+            | Self::PackedSrlI32x8Reg { .. }
+            | Self::PackedPermuteVarI32x8Reg
+            | Self::PackedMinI16x16Reg
+            | Self::PackedMaxI16x16Reg
+            | Self::PackedSllI16x16Reg { .. }
             | Self::PackedWidenU8x16ToI16x16Reg
             | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedAddU8x32Reg
@@ -1404,6 +1411,13 @@ impl SelectedInstructionKind {
             | Self::PackedNarrowI16x16ToU8x32Reg
             | Self::PackedSraI16x16Reg { .. }
             | Self::PackedSraI32x8Reg { .. }
+            | Self::PackedMinI32x8Reg
+            | Self::PackedMaxI32x8Reg
+            | Self::PackedSrlI32x8Reg { .. }
+            | Self::PackedPermuteVarI32x8Reg
+            | Self::PackedMinI16x16Reg
+            | Self::PackedMaxI16x16Reg
+            | Self::PackedSllI16x16Reg { .. }
             | Self::PackedWidenU8x16ToI16x16Reg
             | Self::PackedWidenI16x8ToI32x8Reg
             | Self::PackedAddU8x32Reg

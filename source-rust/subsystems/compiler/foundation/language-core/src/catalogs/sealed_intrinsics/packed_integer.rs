@@ -266,6 +266,18 @@ pub enum PackedIntegerPrimitive {
     UnpackHighBytesInLanesU8x32,
     UnpackLowWordsInLanesU8x32,
     UnpackHighWordsInLanesU8x32,
+    MinI32x8,
+    MaxI32x8,
+    BitAndI32x8,
+    BitOrI32x8,
+    ShiftRightLogicalI32x8,
+    PermuteVarI32x8,
+    BitcastI32x8ToU8x32,
+    MinI16x16,
+    MaxI16x16,
+    BitOrI16x16,
+    ShiftLeftI16x16,
+    BitcastI16x16ToU8x32,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -288,7 +300,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 263] = [
+    pub const ALL: [Self; 275] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -552,6 +564,18 @@ impl PackedIntegerPrimitive {
         Self::UnpackHighBytesInLanesU8x32,
         Self::UnpackLowWordsInLanesU8x32,
         Self::UnpackHighWordsInLanesU8x32,
+        Self::MinI32x8,
+        Self::MaxI32x8,
+        Self::BitAndI32x8,
+        Self::BitOrI32x8,
+        Self::ShiftRightLogicalI32x8,
+        Self::PermuteVarI32x8,
+        Self::BitcastI32x8ToU8x32,
+        Self::MinI16x16,
+        Self::MaxI16x16,
+        Self::BitOrI16x16,
+        Self::ShiftLeftI16x16,
+        Self::BitcastI16x16ToU8x32,
     ];
 
     packed_integer_mnemonics! {
@@ -821,6 +845,18 @@ impl PackedIntegerPrimitive {
             Self::UnpackHighBytesInLanesU8x32 => "vpunpckhbw_u8x32",
             Self::UnpackLowWordsInLanesU8x32 => "vpunpcklwd_u8x32",
             Self::UnpackHighWordsInLanesU8x32 => "vpunpckhwd_u8x32",
+            Self::MinI32x8 => "vpminsd_i32x8",
+            Self::MaxI32x8 => "vpmaxsd_i32x8",
+            Self::BitAndI32x8 => "vpand_i32x8",
+            Self::BitOrI32x8 => "vpor_i32x8",
+            Self::ShiftRightLogicalI32x8 => "vpsrld_i32x8",
+            Self::PermuteVarI32x8 => "vpermd_i32x8",
+            Self::BitcastI32x8ToU8x32 => "bitcast_i32x8_to_u8x32",
+            Self::MinI16x16 => "vpminsw_i16x16",
+            Self::MaxI16x16 => "vpmaxsw_i16x16",
+            Self::BitOrI16x16 => "vpor_i16x16",
+            Self::ShiftLeftI16x16 => "vpsllw_i16x16",
+            Self::BitcastI16x16ToU8x32 => "bitcast_i16x16_to_u8x32",
     }
 
     pub fn inputs(self) -> usize {
@@ -982,7 +1018,15 @@ impl PackedIntegerPrimitive {
             | Self::UnpackLowBytesInLanesU8x32
             | Self::UnpackHighBytesInLanesU8x32
             | Self::UnpackLowWordsInLanesU8x32
-            | Self::UnpackHighWordsInLanesU8x32 => 2,
+            | Self::UnpackHighWordsInLanesU8x32
+            | Self::MinI32x8
+            | Self::MaxI32x8
+            | Self::BitAndI32x8
+            | Self::BitOrI32x8
+            | Self::PermuteVarI32x8
+            | Self::MinI16x16
+            | Self::MaxI16x16
+            | Self::BitOrI16x16 => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::FmaF64x2
@@ -1087,7 +1131,11 @@ impl PackedIntegerPrimitive {
             | Self::LoadLeF32x4
             | Self::StoreLeF32x4
             | Self::LoadLeF64x2
-            | Self::StoreLeF64x2 => 1,
+            | Self::StoreLeF64x2
+            | Self::ShiftRightLogicalI32x8
+            | Self::BitcastI32x8ToU8x32
+            | Self::ShiftLeftI16x16
+            | Self::BitcastI16x16ToU8x32 => 1,
         }
     }
 
@@ -1113,7 +1161,9 @@ impl PackedIntegerPrimitive {
             | Self::RoundingShiftRightNarrowU16x8ToU8x8UnsignedSaturating
             | Self::RoundingShiftRightNarrowI16x8ToU8x8UnsignedSaturating
             | Self::ShiftRightI16x16
-            | Self::ShiftRightI32x8 => 1,
+            | Self::ShiftRightI32x8
+            | Self::ShiftRightLogicalI32x8
+            | Self::ShiftLeftI16x16 => 1,
             _ => 0,
         }
     }

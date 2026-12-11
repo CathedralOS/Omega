@@ -2871,7 +2871,15 @@ fn packed_binary_lanes(
         | UnpackLowBytesInLanesU8x32
         | UnpackHighBytesInLanesU8x32
         | UnpackLowWordsInLanesU8x32
-        | UnpackHighWordsInLanesU8x32 => {
+        | UnpackHighWordsInLanesU8x32
+        | MinI32x8
+        | MaxI32x8
+        | BitAndI32x8
+        | BitOrI32x8
+        | PermuteVarI32x8
+        | MinI16x16
+        | MaxI16x16
+        | BitOrI16x16 => {
             return Err(malformed());
         }
     })
@@ -2985,6 +2993,10 @@ fn packed_unary_lanes(
         | WidenLowInLanesU8x32ToI16x16
         | WidenHighInLanesU8x32ToI16x16
         | LowHalfU8x32
-        | HighHalfU8x32 => return Err(malformed()),
+        | HighHalfU8x32
+        | ShiftRightLogicalI32x8 { .. }
+        | BitcastI32x8ToU8x32
+        | ShiftLeftI16x16 { .. }
+        | BitcastI16x16ToU8x32 => return Err(malformed()),
     })
 }

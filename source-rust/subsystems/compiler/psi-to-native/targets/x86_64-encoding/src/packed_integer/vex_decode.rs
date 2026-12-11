@@ -413,6 +413,60 @@ impl Instruction {
                             tail,
                         )
                     }
+                    (1, 1, false, 0x72) if reg == 2 => {
+                        let (&count, tail) = after_modrm.split_first()?;
+                        if count >= 32 {
+                            return None;
+                        }
+                        (
+                            Self::VpsrldImmYmm {
+                                destination_ymm: vvvv,
+                                source_ymm: rm,
+                                count,
+                            },
+                            tail,
+                        )
+                    }
+                    (2, 1, false, 0x39) => (
+                        Self::VpminsdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x3d) => (
+                        Self::VpmaxsdYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (2, 1, false, 0x36) => (
+                        Self::VpermdYmm {
+                            destination_ymm: reg,
+                            indices_ymm: vvvv,
+                            values_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xea) => (
+                        Self::VpminswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
+                    (1, 1, false, 0xee) => (
+                        Self::VpmaxswYmm {
+                            destination_ymm: reg,
+                            left_ymm: vvvv,
+                            right_ymm: rm,
+                        },
+                        after_modrm,
+                    ),
                     (2, 1, false, 0x30) if vvvv == 0 => (
                         Self::VpmovzxbwYmm {
                             destination_ymm: reg,

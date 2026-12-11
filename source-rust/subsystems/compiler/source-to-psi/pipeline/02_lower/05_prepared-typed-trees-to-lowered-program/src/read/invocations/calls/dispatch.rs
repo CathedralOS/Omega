@@ -101,6 +101,7 @@ impl<'t> Program<'t> {
                             | PackedIntegerPrimitive::ShiftLeftI32x4
                             | PackedIntegerPrimitive::ShiftRightLogicalI32x4
                             | PackedIntegerPrimitive::ShiftRightI32x8
+                            | PackedIntegerPrimitive::ShiftRightLogicalI32x8
                     ) {
                         32
                     } else if matches!(
@@ -316,6 +317,52 @@ impl<'t> Program<'t> {
                     count: shift_count("packed shift")?,
                 },
             ),
+            PackedIntegerPrimitive::ShiftRightLogicalI32x8 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 {
+                        count: shift_count("packed shift")?,
+                    },
+                )
+            }
+            PackedIntegerPrimitive::BitcastI32x8ToU8x32 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::BitcastI32x8ToU8x32,
+                )
+            }
+            PackedIntegerPrimitive::MinI32x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::MinI32x8,
+            ),
+            PackedIntegerPrimitive::MaxI32x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::MaxI32x8,
+            ),
+            PackedIntegerPrimitive::BitAndI32x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitAndI32x8,
+            ),
+            PackedIntegerPrimitive::BitOrI32x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitOrI32x8,
+            ),
+            PackedIntegerPrimitive::PermuteVarI32x8 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::PermuteVarI32x8,
+            ),
+            PackedIntegerPrimitive::MinI16x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::MinI16x16,
+            ),
+            PackedIntegerPrimitive::MaxI16x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::MaxI16x16,
+            ),
+            PackedIntegerPrimitive::BitOrI16x16 => crate::body::PackedIntegerOperation::Binary(
+                PackedIntegerBinaryOperation::BitOrI16x16,
+            ),
+            PackedIntegerPrimitive::ShiftLeftI16x16 => crate::body::PackedIntegerOperation::Unary(
+                PackedIntegerUnaryOperation::ShiftLeftI16x16 {
+                    count: shift_count("packed shift")?,
+                },
+            ),
+            PackedIntegerPrimitive::BitcastI16x16ToU8x32 => {
+                crate::body::PackedIntegerOperation::Unary(
+                    PackedIntegerUnaryOperation::BitcastI16x16ToU8x32,
+                )
+            }
             PackedIntegerPrimitive::WidenU8x16ToI16x16 => {
                 crate::body::PackedIntegerOperation::Unary(
                     PackedIntegerUnaryOperation::WidenU8x16ToI16x16,

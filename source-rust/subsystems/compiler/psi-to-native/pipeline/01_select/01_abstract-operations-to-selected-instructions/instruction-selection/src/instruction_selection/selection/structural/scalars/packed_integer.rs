@@ -729,7 +729,15 @@ pub(crate) fn emit(
                 | PackedIntegerBinaryOperation::UnpackLowBytesInLanesU8x32
                 | PackedIntegerBinaryOperation::UnpackHighBytesInLanesU8x32
                 | PackedIntegerBinaryOperation::UnpackLowWordsInLanesU8x32
-                | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32 => {
+                | PackedIntegerBinaryOperation::UnpackHighWordsInLanesU8x32
+                | PackedIntegerBinaryOperation::MinI32x8
+                | PackedIntegerBinaryOperation::MaxI32x8
+                | PackedIntegerBinaryOperation::BitAndI32x8
+                | PackedIntegerBinaryOperation::BitOrI32x8
+                | PackedIntegerBinaryOperation::PermuteVarI32x8
+                | PackedIntegerBinaryOperation::MinI16x16
+                | PackedIntegerBinaryOperation::MaxI16x16
+                | PackedIntegerBinaryOperation::BitOrI16x16 => {
                     unreachable!("handled by emit_int256")
                 }
             };
@@ -1146,7 +1154,11 @@ pub(crate) fn emit(
                 | PackedIntegerUnaryOperation::WidenLowInLanesU8x32ToI16x16
                 | PackedIntegerUnaryOperation::WidenHighInLanesU8x32ToI16x16
                 | PackedIntegerUnaryOperation::LowHalfU8x32
-                | PackedIntegerUnaryOperation::HighHalfU8x32 => {
+                | PackedIntegerUnaryOperation::HighHalfU8x32
+                | PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. }
+                | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
+                | PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. }
+                | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => {
                     unreachable!("handled by emit_int256")
                 }
             };

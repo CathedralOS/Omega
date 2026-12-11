@@ -575,6 +575,8 @@ fn encoded_effects(
         | Semantic::PackedSplatF32x8Reg
         | Semantic::PackedSraI16x16Reg
         | Semantic::PackedSraI32x8Reg
+        | Semantic::PackedSrlI32x8Reg
+        | Semantic::PackedSllI16x16Reg
         | Semantic::PackedWidenU8x16ToI16x16Reg
         | Semantic::PackedWidenI16x8ToI32x8Reg
         | Semantic::PackedWidenU8x8ToI32x8Reg
@@ -637,6 +639,8 @@ fn encoded_effects(
         | Semantic::PackedSubF32x8Reg
         | Semantic::PackedMulF32x8Reg
         | Semantic::PackedAddI16x16Reg
+        | Semantic::PackedMinI16x16Reg
+        | Semantic::PackedMaxI16x16Reg
         | Semantic::PackedSubI16x16Reg
         | Semantic::PackedMulI16x16Reg
         | Semantic::PackedUnpackLowBytesU8x32Reg
@@ -663,6 +667,9 @@ fn encoded_effects(
         | Semantic::PackedNarrowPairInLanesI16x16ToU8x32Reg
         | Semantic::PackedBlendHalvesI256Reg
         | Semantic::PackedMulI32x8Reg
+        | Semantic::PackedMinI32x8Reg
+        | Semantic::PackedMaxI32x8Reg
+        | Semantic::PackedPermuteVarI32x8Reg
         | Semantic::PackedPackI32x8ToI16x16Reg
         | Semantic::PackedNarrowI16x16ToU8x32Reg
         | Semantic::PackedCmpEqU8x16Reg
@@ -1070,6 +1077,8 @@ fn size(semantic: Semantic) -> Size {
         | Semantic::PackedSubF32x8Reg
         | Semantic::PackedMulF32x8Reg
         | Semantic::PackedAddI16x16Reg
+        | Semantic::PackedMinI16x16Reg
+        | Semantic::PackedMaxI16x16Reg
         | Semantic::PackedSubI16x16Reg
         | Semantic::PackedMulI16x16Reg
         | Semantic::PackedUnpackLowBytesU8x32Reg
@@ -1248,10 +1257,16 @@ fn size(semantic: Semantic) -> Size {
         Semantic::VZeroUpper => Size::ExactBytes(3),
         Semantic::PackedSplatF32x8Reg
         | Semantic::PackedMulI32x8Reg
+        | Semantic::PackedMinI32x8Reg
+        | Semantic::PackedMaxI32x8Reg
+        | Semantic::PackedPermuteVarI32x8Reg
         | Semantic::PackedWidenU8x16ToI16x16Reg
         | Semantic::PackedWidenI16x8ToI32x8Reg
         | Semantic::PackedWidenU8x8ToI32x8Reg => Size::ExactBytes(5),
-        Semantic::PackedSraI16x16Reg | Semantic::PackedSraI32x8Reg => {
+        Semantic::PackedSraI16x16Reg
+        | Semantic::PackedSraI32x8Reg
+        | Semantic::PackedSrlI32x8Reg
+        | Semantic::PackedSllI16x16Reg => {
             crate::encoder_resolved(5, Some(6))
         }
         Semantic::PackedBlendHalvesI256Reg | Semantic::PackedExtractHigh128Of256Reg => {

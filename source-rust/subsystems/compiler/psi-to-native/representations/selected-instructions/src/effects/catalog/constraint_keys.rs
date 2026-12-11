@@ -891,6 +891,11 @@ impl SelectedConstraintKeys {
             | MachineSemanticKind::PackedSubI16x16Reg
             | MachineSemanticKind::PackedMaddI16x16ToI32x8Reg
             | MachineSemanticKind::PackedAddI32x8Reg
+            | MachineSemanticKind::PackedMinI32x8Reg
+            | MachineSemanticKind::PackedMaxI32x8Reg
+            | MachineSemanticKind::PackedPermuteVarI32x8Reg
+            | MachineSemanticKind::PackedMinI16x16Reg
+            | MachineSemanticKind::PackedMaxI16x16Reg
             | MachineSemanticKind::PackedSubI32x8Reg
             | MachineSemanticKind::PackedMulI32x8Reg
             | MachineSemanticKind::PackedPackI32x8ToI16x16Reg
@@ -920,6 +925,8 @@ impl SelectedConstraintKeys {
             }
             MachineSemanticKind::PackedSraI16x16Reg
             | MachineSemanticKind::PackedSraI32x8Reg
+            | MachineSemanticKind::PackedSrlI32x8Reg
+            | MachineSemanticKind::PackedSllI16x16Reg
             | MachineSemanticKind::PackedWidenLowInLanesU8x32Reg
             | MachineSemanticKind::PackedWidenHighInLanesU8x32Reg => {
                 return self.rows.packed_copy_256_reg;

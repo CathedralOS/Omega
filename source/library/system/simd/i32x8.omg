@@ -337,3 +337,70 @@ public machine dot_add_u8_i8_x32(
     let hi: |simd|::Lanes<i32, 4> = |i32x4|::dot_add_u8_i8_x16(@acc_hi, @a_hi, @b_hi);
     from_halves(@lo, @hi)
 }
+
+// Lane-wise signed minimum across eight i32 lanes.
+public machine min(
+    left: @|simd|::Lanes<i32, 8>,
+    right: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vpminsd_i32x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Lane-wise signed maximum across eight i32 lanes.
+public machine max(
+    left: @|simd|::Lanes<i32, 8>,
+    right: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vpmaxsd_i32x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Bitwise AND across eight i32 lanes.
+public machine bit_and(
+    left: @|simd|::Lanes<i32, 8>,
+    right: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vpand_i32x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Bitwise OR across eight i32 lanes.
+public machine bit_or(
+    left: @|simd|::Lanes<i32, 8>,
+    right: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i32, 8> {
+    mutable values: [i32; 8];
+    asm { vpor_i32x8 values, left.values, right.values }
+    |simd|::Lanes { values: values }
+}
+
+// Lane-wise logical right shift by a constant count in 0..32.
+public machine shift_right_logical<const Count: u64>(
+    input: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i32, 8>
+requires Count < 32u64 {
+    mutable values: [i32; 8];
+    asm { vpsrld_i32x8 values, input.values, Count }
+    |simd|::Lanes { values: values }
+}
+
+// Cross-lane variable permute: out[i] = values[indices[i] & 7].
+public machine permute_var(
+    values: @|simd|::Lanes<i32, 8>,
+    indices: @|simd|::Lanes<i32, 8>
+) -> |simd|::Lanes<i32, 8> {
+    mutable out: [i32; 8];
+    asm { vpermd_i32x8 out, values.values, indices.values }
+    |simd|::Lanes { values: out }
+}
+
+// Little-endian 32-byte bitcast from eight i32 lanes to thirty-two u8 bytes.
+public machine to_u8x32(input: @|simd|::Lanes<i32, 8>) -> |simd|::Lanes<u8, 32> {
+    mutable values: [u8; 32];
+    asm { bitcast_i32x8_to_u8x32 values, input.values }
+    |simd|::Lanes { values: values }
+}

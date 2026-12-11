@@ -366,6 +366,14 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             UnpackHighBytesInLanesU8x32 => writer.u8(128),
             UnpackLowWordsInLanesU8x32 => writer.u8(129),
             UnpackHighWordsInLanesU8x32 => writer.u8(130),
+            MinI32x8 => writer.u8(131),
+            MaxI32x8 => writer.u8(132),
+            BitAndI32x8 => writer.u8(133),
+            BitOrI32x8 => writer.u8(134),
+            PermuteVarI32x8 => writer.u8(135),
+            MinI16x16 => writer.u8(136),
+            MaxI16x16 => writer.u8(137),
+            BitOrI16x16 => writer.u8(138),
         }
         Ok(())
     }
@@ -522,6 +530,14 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             128 => UnpackHighBytesInLanesU8x32,
             129 => UnpackLowWordsInLanesU8x32,
             130 => UnpackHighWordsInLanesU8x32,
+            131 => MinI32x8,
+            132 => MaxI32x8,
+            133 => BitAndI32x8,
+            134 => BitOrI32x8,
+            135 => PermuteVarI32x8,
+            136 => MinI16x16,
+            137 => MaxI16x16,
+            138 => BitOrI16x16,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }
@@ -660,6 +676,16 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             LowHalfU8x32 => writer.u8(68),
             HighHalfU8x32 => writer.u8(69),
             WidenU8x8ToI32x8 => writer.u8(70),
+            ShiftRightLogicalI32x8 { count } => {
+                writer.u8(71);
+                writer.u8(*count);
+            }
+            BitcastI32x8ToU8x32 => writer.u8(72),
+            ShiftLeftI16x16 { count } => {
+                writer.u8(73);
+                writer.u8(*count);
+            }
+            BitcastI16x16ToU8x32 => writer.u8(74),
         }
         Ok(())
     }
@@ -877,6 +903,26 @@ impl Field<semantic_vocabulary::PackedIntegerUnaryOperation> for PackedIntegerUn
             68 => LowHalfU8x32,
             69 => HighHalfU8x32,
             70 => WidenU8x8ToI32x8,
+            71 => {
+                let count = reader.u8()?;
+                if count >= 32 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftRightLogicalI32x8 { count }
+            }
+            72 => BitcastI32x8ToU8x32,
+            73 => {
+                let count = reader.u8()?;
+                if count >= 16 {
+                    return Err(CodecError::MalformedStructuralFoundation(
+                        "packed shift count exceeds the lane width",
+                    ));
+                }
+                ShiftLeftI16x16 { count }
+            }
+            74 => BitcastI16x16ToU8x32,
             tag => return Err(CodecError::InvalidTag("PackedIntegerUnaryOperation", tag)),
         })
     }

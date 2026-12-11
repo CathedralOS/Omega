@@ -788,6 +788,17 @@ pub enum SelectedInstructionKind {
     PackedSraI32x8Reg {
         count: u8,
     },
+    PackedMinI32x8Reg,
+    PackedMaxI32x8Reg,
+    PackedSrlI32x8Reg {
+        count: u8,
+    },
+    PackedPermuteVarI32x8Reg,
+    PackedMinI16x16Reg,
+    PackedMaxI16x16Reg,
+    PackedSllI16x16Reg {
+        count: u8,
+    },
     PackedWidenU8x16ToI16x16Reg,
     PackedWidenI16x8ToI32x8Reg,
     PackedAddU8x32Reg,
@@ -1640,6 +1651,13 @@ macro_rules! dedicated_selected_forms {
             | $crate::SelectedInstructionKind::PackedNarrowI16x16ToU8x32Reg
             | $crate::SelectedInstructionKind::PackedSraI16x16Reg { .. }
             | $crate::SelectedInstructionKind::PackedSraI32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedMinI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMaxI32x8Reg
+            | $crate::SelectedInstructionKind::PackedSrlI32x8Reg { .. }
+            | $crate::SelectedInstructionKind::PackedPermuteVarI32x8Reg
+            | $crate::SelectedInstructionKind::PackedMinI16x16Reg
+            | $crate::SelectedInstructionKind::PackedMaxI16x16Reg
+            | $crate::SelectedInstructionKind::PackedSllI16x16Reg { .. }
             | $crate::SelectedInstructionKind::PackedWidenU8x16ToI16x16Reg
             | $crate::SelectedInstructionKind::PackedWidenI16x8ToI32x8Reg
             | $crate::SelectedInstructionKind::PackedAddU8x32Reg
