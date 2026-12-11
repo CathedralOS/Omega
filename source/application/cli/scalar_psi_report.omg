@@ -6,27 +6,8 @@ use {wire}/digest_encoder.omg as digest;
 use {system}/console.omg;
 
 // Emit the saved-program summary after all module and companion checks pass.
-public machine write(
-    machine: u64,
-    body: |scalar|::ScalarBodyResult,
-    parameters: @[|scalar|::ScalarValue],
-    operations: @[|scalar|::ScalarOperation],
-    fingerprint: @[u8; 32]
-)
-    requires body.parameter_count <= parameters.length, body.operation_count <= operations.length
-    reaches |process_authority|::StandardOutput
-    terminates?
-{
-    mutable unused: [u64; 1];
-    selected(machine);
-    write_machine(machine, body, parameters, operations, @unused[0..0]);
-    finish(fingerprint)
-}
-
-public machine write_pair(
-    entry: u64,
-    first: |inspect|::MachineSummary,
-    second: |inspect|::MachineSummary,
+public machine write_program(
+    program: @|inspect|::ScalarProgram,
     params: @[|scalar|::ScalarValue],
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64],
@@ -35,17 +16,64 @@ public machine write_pair(
     reaches |process_authority|::StandardOutput
     terminates?
 {
-    let p: u64 = first.body.parameter_count;
-    let o: u64 = first.body.operation_count;
-    transition {
-        p > params.length || o > ops.length -> false,
-        second.body.parameter_count > params.length - p || second.body.operation_count > ops.length - o -> false,
-        _ -> {
-            selected(entry);
-            write_machine(first.id, first.body, @params[0..p], @ops[0..o], arguments);
-            write_machine(second.id, second.body, @params[p..params.length], @ops[o..ops.length], arguments);
+    transition ranges(program, params.length, ops.length, arguments.length, 0) {
+        false -> false,
+        true -> {
+            selected(program.entry);
+            write_machines(program, params, ops, arguments, 0);
             finish(fingerprint);
             true
+        }
+    }
+}
+
+machine ranges(
+    program: @|inspect|::ScalarProgram,
+    params: u64,
+    ops: u64,
+    arguments: u64,
+    i: u64
+) -> bool
+    terminates?
+{
+    transition {
+        i == program.count -> true,
+        i >= program.machines.length -> false,
+        _ -> {
+            let row: |inspect|::MachineSummary = program.machines[i];
+            transition row.first_parameter <= params && row.body.parameter_count <= params - row.first_parameter && row.first_operation <= ops
+                    && row.body.operation_count <= ops - row.first_operation && row.body.argument_end <= arguments {
+                true -> ranges(program, params, ops, arguments, i + 1),
+                _ -> false
+            }
+        }
+    }
+}
+
+machine write_machines(
+    program: @|inspect|::ScalarProgram,
+    params: @[|scalar|::ScalarValue],
+    ops: @[|scalar|::ScalarOperation],
+    arguments: @[u64],
+    i: u64
+)
+    reaches |process_authority|::StandardOutput
+    terminates?
+{
+    transition {
+        i >= program.count || i >= program.machines.length -> {
+        },
+        _ -> {
+            let row: |inspect|::MachineSummary = program.machines[i];
+            transition row.first_parameter <= params.length && row.first_operation <= ops.length && row.body.parameter_count <= params.length - row.first_parameter
+                    && row.body.operation_count <= ops.length - row.first_operation {
+                true -> {
+                    write_machine(row.id, row.body, @params[row.first_parameter..params.length], @ops[row.first_operation..ops.length], arguments);
+                    write_machines(program, params, ops, arguments, i + 1)
+                },
+                _ -> {
+                }
+            }
         }
     }
 }
@@ -169,7 +197,7 @@ machine print_operations(
                     |console|::Console::write(" kind=Call { callee: MachineId(");
                     |output|::write_u64(ops[i].callee);
                     |console|::Console::write("), arguments: [");
-                    print_call_arguments(arguments, ops[i].argument_count, 0);
+                    print_call_arguments(arguments, ops[i].argument_count, ops[i].argument_start, 0);
                     |console|::Console::write_line("], erased_arguments: [], erased_proof_arguments: [], requirement_obligations: [], crash_continuations: [] }");
                 },
                 _ -> {
@@ -190,12 +218,13 @@ machine print_operations(
 machine print_call_arguments(
     args: @[u64],
     count: u64,
+    start: u64,
     i: u64
 )
     reaches |process_authority|::StandardOutput
     terminates?
 {
-    transition i < count && i < args.length {
+    transition start <= args.length && i < count && i < args.length - start {
         true -> {
             match i != 0 {
                 true -> |console|::Console::write(", "),
@@ -203,9 +232,9 @@ machine print_call_arguments(
                 }
             };
             |console|::Console::write("ValueId(");
-            |output|::write_u64(args[i]);
+            |output|::write_u64(args[start + i]);
             |console|::Console::write(")");
-            print_call_arguments(args, count, i + 1)
+            print_call_arguments(args, count, start, i + 1)
         },
         _ -> {
         }

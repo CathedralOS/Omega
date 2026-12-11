@@ -2483,20 +2483,10 @@ public machine os_handle_psi_inspect_artifact(
             },
             |saved|::SavedInput::Saved { inspection } ->
                 match inspection {
-                    |inspect|::Inspection::Scalar { machine as id, body, fingerprint as fp } -> {
+                    |inspect|::Inspection::Program { summary, fingerprint as fp } -> {
                         transition {
                             plan.emit_obs_profile || plan.verify_obs_profile -> reject(art_path, "observation profile unavailable for saved scalar Psi"),
-                            body.parameter_count <= parameters.length && body.operation_count <= operations.length -> {
-                                |report|::write(id, body, @parameters[..], @operations[..], @fp);
-                                0
-                            },
-                            _ -> reject(art_path, "saved Psi exceeds inspector resources")
-                        }
-                    },
-                    |inspect|::Inspection::DirectCall { entry, first, second, fingerprint as fp } -> {
-                        transition {
-                            plan.emit_obs_profile || plan.verify_obs_profile -> reject(art_path, "observation profile unavailable for saved scalar Psi"),
-                            |report|::write_pair(entry, first, second, @parameters[..], @operations[..], @arguments[..], @fp) -> 0,
+                            |report|::write_program(@summary, @parameters[..], @operations[..], @arguments[..], @fp) -> 0,
                             _ -> reject(art_path, "saved Psi exceeds inspector resources")
                         }
                     },
