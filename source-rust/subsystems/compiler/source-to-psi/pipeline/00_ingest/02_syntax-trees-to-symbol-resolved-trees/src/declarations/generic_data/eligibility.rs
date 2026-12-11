@@ -10,6 +10,7 @@
     and applications must be substitutable throughout, rather than only at a
     named leaf. Receiving typing still checks each constructor's argument kinds.
 */
+use super::SortedMap;
 use crate::declarations::declaration_selection;
 use crate::declarations::generic_data::GenericData;
 use crate::declarations::generic_data::GenericDataShape;
@@ -17,7 +18,6 @@ use crate::declarations::generic_data::selected_generic_data;
 use crate::declarations::generic_data::type_reference_mentions_parameter;
 use crate::tables::syntax_items;
 use crate::tables::syntax_type_references;
-use std::collections::HashMap;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::identifier::Identifier;
 use syntax_trees::item::DataMember;
@@ -40,7 +40,7 @@ pub(in crate::declarations::generic_data) fn base_is_fully_monomorphizable(
     if generic_data_is_recursive(syntax, generic_data, selection, base_info) {
         return false;
     }
-    let parameters: HashMap<String, TypeReferenceHandle> = base_info
+    let parameters: SortedMap<String, TypeReferenceHandle> = base_info
         .parameter_names
         .iter()
         .map(|name| (name.clone(), TypeReferenceHandle::default()))
@@ -219,7 +219,7 @@ pub(in crate::declarations::generic_data) fn type_reference_is_substitutable(
     selection: Option<&declaration_selection::ConstantSelection>,
     base_info: &GenericData,
     field: &syntax_trees::item::DataField,
-    parameters: &HashMap<String, TypeReferenceHandle>,
+    parameters: &SortedMap<String, TypeReferenceHandle>,
 ) -> bool {
     type_reference_handle_is_substitutable(
         syntax,
@@ -237,7 +237,7 @@ pub(in crate::declarations::generic_data) fn type_reference_handle_is_substituta
     selection: Option<&declaration_selection::ConstantSelection>,
     base_info: &GenericData,
     type_reference: TypeReferenceHandle,
-    parameters: &HashMap<String, TypeReferenceHandle>,
+    parameters: &SortedMap<String, TypeReferenceHandle>,
 ) -> bool {
     match syntax.tables.type_references.type_reference(type_reference) {
         TypeReferenceNode::Named(_) => true,

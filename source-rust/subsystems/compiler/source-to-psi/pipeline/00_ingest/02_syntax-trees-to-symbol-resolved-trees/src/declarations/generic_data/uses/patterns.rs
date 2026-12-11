@@ -244,7 +244,7 @@ pub(in crate::declarations::generic_data) fn closed_sum_path(
 fn subject_annotation(
     syntax: &SyntaxTrees,
     expression: syntax_trees::expression::ExpressionHandle,
-    types: &super::super::HashMap<String, TypeReferenceHandle>,
+    types: &super::super::SortedMap<String, TypeReferenceHandle>,
     statements: &[syntax_trees::statement::StatementHandle],
     active: &mut Vec<syntax_trees::expression::ExpressionHandle>,
 ) -> Option<TypeReferenceHandle> {

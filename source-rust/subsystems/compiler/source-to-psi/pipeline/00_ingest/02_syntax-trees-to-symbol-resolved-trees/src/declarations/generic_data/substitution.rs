@@ -1,5 +1,6 @@
 use bignum::BigInt;
 /* Member and type-reference substitution. */
+use super::{SortedMap, SortedSet};
 use crate::declarations::declaration_selection;
 use crate::declarations::generic_data::ClosedArgumentIdentity;
 use crate::declarations::generic_data::EvaluatedConst;
@@ -14,8 +15,6 @@ use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use numeric_literals::IntegerLiteral;
 use numeric_literals::IntegerRadix;
-use std::collections::HashMap;
-use std::collections::HashSet;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::BinaryOperator;
 use syntax_trees::expression::ExpressionHandle;
@@ -38,7 +37,7 @@ use syntax_trees::types::TypeReferenceNode;
 pub(super) fn substitute_copied_type_names(
     syntax: &mut SyntaxTrees,
     copied_names: impl IntoIterator<Item = (TypeReferenceHandle, String)>,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
 ) {
     for (handle, name) in copied_names {
         let Some(argument) = substitution.get(&name) else {
@@ -71,8 +70,8 @@ pub(crate) fn substitute_member(
     syntax: &mut SyntaxTrees,
     snapshot: &SyntaxTrees,
     member: DataMember,
-    substitution: &HashMap<String, TypeReferenceHandle>,
-    impossible_variants: &HashSet<String>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
+    impossible_variants: &SortedSet<String>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<DataMember, Diagnostic> {
@@ -134,7 +133,7 @@ pub(crate) fn substitute_member(
 fn expression_mentions_in<V>(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
-    members: &HashMap<String, V>,
+    members: &SortedMap<String, V>,
 ) -> bool {
     match syntax.expressions.expression(expression) {
         ExpressionNode::Name {
@@ -163,7 +162,7 @@ fn expression_mentions_in<V>(
 pub(crate) fn decide_instance_type_equalities(
     syntax: &mut SyntaxTrees,
     expression: ExpressionHandle,
-    type_identities: &HashMap<String, ClosedArgumentIdentity>,
+    type_identities: &SortedMap<String, ClosedArgumentIdentity>,
     selection: Option<&declaration_selection::ConstantSelection>,
     instance_name: &str,
 ) -> Result<(), Vec<Diagnostic>> {
@@ -266,7 +265,7 @@ pub(crate) fn fold_impossible_case_memberships(
     syntax: &mut SyntaxTrees,
     expression: ExpressionHandle,
     type_name: &str,
-    impossible_variants: &HashSet<String>,
+    impossible_variants: &SortedSet<String>,
 ) {
     match syntax.expressions.expression(expression).clone() {
         ExpressionNode::Membership(membership) => {
@@ -468,7 +467,7 @@ pub(crate) fn substitute_data_field(
     syntax: &mut SyntaxTrees,
     snapshot: &SyntaxTrees,
     mut field: syntax_trees::item::DataField,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> syntax_trees::item::DataField {
@@ -499,7 +498,7 @@ fn substitute_mathematical_type(
     syntax: &mut SyntaxTrees,
     snapshot: &SyntaxTrees,
     handle: syntax_trees::item::MathematicalTypeHandle,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> syntax_trees::item::MathematicalTypeHandle {
@@ -592,7 +591,7 @@ fn substitute_math_expression(
     syntax: &mut SyntaxTrees,
     snapshot: &SyntaxTrees,
     handle: ExpressionHandle,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
 ) -> ExpressionHandle {
     let copied = syntax.copy_expression_from(snapshot, handle);
     substitute_copied_math_expression(syntax, copied, substitution)
@@ -601,7 +600,7 @@ fn substitute_math_expression(
 fn substitute_copied_math_expression(
     syntax: &mut SyntaxTrees,
     handle: ExpressionHandle,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
 ) -> ExpressionHandle {
     let node = syntax.expressions.expression(handle).clone();
     match node {
@@ -679,7 +678,7 @@ pub(crate) fn substitute_type_reference(
     syntax: &mut SyntaxTrees,
     snapshot: &SyntaxTrees,
     type_reference: TypeReferenceHandle,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> TypeReferenceHandle {
@@ -700,7 +699,7 @@ pub(crate) fn substitute_type_reference(
                 .type_reference_handles(arguments)
                 .to_vec();
             let integer_types = generic_const_integer_types(syntax, &base_name, selection);
-            let const_bindings: HashMap<String, BigInt> = substitution
+            let const_bindings: SortedMap<String, BigInt> = substitution
                 .iter()
                 .filter_map(|(name, argument)| {
                     let value = syntax_type_references(syntax)
@@ -726,7 +725,7 @@ pub(crate) fn substitute_type_reference(
                             expression,
                             selection,
                             &const_bindings,
-                            &HashSet::new(),
+                            &SortedSet::new(),
                             integer_types.get(index).copied().flatten(),
                             warnings,
                         )
@@ -870,7 +869,7 @@ fn substitute_constrained_type_reference(
     type_reference: TypeReferenceHandle,
     base_type: TypeReferenceHandle,
     constraints: HandleSpan<TypeConstraintNode>,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> TypeReferenceHandle {
@@ -954,7 +953,7 @@ fn substitute_domain_index_argument(
     syntax: &mut SyntaxTrees,
     snapshot: &SyntaxTrees,
     argument: TypeReferenceHandle,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> TypeReferenceHandle {
@@ -996,7 +995,7 @@ fn substitute_domain_index_argument(
 fn expression_mentions_parameter(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
 ) -> bool {
     expression_mentions_in(syntax, expression, substitution)
 }
@@ -1010,7 +1009,7 @@ fn expression_mentions_parameter(
 pub(crate) fn type_reference_mentions_parameter(
     syntax: &SyntaxTrees,
     handle: TypeReferenceHandle,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
 ) -> bool {
     match syntax.tables.type_references.type_reference(handle) {
         TypeReferenceNode::Named(name) => substitution.contains_key(name.as_str(syntax)),
@@ -1074,7 +1073,7 @@ pub(super) fn substitute_cleanup_selection(
     syntax: &mut SyntaxTrees,
     snapshot: &SyntaxTrees,
     mut cleanup: syntax_trees::expression::StaticMachineArgument,
-    substitution: &HashMap<String, TypeReferenceHandle>,
+    substitution: &SortedMap<String, TypeReferenceHandle>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> syntax_trees::expression::StaticMachineArgument {

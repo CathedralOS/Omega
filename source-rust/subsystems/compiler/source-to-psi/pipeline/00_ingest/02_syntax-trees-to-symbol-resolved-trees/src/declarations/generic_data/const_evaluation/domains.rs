@@ -1,8 +1,8 @@
 use super::BigInt;
 /* Constant evaluation: domains. */
 use super::super::{
-    CanonicalConstValue, ConstDefinition, Diagnostic, ExpressionNode, HashMap, HashSet, Identifier,
-    IntegerLiteral, SyntaxTrees, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
+    CanonicalConstValue, ConstDefinition, Diagnostic, ExpressionNode, Identifier, IntegerLiteral,
+    SortedMap, SortedSet, SyntaxTrees, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
 use crate::tables::syntax_expressions;
 use crate::tables::syntax_items;
@@ -495,8 +495,8 @@ pub(in crate::declarations::generic_data) fn canonicalize_closed_domain_applicat
                     syntax,
                     expression,
                     selection,
-                    &HashMap::new(),
-                    &HashSet::new(),
+                    &SortedMap::new(),
+                    &SortedSet::new(),
                     const_integer_type(syntax, *parameter_type, selection),
                     warnings,
                 )

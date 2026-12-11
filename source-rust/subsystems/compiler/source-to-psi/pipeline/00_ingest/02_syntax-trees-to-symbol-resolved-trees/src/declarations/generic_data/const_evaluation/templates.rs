@@ -1,6 +1,6 @@
 /* Constant evaluation: templates. */
 use super::super::{
-    DataMember, Diagnostic, ExpressionNode, HashMap, HashSet, Identifier, Item, SyntaxTrees,
+    DataMember, Diagnostic, ExpressionNode, Identifier, Item, SortedMap, SortedSet, SyntaxTrees,
     TypeConstraintNode, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
 use crate::declarations::generic_data::uses::{
@@ -19,7 +19,7 @@ use crate::declarations::generic_data::generic_const_integer_types;
 pub(in crate::declarations::generic_data) fn replace_const_expression_names_from(
     syntax: &mut SyntaxTrees,
     expression_watermark: syntax_trees::expression::ExpressionFrontier,
-    const_expressions: &HashMap<String, ExpressionNode>,
+    const_expressions: &SortedMap<String, ExpressionNode>,
 ) {
     replace_uncaptured_const_names(
         syntax,
@@ -32,7 +32,7 @@ pub(in crate::declarations::generic_data) fn replace_const_expression_names_from
 fn replace_uncaptured_const_names(
     syntax: &mut SyntaxTrees,
     expression_watermark: syntax_trees::expression::ExpressionFrontier,
-    const_expressions: &HashMap<String, ExpressionNode>,
+    const_expressions: &SortedMap<String, ExpressionNode>,
     captured: &crate::tables::HandleSet<ExpressionNode>,
 ) {
     let replacements = syntax_expressions(syntax)
@@ -79,7 +79,7 @@ pub(in crate::declarations::generic_data) fn normalize_generic_template_const_ex
     warnings: &mut Vec<Diagnostic>,
     declarations: &[syntax_trees::item::ItemHandle],
 ) -> Result<(), Diagnostic> {
-    let templates: Vec<(String, HashSet<String>, Vec<TypeReferenceHandle>)> = declarations
+    let templates: Vec<(String, SortedSet<String>, Vec<TypeReferenceHandle>)> = declarations
         .iter()
         .map(|declaration| syntax.root_item(*declaration))
         .filter_map(|item| {
@@ -134,7 +134,7 @@ pub(in crate::declarations::generic_data) fn normalize_template_type_reference(
     syntax: &mut SyntaxTrees,
     type_reference: TypeReferenceHandle,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
-    symbolic_parameters: &HashSet<String>,
+    symbolic_parameters: &SortedSet<String>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<(), String> {
     let node = syntax_type_references(syntax)
@@ -152,7 +152,7 @@ pub(in crate::declarations::generic_data) fn normalize_template_type_reference(
                         .iter()
                         .filter(|name| !inputs.hides_value(scope, name))
                         .cloned()
-                        .collect::<HashSet<_>>();
+                        .collect::<SortedSet<_>>();
                     symbolic.extend(inputs.bound_values(scope));
                     symbolic
                 })
@@ -227,7 +227,7 @@ pub(in crate::declarations::generic_data) fn normalize_template_type_reference(
                         syntax,
                         expression,
                         selection,
-                        &HashMap::new(),
+                        &SortedMap::new(),
                         symbolic_parameters,
                         integer_types.get(index).copied().flatten(),
                         warnings,
@@ -257,7 +257,7 @@ pub(in crate::declarations::generic_data) fn normalize_template_type_reference(
                 syntax,
                 expression,
                 selection,
-                &HashMap::new(),
+                &SortedMap::new(),
                 symbolic_parameters,
                 None,
                 warnings,

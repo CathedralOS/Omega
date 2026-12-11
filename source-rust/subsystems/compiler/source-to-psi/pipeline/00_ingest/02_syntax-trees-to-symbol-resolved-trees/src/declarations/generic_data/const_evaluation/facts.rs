@@ -11,8 +11,8 @@ use super::BigInt;
     a selected algebra for the subject; only carrier-independent facts can close here.
 */
 use super::super::{
-    Diagnostic, ExpressionHandle, ExpressionNode, HashMap, HashSet, Item, ProofFact, SyntaxTrees,
-    TypeConstraintNode, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
+    Diagnostic, ExpressionHandle, ExpressionNode, Item, ProofFact, SortedMap, SortedSet,
+    SyntaxTrees, TypeConstraintNode, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
 use crate::tables::syntax_expressions;
 use crate::tables::syntax_items;
@@ -50,7 +50,7 @@ use syntax_trees::item::DomainDefinition;
 pub(crate) fn evaluate_const_fact_expression(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
-    parameter_values: &HashMap<String, impl Clone + Into<ConstScalarValue>>,
+    parameter_values: &SortedMap<String, impl Clone + Into<ConstScalarValue>>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<ConstFactValue>, String> {
@@ -71,7 +71,7 @@ pub(crate) fn evaluate_const_fact_expression(
 fn evaluate_const_fact_expression_at(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
-    parameter_values: &HashMap<String, impl Clone + Into<ConstScalarValue>>,
+    parameter_values: &SortedMap<String, impl Clone + Into<ConstScalarValue>>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     subject: Option<ConstFactSubject<'_>>,
     warnings: &mut Vec<Diagnostic>,
@@ -206,8 +206,8 @@ fn evaluate_const_fact_expression_at(
 pub(crate) fn evaluate_const_membership_fact(
     syntax: &SyntaxTrees,
     membership: &syntax_trees::item::ProofMembershipFact,
-    parameter_values: &HashMap<String, BigInt>,
-    parameter_types: &HashMap<String, LandedIntegerType>,
+    parameter_values: &SortedMap<String, BigInt>,
+    parameter_types: &SortedMap<String, LandedIntegerType>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<Option<bool>, String> {
@@ -310,7 +310,7 @@ impl<'a> ConstFactSubject<'a> {
 fn evaluate_selected_const_fact(
     syntax: &SyntaxTrees,
     fact: &ProofFact,
-    parameter_values: &HashMap<String, ConstScalarValue>,
+    parameter_values: &SortedMap<String, ConstScalarValue>,
     parameters: &[syntax_trees::item::TypeParameter],
     subject: Option<ConstFactSubject<'_>>,
     carrier: &str,
@@ -448,7 +448,7 @@ fn evaluate_named_const_domain(
         domain_key,
         carrier,
         subject_binding,
-        &HashMap::new(),
+        &SortedMap::new(),
         visiting,
         selection,
         warnings,
@@ -503,7 +503,7 @@ fn evaluate_selected_domain_facts(
     domain_key: String,
     carrier: &str,
     subject_binding: ConstSubjectBinding,
-    parameter_values: &HashMap<String, ConstScalarValue>,
+    parameter_values: &SortedMap<String, ConstScalarValue>,
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
@@ -671,7 +671,7 @@ fn evaluate_indexed_const_domain(
     argument_span: HandleSpan<TypeReferenceHandle>,
     carrier: &str,
     subject_binding: ConstSubjectBinding,
-    argument_values: &HashMap<String, ConstScalarValue>,
+    argument_values: &SortedMap<String, ConstScalarValue>,
     argument_parameters: &[syntax_trees::item::TypeParameter],
     visiting: &mut Vec<(source_text::SourceSpan, String)>,
     reference: source_text::SourceSpan,
@@ -721,7 +721,7 @@ fn evaluate_indexed_const_domain(
             arguments.len(),
         ));
     }
-    let mut parameter_values = HashMap::new();
+    let mut parameter_values = SortedMap::new();
     for (parameter, argument) in index_parameters.iter().zip(arguments.iter()) {
         let (TypeParameterKind::Const {
             type_reference: parameter_type,
@@ -830,7 +830,7 @@ fn evaluate_domain_index_argument(
     parameter_name: &str,
     parameter_type: TypeReferenceHandle,
     argument: TypeReferenceHandle,
-    argument_values: &HashMap<String, ConstScalarValue>,
+    argument_values: &SortedMap<String, ConstScalarValue>,
     argument_parameters: &[syntax_trees::item::TypeParameter],
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
     warnings: &mut Vec<Diagnostic>,
@@ -926,8 +926,8 @@ fn evaluate_domain_index_argument(
                 syntax,
                 *expression,
                 selection,
-                &HashMap::new(),
-                &HashSet::new(),
+                &SortedMap::new(),
+                &SortedSet::new(),
                 integer_type,
                 warnings,
             )
@@ -1095,7 +1095,7 @@ pub(crate) fn const_type_requires_declaration_proof_in_application(
 fn evaluate_const_domain_expression(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
-    parameter_values: &HashMap<String, ConstScalarValue>,
+    parameter_values: &SortedMap<String, ConstScalarValue>,
     subject: Option<ConstFactSubject<'_>>,
     carrier: &str,
     visiting: &mut Vec<(source_text::SourceSpan, String)>,

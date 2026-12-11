@@ -1,7 +1,7 @@
 /* Executable expression collection outside generic templates. */
 
 use super::super::{
-    ExpressionHandle, ExpressionNode, HandleSpan, HashSet, Identifier, Item, StatementNode,
+    ExpressionHandle, ExpressionNode, HandleSpan, Identifier, Item, SortedSet, StatementNode,
     SyntaxTrees,
 };
 use crate::tables::syntax_type_references;
@@ -204,7 +204,7 @@ pub(in crate::declarations::generic_data) fn concrete_machine_declarations<'synt
             Item::Data(data) if !data.type_parameters.is_empty() => Some(data.name.as_str(syntax)),
             _ => None,
         })
-        .collect::<HashSet<&str>>();
+        .collect::<SortedSet<&str>>();
     let is_concrete = |machine: &syntax_trees::item::Machine| {
         machine.type_parameters.is_empty()
             && !machine

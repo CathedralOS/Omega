@@ -25,6 +25,7 @@ use crate::declarations::generic_data::prepare_closed_application;
 
 use super::substitution::fold_impossible_case_memberships;
 use super::substitution::variant_fact_verdict;
+use super::{SortedMap, SortedSet};
 use crate::declarations::declaration_selection::ConstantSelection;
 use crate::declarations::generic_data::replace_const_expression_names_from;
 use crate::declarations::generic_data::substitute_member;
@@ -34,8 +35,6 @@ use arena::HandleSpan;
 use diagnostics::Diagnostic;
 use numeric_literals::IntegerLiteral;
 use numeric_literals::IntegerRadix;
-use std::collections::HashMap;
-use std::collections::HashSet;
 use syntax_trees::SyntaxTrees;
 use syntax_trees::expression::ExpressionHandle;
 use syntax_trees::expression::ExpressionNode;
@@ -349,13 +348,13 @@ fn synthesize_instance(
         return Ok(());
     }
     let base_info = &generic_data[&instance.template];
-    let substitution: HashMap<String, TypeReferenceHandle> = base_info
+    let substitution: SortedMap<String, TypeReferenceHandle> = base_info
         .parameter_names
         .iter()
         .cloned()
         .zip(instance.argument_handles.iter().copied())
         .collect();
-    let const_parameter_values: HashMap<String, BigInt> = base_info
+    let const_parameter_values: SortedMap<String, BigInt> = base_info
         .parameter_names
         .iter()
         .zip(&base_info.const_parameter_types)
@@ -380,8 +379,8 @@ fn synthesize_instance(
             )?;
             Some((name.clone(), carrier))
         })
-        .collect::<HashMap<_, _>>();
-    let mut const_expressions: HashMap<String, ExpressionNode> = const_parameter_values
+        .collect::<SortedMap<_, _>>();
+    let mut const_expressions: SortedMap<String, ExpressionNode> = const_parameter_values
         .iter()
         .map(|(name, value)| {
             use numeric_literals::IntegerLanding;
@@ -427,7 +426,7 @@ fn synthesize_instance(
                 },
             ))
         })
-        .collect::<Result<HashMap<_, _>, Vec<Diagnostic>>>()?;
+        .collect::<Result<SortedMap<_, _>, Vec<Diagnostic>>>()?;
     for (name, parameter_type) in base_info
         .parameter_names
         .iter()
@@ -448,7 +447,7 @@ fn synthesize_instance(
         }
     }
 
-    let type_identities: HashMap<String, ClosedArgumentIdentity> = {
+    let type_identities: SortedMap<String, ClosedArgumentIdentity> = {
         let Some(template) = snapshot.root_item(instance.template).as_data() else {
             unreachable!("a discovered template is a data item");
         };
@@ -473,7 +472,7 @@ fn synthesize_instance(
             _ => None,
         })
         .collect();
-    let mut impossible_variants: HashSet<String> = HashSet::new();
+    let mut impossible_variants: SortedSet<String> = SortedSet::new();
     let mut copied_fact_roots: Vec<ExpressionHandle> = Vec::new();
     let mut first_fact = Handle::invalid();
     let mut fact_count = 0u32;
