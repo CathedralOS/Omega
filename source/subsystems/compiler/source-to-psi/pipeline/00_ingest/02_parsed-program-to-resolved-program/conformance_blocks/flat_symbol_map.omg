@@ -1,0 +1,268 @@
+/*
+Stage 00_ingest/02_parsed-program-to-resolved-program/conformance_blocks/flat_symbol_map.omg:
+1:1 Omega port of `FlatSymbolMap` from
+`source-rust/subsystems/compiler/source-to-psi/pipeline/00_ingest/02_syntax-trees-to-symbol-resolved-trees/src/selections/conformance_blocks.rs`.
+
+Open-addressed linear-probing symbol handle map backed by flat 4-byte bucket slots
+and a compact entry array, supporting overwrite (`flat_symbol_map_insert`) and
+keep-first (`flat_symbol_map_insert_if_absent`) semantics.
+*/
+
+public const EMPTY_BUCKET_SLOT: u32 = 4294967295u32;
+public const MAX_FLAT_SYMBOL_ENTRIES: u64 = 4294967294u64;
+
+public data SymbolHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data FlatSymbolEntry [copy] {
+    symbol_handle: SymbolHandle;
+    mapped_value: u64;
+}
+
+public data FlatSymbolLookup [copy] {
+    found: bool;
+    mapped_value: u64;
+}
+
+public data FlatSymbolInsertOutcome [copy] {
+    inserted: bool;
+    entry_count: u64;
+}
+
+public machine invalid_symbol_handle(
+) -> SymbolHandle
+    reaches none
+{
+    SymbolHandle { arena_index: 0u32, generation: 0u32 }
+}
+
+public machine symbol_handle_is_valid(
+    symbol_handle: SymbolHandle
+) -> bool
+    reaches none
+{
+    symbol_handle.generation != 0u32
+}
+
+public machine symbol_handles_equal(
+    left_symbol: SymbolHandle,
+    right_symbol: SymbolHandle
+) -> bool
+    reaches none
+{
+    left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
+}
+
+public machine hash_symbol_handle(
+    symbol_handle: SymbolHandle
+) -> u64
+    reaches none
+{
+    let packed: u64 = (symbol_handle.arena_index as u64) | ((symbol_handle.generation as u64) << 32u64);
+    let mixed: u64 = packed *% 11400714819323198485u64;
+    mixed ^ (mixed >> 32u64)
+}
+
+machine clear_buckets_loop(
+    buckets: @mutable [u32],
+    bucket_index: u64
+)
+    requires bucket_index <= buckets.length
+    reaches none
+    terminates by buckets.length - bucket_index
+{
+    match bucket_index < buckets.length {
+        true -> {
+            buckets[bucket_index] = EMPTY_BUCKET_SLOT;
+            clear_buckets_loop(buckets, bucket_index + 1u64)
+        },
+        _ -> {
+        }
+    }
+}
+
+public machine flat_symbol_map_clear(
+    buckets: @mutable [u32]
+) -> u64
+    ensures result == 0u64
+    reaches none
+{
+    clear_buckets_loop(buckets, 0u64);
+    0u64
+}
+
+machine probe_lookup_loop(
+    entries: @[FlatSymbolEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    bucket_mask: u64,
+    target_symbol: SymbolHandle,
+    bucket_index: u64,
+    remaining_probes: u64
+) -> FlatSymbolLookup
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes > 0u64 {
+        true -> {
+            let entry_slot: u32 = buckets[bucket_index];
+            match entry_slot == EMPTY_BUCKET_SLOT {
+                true -> FlatSymbolLookup { found: false, mapped_value: 0u64 },
+                _ -> {
+                    let entry_index: u64 = entry_slot as u64;
+                    match entry_index < entry_count && entry_index < entries.length {
+                        true -> {
+                            let entry: FlatSymbolEntry = entries[entry_index];
+                            match symbol_handles_equal(entry.symbol_handle, target_symbol) {
+                                true -> FlatSymbolLookup { found: true, mapped_value: entry.mapped_value },
+                                _ -> {
+                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    probe_lookup_loop(entries, entry_count, buckets, bucket_mask, target_symbol, next_bucket_index, remaining_probes - 1u64)
+                                }
+                            }
+                        },
+                        _ -> FlatSymbolLookup { found: false, mapped_value: 0u64 }
+                    }
+                }
+            }
+        },
+        _ -> FlatSymbolLookup { found: false, mapped_value: 0u64 }
+    }
+}
+
+public machine flat_symbol_map_lookup(
+    entries: @[FlatSymbolEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    target_symbol: SymbolHandle
+) -> FlatSymbolLookup
+    requires entry_count <= entries.length
+    reaches none
+{
+    let bucket_capacity: u64 = buckets.length;
+    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+        true -> FlatSymbolLookup { found: false, mapped_value: 0u64 },
+        _ -> {
+            let bucket_mask: u64 = bucket_capacity - 1u64;
+            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
+            probe_lookup_loop(entries, entry_count, buckets, bucket_mask, target_symbol, start_bucket_index, bucket_capacity)
+        }
+    }
+}
+
+machine probe_insert_loop(
+    entries: @mutable [FlatSymbolEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    bucket_mask: u64,
+    target_symbol: SymbolHandle,
+    mapped_value: u64,
+    overwrite_existing: bool,
+    bucket_index: u64,
+    remaining_probes: u64
+) -> FlatSymbolInsertOutcome
+    requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
+    ensures result.entry_count <= entries.length
+    reaches none
+    terminates by remaining_probes
+{
+    match remaining_probes > 0u64 {
+        true -> {
+            let entry_slot: u32 = buckets[bucket_index];
+            match entry_slot == EMPTY_BUCKET_SLOT {
+                true -> {
+                    match entry_count < entries.length && entry_count < MAX_FLAT_SYMBOL_ENTRIES {
+                        true -> {
+                            entries[entry_count] = FlatSymbolEntry { symbol_handle: target_symbol, mapped_value: mapped_value };
+                            buckets[bucket_index] = entry_count as u32;
+                            FlatSymbolInsertOutcome { inserted: true, entry_count: entry_count + 1u64 }
+                        },
+                        _ -> FlatSymbolInsertOutcome { inserted: false, entry_count: entry_count }
+                    }
+                },
+                _ -> {
+                    let entry_index: u64 = entry_slot as u64;
+                    match entry_index < entry_count && entry_index < entries.length {
+                        true -> {
+                            let existing_symbol: SymbolHandle = entries[entry_index].symbol_handle;
+                            match symbol_handles_equal(existing_symbol, target_symbol) {
+                                true -> {
+                                    match overwrite_existing {
+                                        true -> {
+                                            entries[entry_index].mapped_value = mapped_value;
+                                            FlatSymbolInsertOutcome { inserted: true, entry_count: entry_count }
+                                        },
+                                        _ -> FlatSymbolInsertOutcome { inserted: true, entry_count: entry_count }
+                                    }
+                                },
+                                _ -> {
+                                    let next_bucket_index: u64 = (bucket_index + 1u64) & bucket_mask;
+                                    probe_insert_loop(
+                                        entries,
+                                        entry_count,
+                                        buckets,
+                                        bucket_mask,
+                                        target_symbol,
+                                        mapped_value,
+                                        overwrite_existing,
+                                        next_bucket_index,
+                                        remaining_probes - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        _ -> FlatSymbolInsertOutcome { inserted: false, entry_count: entry_count }
+                    }
+                }
+            }
+        },
+        _ -> FlatSymbolInsertOutcome { inserted: false, entry_count: entry_count }
+    }
+}
+
+public machine flat_symbol_map_insert(
+    entries: @mutable [FlatSymbolEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    target_symbol: SymbolHandle,
+    mapped_value: u64
+) -> FlatSymbolInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+    reaches none
+{
+    let bucket_capacity: u64 = buckets.length;
+    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+        true -> FlatSymbolInsertOutcome { inserted: false, entry_count: entry_count },
+        _ -> {
+            let bucket_mask: u64 = bucket_capacity - 1u64;
+            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
+            probe_insert_loop(entries, entry_count, buckets, bucket_mask, target_symbol, mapped_value, true, start_bucket_index, bucket_capacity)
+        }
+    }
+}
+
+public machine flat_symbol_map_insert_if_absent(
+    entries: @mutable [FlatSymbolEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    target_symbol: SymbolHandle,
+    mapped_value: u64
+) -> FlatSymbolInsertOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+    reaches none
+{
+    let bucket_capacity: u64 = buckets.length;
+    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+        true -> FlatSymbolInsertOutcome { inserted: false, entry_count: entry_count },
+        _ -> {
+            let bucket_mask: u64 = bucket_capacity - 1u64;
+            let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
+            probe_insert_loop(entries, entry_count, buckets, bucket_mask, target_symbol, mapped_value, false, start_bucket_index, bucket_capacity)
+        }
+    }
+}
