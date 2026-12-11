@@ -24,7 +24,8 @@ pub(crate) const INT_BASE: u8 = 96;
 // Float literals: 112..120 (2 has_exponent * 2 empty_exponent * 2 has_suffix = 8 variants)
 pub(crate) const FLOAT_BASE: u8 = 112;
 
-pub(crate) const KEYWORD_SELF_VALUE_CODE: u8 = KEYWORD_BASE + encode_keyword(KeywordKind::SelfValue);
+pub(crate) const KEYWORD_SELF_VALUE_CODE: u8 =
+    KEYWORD_BASE + encode_keyword(KeywordKind::SelfValue);
 
 #[inline(always)]
 pub(crate) const fn is_trivia_code(code: u8) -> bool {
