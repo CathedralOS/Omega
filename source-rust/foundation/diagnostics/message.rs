@@ -52,23 +52,23 @@ pub fn error_in_context(context: &str, message: impl std::fmt::Display) -> Vec<D
 }
 
 fn join_display<'item, I, T, R>(
-    values: I,
+    items: I,
     separator: &str,
-    mut render: impl FnMut(&'item T) -> R,
+    mut render_item: impl FnMut(&'item T) -> R,
 ) -> String
 where
     I: IntoIterator<Item = &'item T>,
     T: 'item,
     R: Borrow<str>,
 {
-    let mut out = String::new();
-    for (index, value) in values.into_iter().enumerate() {
-        if index > 0 {
-            out.push_str(separator);
+    let mut joined_text = String::new();
+    for (item_index, item) in items.into_iter().enumerate() {
+        if item_index > 0 {
+            joined_text.push_str(separator);
         }
-        out.push_str(render(value).borrow());
+        joined_text.push_str(render_item(item).borrow());
     }
-    out
+    joined_text
 }
 
 pub fn comma_join_display<'item, I, T>(
@@ -83,22 +83,22 @@ where
 }
 
 pub fn bracketed_display_names<'item, I, T>(
-    values: I,
+    items: I,
     mut display_name: impl FnMut(&'item T) -> String,
 ) -> String
 where
     I: IntoIterator<Item = &'item T>,
     T: 'item,
 {
-    let mut out = String::from("[");
-    for (index, value) in values.into_iter().enumerate() {
-        if index > 0 {
-            out.push_str(", ");
+    let mut bracketed_names = String::from("[");
+    for (item_index, item) in items.into_iter().enumerate() {
+        if item_index > 0 {
+            bracketed_names.push_str(", ");
         }
-        out.push_str(&display_name(value));
+        bracketed_names.push_str(&display_name(item));
     }
-    out.push(']');
-    out
+    bracketed_names.push(']');
+    bracketed_names
 }
 
 pub fn join_messages(diagnostics: &[Diagnostic]) -> String {
