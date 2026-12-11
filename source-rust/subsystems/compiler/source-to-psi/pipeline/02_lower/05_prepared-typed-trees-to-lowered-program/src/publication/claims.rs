@@ -9,44 +9,69 @@ use terminal_psi::{
 };
 
 fn machine_ordinal_index(module: &TerminalModule) -> Option<Vec<(MachineId, usize)>> {
-    let mut index: Vec<(MachineId, usize)> = module
-        .machines
-        .iter()
-        .enumerate()
-        .map(|(ordinal, machine)| (machine.id, ordinal))
-        .collect();
-    index.sort_unstable_by_key(|(id, _)| *id);
-    if index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return None;
+    let mut index: Vec<(MachineId, usize)> = Vec::with_capacity(module.machines.len());
+    let mut strictly_sorted = true;
+    let mut prev: Option<MachineId> = None;
+    for (ordinal, machine) in module.machines.iter().enumerate() {
+        if let Some(last) = prev
+            && machine.id <= last
+        {
+            strictly_sorted = false;
+        }
+        prev = Some(machine.id);
+        index.push((machine.id, ordinal));
+    }
+    if !strictly_sorted {
+        index.sort_unstable_by_key(|(id, _)| *id);
+        if index.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return None;
+        }
     }
     Some(index)
 }
 
 fn lookup_ordinal(index: &[(MachineId, usize)], machine: MachineId) -> Option<usize> {
+    if let Ok(guess) = usize::try_from(machine.get() - 1)
+        && let Some(&(id, ordinal)) = index.get(guess)
+        && id == machine
+    {
+        return Some(ordinal);
+    }
     index
         .binary_search_by_key(&machine, |(id, _)| *id)
         .ok()
         .map(|pos| index[pos].1)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn collect_type_cleanup_machines(
     module: &TerminalModule,
     ordinals: &[(MachineId, usize)],
     type_index: &[(StructuralTypeId, usize)],
     root_type: StructuralTypeId,
-    visited_types: &mut [bool],
+    visited_types: &mut [u32],
+    type_stamp: u32,
+    stack: &mut Vec<StructuralTypeId>,
     targets: &mut Vec<usize>,
 ) -> bool {
-    let mut stack = vec![root_type];
+    stack.clear();
+    stack.push(root_type);
     while let Some(ty) = stack.pop() {
-        let Ok(pos) = type_index.binary_search_by_key(&ty, |(id, _)| *id) else {
-            return false;
+        let slot = if let Ok(guess) = usize::try_from(ty.get() - 1)
+            && let Some(&(id, slot)) = type_index.get(guess)
+            && id == ty
+        {
+            slot
+        } else {
+            let Ok(pos) = type_index.binary_search_by_key(&ty, |(id, _)| *id) else {
+                return false;
+            };
+            type_index[pos].1
         };
-        let slot = type_index[pos].1;
-        if visited_types[slot] {
+        if visited_types[slot] == type_stamp {
             continue;
         }
-        visited_types[slot] = true;
+        visited_types[slot] = type_stamp;
         let declaration = &module.types.structural_types[slot];
         if let Some(selection) = &declaration.nominal_cleanup {
             let Some(target) = lookup_ordinal(ordinals, selection.cleanup_machine) else {
@@ -82,24 +107,41 @@ fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>
         .structural_types
         .iter()
         .any(|ty| ty.nominal_cleanup.is_some());
-    let mut type_index = if has_nominal_cleanup {
-        let mut index: Vec<(StructuralTypeId, usize)> = module
-            .types
-            .structural_types
-            .iter()
-            .enumerate()
-            .map(|(slot, ty)| (ty.id, slot))
-            .collect();
-        index.sort_unstable_by_key(|(id, _)| *id);
-        index
+    let (type_index, type_index_valid) = if has_nominal_cleanup {
+        let mut index: Vec<(StructuralTypeId, usize)> =
+            Vec::with_capacity(module.types.structural_types.len());
+        let mut strictly_sorted = true;
+        let mut prev: Option<StructuralTypeId> = None;
+        for (slot, ty) in module.types.structural_types.iter().enumerate() {
+            if let Some(last) = prev
+                && ty.id <= last
+            {
+                strictly_sorted = false;
+            }
+            prev = Some(ty.id);
+            index.push((ty.id, slot));
+        }
+        let valid = if strictly_sorted {
+            true
+        } else {
+            index.sort_unstable_by_key(|(id, _)| *id);
+            !index.windows(2).any(|pair| pair[0].0 == pair[1].0)
+        };
+        if valid {
+            (index, true)
+        } else {
+            (Vec::new(), false)
+        }
+    } else {
+        (Vec::new(), true)
+    };
+    let mut visited_types = if has_nominal_cleanup && type_index_valid {
+        vec![0u32; module.types.structural_types.len()]
     } else {
         Vec::new()
     };
-    let type_index_valid = !type_index.windows(2).any(|pair| pair[0].0 == pair[1].0);
-    if !type_index_valid {
-        type_index.clear();
-    }
-    let mut visited_types = vec![false; module.types.structural_types.len()];
+    let mut type_stamp = 0u32;
+    let mut type_stack = Vec::new();
     let mut direct: Vec<Option<Vec<usize>>> = Vec::with_capacity(count);
     for machine in &module.machines {
         let mut callees = Vec::new();
@@ -137,11 +179,15 @@ fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>
                 }
             }
         }
-        if complete && has_nominal_cleanup {
+        if complete && has_nominal_cleanup && !machine.structural_places.is_empty() {
             if !type_index_valid {
                 complete = false;
             } else {
-                visited_types.fill(false);
+                type_stamp = type_stamp.wrapping_add(1);
+                if type_stamp == 0 {
+                    visited_types.fill(0);
+                    type_stamp = 1;
+                }
                 for place in &machine.structural_places {
                     let Some(root_type) = machine.structural_place_type(place.id) else {
                         complete = false;
@@ -153,6 +199,8 @@ fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>
                         &type_index,
                         root_type,
                         &mut visited_types,
+                        type_stamp,
+                        &mut type_stack,
                         &mut callees,
                     ) {
                         complete = false;
@@ -162,8 +210,10 @@ fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>
             }
         }
         if complete {
-            callees.sort_unstable();
-            callees.dedup();
+            if callees.len() > 1 {
+                callees.sort_unstable();
+                callees.dedup();
+            }
             direct.push(Some(callees));
         } else {
             direct.push(None);
@@ -171,15 +221,24 @@ fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>
     }
 
     let mut closures = Vec::with_capacity(count);
-    let mut visited = vec![false; count];
+    let mut visited = vec![0u32; count];
+    let mut visit_stamp = 0u32;
     let mut stack = Vec::new();
     for root in 0..count {
-        if direct[root].is_none() {
+        let Some(root_edges) = &direct[root] else {
             closures.push(None);
             continue;
+        };
+        if root_edges.is_empty() {
+            closures.push(Some(Vec::new()));
+            continue;
         }
-        visited.fill(false);
-        visited[root] = true;
+        visit_stamp = visit_stamp.wrapping_add(1);
+        if visit_stamp == 0 {
+            visited.fill(0);
+            visit_stamp = 1;
+        }
+        visited[root] = visit_stamp;
         stack.clear();
         stack.push(root);
         let mut reachable = Vec::new();
@@ -190,15 +249,17 @@ fn static_claim_read_sets(module: &TerminalModule) -> Vec<Option<Vec<MachineId>>
                 break;
             };
             for &next in edges {
-                if !visited[next] {
-                    visited[next] = true;
+                if visited[next] != visit_stamp {
+                    visited[next] = visit_stamp;
                     stack.push(next);
                     reachable.push(module.machines[next].id);
                 }
             }
         }
         if complete {
-            reachable.sort_unstable();
+            if reachable.len() > 1 {
+                reachable.sort_unstable();
+            }
             closures.push(Some(reachable));
         } else {
             closures.push(None);
@@ -997,5 +1058,48 @@ mod tests {
             &ordinals,
             &callee_has_claims
         ));
+    }
+
+    #[test]
+    fn static_claim_read_sets_handles_dense_and_sparse_ordinals_and_leaves() {
+        let m1 = unit_machine(1, Vec::new());
+        let call_m1 = Operation::unsuspended(
+            id::<OperationId>(1),
+            OperationResult::Unit,
+            OperationKind::Call {
+                callee: id(1),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        );
+        let m2 = unit_machine(2, vec![call_m1]);
+        let call_m2 = Operation::unsuspended(
+            id::<OperationId>(1),
+            OperationResult::Unit,
+            OperationKind::Call {
+                callee: id(2),
+                arguments: Vec::new(),
+                erased_arguments: Vec::new(),
+                erased_proof_arguments: Vec::new(),
+                requirement_obligations: Vec::new(),
+                crash_continuations: Vec::new(),
+            },
+        );
+        let m5 = unit_machine(5, vec![call_m2]);
+        let mut module = TerminalModule::declarations();
+        module.machines = vec![m5, m1, m2];
+        let index = machine_ordinal_index(&module).expect("unique machine IDs");
+        assert_eq!(lookup_ordinal(&index, id(5)), Some(0));
+        assert_eq!(lookup_ordinal(&index, id(1)), Some(1));
+        assert_eq!(lookup_ordinal(&index, id(2)), Some(2));
+        assert_eq!(lookup_ordinal(&index, id(9)), None);
+
+        let sets = static_claim_read_sets(&module);
+        assert_eq!(sets[0], Some(vec![id(1), id(2)]));
+        assert_eq!(sets[1], Some(Vec::new()));
+        assert_eq!(sets[2], Some(vec![id(1)]));
     }
 }
