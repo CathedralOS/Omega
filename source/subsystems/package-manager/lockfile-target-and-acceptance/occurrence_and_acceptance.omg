@@ -180,16 +180,16 @@ machine sort_rows_inner(
 machine sort_rows_loop(
     rows: @mutable [AcceptanceRow; 16],
     i: u64,
-    count: u64,
-    rem: u64
+    count: u64
 ) -> u64
-    terminates by rem
+    requires i <= 16u64
+    terminates by 16u64 - i
 {
-    transition (rem > 0u64 && i < count && i < 16u64) {
+    transition (i < count && i < 16u64) {
         true -> {
             let key: AcceptanceRow = rows[i];
             let _: u64 = sort_rows_inner(rows, i, key);
-            sort_rows_loop(rows, i + 1u64, count, rem - 1u64)
+            sort_rows_loop(rows, i + 1u64, count)
         },
         false -> {
             0u64
@@ -201,21 +201,21 @@ machine count_runtime_consent_loop(
     rows: @[AcceptanceRow; 16],
     idx: u64,
     count: u64,
-    rem: u64,
     acc: u64
 ) -> u64
-    terminates by rem
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (rem > 0u64 && idx < count && idx < 16u64 && acc < 16u64) {
+    transition (idx < count && idx < 16u64 && acc < 16u64) {
         true -> {
             let r: AcceptanceRow = rows[idx];
             let inc: u64 = row_requires_runtime_consent(r.kind);
             transition (inc == 1u64) {
                 true -> {
-                    count_runtime_consent_loop(rows, idx + 1u64, count, rem - 1u64, acc + 1u64)
+                    count_runtime_consent_loop(rows, idx + 1u64, count, acc + 1u64)
                 },
                 false -> {
-                    count_runtime_consent_loop(rows, idx + 1u64, count, rem - 1u64, acc)
+                    count_runtime_consent_loop(rows, idx + 1u64, count, acc)
                 }
             }
         },
@@ -231,8 +231,8 @@ public machine project_acceptance_rows(
 ) -> AcceptanceProjectSummary {
     transition (count > 1u64) {
         true -> {
-            let _: u64 = sort_rows_loop(rows, 1u64, count, 16u64);
-            let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 16u64, 0u64);
+            let _: u64 = sort_rows_loop(rows, 1u64, count);
+            let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 0u64);
             AcceptanceProjectSummary {
                 row_count: count,
                 runtime_consent_count: consent,
@@ -240,7 +240,7 @@ public machine project_acceptance_rows(
             }
         },
         false -> {
-            let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 16u64, 0u64);
+            let consent: u64 = count_runtime_consent_loop(rows, 0u64, count, 0u64);
             AcceptanceProjectSummary {
                 row_count: count,
                 runtime_consent_count: consent,
@@ -255,13 +255,13 @@ machine check_native_bindings_loop(
     offset: u64,
     idx: u64,
     count: u64,
-    rem: u64,
     expected_target: u64,
     expected_pkg: u64
 ) -> u64
-    terminates by rem
+    requires idx <= 16u64
+    terminates by 16u64 - idx
 {
-    transition (rem > 0u64 && idx < count && offset <= 16u64 && idx < 16u64) {
+    transition (idx < count && offset <= 16u64 && idx < 16u64) {
         true -> {
             let slot: u64 = offset + idx;
             transition (slot < 16u64) {
@@ -272,7 +272,7 @@ machine check_native_bindings_loop(
                             ERR_OCCURRENCE_COVERAGE
                         },
                         false -> {
-                            check_native_bindings_loop(bindings, offset, idx + 1u64, count, rem - 1u64, expected_target, expected_pkg)
+                            check_native_bindings_loop(bindings, offset, idx + 1u64, count, expected_target, expected_pkg)
                         }
                     }
                 },
@@ -336,7 +336,7 @@ machine validate_occ_native_bindings(
                     ERR_OCCURRENCE_COVERAGE
                 },
                 false -> {
-                    check_native_bindings_loop(native_bindings, offset, 0u64, nb_count, 16u64, expected_target, expected_pkg)
+                    check_native_bindings_loop(native_bindings, offset, 0u64, nb_count, expected_target, expected_pkg)
                 }
             }
         },

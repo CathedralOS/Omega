@@ -63,7 +63,9 @@ public data InventorySummary [copy] {
 machine min_u64(
     a: u64,
     b: u64
-) -> u64 {
+) -> u64
+    ensures result <= b
+{
     transition (a <= b) {
         true -> a,
         false -> b
@@ -98,18 +100,19 @@ machine has_duplicate_member_loop(
     members: @[DeclarationEntry; 8],
     count: u64,
     idx: u64,
-    target_id: u64,
-    rem: u64
+    target_id: u64
 ) -> bool
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> false,
         false -> {
             let entry: DeclarationEntry = members[idx];
             transition (entry.member_id == target_id) {
                 true -> true,
-                false -> has_duplicate_member_loop(members, count, idx + 1u64, target_id, rem - 1u64)
+                false -> has_duplicate_member_loop(members, count, idx + 1u64, target_id)
             }
         }
     }
@@ -122,7 +125,9 @@ machine check_member_duplicate(
     has_previous: bool,
     previous_member_id: u64,
     is_strictly_sorted: bool
-) -> bool {
+) -> bool
+    requires member_index <= 8u64
+{
     transition (is_strictly_sorted && has_previous) {
         true -> {
             transition (member_id > previous_member_id) {
@@ -130,7 +135,7 @@ machine check_member_duplicate(
                 false -> {
                     transition (member_id == previous_member_id) {
                         true -> true,
-                        false -> has_duplicate_member_loop(members, member_index, 0u64, member_id, member_index)
+                        false -> has_duplicate_member_loop(members, member_index, 0u64, member_id)
                     }
                 }
             }
@@ -138,7 +143,7 @@ machine check_member_duplicate(
         false -> {
             transition (is_strictly_sorted) {
                 true -> false,
-                false -> has_duplicate_member_loop(members, member_index, 0u64, member_id, member_index)
+                false -> has_duplicate_member_loop(members, member_index, 0u64, member_id)
             }
         }
     }
@@ -152,12 +157,13 @@ machine validate_members_loop(
     previous_member_id: u64,
     is_strictly_sorted: bool,
     max_decl_bytes: u64,
-    remaining_bytes: u64,
-    remaining_steps: u64
+    remaining_bytes: u64
 ) -> u64
-    terminates by remaining_steps
+    requires count <= 8u64
+    requires member_index <= count
+    terminates by count - member_index
 {
-    transition (remaining_steps == 0u64 || member_index >= count || member_index >= 8u64) {
+    transition (member_index >= count || member_index >= 8u64) {
         true -> STATUS_OK,
         false -> {
             let entry: DeclarationEntry = members[member_index];
@@ -180,8 +186,7 @@ machine validate_members_loop(
                                         entry.member_id,
                                         next_sorted,
                                         max_decl_bytes,
-                                        remaining_bytes - entry.size,
-                                        remaining_steps - 1u64
+                                        remaining_bytes - entry.size
                                     )
                             }
                         }
@@ -236,7 +241,7 @@ public machine validate_member_declarations(
                         false -> {
                             let remaining: u64 = max_total_bytes - root_bytes;
                             let capped: u64 = min_u64(member_count, 8u64);
-                            let check: u64 = validate_members_loop(members, capped, 0u64, false, 0u64, true, max_decl_bytes, remaining, capped);
+                            let check: u64 = validate_members_loop(members, capped, 0u64, false, 0u64, true, max_decl_bytes, remaining);
                             transition (check != STATUS_OK) {
                                 true ->
                                     MemberBudgetOutcome {
@@ -267,17 +272,18 @@ machine roster_contains_loop(
     roster: @[u64; 8],
     count: u64,
     idx: u64,
-    selected_member: u64,
-    rem: u64
+    selected_member: u64
 ) -> bool
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> false,
         false -> {
             transition (roster[idx] == selected_member) {
                 true -> true,
-                false -> roster_contains_loop(roster, count, idx + 1u64, selected_member, rem - 1u64)
+                false -> roster_contains_loop(roster, count, idx + 1u64, selected_member)
             }
         }
     }
@@ -290,7 +296,7 @@ public machine verify_selected_member_in_roster(
     selected_member: u64
 ) -> u64 {
     let capped: u64 = min_u64(count, 8u64);
-    let present: bool = roster_contains_loop(roster, capped, 0u64, selected_member, capped);
+    let present: bool = roster_contains_loop(roster, capped, 0u64, selected_member);
     transition (present) {
         true -> STATUS_OK,
         false -> ERR_MEMBER_ABSENT
@@ -315,12 +321,13 @@ machine summarize_inventory_loop(
     kept: u64,
     files: u64,
     bytes: u64,
-    has_symlink: bool,
-    rem: u64
+    has_symlink: bool
 ) -> InventorySummary
-    terminates by rem
+    requires count <= 8u64
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count || idx >= 8u64) {
         true -> InventorySummary {
                 kept_entries: kept,
                 file_count: files,
@@ -331,7 +338,7 @@ machine summarize_inventory_loop(
             let entry: InventoryEntry = entries[idx];
             let excluded: bool = entry_excluded_by_local_package_policy(entry);
             transition (excluded) {
-                true -> summarize_inventory_loop(entries, count, idx + 1u64, kept, files, bytes, has_symlink, rem - 1u64),
+                true -> summarize_inventory_loop(entries, count, idx + 1u64, kept, files, bytes, has_symlink),
                 false -> {
                     let is_file: bool = entry.kind == ENTRY_KIND_FILE;
                     let is_symlink: bool = entry.kind == ENTRY_KIND_SYMLINK;
@@ -339,7 +346,7 @@ machine summarize_inventory_loop(
                     let next_files: u64 = (files & 15u64) + file_inc;
                     let add_bytes: u64 = select_u64(is_file, entry.byte_len & 1048575u64, 0u64) & 1048575u64;
                     let next_bytes: u64 = (bytes & 1073741823u64) + add_bytes;
-                    summarize_inventory_loop(entries, count, idx + 1u64, (kept & 15u64) + 1u64, next_files, next_bytes, has_symlink || is_symlink, rem - 1u64)
+                    summarize_inventory_loop(entries, count, idx + 1u64, (kept & 15u64) + 1u64, next_files, next_bytes, has_symlink || is_symlink)
                 }
             }
         }
@@ -354,7 +361,7 @@ public machine summarize_catalog_inventory(
     count: u64
 ) -> InventorySummary {
     let capped: u64 = min_u64(count, 8u64);
-    summarize_inventory_loop(entries, capped, 0u64, 0u64, 0u64, 0u64, false, capped)
+    summarize_inventory_loop(entries, capped, 0u64, 0u64, 0u64, 0u64, false)
 }
 
 machine ascii_lowercase_byte(
