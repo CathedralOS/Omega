@@ -1,6 +1,6 @@
 // Summary rendering of typed compiler policy findings for `omega packages`, leaving canonical policy syntax to `review-evidence`.
 
-use super::{CanonicalSourceClosureSubject, Name, Output};
+use super::{Name, Output, PackageDisplayIndex};
 use review_evidence::record::{
     PackagePolicyBaseline, PackagePolicyCallable, PackagePolicyRepresentation,
     PackagePolicySelectedProviders, PackagePolicyServiceMethod, PackageReviewCallableContract,
@@ -16,12 +16,12 @@ pub(super) fn render(
     output: &mut Output,
     label: &str,
     policy: &PackagePolicyBaseline,
-    source: &CanonicalSourceClosureSubject,
+    packages: &PackageDisplayIndex<'_>,
     accepted_restricted_domains: &[[u8; 32]],
     verbose: bool,
 ) -> fmt::Result {
     writeln!(output, "{label}")?;
-    let names = Names(source);
+    let names = Names(packages);
     writeln!(
         output,
         "  public declarations: data {} traits {} conformances {} domains {} propositions {} constants {} operators {}; full shapes: --details",
@@ -275,12 +275,12 @@ pub(super) fn native_execution(
     output: &mut Output,
     execution: &project_build::ReviewedNativeExecution,
     policy: &PackagePolicyBaseline,
-    source: &CanonicalSourceClosureSubject,
+    packages: &PackageDisplayIndex<'_>,
 ) -> fmt::Result {
     if execution.operations.is_empty() {
         return Ok(());
     }
-    let names = Names(source);
+    let names = Names(packages);
     writeln!(output, "  native-execution {}", execution.operations.len())?;
     for operation in &execution.operations {
         let classification = match (
@@ -408,7 +408,7 @@ pub(super) fn native_execution(
 pub(super) fn unsafe_authority(
     output: &mut Output,
     authority: &project_build::ReviewedUnsafeAuthority,
-    source: &CanonicalSourceClosureSubject,
+    packages: &PackageDisplayIndex<'_>,
 ) -> fmt::Result {
     if authority.uses.is_empty()
         && authority.enabled.is_empty()
@@ -416,7 +416,7 @@ pub(super) fn unsafe_authority(
     {
         return Ok(());
     }
-    let names = Names(source);
+    let names = Names(packages);
     writeln!(output, "  Unsafe")?;
     if !authority.uses.is_empty() {
         writeln!(
@@ -430,18 +430,14 @@ pub(super) fn unsafe_authority(
     for edge in &authority.dependencies {
         // A dependency alias is requester-local. Keep the selected package key
         // so the report can be followed even when two versions have one name.
-        let Some(package) = source
-            .packages()
-            .iter()
-            .find(|p| p.key().identity() == edge.target)
-        else {
+        let Some(package_entry) = packages.entry_by_identity(edge.target) else {
             return output.fail("package audit lost the dependency selected by an Unsafe ceiling");
         };
         write!(
             output,
             "    dependency {:?} -> {:?} [{}] admits",
             edge.alias,
-            package.key().name().as_str(),
+            package_entry.name(),
             crate::Hex(&edge.target.digest())
         )?;
         if edge.admits.is_empty() {
@@ -516,7 +512,7 @@ pub(super) fn unsafe_authority(
     Ok(())
 }
 
-struct Names<'a>(&'a CanonicalSourceClosureSubject);
+struct Names<'a>(&'a PackageDisplayIndex<'a>);
 
 impl Names<'_> {
     fn service<'a>(&'a self, service: &'a PackageReviewServiceIdentity) -> impl fmt::Display + 'a {
@@ -531,7 +527,7 @@ impl Names<'_> {
 
     fn name<'a>(&'a self, identity: &'a PackageReviewNominalIdentity) -> Name<'a> {
         Name {
-            source: self.0,
+            packages: self.0,
             identity,
         }
     }

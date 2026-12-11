@@ -31,6 +31,12 @@ public data InspectionPackageRecord [copy] {
     name: |ren|::TextSpan;
 }
 
+public data PackageDisplayEntry [copy] {
+    key_digest: [u8; 32];
+    name: |ren|::TextSpan;
+    ambiguous_name: bool;
+}
+
 public data InspectionContextRecord [copy] {
     purpose: u8;
     target: |ren|::TextSpan;
@@ -424,7 +430,283 @@ public machine validate_package_inspection_context(
     }
 }
 
-// Mirrors `Name::fmt` in `report.rs:417-449`: disambiguates duplicate package names
+// Mirrors `PackageDisplayIndex::from_sorted_keys` in `report.rs`:
+// `packages` must be in canonical `PackageKey` order (`(name, source_lineage)`),
+// so same-named packages occupy one contiguous run `[run_start..run_end)`.
+// Computes each entry's `ambiguous_name` flag in O(P) and sorts `entries_out[0..packages.length]`
+// by `key_digest` (with an O(P) already-sorted fast path).
+public machine build_package_display_index(
+    packages: @[InspectionPackageRecord],
+    pool: @[u8],
+    entries_out: @mutable [PackageDisplayEntry]
+) -> u64
+    requires packages.length <= entries_out.length
+    ensures result == packages.length
+{
+    populate_entries_pass(packages, pool, entries_out, 0u64, 0u64, false);
+    match packages.length > 1u64 && !entries_sorted_by_digest(entries_out, packages.length, 1u64) {
+        true -> {
+            insertion_sort_entries_by_digest(entries_out, packages.length, 1u64);
+        },
+        _ -> {
+        }
+    };
+    packages.length
+
+    machine mark_run_ambiguous(
+        entries_out: @mutable [PackageDisplayEntry],
+        entry_index: u64,
+        run_end: u64
+    )
+        requires entry_index <= run_end && run_end <= entries_out.length
+        terminates by run_end - entry_index
+    {
+        transition entry_index < run_end {
+            true -> {
+                entries_out[entry_index].ambiguous_name = true;
+                mark_run_ambiguous(entries_out, entry_index + 1u64, run_end)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine populate_entries_pass(
+        packages: @[InspectionPackageRecord],
+        pool: @[u8],
+        entries_out: @mutable [PackageDisplayEntry],
+        run_start: u64,
+        current_index: u64,
+        has_distinct_digest: bool
+    )
+        requires run_start <= current_index && current_index <= packages.length && packages.length <= entries_out.length
+        terminates by packages.length - current_index
+    {
+        transition current_index < packages.length {
+            true -> {
+                entries_out[current_index] = PackageDisplayEntry {
+                    key_digest: packages[current_index].key_digest,
+                    name: packages[current_index].name,
+                    ambiguous_name: false
+                };
+                match current_index == run_start {
+                    true -> populate_entries_pass(packages, pool, entries_out, run_start, current_index + 1u64, false),
+                    _ ->
+                        match span_eq(pool, packages[run_start].name, packages[current_index].name) {
+                            true -> {
+                                let next_distinct: bool = has_distinct_digest || digest32_cmp(
+                                    @packages[run_start].key_digest,
+                                    @packages[current_index].key_digest
+                                ) != 0i8;
+                                populate_entries_pass(packages, pool, entries_out, run_start, current_index + 1u64, next_distinct)
+                            },
+                            _ -> {
+                                match has_distinct_digest {
+                                    true -> {
+                                        mark_run_ambiguous(entries_out, run_start, current_index);
+                                    },
+                                    _ -> {
+                                    }
+                                };
+                                populate_entries_pass(packages, pool, entries_out, current_index, current_index + 1u64, false)
+                            }
+                        }
+                }
+            },
+            _ -> {
+                match has_distinct_digest {
+                    true -> {
+                        mark_run_ambiguous(entries_out, run_start, current_index);
+                    },
+                    _ -> {
+                    }
+                };
+            }
+        }
+    }
+
+    machine entries_sorted_by_digest(
+        entries: @[PackageDisplayEntry],
+        entry_count: u64,
+        scan_index: u64
+    ) -> bool
+        requires entry_count <= entries.length && scan_index >= 1u64 && scan_index <= entry_count
+        terminates by entry_count - scan_index
+    {
+        transition scan_index < entry_count {
+            true ->
+                match digest32_cmp(@entries[scan_index - 1u64].key_digest, @entries[scan_index].key_digest) > 0i8 {
+                    true -> false,
+                    _ -> entries_sorted_by_digest(entries, entry_count, scan_index + 1u64)
+                },
+            _ -> true
+        }
+    }
+
+    machine insert_entry_by_digest(
+        entries: @mutable [PackageDisplayEntry],
+        hole_index: u64,
+        candidate: PackageDisplayEntry
+    )
+        requires hole_index < entries.length
+        terminates by hole_index
+    {
+        transition hole_index > 0u64 {
+            true -> {
+                let previous_index: u64 = hole_index - 1u64;
+                match digest32_cmp(@entries[previous_index].key_digest, @candidate.key_digest) > 0i8 {
+                    true -> {
+                        entries[hole_index] = entries[previous_index];
+                        insert_entry_by_digest(entries, previous_index, candidate)
+                    },
+                    _ -> {
+                        entries[hole_index] = candidate;
+                    }
+                }
+            },
+            _ -> {
+                entries[0u64] = candidate;
+            }
+        }
+    }
+
+    machine insertion_sort_entries_by_digest(
+        entries: @mutable [PackageDisplayEntry],
+        entry_count: u64,
+        current_index: u64
+    )
+        requires entry_count <= entries.length && current_index <= entry_count
+        terminates by entry_count - current_index
+    {
+        transition current_index < entry_count {
+            true -> {
+                let candidate: PackageDisplayEntry = entries[current_index];
+                insert_entry_by_digest(entries, current_index, candidate);
+                insertion_sort_entries_by_digest(entries, entry_count, current_index + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+// Binary search over `display_entries` sorted by `key_digest` (O(log P) lookup).
+public machine find_package_display_entry_by_digest(
+    display_entries: @[PackageDisplayEntry],
+    owner_digest: @[u8; 32]
+) -> u64
+    ensures result <= display_entries.length
+{
+    search_entry(display_entries, owner_digest, 0u64, display_entries.length)
+
+    machine search_entry(
+        display_entries: @[PackageDisplayEntry],
+        owner_digest: @[u8; 32],
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires low_index <= display_entries.length && remaining_span <= display_entries.length - low_index
+        ensures result <= display_entries.length
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let upper_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= display_entries.length - low_index && upper_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let ordering: i8 = digest32_cmp(@display_entries[middle_index].key_digest, owner_digest);
+                        match ordering == 0i8 {
+                            true -> middle_index,
+                            _ ->
+                                match ordering < 0i8 {
+                                    true -> search_entry(display_entries, owner_digest, middle_index + 1u64, upper_span - 1u64),
+                                    _ -> search_entry(display_entries, owner_digest, low_index, half_span)
+                                }
+                        }
+                    },
+                    _ -> display_entries.length
+                }
+            },
+            _ -> display_entries.length
+        }
+    }
+}
+
+// Mirrors `Name::fmt` in `report.rs` using a pre-indexed `PackageDisplayEntry` slice
+// (O(log P) binary search + precomputed `ambiguous_name` flag).
+public machine render_nominal_owner_name_indexed(
+    out: @mutable BoundedOutput,
+    buf: @mutable [u8],
+    owner_kind: u8,
+    owner_digest: @[u8; 32],
+    symbol_path: @[u8],
+    display_entries: @[PackageDisplayEntry],
+    pool: @[u8]
+) -> u8 {
+    let separator_colons: [u8; 2] = "::";
+    let prefix_package: [u8; 8] = "package[";
+    let prefix_toolchain: [u8; 10] = "toolchain[";
+    let prefix_unresolved: [u8; 12] = "unresolved::";
+    let left_bracket: [u8; 1] = "[";
+    let right_bracket_colons: [u8; 3] = "]::";
+
+    let prefix_status: u8 = match owner_kind == OWNER_KIND_UNRESOLVED {
+        true -> bounded_push(out, buf, @prefix_unresolved[..]),
+        _ ->
+            match owner_kind == OWNER_KIND_TOOLCHAIN {
+                true -> {
+                    _ = bounded_push(out, buf, @prefix_toolchain[..]);
+                    _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                    bounded_push(out, buf, @right_bracket_colons[..])
+                },
+                _ -> {
+                    let entry_index: u64 = find_package_display_entry_by_digest(display_entries, owner_digest);
+                    match entry_index < display_entries.length {
+                        true -> {
+                            let entry: PackageDisplayEntry = display_entries[entry_index];
+                            match entry.name.start <= pool.length && entry.name.len <= pool.length - entry.name.start {
+                                false -> {
+                                    out.failed = true;
+                                    out.error_code = REPORT_ERR_BYTE_LIMIT;
+                                    REPORT_ERR_BYTE_LIMIT
+                                },
+                                _ -> {
+                                    let name_bytes: @[u8] = @pool[entry.name.start..entry.name.start + entry.name.len];
+                                    _ = bounded_push_quoted(out, buf, name_bytes);
+                                    _ = bounded_push(out, buf, @separator_colons[..]);
+                                    match entry.ambiguous_name {
+                                        true -> {
+                                            _ = bounded_push(out, buf, @left_bracket[..]);
+                                            _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                                            bounded_push(out, buf, @right_bracket_colons[..])
+                                        },
+                                        _ ->
+                                            match out.failed {
+                                                true -> out.error_code,
+                                                _ -> REPORT_OK
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        _ -> {
+                            _ = bounded_push(out, buf, @prefix_package[..]);
+                            _ = bounded_push_hex(out, buf, @owner_digest[..]);
+                            bounded_push(out, buf, @right_bracket_colons[..])
+                        }
+                    }
+                }
+            }
+    };
+    match prefix_status != REPORT_OK {
+        true -> prefix_status,
+        _ -> bounded_push_quoted(out, buf, symbol_path)
+    }
+}
+
+// Mirrors `Name::fmt` in `report.rs`: disambiguates duplicate package names
 // with `"[<hex>]::"` and renders `package[...]::`, `toolchain[...]::`, or `unresolved::`.
 public machine render_nominal_owner_name(
     out: @mutable BoundedOutput,

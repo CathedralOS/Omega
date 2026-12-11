@@ -1,14 +1,17 @@
 // Bounded text report rendering for observational package inspection (`omega packages`), contrasting accepted lock history with fresh compiler findings and build-snapshot settlements.
 
 use crate::Hex;
+use crate::declarations::PackageKey;
 use crate::lock::PackageLockTarget;
 use crate::resolution::graph::CanonicalSourceClosureSubject;
 use crate::review::rendering::{GitFields::Labelled, checked_context, package_key, resolution};
 use crate::review::{
-    CompilerIssuedPackageReviewSet, PackagePolicyChangeSet, PackagePolicyDependencyPath,
+    CompilerIssuedPackageReview, CompilerIssuedPackageReviewSet, PackagePolicyChangeSet,
+    PackagePolicyDependencyPath,
 };
 use package_compilation::build_execution::BuildObservationSummary;
 use review_evidence::record::{PackageReviewNominalIdentity, PackageReviewNominalOwner};
+use semantic_vocabulary::PackageKeyIdentity;
 use std::fmt::{self, Write};
 use target::TargetProfile;
 
@@ -34,8 +37,10 @@ pub(super) fn render(
             "package inspection cannot have fresh findings and unavailable analysis".into(),
         );
     }
-    if let Some((source, reviews, changes)) = fresh
-        && (source.target_profile() != target
+    let mut fresh_display_index = None;
+    let mut fresh_review_lookup = None;
+    if let Some((source, reviews, changes)) = fresh {
+        if source.target_profile() != target
             || changes.candidate_source_subject() != source.fingerprint()
             || changes.baseline_source_subject()
                 != accepted.map(|accepted| accepted.source().fingerprint())
@@ -45,30 +50,51 @@ pub(super) fn render(
                     .iter()
                     .map(|package| package.candidate_occurrence_contexts().len())
                     .sum::<usize>()
-            || source.packages().iter().any(|package| {
-                let contexts = changes
-                    .packages()
-                    .iter()
-                    .find(|change| change.key() == package.key())
-                    .map(|change| change.candidate_occurrence_contexts());
-                contexts.is_none_or(|contexts| {
-                    contexts.iter().any(|context| {
-                        reviews
-                            .review_occurrence(package.key(), context.purpose())
-                            .is_none_or(|review| {
-                                review.checked_context() != *context
-                                    || review.resolution() != package.resolution()
-                                    || review.policy().package() != package.key().identity()
-                                    || review.policy().target() != context.target()
-                            })
+        {
+            return Err("package inspection fresh analysis context mismatch".into());
+        }
+        let display_index = PackageDisplayIndex::from_source(source);
+        let review_lookup = ReviewLookup::new(reviews);
+        let context_mismatch =
+            source
+                .packages()
+                .iter()
+                .enumerate()
+                .any(|(package_index, package)| {
+                    let package_identity = display_index.source_identity(package_index);
+                    let contexts = find_change_index(changes, package.key()).map(|change_index| {
+                        changes.packages()[change_index].candidate_occurrence_contexts()
+                    });
+                    contexts.is_none_or(|contexts| {
+                        contexts.iter().any(|context| {
+                            review_lookup
+                                .review_occurrence(reviews, package.key(), context.purpose())
+                                .is_none_or(|review| {
+                                    review.checked_context() != *context
+                                        || review.resolution() != package.resolution()
+                                        || review.policy().package() != package_identity
+                                        || review.policy().target() != context.target()
+                                })
+                        })
                     })
-                })
-            }))
-    {
-        return Err("package inspection fresh analysis context mismatch".into());
+                });
+        if context_mismatch {
+            return Err("package inspection fresh analysis context mismatch".into());
+        }
+        fresh_display_index = Some(display_index);
+        fresh_review_lookup = Some(review_lookup);
     }
     let mut output = Output::new(maximum_bytes);
-    let result = contents(&mut output, target, accepted, fresh, unavailable, verbose);
+    let result = contents(
+        &mut output,
+        target,
+        accepted,
+        fresh,
+        fresh_display_index.as_ref(),
+        fresh_review_lookup.as_ref(),
+        unavailable,
+        verbose,
+    );
     result.map_err(|_| {
         output
             .error
@@ -78,6 +104,7 @@ pub(super) fn render(
     Ok(output.text)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn contents(
     output: &mut Output,
     target: TargetProfile,
@@ -87,6 +114,8 @@ fn contents(
         &CompilerIssuedPackageReviewSet,
         &PackagePolicyChangeSet,
     )>,
+    fresh_display_index: Option<&PackageDisplayIndex<'_>>,
+    fresh_review_lookup: Option<&ReviewLookup>,
     unavailable: Option<&str>,
     verbose: bool,
 ) -> fmt::Result {
@@ -113,27 +142,32 @@ fn contents(
             output,
             "\naccepted lock: historical project record; not proof or fresh compiler findings"
         )?;
-        graph(output, "accepted", accepted.source())?;
+        let accepted_identities: Vec<PackageKeyIdentity> = accepted
+            .source()
+            .packages()
+            .iter()
+            .map(|package| package.key().identity())
+            .collect();
+        graph(output, "accepted", accepted.source(), &accepted_identities)?;
         let mut occurrences = accepted.occurrences().iter().peekable();
-        for package in accepted.source().packages() {
+        for (package_index, package) in accepted.source().packages().iter().enumerate() {
+            let package_identity = accepted_identities[package_index];
             package_key(output, "\naccepted package", package.key(), Labelled)?;
             let unchanged = if let Some((_, _, changes)) = fresh {
-                let Some(change) = changes
-                    .packages()
-                    .iter()
-                    .find(|change| change.key() == package.key())
-                else {
+                let Some(change_index) = find_change_index(changes, package.key()) else {
                     return output
                         .fail("package inspection is missing an accepted dependency path");
                 };
+                let change = &changes.packages()[change_index];
                 path(output, "accepted dependency-path", change.baseline_path())?;
                 change.rows().is_empty() && !change.occurrence_contexts_changed()
             } else {
                 false
             };
-            while occurrences.peek().is_some_and(|occurrence| {
-                occurrence.acceptance().package() == package.key().identity()
-            }) {
+            while occurrences
+                .peek()
+                .is_some_and(|occurrence| occurrence.acceptance().package() == package_identity)
+            {
                 let occurrence = occurrences.next().expect("peeked accepted occurrence");
                 let baseline = occurrence.acceptance();
                 checked_context(output, "accepted", occurrence.context())?;
@@ -164,18 +198,25 @@ fn contents(
     let Some((source, reviews, changes)) = fresh else {
         return Ok(());
     };
+    let fresh_display_index =
+        fresh_display_index.expect("fresh display index built for fresh findings");
+    let fresh_review_lookup =
+        fresh_review_lookup.expect("fresh review lookup built for fresh findings");
     writeln!(output, "\nfresh compiler findings for current sources")?;
-    graph(output, "fresh", source)?;
+    graph(
+        output,
+        "fresh",
+        source,
+        fresh_display_index.source_identities(),
+    )?;
     let mut accepted_restricted_domains: Vec<[u8; 32]> = Vec::new();
-    for package in source.packages() {
+    for (package_index, package) in source.packages().iter().enumerate() {
+        let package_identity = fresh_display_index.source_identity(package_index);
         package_key(output, "\nfresh package", package.key(), Labelled)?;
-        let Some(change) = changes
-            .packages()
-            .iter()
-            .find(|change| change.key() == package.key())
-        else {
+        let Some(change_index) = find_change_index(changes, package.key()) else {
             return output.fail("package inspection is missing a fresh dependency path");
         };
+        let change = &changes.packages()[change_index];
         path(output, "fresh dependency-path", change.candidate_path())?;
         if accepted.is_some() {
             writeln!(output, "source-changed {}", change.source_changed())?;
@@ -183,17 +224,18 @@ fn contents(
             writeln!(output, "source-changed unknown (no accepted baseline)")?;
         }
         writeln!(output, "audit-recommended {}", change.audit_recommended())?;
-        for review in reviews.reviews_for(package.key()) {
+        fresh_review_lookup.for_each_review(reviews, package.key(), |review| {
             checked_context(output, "fresh", review.checked_context())?;
             accepted_restricted_domains.clear();
-            if let Some(lock) = accepted {
-                let package_id = package.key().identity();
+            if let Some(lock) = accepted
+                && !review.policy().public_domains().is_empty()
+            {
                 let purpose = review.checked_context().purpose();
                 accepted_restricted_domains.extend(
                     lock.occurrences()
                         .iter()
                         .filter(|occurrence| {
-                            occurrence.acceptance().package() == package_id
+                            occurrence.acceptance().package() == package_identity
                                 && occurrence.context().purpose() == purpose
                         })
                         .flat_map(|occurrence| occurrence.acceptance().rows().iter())
@@ -216,12 +258,17 @@ fn contents(
                 output,
                 "fresh-policy",
                 review.policy(),
-                source,
+                fresh_display_index,
                 &accepted_restricted_domains,
                 verbose,
             )?;
-            policy::native_execution(output, review.native_execution(), review.policy(), source)?;
-            policy::unsafe_authority(output, review.unsafe_authority(), source)?;
+            policy::native_execution(
+                output,
+                review.native_execution(),
+                review.policy(),
+                fresh_display_index,
+            )?;
+            policy::unsafe_authority(output, review.unsafe_authority(), fresh_display_index)?;
             for stage in review.preparations() {
                 writeln!(
                     output,
@@ -251,8 +298,8 @@ fn contents(
                     review.selected_build_machine_identity()
                 )?;
             }
-            build_snapshot(output, review.build_observation_summary(), verbose)?;
-        }
+            build_snapshot(output, review.build_observation_summary(), verbose)
+        })?;
     }
     Ok(())
 }
@@ -325,7 +372,12 @@ fn build_snapshot(
     }
 }
 
-fn graph(output: &mut Output, label: &str, source: &CanonicalSourceClosureSubject) -> fmt::Result {
+fn graph(
+    output: &mut Output,
+    label: &str,
+    source: &CanonicalSourceClosureSubject,
+    source_identities: &[PackageKeyIdentity],
+) -> fmt::Result {
     writeln!(
         output,
         "{label} graph ({} packages)",
@@ -339,16 +391,20 @@ fn graph(output: &mut Output, label: &str, source: &CanonicalSourceClosureSubjec
     }
     writeln!(output, "edges {}", source.dependency_requests().len())?;
     for edge in source.dependency_requests() {
+        let requester_identity =
+            identity_for_package_key(source, source_identities, edge.requester());
+        let selected_identity =
+            identity_for_package_key(source, source_identities, edge.selected().key());
         writeln!(
             output,
             "edge {:?} {} -- {:?} [{} dependency {}] --> {:?} {}",
             edge.requester().name().as_str(),
-            Hex(&edge.requester().identity().digest()),
+            Hex(&requester_identity.digest()),
             edge.alias().as_str(),
             edge.purpose().name(),
             edge.dependency_index(),
             edge.selected().key().name().as_str(),
-            Hex(&edge.selected().key().identity().digest()),
+            Hex(&selected_identity.digest()),
         )?;
         writeln!(output, "  request {:?}", edge.request())?;
     }
@@ -414,8 +470,195 @@ impl Write for Output {
     }
 }
 
+fn find_change_index(changes: &PackagePolicyChangeSet, key: &PackageKey) -> Option<usize> {
+    changes
+        .packages()
+        .binary_search_by_key(&key, |change| change.key())
+        .ok()
+}
+
+fn identity_for_package_key(
+    source: &CanonicalSourceClosureSubject,
+    source_identities: &[PackageKeyIdentity],
+    key: &PackageKey,
+) -> PackageKeyIdentity {
+    source
+        .packages()
+        .binary_search_by_key(&key, |package| package.key())
+        .ok()
+        .and_then(|package_index| source_identities.get(package_index).copied())
+        .unwrap_or_else(|| key.identity())
+}
+
+const SORTED_REVIEW_LOOKUP_THRESHOLD: usize = 16;
+
+enum ReviewLookup {
+    Linear,
+    Sorted(Vec<usize>),
+}
+
+impl ReviewLookup {
+    fn new(reviews: &CompilerIssuedPackageReviewSet) -> Self {
+        let entries = reviews.reviews();
+        if entries.len() <= SORTED_REVIEW_LOOKUP_THRESHOLD {
+            return Self::Linear;
+        }
+        let mut review_order: Vec<usize> = (0..entries.len()).collect();
+        if !entries.is_sorted_by(|left, right| left.key() <= right.key()) {
+            review_order.sort_by(|&left, &right| entries[left].key().cmp(entries[right].key()));
+        }
+        Self::Sorted(review_order)
+    }
+
+    fn review_occurrence<'a>(
+        &self,
+        reviews: &'a CompilerIssuedPackageReviewSet,
+        key: &PackageKey,
+        purpose: crate::declarations::DependencyPurpose,
+    ) -> Option<&'a CompilerIssuedPackageReview> {
+        match self {
+            Self::Linear => reviews.review_occurrence(key, purpose),
+            Self::Sorted(review_order) => {
+                let entries = reviews.reviews();
+                let start =
+                    review_order.partition_point(|&review_index| entries[review_index].key() < key);
+                for &review_index in &review_order[start..] {
+                    let review = &entries[review_index];
+                    if review.key() != key {
+                        break;
+                    }
+                    if review.checked_context().purpose() == purpose {
+                        return Some(review);
+                    }
+                }
+                None
+            }
+        }
+    }
+
+    fn for_each_review(
+        &self,
+        reviews: &CompilerIssuedPackageReviewSet,
+        key: &PackageKey,
+        mut visit: impl FnMut(&CompilerIssuedPackageReview) -> fmt::Result,
+    ) -> fmt::Result {
+        match self {
+            Self::Linear => {
+                for review in reviews.reviews_for(key) {
+                    visit(review)?;
+                }
+                Ok(())
+            }
+            Self::Sorted(review_order) => {
+                let entries = reviews.reviews();
+                let start =
+                    review_order.partition_point(|&review_index| entries[review_index].key() < key);
+                for &review_index in &review_order[start..] {
+                    let review = &entries[review_index];
+                    if review.key() != key {
+                        break;
+                    }
+                    visit(review)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+pub(super) struct PackageDisplayEntry<'a> {
+    identity: PackageKeyIdentity,
+    name: &'a str,
+    ambiguous_name: bool,
+}
+
+impl<'a> PackageDisplayEntry<'a> {
+    pub(super) const fn name(&self) -> &'a str {
+        self.name
+    }
+}
+
+pub(super) struct PackageDisplayIndex<'a> {
+    source_identities: Vec<PackageKeyIdentity>,
+    by_identity: Vec<PackageDisplayEntry<'a>>,
+}
+
+impl<'a> PackageDisplayIndex<'a> {
+    fn from_source(source: &'a CanonicalSourceClosureSubject) -> Self {
+        let packages = source.packages();
+        Self::from_sorted_keys(packages.len(), |package_index| {
+            packages[package_index].key()
+        })
+    }
+
+    fn from_sorted_keys(
+        package_count: usize,
+        mut key_at: impl FnMut(usize) -> &'a PackageKey,
+    ) -> Self {
+        let mut source_identities = Vec::with_capacity(package_count);
+        let mut by_identity = Vec::with_capacity(package_count);
+        for package_index in 0..package_count {
+            let key = key_at(package_index);
+            let identity = key.identity();
+            source_identities.push(identity);
+            by_identity.push(PackageDisplayEntry {
+                identity,
+                name: key.name().as_str(),
+                ambiguous_name: false,
+            });
+        }
+        // `key_at` yields packages in canonical `PackageKey` order (`(name, source_lineage)`),
+        // so packages sharing a name occupy one contiguous run `[run_start..run_end)`.
+        let mut run_start = 0;
+        while run_start < by_identity.len() {
+            let run_name = by_identity[run_start].name;
+            let first_identity = by_identity[run_start].identity;
+            let mut run_end = run_start + 1;
+            let mut has_distinct_identity = false;
+            while run_end < by_identity.len() && by_identity[run_end].name == run_name {
+                if by_identity[run_end].identity != first_identity {
+                    has_distinct_identity = true;
+                }
+                run_end += 1;
+            }
+            if has_distinct_identity {
+                for entry in &mut by_identity[run_start..run_end] {
+                    entry.ambiguous_name = true;
+                }
+            }
+            run_start = run_end;
+        }
+        if !by_identity.is_sorted_by_key(|entry| entry.identity) {
+            by_identity.sort_unstable_by_key(|entry| entry.identity);
+        }
+        Self {
+            source_identities,
+            by_identity,
+        }
+    }
+
+    fn source_identities(&self) -> &[PackageKeyIdentity] {
+        &self.source_identities
+    }
+
+    fn source_identity(&self, package_index: usize) -> PackageKeyIdentity {
+        self.source_identities[package_index]
+    }
+
+    pub(super) fn entry_by_identity(
+        &self,
+        identity: PackageKeyIdentity,
+    ) -> Option<&PackageDisplayEntry<'a>> {
+        let entry_index = self
+            .by_identity
+            .binary_search_by_key(&identity, |entry| entry.identity)
+            .ok()?;
+        Some(&self.by_identity[entry_index])
+    }
+}
+
 struct Name<'a> {
-    source: &'a CanonicalSourceClosureSubject,
+    packages: &'a PackageDisplayIndex<'a>,
     identity: &'a PackageReviewNominalIdentity,
 }
 
@@ -423,17 +666,9 @@ impl fmt::Display for Name<'_> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self.identity.owner() {
             PackageReviewNominalOwner::Package(owner) => {
-                let package = self
-                    .source
-                    .packages()
-                    .iter()
-                    .find(|package| package.key().identity() == owner);
-                if let Some(package) = package {
-                    write!(formatter, "{:?}::", package.key().name().as_str())?;
-                    if self.source.packages().iter().any(|other| {
-                        other.key().name() == package.key().name()
-                            && other.key().identity() != owner
-                    }) {
+                if let Some(entry) = self.packages.entry_by_identity(owner) {
+                    write!(formatter, "{:?}::", entry.name)?;
+                    if entry.ambiguous_name {
                         write!(formatter, "[{}]::", Hex(&owner.digest()))?;
                     }
                 } else {
@@ -446,5 +681,107 @@ impl fmt::Display for Name<'_> {
             PackageReviewNominalOwner::Unresolved => write!(formatter, "unresolved::")?,
         }
         write!(formatter, "{:?}", self.identity.path())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::declarations::PackageName;
+    use build_consent::source_acquisition::SourceLineage;
+
+    #[test]
+    fn package_display_index_disambiguates_duplicate_names_and_formats_owners() {
+        let mut keys = [
+            PackageKey::new(
+                PackageName::parse("alpha").unwrap(),
+                SourceLineage::git("https://github.com/example/alpha_a").unwrap(),
+            ),
+            PackageKey::new(
+                PackageName::parse("alpha").unwrap(),
+                SourceLineage::git("https://github.com/example/alpha_b").unwrap(),
+            ),
+            PackageKey::new(
+                PackageName::parse("beta").unwrap(),
+                SourceLineage::git("https://github.com/example/beta").unwrap(),
+            ),
+        ];
+        keys.sort();
+        let display_index =
+            PackageDisplayIndex::from_sorted_keys(keys.len(), |package_index| &keys[package_index]);
+
+        let alpha_a = keys[0].identity();
+        let alpha_b = keys[1].identity();
+        let beta = keys[2].identity();
+        let missing = PackageKey::new(
+            PackageName::parse("gamma").unwrap(),
+            SourceLineage::git("https://github.com/example/gamma").unwrap(),
+        )
+        .identity();
+
+        assert!(
+            display_index
+                .entry_by_identity(alpha_a)
+                .unwrap()
+                .ambiguous_name
+        );
+        assert!(
+            display_index
+                .entry_by_identity(alpha_b)
+                .unwrap()
+                .ambiguous_name
+        );
+        assert!(
+            !display_index
+                .entry_by_identity(beta)
+                .unwrap()
+                .ambiguous_name
+        );
+        assert!(display_index.entry_by_identity(missing).is_none());
+
+        let alpha_symbol = PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(alpha_a),
+            path: "Run".to_owned(),
+        };
+        assert_eq!(
+            format!(
+                "{}",
+                Name {
+                    packages: &display_index,
+                    identity: &alpha_symbol,
+                }
+            ),
+            format!("\"alpha\"::[{}]::\"Run\"", Hex(&alpha_a.digest()))
+        );
+
+        let beta_symbol = PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(beta),
+            path: "Run".to_owned(),
+        };
+        assert_eq!(
+            format!(
+                "{}",
+                Name {
+                    packages: &display_index,
+                    identity: &beta_symbol,
+                }
+            ),
+            "\"beta\"::\"Run\""
+        );
+
+        let missing_symbol = PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(missing),
+            path: "Run".to_owned(),
+        };
+        assert_eq!(
+            format!(
+                "{}",
+                Name {
+                    packages: &display_index,
+                    identity: &missing_symbol,
+                }
+            ),
+            format!("package[{}]::\"Run\"", Hex(&missing.digest()))
+        );
     }
 }
