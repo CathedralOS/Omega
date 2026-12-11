@@ -56,7 +56,7 @@ pub(crate) fn build(
             environment,
             SelectedInstructionError::custody,
         )?;
-        let mut operands = Vec::new();
+        let mut operands = Vec::with_capacity(call.arguments.len());
         for (argument_position, argument) in call.arguments.iter().enumerate() {
             let legalized_operations::LegalizedScalarArgument::Scalar { source, placement } =
                 argument

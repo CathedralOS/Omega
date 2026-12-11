@@ -1,0 +1,8 @@
+use control_flow_and_terminators_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "control_flow_and_terminators" };
+    _ = builder.tests.group::<|tests|::ControlFlowAndTerminatorsTests::run>();
+}
