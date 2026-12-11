@@ -1,0 +1,738 @@
+use packages.omg as pkg;
+
+public data NativeProviderMachine [copy] {
+    symbol: |pkg|::SymbolKey;
+    symbol_valid: bool;
+    body_is_present: bool;
+    supply_mode: u64;
+    binding_id: u64;
+    has_binding_id: bool;
+    mechanism_id: u64;
+    has_mechanism_id: bool;
+    registry_mechanism_id: u64;
+    registry_has_binding: bool;
+    sealed_realization_kind: u64;
+    sealed_realization_op: u64;
+    header_closed: bool;
+    single_empty_state: bool;
+    service_reach_is_null: bool;
+    has_provider_owner: bool;
+    provider_owner: |pkg|::SymbolKey;
+    callable_identity_non_empty: bool;
+    conformance_count: u64;
+    conformance_ids: [u64; 4];
+    conformance_req_symbols: [|pkg|::SymbolKey; 4];
+    conformance_owner_is_boundary: [bool; 4];
+    conformance_unresolved_app: [bool; 4];
+    conformance_has_via: [bool; 4];
+    conformance_retained_binding_present: [bool; 4];
+    conformance_retained_binding: [u64; 4];
+    conformance_req_sealed_kind: [u64; 4];
+    conformance_req_sealed_op: [u64; 4];
+    conformance_req_has_authored_ceiling: [bool; 4];
+    conformance_req_service_id: [u64; 4];
+}
+
+public data NativeBindingResult [copy] {
+    status: u64;
+    is_compiler_intrinsic: bool;
+    binding_id: u64;
+    sealed_kind: u64;
+    sealed_op: u64;
+}
+
+public data ExternalProviderRow [copy] {
+    source: |pkg|::SymbolKey;
+    satisfaction: u64;
+    requirement_symbol: |pkg|::SymbolKey;
+    has_boundary: bool;
+    boundary_id: u64;
+    owner: |pkg|::SymbolKey;
+    is_fixed_image_target: bool;
+    service_reach_count: u64;
+    service_reach: [u64; 4];
+}
+
+public data BoundaryEntry [copy] {
+    id: u64;
+    is_machine_kind: bool;
+    source: |pkg|::SymbolKey;
+}
+
+public data PrepareProvidersResult [copy] {
+    status: u64;
+    row_count: u64;
+    rows: [ExternalProviderRow; 8];
+}
+
+public machine supply_external_realization(
+) -> u64 {
+    1u64
+}
+
+public machine supply_boundary(
+) -> u64 {
+    2u64
+}
+
+public machine supply_checked_body(
+) -> u64 {
+    3u64
+}
+
+public machine supply_requirement(
+) -> u64 {
+    4u64
+}
+
+public machine supply_compiler_provided(
+) -> u64 {
+    5u64
+}
+
+public machine sealed_none(
+) -> u64 {
+    0u64
+}
+
+public machine sealed_fixed_image(
+) -> u64 {
+    1u64
+}
+
+public machine sealed_wasm(
+) -> u64 {
+    2u64
+}
+
+public machine prov_ok(
+) -> u64 {
+    0u64
+}
+
+public machine err_stale_selection(
+) -> u64 {
+    1u64
+}
+
+public machine err_already_prepared(
+) -> u64 {
+    2u64
+}
+
+public machine err_missing_req_or_via(
+) -> u64 {
+    3u64
+}
+
+public machine err_unresolved_trait_app(
+) -> u64 {
+    4u64
+}
+
+public machine err_lost_binding_identity(
+) -> u64 {
+    5u64
+}
+
+public machine err_binding_mismatch(
+) -> u64 {
+    6u64
+}
+
+public machine err_no_binding_owner(
+) -> u64 {
+    7u64
+}
+
+public machine err_incomplete_header(
+) -> u64 {
+    8u64
+}
+
+public machine err_bad_entry_state(
+) -> u64 {
+    9u64
+}
+
+public machine err_unresolved_service_contract(
+) -> u64 {
+    10u64
+}
+
+public machine err_open_service_ceiling(
+) -> u64 {
+    11u64
+}
+
+public machine err_no_callable_identity(
+) -> u64 {
+    12u64
+}
+
+public machine err_selected_no_conformance(
+) -> u64 {
+    13u64
+}
+
+public machine empty_provider_row(
+) -> ExternalProviderRow {
+    ExternalProviderRow {
+        source: |pkg|::sym_key(0u32, 0u32),
+        satisfaction: 0u64,
+        requirement_symbol: |pkg|::sym_key(0u32, 0u32),
+        has_boundary: false,
+        boundary_id: 0u64,
+        owner: |pkg|::sym_key(0u32, 0u32),
+        is_fixed_image_target: false,
+        service_reach_count: 0u64,
+        service_reach: [0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine has_native_provider_owner(
+    machine_info: @NativeProviderMachine
+) -> bool {
+    match machine_info.body_is_present {
+        true -> false,
+        false ->
+            match machine_info.supply_mode == supply_external_realization() {
+                true -> true,
+                false ->
+                    match machine_info.supply_mode == supply_boundary() {
+                        true -> machine_info.sealed_realization_kind == sealed_fixed_image() || machine_info.sealed_realization_kind == sealed_wasm(),
+                        false -> false
+                    }
+            }
+    }
+}
+
+public machine native_binding(
+    machine_info: @NativeProviderMachine,
+    conf_idx: u64
+) -> NativeBindingResult {
+    match conf_idx >= 4u64 {
+        true ->
+            NativeBindingResult {
+                status: err_no_binding_owner(),
+                is_compiler_intrinsic: false,
+                binding_id: 0u64,
+                sealed_kind: sealed_none(),
+                sealed_op: 0u64
+            },
+        false -> {
+            let retained_present: bool = machine_info.conformance_retained_binding_present[conf_idx];
+            let retained_id: u64 = machine_info.conformance_retained_binding[conf_idx];
+            match machine_info.supply_mode == supply_external_realization() && machine_info.has_binding_id && machine_info.has_mechanism_id {
+                true ->
+                    match machine_info.registry_has_binding && machine_info.registry_mechanism_id == machine_info.mechanism_id {
+                        false ->
+                            NativeBindingResult {
+                                status: err_lost_binding_identity(),
+                                is_compiler_intrinsic: false,
+                                binding_id: 0u64,
+                                sealed_kind: sealed_none(),
+                                sealed_op: 0u64
+                            },
+                        true ->
+                            match retained_present && retained_id == machine_info.binding_id {
+                                false ->
+                                    NativeBindingResult {
+                                        status: err_binding_mismatch(),
+                                        is_compiler_intrinsic: false,
+                                        binding_id: 0u64,
+                                        sealed_kind: sealed_none(),
+                                        sealed_op: 0u64
+                                    },
+                                true ->
+                                    NativeBindingResult {
+                                        status: prov_ok(),
+                                        is_compiler_intrinsic: false,
+                                        binding_id: machine_info.binding_id,
+                                        sealed_kind: sealed_none(),
+                                        sealed_op: 0u64
+                                    }
+                            }
+                    },
+                false -> {
+                    let req_kind: u64 = machine_info.conformance_req_sealed_kind[conf_idx];
+                    let req_op: u64 = machine_info.conformance_req_sealed_op[conf_idx];
+                    let matched_sealed: bool = (machine_info.sealed_realization_kind == sealed_fixed_image() || machine_info.sealed_realization_kind == sealed_wasm())
+                        && machine_info.sealed_realization_kind == req_kind && machine_info.sealed_realization_op == req_op;
+                    match matched_sealed && !retained_present {
+                        false ->
+                            NativeBindingResult {
+                                status: err_no_binding_owner(),
+                                is_compiler_intrinsic: false,
+                                binding_id: 0u64,
+                                sealed_kind: sealed_none(),
+                                sealed_op: 0u64
+                            },
+                        true ->
+                            NativeBindingResult {
+                                status: prov_ok(),
+                                is_compiler_intrinsic: true,
+                                binding_id: 0u64,
+                                sealed_kind: req_kind,
+                                sealed_op: req_op
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine sym_present_loop(
+    list: @[|pkg|::SymbolKey; 8],
+    count: u64,
+    idx: u64,
+    target: |pkg|::SymbolKey
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 8u64 {
+        true ->
+            match |pkg|::sym_key_eq(list[idx], target) {
+                true -> true,
+                false -> sym_present_loop(list, count, idx + 1u64, target)
+            },
+        false -> false
+    }
+}
+
+public machine select_native_provider(
+    machine_info: @NativeProviderMachine,
+    selected: @mutable [|pkg|::SymbolKey; 8],
+    selected_count: @mutable u64
+) -> u64
+    terminates?
+{
+    match !has_native_provider_owner(machine_info) || machine_info.conformance_count == 0u64 {
+        true -> prov_ok(),
+        false ->
+            match machine_info.symbol_valid {
+                false -> err_stale_selection(),
+                true -> {
+                    let cur: u64 = $selected_count;
+                    match sym_present_loop(@$selected, cur, 0u64, machine_info.symbol) {
+                        true -> prov_ok(),
+                        false -> {
+                            match cur < 8u64 {
+                                true -> {
+                                    selected[cur] = machine_info.symbol;
+                                    $selected_count = cur + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            prov_ok()
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine insert_u64_unique_loop(
+    arr: @mutable [u64; 4],
+    count: @mutable u64,
+    val: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    let cur: u64 = $count;
+    match idx < cur && idx < 4u64 {
+        true ->
+            match arr[idx] == val {
+                true -> true,
+                false ->
+                    match val < arr[idx] {
+                        true -> {
+                            _ = shift_u64_right(arr, cur, idx);
+                            arr[idx] = val;
+                            match cur < 4u64 {
+                                true -> {
+                                    $count = cur + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            true
+                        },
+                        false -> insert_u64_unique_loop(arr, count, val, idx + 1u64)
+                    }
+            },
+        false -> {
+            match cur < 4u64 {
+                true -> {
+                    arr[cur] = val;
+                    $count = cur + 1u64;
+                },
+                false -> {
+                }
+            };
+            true
+        }
+    }
+}
+
+machine shift_u64_right(
+    arr: @mutable [u64; 4],
+    idx: u64,
+    slot: u64
+) -> bool
+    terminates?
+{
+    match idx > slot && idx < 4u64 {
+        true -> {
+            let prev: u64 = idx - 1u64;
+            arr[idx] = arr[prev];
+            shift_u64_right(arr, prev, slot)
+        },
+        false -> true
+    }
+}
+
+machine collect_conformance_services_loop(
+    machine_info: @NativeProviderMachine,
+    idx: u64,
+    reach: @mutable [u64; 4],
+    reach_count: @mutable u64
+) -> u64
+    terminates?
+{
+    match idx < machine_info.conformance_count && idx < 4u64 {
+        true -> {
+            let b: NativeBindingResult = native_binding(machine_info, idx);
+            match b.status != prov_ok() {
+                true -> b.status,
+                false ->
+                    match machine_info.conformance_req_has_authored_ceiling[idx] {
+                        false -> err_open_service_ceiling(),
+                        true -> {
+                            let svc: u64 = machine_info.conformance_req_service_id[idx];
+                            match svc != 0u64 {
+                                true -> {
+                                    _ = insert_u64_unique_loop(reach, reach_count, svc, 0u64);
+                                },
+                                false -> {
+                                }
+                            };
+                            collect_conformance_services_loop(machine_info, idx + 1u64, reach, reach_count)
+                        }
+                    }
+            }
+        },
+        false -> prov_ok()
+    }
+}
+
+machine find_machine_boundary_loop(
+    boundaries: @[BoundaryEntry; 8],
+    boundary_count: u64,
+    idx: u64,
+    source: |pkg|::SymbolKey
+) -> u64
+    terminates?
+{
+    match idx < boundary_count && idx < 8u64 {
+        true -> {
+            let b: BoundaryEntry = boundaries[idx];
+            match b.is_machine_kind && |pkg|::sym_key_eq(b.source, source) {
+                true ->
+                    match b.id < 1000000u64 {
+                        true -> b.id + 1u64,
+                        false -> 0u64
+                    },
+                false -> find_machine_boundary_loop(boundaries, boundary_count, idx + 1u64, source)
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine row_exists_loop(
+    rows: @[ExternalProviderRow; 8],
+    row_count: u64,
+    idx: u64,
+    source: |pkg|::SymbolKey,
+    satisfaction: u64
+) -> bool
+    terminates?
+{
+    match idx < row_count && idx < 8u64 {
+        true ->
+            match |pkg|::sym_key_eq(rows[idx].source, source) && rows[idx].satisfaction == satisfaction {
+                true -> true,
+                false -> row_exists_loop(rows, row_count, idx + 1u64, source, satisfaction)
+            },
+        false -> false
+    }
+}
+
+machine row_for_source_exists_loop(
+    rows: @[ExternalProviderRow; 8],
+    row_count: u64,
+    idx: u64,
+    source: |pkg|::SymbolKey
+) -> bool
+    terminates?
+{
+    match idx < row_count && idx < 8u64 {
+        true ->
+            match |pkg|::sym_key_eq(rows[idx].source, source) {
+                true -> true,
+                false -> row_for_source_exists_loop(rows, row_count, idx + 1u64, source)
+            },
+        false -> false
+    }
+}
+
+public machine build_provider_source(
+    machine_info: @NativeProviderMachine,
+    conf_idx: u64,
+    out_row: @mutable ExternalProviderRow
+) -> u64
+    terminates?
+{
+    match conf_idx >= machine_info.conformance_count || conf_idx >= 4u64 {
+        true -> err_missing_req_or_via(),
+        false -> {
+            let req: |pkg|::SymbolKey = machine_info.conformance_req_symbols[conf_idx];
+            match (req.arena_index == 0u32 && req.generation == 0u32) || machine_info.conformance_has_via[conf_idx] {
+                true -> err_missing_req_or_via(),
+                false ->
+                    match !machine_info.conformance_owner_is_boundary[conf_idx] || machine_info.conformance_unresolved_app[conf_idx] {
+                        true -> err_unresolved_trait_app(),
+                        false -> {
+                            let b: NativeBindingResult = native_binding(machine_info, conf_idx);
+                            match b.status != prov_ok() {
+                                true -> b.status,
+                                false ->
+                                    match !machine_info.header_closed {
+                                        true -> err_incomplete_header(),
+                                        false ->
+                                            match !machine_info.single_empty_state {
+                                                true -> err_bad_entry_state(),
+                                                false ->
+                                                    match machine_info.service_reach_is_null && !b.is_compiler_intrinsic {
+                                                        true -> err_unresolved_service_contract(),
+                                                        false -> {
+                                                            mutable reach: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+                                                            mutable reach_count: u64 = 0u64;
+                                                            let svc_st: u64 = collect_conformance_services_loop(
+                                                                machine_info,
+                                                                0u64,
+                                                                @mutable reach,
+                                                                @mutable reach_count
+                                                            );
+                                                            match svc_st != prov_ok() {
+                                                                true -> svc_st,
+                                                                false ->
+                                                                    match !machine_info.callable_identity_non_empty {
+                                                                        true -> err_no_callable_identity(),
+                                                                        false -> {
+                                                                            let owner: |pkg|::SymbolKey = match machine_info.has_provider_owner {
+                                                                                true -> machine_info.provider_owner,
+                                                                                false -> machine_info.symbol
+                                                                            };
+                                                                            $out_row = ExternalProviderRow {
+                                                                                source: machine_info.symbol,
+                                                                                satisfaction: machine_info.conformance_ids[conf_idx],
+                                                                                requirement_symbol: req,
+                                                                                has_boundary: false,
+                                                                                boundary_id: 0u64,
+                                                                                owner: owner,
+                                                                                is_fixed_image_target: b.sealed_kind == sealed_fixed_image(),
+                                                                                service_reach_count: reach_count,
+                                                                                service_reach: reach
+                                                                            };
+                                                                            prov_ok()
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine boundary_demands_req_loop(
+    boundaries: @[BoundaryEntry; 8],
+    boundary_count: u64,
+    idx: u64,
+    req: |pkg|::SymbolKey
+) -> bool
+    terminates?
+{
+    match idx < boundary_count && idx < 8u64 {
+        true ->
+            match |pkg|::sym_key_eq(boundaries[idx].source, req) {
+                true -> true,
+                false -> boundary_demands_req_loop(boundaries, boundary_count, idx + 1u64, req)
+            },
+        false -> false
+    }
+}
+
+machine prepare_machine_conformances_loop(
+    m: @NativeProviderMachine,
+    chosen: bool,
+    conf_idx: u64,
+    boundaries: @[BoundaryEntry; 8],
+    boundary_count: u64,
+    rows: @mutable [ExternalProviderRow; 8],
+    row_count: @mutable u64
+) -> u64
+    terminates?
+{
+    match conf_idx < m.conformance_count && conf_idx < 4u64 {
+        true -> {
+            let req: |pkg|::SymbolKey = m.conformance_req_symbols[conf_idx];
+            let sat: u64 = m.conformance_ids[conf_idx];
+            let needed: bool = chosen || boundary_demands_req_loop(boundaries, boundary_count, 0u64, req);
+            let cur_rows: u64 = $row_count;
+            let already: bool = row_exists_loop(@$rows, cur_rows, 0u64, m.symbol, sat);
+            match needed && !already {
+                false -> prepare_machine_conformances_loop(m, chosen, conf_idx + 1u64, boundaries, boundary_count, rows, row_count),
+                true -> {
+                    mutable row: ExternalProviderRow = empty_provider_row();
+                    let st: u64 = build_provider_source(m, conf_idx, @mutable row);
+                    match st != prov_ok() {
+                        true -> st,
+                        false -> {
+                            let bid_plus1: u64 = find_machine_boundary_loop(boundaries, boundary_count, 0u64, m.symbol);
+                            match bid_plus1 != 0u64 {
+                                true -> {
+                                    row.has_boundary = true;
+                                    row.boundary_id = bid_plus1 - 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            match cur_rows < 8u64 {
+                                true -> {
+                                    rows[cur_rows] = row;
+                                    $row_count = cur_rows + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            prepare_machine_conformances_loop(m, chosen, conf_idx + 1u64, boundaries, boundary_count, rows, row_count)
+                        }
+                    }
+                }
+            }
+        },
+        false -> prov_ok()
+    }
+}
+
+machine prepare_machines_loop(
+    machines: @[NativeProviderMachine; 4],
+    machine_count: u64,
+    idx: u64,
+    selected: @[|pkg|::SymbolKey; 8],
+    selected_count: u64,
+    boundaries: @[BoundaryEntry; 8],
+    boundary_count: u64,
+    rows: @mutable [ExternalProviderRow; 8],
+    row_count: @mutable u64
+) -> u64
+    terminates?
+{
+    match idx < machine_count && idx < 4u64 {
+        true -> {
+            let m: NativeProviderMachine = machines[idx];
+            // Check has_native_provider_owner before searching `selected`.
+            match has_native_provider_owner(@m) {
+                false -> prepare_machines_loop(machines, machine_count, idx + 1u64, selected, selected_count, boundaries, boundary_count, rows, row_count),
+                true -> {
+                    let chosen: bool = sym_present_loop(selected, selected_count, 0u64, m.symbol);
+                    let st: u64 = prepare_machine_conformances_loop(@m, chosen, 0u64, boundaries, boundary_count, rows, row_count);
+                    match st != prov_ok() {
+                        true -> st,
+                        false ->
+                            prepare_machines_loop(machines, machine_count, idx + 1u64, selected, selected_count, boundaries, boundary_count, rows, row_count)
+                    }
+                }
+            }
+        },
+        false -> prov_ok()
+    }
+}
+
+machine verify_selected_loop(
+    selected: @[|pkg|::SymbolKey; 8],
+    selected_count: u64,
+    idx: u64,
+    rows: @[ExternalProviderRow; 8],
+    row_count: u64
+) -> u64
+    terminates?
+{
+    match idx < selected_count && idx < 8u64 {
+        true ->
+            match row_for_source_exists_loop(rows, row_count, 0u64, selected[idx]) {
+                true -> verify_selected_loop(selected, selected_count, idx + 1u64, rows, row_count),
+                false -> err_selected_no_conformance()
+            },
+        false -> prov_ok()
+    }
+}
+
+public machine prepare_external_providers(
+    already_prepared: @mutable bool,
+    machines: @[NativeProviderMachine; 4],
+    machine_count: u64,
+    selected: @[|pkg|::SymbolKey; 8],
+    selected_count: u64,
+    boundaries: @[BoundaryEntry; 8],
+    boundary_count: u64
+) -> PrepareProvidersResult
+    terminates?
+{
+    let er: ExternalProviderRow = empty_provider_row();
+    match $already_prepared {
+        true -> PrepareProvidersResult {
+                status: err_already_prepared(),
+                row_count: 0u64,
+                rows: [er, er, er, er, er, er, er, er]
+            },
+        false -> {
+            $already_prepared = true;
+            mutable rows: [ExternalProviderRow; 8] = [er, er, er, er, er, er, er, er];
+            mutable row_count: u64 = 0u64;
+            let st: u64 = prepare_machines_loop(
+                machines,
+                machine_count,
+                0u64,
+                selected,
+                selected_count,
+                boundaries,
+                boundary_count,
+                @mutable rows,
+                @mutable row_count
+            );
+            match st != prov_ok() {
+                true -> PrepareProvidersResult {
+                        status: st,
+                        row_count: 0u64,
+                        rows: [er, er, er, er, er, er, er, er]
+                    },
+                false -> {
+                    let vst: u64 = verify_selected_loop(selected, selected_count, 0u64, @rows, row_count);
+                    PrepareProvidersResult { status: vst, row_count: row_count, rows: rows }
+                }
+            }
+        }
+    }
+}

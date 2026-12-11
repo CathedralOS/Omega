@@ -1,0 +1,1055 @@
+public data SymbolKey [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data PackageFieldEntry [copy] {
+    symbol: SymbolKey;
+    type_ref: u64;
+}
+
+public data SubstitutionEntry [copy] {
+    binder: SymbolKey;
+    type_ref: u64;
+}
+
+public data DataMemberEntry [copy] {
+    is_field: bool;
+    symbol: SymbolKey;
+    type_ref: u64;
+    expected_identity: u64;
+}
+
+public data TypeRefInfo [copy] {
+    valid: bool;
+    normalized_identity: u64;
+    is_unsized_witness: bool;
+}
+
+public data CheckConstructionInput [copy] {
+    package_param_count: u64;
+    has_package_evidence: bool;
+    hidden_binders_valid: bool;
+    hidden_binder_count: u64;
+    hidden_binders: [SymbolKey; 4];
+    witness_count: u64;
+    witnesses: [u64; 4];
+    visible_param_count: u64;
+    visible_binders_valid: bool;
+    visible_binders: [SymbolKey; 4];
+    app_type_valid: bool;
+    app_type_is_generic: bool;
+    app_base_symbol: SymbolKey;
+    data_symbol: SymbolKey;
+    visible_arg_count: u64;
+    visible_args: [u64; 4];
+    binder_symbols_valid: bool;
+    members_valid: bool;
+    member_count: u64;
+    members: [DataMemberEntry; 8];
+    package_field_count: u64;
+    package_fields: [PackageFieldEntry; 8];
+}
+
+public data CheckConstructionResult [copy] {
+    status: u64;
+    has_fields: bool;
+    sorted_count: u64;
+    sorted_fields: [PackageFieldEntry; 8];
+}
+
+public data WitnessRow [copy] {
+    binder: SymbolKey;
+    record_row: u64;
+}
+
+public data RecordRefInfo [copy] {
+    is_reference: bool;
+    referent: u64;
+    access: u64;
+    is_array: bool;
+    element_row: u64;
+    array_len: u64;
+}
+
+public data StorageAgreementInput [copy] {
+    storage_is_callable: bool;
+    concrete_is_callable: bool;
+    storage_row: u64;
+    concrete_row: u64;
+    storage_qual: u64;
+    concrete_qual: u64;
+    storage_region_id: u64;
+    concrete_region_id: u64;
+    storage_region_len: u64;
+    storage_outer_region: u64;
+    concrete_region_len: u64;
+    concrete_outer_region: u64;
+    has_data_decl: bool;
+    binder_count: u64;
+    binders: [SymbolKey; 4];
+    witness_count: u64;
+    witness_rows: [u64; 4];
+}
+
+public data WitnessSymbolInfo [copy] {
+    symbol: SymbolKey;
+    valid: bool;
+    is_type_parameter: bool;
+    parent: SymbolKey;
+    parent_valid: bool;
+    identity_non_empty: bool;
+    named_type_ref: u64;
+    has_named_type_ref: bool;
+}
+
+public data WitnessInternResult [copy] {
+    status: u64;
+    found: bool;
+    record_row: u64;
+}
+
+public data SchemaRetainResult [copy] {
+    status: u64;
+    pushed_schema: bool;
+    witness_count: u64;
+    witnesses: [u64; 4];
+}
+
+public machine sym_key(
+    arena_index: u32,
+    generation: u32
+) -> SymbolKey {
+    SymbolKey { arena_index: arena_index, generation: generation }
+}
+
+public machine sym_key_eq(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    a.arena_index == b.arena_index && a.generation == b.generation
+}
+
+public machine sym_key_lt(
+    a: SymbolKey,
+    b: SymbolKey
+) -> bool {
+    match a.arena_index < b.arena_index {
+        true -> true,
+        false -> a.arena_index == b.arena_index && a.generation < b.generation
+    }
+}
+
+public machine empty_field(
+) -> PackageFieldEntry {
+    PackageFieldEntry { symbol: sym_key(0u32, 0u32), type_ref: 0u64 }
+}
+
+public machine empty_witness_row(
+) -> WitnessRow {
+    WitnessRow { binder: sym_key(0u32, 0u32), record_row: 0u64 }
+}
+
+public machine status_ok(
+) -> u64 {
+    0u64
+}
+
+public machine err_ordinary_retains_witnesses(
+) -> u64 {
+    1u64
+}
+
+public machine err_no_evidence(
+) -> u64 {
+    2u64
+}
+
+public machine err_stale_hidden_binders(
+) -> u64 {
+    3u64
+}
+
+public machine err_witness_count(
+) -> u64 {
+    4u64
+}
+
+public machine err_no_public_app(
+) -> u64 {
+    5u64
+}
+
+public machine err_omits_visible_args(
+) -> u64 {
+    6u64
+}
+
+public machine err_stale_visible_binders(
+) -> u64 {
+    7u64
+}
+
+public machine err_other_public_app(
+) -> u64 {
+    8u64
+}
+
+public machine err_unresolved_type_arg(
+) -> u64 {
+    9u64
+}
+
+public machine err_unsized_witness(
+) -> u64 {
+    10u64
+}
+
+public machine err_stale_field_roster(
+) -> u64 {
+    11u64
+}
+
+public machine err_field_roster_mismatch(
+) -> u64 {
+    12u64
+}
+
+public machine err_requires_record(
+) -> u64 {
+    13u64
+}
+
+public machine err_foreign_field(
+) -> u64 {
+    14u64
+}
+
+public machine err_stale_field_type(
+) -> u64 {
+    15u64
+}
+
+public machine err_substitution_mismatch(
+) -> u64 {
+    16u64
+}
+
+public machine err_witness_no_identity(
+) -> u64 {
+    17u64
+}
+
+public machine err_schema_lost_binders(
+) -> u64 {
+    18u64
+}
+
+public machine err_schema_lost_witness(
+) -> u64 {
+    19u64
+}
+
+machine fail_construction(
+    code: u64
+) -> CheckConstructionResult {
+    let ef: PackageFieldEntry = empty_field();
+    CheckConstructionResult {
+        status: code,
+        has_fields: false,
+        sorted_count: 0u64,
+        sorted_fields: [ef, ef, ef, ef, ef, ef, ef, ef]
+    }
+}
+
+machine insert_field_sorted_loop(
+    rows: @mutable [PackageFieldEntry; 8],
+    pos: u64,
+    item: PackageFieldEntry
+) -> bool
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            rows[0u64] = item;
+            true
+        },
+        false -> {
+            let prev: u64 = pos - 1u64;
+            match prev < 8u64 && pos < 8u64 {
+                true ->
+                    match sym_key_lt(item.symbol, rows[prev].symbol) {
+                        true -> {
+                            rows[pos] = rows[prev];
+                            insert_field_sorted_loop(rows, prev, item)
+                        },
+                        false -> {
+                            rows[pos] = item;
+                            true
+                        }
+                    },
+                false -> true
+            }
+        }
+    }
+}
+
+machine sort_fields_loop(
+    src: @[PackageFieldEntry; 8],
+    dst: @mutable [PackageFieldEntry; 8],
+    idx: u64,
+    count: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 8u64 {
+        true -> {
+            _ = insert_field_sorted_loop(dst, idx, src[idx]);
+            sort_fields_loop(src, dst, idx + 1u64, count)
+        },
+        false -> true
+    }
+}
+
+machine has_duplicate_fields_loop(
+    rows: @[PackageFieldEntry; 8],
+    idx: u64,
+    count: u64
+) -> bool
+    terminates?
+{
+    match idx < 7u64 {
+        true ->
+            match idx + 1u64 < count {
+                true ->
+                    match sym_key_eq(rows[idx].symbol, rows[idx + 1u64].symbol) {
+                        true -> true,
+                        false -> has_duplicate_fields_loop(rows, idx + 1u64, count)
+                    },
+                false -> false
+            },
+        false -> false
+    }
+}
+
+public machine package_fields_get(
+    rows: @[PackageFieldEntry; 8],
+    count: u64,
+    symbol: SymbolKey
+) -> u64
+    terminates?
+{
+    package_fields_bsearch(rows, 0u64, count, symbol)
+}
+
+machine package_fields_bsearch(
+    rows: @[PackageFieldEntry; 8],
+    lo: u64,
+    hi: u64,
+    symbol: SymbolKey
+) -> u64
+    terminates?
+{
+    match lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < 8u64 {
+                true -> {
+                    let entry: PackageFieldEntry = rows[mid];
+                    match sym_key_eq(entry.symbol, symbol) {
+                        true ->
+                            match entry.type_ref < 1000000u64 {
+                                true -> entry.type_ref + 1u64,
+                                false -> 0u64
+                            },
+                        false ->
+                            match sym_key_lt(entry.symbol, symbol) {
+                                true -> package_fields_bsearch(rows, mid + 1u64, hi, symbol),
+                                false -> package_fields_bsearch(rows, lo, mid, symbol)
+                            }
+                    }
+                },
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine check_type_refs_valid_loop(
+    refs: @[u64; 4],
+    count: u64,
+    idx: u64,
+    table: @[TypeRefInfo; 16]
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true -> {
+            let tr: u64 = refs[idx];
+            let ok: bool = match tr < 16u64 {
+                true -> table[tr].valid && table[tr].normalized_identity != 0u64,
+                false -> false
+            };
+            match ok {
+                true -> check_type_refs_valid_loop(refs, count, idx + 1u64, table),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine any_unsized_witness_loop(
+    refs: @[u64; 4],
+    count: u64,
+    idx: u64,
+    table: @[TypeRefInfo; 16]
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true -> {
+            let tr: u64 = refs[idx];
+            let unsized: bool = match tr < 16u64 {
+                true -> table[tr].is_unsized_witness,
+                false -> false
+            };
+            match unsized {
+                true -> true,
+                false -> any_unsized_witness_loop(refs, count, idx + 1u64, table)
+            }
+        },
+        false -> false
+    }
+}
+
+machine check_members_loop(
+    members: @[DataMemberEntry; 8],
+    member_count: u64,
+    idx: u64,
+    sorted: @[PackageFieldEntry; 8],
+    sorted_count: u64,
+    table: @[TypeRefInfo; 16]
+) -> u64
+    terminates?
+{
+    match idx < member_count && idx < 8u64 {
+        true -> {
+            let m: DataMemberEntry = members[idx];
+            match m.is_field {
+                false -> err_requires_record(),
+                true -> {
+                    let found_plus1: u64 = package_fields_get(sorted, sorted_count, m.symbol);
+                    match found_plus1 == 0u64 {
+                        true -> err_foreign_field(),
+                        false -> {
+                            let concrete_ref: u64 = found_plus1 - 1u64;
+                            let field_valid: bool = match m.type_ref < 16u64 {
+                                true -> table[m.type_ref].valid,
+                                false -> false
+                            };
+                            let concrete_valid: bool = match concrete_ref < 16u64 {
+                                true -> table[concrete_ref].valid,
+                                false -> false
+                            };
+                            match field_valid && concrete_valid {
+                                false -> err_stale_field_type(),
+                                true -> {
+                                    let concrete_id: u64 = match concrete_ref < 16u64 {
+                                        true -> table[concrete_ref].normalized_identity,
+                                        false -> 0u64
+                                    };
+                                    match m.expected_identity != 0u64 && m.expected_identity == concrete_id {
+                                        true -> check_members_loop(members, member_count, idx + 1u64, sorted, sorted_count, table),
+                                        false -> err_substitution_mismatch()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> status_ok()
+    }
+}
+
+public machine check_construction(
+    input: @CheckConstructionInput,
+    type_table: @[TypeRefInfo; 16]
+) -> CheckConstructionResult
+    terminates?
+{
+    let ef: PackageFieldEntry = empty_field();
+    match input.package_param_count == 0u64 {
+        true ->
+            match input.has_package_evidence {
+                false -> CheckConstructionResult {
+                        status: status_ok(),
+                        has_fields: false,
+                        sorted_count: 0u64,
+                        sorted_fields: [ef, ef, ef, ef, ef, ef, ef, ef]
+                    },
+                true -> fail_construction(err_ordinary_retains_witnesses())
+            },
+        false ->
+            match input.has_package_evidence {
+                false -> fail_construction(err_no_evidence()),
+                true ->
+                    match input.hidden_binders_valid {
+                        false -> fail_construction(err_stale_hidden_binders()),
+                        true ->
+                            match input.witness_count == input.hidden_binder_count {
+                                false -> fail_construction(err_witness_count()),
+                                true -> check_construction_visible(input, type_table)
+                            }
+                    }
+            }
+    }
+}
+
+machine check_construction_visible(
+    input: @CheckConstructionInput,
+    type_table: @[TypeRefInfo; 16]
+) -> CheckConstructionResult
+    terminates?
+{
+    let visible_err: u64 = match input.visible_param_count == 0u64 {
+        true -> status_ok(),
+        false ->
+            match input.app_type_valid {
+                false -> err_no_public_app(),
+                true ->
+                    match input.app_type_is_generic {
+                        false -> err_omits_visible_args(),
+                        true ->
+                            match input.visible_binders_valid {
+                                false -> err_stale_visible_binders(),
+                                true ->
+                                    match sym_key_eq(input.app_base_symbol, input.data_symbol) && input.visible_param_count == input.visible_arg_count {
+                                        true -> status_ok(),
+                                        false -> err_other_public_app()
+                                    }
+                            }
+                    }
+            }
+    };
+    match visible_err != status_ok() {
+        true -> fail_construction(visible_err),
+        false -> {
+            let visible_refs_ok: bool = match input.visible_param_count == 0u64 {
+                true -> true,
+                false -> check_type_refs_valid_loop(@input.visible_args, input.visible_arg_count, 0u64, type_table)
+            };
+            let hidden_refs_ok: bool = check_type_refs_valid_loop(@input.witnesses, input.witness_count, 0u64, type_table);
+            match input.binder_symbols_valid && visible_refs_ok && hidden_refs_ok {
+                false -> fail_construction(err_unresolved_type_arg()),
+                true ->
+                    match any_unsized_witness_loop(@input.witnesses, input.witness_count, 0u64, type_table) {
+                        true -> fail_construction(err_unsized_witness()),
+                        false -> check_construction_fields(input, type_table)
+                    }
+            }
+        }
+    }
+}
+
+machine check_construction_fields(
+    input: @CheckConstructionInput,
+    type_table: @[TypeRefInfo; 16]
+) -> CheckConstructionResult
+    terminates?
+{
+    let ef: PackageFieldEntry = empty_field();
+    match input.members_valid {
+        false -> fail_construction(err_stale_field_roster()),
+        true ->
+            match input.package_field_count != input.member_count {
+                true -> fail_construction(err_field_roster_mismatch()),
+                false -> {
+                    mutable sorted: [PackageFieldEntry; 8] = [ef, ef, ef, ef, ef, ef, ef, ef];
+                    match input.package_field_count <= 1u64 {
+                        true -> {
+                            match input.package_field_count == 1u64 {
+                                true -> {
+                                    sorted[0u64] = input.package_fields[0u64];
+                                },
+                                false -> {
+                                }
+                            }
+                        },
+                        false -> {
+                            _ = sort_fields_loop(@input.package_fields, @mutable sorted, 0u64, input.package_field_count);
+                        }
+                    };
+                    match input.package_field_count > 1u64 && has_duplicate_fields_loop(@sorted, 0u64, input.package_field_count) {
+                        true -> fail_construction(err_field_roster_mismatch()),
+                        false -> {
+                            let member_status: u64 = check_members_loop(
+                                @input.members,
+                                input.member_count,
+                                0u64,
+                                @sorted,
+                                input.package_field_count,
+                                type_table
+                            );
+                            match member_status != status_ok() {
+                                true -> fail_construction(member_status),
+                                false ->
+                                    CheckConstructionResult {
+                                        status: status_ok(),
+                                        has_fields: true,
+                                        sorted_count: input.package_field_count,
+                                        sorted_fields: sorted
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine witness_index(
+    rows: @[WitnessRow; 8],
+    count: u64,
+    symbol: SymbolKey
+) -> u64
+    terminates?
+{
+    witness_bsearch(rows, 0u64, count, symbol)
+}
+
+machine witness_bsearch(
+    rows: @[WitnessRow; 8],
+    lo: u64,
+    hi: u64,
+    symbol: SymbolKey
+) -> u64
+    terminates?
+{
+    match lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < 8u64 {
+                true -> {
+                    let entry: WitnessRow = rows[mid];
+                    match sym_key_eq(entry.binder, symbol) {
+                        true -> mid + 1u64,
+                        false ->
+                            match sym_key_lt(entry.binder, symbol) {
+                                true -> witness_bsearch(rows, mid + 1u64, hi, symbol),
+                                false -> witness_bsearch(rows, lo, mid, symbol)
+                            }
+                    }
+                },
+                false -> 0u64
+            }
+        },
+        false -> 0u64
+    }
+}
+
+machine witness_insert_slot(
+    rows: @[WitnessRow; 8],
+    lo: u64,
+    hi: u64,
+    symbol: SymbolKey
+) -> u64
+    terminates?
+{
+    match lo < hi {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match mid < 8u64 {
+                true ->
+                    match sym_key_lt(rows[mid].binder, symbol) {
+                        true -> witness_insert_slot(rows, mid + 1u64, hi, symbol),
+                        false -> witness_insert_slot(rows, lo, mid, symbol)
+                    },
+                false -> lo
+            }
+        },
+        false -> lo
+    }
+}
+
+machine shift_witness_right_loop(
+    rows: @mutable [WitnessRow; 8],
+    idx: u64,
+    slot: u64
+) -> bool
+    terminates?
+{
+    match idx > slot && idx < 8u64 {
+        true -> {
+            let prev: u64 = idx - 1u64;
+            rows[idx] = rows[prev];
+            shift_witness_right_loop(rows, prev, slot)
+        },
+        false -> true
+    }
+}
+
+machine match_witness_binder_loop(
+    binders: @[SymbolKey; 4],
+    witness_rows: @[u64; 4],
+    binder_count: u64,
+    witness_count: u64,
+    idx: u64,
+    actual_referent: u64,
+    public_referent: u64,
+    interned: @[WitnessRow; 8],
+    interned_count: u64
+) -> bool
+    terminates?
+{
+    match idx < binder_count && idx < witness_count && idx < 4u64 {
+        true -> {
+            let chosen: u64 = witness_rows[idx];
+            let matched: bool = match chosen == actual_referent {
+                true -> {
+                    let pos_plus1: u64 = witness_index(interned, interned_count, binders[idx]);
+                    match pos_plus1 == 0u64 {
+                        true -> false,
+                        false -> {
+                            let pos: u64 = pos_plus1 - 1u64;
+                            match pos < 8u64 {
+                                true -> interned[pos].record_row == public_referent,
+                                false -> false
+                            }
+                        }
+                    }
+                },
+                false -> false
+            };
+            match matched {
+                true -> true,
+                false ->
+                    match_witness_binder_loop(
+                        binders,
+                        witness_rows,
+                        binder_count,
+                        witness_count,
+                        idx + 1u64,
+                        actual_referent,
+                        public_referent,
+                        interned,
+                        interned_count
+                    )
+            }
+        },
+        false -> false
+    }
+}
+
+machine array_or_ref_agrees_loop(
+    actual_row: u64,
+    public_row: u64,
+    records: @[RecordRefInfo; 16],
+    input: @StorageAgreementInput,
+    interned: @[WitnessRow; 8],
+    interned_count: u64,
+    fuel: u64
+) -> bool
+    terminates?
+{
+    match fuel == 0u64 || actual_row >= 16u64 || public_row >= 16u64 {
+        true -> false,
+        false -> {
+            let a: RecordRefInfo = records[actual_row];
+            let p: RecordRefInfo = records[public_row];
+            match a.is_array && p.is_array {
+                true ->
+                    match a.array_len == p.array_len {
+                        true -> array_or_ref_agrees_loop(a.element_row, p.element_row, records, input, interned, interned_count, fuel - 1u64),
+                        false -> false
+                    },
+                false ->
+                    match a.is_reference && p.is_reference && a.access == p.access {
+                        true ->
+                            match_witness_binder_loop(
+                                @input.binders,
+                                @input.witness_rows,
+                                input.binder_count,
+                                input.witness_count,
+                                0u64,
+                                a.referent,
+                                p.referent,
+                                interned,
+                                interned_count
+                            ),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+public machine package_field_storage_agrees(
+    input: @StorageAgreementInput,
+    records: @[RecordRefInfo; 16],
+    interned: @[WitnessRow; 8],
+    interned_count: u64
+) -> bool
+    terminates?
+{
+    match input.storage_is_callable && input.concrete_is_callable {
+        true -> input.storage_region_id == input.concrete_region_id,
+        false ->
+            match input.storage_is_callable || input.concrete_is_callable {
+                true -> false,
+                false ->
+                    match input.storage_qual != input.concrete_qual {
+                        true -> false,
+                        false ->
+                            match input.storage_region_id == input.concrete_region_id {
+                                true -> true,
+                                false ->
+                                    match input.has_data_decl && input.storage_region_len == 1u64 && input.concrete_region_len >= 1u64 && input.storage_outer_region == input.concrete_outer_region {
+                                        true -> array_or_ref_agrees_loop(input.concrete_row, input.storage_row, records, input, interned, interned_count, 8u64),
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine sym_in_list_loop(
+    list: @[SymbolKey; 8],
+    count: u64,
+    idx: u64,
+    target: SymbolKey
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 8u64 {
+        true ->
+            match sym_key_eq(list[idx], target) {
+                true -> true,
+                false -> sym_in_list_loop(list, count, idx + 1u64, target)
+            },
+        false -> false
+    }
+}
+
+public machine is_package_witness_symbol(
+    info: @WitnessSymbolInfo,
+    owner_package_params: @[SymbolKey; 8],
+    owner_param_count: u64,
+    opened_witnesses: @[SymbolKey; 8],
+    opened_count: u64
+) -> bool
+    terminates?
+{
+    match info.valid && info.is_type_parameter {
+        false -> false,
+        true -> {
+            let declared: bool = info.parent_valid && sym_in_list_loop(owner_package_params, owner_param_count, 0u64, info.symbol);
+            match declared {
+                true -> true,
+                false -> sym_in_list_loop(opened_witnesses, opened_count, 0u64, info.symbol)
+            }
+        }
+    }
+}
+
+public machine intern_package_witness(
+    info: @WitnessSymbolInfo,
+    owner_package_params: @[SymbolKey; 8],
+    owner_param_count: u64,
+    opened_witnesses: @[SymbolKey; 8],
+    opened_count: u64,
+    interned: @mutable [WitnessRow; 8],
+    interned_count: @mutable u64,
+    next_record_row: @mutable u64
+) -> WitnessInternResult
+    terminates?
+{
+    let existing_plus1: u64 = witness_index(@$interned, $interned_count, info.symbol);
+    match existing_plus1 != 0u64 {
+        true -> {
+            let idx: u64 = existing_plus1 - 1u64;
+            let row: u64 = match idx < 8u64 {
+                true -> interned[idx].record_row,
+                false -> 0u64
+            };
+            WitnessInternResult { status: status_ok(), found: true, record_row: row }
+        },
+        false ->
+            match is_package_witness_symbol(info, owner_package_params, owner_param_count, opened_witnesses, opened_count) {
+                false -> WitnessInternResult { status: status_ok(), found: false, record_row: 0u64 },
+                true ->
+                    match info.identity_non_empty {
+                        false -> WitnessInternResult {
+                                status: err_witness_no_identity(),
+                                found: false,
+                                record_row: 0u64
+                            },
+                        true -> {
+                            let cur_count: u64 = $interned_count;
+                            match cur_count < 8u64 {
+                                true -> {
+                                    let row: u64 = $next_record_row;
+                                    match row < 1000000u64 {
+                                        true -> {
+                                            $next_record_row = row + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    let slot: u64 = witness_insert_slot(@$interned, 0u64, cur_count, info.symbol);
+                                    _ = shift_witness_right_loop(interned, cur_count, slot);
+                                    match slot < 8u64 {
+                                        true -> {
+                                            interned[slot] = WitnessRow { binder: info.symbol, record_row: row };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    $interned_count = cur_count + 1u64;
+                                    WitnessInternResult { status: status_ok(), found: true, record_row: row }
+                                },
+                                false -> WitnessInternResult {
+                                        status: err_witness_no_identity(),
+                                        found: false,
+                                        record_row: 0u64
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine retain_schema_loop(
+    data_symbol: SymbolKey,
+    params: @[WitnessSymbolInfo; 4],
+    param_count: u64,
+    idx: u64,
+    owner_package_params: @[SymbolKey; 8],
+    owner_param_count: u64,
+    opened_witnesses: @[SymbolKey; 8],
+    opened_count: u64,
+    interned: @mutable [WitnessRow; 8],
+    interned_count: @mutable u64,
+    next_record_row: @mutable u64,
+    out_witnesses: @mutable [u64; 4]
+) -> u64
+    terminates?
+{
+    match idx < param_count && idx < 4u64 {
+        true -> {
+            let p: WitnessSymbolInfo = params[idx];
+            // Check symbol validity and parent BEFORE named-type-reference lookup.
+            match p.valid && sym_key_eq(p.parent, data_symbol) && p.has_named_type_ref {
+                false -> err_schema_lost_witness(),
+                true -> {
+                    let res: WitnessInternResult = intern_package_witness(
+                        @p,
+                        owner_package_params,
+                        owner_param_count,
+                        opened_witnesses,
+                        opened_count,
+                        interned,
+                        interned_count,
+                        next_record_row
+                    );
+                    match res.status != status_ok() {
+                        true -> res.status,
+                        false ->
+                            match res.found {
+                                false -> err_schema_lost_witness(),
+                                true -> {
+                                    out_witnesses[idx] = res.record_row;
+                                    retain_schema_loop(
+                                        data_symbol,
+                                        params,
+                                        param_count,
+                                        idx + 1u64,
+                                        owner_package_params,
+                                        owner_param_count,
+                                        opened_witnesses,
+                                        opened_count,
+                                        interned,
+                                        interned_count,
+                                        next_record_row,
+                                        out_witnesses
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+        },
+        false -> status_ok()
+    }
+}
+
+public machine retain_package_schema(
+    data_symbol: SymbolKey,
+    package_param_count: u64,
+    binders_valid: bool,
+    params: @[WitnessSymbolInfo; 4],
+    owner_package_params: @[SymbolKey; 8],
+    owner_param_count: u64,
+    opened_witnesses: @[SymbolKey; 8],
+    opened_count: u64,
+    interned: @mutable [WitnessRow; 8],
+    interned_count: @mutable u64,
+    next_record_row: @mutable u64
+) -> SchemaRetainResult
+    terminates?
+{
+    match package_param_count == 0u64 {
+        true -> SchemaRetainResult {
+                status: status_ok(),
+                pushed_schema: false,
+                witness_count: 0u64,
+                witnesses: [0u64, 0u64, 0u64, 0u64]
+            },
+        false ->
+            match binders_valid {
+                false ->
+                    SchemaRetainResult {
+                        status: err_schema_lost_binders(),
+                        pushed_schema: false,
+                        witness_count: 0u64,
+                        witnesses: [0u64, 0u64, 0u64, 0u64]
+                    },
+                true -> {
+                    mutable witnesses: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+                    let st: u64 = retain_schema_loop(
+                        data_symbol,
+                        params,
+                        package_param_count,
+                        0u64,
+                        owner_package_params,
+                        owner_param_count,
+                        opened_witnesses,
+                        opened_count,
+                        interned,
+                        interned_count,
+                        next_record_row,
+                        @mutable witnesses
+                    );
+                    match st != status_ok() {
+                        true -> SchemaRetainResult {
+                                status: st,
+                                pushed_schema: false,
+                                witness_count: 0u64,
+                                witnesses: [0u64, 0u64, 0u64, 0u64]
+                            },
+                        false -> SchemaRetainResult {
+                                status: status_ok(),
+                                pushed_schema: true,
+                                witness_count: package_param_count,
+                                witnesses: witnesses
+                            }
+                    }
+                }
+            }
+    }
+}

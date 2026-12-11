@@ -1,0 +1,798 @@
+use packages.omg as pkg;
+
+public data SpecializationReceipt [copy] {
+    template: |pkg|::SymbolKey;
+    instance: |pkg|::SymbolKey;
+    binding_app_valid: bool;
+    binding_declaration: |pkg|::SymbolKey;
+    closed_req_symbol: |pkg|::SymbolKey;
+    has_closed_req: bool;
+    closed_template: |pkg|::SymbolKey;
+    binding_decl_valid: bool;
+    closed_call_app_valid: bool;
+    matches_contract_scope: bool;
+    instance_machine_exists: bool;
+    binding_count: u64;
+    argument_count: u64;
+    all_bindings_match: bool;
+}
+
+public data MethodBodiesResult [copy] {
+    status: u64;
+    count: u64;
+    headers: [|pkg|::SymbolKey; 8];
+    bodies: [|pkg|::SymbolKey; 8];
+    recorded_generic_template: bool;
+}
+
+public data StaticParam [copy] {
+    symbol: |pkg|::SymbolKey;
+    kind: u64;
+    strength_rank: u64;
+    has_named_ref: bool;
+    named_ref: u64;
+    value_type: u64;
+    bound_trait: |pkg|::SymbolKey;
+    bound_arg_type: u64;
+    bound_count: u64;
+    callback_nominal_kind: u64;
+    callback_nominal_id: u64;
+    callback_has_values: bool;
+    callback_install_bound: bool;
+    callback_sig_shape_id: u64;
+    callback_behavior_id: u64;
+    callback_envelope_id: u64;
+}
+
+public data MethodParamsResult [copy] {
+    status: u64;
+    type_bindings_added: u64;
+    source_bindings_added: u64;
+    callback_conformances_emitted: u64;
+}
+
+public data SelectedMemberResult [copy] {
+    status: u64;
+    selected: |pkg|::SymbolKey;
+}
+
+public machine pm_ok(
+) -> u64 {
+    0u64
+}
+
+public machine err_lost_prepared_header(
+) -> u64 {
+    1u64
+}
+
+public machine err_wrong_trait_application(
+) -> u64 {
+    2u64
+}
+
+public machine err_lost_instance_machine(
+) -> u64 {
+    3u64
+}
+
+public machine err_duplicate_method_body(
+) -> u64 {
+    4u64
+}
+
+public machine err_lost_static_args(
+) -> u64 {
+    5u64
+}
+
+public machine err_wrong_req_or_impl(
+) -> u64 {
+    6u64
+}
+
+public machine err_arg_count_mismatch(
+) -> u64 {
+    7u64
+}
+
+public machine err_binding_value_mismatch(
+) -> u64 {
+    8u64
+}
+
+public machine err_static_param_count(
+) -> u64 {
+    9u64
+}
+
+public machine err_stronger_type_contract(
+) -> u64 {
+    10u64
+}
+
+public machine err_callback_kind_mismatch(
+) -> u64 {
+    11u64
+}
+
+public machine err_callback_nominal_mismatch(
+) -> u64 {
+    12u64
+}
+
+public machine err_callback_signature_mismatch(
+) -> u64 {
+    13u64
+}
+
+public machine err_impl_param_mismatch(
+) -> u64 {
+    14u64
+}
+
+public machine err_impl_bound_count(
+) -> u64 {
+    15u64
+}
+
+public machine err_impl_bound_mismatch(
+) -> u64 {
+    16u64
+}
+
+public machine err_total_conformance_bounds(
+) -> u64 {
+    17u64
+}
+
+public machine param_other(
+) -> u64 {
+    0u64
+}
+
+public machine param_type(
+) -> u64 {
+    1u64
+}
+
+public machine param_const(
+) -> u64 {
+    2u64
+}
+
+public machine param_value(
+) -> u64 {
+    3u64
+}
+
+public machine param_machine(
+) -> u64 {
+    4u64
+}
+
+public machine param_impl(
+) -> u64 {
+    5u64
+}
+
+public machine zero_sym(
+) -> |pkg|::SymbolKey {
+    |pkg|::sym_key(0u32, 0u32)
+}
+
+public machine check_provider_method_requirement(
+    receipt: @SpecializationReceipt,
+    required_template: |pkg|::SymbolKey
+) -> u64 {
+    match !receipt.binding_app_valid {
+        true -> err_lost_static_args(),
+        false ->
+            match !receipt.has_closed_req {
+                true -> pm_ok(),
+                false ->
+                    match !receipt.binding_decl_valid {
+                        true -> err_wrong_req_or_impl(),
+                        false ->
+                            match !|pkg|::sym_key_eq(receipt.closed_template, required_template) || !|pkg|::sym_key_eq(
+                                    receipt.binding_declaration,
+                                    receipt.template
+                                ) {
+                                true -> err_wrong_req_or_impl(),
+                                false ->
+                                    match !receipt.closed_call_app_valid {
+                                        true -> err_wrong_req_or_impl(),
+                                        false ->
+                                            match receipt.binding_count != receipt.argument_count {
+                                                true -> err_arg_count_mismatch(),
+                                                false ->
+                                                    match receipt.all_bindings_match {
+                                                        true -> pm_ok(),
+                                                        false -> err_binding_value_mismatch()
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine insert_pair_sorted_loop(
+    headers: @mutable [|pkg|::SymbolKey; 8],
+    bodies: @mutable [|pkg|::SymbolKey; 8],
+    pos: u64,
+    header: |pkg|::SymbolKey,
+    body: |pkg|::SymbolKey
+) -> bool
+    terminates?
+{
+    match pos == 0u64 {
+        true -> {
+            headers[0u64] = header;
+            bodies[0u64] = body;
+            true
+        },
+        false -> {
+            let prev: u64 = pos - 1u64;
+            match prev < 8u64 && pos < 8u64 {
+                true ->
+                    match |pkg|::sym_key_lt(header, headers[prev]) {
+                        true -> {
+                            headers[pos] = headers[prev];
+                            bodies[pos] = bodies[prev];
+                            insert_pair_sorted_loop(headers, bodies, prev, header, body)
+                        },
+                        false -> {
+                            headers[pos] = header;
+                            bodies[pos] = body;
+                            true
+                        }
+                    },
+                false -> true
+            }
+        }
+    }
+}
+
+machine has_dup_headers_loop(
+    headers: @[|pkg|::SymbolKey; 8],
+    idx: u64,
+    count: u64
+) -> bool
+    terminates?
+{
+    match idx < 7u64 {
+        true ->
+            match idx + 1u64 < count {
+                true ->
+                    match |pkg|::sym_key_eq(headers[idx], headers[idx + 1u64]) {
+                        true -> true,
+                        false -> has_dup_headers_loop(headers, idx + 1u64, count)
+                    },
+                false -> false
+            },
+        false -> false
+    }
+}
+
+machine collect_method_bodies_loop(
+    receipts: @[SpecializationReceipt; 8],
+    receipt_count: u64,
+    idx: u64,
+    supplied_symbol: |pkg|::SymbolKey,
+    required_symbol: |pkg|::SymbolKey,
+    headers: @mutable [|pkg|::SymbolKey; 8],
+    bodies: @mutable [|pkg|::SymbolKey; 8],
+    out_count: @mutable u64
+) -> u64
+    terminates?
+{
+    match idx < receipt_count && idx < 8u64 {
+        true -> {
+            let r: SpecializationReceipt = receipts[idx];
+            match !|pkg|::sym_key_eq(r.template, supplied_symbol) {
+                true -> collect_method_bodies_loop(receipts, receipt_count, idx + 1u64, supplied_symbol, required_symbol, headers, bodies, out_count),
+                false -> {
+                    let req_st: u64 = check_provider_method_requirement(@r, required_symbol);
+                    match req_st != pm_ok() {
+                        true -> req_st,
+                        false ->
+                            match !r.has_closed_req {
+                                true ->
+                                    collect_method_bodies_loop(
+                                        receipts,
+                                        receipt_count,
+                                        idx + 1u64,
+                                        supplied_symbol,
+                                        required_symbol,
+                                        headers,
+                                        bodies,
+                                        out_count
+                                    ),
+                                false ->
+                                    match !r.matches_contract_scope {
+                                        true -> err_wrong_trait_application(),
+                                        false ->
+                                            match !r.instance_machine_exists {
+                                                true -> err_lost_instance_machine(),
+                                                false -> {
+                                                    let cur: u64 = $out_count;
+                                                    match cur < 8u64 {
+                                                        true -> {
+                                                            _ = insert_pair_sorted_loop(headers, bodies, cur, r.closed_req_symbol, r.instance);
+                                                            $out_count = cur + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    collect_method_bodies_loop(
+                                                        receipts,
+                                                        receipt_count,
+                                                        idx + 1u64,
+                                                        supplied_symbol,
+                                                        required_symbol,
+                                                        headers,
+                                                        bodies,
+                                                        out_count
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        false -> pm_ok()
+    }
+}
+
+public machine conformance_method_bodies(
+    required_is_generic: bool,
+    has_prepared_header: bool,
+    prepared_header: |pkg|::SymbolKey,
+    keeps_declared_signatures: bool,
+    required_symbol: |pkg|::SymbolKey,
+    supplied_symbol: |pkg|::SymbolKey,
+    receipts: @[SpecializationReceipt; 8],
+    receipt_count: u64
+) -> MethodBodiesResult
+    terminates?
+{
+    let z: |pkg|::SymbolKey = zero_sym();
+    match !required_is_generic {
+        true -> {
+            mutable headers: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
+            mutable bodies: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
+            match has_prepared_header {
+                true -> {
+                    headers[0u64] = prepared_header;
+                    bodies[0u64] = supplied_symbol;
+                    MethodBodiesResult {
+                        status: pm_ok(),
+                        count: 1u64,
+                        headers: headers,
+                        bodies: bodies,
+                        recorded_generic_template: false
+                    }
+                },
+                false ->
+                    match keeps_declared_signatures {
+                        true -> {
+                            headers[0u64] = required_symbol;
+                            bodies[0u64] = supplied_symbol;
+                            MethodBodiesResult {
+                                status: pm_ok(),
+                                count: 1u64,
+                                headers: headers,
+                                bodies: bodies,
+                                recorded_generic_template: false
+                            }
+                        },
+                        false ->
+                            MethodBodiesResult {
+                                status: err_lost_prepared_header(),
+                                count: 0u64,
+                                headers: headers,
+                                bodies: bodies,
+                                recorded_generic_template: false
+                            }
+                    }
+            }
+        },
+        false -> {
+            mutable headers: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
+            mutable bodies: [|pkg|::SymbolKey; 8] = [z, z, z, z, z, z, z, z];
+            mutable count: u64 = 0u64;
+            let st: u64 = collect_method_bodies_loop(
+                receipts,
+                receipt_count,
+                0u64,
+                supplied_symbol,
+                required_symbol,
+                @mutable headers,
+                @mutable bodies,
+                @mutable count
+            );
+            match st != pm_ok() {
+                true ->
+                    MethodBodiesResult {
+                        status: st,
+                        count: 0u64,
+                        headers: [z, z, z, z, z, z, z, z],
+                        bodies: [z, z, z, z, z, z, z, z],
+                        recorded_generic_template: true
+                    },
+                false ->
+                    match count > 1u64 && has_dup_headers_loop(@headers, 0u64, count) {
+                        true ->
+                            MethodBodiesResult {
+                                status: err_duplicate_method_body(),
+                                count: 0u64,
+                                headers: [z, z, z, z, z, z, z, z],
+                                bodies: [z, z, z, z, z, z, z, z],
+                                recorded_generic_template: true
+                            },
+                        false -> MethodBodiesResult {
+                                status: pm_ok(),
+                                count: count,
+                                headers: headers,
+                                bodies: bodies,
+                                recorded_generic_template: true
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine has_relevant_param_loop(
+    params: @[StaticParam; 4],
+    count: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true -> {
+            let k: u64 = params[idx].kind;
+            match k == param_type() || k == param_const() || k == param_value() || k == param_machine() || k == param_impl() {
+                true -> true,
+                false -> has_relevant_param_loop(params, count, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine bind_type_and_value_params_loop(
+    pub_params: @[StaticParam; 4],
+    priv_params: @[StaticParam; 4],
+    tmpl_params: @[StaticParam; 4],
+    has_tmpl: bool,
+    count: u64,
+    idx: u64,
+    type_bindings: @mutable u64,
+    source_bindings: @mutable u64
+) -> u64
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true -> {
+            let pu: StaticParam = pub_params[idx];
+            let pr: StaticParam = priv_params[idx];
+            match pu.kind == param_const() || pu.kind == param_value() {
+                true -> {
+                    match (pr.kind == param_const() || pr.kind == param_value()) && pr.has_named_ref {
+                        true -> {
+                            let cur_s: u64 = $source_bindings;
+                            match cur_s < 1000u64 {
+                                true -> {
+                                    $source_bindings = cur_s + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                    bind_type_and_value_params_loop(pub_params, priv_params, tmpl_params, has_tmpl, count, idx + 1u64, type_bindings, source_bindings)
+                },
+                false ->
+                    match pu.kind != param_type() {
+                        true ->
+                            bind_type_and_value_params_loop(pub_params, priv_params, tmpl_params, has_tmpl, count, idx + 1u64, type_bindings, source_bindings),
+                        false ->
+                            match pr.kind != param_type() || pr.strength_rank > pu.strength_rank {
+                                true -> err_stronger_type_contract(),
+                                false -> {
+                                    let cur_t: u64 = $type_bindings;
+                                    match cur_t < 1000u64 {
+                                        true -> {
+                                            $type_bindings = cur_t + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match pr.has_named_ref {
+                                        true -> {
+                                            let cur_s1: u64 = $source_bindings;
+                                            match cur_s1 < 1000u64 {
+                                                true -> {
+                                                    $source_bindings = cur_s1 + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    match has_tmpl {
+                                        true -> {
+                                            let tp: StaticParam = tmpl_params[idx];
+                                            match tp.kind == param_type() && !|pkg|::sym_key_eq(tp.symbol, pu.symbol) {
+                                                true -> {
+                                                    let cur_t2: u64 = $type_bindings;
+                                                    match cur_t2 < 1000u64 {
+                                                        true -> {
+                                                            $type_bindings = cur_t2 + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    match pr.has_named_ref {
+                                                        true -> {
+                                                            let cur_s2: u64 = $source_bindings;
+                                                            match cur_s2 < 1000u64 {
+                                                                true -> {
+                                                                    $source_bindings = cur_s2 + 1u64;
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            };
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    bind_type_and_value_params_loop(
+                                        pub_params,
+                                        priv_params,
+                                        tmpl_params,
+                                        has_tmpl,
+                                        count,
+                                        idx + 1u64,
+                                        type_bindings,
+                                        source_bindings
+                                    )
+                                }
+                            }
+                    }
+            }
+        },
+        false -> pm_ok()
+    }
+}
+
+machine check_callbacks_and_impls_loop(
+    pub_params: @[StaticParam; 4],
+    priv_params: @[StaticParam; 4],
+    count: u64,
+    idx: u64,
+    conformances_emitted: @mutable u64
+) -> u64
+    terminates?
+{
+    match idx < count && idx < 4u64 {
+        true -> {
+            let pu: StaticParam = pub_params[idx];
+            let pr: StaticParam = priv_params[idx];
+            match pu.kind == param_machine() && pr.kind == param_machine() {
+                true ->
+                    match pu.callback_nominal_kind != pr.callback_nominal_kind || pu.callback_nominal_id != pr.callback_nominal_id {
+                        true -> err_callback_nominal_mismatch(),
+                        false ->
+                            match pu.callback_sig_shape_id != pr.callback_sig_shape_id || pu.callback_has_values != pr.callback_has_values || pu.callback_install_bound != pr.callback_install_bound {
+                                true -> err_callback_signature_mismatch(),
+                                false -> {
+                                    match pu.callback_behavior_id != pr.callback_behavior_id || pu.callback_envelope_id != pr.callback_envelope_id {
+                                        true -> {
+                                            let cur_c: u64 = $conformances_emitted;
+                                            match cur_c < 1000u64 {
+                                                true -> {
+                                                    $conformances_emitted = cur_c + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    check_callbacks_and_impls_loop(pub_params, priv_params, count, idx + 1u64, conformances_emitted)
+                                }
+                            }
+                    },
+                false ->
+                    match pu.kind == param_machine() || pr.kind == param_machine() {
+                        true -> err_callback_kind_mismatch(),
+                        false ->
+                            match pu.kind == param_impl() && pr.kind == param_impl() {
+                                true ->
+                                    match pu.bound_count != 1u64 || pr.bound_count != 1u64 {
+                                        true -> err_impl_bound_count(),
+                                        false ->
+                                            match !|pkg|::sym_key_eq(pu.bound_trait, pr.bound_trait) || pu.bound_arg_type != pr.bound_arg_type {
+                                                true -> err_impl_bound_mismatch(),
+                                                false -> check_callbacks_and_impls_loop(pub_params, priv_params, count, idx + 1u64, conformances_emitted)
+                                            }
+                                    },
+                                false ->
+                                    match pu.kind == param_impl() || pr.kind == param_impl() {
+                                        true -> err_impl_param_mismatch(),
+                                        false -> check_callbacks_and_impls_loop(pub_params, priv_params, count, idx + 1u64, conformances_emitted)
+                                    }
+                            }
+                    }
+            }
+        },
+        false -> pm_ok()
+    }
+}
+
+public machine check_method_parameters(
+    pub_params: @[StaticParam; 4],
+    pub_count: u64,
+    priv_params: @[StaticParam; 4],
+    priv_count: u64,
+    tmpl_params: @[StaticParam; 4],
+    has_tmpl: bool,
+    req_bound_total: u64,
+    member_bound_total: u64
+) -> MethodParamsResult
+    terminates?
+{
+    match !has_relevant_param_loop(pub_params, pub_count, 0u64) {
+        true -> MethodParamsResult {
+                status: pm_ok(),
+                type_bindings_added: 0u64,
+                source_bindings_added: 0u64,
+                callback_conformances_emitted: 0u64
+            },
+        false ->
+            match pub_count != priv_count {
+                true ->
+                    MethodParamsResult {
+                        status: err_static_param_count(),
+                        type_bindings_added: 0u64,
+                        source_bindings_added: 0u64,
+                        callback_conformances_emitted: 0u64
+                    },
+                false -> {
+                    mutable type_bindings: u64 = 0u64;
+                    mutable source_bindings: u64 = 0u64;
+                    let st1: u64 = bind_type_and_value_params_loop(
+                        pub_params,
+                        priv_params,
+                        tmpl_params,
+                        has_tmpl,
+                        pub_count,
+                        0u64,
+                        @mutable type_bindings,
+                        @mutable source_bindings
+                    );
+                    match st1 != pm_ok() {
+                        true -> MethodParamsResult {
+                                status: st1,
+                                type_bindings_added: 0u64,
+                                source_bindings_added: 0u64,
+                                callback_conformances_emitted: 0u64
+                            },
+                        false -> {
+                            mutable conformances: u64 = 0u64;
+                            let st2: u64 = check_callbacks_and_impls_loop(pub_params, priv_params, pub_count, 0u64, @mutable conformances);
+                            match st2 != pm_ok() {
+                                true ->
+                                    MethodParamsResult {
+                                        status: st2,
+                                        type_bindings_added: type_bindings,
+                                        source_bindings_added: source_bindings,
+                                        callback_conformances_emitted: conformances
+                                    },
+                                false ->
+                                    match req_bound_total != member_bound_total {
+                                        true ->
+                                            MethodParamsResult {
+                                                status: err_total_conformance_bounds(),
+                                                type_bindings_added: type_bindings,
+                                                source_bindings_added: source_bindings,
+                                                callback_conformances_emitted: conformances
+                                            },
+                                        false ->
+                                            MethodParamsResult {
+                                                status: pm_ok(),
+                                                type_bindings_added: type_bindings,
+                                                source_bindings_added: source_bindings,
+                                                callback_conformances_emitted: conformances
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine select_member_loop(
+    receipts: @[SpecializationReceipt; 8],
+    receipt_count: u64,
+    idx: u64,
+    member: |pkg|::SymbolKey,
+    requirement: |pkg|::SymbolKey,
+    target: |pkg|::SymbolKey,
+    found: bool,
+    selected: |pkg|::SymbolKey
+) -> SelectedMemberResult
+    terminates?
+{
+    match idx < receipt_count && idx < 8u64 {
+        true -> {
+            let r: SpecializationReceipt = receipts[idx];
+            match !|pkg|::sym_key_eq(r.template, member) {
+                true -> select_member_loop(receipts, receipt_count, idx + 1u64, member, requirement, target, found, selected),
+                false -> {
+                    let req_st: u64 = check_provider_method_requirement(@r, requirement);
+                    match req_st != pm_ok() {
+                        true -> SelectedMemberResult { status: req_st, selected: member },
+                        false ->
+                            match r.has_closed_req && |pkg|::sym_key_eq(r.closed_req_symbol, target) {
+                                false -> select_member_loop(receipts, receipt_count, idx + 1u64, member, requirement, target, found, selected),
+                                true ->
+                                    match found && !|pkg|::sym_key_eq(selected, r.instance) {
+                                        true -> SelectedMemberResult { status: err_duplicate_method_body(), selected: member },
+                                        false -> select_member_loop(receipts, receipt_count, idx + 1u64, member, requirement, target, true, r.instance)
+                                    }
+                            }
+                    }
+                }
+            }
+        },
+        false ->
+            SelectedMemberResult {
+                status: pm_ok(),
+                selected: match found {
+                    true -> selected,
+                    false -> member
+                }
+            }
+    }
+}
+
+public machine selected_member_instance(
+    target_has_closed_req: bool,
+    member_is_generic: bool,
+    member: |pkg|::SymbolKey,
+    requirement: |pkg|::SymbolKey,
+    target: |pkg|::SymbolKey,
+    receipts: @[SpecializationReceipt; 8],
+    receipt_count: u64
+) -> SelectedMemberResult
+    terminates?
+{
+    // Check closed requirement application before looking up generic member state.
+    match !target_has_closed_req || !member_is_generic {
+        true -> SelectedMemberResult { status: pm_ok(), selected: member },
+        false -> select_member_loop(receipts, receipt_count, 0u64, member, requirement, target, false, member)
+    }
+}
