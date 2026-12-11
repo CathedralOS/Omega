@@ -1,0 +1,311 @@
+// Stage 05 calling ABI projection verification, parameter carrier selection,
+// calling-policy body retention, and boundary ABI publication
+// (ported 1:1 from `read/invocations/calling_abis.rs`).
+
+public const ABI_OK: u64 = 0u64;
+public const ABI_FOREIGN: u64 = 1u64;
+public const ABI_UNSERVED: u64 = 2u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+public const ACCESS_WRITE_ONLY_BORROW: u64 = 3u64;
+
+public const SCOPE_PRODUCT: u64 = 0u64;
+public const SCOPE_BUILD: u64 = 1u64;
+
+public data AbiParamInput [copy] {
+    ref_valid: bool;
+    is_reference: bool;
+    ref_access: u64;
+    is_slice_referent: bool;
+    ordinary_storage_id: u64;
+    formal_slice_storage_id: u64;
+    has_record_backing: bool;
+}
+
+public data AbiParamResult [copy] {
+    status: u64;
+    structural_type: u64;
+    has_callback_backing: bool;
+    access: u64;
+}
+
+public data AbiProjectionRow [copy] {
+    scope: u64;
+    formals_hash: u64;
+    default_eligible: bool;
+    physical_owner: u64;
+    telescope_ok: bool;
+    storage_ok: bool;
+    storage_param_count: u64;
+    telescope_param_count: u64;
+    params_hash: u64;
+    result_hash: u64;
+    telescope_hash: u64;
+}
+
+public data ProjectionVerifyResult [copy] {
+    status: u64;
+    selected_index: u64;
+    matched_count: u64;
+}
+
+public data BoundaryCallingRow [copy] {
+    boundary_id: u64;
+    abi_id: u64;
+}
+
+public data PublishCallingResult [copy] {
+    status: u64;
+    published_count: u64;
+    skipped_identity_builder: bool;
+}
+
+public machine classify_calling_abi_parameter(
+    input: AbiParamInput
+) -> AbiParamResult {
+    match !input.ref_valid {
+        true -> AbiParamResult {
+                status: ABI_FOREIGN,
+                structural_type: 0u64,
+                has_callback_backing: false,
+                access: ACCESS_OWNED
+            },
+        false -> {
+            let access: u64 = match input.is_reference {
+                true -> input.ref_access,
+                false -> ACCESS_OWNED
+            };
+            let structural_type: u64 = match input.is_reference && input.is_slice_referent && access == ACCESS_MUTABLE_BORROW {
+                true -> input.formal_slice_storage_id,
+                false -> input.ordinary_storage_id
+            };
+            AbiParamResult {
+                status: ABI_OK,
+                structural_type: structural_type,
+                has_callback_backing: input.has_record_backing,
+                access: access
+            }
+        }
+    }
+}
+
+// Single-pass verification of all ABI projections in `purpose`: checks
+// availability, telescope/parameter count match, and copy agreement across
+// multiple projections in the same checked context without iterating twice.
+machine verify_projections_loop(
+    rows: @[AbiProjectionRow],
+    purpose: u64,
+    idx: u64,
+    has_first: bool,
+    first_idx: u64,
+    matched_count: u64
+) -> ProjectionVerifyResult
+    requires idx <= rows.length
+    requires matched_count <= idx
+    requires !has_first || first_idx < rows.length
+    terminates?
+{
+    match idx < rows.length {
+        false ->
+            match has_first {
+                true -> ProjectionVerifyResult {
+                        status: ABI_OK,
+                        selected_index: first_idx,
+                        matched_count: matched_count
+                    },
+                false -> ProjectionVerifyResult {
+                        status: ABI_UNSERVED,
+                        selected_index: 0u64,
+                        matched_count: 0u64
+                    }
+            },
+        true -> {
+            let row: AbiProjectionRow = rows[idx];
+            match row.scope != purpose {
+                true -> verify_projections_loop(rows, purpose, idx + 1u64, has_first, first_idx, matched_count),
+                false ->
+                    match !row.telescope_ok || !row.storage_ok || row.storage_param_count != row.telescope_param_count {
+                        true -> ProjectionVerifyResult {
+                                status: ABI_UNSERVED,
+                                selected_index: 0u64,
+                                matched_count: matched_count
+                            },
+                        false ->
+                            match !has_first {
+                                true -> verify_projections_loop(rows, purpose, idx + 1u64, true, idx, matched_count + 1u64),
+                                false -> {
+                                    let first: AbiProjectionRow = rows[first_idx];
+                                    let agrees: bool = row.formals_hash == first.formals_hash && row.default_eligible == first.default_eligible
+                                        && row.physical_owner == first.physical_owner && row.params_hash == first.params_hash && row.result_hash == first.result_hash
+                                        && row.telescope_hash == first.telescope_hash;
+                                    match agrees {
+                                        false -> ProjectionVerifyResult {
+                                                status: ABI_UNSERVED,
+                                                selected_index: first_idx,
+                                                matched_count: matched_count
+                                            },
+                                        true -> verify_projections_loop(rows, purpose, idx + 1u64, true, first_idx, matched_count + 1u64)
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine verify_calling_projections(
+    rows: @[AbiProjectionRow],
+    purpose: u64
+) -> ProjectionVerifyResult
+    terminates?
+{
+    verify_projections_loop(rows, purpose, 0u64, false, 0u64, 0u64)
+}
+
+machine u64_contains_loop(
+    items: @[u64],
+    count: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires count <= items.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false -> false,
+        true ->
+            match items[idx] == needle {
+                true -> true,
+                false -> u64_contains_loop(items, count, needle, idx + 1u64)
+            }
+    }
+}
+
+public machine retain_calling_policy_body(
+    bodies: @mutable [u64],
+    count: u64,
+    body_id: u64
+) -> u64
+    requires count <= bodies.length
+    ensures result <= bodies.length
+    terminates?
+{
+    match u64_contains_loop(@bodies[..], count, body_id, 0u64) {
+        true -> count,
+        false ->
+            match count < bodies.length {
+                true -> {
+                    bodies[count] = body_id;
+                    count + 1u64
+                },
+                false -> count
+            }
+    }
+}
+
+public machine keeps_witness_body(
+    bodies: @[u64],
+    count: u64,
+    body_id: u64
+) -> bool
+    requires count <= bodies.length
+    terminates?
+{
+    u64_contains_loop(bodies, count, body_id, 0u64)
+}
+
+machine find_published_boundary_loop(
+    published: @[BoundaryCallingRow],
+    count: u64,
+    boundary_id: u64,
+    idx: u64
+) -> u64
+    requires count <= published.length
+    requires idx <= count
+    ensures result <= count
+    terminates?
+{
+    match idx < count {
+        false -> count,
+        true ->
+            match published[idx].boundary_id == boundary_id {
+                true -> idx,
+                false -> find_published_boundary_loop(published, count, boundary_id, idx + 1u64)
+            }
+    }
+}
+
+machine publish_boundaries_loop(
+    known_boundaries: @[u64],
+    incoming: @[BoundaryCallingRow],
+    idx: u64,
+    published: @mutable [BoundaryCallingRow],
+    pub_count: u64,
+    skipped_identities: bool
+) -> PublishCallingResult
+    requires idx <= incoming.length
+    requires pub_count <= published.length
+    terminates?
+{
+    match idx < incoming.length {
+        false -> PublishCallingResult {
+                status: ABI_OK,
+                published_count: pub_count,
+                skipped_identity_builder: skipped_identities
+            },
+        true -> {
+            let app: BoundaryCallingRow = incoming[idx];
+            match !u64_contains_loop(known_boundaries, known_boundaries.length, app.boundary_id, 0u64) {
+                true -> PublishCallingResult {
+                        status: ABI_FOREIGN,
+                        published_count: pub_count,
+                        skipped_identity_builder: skipped_identities
+                    },
+                false -> {
+                    let pos: u64 = find_published_boundary_loop(@published[..], pub_count, app.boundary_id, 0u64);
+                    match pos < pub_count {
+                        true ->
+                            match published[pos].abi_id != app.abi_id {
+                                true -> PublishCallingResult {
+                                        status: ABI_FOREIGN,
+                                        published_count: pub_count,
+                                        skipped_identity_builder: skipped_identities
+                                    },
+                                false -> publish_boundaries_loop(known_boundaries, incoming, idx + 1u64, published, pub_count, skipped_identities)
+                            },
+                        false ->
+                            match pub_count < published.length {
+                                false -> PublishCallingResult {
+                                        status: ABI_FOREIGN,
+                                        published_count: pub_count,
+                                        skipped_identity_builder: skipped_identities
+                                    },
+                                true -> {
+                                    published[pub_count] = app;
+                                    publish_boundaries_loop(known_boundaries, incoming, idx + 1u64, published, pub_count + 1u64, skipped_identities)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine publish_boundary_calling_signatures(
+    declaration_count: u64,
+    known_boundaries: @[u64],
+    incoming: @[BoundaryCallingRow],
+    published: @mutable [BoundaryCallingRow],
+    pub_count: u64
+) -> PublishCallingResult
+    requires pub_count <= published.length
+    terminates?
+{
+    let skipped_identities: bool = declaration_count == 0u64;
+    publish_boundaries_loop(known_boundaries, incoming, 0u64, published, pub_count, skipped_identities)
+}

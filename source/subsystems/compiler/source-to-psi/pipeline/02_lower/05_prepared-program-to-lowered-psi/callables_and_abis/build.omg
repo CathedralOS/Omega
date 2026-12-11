@@ -1,0 +1,8 @@
+use callables_and_abis_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_callables_and_abis" };
+    _ = builder.tests.group::<|tests|::Stage05CallablesAndAbisTests::run>();
+}

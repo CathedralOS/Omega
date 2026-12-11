@@ -1,0 +1,358 @@
+// Stage 05 runtime callable contract admission, identity deduplication,
+// alpha-bound lifetime comparison, and machine-value descriptor interning
+// (ported 1:1 from `read/invocations/callables.rs`).
+
+public const CB_OK: u64 = 0u64;
+public const CB_REJECT: u64 = 1u64;
+public const CB_FOREIGN: u64 = 2u64;
+public const CB_UNSERVED: u64 = 3u64;
+
+public const CRASH_AXIS_OPEN: u64 = 0u64;
+public const CRASH_AXIS_NONE: u64 = 1u64;
+public const CRASH_AXIS_ROUTES: u64 = 2u64;
+
+public const SYM_OTHER: u64 = 0u64;
+public const SYM_MACHINE: u64 = 1u64;
+public const SYM_STATE: u64 = 2u64;
+
+public data CallableContractRow [copy] {
+    identity_hash: u64;
+    lifetime_count: u64;
+    signature_hash: u64;
+    envelope_hash: u64;
+}
+
+public data CallableTypeInput [copy] {
+    source_valid: bool;
+    source_handle: u64;
+    has_cached_contract: bool;
+    cached_contract_id: u64;
+    is_resolving: bool;
+    has_open_type_params: bool;
+    refined_ceiling_closed: bool;
+    axes_closed: bool;
+    has_authored_reach_ceiling: bool;
+    crash_axis: u64;
+    has_crash_routes: bool;
+    has_rigid_param_or_result: bool;
+    identity_hash: u64;
+    lifetime_count: u64;
+    signature_hash: u64;
+    envelope_hash: u64;
+}
+
+public data CallableTypeResult [copy] {
+    status: u64;
+    contract_id: u64;
+    contract_count: u64;
+    needed_lifetime_subst: bool;
+}
+
+public data MachineValueInput [copy] {
+    type_ref_valid: bool;
+    is_callable_type: bool;
+    contract_id: u64;
+    selected_valid: bool;
+    selected_symbol: u64;
+    selected_kind: u64;
+    selected_parent: u64;
+    entry_symbol: u64;
+    has_const_literal: bool;
+    has_evidence_projection: bool;
+    has_selected_app: bool;
+    value_app_valid: bool;
+    conformance_valid: bool;
+    requirement_valid: bool;
+    target_machine: u64;
+    application_hash: u64;
+    conformance_hash: u64;
+    requirement_hash: u64;
+}
+
+public data MachineSelectionRow [copy] {
+    contract_id: u64;
+    machine_id: u64;
+    application_hash: u64;
+    has_conformance: bool;
+    conformance_hash: u64;
+    has_requirement: bool;
+    requirement_hash: u64;
+}
+
+public data MachineValueResult [copy] {
+    status: u64;
+    descriptor_id: u64;
+    descriptor_count: u64;
+    reused_descriptor: bool;
+}
+
+public machine require_closed_callable(
+    axes_closed: bool,
+    has_authored_reach_ceiling: bool,
+    crash_axis: u64,
+    has_crash_routes: bool
+) -> u64 {
+    match !axes_closed || !has_authored_reach_ceiling {
+        true -> CB_REJECT,
+        false ->
+            match (crash_axis == CRASH_AXIS_NONE && !has_crash_routes) || (crash_axis == CRASH_AXIS_ROUTES && has_crash_routes) {
+                true -> CB_OK,
+                false -> CB_FOREIGN
+            }
+    }
+}
+
+machine find_contract_by_identity_loop(
+    contracts: @[CallableContractRow],
+    count: u64,
+    identity_hash: u64,
+    idx: u64
+) -> u64
+    requires count <= contracts.length
+    requires idx <= count
+    ensures result <= count
+    terminates?
+{
+    match idx < count {
+        false -> count,
+        true ->
+            match contracts[idx].identity_hash == identity_hash {
+                true -> idx,
+                false -> find_contract_by_identity_loop(contracts, count, identity_hash, idx + 1u64)
+            }
+    }
+}
+
+public machine resolve_callable_type(
+    input: CallableTypeInput,
+    contracts: @mutable [CallableContractRow],
+    contract_count: u64
+) -> CallableTypeResult
+    requires contract_count <= contracts.length
+    terminates?
+{
+    match !input.source_valid {
+        true -> CallableTypeResult {
+                status: CB_FOREIGN,
+                contract_id: 0u64,
+                contract_count: contract_count,
+                needed_lifetime_subst: false
+            },
+        false ->
+            match input.has_cached_contract {
+                true ->
+                    CallableTypeResult {
+                        status: CB_OK,
+                        contract_id: input.cached_contract_id,
+                        contract_count: contract_count,
+                        needed_lifetime_subst: false
+                    },
+                false ->
+                    match input.is_resolving || input.has_open_type_params {
+                        true -> CallableTypeResult {
+                                status: CB_UNSERVED,
+                                contract_id: 0u64,
+                                contract_count: contract_count,
+                                needed_lifetime_subst: false
+                            },
+                        false -> {
+                            let closed_status: u64 = match input.refined_ceiling_closed {
+                                true ->
+                                    match input.axes_closed {
+                                        true -> CB_OK,
+                                        false -> CB_REJECT
+                                    },
+                                false -> require_closed_callable(input.axes_closed, input.has_authored_reach_ceiling, input.crash_axis, input.has_crash_routes)
+                            };
+                            match closed_status != CB_OK {
+                                true ->
+                                    CallableTypeResult {
+                                        status: closed_status,
+                                        contract_id: 0u64,
+                                        contract_count: contract_count,
+                                        needed_lifetime_subst: false
+                                    },
+                                false ->
+                                    match input.has_rigid_param_or_result {
+                                        true ->
+                                            CallableTypeResult {
+                                                status: CB_UNSERVED,
+                                                contract_id: 0u64,
+                                                contract_count: contract_count,
+                                                needed_lifetime_subst: false
+                                            },
+                                        false -> {
+                                            let existing: u64 = find_contract_by_identity_loop(@contracts[..], contract_count, input.identity_hash, 0u64);
+                                            match existing < contract_count {
+                                                true -> {
+                                                    let row: CallableContractRow = contracts[existing];
+                                                    match row.lifetime_count != input.lifetime_count {
+                                                        true ->
+                                                            CallableTypeResult {
+                                                                status: CB_FOREIGN,
+                                                                contract_id: 0u64,
+                                                                contract_count: contract_count,
+                                                                needed_lifetime_subst: false
+                                                            },
+                                                        false ->
+                                                            match row.signature_hash != input.signature_hash || row.envelope_hash != input.envelope_hash {
+                                                                true ->
+                                                                    CallableTypeResult {
+                                                                        status: CB_FOREIGN,
+                                                                        contract_id: 0u64,
+                                                                        contract_count: contract_count,
+                                                                        needed_lifetime_subst: input.lifetime_count > 0u64
+                                                                    },
+                                                                false ->
+                                                                    CallableTypeResult {
+                                                                        status: CB_OK,
+                                                                        contract_id: existing,
+                                                                        contract_count: contract_count,
+                                                                        needed_lifetime_subst: input.lifetime_count > 0u64
+                                                                    }
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    match contract_count < contracts.length {
+                                                        false ->
+                                                            CallableTypeResult {
+                                                                status: CB_FOREIGN,
+                                                                contract_id: 0u64,
+                                                                contract_count: contract_count,
+                                                                needed_lifetime_subst: false
+                                                            },
+                                                        true -> {
+                                                            contracts[contract_count] = CallableContractRow {
+                                                                identity_hash: input.identity_hash,
+                                                                lifetime_count: input.lifetime_count,
+                                                                signature_hash: input.signature_hash,
+                                                                envelope_hash: input.envelope_hash
+                                                            };
+                                                            CallableTypeResult {
+                                                                status: CB_OK,
+                                                                contract_id: contract_count,
+                                                                contract_count: contract_count + 1u64,
+                                                                needed_lifetime_subst: false
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+machine find_selection_loop(
+    descriptors: @[MachineSelectionRow],
+    count: u64,
+    target: MachineSelectionRow,
+    idx: u64
+) -> u64
+    requires count <= descriptors.length
+    requires idx <= count
+    ensures result <= count
+    terminates?
+{
+    match idx < count {
+        false -> count,
+        true -> {
+            let row: MachineSelectionRow = descriptors[idx];
+            let eq: bool = row.contract_id == target.contract_id && row.machine_id == target.machine_id && row.application_hash == target.application_hash
+                && row.has_conformance == target.has_conformance && (!row.has_conformance || row.conformance_hash == target.conformance_hash)
+                && row.has_requirement == target.has_requirement && (!row.has_requirement || row.requirement_hash == target.requirement_hash);
+            match eq {
+                true -> idx,
+                false -> find_selection_loop(descriptors, count, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine lower_machine_value(
+    input: MachineValueInput,
+    descriptors: @mutable [MachineSelectionRow],
+    descriptor_count: u64
+) -> MachineValueResult
+    requires descriptor_count <= descriptors.length
+    terminates?
+{
+    let invalid_basic: bool = !input.type_ref_valid || !input.is_callable_type || !input.selected_valid || input.has_const_literal || input.has_evidence_projection
+        || (input.has_selected_app && !input.value_app_valid) || (input.conformance_valid && !input.requirement_valid);
+    match invalid_basic {
+        true -> MachineValueResult {
+                status: CB_FOREIGN,
+                descriptor_id: 0u64,
+                descriptor_count: descriptor_count,
+                reused_descriptor: false
+            },
+        false -> {
+            let valid_kind: bool = input.selected_kind == SYM_MACHINE || input.selected_kind == SYM_STATE;
+            match !valid_kind {
+                true -> MachineValueResult {
+                        status: CB_FOREIGN,
+                        descriptor_id: 0u64,
+                        descriptor_count: descriptor_count,
+                        reused_descriptor: false
+                    },
+                false -> {
+                    let owner: u64 = match input.selected_kind == SYM_MACHINE {
+                        true -> input.selected_symbol,
+                        false -> input.selected_parent
+                    };
+                    match input.selected_symbol != owner && input.selected_symbol != input.entry_symbol {
+                        true -> MachineValueResult {
+                                status: CB_FOREIGN,
+                                descriptor_id: 0u64,
+                                descriptor_count: descriptor_count,
+                                reused_descriptor: false
+                            },
+                        false -> {
+                            let row: MachineSelectionRow = MachineSelectionRow {
+                                contract_id: input.contract_id,
+                                machine_id: input.target_machine,
+                                application_hash: input.application_hash,
+                                has_conformance: input.conformance_valid,
+                                conformance_hash: input.conformance_hash,
+                                has_requirement: input.requirement_valid,
+                                requirement_hash: input.requirement_hash
+                            };
+                            let found: u64 = find_selection_loop(@descriptors[..], descriptor_count, row, 0u64);
+                            match found < descriptor_count {
+                                true -> MachineValueResult {
+                                        status: CB_OK,
+                                        descriptor_id: found,
+                                        descriptor_count: descriptor_count,
+                                        reused_descriptor: true
+                                    },
+                                false ->
+                                    match descriptor_count < descriptors.length {
+                                        false ->
+                                            MachineValueResult {
+                                                status: CB_FOREIGN,
+                                                descriptor_id: 0u64,
+                                                descriptor_count: descriptor_count,
+                                                reused_descriptor: false
+                                            },
+                                        true -> {
+                                            descriptors[descriptor_count] = row;
+                                            MachineValueResult {
+                                                status: CB_OK,
+                                                descriptor_id: descriptor_count,
+                                                descriptor_count: descriptor_count + 1u64,
+                                                reused_descriptor: false
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

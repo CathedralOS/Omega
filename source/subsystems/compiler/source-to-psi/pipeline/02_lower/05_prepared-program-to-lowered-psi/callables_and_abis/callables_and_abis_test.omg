@@ -1,0 +1,354 @@
+use callables.omg as cb;
+use calling_abis.omg as abi;
+
+public trait Stage05CallablesAndAbisTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_callable_contract_admission_and_dedup()
+    satisfies Stage05CallablesAndAbisTests::run
+    crashes? Trap
+    terminates?
+{
+    // Closed callable crash-axis checks.
+    assert_true(|cb|::require_closed_callable(true, true, |cb|::CRASH_AXIS_NONE, false) == |cb|::CB_OK);
+    assert_true(|cb|::require_closed_callable(true, true, |cb|::CRASH_AXIS_ROUTES, true) == |cb|::CB_OK);
+    assert_true(|cb|::require_closed_callable(true, true, |cb|::CRASH_AXIS_NONE, true) == |cb|::CB_FOREIGN);
+    assert_true(|cb|::require_closed_callable(false, true, |cb|::CRASH_AXIS_NONE, false) == |cb|::CB_REJECT);
+    assert_true(|cb|::require_closed_callable(true, false, |cb|::CRASH_AXIS_NONE, false) == |cb|::CB_REJECT);
+
+    mutable contracts: [|cb|::CallableContractRow; 4];
+
+    // Stale handle -> ForeignIdentity.
+    let stale: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
+        source_valid: false,
+        source_handle: 999u64,
+        has_cached_contract: false,
+        cached_contract_id: 0u64,
+        is_resolving: false,
+        has_open_type_params: false,
+        refined_ceiling_closed: false,
+        axes_closed: true,
+        has_authored_reach_ceiling: true,
+        crash_axis: |cb|::CRASH_AXIS_NONE,
+        has_crash_routes: false,
+        has_rigid_param_or_result: false,
+        identity_hash: 100u64,
+        lifetime_count: 0u64,
+        signature_hash: 10u64,
+        envelope_hash: 20u64
+    };
+    assert_true(|cb|::resolve_callable_type(stale, @mutable contracts[..], 0u64).status == |cb|::CB_FOREIGN);
+
+    // First valid contract inserts row 0; identical second occurrence reuses row 0 without lifetime subst.
+    let first_in: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
+        source_valid: true,
+        source_handle: 1u64,
+        has_cached_contract: false,
+        cached_contract_id: 0u64,
+        is_resolving: false,
+        has_open_type_params: false,
+        refined_ceiling_closed: false,
+        axes_closed: true,
+        has_authored_reach_ceiling: true,
+        crash_axis: |cb|::CRASH_AXIS_NONE,
+        has_crash_routes: false,
+        has_rigid_param_or_result: false,
+        identity_hash: 100u64,
+        lifetime_count: 0u64,
+        signature_hash: 10u64,
+        envelope_hash: 20u64
+    };
+    let r0: |cb|::CallableTypeResult = |cb|::resolve_callable_type(first_in, @mutable contracts[..], 0u64);
+    assert_true(r0.status == |cb|::CB_OK && r0.contract_id == 0u64 && r0.contract_count == 1u64);
+
+    let r1: |cb|::CallableTypeResult = |cb|::resolve_callable_type(first_in, @mutable contracts[..], r0.contract_count);
+    assert_true(r1.status == |cb|::CB_OK && r1.contract_id == 0u64 && r1.contract_count == 1u64 && !r1.needed_lifetime_subst);
+
+    // Equal identity with mismatched lifetime count or signature -> ForeignIdentity.
+    let bad_lt: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
+        source_valid: true,
+        source_handle: 2u64,
+        has_cached_contract: false,
+        cached_contract_id: 0u64,
+        is_resolving: false,
+        has_open_type_params: false,
+        refined_ceiling_closed: false,
+        axes_closed: true,
+        has_authored_reach_ceiling: true,
+        crash_axis: |cb|::CRASH_AXIS_NONE,
+        has_crash_routes: false,
+        has_rigid_param_or_result: false,
+        identity_hash: 100u64,
+        lifetime_count: 1u64,
+        signature_hash: 10u64,
+        envelope_hash: 20u64
+    };
+    assert_true(|cb|::resolve_callable_type(bad_lt, @mutable contracts[..], r1.contract_count).status == |cb|::CB_FOREIGN);
+
+    // Recursive callable signature -> Unserved.
+    let rec_in: |cb|::CallableTypeInput = |cb|::CallableTypeInput {
+        source_valid: true,
+        source_handle: 3u64,
+        has_cached_contract: false,
+        cached_contract_id: 0u64,
+        is_resolving: true,
+        has_open_type_params: false,
+        refined_ceiling_closed: false,
+        axes_closed: true,
+        has_authored_reach_ceiling: true,
+        crash_axis: |cb|::CRASH_AXIS_NONE,
+        has_crash_routes: false,
+        has_rigid_param_or_result: false,
+        identity_hash: 200u64,
+        lifetime_count: 0u64,
+        signature_hash: 30u64,
+        envelope_hash: 40u64
+    };
+    assert_true(|cb|::resolve_callable_type(rec_in, @mutable contracts[..], r1.contract_count).status == |cb|::CB_UNSERVED);
+}
+
+public machine test_machine_value_descriptor_interning()
+    satisfies Stage05CallablesAndAbisTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable descs: [|cb|::MachineSelectionRow; 4];
+
+    let valid_mv: |cb|::MachineValueInput = |cb|::MachineValueInput {
+        type_ref_valid: true,
+        is_callable_type: true,
+        contract_id: 1u64,
+        selected_valid: true,
+        selected_symbol: 50u64,
+        selected_kind: |cb|::SYM_STATE,
+        selected_parent: 40u64,
+        entry_symbol: 50u64,
+        has_const_literal: false,
+        has_evidence_projection: false,
+        has_selected_app: false,
+        value_app_valid: false,
+        conformance_valid: false,
+        requirement_valid: true,
+        target_machine: 7u64,
+        application_hash: 700u64,
+        conformance_hash: 0u64,
+        requirement_hash: 800u64
+    };
+    let d0: |cb|::MachineValueResult = |cb|::lower_machine_value(valid_mv, @mutable descs[..], 0u64);
+    assert_true(d0.status == |cb|::CB_OK && d0.descriptor_id == 0u64 && d0.descriptor_count == 1u64 && !d0.reused_descriptor);
+
+    // Identical selection reuses descriptor 0.
+    let d1: |cb|::MachineValueResult = |cb|::lower_machine_value(valid_mv, @mutable descs[..], d0.descriptor_count);
+    assert_true(d1.status == |cb|::CB_OK && d1.descriptor_id == 0u64 && d1.descriptor_count == 1u64 && d1.reused_descriptor);
+
+    // Conformance without requirement -> ForeignIdentity.
+    let bad_conf: |cb|::MachineValueInput = |cb|::MachineValueInput {
+        type_ref_valid: true,
+        is_callable_type: true,
+        contract_id: 1u64,
+        selected_valid: true,
+        selected_symbol: 40u64,
+        selected_kind: |cb|::SYM_MACHINE,
+        selected_parent: 0u64,
+        entry_symbol: 50u64,
+        has_const_literal: false,
+        has_evidence_projection: false,
+        has_selected_app: false,
+        value_app_valid: false,
+        conformance_valid: true,
+        requirement_valid: false,
+        target_machine: 7u64,
+        application_hash: 700u64,
+        conformance_hash: 900u64,
+        requirement_hash: 0u64
+    };
+    assert_true(|cb|::lower_machine_value(bad_conf, @mutable descs[..], d1.descriptor_count).status == |cb|::CB_FOREIGN);
+
+    // Selecting non-entry state -> ForeignIdentity.
+    let bad_state: |cb|::MachineValueInput = |cb|::MachineValueInput {
+        type_ref_valid: true,
+        is_callable_type: true,
+        contract_id: 1u64,
+        selected_valid: true,
+        selected_symbol: 51u64,
+        selected_kind: |cb|::SYM_STATE,
+        selected_parent: 40u64,
+        entry_symbol: 50u64,
+        has_const_literal: false,
+        has_evidence_projection: false,
+        has_selected_app: false,
+        value_app_valid: false,
+        conformance_valid: false,
+        requirement_valid: false,
+        target_machine: 7u64,
+        application_hash: 700u64,
+        conformance_hash: 0u64,
+        requirement_hash: 0u64
+    };
+    assert_true(|cb|::lower_machine_value(bad_state, @mutable descs[..], d1.descriptor_count).status == |cb|::CB_FOREIGN);
+}
+
+public machine test_calling_abi_parameter_and_projections()
+    satisfies Stage05CallablesAndAbisTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mutable borrowed slice uses formal slice descriptor; shared borrow uses ordinary storage.
+    let mut_slice: |abi|::AbiParamInput = |abi|::AbiParamInput {
+        ref_valid: true,
+        is_reference: true,
+        ref_access: |abi|::ACCESS_MUTABLE_BORROW,
+        is_slice_referent: true,
+        ordinary_storage_id: 10u64,
+        formal_slice_storage_id: 20u64,
+        has_record_backing: true
+    };
+    let r_mut: |abi|::AbiParamResult = |abi|::classify_calling_abi_parameter(mut_slice);
+    assert_true(r_mut.status == |abi|::ABI_OK && r_mut.structural_type == 20u64 && r_mut.access == |abi|::ACCESS_MUTABLE_BORROW && r_mut.has_callback_backing);
+
+    let shared_slice: |abi|::AbiParamInput = |abi|::AbiParamInput {
+        ref_valid: true,
+        is_reference: true,
+        ref_access: |abi|::ACCESS_SHARED_BORROW,
+        is_slice_referent: true,
+        ordinary_storage_id: 10u64,
+        formal_slice_storage_id: 20u64,
+        has_record_backing: true
+    };
+    let r_sh: |abi|::AbiParamResult = |abi|::classify_calling_abi_parameter(shared_slice);
+    assert_true(r_sh.status == |abi|::ABI_OK && r_sh.structural_type == 10u64 && r_sh.access == |abi|::ACCESS_SHARED_BORROW);
+
+    // Single-pass projection verification across Product vs Build contexts.
+    let projs_ok: [|abi|::AbiProjectionRow; 3] = [
+        |abi|::AbiProjectionRow {
+            scope: |abi|::SCOPE_PRODUCT,
+            formals_hash: 1u64,
+            default_eligible: true,
+            physical_owner: 1u64,
+            telescope_ok: true,
+            storage_ok: true,
+            storage_param_count: 2u64,
+            telescope_param_count: 2u64,
+            params_hash: 11u64,
+            result_hash: 32u64,
+            telescope_hash: 5u64
+        },
+        |abi|::AbiProjectionRow {
+            scope: |abi|::SCOPE_BUILD,
+            formals_hash: 1u64,
+            default_eligible: true,
+            physical_owner: 1u64,
+            telescope_ok: false,
+            storage_ok: false,
+            storage_param_count: 0u64,
+            telescope_param_count: 0u64,
+            params_hash: 0u64,
+            result_hash: 64u64,
+            telescope_hash: 0u64
+        },
+        |abi|::AbiProjectionRow {
+            scope: |abi|::SCOPE_PRODUCT,
+            formals_hash: 1u64,
+            default_eligible: true,
+            physical_owner: 1u64,
+            telescope_ok: true,
+            storage_ok: true,
+            storage_param_count: 2u64,
+            telescope_param_count: 2u64,
+            params_hash: 11u64,
+            result_hash: 32u64,
+            telescope_hash: 5u64
+        }
+    ];
+    let prod_res: |abi|::ProjectionVerifyResult = |abi|::verify_calling_projections(@projs_ok[..], |abi|::SCOPE_PRODUCT);
+    assert_true(prod_res.status == |abi|::ABI_OK && prod_res.selected_index == 0u64 && prod_res.matched_count == 2u64);
+    assert_true(|abi|::verify_calling_projections(@projs_ok[..], |abi|::SCOPE_BUILD).status == |abi|::ABI_UNSERVED);
+
+    // Conflicting result_hash in same context refuses.
+    let projs_conflict: [|abi|::AbiProjectionRow; 2] = [
+        |abi|::AbiProjectionRow {
+            scope: |abi|::SCOPE_PRODUCT,
+            formals_hash: 1u64,
+            default_eligible: true,
+            physical_owner: 1u64,
+            telescope_ok: true,
+            storage_ok: true,
+            storage_param_count: 1u64,
+            telescope_param_count: 1u64,
+            params_hash: 11u64,
+            result_hash: 32u64,
+            telescope_hash: 5u64
+        },
+        |abi|::AbiProjectionRow {
+            scope: |abi|::SCOPE_PRODUCT,
+            formals_hash: 1u64,
+            default_eligible: true,
+            physical_owner: 1u64,
+            telescope_ok: true,
+            storage_ok: true,
+            storage_param_count: 1u64,
+            telescope_param_count: 1u64,
+            params_hash: 11u64,
+            result_hash: 64u64,
+            telescope_hash: 5u64
+        }
+    ];
+    assert_true(|abi|::verify_calling_projections(@projs_conflict[..], |abi|::SCOPE_PRODUCT).status == |abi|::ABI_UNSERVED);
+}
+
+public machine test_calling_policy_retention_and_boundary_publish()
+    satisfies Stage05CallablesAndAbisTests::run
+    crashes? Trap
+    terminates?
+{
+    // Policy body retention deduplicates and distinguishes retained vs ordinary bodies.
+    mutable retained: [u64; 4];
+    let c1: u64 = |abi|::retain_calling_policy_body(@mutable retained[..], 0u64, 42u64);
+    let c2: u64 = |abi|::retain_calling_policy_body(@mutable retained[..], c1, 42u64);
+    assert_true(c1 == 1u64 && c2 == 1u64);
+    assert_true(|abi|::keeps_witness_body(@retained[..], c2, 42u64));
+    assert_true(!|abi|::keeps_witness_body(@retained[..], c2, 99u64));
+
+    // Boundary calling signature publication with empty-declarations fast path and conflict checks.
+    let known: [u64; 2] = [10u64, 20u64];
+    let incoming_ok: [|abi|::BoundaryCallingRow; 2] = [
+        |abi|::BoundaryCallingRow { boundary_id: 10u64, abi_id: 100u64 },
+        |abi|::BoundaryCallingRow { boundary_id: 10u64, abi_id: 100u64 }
+    ];
+    mutable published: [|abi|::BoundaryCallingRow; 4];
+    let p_ok: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures(0u64, @known[..], @incoming_ok[..], @mutable published[..], 0u64);
+    assert_true(p_ok.status == |abi|::ABI_OK && p_ok.published_count == 1u64 && p_ok.skipped_identity_builder);
+
+    // Conflicting ABI id for existing boundary -> ForeignIdentity.
+    let incoming_conflict: [|abi|::BoundaryCallingRow; 1] = [|abi|::BoundaryCallingRow { boundary_id: 10u64, abi_id: 200u64 }];
+    let p_conf: |abi|::PublishCallingResult = |abi|::publish_boundary_calling_signatures(
+        1u64,
+        @known[..],
+        @incoming_conflict[..],
+        @mutable published[..],
+        p_ok.published_count
+    );
+    assert_true(p_conf.status == |abi|::ABI_FOREIGN && !p_conf.skipped_identity_builder);
+
+    // Unknown boundary -> ForeignIdentity.
+    let incoming_unknown: [|abi|::BoundaryCallingRow; 1] = [|abi|::BoundaryCallingRow { boundary_id: 99u64, abi_id: 100u64 }];
+    assert_true(|abi|::publish_boundary_calling_signatures(0u64, @known[..], @incoming_unknown[..], @mutable published[..], p_ok.published_count).status == |abi|::ABI_FOREIGN);
+}
