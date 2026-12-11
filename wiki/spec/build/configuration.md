@@ -56,6 +56,22 @@ The interpreter path states only what the executable asks the runtime environmen
 
 A Linux ELF executable must load under every page size its target kernels support, not just the build host's page size. `linux_arm64` kernels use 4 KiB, 16 KiB, or 64 KiB pages, and the x86-64 psABI allows up to 64 KiB pages. Every `PT_LOAD` segment in a static or dynamic executable must therefore set `p_align` to 64 KiB, start at a file offset and virtual address that are multiples of 64 KiB, and never share a 64 KiB page with another load segment—otherwise the kernel rejects or overwrites the mapping.
 
+<a id="target-cpu-feature-policies"></a>
+
+## Target CPU feature policies
+
+Target CPU extension availability is configured per target row in `build.omg` using each architecture's closed `Feature` enum from `{omega}/language/core/hardware/<isa>.omg` (for example `|x86_64|::Feature` on x86-64 targets and `|aarch64|::Feature` on AArch64 targets; see [CPU-feature obligations](../language/assembly.md#cpu-feature-obligations)). Passing a feature from the wrong architecture is a compile-time type error.
+
+Each ISA extension on a target row takes one of three policies:
+
+| Policy | Meaning | Default |
+| --- | --- | --- |
+| `Runtime` | Permitted to compile behind a runtime `transition` on `|<isa>|::cpu_supports(...)` (or an explicit `crashes? Trap` route); not assumed present unconditionally. | Default for all non-baseline extensions |
+| `Guaranteed` | Assumed present on every machine running this realization: `|<isa>|::cpu_supports(feature)` folds to `true`, discharging `requires` and disproving `!cpu_supports(...)` crash routes with no runtime probe, stripping dead fallback arms, and allowing unconditional backend codegen. | Default for baseline extensions (`Sse2` on x86-64, `Neon` on AArch64); presets `Baseline` and `AvxFma3` remain supported |
+| `Disabled` | Assumed absent or forbidden for this realization (for example kernels, UEFI early boot, or avoiding AVX-512 codegen): `|<isa>|::cpu_supports(feature)` folds to `false` so probed `transition` arms are dead-code-stripped with zero codegen for that extension, and any unprobed instruction requiring it is rejected at realization. | Opt-in only |
+
+Implied features follow the ISA catalog automatically: marking an extension `Guaranteed` guarantees every prerequisite it implies, and marking a prerequisite `Disabled` rejects any contradictory `Guaranteed` setting on a dependent extension in the same target row. Target CPU feature policies stay build-owned per target row and never probe the build host.
+
 ## WebAssembly targets
 
 Omega defines five concrete WebAssembly target profiles, each requiring its exact canonical name:

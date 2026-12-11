@@ -289,6 +289,104 @@ Checked assembly enforces instruction catalog, ownership, and authority rules on
 every block. Admitting a [native borrow](../resources/native_borrows.md) keeps
 those checks intact.
 
+<a id="cpu-feature-obligations"></a>
+
+### CPU-feature obligations
+
+Every catalog instruction that requires an optional ISA extension beyond its
+architecture's baseline carries a compiler-modeled guarded `Trap` route for the
+hardware undefined-instruction fault (`#UD` on x86-64, undefined-instruction
+exception on AArch64). CPU-feature unavailability uses ordinary guarded `Trap`
+routes under [guarded crashes](effects.md#guarded-crashes) rather than adding
+per-extension or separate crash causes.
+
+Each supported ISA family owns a self-contained core module under
+`{omega}/language/core/hardware/<isa>.omg` (such as `x86_64.omg` and
+`aarch64.omg`; future ISAs such as `riscv64` or `wasm` add their own modules
+without modifying existing ones). Each module defines its closed
+`public data Feature [copy]` enum and one pure query machine:
+
+```omega
+// source/library/core/hardware/x86_64.omg
+public data Feature [copy] {
+    case Sse2;
+    case Ssse3;
+    case Sse4_1;
+    case Avx2;
+    case Fma;
+    case Avx512f;
+    case Avx512bw;
+    case Pclmulqdq;
+}
+
+public machine cpu_supports(feature: Feature) -> bool;
+```
+
+An instruction requiring `|<isa>|::Feature::<Extension>` has site guard
+`!|<isa>|::cpu_supports(|<isa>|::Feature::<Extension>)` on `Trap`. Callers
+satisfy or carry that obligation through ordinary contracts with zero new
+keywords and zero `Unsafe`:
+
+```omega
+use {omega}/language/core/hardware/x86_64.omg as x86_64;
+
+// Caller-proved precondition (crash-free):
+machine add_i32x8_avx2(left: @[i32; 8], right: @[i32; 8]) -> [i32; 8]
+requires |x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    mutable output: [i32; 8];
+    asm { vpaddd_i32x8 output, left, right }
+    output
+}
+
+// Runtime dispatch in a default build (crash-free):
+machine add_i32x8(left: @[i32; 8], right: @[i32; 8]) -> [i32; 8] {
+    transition |x86_64|::cpu_supports(|x86_64|::Feature::Avx2) {
+        true -> add_i32x8_avx2(left, right),
+        _ -> add_i32x8_scalar(left, right),
+    }
+}
+
+// Or publish the hardware trap explicitly as a guarded crash route:
+machine add_i32x8_or_trap(left: @[i32; 8], right: @[i32; 8]) -> [i32; 8]
+crashes? Trap !|x86_64|::cpu_supports(|x86_64|::Feature::Avx2)
+{
+    mutable output: [i32; 8];
+    asm { vpaddd_i32x8 output, left, right }
+    output
+}
+```
+
+- **Fail-closed checking:** An unguarded caller omitting `crashes? Trap` rejects
+  unless `|<isa>|::cpu_supports(...)` is proved on the active path or guaranteed
+  by the target's [Build CPU feature policy](../build/configuration.md#target-cpu-feature-policies).
+  An unrelated `bool` never discharges the obligation, and a narrow `crashes? Trap`
+  guard for another condition (such as `divisor == 0`) does not cover
+  `!|<isa>|::cpu_supports(...)`.
+- **Implication closure:** The ISA catalog's feature implication graph applies
+  automatically (for example, `Avx2` implies `Avx`, `Sse4_2`, `Sse4_1`, `Ssse3`,
+  and `Sse2`), so proving or guaranteeing a stronger extension discharges every
+  extension it implies.
+- **Lowering and checked `asm` interop:** Where unprivileged hardware
+  instructions observe both CPU and OS register-state support (x86-64 `cpuid`
+  plus `xgetbv`, and freestanding AArch64 EL1 `mrs`), `|<isa>|::cpu_supports`
+  lowers directly to checked hardware queries, and direct checked `asm`
+  executing those catalog instructions may establish the same
+  `|<isa>|::cpu_supports(...)` facts. On hosted user-mode targets whose feature
+  ID registers are privileged (such as Linux, macOS, and Windows AArch64),
+  `|<isa>|::cpu_supports` lowers through the target OS feature probe
+  (`getauxval`, `sysctlbyname`, or `IsProcessorFeaturePresent`).
+- **Fact stability:** Under hosted execution, `|<isa>|::cpu_supports(...)` is
+  process-constant and survives unrelated memory writes and ordinary calls. In
+  freestanding or kernel code, explicit control-register writes that alter
+  vector-state enablement (such as x86-64 `CR0`/`CR4`/`XCR0` or AArch64
+  `CPACR_EL1`) invalidate previously established vector feature facts.
+- **Psi execution:** Under [embedded interpretation](#interpreted-execution),
+  `Guaranteed` Build features fold to `true`, `Disabled` features fold to
+  `false`, and `Runtime` features read the explicitly supplied Psi target
+  environment's CPU-feature set (matching the host under
+  `omega build --compare-tests` so Psi and native agree deterministically).
+
 ## Interpreted execution
 
 The interpreter runs checked operations, never native instruction bytes or
