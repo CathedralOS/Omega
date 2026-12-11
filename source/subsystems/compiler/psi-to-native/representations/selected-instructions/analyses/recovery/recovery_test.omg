@@ -19,15 +19,13 @@ public trait RecoveryTests {
     machine run(
         bufs: @mutable RecoveryTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data RecoveryTestFn = machine(bufs: @mutable RecoveryTestBufs) crashes? Trap terminates?;
+public data RecoveryTestFn = machine(bufs: @mutable RecoveryTestBufs) crashes? Trap;
 
 public machine with_recovery_bufs<const Test: RecoveryTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: RecoveryTestBufs;
     Test(@mutable bufs);
@@ -52,7 +50,6 @@ public machine test_allocation_recovery_catalog_selection(
 )
     satisfies RecoveryTests::run
     crashes? Trap
-    terminates?
 {
     let none: |cat|::CatalogLookupResult = |cat|::select_allocation_recovery_entry(|cat|::PHASE_ALLOCATION_RECOVERY, @bufs.selections[..], 0u64);
     require_true(none.status == |cat|::CAT_OK_NONE);
@@ -76,7 +73,6 @@ public machine test_spill_choice_farthest_end_then_highest_vreg(
 )
     satisfies RecoveryTests::run
     crashes? Trap
-    terminates?
 {
     // Two physical views: 0 and 1 (disjoint footprints)
     bufs.view_masks[0u64] = 1u64;
@@ -165,7 +161,6 @@ public machine test_recovery_classification_and_rewriting_primitives(
 )
     satisfies RecoveryTests::run
     crashes? Trap
-    terminates?
 {
     let u64_ty: |rc|::ScalarTypeSpec = |rc|::ScalarTypeSpec {
         is_integer: true,

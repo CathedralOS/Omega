@@ -81,7 +81,8 @@ machine last_def_scan_loop(
     found: bool,
     best_pos: u64
 ) -> LastDefResult
-    terminates?
+    requires idx <= operands.length
+    terminates by operands.length - idx
 {
     transition (idx >= op_len || idx >= operands.length) {
         true -> LastDefResult { found: found, position: best_pos },
@@ -101,9 +102,7 @@ public machine last_definition_before(
     op_len: u64,
     position: u64,
     register: u32
-) -> LastDefResult
-    terminates?
-{
+) -> LastDefResult {
     last_def_scan_loop(operands, op_len, 0u64, position, register, false, 0u64)
 }
 
@@ -114,8 +113,8 @@ machine count_register_occurrences_capped(
     register: u32,
     count: u64
 ) -> u64
-    requires count <= 2u64
-    terminates?
+    requires idx <= operands.length && count <= 2u64
+    terminates by operands.length - idx
 {
     transition (count > 1u64 || idx >= op_len || idx >= operands.length) {
         true -> count,
@@ -132,9 +131,7 @@ public machine register_occurs_once(
     operands: @[OperandEntry],
     op_len: u64,
     register: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     count_register_occurrences_capped(operands, op_len, 0u64, register, 0u64) == 1u64
 }
 
@@ -146,7 +143,8 @@ machine shift_settlements_loop(
     body_len: u32,
     removed: u32
 ) -> u8
-    terminates?
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
     transition (idx >= len || idx >= rows.length) {
         true -> SHIFT_OK,
@@ -182,8 +180,6 @@ public machine shift_boundary_settlements(
     block: u32,
     body_len: u32,
     removed: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     shift_settlements_loop(rows, len, 0u64, block, body_len, removed)
 }

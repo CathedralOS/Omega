@@ -14,15 +14,13 @@ public trait PlansTests {
     machine run(
         bufs: @mutable PlansTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PlansTestFn = machine(bufs: @mutable PlansTestBufs) crashes? Trap terminates?;
+public data PlansTestFn = machine(bufs: @mutable PlansTestBufs) crashes? Trap;
 
 public machine with_plans_bufs<const Test: PlansTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PlansTestBufs;
     Test(@mutable bufs);
@@ -51,7 +49,6 @@ public machine test_constraints_liveness_plan_sharing_and_live_range_overlap(
 )
     satisfies PlansTests::run
     crashes? Trap
-    terminates?
 {
     // Fixed input constraints.
     |pl|::constraints_init(@mutable bufs.constraints);

@@ -54,28 +54,29 @@ public data SpillChoiceResult [copy] {
 
 machine binary_search_u16_slice_loop(
     buf: @[u16],
-    start: u64,
     lo: u64,
     hi: u64,
-    needle: u16
+    needle: u16,
+    remaining: u64
 ) -> bool
-    terminates?
+    requires lo <= hi && hi <= buf.length
+    terminates by remaining
 {
-    transition (lo >= hi || start > buf.length || hi > buf.length - start) {
-        true -> false,
-        false -> {
+    transition (lo < hi && remaining > 0u64) {
+        true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
-            let val: u16 = buf[start + mid];
+            let val: u16 = buf[mid];
             transition (val == needle) {
                 true -> true,
                 false -> {
                     transition (val < needle) {
-                        true -> binary_search_u16_slice_loop(buf, start, mid + 1u64, hi, needle),
-                        false -> binary_search_u16_slice_loop(buf, start, lo, mid, needle)
+                        true -> binary_search_u16_slice_loop(buf, mid + 1u64, hi, needle, remaining - 1u64),
+                        false -> binary_search_u16_slice_loop(buf, lo, mid, needle, remaining - 1u64)
                     }
                 }
             }
-        }
+        },
+        false -> false
     }
 }
 
@@ -84,12 +85,10 @@ public machine binary_search_u16_slice(
     start: u64,
     len: u64,
     needle: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (len == 0u64 || start > buf.length || len > buf.length - start) {
         true -> false,
-        false -> binary_search_u16_slice_loop(buf, start, 0u64, len, needle)
+        false -> binary_search_u16_slice_loop(buf, start, start + len, needle, len)
     }
 }
 
@@ -101,7 +100,6 @@ public machine retain_common_candidates(
     o_len: u64
 ) -> u64
     requires common_len <= common.length
-    terminates?
 {
     retain_common_loop(common, common_len, 0u64, 0u64, other, o_start, o_len)
 }
@@ -115,8 +113,8 @@ machine retain_common_loop(
     o_start: u64,
     o_len: u64
 ) -> u64
-    requires write_idx <= read_idx && common_len <= common.length
-    terminates?
+    requires read_idx <= common_len && write_idx <= read_idx && common_len <= common.length
+    terminates by common_len - read_idx
 {
     transition (read_idx >= common_len) {
         true -> write_idx,
@@ -154,25 +152,27 @@ machine interferes_bs_loop(
     lo: u64,
     hi: u64,
     target_lo: u32,
-    target_hi: u32
+    target_hi: u32,
+    remaining: u64
 ) -> bool
-    terminates?
+    requires lo <= hi && hi <= pairs.length
+    terminates by remaining
 {
-    transition (lo >= hi || hi > pairs.length) {
-        true -> false,
-        false -> {
+    transition (lo < hi && remaining > 0u64) {
+        true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let p: InterferencePair = pairs[mid];
             transition (p.lower == target_lo && p.higher == target_hi) {
                 true -> true,
                 false -> {
                     transition (pair_less(p.lower, p.higher, target_lo, target_hi)) {
-                        true -> interferes_bs_loop(pairs, mid + 1u64, hi, target_lo, target_hi),
-                        false -> interferes_bs_loop(pairs, lo, mid, target_lo, target_hi)
+                        true -> interferes_bs_loop(pairs, mid + 1u64, hi, target_lo, target_hi, remaining - 1u64),
+                        false -> interferes_bs_loop(pairs, lo, mid, target_lo, target_hi, remaining - 1u64)
                     }
                 }
             }
-        }
+        },
+        false -> false
     }
 }
 
@@ -181,15 +181,13 @@ public machine registers_interfere(
     right: u32,
     pairs: @[InterferencePair],
     pair_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (left == right || pair_len == 0u64 || pair_len > pairs.length) {
         true -> false,
         false -> {
             transition (left < right) {
-                true -> interferes_bs_loop(pairs, 0u64, pair_len, left, right),
-                false -> interferes_bs_loop(pairs, 0u64, pair_len, right, left)
+                true -> interferes_bs_loop(pairs, 0u64, pair_len, left, right, pair_len),
+                false -> interferes_bs_loop(pairs, 0u64, pair_len, right, left, pair_len)
             }
         }
     }
@@ -224,7 +222,8 @@ machine view_blocked_by_active(
     pair_len: u64,
     view_masks: @[u64]
 ) -> bool
-    terminates?
+    requires idx <= active.length
+    terminates by active.length - idx
 {
     transition (idx >= active_len || idx >= active.length) {
         true -> false,
@@ -256,9 +255,7 @@ public machine first_free_view(
     pairs: @[InterferencePair],
     pair_len: u64,
     view_masks: @[u64]
-) -> FreeViewChoice
-    terminates?
-{
+) -> FreeViewChoice {
     first_free_view_loop(incoming, cand_pool, c_start, c_len, 0u64, active, active_len, has_omitted, omitted, pairs, pair_len, view_masks)
 }
 
@@ -276,7 +273,8 @@ machine first_free_view_loop(
     pair_len: u64,
     view_masks: @[u64]
 ) -> FreeViewChoice
-    terminates?
+    requires offset <= c_len
+    terminates by c_len - offset
 {
     transition (offset >= c_len || c_start > cand_pool.length || offset >= cand_pool.length - c_start) {
         true -> FreeViewChoice { found: false, view: 0u16 },
@@ -311,8 +309,9 @@ machine expire_active_loop(
     write_idx: u64,
     start: u32
 ) -> u64
-    requires write_idx <= read_idx && len <= active.length
-    terminates?
+    requires read_idx <= len && write_idx <= read_idx && len <= active.length
+    ensures result <= len
+    terminates by len - read_idx
 {
     transition (read_idx >= len) {
         true -> write_idx,
@@ -348,7 +347,7 @@ machine insert_active_sorted(
     pos: u64
 )
     requires pos < active.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -381,7 +380,8 @@ machine collect_contenders_loop(
     out_contenders: @mutable [ContenderRow],
     out_len: u64
 ) -> u64
-    terminates?
+    requires a_idx <= active.length
+    terminates by active.length - a_idx
 {
     transition (a_idx >= active_len || a_idx >= active.length) {
         true -> out_len,
@@ -423,7 +423,8 @@ machine pick_victim_loop(
     best_end: u32,
     best_vreg: u32
 ) -> u32
-    terminates?
+    requires idx <= contenders.length
+    terminates by contenders.length - idx
 {
     transition (idx >= len || idx >= contenders.length) {
         true -> best_vreg,
@@ -450,8 +451,8 @@ machine scan_intervals_loop(
     active_len: u64,
     out_contenders: @mutable [ContenderRow]
 ) -> SpillChoiceResult
-    requires active_len <= active.length
-    terminates?
+    requires idx <= intervals.length && active_len <= active.length
+    terminates by intervals.length - idx
 {
     transition (idx >= int_len || idx >= intervals.length) {
         true ->
@@ -590,9 +591,7 @@ public machine compute_function_spill_choice(
     view_masks: @[u64],
     active_buf: @mutable [ActiveHome],
     out_contenders: @mutable [ContenderRow]
-) -> SpillChoiceResult
-    terminates?
-{
+) -> SpillChoiceResult {
     transition (has_tied_pairs) {
         true ->
             SpillChoiceResult {

@@ -118,9 +118,7 @@ public machine liveness_plan_push_function(
 
 public machine liveness_plan_total_blocks(
     p: @LivenessPlanSummary
-) -> u64
-    terminates?
-{
+) -> u64 {
     let limit: u64 = match p.func_len <= PLAN_MAX_FUNCS {
         true -> p.func_len,
         _ -> PLAN_MAX_FUNCS
@@ -133,8 +131,8 @@ public machine liveness_plan_total_blocks(
         limit: u64,
         acc: u64
     ) -> u64
-        requires limit <= PLAN_MAX_FUNCS && acc <= 1024u64
-        terminates?
+        requires i <= limit && limit <= PLAN_MAX_FUNCS && acc <= 1024u64
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -164,9 +162,7 @@ machine block_liveness_eq(
 machine function_liveness_eq(
     a: @FunctionLivenessSummary,
     b: @FunctionLivenessSummary
-) -> bool
-    terminates?
-{
+) -> bool {
     transition a.storage_id == b.storage_id && a.storage_id != 0u64 {
         true -> true,
         _ -> {
@@ -188,8 +184,8 @@ machine function_liveness_eq(
         i: u64,
         limit: u64
     ) -> bool
-        requires limit <= PLAN_MAX_BLOCKS
-        terminates?
+        requires i <= limit && limit <= PLAN_MAX_BLOCKS
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -208,9 +204,7 @@ machine function_liveness_eq(
 public machine liveness_plan_eq(
     a: @LivenessPlanSummary,
     b: @LivenessPlanSummary
-) -> bool
-    terminates?
-{
+) -> bool {
     let meta_ok: bool = a.target_id == b.target_id && a.optimization_unit == b.optimization_unit && a.work_schedule == b.work_schedule && a.selected_storage_id == b.selected_storage_id
         && a.func_len == b.func_len;
     let limit: u64 = match a.func_len <= PLAN_MAX_FUNCS {
@@ -228,8 +222,8 @@ public machine liveness_plan_eq(
         i: u64,
         limit: u64
     ) -> bool
-        requires limit <= PLAN_MAX_FUNCS
-        terminates?
+        requires i <= limit && limit <= PLAN_MAX_FUNCS
+        terminates by limit - i
     {
         transition i < limit {
             true -> {
@@ -298,9 +292,7 @@ public machine fragments_overlap(
 public machine live_ranges_overlap(
     a: @VirtualLiveRangeSummary,
     b: @VirtualLiveRangeSummary
-) -> bool
-    terminates?
-{
+) -> bool {
     let alen: u64 = match a.fragment_len <= PLAN_MAX_FRAGMENTS {
         true -> a.fragment_len,
         _ -> PLAN_MAX_FRAGMENTS
@@ -318,8 +310,8 @@ public machine live_ranges_overlap(
         alen: u64,
         blen: u64
     ) -> bool
-        requires alen <= PLAN_MAX_FRAGMENTS && blen <= PLAN_MAX_FRAGMENTS
-        terminates?
+        requires i <= alen && alen <= PLAN_MAX_FRAGMENTS && blen <= PLAN_MAX_FRAGMENTS
+        terminates by alen - i
     {
         transition i < alen {
             true -> {
@@ -338,8 +330,8 @@ public machine live_ranges_overlap(
         j: u64,
         blen: u64
     ) -> bool
-        requires blen <= PLAN_MAX_FRAGMENTS
-        terminates?
+        requires j <= blen && blen <= PLAN_MAX_FRAGMENTS
+        terminates by blen - j
     {
         transition j < blen {
             true -> {

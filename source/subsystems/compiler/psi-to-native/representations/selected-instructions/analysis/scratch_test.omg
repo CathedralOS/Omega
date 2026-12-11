@@ -12,15 +12,13 @@ public trait ScratchTests {
     machine run(
         bufs: @mutable ScratchTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ScratchTestFn = machine(bufs: @mutable ScratchTestBufs) crashes? Trap terminates?;
+public data ScratchTestFn = machine(bufs: @mutable ScratchTestBufs) crashes? Trap;
 
 public machine with_scratch_bufs<const Test: ScratchTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ScratchTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,7 @@ machine push_rev_range(
     s: @mutable |sc|::SortedScratchSet,
     rem: u64
 )
-    terminates?
+    terminates by rem
 {
     transition rem > 0u64 {
         true -> {
@@ -66,7 +64,7 @@ machine check_range_contains(
     n: u64
 ) -> bool
     requires i <= n
-    terminates?
+    terminates by n - i
 {
     transition i < n {
         true ->
@@ -83,7 +81,6 @@ public machine test_stamp_set_map_and_sorted_scratch(
 )
     satisfies ScratchTests::run
     crashes? Trap
-    terminates?
 {
     // StampSet: dense + overflow + clear + generation wraparound
     |sc|::stamp_set_init(@mutable bufs.set);

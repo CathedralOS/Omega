@@ -21,7 +21,8 @@ machine fragments_overlap_with(
     b_len: u64,
     b_off: u64
 ) -> bool
-    terminates?
+    requires b_off <= b_len
+    terminates by b_len - b_off
 {
     transition (b_off >= b_len || b_start > frags.length || b_off >= frags.length - b_start) {
         true -> false,
@@ -43,15 +44,30 @@ public machine ranges_overlap(
     a_off: u64,
     b_start: u64,
     b_len: u64
-) -> bool
-    terminates?
-{
-    transition (a_off >= a_len || a_start > frags.length || a_off >= frags.length - a_start) {
-        true -> false,
-        false -> {
-            transition (fragments_overlap_with(frags[a_start + a_off], frags, b_start, b_len, 0u64)) {
-                true -> true,
-                false -> ranges_overlap(frags, a_start, a_len, a_off + 1u64, b_start, b_len)
+) -> bool {
+    transition (a_off < a_len) {
+        true -> ranges_overlap_loop(frags, a_start, a_len, a_off, b_start, b_len),
+        false -> false
+    }
+
+    machine ranges_overlap_loop(
+        frags: @[|fr|::LiveRangeFragment],
+        a_start: u64,
+        a_len: u64,
+        a_off: u64,
+        b_start: u64,
+        b_len: u64
+    ) -> bool
+        requires a_off <= a_len
+        terminates by a_len - a_off
+    {
+        transition (a_off >= a_len || a_start > frags.length || a_off >= frags.length - a_start) {
+            true -> false,
+            false -> {
+                transition (fragments_overlap_with(frags[a_start + a_off], frags, b_start, b_len, 0u64)) {
+                    true -> true,
+                    false -> ranges_overlap_loop(frags, a_start, a_len, a_off + 1u64, b_start, b_len)
+                }
             }
         }
     }
@@ -76,7 +92,7 @@ machine insert_pair_step(
     pos: u64
 )
     requires pos < pairs.length
-    terminates?
+    terminates by pos
 {
     transition (pos == 0u64) {
         true -> {
@@ -103,7 +119,7 @@ machine sort_pairs_loop(
     idx: u64
 )
     requires len <= pairs.length && idx <= len
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> {
@@ -134,7 +150,8 @@ machine inner_interference_loop(
     out: @mutable [InterferencePair],
     out_len: u64
 ) -> u64
-    terminates?
+    requires j <= rows.length
+    terminates by rows.length - j
 {
     transition (j >= row_len || j >= rows.length || i >= rows.length) {
         true -> out_len,
@@ -168,7 +185,8 @@ machine outer_interference_loop(
     out: @mutable [InterferencePair],
     out_len: u64
 ) -> u64
-    terminates?
+    requires i <= rows.length
+    terminates by rows.length - i
 {
     transition (i >= row_len || i >= rows.length) {
         true -> out_len,
@@ -184,9 +202,7 @@ public machine compute_interference(
     row_len: u64,
     frags: @[|fr|::LiveRangeFragment],
     out: @mutable [InterferencePair]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (row_len <= 1u64) {
         true -> 0u64,
         false -> {

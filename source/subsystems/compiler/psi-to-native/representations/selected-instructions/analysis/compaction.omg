@@ -109,9 +109,7 @@ public data CompactionScratch {
 
 public machine idset_clear(
     s: @mutable DenseIdSet
-)
-    terminates?
-{
+) {
     zero(s, 0u64)
 
     machine zero(
@@ -119,7 +117,7 @@ public machine idset_clear(
         i: u64
     )
         requires i <= COMP_MAX_WORDS
-        terminates?
+        terminates by COMP_MAX_WORDS - i
     {
         transition i < COMP_MAX_WORDS {
             true -> {
@@ -166,7 +164,6 @@ public machine renumber_clear(
     len: u64
 )
     requires len <= COMP_MAX_IDS
-    terminates?
 {
     r.len = len;
     fill(r, len, 0u64)
@@ -177,7 +174,7 @@ public machine renumber_clear(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_IDS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -219,9 +216,7 @@ public machine renumber_get(
 public machine prune_dead_metadata(
     f: @mutable SelectedFunction,
     sc: @mutable CompactionScratch
-)
-    terminates?
-{
+) {
     idset_clear(@mutable sc.live_insts);
     idset_clear(@mutable sc.live_vregs);
     idset_clear(@mutable sc.live_slots);
@@ -278,7 +273,6 @@ public machine prune_dead_metadata(
         inst_idx: u64
     )
         requires inst_idx < COMP_MAX_INSTS
-        terminates?
     {
         let inst: SelectedInst = f.insts[inst_idx];
         idset_insert(@mutable sc.live_insts, inst.id);
@@ -304,7 +298,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= len && base <= COMP_MAX_OPERANDS && len <= COMP_MAX_OPERANDS - base
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -324,7 +318,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= len && base <= COMP_MAX_INSTS && len <= COMP_MAX_INSTS - base
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -344,7 +338,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= len && base <= COMP_MAX_SUCCS && len <= COMP_MAX_SUCCS - base
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -386,7 +380,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_BLOCKS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -425,7 +419,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_REFS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -449,7 +443,7 @@ public machine prune_dead_metadata(
         w: u64
     ) -> u64
         requires i <= n && w <= i && n <= COMP_MAX_SLOTS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -473,7 +467,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_VREGS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -506,7 +500,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_VREGS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -527,7 +521,7 @@ public machine prune_dead_metadata(
         w: u64
     ) -> u64
         requires i <= n && w <= i && n <= COMP_MAX_VREGS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -558,7 +552,7 @@ public machine prune_dead_metadata(
         all_dense: bool
     ) -> bool
         requires i <= n && n <= COMP_MAX_VREGS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -580,7 +574,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_VREGS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -605,7 +599,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_OPERANDS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -624,7 +618,7 @@ public machine prune_dead_metadata(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_SUCCS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -654,9 +648,7 @@ public machine prune_dead_metadata(
 public machine renumber_function(
     f: @mutable SelectedFunction,
     sc: @mutable CompactionScratch
-)
-    terminates?
-{
+) {
     let bc: u64 = f.block_count;
     let ic: u64 = f.inst_count;
     let su_c: u64 = f.succ_count;
@@ -694,7 +686,7 @@ public machine renumber_function(
         expected: u32
     ) -> bool
         requires i <= len && base <= COMP_MAX_INSTS && len <= COMP_MAX_INSTS - base
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -714,7 +706,7 @@ public machine renumber_function(
         next_inst: u32
     ) -> bool
         requires i <= n && n <= COMP_MAX_BLOCKS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -752,7 +744,7 @@ public machine renumber_function(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_BLOCKS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -773,7 +765,7 @@ public machine renumber_function(
         next_id: u32
     ) -> u32
         requires i <= len && base <= COMP_MAX_INSTS && len <= COMP_MAX_INSTS - base
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -794,7 +786,7 @@ public machine renumber_function(
         i: u64
     )
         requires i <= len && base <= COMP_MAX_SUCCS && len <= COMP_MAX_SUCCS - base
-        terminates?
+        terminates by len - i
     {
         transition i < len {
             true -> {
@@ -815,7 +807,7 @@ public machine renumber_function(
         next_inst: u32
     )
         requires i <= n && n <= COMP_MAX_BLOCKS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -858,7 +850,7 @@ public machine renumber_function(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_VREGS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -890,7 +882,7 @@ public machine renumber_function(
         i: u64
     )
         requires i <= n && n <= COMP_MAX_REFS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {

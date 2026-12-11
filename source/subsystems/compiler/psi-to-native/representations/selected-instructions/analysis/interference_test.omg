@@ -11,15 +11,13 @@ public trait InterferenceTests {
     machine run(
         bufs: @mutable InterferenceTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data InterferenceTestFn = machine(bufs: @mutable InterferenceTestBufs) crashes? Trap terminates?;
+public data InterferenceTestFn = machine(bufs: @mutable InterferenceTestBufs) crashes? Trap;
 
 public machine with_interference_bufs<const Test: InterferenceTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: InterferenceTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine test_compressed_interference_runs_sort_and_search(
 )
     satisfies InterferenceTests::run
     crashes? Trap
-    terminates?
 {
     |intf|::intf_init(@mutable bufs.table);
     let h4a: [u32; 3] = [9u32, 1u32, 1u32];
