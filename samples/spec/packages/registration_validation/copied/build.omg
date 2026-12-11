@@ -1,0 +1,22 @@
+use {omega}/build/dependency.omg;
+use gate.omg;
+
+machine build(
+    plan: @mutable BuildPlan
+) {
+    plan.product = BuildProduct::Package { name: "registration_validation" };
+    let input: DependencyDescription = |dependency|::from_source(Source::Path { location: "supplier" });
+    let issued: DependencyRegistration = Build::dependency(plan, input);
+    transition |gate|::enabled() {
+        true -> check_copy(plan, issued),
+        _ -> {
+        }
+    }
+    machine check_copy(
+        plan: @mutable BuildPlan,
+        issued: DependencyRegistration
+    ) {
+        let copy: DependencyRegistration = issued;
+        Build::validate(plan, @copy);
+    }
+}
