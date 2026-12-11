@@ -13,11 +13,10 @@ public data IsTestBufs {
     roots: [|bosp|::RootLattice; 8];
 }
 
-public data IsTestFn = machine(bufs: @mutable IsTestBufs) crashes? Trap terminates?;
+public data IsTestFn = machine(bufs: @mutable IsTestBufs) crashes? Trap;
 
 public machine with_is_bufs<const Test: IsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: IsTestBufs;
     Test(@mutable bufs);
@@ -27,8 +26,7 @@ public trait InstructionSelectionTests {
     machine run(
         bufs: @mutable IsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -50,7 +48,6 @@ public machine test_call_abi_stack_placement_and_register_order(
 )
     satisfies InstructionSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // Valid 8-byte aligned float stack placement.
     let ok_f64: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_FLOAT, 1u64, true, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
@@ -89,7 +86,6 @@ public machine test_storage_origin_inventory_validation_and_collection(
 )
     satisfies InstructionSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // 0 -> 1 (non-width), 1 -> 2 (non-width, storage origin), 0 -> 3 (scalar-width edge).
     let edges: [|cas|::OriginDepEdge; 3] = [
@@ -143,7 +139,6 @@ public machine test_float_hoist_selection_and_tail_call_detection(
 )
     satisfies InstructionSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // 4 candidates, budget=2:
     //   c0: single immediate, bits=100, uses=10
@@ -240,7 +235,6 @@ public machine test_topological_block_order_with_cycle_fallback(
 )
     satisfies InstructionSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // CFG: 0 -> 1, 1 -> 2, 2 -> 1 (loop cycle), 2 -> 3.
     // Ready queue retires 0, then cycle blocks 1 and 2 have in_deg 1 so fallback picks
@@ -297,7 +291,6 @@ public machine test_shared_parameter_root_lattice_and_merge(
 )
     satisfies InstructionSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // 5 slots:
     //   0: anchor (e.g. written/case-dispatched slot)

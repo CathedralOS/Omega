@@ -12,11 +12,10 @@ public data TlTestBufs {
     ref_out: [|rst|::RefStorageRow; 8];
 }
 
-public data TlTestFn = machine(bufs: @mutable TlTestBufs) crashes? Trap terminates?;
+public data TlTestFn = machine(bufs: @mutable TlTestBufs) crashes? Trap;
 
 public machine with_tl_bufs<const Test: TlTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TlTestBufs;
     Test(@mutable bufs);
@@ -26,8 +25,7 @@ public trait TargetLoweringTests {
     machine run(
         bufs: @mutable TlTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_ok(
@@ -49,7 +47,6 @@ public machine test_descriptor_repetition_coverage_and_merging(
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
-    terminates?
 {
     // Group 1 (stride=8, rep=4): two adjacent 4-byte fields [0..4] and [4..8]
     // merge to [0..8] (span == stride == 8) -> expands across 4 elements to [0..32].
@@ -103,7 +100,6 @@ public machine test_claim_completion_only_boundary_validation(
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.out[0u64].start <= 4294967295u32);
     let caller_args: [|bc|::BoundaryArgSpec; 2] = [
@@ -195,7 +191,6 @@ public machine test_native_callback_argument_binding_precedence(
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.scratch[0u64].start <= 4294967295u32);
     let calls: [|bc|::RegistrarCallSite; 1] = [|bc|::RegistrarCallSite { machine_id: 5u32, operation_id: 42u32 }];
@@ -220,7 +215,6 @@ public machine test_dominator_bitset_solver_diamond_and_cycle(
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
-    terminates?
 {
     // CFG: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3, 3 -> 1, 3 -> 4.
     // Immediate dominators: idom(0)=NO_IDOM, idom(1)=0, idom(2)=0, idom(3)=0, idom(4)=3.
@@ -257,7 +251,6 @@ public machine test_settlement_roster_validation_cases(
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
-    terminates?
 {
     require_ok(bufs.doms[0u64] >= 0u64);
     let calls_ok: [|dt|::BoundaryCallSite; 3] = [
@@ -293,7 +286,6 @@ public machine test_reference_storage_arrival_merge(
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let left: [|rst|::RefStorageRow; 2] = [
         |rst|::RefStorageRow {
@@ -345,7 +337,6 @@ public machine test_reference_storage_relocation_and_disjoint_destinations(
 )
     satisfies TargetLoweringTests::run
     crashes? Trap
-    terminates?
 {
     let rows: [|rst|::RefStorageRow; 3] = [
         |rst|::RefStorageRow {
