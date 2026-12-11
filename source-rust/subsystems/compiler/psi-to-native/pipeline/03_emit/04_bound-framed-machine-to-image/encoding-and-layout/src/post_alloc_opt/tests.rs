@@ -545,3 +545,75 @@ fn x86_64_optimize_function_fragment_preserves_foreign_call_stack_argument_conti
     );
     assert_eq!(fragment.bytes, replayed.bytes);
 }
+
+#[test]
+fn x86_peephole_elides_redundant_test_and_folds_mov_zero_and_double_sete() {
+    let make_frag = |insns: &[&[u8]]| -> FunctionFragment {
+        let mut bytes = Vec::new();
+        let mut instructions = Vec::new();
+        let mut offset = 0u64;
+        for (idx, insn) in insns.iter().enumerate() {
+            bytes.extend_from_slice(insn);
+            instructions.push(make_row(
+                idx as u32,
+                offset,
+                insn.to_vec(),
+                FunctionFragmentControlProvenance::None,
+            ));
+            offset += insn.len() as u64;
+        }
+        FunctionFragment {
+            machine: MachineId::new(1).unwrap(),
+            attachment: None,
+            provenance: Default::default(),
+            byte_count: offset,
+            bytes,
+            blocks: vec![FunctionFragmentBlockSpan {
+                block: SelectedBlockId(0),
+                offset: 0,
+                byte_count: offset,
+                instructions,
+            }],
+        }
+    };
+
+    // 1. `and r12, 1; test r12, r12` -> elides `test r12, r12`.
+    let mut f1 = make_frag(&[&[0x49, 0x83, 0xe4, 0x01], &[0x4d, 0x85, 0xe4]]);
+    let f1_orig = f1.clone();
+    optimize_function_fragment(&mut f1, &mut [], Architecture::X86_64).unwrap();
+    assert_eq!(f1.bytes, vec![0x49, 0x83, 0xe4, 0x01]);
+    assert_eq!(
+        f1.bytes,
+        replay_optimized_source(&f1_orig, Architecture::X86_64)
+            .unwrap()
+            .bytes
+    );
+
+    // 2. `mov eax, 0; add rcx, 1` -> `xor eax, eax; add rcx, 1` (flags dead).
+    let mut f2 = make_frag(&[&[0xb8, 0, 0, 0, 0], &[0x48, 0x83, 0xc1, 0x01]]);
+    optimize_function_fragment(&mut f2, &mut [], Architecture::X86_64).unwrap();
+    assert_eq!(f2.bytes, vec![0x31, 0xc0, 0x48, 0x83, 0xc1, 0x01]);
+
+    // 3. `mov eax, 0` at end of region (flags may be live into branch) -> unchanged.
+    let mut f3 = make_frag(&[&[0xb8, 0, 0, 0, 0]]);
+    optimize_function_fragment(&mut f3, &mut [], Architecture::X86_64).unwrap();
+    assert_eq!(f3.bytes, vec![0xb8, 0, 0, 0, 0]);
+
+    // 4. `sete r8b; movzbl r8b, r8d; test r8, r8; sete r8b; movzbl r8b, r8d; add rax, 1`
+    //    -> `setne r8b; movzbl r8b, r8d; add rax, 1`.
+    let mut f4 = make_frag(&[
+        &[0x41, 0x0f, 0x94, 0xc0],
+        &[0x45, 0x0f, 0xb6, 0xc0],
+        &[0x4d, 0x85, 0xc0],
+        &[0x41, 0x0f, 0x94, 0xc0],
+        &[0x45, 0x0f, 0xb6, 0xc0],
+        &[0x48, 0x83, 0xc0, 0x01],
+    ]);
+    optimize_function_fragment(&mut f4, &mut [], Architecture::X86_64).unwrap();
+    assert_eq!(
+        f4.bytes,
+        vec![
+            0x41, 0x0f, 0x95, 0xc0, 0x45, 0x0f, 0xb6, 0xc0, 0x48, 0x83, 0xc0, 0x01
+        ]
+    );
+}
