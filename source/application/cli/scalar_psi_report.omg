@@ -1,6 +1,7 @@
 use cli/live_runner_helpers.omg as output;
 use {omega}/language/core/authority/process_authority.omg;
 use {psi_artifact_wire}/scalar_machine_body.omg as scalar;
+use {psi_artifact_wire}/semantic_prefix.omg as prefix;
 use {psi_artifact_codec}/scalar_inspection.omg as inspect;
 use {wire}/digest_encoder.omg as digest;
 use {system}/console.omg;
@@ -16,10 +17,9 @@ public machine write_program(
     reaches |process_authority|::StandardOutput
     terminates?
 {
-    transition ranges(program, params.length, ops.length, arguments.length, 0) {
+    transition ranges(program, params.length, ops.length, arguments.length, 0) && write_entry(program.entry) {
         false -> false,
         true -> {
-            selected(program.entry);
             write_machines(program, params, ops, arguments, 0);
             finish(fingerprint);
             true
@@ -78,15 +78,25 @@ machine write_machines(
     }
 }
 
-machine selected(
-    machine: u64
-)
+machine write_entry(
+    entry: |prefix|::CallableEntry
+) -> bool
     reaches |process_authority|::StandardOutput
     terminates?
 {
-    |console|::Console::write("psi selected_machine=artifact entry=Some(Machine(MachineId(");
-    |output|::write_u64(machine);
-    |console|::Console::write_line(")))");
+    transition entry {
+        |prefix|::CallableEntry::None -> {
+            |console|::Console::write_line("psi selected_machine=artifact entry=None");
+            true
+        },
+        |prefix|::CallableEntry::Machine { id } -> {
+            |console|::Console::write("psi selected_machine=artifact entry=Some(Machine(MachineId(");
+            |output|::write_u64(id);
+            |console|::Console::write_line(")))");
+            true
+        },
+        _ -> false
+    }
 }
 
 machine write_machine(

@@ -14,7 +14,7 @@ public data CallableEntry [copy] {
     case Boundary(id: u64);
 }
 public data PrefixResult {
-    case Decoded(entry: CallableEntry, identity_count: u64, next: u64);
+    case Decoded(entry: CallableEntry, identity_count: u64, identity_start: u64, next: u64);
     case InvalidHeader;
     case InvalidEntry;
     case InvalidIdentities;
@@ -118,7 +118,8 @@ machine read_count(
                 size == 0 || size > slots.length -> PrefixResult::ResourceLimit,
                 charge(work, size) -> {
                     clear_slots(@mutable slots[0..size], 0);
-                    read_identities(encoded, pos, @mutable slots[0..size], work, entry, count, 0)
+                    let start: u64 = pos.offset;
+                    read_identities(encoded, pos, @mutable slots[0..size], work, entry, count, start, 0)
                 },
                 _ -> PrefixResult::ResourceLimit
             }
@@ -149,6 +150,7 @@ machine read_identities(
     work: @mutable |loading|::LoadAccount,
     entry: CallableEntry,
     count: u64,
+    start: u64,
     index: u64
 ) -> PrefixResult
     requires slots.length > 0
@@ -169,14 +171,14 @@ machine read_identities(
                     let end: u64 = pos.offset;
                     transition {
                         span.status != |err|::CODEC_OK || span.start > end || end > encoded.length -> PrefixResult::InvalidIdentities,
-                        index == 0 -> read_identities(encoded, pos, slots, work, entry, count, index + 1),
+                        index == 0 -> read_identities(encoded, pos, slots, work, entry, count, start, index + 1),
                         _ -> {
                             mutable hash: |fnv|::Fnv1a = |fnv|::fnv1a_new();
                             |fnv|::fnv1a_bytes(@mutable hash, @encoded[span.start..end]);
                             let bucket: u64 = |fnv|::fnv1a_finish(hash) % slots.length;
                             let status: InsertResult = insert(encoded, span.start, end, slots, bucket, work);
                             match status {
-                                InsertResult::Added -> read_identities(encoded, pos, slots, work, entry, count, index + 1),
+                                InsertResult::Added -> read_identities(encoded, pos, slots, work, entry, count, start, index + 1),
                                 InsertResult::Duplicate -> PrefixResult::InvalidIdentities,
                                 InsertResult::Exhausted -> PrefixResult::ResourceLimit
                             }
@@ -185,7 +187,12 @@ machine read_identities(
                 }
             }
         },
-        _ -> PrefixResult::Decoded { entry: entry, identity_count: count, next: pos.offset }
+        _ -> PrefixResult::Decoded {
+                entry: entry,
+                identity_count: count,
+                identity_start: start,
+                next: pos.offset
+            }
     }
 }
 
