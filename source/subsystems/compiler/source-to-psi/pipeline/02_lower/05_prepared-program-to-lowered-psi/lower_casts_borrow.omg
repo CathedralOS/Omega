@@ -7220,7 +7220,8 @@ public machine pratt_after_atom(
                 }
         };
         let op: u8 = arith_tok_op(k);
-        let lhs_ok: bool = |lcor|::is_int_type_p(prog, st.type_id) || |psi|::is_float_type_p(prog, st.type_id) || |psi|::is_simd_type(st.type_id);
+        let address_arithmetic: bool = st.type_id == |psi|::TY_ADDRESS && (k == |lex|::TOK_PLUS || k == |lex|::TOK_MINUS);
+        let lhs_ok: bool = address_arithmetic || |lcor|::is_int_type_p(prog, st.type_id) || |psi|::is_float_type_p(prog, st.type_id) || |psi|::is_simd_type(st.type_id);
         transition lhs_ok && |llfp|::push_frame(
                 stk,
                 |lcor|::ExprFrame {
