@@ -201,7 +201,11 @@ impl ExpressionTable {
     }
 
     pub fn set_source_span(&mut self, handle: ExpressionHandle, source_span: SourceSpan) {
-        *self.source_spans.get_mut(source_span_handle(handle)) = source_span;
+        let span_handle = source_span_handle(handle);
+        if *self.source_spans.get(span_handle) == source_span {
+            return;
+        }
+        *self.source_spans.get_mut(span_handle) = source_span;
     }
 
     pub fn append_expression_handle(
@@ -323,8 +327,11 @@ impl ExpressionTable {
         expression: ExpressionHandle,
         acknowledgement: language_core::CallOperationalAcknowledgement,
     ) -> bool {
-        if !matches!(self.expressions.get(expression), ExpressionNode::Call(_)) {
+        let ExpressionNode::Call(call) = self.expressions.get(expression) else {
             return false;
+        };
+        if call.operational_acknowledgement == acknowledgement {
+            return true;
         }
         let ExpressionNode::Call(call) = self.expressions.get_mut(expression) else {
             unreachable!("call kind was checked before acquiring the mutable page")
@@ -623,8 +630,14 @@ impl StaticMachineArgument {
     pub fn selected_name(&self, syntax: &crate::SyntaxTrees) -> Option<Identifier> {
         let mut members = self.selected_members(syntax);
         let first = members.next()?;
+        let Some(second) = members.next() else {
+            return Some(first.clone());
+        };
         let mut span = first.source_span();
         let mut name = first.as_str(syntax).to_owned();
+        name.push_str("::");
+        name.push_str(second.as_str(syntax));
+        span.span.end = second.source_span().span.end;
         for member in members {
             name.push_str("::");
             name.push_str(member.as_str(syntax));
