@@ -61,11 +61,11 @@ pub(crate) fn $name(
     if let (
         Some(TerminalScalarValue::Integer {
             scalar_type: left_type,
-            value: left_val,
+            value: left_value,
         }),
         Some(TerminalScalarValue::Integer {
             scalar_type: right_type,
-            value: right_val,
+            value: right_value,
         }),
     ) = (self.values.get(&left), self.values.get(&right))
         && scalar_type.bits().is_some_and(|bits| bits <= 128)
@@ -74,7 +74,7 @@ pub(crate) fn $name(
             return Err(malformed());
         }
         let value = scalar_type
-            .$compact_method(*left_val, *right_val)
+            .$compact_method(*left_value, *right_value)
             .ok_or(malformed())?;
         return self.store_scalar(operation, TerminalScalarValue::Integer { scalar_type, value });
     }
@@ -169,16 +169,16 @@ impl TerminalExecution<'_> {
         if let (
             Some(TerminalScalarValue::Integer {
                 scalar_type: left_type,
-                value: left_val,
+                value: left_value,
             }),
             Some(TerminalScalarValue::Integer {
                 scalar_type: right_type,
-                value: right_val,
+                value: right_value,
             }),
         ) = (self.values.get(&left), self.values.get(&right))
         {
             let ordering = left_type
-                .compare_with(*left_val, *right_type, *right_val)
+                .compare_with(*left_value, *right_type, *right_value)
                 .ok_or(malformed())?;
             return self.store_scalar(operation, TerminalScalarValue::Boolean(ordering.is_eq()));
         }
@@ -204,16 +204,16 @@ impl TerminalExecution<'_> {
         if let (
             Some(TerminalScalarValue::Integer {
                 scalar_type: left_type,
-                value: left_val,
+                value: left_value,
             }),
             Some(TerminalScalarValue::Integer {
                 scalar_type: right_type,
-                value: right_val,
+                value: right_value,
             }),
         ) = (self.values.get(&left), self.values.get(&right))
         {
             let ordering = left_type
-                .compare_with(*left_val, *right_type, *right_val)
+                .compare_with(*left_value, *right_type, *right_value)
                 .ok_or(malformed())?;
             let result = match operation.kind {
                 OperationKind::IntegerLessThan { .. } => ordering.is_lt(),
@@ -274,7 +274,7 @@ impl TerminalExecution<'_> {
         &mut self,
         operation: &terminal_psi::Operation,
     ) -> Result<OperationFlow, TerminalInterpretError> {
-        dispatched_operation!(operation => IntegerBitOp { operation: op, operand });
+        dispatched_operation!(operation => IntegerBitOp { operation: bit_operation, operand });
         let scalar_type = integer_scalar_type(operation)?;
         let bits: u64 = if let Some(TerminalScalarValue::Integer {
             scalar_type: operand_type,
@@ -297,7 +297,7 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let result: u64 = match (scalar_type.bits(), op) {
+        let result: u64 = match (scalar_type.bits(), bit_operation) {
             (Some(64), semantic_vocabulary::ScalarBitOperation::TrailingZeros) => {
                 u64::from(bits.trailing_zeros())
             }
@@ -408,11 +408,11 @@ impl TerminalExecution<'_> {
         if let (
             Some(TerminalScalarValue::Integer {
                 scalar_type: left_type,
-                value: left_val,
+                value: left_value,
             }),
             Some(TerminalScalarValue::Integer {
                 scalar_type: right_type,
-                value: right_val,
+                value: right_value,
             }),
         ) = (self.values.get(&left), self.values.get(&right))
             && scalar_type.bits().is_some_and(|bits| bits <= 128)
@@ -422,13 +422,13 @@ impl TerminalExecution<'_> {
             }
             let value = match operation.kind {
                 OperationKind::IntegerBitwiseAnd { .. } => {
-                    scalar_type.bitwise_and(*left_val, *right_val)
+                    scalar_type.bitwise_and(*left_value, *right_value)
                 }
                 OperationKind::IntegerBitwiseOr { .. } => {
-                    scalar_type.bitwise_or(*left_val, *right_val)
+                    scalar_type.bitwise_or(*left_value, *right_value)
                 }
                 OperationKind::IntegerBitwiseXor { .. } => {
-                    scalar_type.bitwise_xor(*left_val, *right_val)
+                    scalar_type.bitwise_xor(*left_value, *right_value)
                 }
                 _ => unreachable!(),
             }
@@ -475,11 +475,11 @@ impl TerminalExecution<'_> {
         if let (
             Some(TerminalScalarValue::Integer {
                 scalar_type: actual_value_type,
-                value: val,
+                value: shifted_value,
             }),
             Some(TerminalScalarValue::Integer {
                 scalar_type: count_type,
-                value: cnt,
+                value: shift_count,
             }),
         ) = (self.values.get(&value), self.values.get(&count))
             && value_type.bits().is_some_and(|bits| bits <= 128)
@@ -489,16 +489,16 @@ impl TerminalExecution<'_> {
             }
             let result = match operation.kind {
                 OperationKind::WrappingIntegerShiftLeft { .. } => {
-                    value_type.wrapping_shift_left(*val, *count_type, *cnt)
+                    value_type.wrapping_shift_left(*shifted_value, *count_type, *shift_count)
                 }
                 OperationKind::WrappingIntegerShiftRight { .. } => {
-                    value_type.wrapping_shift_right(*val, *count_type, *cnt)
+                    value_type.wrapping_shift_right(*shifted_value, *count_type, *shift_count)
                 }
                 OperationKind::ExactIntegerShiftLeft { .. } => {
-                    value_type.exact_shift_left(*val, *count_type, *cnt)
+                    value_type.exact_shift_left(*shifted_value, *count_type, *shift_count)
                 }
                 OperationKind::ExactIntegerShiftRight { .. } => {
-                    value_type.exact_shift_right(*val, *count_type, *cnt)
+                    value_type.exact_shift_right(*shifted_value, *count_type, *shift_count)
                 }
                 _ => unreachable!(),
             }
@@ -560,17 +560,17 @@ impl TerminalExecution<'_> {
         if let (
             Some(TerminalScalarValue::Integer {
                 scalar_type: left_type,
-                value: left_val,
+                value: left_value,
             }),
             Some(TerminalScalarValue::Integer {
                 scalar_type: right_type,
-                value: right_val,
+                value: right_value,
             }),
         ) = (self.values.get(&left), self.values.get(&right))
             && scalar_type.bits().is_some_and(|bits| bits <= 128)
         {
-            let (left_type, left_val, right_type, right_val) =
-                (*left_type, *left_val, *right_type, *right_val);
+            let (left_type, left_value, right_type, right_value) =
+                (*left_type, *left_value, *right_type, *right_value);
             let operands_match = if matches!(operation.kind, OperationKind::ExactIntegerAdd { .. })
             {
                 scalar_type.admits_exact_add_operands(left_type, right_type)
@@ -582,46 +582,46 @@ impl TerminalExecution<'_> {
             if !operands_match {
                 return Err(malformed());
             }
-            let value = match operation.kind {
-                OperationKind::ExactIntegerAdd { .. } => {
-                    scalar_type.exact_add_values(left_type, left_val, right_type, right_val)
+            let value =
+                match operation.kind {
+                    OperationKind::ExactIntegerAdd { .. } => {
+                        scalar_type.exact_add_values(left_type, left_value, right_type, right_value)
+                    }
+                    OperationKind::WrappingIntegerAdd { .. } => {
+                        scalar_type.wrapping_add(left_value, right_value)
+                    }
+                    OperationKind::ExactIntegerSubtract { .. } => scalar_type
+                        .exact_subtract_values(left_type, left_value, right_type, right_value),
+                    OperationKind::WrappingIntegerSubtract { .. } => {
+                        scalar_type.wrapping_sub(left_value, right_value)
+                    }
+                    OperationKind::ExactIntegerMultiply { .. } => {
+                        scalar_type.exact_mul(left_value, right_value)
+                    }
+                    OperationKind::ExactIntegerDivide { .. } => {
+                        scalar_type.exact_div(left_value, right_value)
+                    }
+                    OperationKind::ExactIntegerRemainder { .. } => {
+                        scalar_type.exact_rem(left_value, right_value)
+                    }
+                    OperationKind::WrappingIntegerDivide { .. } => {
+                        scalar_type.wrapping_div(left_value, right_value)
+                    }
+                    OperationKind::WrappingIntegerRemainder { .. } => {
+                        scalar_type.wrapping_rem(left_value, right_value)
+                    }
+                    OperationKind::SaturatingIntegerDivide { .. } => {
+                        scalar_type.saturating_div(left_value, right_value)
+                    }
+                    OperationKind::SaturatingIntegerRemainder { .. } => {
+                        scalar_type.saturating_rem(left_value, right_value)
+                    }
+                    OperationKind::WrappingIntegerMultiply { .. } => {
+                        scalar_type.wrapping_mul(left_value, right_value)
+                    }
+                    _ => unreachable!(),
                 }
-                OperationKind::WrappingIntegerAdd { .. } => {
-                    scalar_type.wrapping_add(left_val, right_val)
-                }
-                OperationKind::ExactIntegerSubtract { .. } => {
-                    scalar_type.exact_subtract_values(left_type, left_val, right_type, right_val)
-                }
-                OperationKind::WrappingIntegerSubtract { .. } => {
-                    scalar_type.wrapping_sub(left_val, right_val)
-                }
-                OperationKind::ExactIntegerMultiply { .. } => {
-                    scalar_type.exact_mul(left_val, right_val)
-                }
-                OperationKind::ExactIntegerDivide { .. } => {
-                    scalar_type.exact_div(left_val, right_val)
-                }
-                OperationKind::ExactIntegerRemainder { .. } => {
-                    scalar_type.exact_rem(left_val, right_val)
-                }
-                OperationKind::WrappingIntegerDivide { .. } => {
-                    scalar_type.wrapping_div(left_val, right_val)
-                }
-                OperationKind::WrappingIntegerRemainder { .. } => {
-                    scalar_type.wrapping_rem(left_val, right_val)
-                }
-                OperationKind::SaturatingIntegerDivide { .. } => {
-                    scalar_type.saturating_div(left_val, right_val)
-                }
-                OperationKind::SaturatingIntegerRemainder { .. } => {
-                    scalar_type.saturating_rem(left_val, right_val)
-                }
-                OperationKind::WrappingIntegerMultiply { .. } => {
-                    scalar_type.wrapping_mul(left_val, right_val)
-                }
-                _ => unreachable!(),
-            }
-            .ok_or_else(|| Self::unrepresentable_result(operation))?;
+                .ok_or_else(|| Self::unrepresentable_result(operation))?;
             return self.store_scalar(
                 operation,
                 TerminalScalarValue::Integer { scalar_type, value },

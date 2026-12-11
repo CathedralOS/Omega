@@ -37,40 +37,40 @@ impl TerminalExecution<'_> {
                     if let (
                         Some(TerminalScalarValue::Integer {
                             scalar_type: left_type,
-                            value: left_val,
+                            value: left_value,
                         }),
                         Some(TerminalScalarValue::Integer {
                             scalar_type: right_type,
-                            value: right_val,
+                            value: right_value,
                         }),
                     ) = (self.values.get(&left), self.values.get(&right))
                     {
                         if *left_type != result_type || *right_type != result_type {
                             return Err(malformed());
                         }
-                        let (left_val, right_val) = (*left_val, *right_val);
+                        let (left_value, right_value) = (*left_value, *right_value);
                         Some(match trapping {
                             TrappingIntegerOperation::Add { .. } => result_type.exact_add_values(
                                 result_type,
-                                left_val,
+                                left_value,
                                 result_type,
-                                right_val,
+                                right_value,
                             ),
                             TrappingIntegerOperation::Subtract { .. } => result_type
                                 .exact_subtract_values(
                                     result_type,
-                                    left_val,
+                                    left_value,
                                     result_type,
-                                    right_val,
+                                    right_value,
                                 ),
                             TrappingIntegerOperation::Multiply { .. } => {
-                                result_type.exact_mul(left_val, right_val)
+                                result_type.exact_mul(left_value, right_value)
                             }
                             TrappingIntegerOperation::Divide { .. } => {
-                                result_type.exact_div(left_val, right_val)
+                                result_type.exact_div(left_value, right_value)
                             }
                             TrappingIntegerOperation::Remainder { .. } => {
-                                result_type.exact_rem(left_val, right_val)
+                                result_type.exact_rem(left_value, right_value)
                             }
                             _ => unreachable!(),
                         })
@@ -83,23 +83,28 @@ impl TerminalExecution<'_> {
                     if let (
                         Some(TerminalScalarValue::Integer {
                             scalar_type: value_type,
-                            value: val,
+                            value: shifted_value,
                         }),
                         Some(TerminalScalarValue::Integer {
                             scalar_type: count_type,
-                            value: cnt,
+                            value: shift_count,
                         }),
                     ) = (self.values.get(&value), self.values.get(&count))
                     {
                         if *value_type != result_type {
                             return Err(malformed());
                         }
-                        let (val, count_type, cnt) = (*val, *count_type, *cnt);
+                        let (shifted_value, count_type, shift_count) =
+                            (*shifted_value, *count_type, *shift_count);
                         Some(
                             if matches!(trapping, TrappingIntegerOperation::ShiftLeft { .. }) {
-                                result_type.exact_shift_left(val, count_type, cnt)
+                                result_type.exact_shift_left(shifted_value, count_type, shift_count)
                             } else {
-                                result_type.exact_shift_right(val, count_type, cnt)
+                                result_type.exact_shift_right(
+                                    shifted_value,
+                                    count_type,
+                                    shift_count,
+                                )
                             },
                         )
                     } else {
