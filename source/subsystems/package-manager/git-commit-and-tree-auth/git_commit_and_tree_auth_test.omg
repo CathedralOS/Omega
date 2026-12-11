@@ -1,0 +1,394 @@
+use git_commit_and_tree_auth.omg as auth;
+
+public trait GitCommitAndTreeAuthTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_eq(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine fill_hex64(
+    ch: u8,
+    len: u64
+) -> [u8; 64] {
+    mutable buf: [u8; 64] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    fill_hex64_loop(@mutable buf, ch, 0u64, len);
+    buf
+}
+
+machine fill_hex64_loop(
+    buf: @mutable [u8; 64],
+    ch: u8,
+    idx: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < 64u64) {
+        true -> {
+            buf[idx] = ch;
+            fill_hex64_loop(buf, ch, idx + 1u64, rem - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine make_commit_payload(
+    prefix_tree: bool,
+    oid_ch: u8,
+    oid_len: u64,
+    with_newline: bool
+) -> [u8; 80] {
+    mutable buf: [u8; 80] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    match prefix_tree {
+        true -> {
+            buf[0u64] = 116u8; // 't'
+            buf[1u64] = 114u8; // 'r'
+            buf[2u64] = 101u8; // 'e'
+            buf[3u64] = 101u8; // 'e'
+            buf[4u64] = 32u8; // ' '
+        },
+        false -> {
+            buf[0u64] = 112u8; // 'p'
+            buf[1u64] = 97u8; // 'a'
+            buf[2u64] = 114u8; // 'r'
+            buf[3u64] = 101u8; // 'e'
+            buf[4u64] = 32u8; // ' '
+        }
+    };
+    fill_payload_oid_loop(@mutable buf, oid_ch, 5u64, oid_len);
+    match (with_newline && oid_len <= 64u64) {
+        true -> {
+            let nl_pos: u64 = 5u64 + oid_len;
+            buf[nl_pos] = 10u8;
+        },
+        false -> {
+        }
+    };
+    buf
+}
+
+machine fill_payload_oid_loop(
+    buf: @mutable [u8; 80],
+    ch: u8,
+    idx: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < 80u64) {
+        true -> {
+            buf[idx] = ch;
+            fill_payload_oid_loop(buf, ch, idx + 1u64, rem - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine test_revision_and_commit_header_validation()
+    satisfies GitCommitAndTreeAuthTests::run
+    crashes? Trap
+{
+    // 1. Exact Git revision verification: branch name passes; OID matches case-insensitively; mismatch fails.
+    let branch_name: [u8; 64] = fill_hex64(109u8, 4u64); // "mmmm"
+    let sha1_lower: [u8; 64] = fill_hex64(97u8, 40u64); // "aaa...a"
+    let sha1_upper: [u8; 64] = fill_hex64(65u8, 40u64); // "AAA...A"
+    let sha1_other: [u8; 64] = fill_hex64(98u8, 40u64); // "bbb...b"
+    let sha256_a: [u8; 64] = fill_hex64(97u8, 64u64);
+
+    assert_eq(|auth|::verify_exact_git_revision(@branch_name, 4u64, @sha1_lower, 40u64), |auth|::AUTH_OK);
+    assert_eq(|auth|::verify_exact_git_revision(@sha1_upper, 40u64, @sha1_lower, 40u64), |auth|::AUTH_OK);
+    assert_eq(|auth|::verify_exact_git_revision(@sha1_other, 40u64, @sha1_lower, 40u64), |auth|::REV_ERR_MISMATCH);
+    assert_eq(|auth|::verify_exact_git_revision(@sha256_a, 64u64, @sha1_lower, 40u64), |auth|::REV_ERR_MISMATCH);
+
+    // 2. Commit payload header extraction & algorithm/edge cross-check.
+    let valid_sha1_payload: [u8; 80] = make_commit_payload(true, 98u8, 40u64, true);
+    let ok1: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header(@sha1_lower, 40u64, true, @sha1_other, 40u64, @valid_sha1_payload, 46u64);
+    assert_eq(ok1.err, |auth|::AUTH_OK);
+    assert_eq(ok1.algorithm, |auth|::ALG_SHA1);
+    assert_eq(ok1.tree_oid_start, 5u64);
+    assert_eq(ok1.tree_oid_len, 40u64);
+
+    // SHA-256 commit without newline and without reported_tree
+    let valid_sha256_payload: [u8; 80] = make_commit_payload(true, 97u8, 64u64, false);
+    let ok2: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header(@sha256_a, 64u64, false, @sha1_lower, 0u64, @valid_sha256_payload, 69u64);
+    assert_eq(ok2.err, |auth|::AUTH_OK);
+    assert_eq(ok2.algorithm, |auth|::ALG_SHA256);
+    assert_eq(ok2.tree_oid_len, 64u64);
+
+    // Reported tree uses wrong algorithm (SHA-256 reported for SHA-1 commit)
+    let alg_err: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header(@sha1_lower, 40u64, true, @sha256_a, 64u64, @valid_sha1_payload, 46u64);
+    assert_eq(alg_err.err, |auth|::COMMIT_ERR_REPORTED_TREE_ALG_MISMATCH);
+
+    // Missing `tree ` prefix
+    let bad_prefix: [u8; 80] = make_commit_payload(false, 98u8, 40u64, true);
+    let pref_err: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header(@sha1_lower, 40u64, false, @sha1_other, 0u64, @bad_prefix, 46u64);
+    assert_eq(pref_err.err, |auth|::COMMIT_ERR_MISSING_TREE_PREFIX);
+
+    // Commit tree OID disagrees with reported tree
+    let mismatch_err: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header(
+        @sha1_lower,
+        40u64,
+        true,
+        @sha1_lower,
+        40u64,
+        @valid_sha1_payload,
+        46u64
+    );
+    assert_eq(mismatch_err.err, |auth|::COMMIT_ERR_REPORTED_TREE_MISMATCH);
+
+    // Commit tree OID uses SHA-256 inside SHA-1 commit
+    let tree_alg_err: |auth|::CommitHeaderResult = |auth|::validate_commit_payload_header(
+        @sha1_lower,
+        40u64,
+        false,
+        @sha1_lower,
+        0u64,
+        @valid_sha256_payload,
+        69u64
+    );
+    assert_eq(tree_alg_err.err, |auth|::COMMIT_ERR_TREE_ALG_MISMATCH);
+}
+
+public machine test_tree_insertion_fast_paths_and_two_phase_auth()
+    satisfies GitCommitAndTreeAuthTests::run
+    crashes? Trap
+{
+    // 1. Canonical mode lengths and binary tree entry wire sizes.
+    assert_eq(|auth|::git_tree_mode_length(|auth|::TreeEntryKind::Tree), 5u64);
+    assert_eq(|auth|::git_tree_mode_length(|auth|::TreeEntryKind::FileReadOnly), 6u64);
+    assert_eq(|auth|::git_tree_mode_length(|auth|::TreeEntryKind::Gitlink), 6u64);
+    // "40000 src\0" (10) + 20-byte SHA-1 = 30
+    assert_eq(|auth|::git_tree_entry_wire_bytes(|auth|::TreeEntryKind::Tree, 3u64, |auth|::ALG_SHA1), 30u64);
+    // "100644 main.omg\0" (16) + 32-byte SHA-256 = 48
+    assert_eq(|auth|::git_tree_entry_wire_bytes(|auth|::TreeEntryKind::FileReadOnly, 8u64, |auth|::ALG_SHA256), 48u64);
+
+    // 2. Sorted ascending inserts take O(1) fast-append path (zero binary searches).
+    let t0: |auth|::DirectoryTable = |auth|::empty_directory_table();
+    let r1: |auth|::InsertOutcome = |auth|::insert_directory_entry(t0, 10u64, true);
+    assert_eq(r1.err, |auth|::AUTH_OK);
+    assert_eq(r1.found_index, 0u64);
+
+    let r2: |auth|::InsertOutcome = |auth|::insert_directory_entry(r1.table, 20u64, false);
+    assert_eq(r2.err, |auth|::AUTH_OK);
+    assert_eq(r2.found_index, 1u64);
+    assert_eq(r2.table.fast_append_hits, 2u64);
+    assert_eq(r2.table.binary_search_hits, 0u64);
+
+    // 3. Out-of-order insert uses binary search and preserves sorted order [10, 15, 20].
+    let r3: |auth|::InsertOutcome = |auth|::insert_directory_entry(r2.table, 15u64, true);
+    assert_eq(r3.err, |auth|::AUTH_OK);
+    assert_eq(r3.found_index, 1u64);
+    assert_eq(r3.table.binary_search_hits, 1u64);
+    assert_eq(r3.table.slots[0u64].key, 10u64);
+    assert_eq(r3.table.slots[1u64].key, 15u64);
+    assert_eq(r3.table.slots[2u64].key, 20u64);
+
+    // 4. Duplicate path refused.
+    let dup: |auth|::InsertOutcome = |auth|::insert_directory_entry(r3.table, 15u64, false);
+    assert_eq(dup.err, |auth|::INSERT_ERR_DUPLICATE_ENTRY);
+
+    // 5. Empty path refused.
+    let empty_err: |auth|::InsertOutcome = |auth|::insert_directory_entry(r3.table, 0u64, false);
+    assert_eq(empty_err.err, |auth|::INSERT_ERR_EMPTY_ENTRY);
+
+    // 6. Parent-tree descent: last entry is blob (20) -> fast_parent_hits++ and refuses blob traversal.
+    let blob_desc: |auth|::InsertOutcome = |auth|::resolve_parent_directory(r3.table, 20u64);
+    assert_eq(blob_desc.err, |auth|::INSERT_ERR_TRAVERSES_BLOB);
+    assert_eq(blob_desc.table.fast_parent_hits, 1u64);
+
+    // Parent tree at key 10 (found via binary search) succeeds.
+    let tree_desc: |auth|::InsertOutcome = |auth|::resolve_parent_directory(blob_desc.table, 10u64);
+    assert_eq(tree_desc.err, |auth|::AUTH_OK);
+    assert_eq(tree_desc.found_index, 0u64);
+
+    // Append tree at key 30 -> next parent descent into 30 hits O(1) last-parent fast path!
+    let r4: |auth|::InsertOutcome = |auth|::insert_directory_entry(tree_desc.table, 30u64, true);
+    let fast_desc: |auth|::InsertOutcome = |auth|::resolve_parent_directory(r4.table, 30u64);
+    assert_eq(fast_desc.err, |auth|::AUTH_OK);
+    assert_eq(fast_desc.found_index, 3u64);
+    assert_eq(fast_desc.table.fast_parent_hits, 2u64);
+
+    // Missing parent-tree edge refused.
+    let missing: |auth|::InsertOutcome = |auth|::resolve_parent_directory(fast_desc.table, 99u64);
+    assert_eq(missing.err, |auth|::INSERT_ERR_MISSING_PARENT_TREE);
+
+    // 7. Two-phase directory auth verifies children first with 1 shared scratch buffer.
+    let plan_ok: |auth|::DirectoryAuthSummary = |auth|::authenticate_directory_plan(3u64, false, false, false, 128u64);
+    assert_eq(plan_ok.err, |auth|::AUTH_OK);
+    assert_eq(plan_ok.children_verified_before_parent, 3u64);
+    assert_eq(plan_ok.max_live_scratch_buffers, 1u64);
+    assert_eq(plan_ok.parent_wire_bytes, 128u64);
+
+    let plan_alg: |auth|::DirectoryAuthSummary = |auth|::authenticate_directory_plan(2u64, true, true, true, 128u64);
+    assert_eq(plan_alg.err, |auth|::DIR_ERR_CHILD_ALG_MISMATCH);
+    assert_eq(plan_alg.max_live_scratch_buffers, 1u64);
+
+    let plan_child: |auth|::DirectoryAuthSummary = |auth|::authenticate_directory_plan(2u64, false, true, true, 128u64);
+    assert_eq(plan_child.err, |auth|::DIR_ERR_CHILD_DIGEST_MISMATCH);
+
+    let plan_root: |auth|::DirectoryAuthSummary = |auth|::authenticate_directory_plan(2u64, false, false, true, 128u64);
+    assert_eq(plan_root.err, |auth|::DIR_ERR_ROOT_DIGEST_MISMATCH);
+    assert_eq(plan_root.children_verified_before_parent, 2u64);
+}

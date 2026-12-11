@@ -3,6 +3,7 @@
 
 use crate::source_acquisition::error::SourceResolveError;
 use crate::source_acquisition::identity::GitObjectIdAlgorithm;
+#[cfg(test)]
 use crate::source_acquisition::identity::digest::format_hex;
 use wire::crypto::sha1_checked::Sha1 as CheckedSha1;
 use wire::crypto::sha256::Sha256;
@@ -12,6 +13,22 @@ pub(crate) fn verify_git_object_identity(
     kind: &[u8],
     payload: &[u8],
     algorithm: GitObjectIdAlgorithm,
+) -> Result<(), SourceResolveError> {
+    verify_git_object_identity_with_message(
+        expected,
+        kind,
+        payload,
+        algorithm,
+        "object bytes do not match the declared object ID",
+    )
+}
+
+pub(crate) fn verify_git_object_identity_with_message(
+    expected: &str,
+    kind: &[u8],
+    payload: &[u8],
+    algorithm: GitObjectIdAlgorithm,
+    mismatch_message: &'static str,
 ) -> Result<(), SourceResolveError> {
     if git_object_algorithm(expected)? != algorithm {
         return Err(git_object_invalid(
@@ -23,14 +40,12 @@ pub(crate) fn verify_git_object_identity(
     let mut hex_buffer = [0u8; 64];
     let computed = encode_lower_hex(digest.as_slice(), &mut hex_buffer);
     if computed != expected.as_bytes() {
-        return Err(git_object_invalid(
-            expected,
-            "object bytes do not match the declared object ID",
-        ));
+        return Err(git_object_invalid(expected, mismatch_message));
     }
     Ok(())
 }
 
+#[cfg(test)]
 pub(crate) fn git_object_identity(
     kind: &[u8],
     payload: &[u8],

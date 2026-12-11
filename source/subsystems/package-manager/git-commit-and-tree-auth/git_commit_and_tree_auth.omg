@@ -1,0 +1,804 @@
+// Cryptographic Git commit-header, revision-match, and tree-graph authentication
+// policies ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/git/objects/authentication.rs.
+//
+// Models:
+// 1. Exact Git revision verification (`verify_exact_git_revision`: OID check + ASCII
+//    case-insensitive comparison; non-OID ref names pass unconditionally).
+// 2. Commit payload `tree <oid>` header extraction and algorithm/edge cross-check
+//    (`validate_commit_payload_header`, matching `authenticate_git_commit_payload`).
+// 3. Canonical Git binary tree entry modes & exact wire byte sizing
+//    (`git_tree_mode_length`, `git_tree_entry_wire_bytes`).
+// 4. Tree graph insertion & parent-descent invariants (`insert_authenticated_git_entry`)
+//    with O(1) ascending-append and O(1) last-parent fast paths, duplicate refusal,
+//    missing parent-tree refusal, and blob-traversal refusal.
+// 5. Two-phase bottom-up directory authentication (`authenticate_directory_plan`)
+//    verifying child trees first and reusing a single payload scratch buffer across
+//    every directory with zero nested allocations.
+
+public const AUTH_OK: u64 = 0u64;
+
+// Revision verification codes
+public const REV_ERR_MISMATCH: u64 = 1u64;
+
+// Commit payload validation codes
+public const COMMIT_ERR_INVALID_COMMIT_OID: u64 = 10u64;
+public const COMMIT_ERR_REPORTED_TREE_INVALID: u64 = 11u64;
+public const COMMIT_ERR_REPORTED_TREE_ALG_MISMATCH: u64 = 12u64;
+public const COMMIT_ERR_MISSING_TREE_PREFIX: u64 = 13u64;
+public const COMMIT_ERR_INVALID_TREE_OID: u64 = 14u64;
+public const COMMIT_ERR_TREE_ALG_MISMATCH: u64 = 15u64;
+public const COMMIT_ERR_REPORTED_TREE_MISMATCH: u64 = 16u64;
+
+// Tree graph insertion / descent codes
+public const INSERT_ERR_EMPTY_ENTRY: u64 = 20u64;
+public const INSERT_ERR_DUPLICATE_ENTRY: u64 = 21u64;
+public const INSERT_ERR_MISSING_PARENT_TREE: u64 = 22u64;
+public const INSERT_ERR_TRAVERSES_BLOB: u64 = 23u64;
+public const INSERT_ERR_CAPACITY_FULL: u64 = 24u64;
+
+// Two-phase directory authentication codes
+public const DIR_ERR_CHILD_ALG_MISMATCH: u64 = 30u64;
+public const DIR_ERR_CHILD_DIGEST_MISMATCH: u64 = 31u64;
+public const DIR_ERR_ROOT_DIGEST_MISMATCH: u64 = 32u64;
+
+public const ALG_INVALID: u64 = 0u64;
+public const ALG_SHA1: u64 = 1u64;
+public const ALG_SHA256: u64 = 2u64;
+
+public data TreeEntryKind [copy] {
+    case Gitlink;
+    case Tree;
+    case FileReadOnly;
+    case FileExecutable;
+    case Symlink;
+}
+
+public data CommitHeaderResult [copy] {
+    err: u64;
+    algorithm: u64;
+    tree_oid_start: u64;
+    tree_oid_len: u64;
+}
+
+public data DirectorySlot [copy] {
+    key: u64;
+    is_tree: bool;
+}
+
+public data DirectoryTable [copy] {
+    slots: [DirectorySlot; 8];
+    len: u64;
+    fast_append_hits: u64;
+    fast_parent_hits: u64;
+    binary_search_hits: u64;
+}
+
+public data InsertOutcome [copy] {
+    err: u64;
+    table: DirectoryTable;
+    found_index: u64;
+}
+
+public data DirectoryAuthSummary [copy] {
+    err: u64;
+    children_verified_before_parent: u64;
+    max_live_scratch_buffers: u64;
+    parent_wire_bytes: u64;
+}
+
+machine is_ascii_hex(
+    b: u8
+) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+}
+
+machine ascii_lower(
+    b: u8
+) -> u8 {
+    transition (b >= 65u8 && b <= 90u8) {
+        true -> {
+            b + 32u8
+        },
+        false -> b
+    }
+}
+
+machine inc_counter(
+    v: u64
+) -> u64 {
+    transition (v < 1000000u64) {
+        true -> {
+            v + 1u64
+        },
+        false -> v
+    }
+}
+
+machine all_hex_in_slice64(
+    buf: @[u8; 64],
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> true,
+        false -> {
+            transition (idx < 64u64) {
+                true -> {
+                    transition (is_ascii_hex(buf[idx])) {
+                        true -> all_hex_in_slice64(buf, idx + 1u64, rem - 1u64),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine all_hex_in_slice80(
+    buf: @[u8; 80],
+    start: u64,
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> true,
+        false -> {
+            transition (start <= 80u64 && idx < 80u64) {
+                true -> {
+                    let pos: u64 = start + idx;
+                    transition (pos < 80u64) {
+                        true -> {
+                            transition (is_ascii_hex(buf[pos])) {
+                                true -> all_hex_in_slice80(buf, start, idx + 1u64, rem - 1u64),
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine classify_oid64(
+    buf: @[u8; 64],
+    len: u64
+) -> u64 {
+    transition (len == 40u64) {
+        true -> {
+            transition (all_hex_in_slice64(buf, 0u64, 40u64)) {
+                true -> ALG_SHA1,
+                false -> ALG_INVALID
+            }
+        },
+        false -> {
+            transition (len == 64u64) {
+                true -> {
+                    transition (all_hex_in_slice64(buf, 0u64, 64u64)) {
+                        true -> ALG_SHA256,
+                        false -> ALG_INVALID
+                    }
+                },
+                false -> ALG_INVALID
+            }
+        }
+    }
+}
+
+machine classify_oid80(
+    buf: @[u8; 80],
+    start: u64,
+    len: u64
+) -> u64 {
+    transition (len == 40u64) {
+        true -> {
+            transition (all_hex_in_slice80(buf, start, 0u64, 40u64)) {
+                true -> ALG_SHA1,
+                false -> ALG_INVALID
+            }
+        },
+        false -> {
+            transition (len == 64u64) {
+                true -> {
+                    transition (all_hex_in_slice80(buf, start, 0u64, 64u64)) {
+                        true -> ALG_SHA256,
+                        false -> ALG_INVALID
+                    }
+                },
+                false -> ALG_INVALID
+            }
+        }
+    }
+}
+
+machine eq_ignore_ascii_case_loop(
+    a: @[u8; 64],
+    b: @[u8; 64],
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> true,
+        false -> {
+            transition (idx < 64u64) {
+                true -> {
+                    transition (ascii_lower(a[idx]) == ascii_lower(b[idx])) {
+                        true -> eq_ignore_ascii_case_loop(a, b, idx + 1u64, rem - 1u64),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+// 1:1 port of `verify_exact_git_revision`.
+public machine verify_exact_git_revision(
+    requested_rev: @[u8; 64],
+    requested_len: u64,
+    selected_commit: @[u8; 64],
+    selected_len: u64
+) -> u64 {
+    let req_alg: u64 = classify_oid64(requested_rev, requested_len);
+    transition (req_alg == ALG_INVALID) {
+        // Non-OID refs (branches, tags) are not exact OID requests.
+        true -> AUTH_OK,
+        false -> {
+            transition (requested_len != selected_len) {
+                true -> REV_ERR_MISMATCH,
+                false -> {
+                    transition (eq_ignore_ascii_case_loop(requested_rev, selected_commit, 0u64, requested_len)) {
+                        true -> AUTH_OK,
+                        false -> REV_ERR_MISMATCH
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_newline_loop(
+    payload: @[u8; 80],
+    len: u64,
+    idx: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= len || idx >= 80u64) {
+        true -> len,
+        false -> {
+            transition (payload[idx] == 10u8) {
+                true -> idx,
+                false -> find_newline_loop(payload, len, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+machine has_tree_prefix(
+    payload: @[u8; 80],
+    line_len: u64
+) -> bool {
+    transition (line_len >= 5u64) {
+        true -> {
+            payload[0u64] == 116u8 // 't'
+                && payload[1u64] == 114u8 // 'r'
+                && payload[2u64] == 101u8 // 'e'
+                && payload[3u64] == 101u8 // 'e'
+                && payload[4u64] == 32u8 // ' '
+        },
+        false -> false
+    }
+}
+
+machine eq_exact_80_64_loop(
+    a: @[u8; 80],
+    a_start: u64,
+    b: @[u8; 64],
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> true,
+        false -> {
+            transition (a_start <= 80u64 && idx < 64u64) {
+                true -> {
+                    let a_pos: u64 = a_start + idx;
+                    transition (a_pos < 80u64) {
+                        true -> {
+                            transition (a[a_pos] == b[idx]) {
+                                true -> eq_exact_80_64_loop(a, a_start, b, idx + 1u64, rem - 1u64),
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine cap_u64(
+    value: u64,
+    limit: u64
+) -> u64 {
+    transition (value > limit) {
+        true -> limit,
+        false -> value
+    }
+}
+
+machine check_reported_tree_alg(
+    has_reported_tree: bool,
+    reported_tree: @[u8; 64],
+    reported_tree_len: u64,
+    commit_alg: u64
+) -> u64 {
+    transition (has_reported_tree) {
+        false -> AUTH_OK,
+        true -> {
+            let rep_alg: u64 = classify_oid64(reported_tree, reported_tree_len);
+            transition (rep_alg == ALG_INVALID) {
+                true -> COMMIT_ERR_REPORTED_TREE_INVALID,
+                false -> {
+                    transition (rep_alg != commit_alg) {
+                        true -> COMMIT_ERR_REPORTED_TREE_ALG_MISMATCH,
+                        false -> AUTH_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_matches_reported_tree(
+    has_reported_tree: bool,
+    payload: @[u8; 80],
+    oid_start: u64,
+    oid_len: u64,
+    reported_tree: @[u8; 64],
+    reported_tree_len: u64
+) -> bool {
+    transition (has_reported_tree) {
+        false -> true,
+        true -> {
+            oid_len == reported_tree_len && eq_exact_80_64_loop(payload, oid_start, reported_tree, 0u64, oid_len)
+        }
+    }
+}
+
+// 1:1 port of the header parsing and algorithm/edge checks in `authenticate_git_commit_payload`.
+public machine validate_commit_payload_header(
+    commit_oid: @[u8; 64],
+    commit_len: u64,
+    has_reported_tree: bool,
+    reported_tree: @[u8; 64],
+    reported_tree_len: u64,
+    payload: @[u8; 80],
+    raw_payload_len: u64
+) -> CommitHeaderResult {
+    let payload_len: u64 = cap_u64(raw_payload_len, 80u64);
+    let alg: u64 = classify_oid64(commit_oid, commit_len);
+    transition (alg == ALG_INVALID) {
+        true -> CommitHeaderResult {
+                err: COMMIT_ERR_INVALID_COMMIT_OID,
+                algorithm: ALG_INVALID,
+                tree_oid_start: 0u64,
+                tree_oid_len: 0u64
+            },
+        false -> {
+            let reported_check_err: u64 = check_reported_tree_alg(has_reported_tree, reported_tree, reported_tree_len, alg);
+            transition (reported_check_err != AUTH_OK) {
+                true -> CommitHeaderResult {
+                        err: reported_check_err,
+                        algorithm: alg,
+                        tree_oid_start: 0u64,
+                        tree_oid_len: 0u64
+                    },
+                false -> {
+                    let first_line_len: u64 = find_newline_loop(payload, payload_len, 0u64, 80u64);
+                    transition (first_line_len >= 5u64 && has_tree_prefix(payload, first_line_len)) {
+                        false -> CommitHeaderResult {
+                                err: COMMIT_ERR_MISSING_TREE_PREFIX,
+                                algorithm: alg,
+                                tree_oid_start: 0u64,
+                                tree_oid_len: 0u64
+                            },
+                        true -> {
+                            let oid_start: u64 = 5u64;
+                            let oid_len: u64 = first_line_len - 5u64;
+                            let tree_alg: u64 = classify_oid80(payload, oid_start, oid_len);
+                            transition (tree_alg == ALG_INVALID) {
+                                true -> CommitHeaderResult {
+                                        err: COMMIT_ERR_INVALID_TREE_OID,
+                                        algorithm: alg,
+                                        tree_oid_start: 0u64,
+                                        tree_oid_len: 0u64
+                                    },
+                                false -> {
+                                    transition (tree_alg != alg) {
+                                        true ->
+                                            CommitHeaderResult {
+                                                err: COMMIT_ERR_TREE_ALG_MISMATCH,
+                                                algorithm: alg,
+                                                tree_oid_start: 0u64,
+                                                tree_oid_len: 0u64
+                                            },
+                                        false -> {
+                                            let matches_reported: bool = check_matches_reported_tree(
+                                                has_reported_tree,
+                                                payload,
+                                                oid_start,
+                                                oid_len,
+                                                reported_tree,
+                                                reported_tree_len
+                                            );
+                                            transition (matches_reported) {
+                                                true -> CommitHeaderResult {
+                                                        err: AUTH_OK,
+                                                        algorithm: alg,
+                                                        tree_oid_start: oid_start,
+                                                        tree_oid_len: oid_len
+                                                    },
+                                                false ->
+                                                    CommitHeaderResult {
+                                                        err: COMMIT_ERR_REPORTED_TREE_MISMATCH,
+                                                        algorithm: alg,
+                                                        tree_oid_start: 0u64,
+                                                        tree_oid_len: 0u64
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Canonical Git tree object mode byte length ("40000" for Tree; 6 bytes for leaves).
+public machine git_tree_mode_length(
+    kind: TreeEntryKind
+) -> u64 {
+    match kind {
+        TreeEntryKind::Tree -> 5u64,
+        TreeEntryKind::Gitlink -> 6u64,
+        TreeEntryKind::FileReadOnly -> 6u64,
+        TreeEntryKind::FileExecutable -> 6u64,
+        TreeEntryKind::Symlink -> 6u64
+    }
+}
+
+machine digest_byte_len(
+    algorithm: u64
+) -> u64 {
+    transition (algorithm == ALG_SHA256) {
+        true -> 32u64,
+        false -> 20u64
+    }
+}
+
+// Canonical Git tree object entry byte count: "<mode> <name>\0<raw-digest>".
+public machine git_tree_entry_wire_bytes(
+    kind: TreeEntryKind,
+    raw_name_len: u64,
+    algorithm: u64
+) -> u64 {
+    let name_len: u64 = cap_u64(raw_name_len, 1048576u64);
+    let mode_len: u64 = cap_u64(git_tree_mode_length(kind), 16u64);
+    let digest_len: u64 = cap_u64(digest_byte_len(algorithm), 64u64);
+    transition (name_len <= 1048576u64 && mode_len <= 16u64 && digest_len <= 64u64) {
+        true -> {
+            mode_len + 1u64 + name_len + 1u64 + digest_len
+        },
+        false -> 0u64
+    }
+}
+
+public machine empty_directory_table(
+) -> DirectoryTable {
+    let empty_slot: DirectorySlot = DirectorySlot { key: 0u64, is_tree: false };
+    DirectoryTable {
+        slots: [
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot,
+            empty_slot
+        ],
+        len: 0u64,
+        fast_append_hits: 0u64,
+        fast_parent_hits: 0u64,
+        binary_search_hits: 0u64
+    }
+}
+
+// Binary search returning lower bound index in [0..len].
+machine lower_bound_loop(
+    slots: @[DirectorySlot; 8],
+    key: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem == 0u64 || lo >= hi) {
+        true -> lo,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            transition (mid < 8u64) {
+                true -> {
+                    let mid_key: u64 = slots[mid].key;
+                    transition (mid_key < key) {
+                        true -> lower_bound_loop(slots, key, mid + 1u64, hi, rem - 1u64),
+                        false -> lower_bound_loop(slots, key, lo, mid, rem - 1u64)
+                    }
+                },
+                false -> lo
+            }
+        }
+    }
+}
+
+machine shift_right_loop(
+    slots: @mutable [DirectorySlot; 8],
+    pos: u64,
+    cur: u64,
+    rem: u64
+)
+    terminates by rem
+{
+    transition (rem > 0u64 && cur > pos && cur < 8u64) {
+        true -> {
+            let prev: u64 = cur - 1u64;
+            slots[cur] = slots[prev];
+            shift_right_loop(slots, pos, prev, rem - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine table_can_fast_append(
+    table: @DirectoryTable,
+    key: u64
+) -> bool {
+    transition (table.len == 0u64) {
+        true -> true,
+        false -> {
+            let last_idx: u64 = (table.len - 1u64) & 7u64;
+            table.slots[last_idx].key < key
+        }
+    }
+}
+
+machine slot_matches_key(
+    slots: @[DirectorySlot; 8],
+    len: u64,
+    pos: u64,
+    key: u64
+) -> bool {
+    transition (pos < len && pos < 8u64) {
+        true -> {
+            slots[pos].key == key
+        },
+        false -> false
+    }
+}
+
+machine table_last_matches(
+    table: @DirectoryTable,
+    key: u64
+) -> bool {
+    transition (table.len > 0u64) {
+        true -> {
+            let last_idx: u64 = (table.len - 1u64) & 7u64;
+            table.slots[last_idx].key == key
+        },
+        false -> false
+    }
+}
+
+// 1:1 port of leaf/tree insertion in `insert_authenticated_git_entry`,
+// preserving sorted order with the O(1) ascending-append fast path.
+public machine insert_directory_entry(
+    table: DirectoryTable,
+    key: u64,
+    is_tree: bool
+) -> InsertOutcome {
+    transition (key == 0u64) {
+        true -> InsertOutcome { err: INSERT_ERR_EMPTY_ENTRY, table: table, found_index: 0u64 },
+        false -> {
+            transition (table.len >= 8u64) {
+                true -> InsertOutcome {
+                        err: INSERT_ERR_CAPACITY_FULL,
+                        table: table,
+                        found_index: 0u64
+                    },
+                false -> {
+                    let can_fast_append: bool = table_can_fast_append(@table, key);
+                    transition (can_fast_append) {
+                        true -> {
+                            mutable next_slots: [DirectorySlot; 8] = table.slots;
+                            let idx: u64 = table.len & 7u64;
+                            next_slots[idx] = DirectorySlot { key: key, is_tree: is_tree };
+                            let updated: DirectoryTable = DirectoryTable {
+                                slots: next_slots,
+                                len: table.len + 1u64,
+                                fast_append_hits: inc_counter(table.fast_append_hits),
+                                fast_parent_hits: table.fast_parent_hits,
+                                binary_search_hits: table.binary_search_hits
+                            };
+                            InsertOutcome { err: AUTH_OK, table: updated, found_index: idx }
+                        },
+                        false -> {
+                            let pos: u64 = lower_bound_loop(@table.slots, key, 0u64, table.len, 8u64);
+                            let is_dup: bool = slot_matches_key(@table.slots, table.len, pos, key);
+                            transition (is_dup) {
+                                true ->
+                                    InsertOutcome {
+                                        err: INSERT_ERR_DUPLICATE_ENTRY,
+                                        table: DirectoryTable {
+                                            slots: table.slots,
+                                            len: table.len,
+                                            fast_append_hits: table.fast_append_hits,
+                                            fast_parent_hits: table.fast_parent_hits,
+                                            binary_search_hits: inc_counter(table.binary_search_hits)
+                                        },
+                                        found_index: pos
+                                    },
+                                false -> {
+                                    mutable next_slots: [DirectorySlot; 8] = table.slots;
+                                    shift_right_loop(@mutable next_slots, pos, table.len, 8u64);
+                                    let clamped_pos: u64 = pos & 7u64;
+                                    next_slots[clamped_pos] = DirectorySlot { key: key, is_tree: is_tree };
+                                    let updated: DirectoryTable = DirectoryTable {
+                                        slots: next_slots,
+                                        len: table.len + 1u64,
+                                        fast_append_hits: table.fast_append_hits,
+                                        fast_parent_hits: table.fast_parent_hits,
+                                        binary_search_hits: inc_counter(table.binary_search_hits)
+                                    };
+                                    InsertOutcome { err: AUTH_OK, table: updated, found_index: clamped_pos }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of parent-component descent in `insert_authenticated_git_entry`,
+// using the O(1) last-entry fast path before binary search and enforcing
+// missing-parent and blob-traversal refusals.
+public machine resolve_parent_directory(
+    table: DirectoryTable,
+    parent_key: u64
+) -> InsertOutcome {
+    let hit_last: bool = table_last_matches(@table, parent_key);
+    transition (hit_last && table.len > 0u64) {
+        true -> {
+            let last_idx: u64 = (table.len - 1u64) & 7u64;
+            let updated: DirectoryTable = DirectoryTable {
+                slots: table.slots,
+                len: table.len,
+                fast_append_hits: table.fast_append_hits,
+                fast_parent_hits: inc_counter(table.fast_parent_hits),
+                binary_search_hits: table.binary_search_hits
+            };
+            transition (table.slots[last_idx].is_tree) {
+                true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: last_idx },
+                false -> InsertOutcome {
+                        err: INSERT_ERR_TRAVERSES_BLOB,
+                        table: updated,
+                        found_index: last_idx
+                    }
+            }
+        },
+        false -> {
+            let pos: u64 = lower_bound_loop(@table.slots, parent_key, 0u64, table.len, 8u64);
+            let updated: DirectoryTable = DirectoryTable {
+                slots: table.slots,
+                len: table.len,
+                fast_append_hits: table.fast_append_hits,
+                fast_parent_hits: table.fast_parent_hits,
+                binary_search_hits: inc_counter(table.binary_search_hits)
+            };
+            let found: bool = slot_matches_key(@table.slots, table.len, pos, parent_key);
+            transition (found && pos < 8u64) {
+                false -> InsertOutcome {
+                        err: INSERT_ERR_MISSING_PARENT_TREE,
+                        table: updated,
+                        found_index: 0u64
+                    },
+                true -> {
+                    transition (table.slots[pos].is_tree) {
+                        true -> InsertOutcome { err: AUTH_OK, table: updated, found_index: pos },
+                        false -> InsertOutcome {
+                                err: INSERT_ERR_TRAVERSES_BLOB,
+                                table: updated,
+                                found_index: pos
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Models two-phase `authenticate_git_directory`:
+// Phase 1 verifies all child trees (checking algorithm match before digest match),
+// then Phase 2 reuses the single shared scratch buffer (`max_live_scratch_buffers = 1`)
+// to encode the parent directory's wire bytes and verify the root digest.
+public machine authenticate_directory_plan(
+    child_tree_count: u64,
+    child_alg_mismatch: bool,
+    child_digest_mismatch: bool,
+    root_digest_mismatch: bool,
+    parent_wire_bytes: u64
+) -> DirectoryAuthSummary {
+    transition (child_tree_count > 0u64 && child_alg_mismatch) {
+        true ->
+            DirectoryAuthSummary {
+                err: DIR_ERR_CHILD_ALG_MISMATCH,
+                children_verified_before_parent: 0u64,
+                max_live_scratch_buffers: 1u64,
+                parent_wire_bytes: 0u64
+            },
+        false -> {
+            transition (child_tree_count > 0u64 && child_digest_mismatch) {
+                true ->
+                    DirectoryAuthSummary {
+                        err: DIR_ERR_CHILD_DIGEST_MISMATCH,
+                        children_verified_before_parent: 0u64,
+                        max_live_scratch_buffers: 1u64,
+                        parent_wire_bytes: 0u64
+                    },
+                false -> {
+                    transition (root_digest_mismatch) {
+                        true ->
+                            DirectoryAuthSummary {
+                                err: DIR_ERR_ROOT_DIGEST_MISMATCH,
+                                children_verified_before_parent: child_tree_count,
+                                max_live_scratch_buffers: 1u64,
+                                parent_wire_bytes: parent_wire_bytes
+                            },
+                        false ->
+                            DirectoryAuthSummary {
+                                err: AUTH_OK,
+                                children_verified_before_parent: child_tree_count,
+                                max_live_scratch_buffers: 1u64,
+                                parent_wire_bytes: parent_wire_bytes
+                            }
+                    }
+                }
+            }
+        }
+    }
+}

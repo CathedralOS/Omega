@@ -10,6 +10,7 @@ pub(crate) fn format_sha256(bytes: &[u8]) -> String {
     super::encode_hex(bytes)
 }
 
+#[cfg(test)]
 pub(crate) fn format_hex(bytes: &[u8]) -> String {
     super::encode_hex(bytes)
 }
