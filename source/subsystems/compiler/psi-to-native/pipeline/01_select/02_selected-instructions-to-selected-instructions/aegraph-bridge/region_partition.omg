@@ -65,7 +65,7 @@ machine live_implicit_rev_loop(
 ) -> u64
     requires idx_plus1 <= insts.length
     requires idx_plus1 <= live_after.length
-    terminates?
+    terminates by idx_plus1
 {
     transition idx_plus1 == 0u64 {
         true -> live_units,
@@ -89,7 +89,6 @@ public machine compute_live_implicit_units_masks(
 ) -> u64
     requires len <= insts.length
     requires len <= live_after.length
-    terminates?
 {
     live_implicit_rev_loop(insts, len, term_implicit_use_mask, live_after)
 }
@@ -204,7 +203,9 @@ machine grow_pure_region_loop(
     requires len <= insts.length
     requires len <= live_after.length
     requires i <= len
-    terminates?
+    ensures result.end >= i
+    ensures result.end <= len
+    terminates by len - i
 {
     transition i >= len {
         true -> RegionGrow { end: i, has_select: has_select, live_mask: live_mask },
@@ -263,7 +264,7 @@ machine partition_loop(
     requires len <= insts.length
     requires len <= live_after.length
     requires i <= len
-    terminates?
+    terminates by len - i
 {
     transition i >= len {
         true -> out_count,
@@ -288,7 +289,12 @@ machine partition_loop(
                     let next_count: u64 = push_region_if(out_regions, out_count, span);
                     let next_i: u64 = grown.end;
                     transition next_i <= len {
-                        true -> partition_loop(insts, live_after, known_consts, known_const_valid, def_count, next_i, len, out_regions, next_count),
+                        true -> {
+                            transition len - next_i < len - i {
+                                true -> partition_loop(insts, live_after, known_consts, known_const_valid, def_count, next_i, len, out_regions, next_count),
+                                false -> next_count
+                            }
+                        },
                         false -> next_count
                     }
                 }
@@ -325,7 +331,6 @@ public machine partition_block_pure_regions(
 ) -> u64
     requires len <= insts.length
     requires len <= live_after.length
-    terminates?
 {
     _ = compute_live_implicit_units_masks(insts, len, term_implicit_use_mask, live_after);
     partition_loop(insts, live_after, known_consts, known_const_valid, def_count, 0u64, len, out_regions, 0u64)

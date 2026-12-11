@@ -26,15 +26,13 @@ public trait AegraphEgraphTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -58,7 +56,8 @@ machine zero_u64_loop(
     buf: @mutable [u64],
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= buf.length
+    terminates by buf.length - idx
 {
     transition (idx >= buf.length) {
         true -> 0u64,
@@ -73,9 +72,7 @@ machine count_class_nodes(
     class_head: @[u64],
     node_next: @[u64],
     c: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (c >= class_head.length) {
         true -> 0u64,
         false -> count_list_loop(node_next, class_head[c], 0u64, node_next.length)
@@ -88,7 +85,7 @@ machine count_list_loop(
     acc: u64,
     fuel: u64
 ) -> u64
-    terminates?
+    terminates by fuel
 {
     transition (nid == |en|::EMPTY_SLOT || fuel == 0u64 || nid >= node_next.length || acc >= 18446744073709551615u64) {
         true -> acc,
@@ -112,7 +109,8 @@ machine pos_in_order(
     target: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= order.length
+    terminates by order.length - idx
 {
     transition (idx >= len || idx >= order.length) {
         true -> |en|::EMPTY_SLOT,
@@ -130,7 +128,6 @@ public machine test_hashcons_and_commutativity(
 )
     satisfies AegraphEgraphTests::run
     crashes? Trap
-    terminates?
 {
     _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
     _ = zero_u64_loop(@mutable bufs.reach_marks[..], 0u64);
@@ -238,7 +235,6 @@ public machine test_acyclic_union_and_cycle_rejection(
 )
     satisfies AegraphEgraphTests::run
     crashes? Trap
-    terminates?
 {
     _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
     _ = zero_u64_loop(@mutable bufs.reach_marks[..], 0u64);
@@ -337,7 +333,6 @@ public machine test_rebuild_ranges_and_topo(
 )
     satisfies AegraphEgraphTests::run
     crashes? Trap
-    terminates?
 {
     _ = |eg|::hashcons_clear(@mutable bufs.hc_slots[..]);
     _ = zero_u64_loop(@mutable bufs.reach_marks[..], 0u64);
@@ -475,7 +470,6 @@ public machine test_truncation_range_wraps_at_byte_boundary(
 )
     satisfies AegraphEgraphTests::run
     crashes? Trap
-    terminates?
 {
     bufs.parent[0u64] = 0u64;
     bufs.ranges[0u64] = |eg|::range_new(128i64, 300i64);
@@ -496,7 +490,6 @@ public machine test_disjoint_add_and_redundant_mask(
 )
     satisfies AegraphEgraphTests::run
     crashes? Trap
-    terminates?
 {
     let topo: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];
     let parent: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 4u64];

@@ -171,9 +171,7 @@ machine facts_at(
     parent: @[u64],
     facts: @[KnownBits],
     id: u64
-) -> KnownBits
-    terminates?
-{
+) -> KnownBits {
     let root: u64 = |eg|::uf_find_const(parent, id);
     transition root < facts.length {
         true -> facts[root],
@@ -190,7 +188,7 @@ machine scan_nodes(
     remaining: u64,
     result: KnownBits
 ) -> KnownBits
-    terminates?
+    terminates by remaining
 {
     transition remaining == 0u64 || id >= nodes.length || id >= next.length {
         true -> result,
@@ -223,9 +221,7 @@ public machine analyze(
     next: @[u64],
     ranges: @[|eg|::ValueRange],
     facts: @mutable [KnownBits]
-)
-    terminates?
-{
+) {
     clear(facts, 0u64);
     analyze_class(parent, topo, head, nodes, next, ranges, facts, 0u64);
 }
@@ -234,7 +230,8 @@ machine clear(
     facts: @mutable [KnownBits],
     i: u64
 )
-    terminates?
+    requires i <= facts.length
+    terminates by facts.length - i
 {
     transition i < facts.length {
         true -> {
@@ -256,7 +253,8 @@ machine analyze_class(
     facts: @mutable [KnownBits],
     i: u64
 )
-    terminates?
+    requires i <= topo.length
+    terminates by topo.length - i
 {
     transition i < topo.length {
         true -> {
@@ -302,9 +300,7 @@ public machine class_rewrite(
     class_id: u64,
     already_constant: bool,
     node: |en|::ENode
-) -> ClassRewrite
-    terminates?
-{
+) -> ClassRewrite {
     let result: KnownBits = facts_at(parent, facts, class_id);
     let a: KnownBits = facts_at(parent, facts, node.a);
     let b: KnownBits = facts_at(parent, facts, node.b);

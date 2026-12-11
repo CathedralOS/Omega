@@ -47,8 +47,9 @@ machine reset_u64_loop(
     idx: u64,
     count: u64
 ) -> u64
+    requires idx <= count
     requires count <= buf.length
-    terminates?
+    terminates by count - idx
 {
     transition idx >= count {
         true -> 0u64,
@@ -64,8 +65,9 @@ machine reset_u8_loop(
     idx: u64,
     count: u64
 ) -> u64
+    requires idx <= count
     requires count <= buf.length
-    terminates?
+    terminates by count - idx
 {
     transition idx >= count {
         true -> 0u64,
@@ -117,8 +119,9 @@ machine region_count_uses_loop(
     defined_in_region: @[u8],
     rem_uses: @mutable [u64]
 ) -> u64
+    requires i <= end
     requires end <= insts.length
-    terminates?
+    terminates by end - i
 {
     transition i >= end {
         true -> 0u64,
@@ -159,8 +162,9 @@ machine add_live_out_uses_loop(
     count: u64,
     rem_uses: @mutable [u64]
 ) -> u64
+    requires idx <= count
     requires count <= live_out_vregs.length
-    terminates?
+    terminates by count - idx
 {
     transition idx >= count {
         true -> 0u64,
@@ -222,8 +226,9 @@ machine region_peak_step_loop(
     live: @mutable [u8],
     lc: LiveCounters
 ) -> u64
+    requires i <= end
     requires end <= insts.length
-    terminates?
+    terminates by end - i
 {
     transition i >= end {
         true -> lc.peak,
@@ -277,15 +282,18 @@ public machine region_peak_live_regs(
 ) -> u64
     requires end <= insts.length
     requires live_out_count <= live_out_vregs.length
-    terminates?
 {
     let rlen: u64 = rem_uses.length;
     let llen: u64 = live.length;
+    let clamped_start: u64 = match start <= end {
+        true -> start,
+        _ -> end
+    };
     _ = reset_u64_loop(rem_uses, 0u64, rlen);
     _ = reset_u8_loop(live, 0u64, llen);
-    _ = region_count_uses_loop(insts, start, end, defined_in_region, rem_uses);
+    _ = region_count_uses_loop(insts, clamped_start, end, defined_in_region, rem_uses);
     _ = add_live_out_uses_loop(live_out_vregs, 0u64, live_out_count, rem_uses);
-    region_peak_step_loop(insts, start, end, rem_uses, live, LiveCounters { cur: 0u64, peak: 0u64 })
+    region_peak_step_loop(insts, clamped_start, end, rem_uses, live, LiveCounters { cur: 0u64, peak: 0u64 })
 }
 
 machine node_is_computed_at(
@@ -359,8 +367,9 @@ machine sched_count_uses_loop(
     sched_len: u64,
     rem_uses: @mutable [u64]
 ) -> u64
+    requires idx <= sched_len
     requires sched_len <= sched.length
-    terminates?
+    terminates by sched_len - idx
 {
     transition idx >= sched_len {
         true -> 0u64,
@@ -379,8 +388,9 @@ machine sched_add_roots_loop(
     root_len: u64,
     rem_uses: @mutable [u64]
 ) -> u64
+    requires idx <= root_len
     requires root_len <= roots.length
-    terminates?
+    terminates by root_len - idx
 {
     transition idx >= root_len {
         true -> 0u64,
@@ -400,8 +410,9 @@ machine sched_peak_step_loop(
     live: @mutable [u8],
     lc: LiveCounters
 ) -> u64
+    requires idx <= sched_len
     requires sched_len <= sched.length
-    terminates?
+    terminates by sched_len - idx
 {
     transition idx >= sched_len {
         true -> lc.peak,
@@ -438,7 +449,6 @@ public machine schedule_peak_live_regs(
 ) -> u64
     requires sched_len <= sched.length
     requires root_len <= roots.length
-    terminates?
 {
     let rlen: u64 = rem_uses.length;
     let llen: u64 = live.length;
@@ -470,8 +480,9 @@ machine ext_overlap_loop(
     orig_last_ext_use: @[u64],
     new_last_ext_use: @[u64]
 ) -> bool
+    requires idx <= count
     requires count <= used_ext.length
-    terminates?
+    terminates by count - idx
 {
     transition idx >= count {
         true -> false,
@@ -512,7 +523,6 @@ public machine can_assign_primary_root(
     new_last_ext_use: @[u64]
 ) -> bool
     requires used_ext_count <= used_ext.length
-    terminates?
 {
     !ext_overlap_loop(used_ext, 0u64, used_ext_count, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use)
 }
@@ -582,8 +592,9 @@ machine sync_origins_loop(
     surviving_insts: @[u8],
     entry_anchor_inst: u32
 ) -> u64
+    requires idx <= vreg_count
     requires vreg_count <= vregs.length
-    terminates?
+    terminates by vreg_count - idx
 {
     transition idx >= vreg_count {
         true -> 0u64,
@@ -603,7 +614,6 @@ public machine sync_vreg_origins(
     entry_anchor_inst: u32
 ) -> u64
     requires vreg_count <= vregs.length
-    terminates?
 {
     sync_origins_loop(vregs, 0u64, vreg_count, defining_inst, surviving_insts, entry_anchor_inst)
 }
