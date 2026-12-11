@@ -45,7 +45,7 @@ public machine build_chain_record_visit(
     };
     mutable norm_bpath: [u8; 512];
     let nlen: u64 = match raw_path.length <= |pl_pool|::PATH_BUF_CAP {
-        true -> |pl_deps|::normalize_path_buf(raw_path, raw_path.length, @mutable norm_bpath[..]),
+        true -> normalize_project_path(raw_path, raw_path.length, @mutable norm_bpath[..]),
         _ -> 0
     };
     let path_h: u64 = match nlen > 0 && nlen <= |pl_pool|::PATH_BUF_CAP {
@@ -236,15 +236,30 @@ public machine join_paths(
     {
         let n3: u64 = |pl_pool|::pathbuf_append(tmp, n2, rel);
         transition n3 <= tmp.length && n3 <= |pl_pool|::PATH_BUF_CAP {
-            true -> normalize_joined_path(@tmp[..], n3, out),
+            true -> normalize_project_path(@tmp[..], n3, out),
             _ -> |pl_pool|::PATH_BUF_ERR
         }
     }
 }
 
+// A rooted local package location selects its own filesystem root.
+public machine local_dependency_path(
+    requester: @[u8],
+    location: @[u8],
+    out: @mutable [u8]
+) -> u64
+    terminates?
+{
+    transition {
+        location.length == 0 || location.length > |pl_pool|::PATH_BUF_CAP -> |pl_pool|::PATH_BUF_ERR,
+        location.length > 0 && location[0] == 47 -> normalize_project_path(location, location.length, out),
+        _ -> join_paths(requester, location, out)
+    }
+}
+
 // The lexical normalizer works on relative segments. Preserve a POSIX
 // root when the joined input names an absolute project or dependency.
-machine normalize_joined_path(
+machine normalize_project_path(
     raw: @[u8],
     len: u64,
     out: @mutable [u8]
@@ -925,7 +940,7 @@ public machine register_build_deps(
         terminates?
     {
         mutable dep_dir: [u8; 512];
-        let dlen: u64 = join_paths(@pool.buf[rds..rds + rdl], @pool.buf[ls..ls + ll], @mutable dep_dir[..]);
+        let dlen: u64 = local_dependency_path(@pool.buf[rds..rds + rdl], @pool.buf[ls..ls + ll], @mutable dep_dir[..]);
         let ds: u64 = match dlen > 0 && dlen <= |pl_pool|::PATH_BUF_CAP {
             true -> |pl_deps|::pool_append(pool, @dep_dir[0..dlen]),
             _ -> |pl_pool|::POOL_CAP
