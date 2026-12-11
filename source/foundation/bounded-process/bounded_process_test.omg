@@ -4,16 +4,15 @@ use bounded_process.omg as bp;
 
 public trait BoundedProcessTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
 {
-    match cond {
+    match condition {
         true -> {
         },
         _ -> {
@@ -23,18 +22,18 @@ machine require_true(
 }
 
 machine fill_a(
-    dst: @mutable [u8],
-    idx: u64
+    destination: @mutable [u8],
+    byte_index: u64
 )
-    requires idx <= dst.length
-    terminates by dst.length - idx
+    requires byte_index <= destination.length
+    terminates by destination.length - byte_index
 {
-    match idx == dst.length {
+    match byte_index == destination.length {
         true -> {
         },
         false -> {
-            dst[idx] = 97u8;
-            fill_a(dst, idx + 1u64)
+            destination[byte_index] = 97u8;
+            fill_a(destination, byte_index + 1u64)
         }
     }
 }
@@ -42,22 +41,21 @@ machine fill_a(
 public machine test_capture_budget_and_limits()
     satisfies BoundedProcessTests::run
     crashes? Trap
-    terminates?
 {
-    mutable b: |bp|::BoundedCaptureBudget = |bp|::budget_init(100u64);
-    let r1: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable b, 40u64);
-    require_true(r1.ok && r1.attempted == 40u64 && b.observed == 40u64);
+    mutable budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(100u64);
+    let first_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 40u64);
+    require_true(first_charge.ok && first_charge.attempted == 40u64 && budget.observed == 40u64);
 
-    let r2: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable b, 60u64);
-    require_true(r2.ok && r2.attempted == 100u64 && b.observed == 100u64);
+    let second_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 60u64);
+    require_true(second_charge.ok && second_charge.attempted == 100u64 && budget.observed == 100u64);
 
     // Over ceiling fails closed without modifying `observed`.
-    let r3: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable b, 1u64);
-    require_true(!r3.ok && r3.ceiling == 100u64 && r3.attempted == 101u64 && b.observed == 100u64);
+    let over_ceiling: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 1u64);
+    require_true(!over_ceiling.ok && over_ceiling.ceiling == 100u64 && over_ceiling.attempted == 101u64 && budget.observed == 100u64);
 
     // Overflow fails closed with attempted == u64::MAX.
-    let r4: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable b, 18446744073709551615u64);
-    require_true(!r4.ok && r4.attempted == 18446744073709551615u64 && b.observed == 100u64);
+    let overflow_charge: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable budget, 18446744073709551615u64);
+    require_true(!overflow_charge.ok && overflow_charge.attempted == 18446744073709551615u64 && budget.observed == 100u64);
 
     // Parent stricter than requested ceiling -> child keeps parent's stricter ceiling.
     let strict_parent: |bp|::RlimitPair = |bp|::RlimitPair {
@@ -66,58 +64,106 @@ public machine test_capture_budget_and_limits()
         has_maximum: true,
         maximum: 80u64
     };
-    let l1: |bp|::RlimitPair = |bp|::intersect_rlimit(strict_parent, 200u64);
-    require_true(l1.has_current && l1.current == 50u64 && l1.has_maximum && l1.maximum == 80u64);
+    let kept_parent_limit: |bp|::RlimitPair = |bp|::intersect_rlimit(strict_parent, 200u64);
+    require_true(kept_parent_limit.has_current && kept_parent_limit.current == 50u64 && kept_parent_limit.has_maximum && kept_parent_limit.maximum == 80u64);
 
     // Requested ceiling tighter than parent soft/hard -> clamps both.
-    let l2: |bp|::RlimitPair = |bp|::intersect_rlimit(strict_parent, 30u64);
-    require_true(l2.current == 30u64 && l2.maximum == 30u64);
+    let clamped_limit: |bp|::RlimitPair = |bp|::intersect_rlimit(strict_parent, 30u64);
+    require_true(clamped_limit.current == 30u64 && clamped_limit.maximum == 30u64);
 
     // Unlimited parent -> adopts requested ceiling for both.
-    let unlim: |bp|::RlimitPair = |bp|::RlimitPair {
+    let unlimited_parent: |bp|::RlimitPair = |bp|::RlimitPair {
         has_current: false,
         current: 0u64,
         has_maximum: false,
         maximum: 0u64
     };
-    let l3: |bp|::RlimitPair = |bp|::intersect_rlimit(unlim, 64u64);
-    require_true(l3.current == 64u64 && l3.maximum == 64u64);
+    let adopted_limit: |bp|::RlimitPair = |bp|::intersect_rlimit(unlimited_parent, 64u64);
+    require_true(adopted_limit.current == 64u64 && adopted_limit.maximum == 64u64);
+}
+
+public machine test_prepared_limits_and_command_ceilings()
+    satisfies BoundedProcessTests::run
+    crashes? Trap
+{
+    let valid_limits: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+        cpu_seconds: 10u64,
+        address_space_bytes: 67108864u64,
+        file_size_bytes: 1048576u64,
+        open_files: 16u64,
+        active_processes: 4u64,
+        process_memory_bytes: 33554432u64,
+        aggregate_memory_bytes: 67108864u64
+    };
+    require_true(|bp|::validate_process_limits(valid_limits) == |bp|::PREP_OK);
+
+    let low_open_files: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+        cpu_seconds: 10u64,
+        address_space_bytes: 67108864u64,
+        file_size_bytes: 1048576u64,
+        open_files: 2u64,
+        active_processes: 4u64,
+        process_memory_bytes: 33554432u64,
+        aggregate_memory_bytes: 67108864u64
+    };
+    require_true(|bp|::validate_process_limits(low_open_files) == |bp|::PREP_ERR_INVALID_LIMITS);
+
+    let inconsistent_memory: |bp|::BoundedProcessLimits = |bp|::BoundedProcessLimits {
+        cpu_seconds: 10u64,
+        address_space_bytes: 67108864u64,
+        file_size_bytes: 1048576u64,
+        open_files: 16u64,
+        active_processes: 4u64,
+        process_memory_bytes: 33554432u64,
+        aggregate_memory_bytes: 33554431u64
+    };
+    require_true(|bp|::validate_process_limits(inconsistent_memory) == |bp|::PREP_ERR_INVALID_LIMITS);
+
+    require_true(|bp|::validate_retained_descriptor(2i32, false) == |bp|::PREP_ERR_RETAINED_FD_STANDARD_STREAM);
+    require_true(|bp|::validate_retained_descriptor(3i32, true) == |bp|::PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT);
+    require_true(|bp|::validate_retained_descriptor(3i32, false) == |bp|::PREP_OK);
+
+    require_true(|bp|::validate_prepared_command_budget(false, 0u64, 0u64, 0u64) == |bp|::PREP_ERR_UNCONFIGURED_STREAMS);
+    require_true(|bp|::validate_prepared_command_budget(true, 4097u64, 0u64, 0u64) == |bp|::PREP_ERR_TOO_MANY_ARGUMENTS);
+    require_true(|bp|::validate_prepared_command_budget(true, 4096u64, 1025u64, 0u64) == |bp|::PREP_ERR_TOO_MANY_ENV_ENTRIES);
+    require_true(|bp|::validate_prepared_command_budget(true, 4096u64, 1024u64, 4194305u64) == |bp|::PREP_ERR_CONFIG_BYTES_EXCEEDED);
+    require_true(|bp|::validate_prepared_command_budget(true, 4096u64, 1024u64, 4194304u64) == |bp|::PREP_OK);
 }
 
 public machine test_exit_status_rusage_and_private_root()
     satisfies BoundedProcessTests::run
     crashes? Trap
-    terminates?
 {
     // Exit code 0 (raw = 0).
-    let ok: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(0u32, false);
-    require_true(ok.success && ok.has_code && ok.code == 0i32 && !ok.has_unix_signal && !ok.abnormal_termination);
+    let ok_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(0u32, false);
+    require_true(ok_status.success && ok_status.has_code && ok_status.code == 0i32 && !ok_status.has_unix_signal && !ok_status.abnormal_termination);
 
     // Exit code 0 with observed abnormal limit -> not success.
-    let abn: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(0u32, true);
-    require_true(!abn.success && abn.has_code && abn.code == 0i32 && abn.abnormal_termination);
+    let abnormal_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(0u32, true);
+    require_true(!abnormal_status.success && abnormal_status.has_code && abnormal_status.code == 0i32 && abnormal_status.abnormal_termination);
 
     // Exit code 42 (raw = 42 << 8 = 10752).
-    let nz: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(10752u32, false);
-    require_true(!nz.success && nz.has_code && nz.code == 42i32 && !nz.abnormal_termination);
+    let nonzero_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(10752u32, false);
+    require_true(!nonzero_status.success && nonzero_status.has_code && nonzero_status.code == 42i32 && !nonzero_status.abnormal_termination);
 
     // Killed by SIGKILL (9).
-    let sig: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(9u32, false);
-    require_true(!sig.success && !sig.has_code && sig.has_unix_signal && sig.unix_signal == 9i32 && sig.abnormal_termination);
+    let signaled_status: |bp|::BoundedProcessExitStatus = |bp|::exit_status_from_unix_wait(9u32, false);
+    require_true(!signaled_status.success && !signaled_status.has_code && signaled_status.has_unix_signal && signaled_status.unix_signal == 9i32
+        && signaled_status.abnormal_termination);
 
     // rusage timeval -> ns.
-    let t1: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(2i64, 500i64);
-    require_true(t1.some && t1.value == 2000500000u64);
-    let t_neg: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(-1i64, 0i64);
-    require_true(!t_neg.some);
+    let positive_timeval: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(2i64, 500i64);
+    require_true(positive_timeval.some && positive_timeval.value == 2000500000u64);
+    let negative_timeval: |bp|::OptionU64 = |bp|::rusage_timeval_to_ns(-1i64, 0i64);
+    require_true(!negative_timeval.some);
 
     // rusage maxrss: Linux (KiB * 1024) vs macOS (bytes * 1).
-    let m_linux: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, false);
-    require_true(m_linux.some && m_linux.value == 524288u64);
-    let m_macos: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, true);
-    require_true(m_macos.some && m_macos.value == 512u64);
-    let m_neg: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(-5i64, false);
-    require_true(!m_neg.some);
+    let linux_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, false);
+    require_true(linux_maxrss.some && linux_maxrss.value == 524288u64);
+    let macos_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(512i64, true);
+    require_true(macos_maxrss.some && macos_maxrss.value == 512u64);
+    let negative_maxrss: |bp|::OptionU64 = |bp|::rusage_maxrss_bytes(-5i64, false);
+    require_true(!negative_maxrss.some);
 
     // Single-pass private relative path validation.
     require_true(|bp|::validate_private_relative_path("result"));
@@ -130,14 +176,14 @@ public machine test_exit_status_rusage_and_private_root()
     require_true(!|bp|::validate_private_relative_path("."));
     require_true(!|bp|::validate_private_relative_path("../result"));
 
-    let nul: [u8; 3] = [97u8, 0u8, 98u8];
-    require_true(!|bp|::validate_private_relative_path(@nul[0u64..3u64]));
+    let nul_path: [u8; 3] = [97u8, 0u8, 98u8];
+    require_true(!|bp|::validate_private_relative_path(@nul_path[0u64..3u64]));
 
     // Segment length boundary: 255 ok, 256 rejected.
-    mutable long_seg: [u8; 256];
-    fill_a(@mutable long_seg[0u64..256u64], 0u64);
-    require_true(|bp|::validate_private_relative_path(@long_seg[0u64..255u64]));
-    require_true(!|bp|::validate_private_relative_path(@long_seg[0u64..256u64]));
+    mutable long_segment: [u8; 256];
+    fill_a(@mutable long_segment[0u64..256u64], 0u64);
+    require_true(|bp|::validate_private_relative_path(@long_segment[0u64..255u64]));
+    require_true(!|bp|::validate_private_relative_path(@long_segment[0u64..256u64]));
 
     // Private root contents: "a/in" (0..4), "a/out" (4..9), "a" (9..10), "a/b" (10..13)
     let pool: @[u8] = "a/ina/outaa/b";
@@ -151,13 +197,14 @@ public machine test_exit_status_rusage_and_private_root()
             byte_len: 2048u64
         }
     ];
-    let outs: [|bp|::PathSpan; 1] = [|bp|::PathSpan { start: 4u64, len: 5u64 }];
+    let outputs: [|bp|::PathSpan; 1] = [|bp|::PathSpan { start: 4u64, len: 5u64 }];
 
-    let s1: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outs[0u64..1u64], true);
-    require_true(s1.status == |bp|::ROOT_OK && s1.total_bytes == 3072u64 && s1.read_only_count == 1u64 && s1.writable_count == 1u64);
+    let protected_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outputs[0u64..1u64], true);
+    require_true(protected_summary.status == |bp|::ROOT_OK && protected_summary.total_bytes == 3072u64 && protected_summary.read_only_count == 1u64
+        && protected_summary.writable_count == 1u64);
 
-    let s2: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outs[0u64..1u64], false);
-    require_true(s2.status == |bp|::ROOT_OK && s2.read_only_count == 0u64 && s2.writable_count == 2u64);
+    let writable_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @good_files[0u64..2u64], @outputs[0u64..1u64], false);
+    require_true(writable_summary.status == |bp|::ROOT_OK && writable_summary.read_only_count == 0u64 && writable_summary.writable_count == 2u64);
 
     // Seed file "a" cannot also be a parent directory of "a/b".
     let conflict_files: [|bp|::InitialFileSpec; 2] = [
@@ -170,8 +217,8 @@ public machine test_exit_status_rusage_and_private_root()
             byte_len: 0u64
         }
     ];
-    let s3: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @conflict_files[0u64..2u64], @outs[0u64..0u64], true);
-    require_true(s3.status == |bp|::ROOT_ERR_FILE_IS_PARENT);
+    let conflict_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @conflict_files[0u64..2u64], @outputs[0u64..0u64], true);
+    require_true(conflict_summary.status == |bp|::ROOT_ERR_FILE_IS_PARENT);
 
     // Aggregate size exceeding 64 MiB fails closed.
     let huge_files: [|bp|::InitialFileSpec; 2] = [
@@ -184,6 +231,6 @@ public machine test_exit_status_rusage_and_private_root()
             byte_len: 1u64
         }
     ];
-    let s4: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @huge_files[0u64..2u64], @outs[0u64..0u64], true);
-    require_true(s4.status == |bp|::ROOT_ERR_CAPACITY);
+    let capacity_summary: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(pool, @huge_files[0u64..2u64], @outputs[0u64..0u64], true);
+    require_true(capacity_summary.status == |bp|::ROOT_ERR_CAPACITY);
 }

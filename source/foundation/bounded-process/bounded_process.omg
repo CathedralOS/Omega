@@ -1,5 +1,6 @@
 // Portable bounded-process invariants ported from `source-rust/foundation/bounded-process`:
 // - `BoundedCaptureBudget` (`bounded_process/budget.rs`): fail-closed byte ceiling accounting
+// - `BoundedProcessLimits` & command preparation ceilings (`preparation.rs`)
 // - `intersect_rlimit` (`process_child/limits.rs`): never-loosening parent/child limit intersection
 // - `BoundedProcessExitStatus` (`process_child/completion.rs`): platform-neutral Unix wait decoding
 // - `rusage_timeval_to_ns` / `rusage_maxrss_bytes` (`process_child/resource_usage.rs`)
@@ -11,11 +12,91 @@ public const PRIVATE_ROOT_MAX_BYTES: u64 = 67108864u64;
 public const PRIVATE_PATH_MAX_LEN: u64 = 4095u64;
 public const PRIVATE_SEGMENT_MAX_LEN: u64 = 255u64;
 
+public const MAXIMUM_COMMAND_ARGUMENTS: u64 = 4096u64;
+public const MAXIMUM_COMMAND_ENVIRONMENT_ENTRIES: u64 = 1024u64;
+public const MAXIMUM_COMMAND_CONFIGURATION_BYTES: u64 = 4194304u64;
+
+public const PREP_OK: u8 = 0u8;
+public const PREP_ERR_INVALID_LIMITS: u8 = 1u8;
+public const PREP_ERR_UNCONFIGURED_STREAMS: u8 = 2u8;
+public const PREP_ERR_TOO_MANY_ARGUMENTS: u8 = 3u8;
+public const PREP_ERR_TOO_MANY_ENV_ENTRIES: u8 = 4u8;
+public const PREP_ERR_CONFIG_BYTES_EXCEEDED: u8 = 5u8;
+public const PREP_ERR_RETAINED_FD_STANDARD_STREAM: u8 = 6u8;
+public const PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT: u8 = 7u8;
+
 public const ROOT_OK: u8 = 0u8;
 public const ROOT_ERR_INVALID_PATH: u8 = 1u8;
 public const ROOT_ERR_CAPACITY: u8 = 2u8;
 public const ROOT_ERR_FILE_IS_PARENT: u8 = 3u8;
 public const ROOT_ERR_UNSORTED: u8 = 4u8;
+
+// --- Command preparation limits and ceilings ---
+
+public data BoundedProcessLimits [copy] {
+    cpu_seconds: u64;
+    address_space_bytes: u64;
+    file_size_bytes: u64;
+    open_files: u64;
+    active_processes: u64;
+    process_memory_bytes: u64;
+    aggregate_memory_bytes: u64;
+}
+
+public machine validate_process_limits(
+    limits: BoundedProcessLimits
+) -> u8
+    reaches none
+{
+    let inconsistent: bool = limits.cpu_seconds == 0u64 || limits.address_space_bytes == 0u64 || limits.file_size_bytes == 0u64 || limits.open_files < 3u64
+        || limits.active_processes == 0u64 || limits.process_memory_bytes == 0u64 || limits.aggregate_memory_bytes < limits.process_memory_bytes;
+    match inconsistent {
+        true -> PREP_ERR_INVALID_LIMITS,
+        false -> PREP_OK
+    }
+}
+
+public machine validate_retained_descriptor(
+    raw_descriptor: i32,
+    has_private_root: bool
+) -> u8
+    reaches none
+{
+    match raw_descriptor < 3i32 {
+        true -> PREP_ERR_RETAINED_FD_STANDARD_STREAM,
+        false ->
+            match has_private_root {
+                true -> PREP_ERR_RETAINED_FD_WITH_PRIVATE_ROOT,
+                false -> PREP_OK
+            }
+    }
+}
+
+public machine validate_prepared_command_budget(
+    streams_configured: bool,
+    argument_count: u64,
+    environment_entry_count: u64,
+    configuration_bytes: u64
+) -> u8
+    reaches none
+{
+    match !streams_configured {
+        true -> PREP_ERR_UNCONFIGURED_STREAMS,
+        false ->
+            match argument_count > MAXIMUM_COMMAND_ARGUMENTS {
+                true -> PREP_ERR_TOO_MANY_ARGUMENTS,
+                false ->
+                    match environment_entry_count > MAXIMUM_COMMAND_ENVIRONMENT_ENTRIES {
+                        true -> PREP_ERR_TOO_MANY_ENV_ENTRIES,
+                        false ->
+                            match configuration_bytes > MAXIMUM_COMMAND_CONFIGURATION_BYTES {
+                                true -> PREP_ERR_CONFIG_BYTES_EXCEEDED,
+                                false -> PREP_OK
+                            }
+                    }
+            }
+    }
+}
 
 // --- Bounded capture budget ---
 
@@ -595,57 +676,60 @@ public machine validate_private_root_contents(
     }
 
     machine step(
-        p: @[u8],
-        fs: @[InitialFileSpec],
-        outs: @[PathSpan],
+        pool_bytes: @[u8],
+        initial_files: @[InitialFileSpec],
+        declared_outputs: @[PathSpan],
         protect: bool,
-        idx: u64,
-        total: u64,
-        ro_count: u64,
-        rw_count: u64
+        file_index: u64,
+        total_bytes: u64,
+        read_only_count: u64,
+        writable_count: u64
     ) -> PrivateRootSummary
-        requires idx <= fs.length && ro_count <= idx && rw_count <= idx
-        terminates by fs.length - idx
+        requires file_index <= initial_files.length
+        requires read_only_count <= file_index
+        requires writable_count <= file_index
+        terminates by initial_files.length - file_index
     {
-        match idx == fs.length {
-            true -> PrivateRootSummary {
+        transition file_index < initial_files.length {
+            false -> PrivateRootSummary {
                     status: ROOT_OK,
-                    total_bytes: total,
-                    read_only_count: ro_count,
-                    writable_count: rw_count
+                    total_bytes: total_bytes,
+                    read_only_count: read_only_count,
+                    writable_count: writable_count
                 },
-            false -> {
-                let entry: InitialFileSpec = fs[idx];
-                let sp: PathSpan = entry.path;
-                let st: u64 = sp.start;
-                let ln: u64 = sp.len;
-                match st <= p.length && ln <= p.length - st {
-                    false -> PrivateRootSummary {
+            true -> {
+                let entry: InitialFileSpec = initial_files[file_index];
+                let path_span: PathSpan = entry.path;
+                let path_start: u64 = path_span.start;
+                let path_length: u64 = path_span.len;
+                match path_start <= pool_bytes.length && path_length <= pool_bytes.length - path_start {
+                    false ->
+                        PrivateRootSummary {
                             status: ROOT_ERR_INVALID_PATH,
-                            total_bytes: total,
-                            read_only_count: ro_count,
-                            writable_count: rw_count
+                            total_bytes: total_bytes,
+                            read_only_count: read_only_count,
+                            writable_count: writable_count
                         },
                     true -> {
-                        let cur: @[u8] = @p[st..st + ln];
-                        match validate_private_relative_path(cur) {
+                        let current_path: @[u8] = @pool_bytes[path_start..path_start + path_length];
+                        match validate_private_relative_path(current_path) {
                             false ->
                                 PrivateRootSummary {
                                     status: ROOT_ERR_INVALID_PATH,
-                                    total_bytes: total,
-                                    read_only_count: ro_count,
-                                    writable_count: rw_count
+                                    total_bytes: total_bytes,
+                                    read_only_count: read_only_count,
+                                    writable_count: writable_count
                                 },
                             true -> {
-                                let order_ok: bool = match idx > 0u64 {
+                                let order_ok: bool = match file_index > 0u64 {
                                     false -> true,
                                     true -> {
-                                        let prev_sp: PathSpan = fs[idx - 1u64].path;
-                                        let pst: u64 = prev_sp.start;
-                                        let pln: u64 = prev_sp.len;
-                                        match pst <= p.length && pln <= p.length - pst {
+                                        let previous_span: PathSpan = initial_files[file_index - 1u64].path;
+                                        let previous_start: u64 = previous_span.start;
+                                        let previous_length: u64 = previous_span.len;
+                                        match previous_start <= pool_bytes.length && previous_length <= pool_bytes.length - previous_start {
                                             false -> false,
-                                            true -> bytes_cmp(@p[pst..pst + pln], cur) < 0i8
+                                            true -> bytes_cmp(@pool_bytes[previous_start..previous_start + previous_length], current_path) < 0i8
                                         }
                                     }
                                 };
@@ -653,39 +737,54 @@ public machine validate_private_root_contents(
                                     false ->
                                         PrivateRootSummary {
                                             status: ROOT_ERR_UNSORTED,
-                                            total_bytes: total,
-                                            read_only_count: ro_count,
-                                            writable_count: rw_count
+                                            total_bytes: total_bytes,
+                                            read_only_count: read_only_count,
+                                            writable_count: writable_count
                                         },
                                     true ->
-                                        match entry.byte_len > PRIVATE_ROOT_MAX_BYTES || total > PRIVATE_ROOT_MAX_BYTES - entry.byte_len {
+                                        match entry.byte_len > PRIVATE_ROOT_MAX_BYTES || total_bytes > PRIVATE_ROOT_MAX_BYTES - entry.byte_len {
                                             true ->
                                                 PrivateRootSummary {
                                                     status: ROOT_ERR_CAPACITY,
-                                                    total_bytes: total,
-                                                    read_only_count: ro_count,
-                                                    writable_count: rw_count
+                                                    total_bytes: total_bytes,
+                                                    read_only_count: read_only_count,
+                                                    writable_count: writable_count
                                                 },
                                             false ->
-                                                match has_parent_in_initial(p, fs, cur) {
+                                                match has_parent_in_initial(pool_bytes, initial_files, current_path) {
                                                     true ->
                                                         PrivateRootSummary {
                                                             status: ROOT_ERR_FILE_IS_PARENT,
-                                                            total_bytes: total,
-                                                            read_only_count: ro_count,
-                                                            writable_count: rw_count
+                                                            total_bytes: total_bytes,
+                                                            read_only_count: read_only_count,
+                                                            writable_count: writable_count
                                                         },
                                                     false -> {
-                                                        let is_ro: bool = protect && !binary_search_outputs(p, outs, cur);
-                                                        let next_ro: u64 = match is_ro {
-                                                            true -> ro_count + 1u64,
-                                                            false -> ro_count
-                                                        };
-                                                        let next_rw: u64 = match is_ro {
-                                                            true -> rw_count,
-                                                            false -> rw_count + 1u64
-                                                        };
-                                                        step(p, fs, outs, protect, idx + 1u64, total + entry.byte_len, next_ro, next_rw)
+                                                        let is_read_only: bool = protect && !binary_search_outputs(pool_bytes, declared_outputs, current_path);
+                                                        match is_read_only {
+                                                            true ->
+                                                                step(
+                                                                    pool_bytes,
+                                                                    initial_files,
+                                                                    declared_outputs,
+                                                                    protect,
+                                                                    file_index + 1u64,
+                                                                    total_bytes + entry.byte_len,
+                                                                    read_only_count + 1u64,
+                                                                    writable_count
+                                                                ),
+                                                            false ->
+                                                                step(
+                                                                    pool_bytes,
+                                                                    initial_files,
+                                                                    declared_outputs,
+                                                                    protect,
+                                                                    file_index + 1u64,
+                                                                    total_bytes + entry.byte_len,
+                                                                    read_only_count,
+                                                                    writable_count + 1u64
+                                                                )
+                                                        }
                                                     }
                                                 }
                                         }

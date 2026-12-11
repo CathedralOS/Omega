@@ -287,11 +287,12 @@ impl BoundedProcessPrepared {
             ));
         }
 
-        let to_disposition = |d: Option<BoundedStandardStreamDisposition>| match d {
-            Some(BoundedStandardStreamDisposition::Null) => LinuxStreamDisposition::Null,
-            Some(BoundedStandardStreamDisposition::Piped) => LinuxStreamDisposition::Piped,
-            None => unreachable!("validated standard streams"),
-        };
+        let to_disposition =
+            |disposition: Option<BoundedStandardStreamDisposition>| match disposition {
+                Some(BoundedStandardStreamDisposition::Null) => LinuxStreamDisposition::Null,
+                Some(BoundedStandardStreamDisposition::Piped) => LinuxStreamDisposition::Piped,
+                None => unreachable!("validated standard streams"),
+            };
 
         let private_root = self
             .private_root
@@ -301,7 +302,7 @@ impl BoundedProcessPrepared {
         let args = self
             .command
             .get_args()
-            .map(|a| a.to_os_string())
+            .map(|argument| argument.to_os_string())
             .collect::<Vec<_>>();
         let env_entries = self
             .command
@@ -360,42 +361,58 @@ impl BoundedProcessPrepared {
                 ),
             ));
         }
-        if self.command.get_args().count() > MAXIMUM_COMMAND_ARGUMENTS {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "{} command exceeds its argument-count ceiling",
-                    self.boundary
-                ),
-            ));
-        }
-        if self.command.get_envs().count() > MAXIMUM_COMMAND_ENVIRONMENT_ENTRIES {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                format!(
-                    "{} command exceeds its environment-entry ceiling",
-                    self.boundary
-                ),
-            ));
-        }
 
-        let mut bytes = charge_bytes(
+        let mut configuration_bytes = charge_bytes(
             0,
             os_str_bytes(self.command.get_program(), self.boundary)?,
             self.boundary,
         )?;
+        let mut argument_count = 0usize;
         for argument in self.command.get_args() {
-            bytes = charge_bytes(bytes, os_str_bytes(argument, self.boundary)?, self.boundary)?;
+            argument_count += 1;
+            if argument_count > MAXIMUM_COMMAND_ARGUMENTS {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "{} command exceeds its argument-count ceiling",
+                        self.boundary
+                    ),
+                ));
+            }
+            configuration_bytes = charge_bytes(
+                configuration_bytes,
+                os_str_bytes(argument, self.boundary)?,
+                self.boundary,
+            )?;
         }
+        let mut environment_entry_count = 0usize;
         for (name, value) in self.command.get_envs() {
-            bytes = charge_bytes(bytes, os_str_bytes(name, self.boundary)?, self.boundary)?;
+            environment_entry_count += 1;
+            if environment_entry_count > MAXIMUM_COMMAND_ENVIRONMENT_ENTRIES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    format!(
+                        "{} command exceeds its environment-entry ceiling",
+                        self.boundary
+                    ),
+                ));
+            }
+            configuration_bytes = charge_bytes(
+                configuration_bytes,
+                os_str_bytes(name, self.boundary)?,
+                self.boundary,
+            )?;
             if let Some(value) = value {
-                bytes = charge_bytes(bytes, os_str_bytes(value, self.boundary)?, self.boundary)?;
+                configuration_bytes = charge_bytes(
+                    configuration_bytes,
+                    os_str_bytes(value, self.boundary)?,
+                    self.boundary,
+                )?;
             }
         }
         if let Some(directory) = self.command.get_current_dir() {
             let _ = charge_bytes(
-                bytes,
+                configuration_bytes,
                 os_str_bytes(directory.as_os_str(), self.boundary)?,
                 self.boundary,
             )?;
@@ -406,14 +423,52 @@ impl BoundedProcessPrepared {
 
 #[cfg(target_os = "linux")]
 fn is_env_cleared(command: &Command) -> bool {
-    let rendered = format!("{command:?}");
-    let rest = if let Some(dir) = command.get_current_dir() {
-        let prefix = format!("cd {dir:?} && ");
-        rendered.strip_prefix(&prefix).unwrap_or(&rendered)
+    use std::fmt::{self, Write as _};
+
+    struct PrefixMatcher<'a> {
+        expected: &'a [u8],
+        matched_bytes: usize,
+        mismatch: bool,
+    }
+
+    impl fmt::Write for PrefixMatcher<'_> {
+        fn write_str(&mut self, fragment: &str) -> fmt::Result {
+            for &byte in fragment.as_bytes() {
+                if self.matched_bytes == self.expected.len() {
+                    return Err(fmt::Error);
+                }
+                if byte != self.expected[self.matched_bytes] {
+                    self.mismatch = true;
+                    return Err(fmt::Error);
+                }
+                self.matched_bytes += 1;
+            }
+            if self.matched_bytes == self.expected.len() {
+                return Err(fmt::Error);
+            }
+            Ok(())
+        }
+    }
+
+    if let Some(directory) = command.get_current_dir() {
+        let mut expected_prefix = String::new();
+        let _ = write!(&mut expected_prefix, "cd {directory:?} && env -i ");
+        let mut matcher = PrefixMatcher {
+            expected: expected_prefix.as_bytes(),
+            matched_bytes: 0,
+            mismatch: false,
+        };
+        let _ = write!(&mut matcher, "{command:?}");
+        !matcher.mismatch && matcher.matched_bytes == matcher.expected.len()
     } else {
-        &rendered
-    };
-    rest.starts_with("env -i ")
+        let mut matcher = PrefixMatcher {
+            expected: b"env -i ",
+            matched_bytes: 0,
+            mismatch: false,
+        };
+        let _ = write!(&mut matcher, "{command:?}");
+        !matcher.mismatch && matcher.matched_bytes == matcher.expected.len()
+    }
 }
 
 fn charge_bytes(observed: usize, additional: usize, boundary: &str) -> io::Result<usize> {
@@ -468,5 +523,48 @@ fn os_str_bytes(value: &OsStr, _boundary: &str) -> io::Result<usize> {
     #[cfg(not(any(unix, windows)))]
     {
         Ok(value.to_string_lossy().len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn prefix_matcher_detects_env_clear_with_and_without_current_dir() {
+        let mut plain = Command::new("/bin/true");
+        plain.arg("alpha").env("KEY", "VALUE");
+        assert!(!is_env_cleared(&plain));
+
+        let mut cleared = Command::new("/bin/true");
+        cleared.env_clear().arg("alpha").env("KEY", "VALUE");
+        assert!(is_env_cleared(&cleared));
+
+        let mut plain_in_dir = Command::new("/bin/true");
+        plain_in_dir.current_dir("/tmp").arg("alpha");
+        assert!(!is_env_cleared(&plain_in_dir));
+
+        let mut cleared_in_dir = Command::new("/bin/true");
+        cleared_in_dir.current_dir("/tmp").env_clear().arg("alpha");
+        assert!(is_env_cleared(&cleared_in_dir));
+    }
+
+    #[test]
+    fn validate_limits_rejects_zero_or_inconsistent_memory_ceilings() {
+        let valid = BoundedProcessLimits::new(10, 64 << 20, 1 << 20, 16, 4, 32 << 20, 64 << 20);
+        assert!(validate_limits(valid).is_ok());
+
+        let invalid_open_files = BoundedProcessLimits {
+            open_files: 2,
+            ..valid
+        };
+        assert!(validate_limits(invalid_open_files).is_err());
+
+        let invalid_aggregate = BoundedProcessLimits {
+            aggregate_memory_bytes: valid.process_memory_bytes - 1,
+            ..valid
+        };
+        assert!(validate_limits(invalid_aggregate).is_err());
     }
 }
