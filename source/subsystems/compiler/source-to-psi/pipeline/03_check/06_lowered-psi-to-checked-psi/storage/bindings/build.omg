@@ -1,0 +1,11 @@
+// Build plan for Stage 06 storage bindings (canonical segments, AtEntry,
+// Held, AtJoin, AtCall, TheoremSubjects, and Returned policies).
+
+use bindings_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_storage_bindings" };
+    _ = builder.tests.group::<|test_mod|::StorageBindingsTests::run>();
+}
