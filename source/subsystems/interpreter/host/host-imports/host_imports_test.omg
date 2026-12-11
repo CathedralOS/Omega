@@ -7,6 +7,7 @@ use descriptor_io_and_process.omg as dip;
 use filesystem_and_stdio.omg as fsio;
 use scalar_record_and_network_address.omg as srna;
 use windows_network_and_gui.omg as wng;
+use topology_and_wasm_intrinsics.omg as twi;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -958,4 +959,46 @@ public machine test_windows_network_and_gui_contracts()
     ];
     require_true(|wng|::verify_structural_layout_requirements(@stretch_reqs[..], @stretch_ok[..]));
     require_true(!|wng|::verify_structural_layout_requirements(@stretch_reqs[..], @stretch_short_info[..]));
+}
+
+public machine test_topology_queries_and_wasm_atomic_wait()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Darwin & Linux sysconf queries.
+    require_true(|twi|::evaluate_darwin_sysconf(|twi|::DARWIN_SC_NPROCESSORS_ONLN, 12i64) == 12i64);
+    require_true(|twi|::evaluate_darwin_sysconf(99i64, 12i64) == -1i64);
+    require_true(|twi|::evaluate_linux_sysconf(|twi|::LINUX_SC_NPROCESSORS_ONLN, 8i64) == 8i64);
+    require_true(|twi|::evaluate_linux_sysconf(|twi|::LINUX_SC_LEVEL1_DCACHE_SIZE, 8i64) == 32768i64);
+    require_true(|twi|::evaluate_linux_sysconf(|twi|::LINUX_SC_LEVEL1_DCACHE_LINESIZE, 8i64) == 64i64);
+    require_true(|twi|::evaluate_linux_sysconf(|twi|::LINUX_SC_LEVEL2_CACHE_SIZE, 8i64) == 524288i64);
+    require_true(|twi|::evaluate_linux_sysconf(1i64, 8i64) == -1i64);
+
+    // 2. Darwin pthread_set_qos_class_self_np validation & sysctlbyname read-only guard.
+    require_true(|twi|::validate_darwin_qos_class_self(|twi|::QOS_CLASS_USER_INTERACTIVE, 0i64) == 0i32);
+    require_true(|twi|::validate_darwin_qos_class_self(|twi|::QOS_CLASS_BACKGROUND, -15i64) == 0i32);
+    require_true(|twi|::validate_darwin_qos_class_self(99u64, 0i64) == |twi|::POSIX_EINVAL);
+    require_true(|twi|::validate_darwin_qos_class_self(|twi|::QOS_CLASS_DEFAULT, -16i64) == |twi|::POSIX_EINVAL);
+    require_true(|twi|::validate_darwin_qos_class_self(|twi|::QOS_CLASS_DEFAULT, 1i64) == |twi|::POSIX_EINVAL);
+
+    require_true(|twi|::validate_sysctl_read_only_request(0u64, 0u64, 8u64));
+    require_true(!|twi|::validate_sysctl_read_only_request(1u64, 0u64, 8u64));
+    require_true(!|twi|::validate_sysctl_read_only_request(0u64, 4u64, 8u64));
+    require_true(!|twi|::validate_sysctl_read_only_request(0u64, 0u64, 4u64));
+
+    // 3. Windows SYSTEM_INFO dwNumberOfProcessors encoding at offset 32..36.
+    mutable sysinfo: [u8; 48];
+    require_true(|twi|::encode_windows_system_info(@mutable sysinfo[..], 16u32));
+    require_true(sysinfo[0u64] == 0u8 && sysinfo[31u64] == 0u8 && sysinfo[32u64] == 16u8 && sysinfo[33u64] == 0u8 && sysinfo[47u64] == 0u8);
+
+    // 4. Wasm memory.atomic.wait* single-threaded decision matrix.
+    let w_ne: |twi|::WasmAtomicWaitDecision = |twi|::evaluate_wasm_atomic_wait(5u64, 7u64, -1i64);
+    require_true(w_ne.outcome == |twi|::WASM_WAIT_OUTCOME_NOT_EQUAL && w_ne.return_code == 1i32 && w_ne.sleep_nanoseconds == 0u64);
+    let w_inf: |twi|::WasmAtomicWaitDecision = |twi|::evaluate_wasm_atomic_wait(5u64, 5u64, -1i64);
+    require_true(w_inf.outcome == |twi|::WASM_WAIT_OUTCOME_REJECT_INFINITE);
+    let w_zero: |twi|::WasmAtomicWaitDecision = |twi|::evaluate_wasm_atomic_wait(5u64, 5u64, 0i64);
+    require_true(w_zero.outcome == |twi|::WASM_WAIT_OUTCOME_TIMED_OUT && w_zero.return_code == 2i32 && w_zero.sleep_nanoseconds == 0u64);
+    let w_pos: |twi|::WasmAtomicWaitDecision = |twi|::evaluate_wasm_atomic_wait(5u64, 5u64, 2500u64 as i64);
+    require_true(w_pos.outcome == |twi|::WASM_WAIT_OUTCOME_TIMED_OUT && w_pos.return_code == 2i32 && w_pos.sleep_nanoseconds == 2500u64);
 }

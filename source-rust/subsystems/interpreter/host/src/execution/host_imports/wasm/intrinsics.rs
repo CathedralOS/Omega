@@ -35,7 +35,6 @@ impl<'host> WasmIntrinsicImport<'host> {
         is_32bit: bool,
         state: Rc<RefCell<WasmHostState<'host>>>,
     ) -> Result<Self, TerminalRuntimeError> {
-        let signature = TerminalImportSignature::from(declaration);
         let identity = program
             .module()
             .identities
@@ -59,28 +58,28 @@ impl<'host> WasmIntrinsicImport<'host> {
         );
 
         let kind = if identity.contains("grow_pages")
-            || (signature.structural_parameters.is_empty()
-                && signature.scalar_parameters == [u64_t]
-                && signature.result == BoundaryMachineResult::Scalar(i64_t.into()))
+            || (declaration.structural_parameters.is_empty()
+                && declaration.scalar_parameters == [u64_t]
+                && declaration.result == BoundaryMachineResult::Scalar(i64_t.into()))
         {
             WasmIntrinsicKind::MemoryGrow { is_32bit }
-        } else if signature.structural_parameters.len() == 1
-            && signature.scalar_parameters == [u32_t, i64_t]
-            && signature.result == BoundaryMachineResult::Scalar(i32_t.into())
+        } else if declaration.structural_parameters.len() == 1
+            && declaration.scalar_parameters == [u32_t, i64_t]
+            && declaration.result == BoundaryMachineResult::Scalar(i32_t.into())
         {
             WasmIntrinsicKind::Wait32
-        } else if signature.structural_parameters.len() == 1
-            && signature.scalar_parameters == [u64_t, i64_t]
-            && signature.result == BoundaryMachineResult::Scalar(i32_t.into())
+        } else if declaration.structural_parameters.len() == 1
+            && declaration.scalar_parameters == [u64_t, i64_t]
+            && declaration.result == BoundaryMachineResult::Scalar(i32_t.into())
         {
             if identity.contains("atomic_wait64") {
                 WasmIntrinsicKind::AtomicWait64
             } else {
                 WasmIntrinsicKind::Wait64
             }
-        } else if signature.structural_parameters.len() == 1
-            && signature.scalar_parameters == [u32_t]
-            && signature.result == BoundaryMachineResult::Scalar(i32_t.into())
+        } else if declaration.structural_parameters.len() == 1
+            && declaration.scalar_parameters == [u32_t]
+            && declaration.result == BoundaryMachineResult::Scalar(i32_t.into())
         {
             if identity.contains("atomic_notify") {
                 WasmIntrinsicKind::AtomicNotify
@@ -94,7 +93,7 @@ impl<'host> WasmIntrinsicImport<'host> {
         };
 
         Ok(Self {
-            signature,
+            signature: TerminalImportSignature::from(declaration),
             kind,
             state,
         })
@@ -247,8 +246,23 @@ fn read_storage_word(
             "WasmThreads wait/notify requires one structural word argument",
         ));
     };
-    let scalar = match buf {
-        TerminalBoundaryStorageBuffer::Scalar(s) => s.value(),
+    let scalar_to_u64 = |scalar: &TerminalScalarValue| -> Result<u64, TerminalEffectRejection> {
+        match scalar {
+            TerminalScalarValue::Integer {
+                value: IntegerValue::Unsigned(v),
+                ..
+            } => u64::try_from(*v).map_err(|_| TerminalEffectRejection::new("word out of range")),
+            TerminalScalarValue::Integer {
+                value: IntegerValue::Signed(v),
+                ..
+            } => Ok(*v as u64),
+            _ => Err(TerminalEffectRejection::new(
+                "WasmThreads word is not an integer scalar",
+            )),
+        }
+    };
+    match buf {
+        TerminalBoundaryStorageBuffer::Scalar(s) => scalar_to_u64(&s.value()),
         TerminalBoundaryStorageBuffer::Structural(s) => {
             let [entry] = s.values() else {
                 return Err(TerminalEffectRejection::new(
@@ -260,25 +274,10 @@ fn read_storage_word(
                     "WasmThreads structural word must be a scalar cell",
                 ));
             };
-            value.clone()
+            scalar_to_u64(value)
         }
-        TerminalBoundaryStorageBuffer::ByteView(_) => {
-            return Err(TerminalEffectRejection::new(
-                "WasmThreads wait/notify cannot read a byte view",
-            ));
-        }
-    };
-    match scalar {
-        TerminalScalarValue::Integer {
-            value: IntegerValue::Unsigned(v),
-            ..
-        } => u64::try_from(v).map_err(|_| TerminalEffectRejection::new("word out of range")),
-        TerminalScalarValue::Integer {
-            value: IntegerValue::Signed(v),
-            ..
-        } => Ok(v as u64),
-        _ => Err(TerminalEffectRejection::new(
-            "WasmThreads word is not an integer scalar",
+        TerminalBoundaryStorageBuffer::ByteView(_) => Err(TerminalEffectRejection::new(
+            "WasmThreads wait/notify cannot read a byte view",
         )),
     }
 }

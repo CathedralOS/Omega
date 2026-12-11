@@ -1,0 +1,166 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/topology.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/intrinsics.rs
+//
+// Read-only CPU topology queries (Darwin/Linux sysconf, Darwin sysctlbyname guards,
+// Darwin pthread QoS class validation, Windows SYSTEM_INFO encoding) and Wasm
+// memory.atomic.wait* single-threaded decision semantics.
+
+public const DARWIN_SC_NPROCESSORS_ONLN: i64 = 58i64;
+public const LINUX_SC_NPROCESSORS_ONLN: i64 = 84i64;
+public const LINUX_SC_LEVEL1_DCACHE_SIZE: i64 = 188i64;
+public const LINUX_SC_LEVEL1_DCACHE_LINESIZE: i64 = 190i64;
+public const LINUX_SC_LEVEL2_CACHE_SIZE: i64 = 191i64;
+
+public const QOS_CLASS_USER_INTERACTIVE: u64 = 33u64;
+public const QOS_CLASS_USER_INITIATED: u64 = 25u64;
+public const QOS_CLASS_DEFAULT: u64 = 21u64;
+public const QOS_CLASS_UTILITY: u64 = 17u64;
+public const QOS_CLASS_BACKGROUND: u64 = 9u64;
+public const QOS_CLASS_UNSPECIFIED: u64 = 0u64;
+
+public const POSIX_EINVAL: i32 = 22i32;
+
+public const WASM_WAIT_OUTCOME_NOT_EQUAL: u8 = 1u8;
+public const WASM_WAIT_OUTCOME_TIMED_OUT: u8 = 2u8;
+public const WASM_WAIT_OUTCOME_REJECT_INFINITE: u8 = 3u8;
+
+public data WasmAtomicWaitDecision [copy] {
+    outcome: u8;
+    return_code: i32;
+    sleep_nanoseconds: u64;
+}
+
+public machine evaluate_darwin_sysconf(
+    sysconf_name: i64,
+    logical_cpu_count: i64
+) -> i64
+    requires logical_cpu_count >= 1i64
+    terminates?
+{
+    match sysconf_name == DARWIN_SC_NPROCESSORS_ONLN {
+        true -> logical_cpu_count,
+        false -> -1i64
+    }
+}
+
+public machine evaluate_linux_sysconf(
+    sysconf_name: i64,
+    logical_cpu_count: i64
+) -> i64
+    requires logical_cpu_count >= 1i64
+    terminates?
+{
+    match sysconf_name == LINUX_SC_NPROCESSORS_ONLN {
+        true -> logical_cpu_count,
+        false ->
+            match sysconf_name == LINUX_SC_LEVEL1_DCACHE_SIZE {
+                true -> 32768i64,
+                false ->
+                    match sysconf_name == LINUX_SC_LEVEL1_DCACHE_LINESIZE {
+                        true -> 64i64,
+                        false ->
+                            match sysconf_name == LINUX_SC_LEVEL2_CACHE_SIZE {
+                                true -> 524288i64,
+                                false -> -1i64
+                            }
+                    }
+            }
+    }
+}
+
+public machine validate_darwin_qos_class_self(
+    qos_class: u64,
+    relative_priority: i64
+) -> i32
+    terminates?
+{
+    let class_valid: bool = qos_class == QOS_CLASS_USER_INTERACTIVE || qos_class == QOS_CLASS_USER_INITIATED || qos_class == QOS_CLASS_DEFAULT
+        || qos_class == QOS_CLASS_UTILITY || qos_class == QOS_CLASS_BACKGROUND || qos_class == QOS_CLASS_UNSPECIFIED;
+    let priority_valid: bool = relative_priority >= -15i64 && relative_priority <= 0i64;
+    match class_valid && priority_valid {
+        true -> 0i32,
+        false -> POSIX_EINVAL
+    }
+}
+
+public machine validate_sysctl_read_only_request(
+    new_pointer_address: u64,
+    new_byte_length: u64,
+    output_capacity_bytes: u64
+) -> bool
+    terminates?
+{
+    new_pointer_address == 0u64 && new_byte_length == 0u64 && output_capacity_bytes >= 8u64
+}
+
+machine zero_bytes_loop(
+    buffer: @mutable [u8],
+    end_offset: u64,
+    byte_index: u64
+)
+    requires end_offset <= buffer.length
+    requires byte_index <= end_offset
+    terminates?
+{
+    match byte_index < end_offset {
+        true -> {
+            buffer[byte_index] = 0u8;
+            zero_bytes_loop(buffer, end_offset, byte_index + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+public machine encode_windows_system_info(
+    output_buffer: @mutable [u8],
+    logical_cpu_count: u32
+) -> bool
+    terminates?
+{
+    match output_buffer.length >= 48u64 {
+        true -> {
+            zero_bytes_loop(output_buffer, 48u64, 0u64);
+            let effective_cpus: u32 = match logical_cpu_count == 0u32 {
+                true -> 1u32,
+                false -> logical_cpu_count
+            };
+            output_buffer[32u64] = (effective_cpus & 255u32) as u8;
+            output_buffer[33u64] = ((effective_cpus >> 8u32) & 255u32) as u8;
+            output_buffer[34u64] = ((effective_cpus >> 16u32) & 255u32) as u8;
+            output_buffer[35u64] = ((effective_cpus >> 24u32) & 255u32) as u8;
+            true
+        },
+        false -> false
+    }
+}
+
+public machine evaluate_wasm_atomic_wait(
+    current_word: u64,
+    expected_word: u64,
+    timeout_nanoseconds: i64
+) -> WasmAtomicWaitDecision
+    terminates?
+{
+    match current_word != expected_word {
+        true -> WasmAtomicWaitDecision {
+                outcome: WASM_WAIT_OUTCOME_NOT_EQUAL,
+                return_code: 1i32,
+                sleep_nanoseconds: 0u64
+            },
+        false ->
+            match timeout_nanoseconds < 0i64 {
+                true -> WasmAtomicWaitDecision {
+                        outcome: WASM_WAIT_OUTCOME_REJECT_INFINITE,
+                        return_code: -1i32,
+                        sleep_nanoseconds: 0u64
+                    },
+                false -> WasmAtomicWaitDecision {
+                        outcome: WASM_WAIT_OUTCOME_TIMED_OUT,
+                        return_code: 2i32,
+                        sleep_nanoseconds: timeout_nanoseconds as u64
+                    }
+            }
+    }
+}
