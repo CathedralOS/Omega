@@ -1,0 +1,1139 @@
+/*
+    Stage 08 selection question indexing, requirement selection lookup,
+    Build-site uniqueness, cleanup-binding matching, physical joins, and consent routing.
+
+    Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/07_checked-program-to-psi/src/source/selection_publication/questions.rs`
+    over flat zero-allocation tables with fast empty-cleanup skip and sorted range searches.
+*/
+
+public const QUESTION_ABSENT: u32 = 4294967295u32;
+
+public const QUESTIONS_OK: u32 = 0u32;
+public const QUESTIONS_ERR_COMPETING_REQUIREMENT_SELECTION: u32 = 1u32;
+public const QUESTIONS_ERR_CALL_ORIGIN_MISSING: u32 = 2u32;
+public const QUESTIONS_ERR_CALL_ORIGIN_COMPETING: u32 = 3u32;
+public const QUESTIONS_ERR_CONSENT_REQUIRES_INVOCATION: u32 = 4u32;
+public const QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE: u32 = 5u32;
+public const QUESTIONS_ERR_CLEANUP_COMPETING_CARRIER: u32 = 6u32;
+public const QUESTIONS_ERR_CLEANUP_TARGET_CHANGED: u32 = 7u32;
+public const QUESTIONS_ERR_DUPLICATE_BUILD_SITE: u32 = 8u32;
+public const QUESTIONS_ERR_HEADS_NOT_IN_BLOCK_ORDER: u32 = 9u32;
+public const QUESTIONS_ERR_CONSTRUCTION_MISSING: u32 = 10u32;
+public const QUESTIONS_ERR_CONSTRUCTION_COMPETING: u32 = 11u32;
+
+public const CUSTODY_UNOWNED_USER: u32 = 0u32;
+public const CUSTODY_PACKAGE: u32 = 1u32;
+public const CUSTODY_TOOLCHAIN: u32 = 2u32;
+
+public const SELECTION_PURPOSE_BUILD: u32 = 0u32;
+public const SELECTION_PURPOSE_PRODUCT: u32 = 1u32;
+
+public const SELECTED_REF_DECLARATION: u32 = 0u32;
+public const SELECTED_REF_INTRINSIC: u32 = 1u32;
+public const SELECTED_REF_LOCAL_BINDING: u32 = 2u32;
+public const SELECTED_REF_RUNTIME_CONTRACT: u32 = 3u32;
+public const SELECTED_REF_PRODUCT_INPUT: u32 = 4u32;
+
+public const ROLE_OTHER: u32 = 0u32;
+public const ROLE_PRODUCT_DESIGNATION: u32 = 1u32;
+
+public data RequirementSelectionEntry [copy] {
+    caller_machine_id: u32;
+    required_contract_id: u32;
+    implementation_machine_id: u32;
+    selection_digest: u64;
+}
+
+public data RequirementTableBuildResult [copy] {
+    status: u32;
+    unique_entry_count: u64;
+}
+
+public data CallOriginRow [copy] {
+    machine_id: u32;
+    site_id: u32;
+    owner_symbol: u32;
+    source_node_id: u32;
+}
+
+public data CallOriginLookupResult [copy] {
+    status: u32;
+    owner_symbol: u32;
+    source_node_id: u32;
+}
+
+public data ConsentQuestionRow [copy] {
+    question_id: u32;
+    requester_custody: u32;
+    requester_purpose: u32;
+    requester_span_id: u32;
+    question_purpose: u32;
+    question_role: u32;
+    selected_ref_kind: u32;
+    selected_custody: u32;
+    selected_purpose: u32;
+    selected_span_id: u32;
+    allows_selection_for_pair: bool;
+    allows_supplied_library_for_pair: bool;
+}
+
+public data ConsentCollectionResult [copy] {
+    status: u32;
+    admitted_count: u64;
+}
+
+public data PublishedQuestionKeyRow [copy] {
+    lexical_owner_id: u32;
+    authored_occurrence_ordinal: u32;
+    selected_declaration_id: u32;
+    question_id: u32;
+}
+
+public data CleanupCarrierRequest [copy] {
+    carrier_structural_type_id: u32;
+    author_declaration_id: u32;
+    authored_occurrence_ordinal: u32;
+    selected_declaration_id: u32;
+    target_machine_id: u32;
+}
+
+public data CleanupBindingRow [copy] {
+    carrier_structural_type_id: u32;
+    author_declaration_id: u32;
+    question_id: u32;
+    target_machine_id: u32;
+}
+
+public data CleanupBindingsResult [copy] {
+    status: u32;
+    binding_count: u64;
+}
+
+public data BuildSiteKeyRow [copy] {
+    owner_arena_index: u32;
+    owner_generation: u32;
+    expression_arena_index: u32;
+    expression_generation: u32;
+    machine_id: u32;
+    operation_id: u32;
+    boundary_id: u32;
+}
+
+public data MachineHeadRow [copy] {
+    block_id: u32;
+    original_machine_id: u32;
+}
+
+public data ConstructionOccurrenceRow [copy] {
+    machine_id: u32;
+    operation_id: u32;
+    owner_symbol: u32;
+    expression_id: u32;
+}
+
+public data ConstructionLookupResult [copy] {
+    status: u32;
+    owner_symbol: u32;
+    expression_id: u32;
+}
+
+public data SuccessorEdgeRow [copy] {
+    edge_id: u32;
+    target_block_id: u32;
+}
+
+public data FoldedCallMatchResult [copy] {
+    matched: bool;
+    target_head_block_id: u32;
+    original_machine_id: u32;
+}
+
+machine requirement_key_is_less(
+    left: RequirementSelectionEntry,
+    right: RequirementSelectionEntry
+) -> bool {
+    match left.caller_machine_id < right.caller_machine_id {
+        true -> true,
+        false ->
+            match left.caller_machine_id > right.caller_machine_id {
+                true -> false,
+                false ->
+                    match left.required_contract_id < right.required_contract_id {
+                        true -> true,
+                        false -> (left.required_contract_id == right.required_contract_id && left.implementation_machine_id < right.implementation_machine_id)
+                    }
+            }
+    }
+}
+
+machine requirement_key_equals(
+    left: RequirementSelectionEntry,
+    right: RequirementSelectionEntry
+) -> bool {
+    left.caller_machine_id == right.caller_machine_id && left.required_contract_id == right.required_contract_id && left.implementation_machine_id == right.implementation_machine_id
+}
+
+// Mirrors questions.rs::RequirementSelections::from_elaboration.
+public machine build_requirement_selections(
+    entries: @mutable [RequirementSelectionEntry],
+    entry_count: u64
+) -> RequirementTableBuildResult
+    terminates?
+{
+    sort_outer(entries, entry_count, 1u64);
+    dedup_and_verify(entries, entry_count, 0u64, 0u64)
+
+    machine shift_down(
+        buffer: @mutable [RequirementSelectionEntry],
+        insert_slot: u64,
+        candidate: RequirementSelectionEntry
+    )
+        terminates?
+    {
+        transition insert_slot == 0u64 {
+            true -> {
+                transition 0u64 < buffer.length {
+                    true -> {
+                        buffer[0u64] = candidate;
+                    },
+                    false -> {
+                    }
+                }
+            },
+            false -> {
+                let previous_slot: u64 = insert_slot - 1u64;
+                transition previous_slot < buffer.length && insert_slot < buffer.length {
+                    false -> {
+                    },
+                    true -> {
+                        let previous: RequirementSelectionEntry = buffer[previous_slot];
+                        transition requirement_key_is_less(candidate, previous) {
+                            true -> {
+                                buffer[insert_slot] = previous;
+                                shift_down(buffer, previous_slot, candidate)
+                            },
+                            false -> {
+                                buffer[insert_slot] = candidate;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_outer(
+        buffer: @mutable [RequirementSelectionEntry],
+        limit: u64,
+        sort_index: u64
+    )
+        terminates?
+    {
+        transition sort_index >= limit || sort_index >= buffer.length {
+            true -> {
+            },
+            false -> {
+                let candidate: RequirementSelectionEntry = buffer[sort_index];
+                shift_down(buffer, sort_index, candidate);
+                sort_outer(buffer, limit, sort_index +% 1u64)
+            }
+        }
+    }
+
+    machine dedup_and_verify(
+        buffer: @mutable [RequirementSelectionEntry],
+        limit: u64,
+        scan_index: u64,
+        unique_count: u64
+    ) -> RequirementTableBuildResult
+        terminates?
+    {
+        transition scan_index >= limit || scan_index >= buffer.length {
+            true -> RequirementTableBuildResult { status: QUESTIONS_OK, unique_entry_count: unique_count },
+            false -> {
+                let current: RequirementSelectionEntry = buffer[scan_index];
+                transition unique_count == 0u64 {
+                    true -> {
+                        buffer[0u64] = current;
+                        dedup_and_verify(buffer, limit, scan_index +% 1u64, 1u64)
+                    },
+                    false -> {
+                        let last_unique_slot: u64 = unique_count - 1u64;
+                        transition last_unique_slot >= buffer.length {
+                            true -> RequirementTableBuildResult { status: QUESTIONS_OK, unique_entry_count: unique_count },
+                            false -> {
+                                let previous: RequirementSelectionEntry = buffer[last_unique_slot];
+                                transition requirement_key_equals(previous, current) {
+                                    true -> {
+                                        transition previous.selection_digest != current.selection_digest {
+                                            true ->
+                                                RequirementTableBuildResult {
+                                                    status: QUESTIONS_ERR_COMPETING_REQUIREMENT_SELECTION,
+                                                    unique_entry_count: unique_count
+                                                },
+                                            false -> dedup_and_verify(buffer, limit, scan_index +% 1u64, unique_count)
+                                        }
+                                    },
+                                    false -> {
+                                        transition unique_count < buffer.length {
+                                            true -> {
+                                                buffer[unique_count] = current;
+                                                dedup_and_verify(buffer, limit, scan_index +% 1u64, unique_count +% 1u64)
+                                            },
+                                            false -> RequirementTableBuildResult { status: QUESTIONS_OK, unique_entry_count: unique_count }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors questions.rs::RequirementSelections::get.
+public machine lookup_requirement_selection(
+    sorted_entries: @[RequirementSelectionEntry],
+    entry_count: u64,
+    caller_machine_id: u32,
+    required_contract_id: u32,
+    implementation_machine_id: u32
+) -> u64
+    terminates?
+{
+    let target: RequirementSelectionEntry = RequirementSelectionEntry {
+        caller_machine_id: caller_machine_id,
+        required_contract_id: required_contract_id,
+        implementation_machine_id: implementation_machine_id,
+        selection_digest: 0u64
+    };
+    search_loop(sorted_entries, target, 0u64, entry_count)
+
+    machine search_loop(
+        entries: @[RequirementSelectionEntry],
+        key: RequirementSelectionEntry,
+        low: u64,
+        high: u64
+    ) -> u64
+        terminates?
+    {
+        transition low >= high {
+            true -> 0u64,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= entries.length {
+                    true -> 0u64,
+                    false -> {
+                        let entry: RequirementSelectionEntry = entries[midpoint];
+                        transition requirement_key_equals(entry, key) {
+                            true -> entry.selection_digest,
+                            false -> {
+                                transition requirement_key_is_less(entry, key) {
+                                    true -> search_loop(entries, key, midpoint +% 1u64, high),
+                                    false -> search_loop(entries, key, low, midpoint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine call_origin_key_is_less(
+    left_machine: u32,
+    left_site: u32,
+    right_machine: u32,
+    right_site: u32
+) -> bool {
+    match left_machine < right_machine {
+        true -> true,
+        false -> (left_machine == right_machine && left_site < right_site)
+    }
+}
+
+// Mirrors questions.rs::Questions::{origins_at, typed_origin}.
+public machine lookup_call_origin(
+    sorted_calls: @[CallOriginRow],
+    machine_id: u32,
+    site_id: u32
+) -> CallOriginLookupResult
+    terminates?
+{
+    let start_index: u64 = lower_bound(sorted_calls, machine_id, site_id, 0u64, sorted_calls.length);
+    transition start_index >= sorted_calls.length {
+        true -> CallOriginLookupResult {
+                status: QUESTIONS_ERR_CALL_ORIGIN_MISSING,
+                owner_symbol: QUESTION_ABSENT,
+                source_node_id: QUESTION_ABSENT
+            },
+        false -> {
+            let first: CallOriginRow = sorted_calls[start_index];
+            let first_matches: bool = first.machine_id == machine_id && first.site_id == site_id;
+            transition first_matches == false {
+                true -> CallOriginLookupResult {
+                        status: QUESTIONS_ERR_CALL_ORIGIN_MISSING,
+                        owner_symbol: QUESTION_ABSENT,
+                        source_node_id: QUESTION_ABSENT
+                    },
+                false -> {
+                    let next_index: u64 = start_index +% 1u64;
+                    let has_second: bool = match next_index < sorted_calls.length {
+                        false -> false,
+                        true -> {
+                            let second: CallOriginRow = sorted_calls[next_index];
+                            second.machine_id == machine_id && second.site_id == site_id
+                        }
+                    };
+                    transition has_second {
+                        true ->
+                            CallOriginLookupResult {
+                                status: QUESTIONS_ERR_CALL_ORIGIN_COMPETING,
+                                owner_symbol: QUESTION_ABSENT,
+                                source_node_id: QUESTION_ABSENT
+                            },
+                        false -> CallOriginLookupResult {
+                                status: QUESTIONS_OK,
+                                owner_symbol: first.owner_symbol,
+                                source_node_id: first.source_node_id
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound(
+        calls: @[CallOriginRow],
+        target_machine: u32,
+        target_site: u32,
+        low: u64,
+        high: u64
+    ) -> u64
+        terminates?
+    {
+        transition low >= high {
+            true -> low,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= calls.length {
+                    true -> low,
+                    false -> {
+                        let row: CallOriginRow = calls[midpoint];
+                        transition call_origin_key_is_less(row.machine_id, row.site_id, target_machine, target_site) {
+                            true -> lower_bound(calls, target_machine, target_site, midpoint +% 1u64, high),
+                            false -> lower_bound(calls, target_machine, target_site, low, midpoint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors questions.rs::Questions::invocation_consent.
+public machine collect_invocation_consent(
+    has_consent_policy: bool,
+    has_invocation_scope: bool,
+    questions: @[ConsentQuestionRow],
+    admitted_question_ids_out: @mutable [u32]
+) -> ConsentCollectionResult
+    terminates?
+{
+    transition has_consent_policy == false {
+        true -> ConsentCollectionResult { status: QUESTIONS_OK, admitted_count: 0u64 },
+        false -> {
+            transition has_invocation_scope == false {
+                true -> ConsentCollectionResult {
+                        status: QUESTIONS_ERR_CONSENT_REQUIRES_INVOCATION,
+                        admitted_count: 0u64
+                    },
+                false -> scan_questions(questions, admitted_question_ids_out, 0u64, 0u64)
+            }
+        }
+    }
+
+    machine scan_questions(
+        rows: @[ConsentQuestionRow],
+        admitted_out: @mutable [u32],
+        question_index: u64,
+        admitted_count: u64
+    ) -> ConsentCollectionResult
+        terminates?
+    {
+        transition question_index >= rows.length {
+            true -> ConsentCollectionResult { status: QUESTIONS_OK, admitted_count: admitted_count },
+            false -> {
+                let row: ConsentQuestionRow = rows[question_index];
+                let requester_is_unowned_build: bool = row.requester_custody == CUSTODY_UNOWNED_USER && row.requester_purpose == SELECTION_PURPOSE_BUILD;
+                transition requester_is_unowned_build == false {
+                    true -> scan_questions(rows, admitted_out, question_index +% 1u64, admitted_count),
+                    false -> {
+                        let is_admitted: bool = match row.selected_ref_kind == SELECTED_REF_DECLARATION && row.question_purpose == SELECTION_PURPOSE_BUILD {
+                            true ->
+                                match row.selected_custody == CUSTODY_UNOWNED_USER && row.selected_purpose == SELECTION_PURPOSE_BUILD {
+                                    true -> row.allows_selection_for_pair,
+                                    false ->
+                                        match row.selected_custody == CUSTODY_PACKAGE && row.selected_purpose == SELECTION_PURPOSE_PRODUCT {
+                                            true -> row.allows_supplied_library_for_pair,
+                                            false ->
+                                                match row.selected_custody == CUSTODY_TOOLCHAIN {
+                                                    true -> row.allows_selection_for_pair,
+                                                    false -> false
+                                                }
+                                        }
+                                },
+                            false ->
+                                match (row.selected_ref_kind == SELECTED_REF_INTRINSIC || row.selected_ref_kind == SELECTED_REF_LOCAL_BINDING
+                                        || row.selected_ref_kind == SELECTED_REF_RUNTIME_CONTRACT) && row.question_purpose == SELECTION_PURPOSE_BUILD {
+                                    true -> row.allows_selection_for_pair,
+                                    false ->
+                                        match row.selected_ref_kind == SELECTED_REF_PRODUCT_INPUT && row.question_purpose == SELECTION_PURPOSE_PRODUCT
+                                                && row.question_role == ROLE_PRODUCT_DESIGNATION {
+                                            true -> row.allows_selection_for_pair,
+                                            false -> false
+                                        }
+                                }
+                        };
+                        let next_admitted: u64 = match is_admitted && admitted_count < admitted_out.length {
+                            true -> {
+                                admitted_out[admitted_count] = row.question_id;
+                                admitted_count +% 1u64
+                            },
+                            false -> admitted_count
+                        };
+                        scan_questions(rows, admitted_out, question_index +% 1u64, next_admitted)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine published_question_key_is_less(
+    left_owner: u32,
+    left_occurrence: u32,
+    left_target: u32,
+    right_owner: u32,
+    right_occurrence: u32,
+    right_target: u32
+) -> bool {
+    match left_owner < right_owner {
+        true -> true,
+        false ->
+            match left_owner > right_owner {
+                true -> false,
+                false ->
+                    match left_occurrence < right_occurrence {
+                        true -> true,
+                        false -> (left_occurrence == right_occurrence && left_target < right_target)
+                    }
+            }
+    }
+}
+
+machine lookup_unique_cleanup_question(
+    sorted_questions: @[PublishedQuestionKeyRow],
+    author_declaration_id: u32,
+    authored_occurrence_ordinal: u32,
+    selected_declaration_id: u32
+) -> u32
+    terminates?
+{
+    let start_index: u64 = lower_bound(
+        sorted_questions,
+        author_declaration_id,
+        authored_occurrence_ordinal,
+        selected_declaration_id,
+        0u64,
+        sorted_questions.length
+    );
+    transition start_index >= sorted_questions.length {
+        true -> QUESTION_ABSENT,
+        false -> {
+            let first: PublishedQuestionKeyRow = sorted_questions[start_index];
+            let first_matches: bool = first.lexical_owner_id == author_declaration_id && first.authored_occurrence_ordinal == authored_occurrence_ordinal
+                && first.selected_declaration_id == selected_declaration_id;
+            transition first_matches == false {
+                true -> QUESTION_ABSENT,
+                false -> {
+                    let next_index: u64 = start_index +% 1u64;
+                    let has_duplicate: bool = match next_index < sorted_questions.length {
+                        false -> false,
+                        true -> {
+                            let second: PublishedQuestionKeyRow = sorted_questions[next_index];
+                            second.lexical_owner_id == author_declaration_id && second.authored_occurrence_ordinal == authored_occurrence_ordinal
+                                && second.selected_declaration_id == selected_declaration_id
+                        }
+                    };
+                    transition has_duplicate {
+                        true -> QUESTION_ABSENT,
+                        false -> first.question_id
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound(
+        questions: @[PublishedQuestionKeyRow],
+        target_owner: u32,
+        target_occurrence: u32,
+        target_decl: u32,
+        low: u64,
+        high: u64
+    ) -> u64
+        terminates?
+    {
+        transition low >= high {
+            true -> low,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= questions.length {
+                    true -> low,
+                    false -> {
+                        let row: PublishedQuestionKeyRow = questions[midpoint];
+                        transition published_question_key_is_less(
+                                row.lexical_owner_id,
+                                row.authored_occurrence_ordinal,
+                                row.selected_declaration_id,
+                                target_owner,
+                                target_occurrence,
+                                target_decl
+                            ) {
+                            true -> lower_bound(questions, target_owner, target_occurrence, target_decl, midpoint +% 1u64, high),
+                            false -> lower_bound(questions, target_owner, target_occurrence, target_decl, low, midpoint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors questions.rs::Questions::cleanup_bindings with empty-request fast skip and carrier uniqueness check.
+public machine build_cleanup_bindings(
+    sorted_questions: @[PublishedQuestionKeyRow],
+    cleanup_requests: @[CleanupCarrierRequest],
+    bindings_out: @mutable [CleanupBindingRow]
+) -> CleanupBindingsResult
+    terminates?
+{
+    transition cleanup_requests.length == 0u64 {
+        true -> CleanupBindingsResult { status: QUESTIONS_OK, binding_count: 0u64 },
+        false -> {
+            let collected: CleanupBindingsResult = collect_loop(sorted_questions, cleanup_requests, bindings_out, 0u64, 0u64);
+            transition collected.status != QUESTIONS_OK {
+                true -> collected,
+                false -> {
+                    sort_bindings(bindings_out, collected.binding_count, 1u64);
+                    transition has_duplicate_carrier(bindings_out, collected.binding_count, 1u64) {
+                        true -> CleanupBindingsResult {
+                                status: QUESTIONS_ERR_CLEANUP_COMPETING_CARRIER,
+                                binding_count: collected.binding_count
+                            },
+                        false -> collected
+                    }
+                }
+            }
+        }
+    }
+
+    machine collect_loop(
+        questions: @[PublishedQuestionKeyRow],
+        requests: @[CleanupCarrierRequest],
+        output: @mutable [CleanupBindingRow],
+        request_index: u64,
+        binding_count: u64
+    ) -> CleanupBindingsResult
+        terminates?
+    {
+        transition request_index >= requests.length {
+            true -> CleanupBindingsResult { status: QUESTIONS_OK, binding_count: binding_count },
+            false -> {
+                let request: CleanupCarrierRequest = requests[request_index];
+                let question_id: u32 = lookup_unique_cleanup_question(
+                    questions,
+                    request.author_declaration_id,
+                    request.authored_occurrence_ordinal,
+                    request.selected_declaration_id
+                );
+                transition question_id == QUESTION_ABSENT {
+                    true -> CleanupBindingsResult {
+                            status: QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE,
+                            binding_count: binding_count
+                        },
+                    false -> {
+                        let next_count: u64 = match binding_count < output.length {
+                            true -> {
+                                output[binding_count] = CleanupBindingRow {
+                                    carrier_structural_type_id: request.carrier_structural_type_id,
+                                    author_declaration_id: request.author_declaration_id,
+                                    question_id: question_id,
+                                    target_machine_id: request.target_machine_id
+                                };
+                                binding_count +% 1u64
+                            },
+                            false -> binding_count
+                        };
+                        collect_loop(questions, requests, output, request_index +% 1u64, next_count)
+                    }
+                }
+            }
+        }
+    }
+
+    machine shift_binding(
+        buffer: @mutable [CleanupBindingRow],
+        insert_slot: u64,
+        candidate: CleanupBindingRow
+    )
+        terminates?
+    {
+        transition insert_slot == 0u64 {
+            true -> {
+                transition 0u64 < buffer.length {
+                    true -> {
+                        buffer[0u64] = candidate;
+                    },
+                    false -> {
+                    }
+                }
+            },
+            false -> {
+                let previous_slot: u64 = insert_slot - 1u64;
+                transition previous_slot < buffer.length && insert_slot < buffer.length {
+                    false -> {
+                    },
+                    true -> {
+                        let previous: CleanupBindingRow = buffer[previous_slot];
+                        transition previous.carrier_structural_type_id > candidate.carrier_structural_type_id {
+                            true -> {
+                                buffer[insert_slot] = previous;
+                                shift_binding(buffer, previous_slot, candidate)
+                            },
+                            false -> {
+                                buffer[insert_slot] = candidate;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_bindings(
+        buffer: @mutable [CleanupBindingRow],
+        limit: u64,
+        sort_index: u64
+    )
+        terminates?
+    {
+        transition sort_index >= limit || sort_index >= buffer.length {
+            true -> {
+            },
+            false -> {
+                let candidate: CleanupBindingRow = buffer[sort_index];
+                shift_binding(buffer, sort_index, candidate);
+                sort_bindings(buffer, limit, sort_index +% 1u64)
+            }
+        }
+    }
+
+    machine has_duplicate_carrier(
+        buffer: @[CleanupBindingRow],
+        limit: u64,
+        pair_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition pair_index == 0u64 || pair_index >= limit || pair_index >= buffer.length {
+            true -> false,
+            false -> {
+                let previous_index: u64 = pair_index - 1u64;
+                transition buffer[previous_index].carrier_structural_type_id == buffer[pair_index].carrier_structural_type_id {
+                    true -> true,
+                    false -> has_duplicate_carrier(buffer, limit, pair_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors questions.rs::retain_physical_joins cleanup action target verification.
+public machine verify_cleanup_action(
+    sorted_bindings: @[CleanupBindingRow],
+    binding_count: u64,
+    carrier_structural_type_id: u32,
+    cleanup_machine_id: u32
+) -> u32
+    terminates?
+{
+    search_binding(sorted_bindings, carrier_structural_type_id, cleanup_machine_id, 0u64, binding_count)
+
+    machine search_binding(
+        bindings: @[CleanupBindingRow],
+        carrier_id: u32,
+        target_machine: u32,
+        low: u64,
+        high: u64
+    ) -> u32
+        terminates?
+    {
+        transition low >= high {
+            true -> QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= bindings.length {
+                    true -> QUESTIONS_ERR_CLEANUP_QUESTION_NOT_UNIQUE,
+                    false -> {
+                        let binding: CleanupBindingRow = bindings[midpoint];
+                        transition binding.carrier_structural_type_id == carrier_id {
+                            true -> {
+                                transition binding.target_machine_id == target_machine {
+                                    true -> QUESTIONS_OK,
+                                    false -> QUESTIONS_ERR_CLEANUP_TARGET_CHANGED
+                                }
+                            },
+                            false -> {
+                                transition binding.carrier_structural_type_id < carrier_id {
+                                    true -> search_binding(bindings, carrier_id, target_machine, midpoint +% 1u64, high),
+                                    false -> search_binding(bindings, carrier_id, target_machine, low, midpoint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_site_key_is_less(
+    left: BuildSiteKeyRow,
+    right: BuildSiteKeyRow
+) -> bool {
+    match left.owner_arena_index < right.owner_arena_index {
+        true -> true,
+        false ->
+            match left.owner_arena_index > right.owner_arena_index {
+                true -> false,
+                false ->
+                    match left.owner_generation < right.owner_generation {
+                        true -> true,
+                        false ->
+                            match left.owner_generation > right.owner_generation {
+                                true -> false,
+                                false ->
+                                    match left.expression_arena_index < right.expression_arena_index {
+                                        true -> true,
+                                        false ->
+                                            (left.expression_arena_index == right.expression_arena_index && left.expression_generation < right.expression_generation)
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine build_site_key_equals(
+    left: BuildSiteKeyRow,
+    right: BuildSiteKeyRow
+) -> bool {
+    left.owner_arena_index == right.owner_arena_index && left.owner_generation == right.owner_generation && left.expression_arena_index == right.expression_arena_index
+        && left.expression_generation == right.expression_generation
+}
+
+// Mirrors questions.rs::Questions::retain_build_sites sorting and duplicate check.
+public machine verify_build_sites_unique(
+    sites: @mutable [BuildSiteKeyRow],
+    site_count: u64
+) -> u32
+    terminates?
+{
+    sort_sites(sites, site_count, 1u64);
+    transition has_duplicate_key(sites, site_count, 1u64) {
+        true -> QUESTIONS_ERR_DUPLICATE_BUILD_SITE,
+        false -> QUESTIONS_OK
+    }
+
+    machine shift_site(
+        buffer: @mutable [BuildSiteKeyRow],
+        insert_slot: u64,
+        candidate: BuildSiteKeyRow
+    )
+        terminates?
+    {
+        transition insert_slot == 0u64 {
+            true -> {
+                transition 0u64 < buffer.length {
+                    true -> {
+                        buffer[0u64] = candidate;
+                    },
+                    false -> {
+                    }
+                }
+            },
+            false -> {
+                let previous_slot: u64 = insert_slot - 1u64;
+                transition previous_slot < buffer.length && insert_slot < buffer.length {
+                    false -> {
+                    },
+                    true -> {
+                        let previous: BuildSiteKeyRow = buffer[previous_slot];
+                        transition build_site_key_is_less(candidate, previous) {
+                            true -> {
+                                buffer[insert_slot] = previous;
+                                shift_site(buffer, previous_slot, candidate)
+                            },
+                            false -> {
+                                buffer[insert_slot] = candidate;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine sort_sites(
+        buffer: @mutable [BuildSiteKeyRow],
+        limit: u64,
+        sort_index: u64
+    )
+        terminates?
+    {
+        transition sort_index >= limit || sort_index >= buffer.length {
+            true -> {
+            },
+            false -> {
+                let candidate: BuildSiteKeyRow = buffer[sort_index];
+                shift_site(buffer, sort_index, candidate);
+                sort_sites(buffer, limit, sort_index +% 1u64)
+            }
+        }
+    }
+
+    machine has_duplicate_key(
+        buffer: @[BuildSiteKeyRow],
+        limit: u64,
+        pair_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition pair_index == 0u64 || pair_index >= limit || pair_index >= buffer.length {
+            true -> false,
+            false -> {
+                let previous_index: u64 = pair_index - 1u64;
+                transition build_site_key_equals(buffer[previous_index], buffer[pair_index]) {
+                    true -> true,
+                    false -> has_duplicate_key(buffer, limit, pair_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors questions.rs::retain_physical_joins head ordering check.
+public machine verify_heads_in_block_order(
+    heads: @[MachineHeadRow]
+) -> u32
+    terminates?
+{
+    check_order(heads, 1u64)
+
+    machine check_order(
+        rows: @[MachineHeadRow],
+        head_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition head_index == 0u64 || head_index >= rows.length {
+            true -> QUESTIONS_OK,
+            false -> {
+                let previous_index: u64 = head_index - 1u64;
+                transition rows[previous_index].block_id >= rows[head_index].block_id {
+                    true -> QUESTIONS_ERR_HEADS_NOT_IN_BLOCK_ORDER,
+                    false -> check_order(rows, head_index +% 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors questions.rs::retain_physical_joins SelectMachine construction lookup.
+public machine lookup_unique_construction(
+    sorted_constructions: @[ConstructionOccurrenceRow],
+    machine_id: u32,
+    operation_id: u32
+) -> ConstructionLookupResult
+    terminates?
+{
+    let start_index: u64 = lower_bound(sorted_constructions, machine_id, operation_id, 0u64, sorted_constructions.length);
+    transition start_index >= sorted_constructions.length {
+        true -> ConstructionLookupResult {
+                status: QUESTIONS_ERR_CONSTRUCTION_MISSING,
+                owner_symbol: QUESTION_ABSENT,
+                expression_id: QUESTION_ABSENT
+            },
+        false -> {
+            let first: ConstructionOccurrenceRow = sorted_constructions[start_index];
+            let first_matches: bool = first.machine_id == machine_id && first.operation_id == operation_id;
+            transition first_matches == false {
+                true -> ConstructionLookupResult {
+                        status: QUESTIONS_ERR_CONSTRUCTION_MISSING,
+                        owner_symbol: QUESTION_ABSENT,
+                        expression_id: QUESTION_ABSENT
+                    },
+                false -> {
+                    let next_index: u64 = start_index +% 1u64;
+                    let has_duplicate: bool = match next_index < sorted_constructions.length {
+                        false -> false,
+                        true -> {
+                            let second: ConstructionOccurrenceRow = sorted_constructions[next_index];
+                            second.machine_id == machine_id && second.operation_id == operation_id
+                        }
+                    };
+                    transition has_duplicate {
+                        true ->
+                            ConstructionLookupResult {
+                                status: QUESTIONS_ERR_CONSTRUCTION_COMPETING,
+                                owner_symbol: QUESTION_ABSENT,
+                                expression_id: QUESTION_ABSENT
+                            },
+                        false -> ConstructionLookupResult {
+                                status: QUESTIONS_OK,
+                                owner_symbol: first.owner_symbol,
+                                expression_id: first.expression_id
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound(
+        rows: @[ConstructionOccurrenceRow],
+        target_machine: u32,
+        target_operation: u32,
+        low: u64,
+        high: u64
+    ) -> u64
+        terminates?
+    {
+        transition low >= high {
+            true -> low,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= rows.length {
+                    true -> low,
+                    false -> {
+                        let row: ConstructionOccurrenceRow = rows[midpoint];
+                        transition call_origin_key_is_less(row.machine_id, row.operation_id, target_machine, target_operation) {
+                            true -> lower_bound(rows, target_machine, target_operation, midpoint +% 1u64, high),
+                            false -> lower_bound(rows, target_machine, target_operation, low, midpoint)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors questions.rs::retain_physical_joins folded call successor-edge and head matching.
+public machine match_folded_call_head(
+    sorted_successors: @[SuccessorEdgeRow],
+    sorted_heads: @[MachineHeadRow],
+    folded_edge_id: u32
+) -> FoldedCallMatchResult
+    terminates?
+{
+    let head_block_id: u32 = find_successor(sorted_successors, folded_edge_id, 0u64, sorted_successors.length);
+    transition head_block_id == QUESTION_ABSENT {
+        true -> FoldedCallMatchResult {
+                matched: false,
+                target_head_block_id: QUESTION_ABSENT,
+                original_machine_id: QUESTION_ABSENT
+            },
+        false -> {
+            let original_machine: u32 = find_head(sorted_heads, head_block_id, 0u64, sorted_heads.length);
+            transition original_machine == QUESTION_ABSENT {
+                true -> FoldedCallMatchResult {
+                        matched: false,
+                        target_head_block_id: head_block_id,
+                        original_machine_id: QUESTION_ABSENT
+                    },
+                false -> FoldedCallMatchResult {
+                        matched: true,
+                        target_head_block_id: head_block_id,
+                        original_machine_id: original_machine
+                    }
+            }
+        }
+    }
+
+    machine find_successor(
+        edges: @[SuccessorEdgeRow],
+        target_edge: u32,
+        low: u64,
+        high: u64
+    ) -> u32
+        terminates?
+    {
+        transition low >= high {
+            true -> QUESTION_ABSENT,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= edges.length {
+                    true -> QUESTION_ABSENT,
+                    false -> {
+                        let row: SuccessorEdgeRow = edges[midpoint];
+                        transition row.edge_id == target_edge {
+                            true -> row.target_block_id,
+                            false -> {
+                                transition row.edge_id < target_edge {
+                                    true -> find_successor(edges, target_edge, midpoint +% 1u64, high),
+                                    false -> find_successor(edges, target_edge, low, midpoint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_head(
+        heads: @[MachineHeadRow],
+        target_block: u32,
+        low: u64,
+        high: u64
+    ) -> u32
+        terminates?
+    {
+        transition low >= high {
+            true -> QUESTION_ABSENT,
+            false -> {
+                let midpoint: u64 = low + ((high - low) / 2u64);
+                transition midpoint >= heads.length {
+                    true -> QUESTION_ABSENT,
+                    false -> {
+                        let row: MachineHeadRow = heads[midpoint];
+                        transition row.block_id == target_block {
+                            true -> row.original_machine_id,
+                            false -> {
+                                transition row.block_id < target_block {
+                                    true -> find_head(heads, target_block, midpoint +% 1u64, high),
+                                    false -> find_head(heads, target_block, low, midpoint)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

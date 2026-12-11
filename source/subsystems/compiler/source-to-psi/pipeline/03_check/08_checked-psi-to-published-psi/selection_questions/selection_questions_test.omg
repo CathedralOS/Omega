@@ -1,0 +1,494 @@
+use declarations.omg;
+use questions.omg;
+
+public trait Stage08SelectionQuestionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_dictionary_symbol_written_origin_and_callable_dedup()
+    satisfies Stage08SelectionQuestionsTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(|declarations|::resolve_selection_purpose(true, true, 100u64, true, 100u64), |declarations|::PURPOSE_BUILD);
+    assert_equal_u32(|declarations|::resolve_selection_purpose(true, true, 100u64, true, 200u64), |declarations|::PURPOSE_PRODUCT);
+
+    mutable nodes: [|declarations|::SymbolNodeRow; 5];
+    // Slot 0: authored parameter (arena_index 10).
+    nodes[0u64] = |declarations|::SymbolNodeRow {
+        is_valid: true,
+        arena_index: 10u32,
+        generation: 1u32,
+        kind: |declarations|::SYMBOL_KIND_PARAMETER,
+        parent_slot: 2u32,
+        generated_from_slot: |declarations|::ABSENT_SLOT,
+        is_emitted: false,
+        is_proof_parameter: false,
+        purpose: |declarations|::PURPOSE_PRODUCT,
+        unique_entry_machine_slot: |declarations|::ABSENT_SLOT,
+        has_competing_machine_entries: false,
+        callable_lexical_parent_slot: |declarations|::ABSENT_SLOT,
+        callable_parent_ambiguous: false,
+        conformance_owner_slot: |declarations|::ABSENT_SLOT,
+        application_template_slot: |declarations|::ABSENT_SLOT,
+        closed_requirement_template_slot: |declarations|::ABSENT_SLOT,
+        machine_state_start: 0u32,
+        machine_state_count: 0u32
+    };
+    // Slot 1: copied parameter pointing back to slot 0 (arena_index 20 > 10).
+    nodes[1u64] = nodes[0u64];
+    nodes[1u64].arena_index = 20u32;
+    nodes[1u64].generated_from_slot = 0u32;
+    // Slot 2: emitted machine.
+    nodes[2u64] = nodes[0u64];
+    nodes[2u64].arena_index = 5u32;
+    nodes[2u64].kind = |declarations|::SYMBOL_KIND_OTHER;
+    nodes[2u64].parent_slot = |declarations|::ABSENT_SLOT;
+    nodes[2u64].is_emitted = true;
+    // Slot 3: entry state aliasing emitted machine 2.
+    nodes[3u64] = nodes[0u64];
+    nodes[3u64].arena_index = 6u32;
+    nodes[3u64].kind = |declarations|::SYMBOL_KIND_STATE;
+    nodes[3u64].unique_entry_machine_slot = 2u32;
+    // Slot 4: entry state with competing registered machine entries.
+    nodes[4u64] = nodes[3u64];
+    nodes[4u64].unique_entry_machine_slot = |declarations|::ABSENT_SLOT;
+    nodes[4u64].has_competing_machine_entries = true;
+
+    let copied_param_resolved: |declarations|::SymbolResolutionResult = |declarations|::resolve_dictionary_symbol(@nodes[..], 1u32);
+    assert_equal_u32(copied_param_resolved.status, |declarations|::DECL_OK);
+    assert_equal_u32(copied_param_resolved.resolved_slot, 0u32);
+
+    let entry_state_resolved: |declarations|::SymbolResolutionResult = |declarations|::resolve_dictionary_symbol(@nodes[..], 3u32);
+    assert_equal_u32(entry_state_resolved.status, |declarations|::DECL_OK);
+    assert_equal_u32(entry_state_resolved.resolved_slot, 2u32);
+
+    let competing_state: |declarations|::SymbolResolutionResult = |declarations|::resolve_dictionary_symbol(@nodes[..], 4u32);
+    assert_equal_u32(competing_state.status, |declarations|::DECL_ERR_COMPETING_MACHINE_ENTRIES);
+
+    // Callable deduplication: matching evidence reuses ID; competing evidence refuses.
+    mutable callables: [|declarations|::CallableDeclarationEntry; 2];
+    callables[0u64] = |declarations|::CallableDeclarationEntry {
+        purpose: |declarations|::PURPOSE_BUILD,
+        identity_hash: 500u64,
+        declaration_id: 7u32,
+        source_span_hash: 11u64,
+        declaration_digest: 22u64
+    };
+    callables[1u64] = |declarations|::CallableDeclarationEntry {
+        purpose: |declarations|::PURPOSE_PRODUCT,
+        identity_hash: 900u64,
+        declaration_id: 9u32,
+        source_span_hash: 33u64,
+        declaration_digest: 44u64
+    };
+    let dedup_hit: |declarations|::CallableDedupResult = |declarations|::dedup_callable_declaration(
+        @callables[..],
+        |declarations|::PURPOSE_BUILD,
+        500u64,
+        11u64,
+        22u64
+    );
+    assert_equal_u32(dedup_hit.status, |declarations|::DECL_OK);
+    assert_true(dedup_hit.is_existing);
+    assert_equal_u32(dedup_hit.declaration_id, 7u32);
+
+    let dedup_conflict: |declarations|::CallableDedupResult = |declarations|::dedup_callable_declaration(
+        @callables[..],
+        |declarations|::PURPOSE_BUILD,
+        500u64,
+        12u64,
+        22u64
+    );
+    assert_equal_u32(dedup_conflict.status, |declarations|::DECL_ERR_COMPETING_CALLABLE_EVIDENCE);
+}
+
+public machine test_local_binding_visibility_and_package_witness_scopes()
+    satisfies Stage08SelectionQuestionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|declarations|::SymbolNodeRow; 6];
+    // Slot 0: machine owning state 1.
+    nodes[0u64] = |declarations|::SymbolNodeRow {
+        is_valid: true,
+        arena_index: 1u32,
+        generation: 1u32,
+        kind: |declarations|::SYMBOL_KIND_OTHER,
+        parent_slot: |declarations|::ABSENT_SLOT,
+        generated_from_slot: |declarations|::ABSENT_SLOT,
+        is_emitted: true,
+        is_proof_parameter: false,
+        purpose: |declarations|::PURPOSE_PRODUCT,
+        unique_entry_machine_slot: |declarations|::ABSENT_SLOT,
+        has_competing_machine_entries: false,
+        callable_lexical_parent_slot: |declarations|::ABSENT_SLOT,
+        callable_parent_ambiguous: false,
+        conformance_owner_slot: |declarations|::ABSENT_SLOT,
+        application_template_slot: |declarations|::ABSENT_SLOT,
+        closed_requirement_template_slot: |declarations|::ABSENT_SLOT,
+        machine_state_start: 0u32,
+        machine_state_count: 1u32
+    };
+    // Slot 1: state owned by machine 0.
+    nodes[1u64] = nodes[0u64];
+    nodes[1u64].arena_index = 2u32;
+    nodes[1u64].kind = |declarations|::SYMBOL_KIND_STATE;
+    nodes[1u64].parent_slot = 0u32;
+    nodes[1u64].machine_state_count = 0u32;
+    // Slot 2: parameter carrying opened package, owned by state 1.
+    nodes[2u64] = nodes[1u64];
+    nodes[2u64].arena_index = 3u32;
+    nodes[2u64].kind = |declarations|::SYMBOL_KIND_PARAMETER;
+    nodes[2u64].parent_slot = 1u32;
+    // Slot 3: opened package type witness whose parent is parameter 2.
+    nodes[3u64] = nodes[1u64];
+    nodes[3u64].arena_index = 4u32;
+    nodes[3u64].kind = |declarations|::SYMBOL_KIND_TYPE_PARAMETER;
+    nodes[3u64].parent_slot = 2u32;
+    // Slot 4: sibling machine (does NOT own state 1).
+    nodes[4u64] = nodes[0u64];
+    nodes[4u64].arena_index = 5u32;
+    nodes[4u64].machine_state_count = 0u32;
+    // Slot 5: callable contract with captured package binding (state 1, witness 3).
+    nodes[5u64] = nodes[4u64];
+    nodes[5u64].arena_index = 6u32;
+    nodes[5u64].kind = |declarations|::SYMBOL_KIND_CALLABLE_CONTRACT;
+    nodes[5u64].callable_lexical_parent_slot = 4u32;
+
+    mutable machine_state_slots: [u32; 1];
+    machine_state_slots[0u64] = 1u32;
+
+    mutable witness_scopes: [|declarations|::PackageWitnessScopeRow; 1];
+    witness_scopes[0u64] = |declarations|::PackageWitnessScopeRow {
+        declared_owner_slot: 2u32,
+        witness_symbol_slot: 3u32,
+        opening_state_slot: 1u32
+    };
+
+    mutable package_bindings: [|declarations|::PackageBindingPair; 1];
+    package_bindings[0u64] = |declarations|::PackageBindingPair {
+        lexical_owner_slot: 5u32,
+        scope_owner_slot: 1u32,
+        witness_symbol_slot: 3u32
+    };
+
+    mutable scope_scratch: [u32; 16];
+
+    // Machine 0 owns state 1, so witness 3 is visible to machine 0 via scoped witness lookup.
+    let visible_in_owner: |declarations|::LocalBindingResult = |declarations|::verify_local_binding_visibility(
+        @nodes[..],
+        @machine_state_slots[..],
+        @witness_scopes[..],
+        @package_bindings[..],
+        0u32,
+        3u32,
+        2u32,
+        @mutable scope_scratch[..]
+    );
+    assert_equal_u32(visible_in_owner.status, |declarations|::DECL_OK);
+    assert_equal_u32(visible_in_owner.binding_kind, |declarations|::BINDING_KIND_TYPE);
+    assert_equal_u32(visible_in_owner.resolved_scope_owner_slot, 1u32);
+
+    // Sibling machine 4 cannot see witness 3.
+    let refused_in_sibling: |declarations|::LocalBindingResult = |declarations|::verify_local_binding_visibility(
+        @nodes[..],
+        @machine_state_slots[..],
+        @witness_scopes[..],
+        @package_bindings[..],
+        4u32,
+        3u32,
+        2u32,
+        @mutable scope_scratch[..]
+    );
+    assert_equal_u32(refused_in_sibling.status, |declarations|::DECL_ERR_OUTSIDE_LEXICAL_CONTEXT);
+
+    // Callable contract 5 sees witness 3 through its captured package_bindings fallback.
+    let visible_via_package_binding: |declarations|::LocalBindingResult = |declarations|::verify_local_binding_visibility(
+        @nodes[..],
+        @machine_state_slots[..],
+        @witness_scopes[..],
+        @package_bindings[..],
+        5u32,
+        3u32,
+        2u32,
+        @mutable scope_scratch[..]
+    );
+    assert_equal_u32(visible_via_package_binding.status, |declarations|::DECL_OK);
+
+    // Symbol reference classification: ValueDependency -> LocalBinding; DeclarationDescription -> Declaration.
+    let as_value_dep: |declarations|::SymbolReferenceClassification = |declarations|::classify_symbol_reference(
+        true,
+        false,
+        false,
+        0u32,
+        nodes[2u64],
+        |declarations|::ARG_ROLE_VALUE_DEPENDENCY
+    );
+    assert_equal_u32(as_value_dep.reference_class, |declarations|::REF_CLASS_LOCAL_BINDING);
+
+    let as_description: |declarations|::SymbolReferenceClassification = |declarations|::classify_symbol_reference(
+        true,
+        false,
+        false,
+        0u32,
+        nodes[2u64],
+        |declarations|::ARG_ROLE_DECLARATION_DESCRIPTION
+    );
+    assert_equal_u32(as_description.reference_class, |declarations|::REF_CLASS_DECLARATION);
+}
+
+public machine test_requirement_selections_call_origins_and_consent()
+    satisfies Stage08SelectionQuestionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|questions|::RequirementSelectionEntry; 3];
+    entries[0u64] = |questions|::RequirementSelectionEntry {
+        caller_machine_id: 4u32,
+        required_contract_id: 2u32,
+        implementation_machine_id: 9u32,
+        selection_digest: 777u64
+    };
+    entries[1u64] = |questions|::RequirementSelectionEntry {
+        caller_machine_id: 1u32,
+        required_contract_id: 1u32,
+        implementation_machine_id: 5u32,
+        selection_digest: 555u64
+    };
+    entries[2u64] = entries[0u64];
+
+    let built: |questions|::RequirementTableBuildResult = |questions|::build_requirement_selections(@mutable entries[..], 3u64);
+    assert_equal_u32(built.status, |questions|::QUESTIONS_OK);
+    assert_equal_u64(built.unique_entry_count, 2u64);
+    assert_equal_u64(|questions|::lookup_requirement_selection(@entries[..], built.unique_entry_count, 4u32, 2u32, 9u32), 777u64);
+
+    // Competing digest on equal key must refuse.
+    entries[2u64] = entries[1u64];
+    entries[2u64].selection_digest = 999u64;
+    let competing: |questions|::RequirementTableBuildResult = |questions|::build_requirement_selections(@mutable entries[..], 3u64);
+    assert_equal_u32(competing.status, |questions|::QUESTIONS_ERR_COMPETING_REQUIREMENT_SELECTION);
+
+    // Call origin lookup: unique hits, competing refuses.
+    mutable call_origins: [|questions|::CallOriginRow; 3];
+    call_origins[0u64] = |questions|::CallOriginRow {
+        machine_id: 1u32,
+        site_id: 3u32,
+        owner_symbol: 10u32,
+        source_node_id: 20u32
+    };
+    call_origins[1u64] = |questions|::CallOriginRow {
+        machine_id: 2u32,
+        site_id: 4u32,
+        owner_symbol: 11u32,
+        source_node_id: 21u32
+    };
+    call_origins[2u64] = |questions|::CallOriginRow {
+        machine_id: 2u32,
+        site_id: 4u32,
+        owner_symbol: 12u32,
+        source_node_id: 22u32
+    };
+
+    let origin_ok: |questions|::CallOriginLookupResult = |questions|::lookup_call_origin(@call_origins[..], 1u32, 3u32);
+    assert_equal_u32(origin_ok.status, |questions|::QUESTIONS_OK);
+    assert_equal_u32(origin_ok.owner_symbol, 10u32);
+
+    let origin_competing: |questions|::CallOriginLookupResult = |questions|::lookup_call_origin(@call_origins[..], 2u32, 4u32);
+    assert_equal_u32(origin_competing.status, |questions|::QUESTIONS_ERR_CALL_ORIGIN_COMPETING);
+
+    // Consent routing across Build UnownedUser, supplied Product library, and inert ProductDesignation.
+    mutable consent_rows: [|questions|::ConsentQuestionRow; 3];
+    consent_rows[0u64] = |questions|::ConsentQuestionRow {
+        question_id: 101u32,
+        requester_custody: |questions|::CUSTODY_UNOWNED_USER,
+        requester_purpose: |questions|::SELECTION_PURPOSE_BUILD,
+        requester_span_id: 1u32,
+        question_purpose: |questions|::SELECTION_PURPOSE_BUILD,
+        question_role: |questions|::ROLE_OTHER,
+        selected_ref_kind: |questions|::SELECTED_REF_DECLARATION,
+        selected_custody: |questions|::CUSTODY_PACKAGE,
+        selected_purpose: |questions|::SELECTION_PURPOSE_PRODUCT,
+        selected_span_id: 2u32,
+        allows_selection_for_pair: false,
+        allows_supplied_library_for_pair: true
+    };
+    consent_rows[1u64] = |questions|::ConsentQuestionRow {
+        question_id: 102u32,
+        requester_custody: |questions|::CUSTODY_UNOWNED_USER,
+        requester_purpose: |questions|::SELECTION_PURPOSE_BUILD,
+        requester_span_id: 1u32,
+        question_purpose: |questions|::SELECTION_PURPOSE_PRODUCT,
+        question_role: |questions|::ROLE_PRODUCT_DESIGNATION,
+        selected_ref_kind: |questions|::SELECTED_REF_PRODUCT_INPUT,
+        selected_custody: |questions|::CUSTODY_PACKAGE,
+        selected_purpose: |questions|::SELECTION_PURPOSE_PRODUCT,
+        selected_span_id: 2u32,
+        allows_selection_for_pair: true,
+        allows_supplied_library_for_pair: false
+    };
+    consent_rows[2u64] = |questions|::ConsentQuestionRow {
+        question_id: 103u32,
+        requester_custody: |questions|::CUSTODY_PACKAGE,
+        requester_purpose: |questions|::SELECTION_PURPOSE_PRODUCT,
+        requester_span_id: 3u32,
+        question_purpose: |questions|::SELECTION_PURPOSE_PRODUCT,
+        question_role: |questions|::ROLE_OTHER,
+        selected_ref_kind: |questions|::SELECTED_REF_DECLARATION,
+        selected_custody: |questions|::CUSTODY_PACKAGE,
+        selected_purpose: |questions|::SELECTION_PURPOSE_PRODUCT,
+        selected_span_id: 4u32,
+        allows_selection_for_pair: true,
+        allows_supplied_library_for_pair: true
+    };
+    mutable admitted_ids: [u32; 4];
+    let consent_result: |questions|::ConsentCollectionResult = |questions|::collect_invocation_consent(true, true, @consent_rows[..], @mutable admitted_ids[..]);
+    assert_equal_u32(consent_result.status, |questions|::QUESTIONS_OK);
+    assert_equal_u64(consent_result.admitted_count, 2u64);
+    assert_equal_u32(admitted_ids[0u64], 101u32);
+    assert_equal_u32(admitted_ids[1u64], 102u32);
+}
+
+public machine test_cleanup_bindings_build_sites_and_physical_joins()
+    satisfies Stage08SelectionQuestionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable published_questions: [|questions|::PublishedQuestionKeyRow; 2];
+    published_questions[0u64] = |questions|::PublishedQuestionKeyRow {
+        lexical_owner_id: 10u32,
+        authored_occurrence_ordinal: 1u32,
+        selected_declaration_id: 30u32,
+        question_id: 501u32
+    };
+    published_questions[1u64] = |questions|::PublishedQuestionKeyRow {
+        lexical_owner_id: 20u32,
+        authored_occurrence_ordinal: 2u32,
+        selected_declaration_id: 40u32,
+        question_id: 502u32
+    };
+
+    mutable cleanup_requests: [|questions|::CleanupCarrierRequest; 2];
+    cleanup_requests[0u64] = |questions|::CleanupCarrierRequest {
+        carrier_structural_type_id: 8u32,
+        author_declaration_id: 20u32,
+        authored_occurrence_ordinal: 2u32,
+        selected_declaration_id: 40u32,
+        target_machine_id: 77u32
+    };
+    cleanup_requests[1u64] = |questions|::CleanupCarrierRequest {
+        carrier_structural_type_id: 3u32,
+        author_declaration_id: 10u32,
+        authored_occurrence_ordinal: 1u32,
+        selected_declaration_id: 30u32,
+        target_machine_id: 66u32
+    };
+    mutable bindings_out: [|questions|::CleanupBindingRow; 4];
+    let cleanup_result: |questions|::CleanupBindingsResult = |questions|::build_cleanup_bindings(
+        @published_questions[..],
+        @cleanup_requests[..],
+        @mutable bindings_out[..]
+    );
+    assert_equal_u32(cleanup_result.status, |questions|::QUESTIONS_OK);
+    assert_equal_u64(cleanup_result.binding_count, 2u64);
+    assert_equal_u32(|questions|::verify_cleanup_action(@bindings_out[..], cleanup_result.binding_count, 8u32, 77u32), |questions|::QUESTIONS_OK);
+    assert_equal_u32(
+        |questions|::verify_cleanup_action(@bindings_out[..], cleanup_result.binding_count, 8u32, 99u32),
+        |questions|::QUESTIONS_ERR_CLEANUP_TARGET_CHANGED
+    );
+
+    // Build-site uniqueness: distinct keys succeed; duplicate key refuses.
+    mutable build_sites: [|questions|::BuildSiteKeyRow; 2];
+    build_sites[0u64] = |questions|::BuildSiteKeyRow {
+        owner_arena_index: 5u32,
+        owner_generation: 1u32,
+        expression_arena_index: 9u32,
+        expression_generation: 1u32,
+        machine_id: 1u32,
+        operation_id: 2u32,
+        boundary_id: 3u32
+    };
+    build_sites[1u64] = |questions|::BuildSiteKeyRow {
+        owner_arena_index: 2u32,
+        owner_generation: 1u32,
+        expression_arena_index: 4u32,
+        expression_generation: 1u32,
+        machine_id: 1u32,
+        operation_id: 3u32,
+        boundary_id: 3u32
+    };
+    assert_equal_u32(|questions|::verify_build_sites_unique(@mutable build_sites[..], 2u64), |questions|::QUESTIONS_OK);
+    build_sites[1u64] = build_sites[0u64];
+    assert_equal_u32(|questions|::verify_build_sites_unique(@mutable build_sites[..], 2u64), |questions|::QUESTIONS_ERR_DUPLICATE_BUILD_SITE);
+
+    // Physical heads order, SelectMachine construction lookup, and folded call matching.
+    mutable heads: [|questions|::MachineHeadRow; 2];
+    heads[0u64] = |questions|::MachineHeadRow { block_id: 2u32, original_machine_id: 14u32 };
+    heads[1u64] = |questions|::MachineHeadRow { block_id: 5u32, original_machine_id: 19u32 };
+    assert_equal_u32(|questions|::verify_heads_in_block_order(@heads[..]), |questions|::QUESTIONS_OK);
+
+    mutable successors: [|questions|::SuccessorEdgeRow; 2];
+    successors[0u64] = |questions|::SuccessorEdgeRow { edge_id: 10u32, target_block_id: 2u32 };
+    successors[1u64] = |questions|::SuccessorEdgeRow { edge_id: 15u32, target_block_id: 5u32 };
+    let folded_match: |questions|::FoldedCallMatchResult = |questions|::match_folded_call_head(@successors[..], @heads[..], 15u32);
+    assert_true(folded_match.matched);
+    assert_equal_u32(folded_match.target_head_block_id, 5u32);
+    assert_equal_u32(folded_match.original_machine_id, 19u32);
+
+    mutable constructions: [|questions|::ConstructionOccurrenceRow; 1];
+    constructions[0u64] = |questions|::ConstructionOccurrenceRow {
+        machine_id: 1u32,
+        operation_id: 7u32,
+        owner_symbol: 42u32,
+        expression_id: 88u32
+    };
+    let construction_ok: |questions|::ConstructionLookupResult = |questions|::lookup_unique_construction(@constructions[..], 1u32, 7u32);
+    assert_equal_u32(construction_ok.status, |questions|::QUESTIONS_OK);
+    assert_equal_u32(construction_ok.expression_id, 88u32);
+}
