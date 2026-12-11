@@ -340,31 +340,31 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
 
     // The cursor starts on a grammar token. Trivia may separate every later pair.
     #[inline]
-    fn peek_semantic_index(&self, index: usize) -> Option<u32> {
-        let mut cursor = self.start;
-        if cursor >= self.end {
+    fn peek_semantic_index(&self, lookahead_offset: usize) -> Option<u32> {
+        let mut token_index = self.start;
+        if token_index >= self.end {
             return None;
         }
         match self.stream {
             TokenSource::Compact(compact) => {
                 let kinds = compact.kinds;
-                for _ in 0..index {
-                    cursor = skip_trivia_compact(kinds, cursor + 1, self.end);
-                    if cursor >= self.end {
+                for _ in 0..lookahead_offset {
+                    token_index = skip_trivia_compact(kinds, token_index + 1, self.end);
+                    if token_index >= self.end {
                         return None;
                     }
                 }
-                Some(cursor)
+                Some(token_index)
             }
             TokenSource::Legacy(stream) => {
                 let tokens = stream.as_slice();
-                for _ in 0..index {
-                    cursor = skip_trivia_legacy(tokens, cursor + 1, self.end);
-                    if cursor >= self.end {
+                for _ in 0..lookahead_offset {
+                    token_index = skip_trivia_legacy(tokens, token_index + 1, self.end);
+                    if token_index >= self.end {
                         return None;
                     }
                 }
-                Some(cursor)
+                Some(token_index)
             }
         }
     }
@@ -582,32 +582,34 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
     }
 
     pub(crate) fn leading_paren_group_has_top_level_comma(&self) -> bool {
-        let mut paren = 0usize;
-        let mut bracket = 0usize;
-        let mut brace = 0usize;
+        let mut paren_depth = 0usize;
+        let mut bracket_depth = 0usize;
+        let mut brace_depth = 0usize;
         match self.stream {
             TokenSource::Compact(compact) => {
-                const LP: u8 = encode_punctuation_code(PunctuationKind::LeftParen);
-                const RP: u8 = encode_punctuation_code(PunctuationKind::RightParen);
-                const LB: u8 = encode_punctuation_code(PunctuationKind::LeftBracket);
-                const RB: u8 = encode_punctuation_code(PunctuationKind::RightBracket);
-                const LBR: u8 = encode_punctuation_code(PunctuationKind::LeftBrace);
-                const RBR: u8 = encode_punctuation_code(PunctuationKind::RightBrace);
+                const LEFT_PAREN: u8 = encode_punctuation_code(PunctuationKind::LeftParen);
+                const RIGHT_PAREN: u8 = encode_punctuation_code(PunctuationKind::RightParen);
+                const LEFT_BRACKET: u8 = encode_punctuation_code(PunctuationKind::LeftBracket);
+                const RIGHT_BRACKET: u8 = encode_punctuation_code(PunctuationKind::RightBracket);
+                const LEFT_BRACE: u8 = encode_punctuation_code(PunctuationKind::LeftBrace);
+                const RIGHT_BRACE: u8 = encode_punctuation_code(PunctuationKind::RightBrace);
                 const COMMA: u8 = encode_punctuation_code(PunctuationKind::Comma);
                 for &code in &compact.kinds[self.start as usize..self.end as usize] {
                     match code {
-                        LP => paren += 1,
-                        RP => {
-                            paren = paren.saturating_sub(1);
-                            if paren == 0 {
+                        LEFT_PAREN => paren_depth += 1,
+                        RIGHT_PAREN => {
+                            paren_depth = paren_depth.saturating_sub(1);
+                            if paren_depth == 0 {
                                 return false;
                             }
                         }
-                        LB => bracket += 1,
-                        RB => bracket = bracket.saturating_sub(1),
-                        LBR => brace += 1,
-                        RBR => brace = brace.saturating_sub(1),
-                        COMMA if paren == 1 && bracket == 0 && brace == 0 => return true,
+                        LEFT_BRACKET => bracket_depth += 1,
+                        RIGHT_BRACKET => bracket_depth = bracket_depth.saturating_sub(1),
+                        LEFT_BRACE => brace_depth += 1,
+                        RIGHT_BRACE => brace_depth = brace_depth.saturating_sub(1),
+                        COMMA if paren_depth == 1 && bracket_depth == 0 && brace_depth == 0 => {
+                            return true;
+                        }
                         _ => {}
                     }
                 }
@@ -615,19 +617,23 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             TokenSource::Legacy(stream) => {
                 for token in &stream.as_slice()[self.start as usize..self.end as usize] {
                     match token.punctuation() {
-                        Some(PunctuationKind::LeftParen) => paren += 1,
+                        Some(PunctuationKind::LeftParen) => paren_depth += 1,
                         Some(PunctuationKind::RightParen) => {
-                            paren = paren.saturating_sub(1);
-                            if paren == 0 {
+                            paren_depth = paren_depth.saturating_sub(1);
+                            if paren_depth == 0 {
                                 return false;
                             }
                         }
-                        Some(PunctuationKind::LeftBracket) => bracket += 1,
-                        Some(PunctuationKind::RightBracket) => bracket = bracket.saturating_sub(1),
-                        Some(PunctuationKind::LeftBrace) => brace += 1,
-                        Some(PunctuationKind::RightBrace) => brace = brace.saturating_sub(1),
+                        Some(PunctuationKind::LeftBracket) => bracket_depth += 1,
+                        Some(PunctuationKind::RightBracket) => {
+                            bracket_depth = bracket_depth.saturating_sub(1)
+                        }
+                        Some(PunctuationKind::LeftBrace) => brace_depth += 1,
+                        Some(PunctuationKind::RightBrace) => {
+                            brace_depth = brace_depth.saturating_sub(1)
+                        }
                         Some(PunctuationKind::Comma)
-                            if paren == 1 && bracket == 0 && brace == 0 =>
+                            if paren_depth == 1 && bracket_depth == 0 && brace_depth == 0 =>
                         {
                             return true;
                         }

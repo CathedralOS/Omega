@@ -54,13 +54,13 @@ pub(crate) const fn is_float_code(code: u8) -> bool {
 }
 
 #[inline(always)]
-pub(crate) const fn encode_keyword_code(kw: KeywordKind) -> u8 {
-    KEYWORD_BASE + encode_keyword(kw)
+pub(crate) const fn encode_keyword_code(keyword: KeywordKind) -> u8 {
+    KEYWORD_BASE + encode_keyword(keyword)
 }
 
 #[inline(always)]
-pub(crate) const fn encode_punctuation_code(p: PunctuationKind) -> u8 {
-    PUNCT_BASE + encode_punctuation(p)
+pub(crate) const fn encode_punctuation_code(punctuation: PunctuationKind) -> u8 {
+    PUNCT_BASE + encode_punctuation(punctuation)
 }
 
 #[inline(always)]
@@ -80,11 +80,11 @@ pub(crate) const fn decode_punctuation(code: u8) -> Option<PunctuationKind> {
 #[inline(always)]
 pub(crate) const fn decode_integer_literal_kind(code: u8) -> Option<IntegerLiteralKind> {
     if code >= INT_BASE && code < FLOAT_BASE {
-        let offset = code - INT_BASE;
+        let literal_flags = code - INT_BASE;
         Some(IntegerLiteralKind {
-            base: BASES[(offset >> 2) as usize],
-            empty_digits: (offset & 2) != 0,
-            has_suffix: (offset & 1) != 0,
+            base: BASES[(literal_flags >> 2) as usize],
+            empty_digits: (literal_flags & 2) != 0,
+            has_suffix: (literal_flags & 1) != 0,
         })
     } else {
         None
@@ -94,19 +94,19 @@ pub(crate) const fn decode_integer_literal_kind(code: u8) -> Option<IntegerLiter
 #[inline(always)]
 pub(crate) const fn decode_float_literal_kind(code: u8) -> Option<FloatLiteralKind> {
     if code >= FLOAT_BASE && code < FLOAT_BASE + 8 {
-        let offset = code - FLOAT_BASE;
+        let literal_flags = code - FLOAT_BASE;
         Some(FloatLiteralKind {
-            has_exponent: (offset & 4) != 0,
-            empty_exponent: (offset & 2) != 0,
-            has_suffix: (offset & 1) != 0,
+            has_exponent: (literal_flags & 4) != 0,
+            empty_exponent: (literal_flags & 2) != 0,
+            has_suffix: (literal_flags & 1) != 0,
         })
     } else {
         None
     }
 }
 
-const fn encode_keyword(kw: KeywordKind) -> u8 {
-    match kw {
+const fn encode_keyword(keyword: KeywordKind) -> u8 {
+    match keyword {
         KeywordKind::As => 0,
         KeywordKind::CallingConvention => 1,
         KeywordKind::Capability => 2,
@@ -138,8 +138,8 @@ const fn encode_keyword(kw: KeywordKind) -> u8 {
     }
 }
 
-const fn encode_punctuation(p: PunctuationKind) -> u8 {
-    match p {
+const fn encode_punctuation(punctuation: PunctuationKind) -> u8 {
+    match punctuation {
         PunctuationKind::PlusWrapping => 0,
         PunctuationKind::PlusSaturating => 1,
         PunctuationKind::PlusTrapping => 2,
