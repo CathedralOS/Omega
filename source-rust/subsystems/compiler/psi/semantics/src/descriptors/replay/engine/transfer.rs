@@ -553,32 +553,33 @@ impl<'a> Replay<'a> {
     }
 
     fn extend_payload_targets(
-        targets: &BTreeSet<DescriptorPayloadTarget>,
+        targets: &[DescriptorPayloadTarget],
         relative: &[DescriptorPathSegment],
-    ) -> BTreeSet<DescriptorPayloadTarget> {
+    ) -> super::super::contents_queries::PayloadTargetSet {
         if relative.is_empty() {
-            return targets.clone();
+            return targets.to_vec();
         }
-        targets
-            .iter()
-            .cloned()
-            .map(|mut target| {
-                match &mut target {
-                    DescriptorPayloadTarget::Storage { location, .. } => {
-                        location.path.extend_from_slice(relative);
-                    }
-                    DescriptorPayloadTarget::Incoming(query) => {
-                        query.steps.extend(
-                            relative
-                                .iter()
-                                .copied()
-                                .map(DescriptorContentsStep::Address),
-                        );
-                    }
+        let mut extended = targets.to_vec();
+        for target in &mut extended {
+            match target {
+                DescriptorPayloadTarget::Storage { location, .. } => {
+                    location.path.extend_from_slice(relative);
                 }
-                target
-            })
-            .collect()
+                DescriptorPayloadTarget::Incoming(query) => {
+                    query.steps.extend(
+                        relative
+                            .iter()
+                            .copied()
+                            .map(DescriptorContentsStep::Address),
+                    );
+                }
+            }
+        }
+        if extended.len() > 1 {
+            extended.sort();
+            extended.dedup();
+        }
+        extended
     }
 
     pub(super) fn transfer_states<'locations>(
@@ -739,7 +740,7 @@ impl<'a> Replay<'a> {
         };
         let mut assigned: Vec<(DescriptorLocation, Value)> =
             Vec::with_capacity(derivations.size_hint().0);
-        let mut target_replacements = BTreeMap::new();
+        let mut target_replacements = super::super::contents_queries::PayloadReplacementMap::new();
         let mut assigned_target_slots: Vec<(DescriptorLocation, Vec<DescriptorPathSegment>)> =
             Vec::new();
         let has_projection = position.is_some_and(|at| case_storage.has_projection_at(at));
@@ -1191,8 +1192,8 @@ impl<'a> Replay<'a> {
         writes: &Option<Vec<UnobservedWrite>>,
         reads: &DescriptorReadDepth<'_>,
         mut retire: impl FnMut(&DescriptorContentsQuery),
-    ) -> Option<BTreeMap<DescriptorPayloadTarget, Value>> {
-        let mut replacements = BTreeMap::new();
+    ) -> Option<super::super::contents_queries::PayloadReplacementMap> {
+        let mut replacements = super::super::contents_queries::PayloadReplacementMap::new();
         for write in writes.as_ref()? {
             let query = self.actual_contents(machine, call, write.parameter, &write.steps)?;
             if query.steps.last()
@@ -1223,7 +1224,8 @@ impl<'a> Replay<'a> {
                 if !inventory.unknown_contents.is_empty() {
                     let packet =
                         self.canonical_contents_packet(machine, before, &query.exact_location()?)?;
-                    replacements.insert(
+                    super::super::contents_queries::insert_replacement(
+                        &mut replacements,
                         DescriptorPayloadTarget::Storage {
                             location: packet,
                             completed: None,
@@ -1317,7 +1319,9 @@ impl<'a> Replay<'a> {
             super::super::case_flow::retire_location(after, result);
         }
         let mut replacements = match &summary.effects {
-            EffectObservations::Observed(_) => BTreeMap::new(),
+            EffectObservations::Observed(_) => {
+                super::super::contents_queries::PayloadReplacementMap::new()
+            }
             EffectObservations::Incomplete {
                 unobserved: writes, ..
             } => {
@@ -1334,7 +1338,7 @@ impl<'a> Replay<'a> {
                         );
                     })
                     .ok_or("cannot locate a write through a borrowed call argument")?;
-                if unknown.keys().any(|target| {
+                if unknown.iter().any(|(target, _)| {
                     matches!(
                         target,
                         DescriptorPayloadTarget::Storage {
@@ -1580,20 +1584,11 @@ impl<'a> Replay<'a> {
                         if use_direct_vec {
                             slot_updates.push((destination, incoming));
                         } else {
-                            match replacements.entry(DescriptorPayloadTarget::current(destination))
-                            {
-                                std::collections::btree_map::Entry::Vacant(slot) => {
-                                    slot.insert(incoming);
-                                }
-                                std::collections::btree_map::Entry::Occupied(mut slot) => {
-                                    match (slot.get_mut().as_mut(), incoming) {
-                                        (Some(existing), Some(incoming)) => {
-                                            existing.extend(incoming);
-                                        }
-                                        _ => *slot.get_mut() = None,
-                                    }
-                                }
-                            }
+                            super::super::contents_queries::merge_replacement_owned(
+                                &mut replacements,
+                                DescriptorPayloadTarget::current(destination),
+                                incoming,
+                            );
                         }
                         Ok::<(), ()>(())
                     },
@@ -1705,7 +1700,11 @@ impl<'a> Replay<'a> {
                 if use_direct_vec {
                     direct_overwrites.push((destination, value));
                 } else {
-                    replacements.insert(DescriptorPayloadTarget::current(destination), value);
+                    super::super::contents_queries::insert_replacement(
+                        &mut replacements,
+                        DescriptorPayloadTarget::current(destination),
+                        value,
+                    );
                 }
             }
             let unknown: std::borrow::Cow<'_, [Vec<DescriptorPathSegment>]> =
@@ -1727,7 +1726,11 @@ impl<'a> Replay<'a> {
                 if use_direct_vec {
                     direct_overwrites.push((destination, None));
                 } else {
-                    replacements.insert(DescriptorPayloadTarget::current(destination), None);
+                    super::super::contents_queries::insert_replacement(
+                        &mut replacements,
+                        DescriptorPayloadTarget::current(destination),
+                        None,
+                    );
                 }
             }
             if use_direct_vec {

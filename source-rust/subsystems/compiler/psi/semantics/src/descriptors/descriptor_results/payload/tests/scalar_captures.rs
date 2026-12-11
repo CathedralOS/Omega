@@ -937,7 +937,7 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
                 },
                 completed: Some((id, (block, 1))),
             })
-            .collect()
+            .collect::<Vec<_>>()
     );
     for (index, source) in [(0, 1), (1, 2)] {
         let ordinal = DescriptorContentsQuery {
@@ -969,7 +969,7 @@ fn stored_sequence_ordinals_keep_the_completed_constructor_cut() {
         .is_none(),
         "an internal constructor ordinal is not a proved source index"
     );
-    let mut replacements = BTreeMap::new();
+    let mut replacements = Vec::new();
     assert!(
         replay
             .contents_replacements(
