@@ -1,0 +1,71 @@
+use {omega}/language/core/memory/unsafe.omg as authority;
+use posix_loader.omg as loader;
+
+// libffi 8 on Linux x86-64 uses ABI 2 for the SysV C calling convention.
+const SYSV_X86_64_ABI: u32 = 2;
+
+boundary trait NativeFrameCall {
+    machine prepare(
+        call_interface: @mutable [u64; 8],
+        abi: u32,
+        argument_count: u32,
+        result_type: u64,
+        argument_types: @[u64; 1]
+    ) -> u32
+        reaches |authority|::ForeignCodeExecution;
+    machine invoke(
+        call_interface: @[u64; 8],
+        entry_address: u64,
+        result_address: u64,
+        argument_values: @[u64; 1]
+    )
+        reaches |authority|::ForeignCodeExecution;
+}
+
+public data NativeFrameTypes [copy] {
+    pointer_type: u64;
+    void_type: u64;
+}
+
+// The sponsor supplies the admitted libffi image from which the C descriptor
+// addresses are obtained. It must match the library serving the worker's calls.
+public machine resolve_frame_types(
+    image: |loader|::LoadedProviderImage
+) -> NativeFrameTypes
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    NativeFrameTypes {
+        pointer_type: |loader|::provider_symbol(image, "ffi_type_pointer", "LIBFFI_BASE_8.0"),
+        void_type: |loader|::provider_symbol(image, "ffi_type_void", "LIBFFI_BASE_8.0")
+    }
+}
+
+// The caller supplies a checked adapter export and native addresses of the
+// complete argument roster and result home. The adapter, which has the checked
+// per-boundary calling application, reads argument homes and writes the result.
+public machine invoke_provider_frame(
+    frame_types: NativeFrameTypes,
+    entry_address: u64,
+    argument_roster_address: u64,
+    result_home_address: u64
+) -> bool
+    reaches |authority|::ForeignCodeExecution
+    terminates?
+{
+    mutable call_interface: [u64; 8];
+    let argument_types: [u64; 1] = [frame_types.pointer_type];
+    transition {
+        entry_address == 0 || frame_types.pointer_type == 0 || frame_types.void_type == 0 -> false,
+        NativeFrameCall::prepare(@mutable call_interface, SYSV_X86_64_ABI, 1, frame_types.void_type, @argument_types) != 0 -> false,
+        _ -> {
+            // NativeForeignFrame has two pointer words. libffi expects each
+            // argument value by address, so its roster points to the frame pointer.
+            mutable frame: [u64; 2] = [argument_roster_address, result_home_address];
+            let frame_pointer: u64 = address_of(@mutable frame) as u64;
+            let argument_values: [u64; 1] = [address_of(@frame_pointer) as u64];
+            NativeFrameCall::invoke(@call_interface, entry_address, 0, @argument_values);
+            true
+        }
+    }
+}
