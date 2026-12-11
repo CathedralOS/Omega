@@ -5487,7 +5487,19 @@ public machine lower_field_read_ex_mono(
             true -> prog.decls[fp.owner_did].file_id,
             _ -> prog.mods.active_fid
         };
-        let ety: u16 = |llfp|::resolve_member_borrow_elem_in_file(src, prog, fp.member_slot, owner_file);
+        let member_type_index: u64 = match fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS {
+            true -> prog.members[fp.member_slot].type_id as u64,
+            _ -> 0
+        };
+        let monomorphized_elem: u16 = match member_type_index > 0 && member_type_index < |arena|::MAX_TYPES && prog.types[member_type_index].kind == |arena|::TYK_BORROW
+                && prog.types[member_type_index].elem_ty > 0 && (prog.types[member_type_index].elem_ty as u64) < |arena|::MAX_TYPES {
+            true -> |lcor|::resolve_type_entry_to_psi(prog, prog.types[member_type_index].elem_ty as u64),
+            _ -> |psi|::TY_NONE
+        };
+        let ety: u16 = match monomorphized_elem != |psi|::TY_NONE {
+            true -> monomorphized_elem,
+            _ -> |llfp|::resolve_member_borrow_elem_in_file(src, prog, fp.member_slot, owner_file)
+        };
         let rd_op: u8 = match cur_deref {
             true -> |psi|::OP_DEREF_FIELD_READ,
             _ -> |psi|::OP_FIELD_READ
