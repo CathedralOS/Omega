@@ -153,16 +153,16 @@ machine lower_hex_nibble(
 machine check_lower_hex_loop(
     hex_buf: @[u8; 64],
     idx: u64,
-    len: u64,
-    rem: u64
+    len: u64
 ) -> bool
-    terminates by rem
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem > 0u64 && idx < len && idx < 64u64) {
+    transition (idx < len && idx < 64u64) {
         true -> {
             transition (is_lower_hex_byte(hex_buf[idx])) {
                 true -> {
-                    check_lower_hex_loop(hex_buf, idx + 1u64, len, rem - 1u64)
+                    check_lower_hex_loop(hex_buf, idx + 1u64, len)
                 },
                 false -> {
                     false
@@ -175,30 +175,42 @@ machine check_lower_hex_loop(
     }
 }
 
-machine decode_hex_pairs_loop(
+machine decode_hex_pairs_single_pass(
     hex_buf: @[u8; 64],
     out_buf: @mutable [u8; 32],
+    hex_pos: u64,
     pair_idx: u64,
-    pair_count: u64,
-    rem: u64
-) -> u64
-    terminates by rem
+    pair_count: u64
+) -> bool
+    requires pair_idx <= pair_count
+    terminates by pair_count - pair_idx
 {
-    transition (rem > 0u64 && pair_idx < pair_count && pair_idx < 32u64) {
+    transition (pair_idx < pair_count && pair_idx < 32u64 && hex_pos <= 62u64) {
         true -> {
-            let hi_pos: u64 = pair_idx * 2u64;
-            let lo_pos: u64 = hi_pos + 1u64;
-            let hi: u8 = lower_hex_nibble(hex_buf[hi_pos]) & 15u8;
-            let lo: u8 = lower_hex_nibble(hex_buf[lo_pos]) & 15u8;
-            out_buf[pair_idx] = (hi * 16u8) | lo;
-            decode_hex_pairs_loop(hex_buf, out_buf, pair_idx + 1u64, pair_count, rem - 1u64)
+            let hi_byte: u8 = hex_buf[hex_pos];
+            let lo_byte: u8 = hex_buf[hex_pos + 1u64];
+            transition (is_lower_hex_byte(hi_byte) && is_lower_hex_byte(lo_byte)) {
+                true -> {
+                    let hi: u8 = lower_hex_nibble(hi_byte) & 15u8;
+                    let lo: u8 = lower_hex_nibble(lo_byte) & 15u8;
+                    out_buf[pair_idx] = (hi * 16u8) | lo;
+                    decode_hex_pairs_single_pass(hex_buf, out_buf, hex_pos + 2u64, pair_idx + 1u64, pair_count)
+                },
+                false -> {
+                    false
+                }
+            }
         },
         false -> {
-            0u64
+            true
         }
     }
 }
 
+// Single-pass lowercase hex decode & validation (1:1 with Rust `compilation.rs`):
+// charges `budget` up front and decodes+validates in one pass, falling back to
+// `check_lower_hex_loop` only when budget is exhausted so `ERR_INVALID_FRAMING`
+// keeps precedence over `ERR_ALLOC_LIMIT`.
 public machine decode_lower_hex_bytes(
     hex_buf: @[u8; 64],
     hex_len: u64,
@@ -210,22 +222,28 @@ public machine decode_lower_hex_bytes(
             DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 }
         },
         false -> {
-            transition (check_lower_hex_loop(hex_buf, 0u64, hex_len, 64u64)) {
+            let byte_len: u64 = hex_len / 2u64;
+            let r_own: u64 = comp_budget_owned(budget, byte_len);
+            transition (r_own != COMP_OK) {
                 true -> {
-                    let byte_len: u64 = hex_len / 2u64;
-                    let r_own: u64 = comp_budget_owned(budget, byte_len);
-                    transition (r_own != COMP_OK) {
+                    transition (check_lower_hex_loop(hex_buf, 0u64, hex_len)) {
                         true -> {
                             DecodeHexOutcome { status: r_own, byte_count: 0u64 }
                         },
                         false -> {
-                            _ = decode_hex_pairs_loop(hex_buf, out_buf, 0u64, byte_len, 32u64);
-                            DecodeHexOutcome { status: COMP_OK, byte_count: byte_len }
+                            DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 }
                         }
                     }
                 },
                 false -> {
-                    DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 }
+                    transition (decode_hex_pairs_single_pass(hex_buf, out_buf, 0u64, 0u64, byte_len)) {
+                        true -> {
+                            DecodeHexOutcome { status: COMP_OK, byte_count: byte_len }
+                        },
+                        false -> {
+                            DecodeHexOutcome { status: ERR_INVALID_FRAMING, byte_count: 0u64 }
+                        }
+                    }
                 }
             }
         }
@@ -280,12 +298,12 @@ machine check_permissions_loop(
     offset: u64,
     idx: u64,
     count: u64,
-    rem: u64,
     budget: @mutable CompBudget
 ) -> u64
-    terminates by rem
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem > 0u64 && idx < count && offset <= 16u64 && idx < 16u64) {
+    transition (idx < count && offset <= 16u64 && idx < 16u64) {
         true -> {
             let slot: u64 = offset + idx;
             transition (slot < 16u64) {
@@ -320,7 +338,7 @@ machine check_permissions_loop(
                                                             ERR_INVALID_FRAMING
                                                         },
                                                         false -> {
-                                                            check_permissions_loop(perms, offset, idx + 1u64, count, rem - 1u64, budget)
+                                                            check_permissions_loop(perms, offset, idx + 1u64, count, budget)
                                                         }
                                                     }
                                                 }
@@ -372,13 +390,13 @@ machine check_bindings_loop(
     perms: @[PermissionRow; 16],
     idx: u64,
     count: u64,
-    rem: u64,
     text_len: u64,
     budget: @mutable CompBudget
 ) -> u64
-    terminates by rem
+    requires idx <= count
+    terminates by count - idx
 {
-    transition (rem > 0u64 && idx < count && idx < 16u64) {
+    transition (idx < count && idx < 16u64) {
         true -> {
             let b: SemanticBindingRow = bindings[idx];
             transition (b.role_tag > MAX_BINDING_ROLE_TAG || (b.owner_hi == 0u64 && b.owner_lo == 0u64)) {
@@ -409,13 +427,13 @@ machine check_bindings_loop(
                                                     r1
                                                 },
                                                 false -> {
-                                                    let rp: u64 = check_permissions_loop(perms, b.perm_offset, 0u64, pc, 16u64, budget);
+                                                    let rp: u64 = check_permissions_loop(perms, b.perm_offset, 0u64, pc, budget);
                                                     transition (rp != COMP_OK) {
                                                         true -> {
                                                             rp
                                                         },
                                                         false -> {
-                                                            check_bindings_loop(bindings, perms, idx + 1u64, count, rem - 1u64, text_len, budget)
+                                                            check_bindings_loop(bindings, perms, idx + 1u64, count, text_len, budget)
                                                         }
                                                     }
                                                 }
@@ -502,7 +520,7 @@ public machine validate_compilation_record(
                                                             CompReadOutcome { status: r_ba, binding_count: 0u64, native_byte_count: 0u64 }
                                                         },
                                                         false -> {
-                                                            let rb: u64 = check_bindings_loop(bindings, perms, 0u64, binding_count, 16u64, text_len, budget);
+                                                            let rb: u64 = check_bindings_loop(bindings, perms, 0u64, binding_count, text_len, budget);
                                                             transition (rb != COMP_OK) {
                                                                 true -> {
                                                                     CompReadOutcome { status: rb, binding_count: 0u64, native_byte_count: 0u64 }

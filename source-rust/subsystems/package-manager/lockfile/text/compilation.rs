@@ -177,19 +177,20 @@ pub(super) fn read(
     let mut compilation = AcceptedPackageCompilation::new(compiler, bindings)?;
     let ending = reader.line()?;
     if let Some(hex) = ending.strip_prefix("native_bindings_v1 ") {
-        if hex.is_empty()
-            || !hex.len().is_multiple_of(2)
-            || !hex
-                .bytes()
-                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
-        {
+        if hex.is_empty() || !hex.len().is_multiple_of(2) {
             return Err(Error::InvalidFraming);
         }
-        budget.owned(hex.len() / 2)?;
+        if let Err(error) = budget.owned(hex.len() / 2) {
+            return Err(if crate::lock::hex::is_lower_hex(hex.as_bytes()) {
+                error
+            } else {
+                Error::InvalidFraming
+            });
+        }
         let mut bytes = Vec::new();
         crate::reserve!(bytes, hex.len() / 2, Error);
-        for &[hi, lo] in hex.as_bytes().as_chunks::<2>().0 {
-            bytes.push((lower_hex_nibble(hi) << 4) | lower_hex_nibble(lo));
+        if !crate::lock::hex::decode_lower_hex_into(hex.as_bytes(), &mut bytes) {
+            return Err(Error::InvalidFraming);
         }
         compilation.native_bindings = budget.native_bindings(&bytes)?;
         if compilation.native_bindings.is_empty() {
@@ -201,14 +202,6 @@ pub(super) fn read(
     }
     reader.finish()?;
     Ok(compilation)
-}
-
-fn lower_hex_nibble(byte: u8) -> u8 {
-    if byte.is_ascii_digit() {
-        byte - b'0'
-    } else {
-        byte - b'a' + 10
-    }
 }
 
 fn digest(text: &str) -> Result<[u8; 32], Error> {
@@ -350,6 +343,36 @@ mod tests {
             );
             assert!(recover(&changed).is_err(), "{record}");
         }
+
+        // Invalid hex preserves InvalidFraming precedence even when owned budget is tight.
+        let empty = AcceptedPackageCompilation::new([9; 32], Vec::new()).unwrap();
+        let empty_text = write(&empty, package(), context()).unwrap();
+        let bad_hex =
+            empty_text.replace("end_compilation", "native_bindings_v1 0A\nend_compilation");
+        let tight_limits = PackageLockRecoveryLimits {
+            maximum_owned_bytes: bad_hex.len(),
+            ..Default::default()
+        };
+        assert_eq!(
+            read(
+                &bad_hex,
+                package(),
+                context(),
+                &mut Budget::new(tight_limits)
+            ),
+            Err(Error::InvalidFraming)
+        );
+        let valid_hex =
+            empty_text.replace("end_compilation", "native_bindings_v1 0a\nend_compilation");
+        assert_eq!(
+            read(
+                &valid_hex,
+                package(),
+                context(),
+                &mut Budget::new(tight_limits)
+            ),
+            Err(Error::AllocationLimitExceeded)
+        );
     }
 
     #[test]

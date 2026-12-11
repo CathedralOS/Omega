@@ -70,6 +70,30 @@ pub(crate) fn hex_digest(text: &str) -> Option<[u8; 32]> {
     hex_digest_bytes(text.as_bytes())
 }
 
+#[inline]
+pub(crate) fn is_lower_hex(bytes: &[u8]) -> bool {
+    bytes
+        .iter()
+        .all(|&byte| LOWER_HEX_NIBBLE[byte as usize] & 0xf0 == 0)
+}
+
+#[inline]
+pub(crate) fn decode_lower_hex_into(bytes: &[u8], output: &mut Vec<u8>) -> bool {
+    if !bytes.len().is_multiple_of(2) {
+        return false;
+    }
+    let (pairs, _) = bytes.as_chunks::<2>();
+    for &[hi, lo] in pairs {
+        let high = LOWER_HEX_NIBBLE[hi as usize];
+        let low = LOWER_HEX_NIBBLE[lo as usize];
+        if (high | low) & 0xf0 != 0 {
+            return false;
+        }
+        output.push((high << 4) | low);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -90,5 +114,20 @@ mod tests {
         assert_eq!(hex_digest(&"a".repeat(63)), None);
         assert_eq!(hex_digest(&"a".repeat(65)), None);
         assert_eq!(hex_digest(&format!("{}g", "0".repeat(63))), None);
+
+        let all_bytes: Vec<u8> = (0u8..=255u8).collect();
+        let encoded_all = format!("{}", Hex(&all_bytes));
+        assert!(is_lower_hex(encoded_all.as_bytes()));
+        let mut decoded_all = Vec::with_capacity(all_bytes.len());
+        assert!(decode_lower_hex_into(
+            encoded_all.as_bytes(),
+            &mut decoded_all
+        ));
+        assert_eq!(decoded_all, all_bytes);
+
+        let mut scratch = Vec::new();
+        assert!(!decode_lower_hex_into(b"0a1", &mut scratch));
+        assert!(!decode_lower_hex_into(b"0a1Gff", &mut scratch));
+        assert!(!is_lower_hex(b"0a1Gff"));
     }
 }
