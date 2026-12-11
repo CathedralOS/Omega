@@ -1,0 +1,8 @@
+use jump_threading_test.omg as jttest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_admission_jump_threading" };
+    _ = builder.tests.group::<|jttest|::JumpThreadingTests::run>();
+}

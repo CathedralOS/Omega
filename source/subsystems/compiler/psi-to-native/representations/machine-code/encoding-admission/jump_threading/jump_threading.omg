@@ -1,0 +1,642 @@
+// 1:1 Omega port of
+// source-rust/subsystems/compiler/psi-to-native/representations/machine-code/encoding-admission/src/layout/jump_threading.rs
+//
+// Resolves terminal destinations across 5-byte x86-64 `0xe9` jump-only
+// trampoline chains via O(B) path compression with cycle refusal and zero-alloc
+// fast path when no trampoline exists, and validates redirected branch rows and
+// work usage counts without cloning branch evidence.
+
+public const OK: u32 = 0u32;
+public const ERR_ARTIFACT_MISMATCH: u32 = 1u32;
+public const ERR_OFFSET_OVERFLOW: u32 = 2u32;
+public const ERR_CAPACITY_EXCEEDED: u32 = 3u32;
+
+public const STATE_FORWARD: u8 = 0u8;
+public const STATE_VISITING: u8 = 1u8;
+public const STATE_CYCLE: u8 = 2u8;
+public const STATE_END: u8 = 3u8;
+
+public const BRANCH_NONE: u8 = 0u8;
+public const BRANCH_JUMP: u8 = 1u8;
+public const BRANCH_CONDITIONAL: u8 = 2u8;
+
+public data BlockTrampolineRow [copy] {
+    block_id: u32;
+    offset: u64;
+    is_trampoline: bool;
+    trampoline_target_block: u32;
+}
+
+public data TrampolineExit [copy] {
+    has_exit: bool;
+    block_id: u32;
+    offset: u64;
+}
+
+public data BranchRow [copy] {
+    instruction_id: u32;
+    alternative_key: u32;
+    offset: u64;
+    reference_offset: u64;
+    branch_kind: u8;
+    source_block: u32;
+    target_block: u32;
+    target_offset: u64;
+    fallthrough_block: u32;
+    fallthrough_offset: u64;
+    byte_displacement: i64;
+    decoded_target_offset: u64;
+    reaches_rel8: bool;
+}
+
+public data WorkUsage [copy] {
+    iterations: u64;
+    rule_evaluations: u64;
+    candidates: u64;
+    commits: u64;
+    validation_steps: u64;
+}
+
+public data ValidateThreadingResult [copy] {
+    code: u32;
+    usage: WorkUsage;
+}
+
+public machine empty_exit(
+) -> TrampolineExit {
+    TrampolineExit { has_exit: false, block_id: 0u32, offset: 0u64 }
+}
+
+public machine zero_usage(
+) -> WorkUsage {
+    WorkUsage {
+        iterations: 0u64,
+        rule_evaluations: 0u64,
+        candidates: 0u64,
+        commits: 0u64,
+        validation_steps: 0u64
+    }
+}
+
+public machine has_any_trampoline(
+    blocks: @[BlockTrampolineRow],
+    idx: u64
+) -> bool
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> false,
+        true ->
+            match blocks[idx].is_trampoline {
+                true -> true,
+                false -> has_any_trampoline(blocks, idx + 1u64)
+            }
+    }
+}
+
+data FindBlockResult [copy] {
+    found: bool;
+    idx: u64;
+}
+
+machine find_block_by_id(
+    blocks: @[BlockTrampolineRow],
+    target_id: u32,
+    idx: u64
+) -> FindBlockResult
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> FindBlockResult { found: false, idx: 0u64 },
+        true ->
+            match blocks[idx].block_id == target_id {
+                true -> FindBlockResult { found: true, idx: idx },
+                false -> find_block_by_id(blocks, target_id, idx + 1u64)
+            }
+    }
+}
+
+machine init_states(
+    blocks: @[BlockTrampolineRow],
+    idx: u64,
+    state_kind: @mutable [u8],
+    state_next: @mutable [u64],
+    exit_block: @mutable [u32],
+    exit_offset: @mutable [u64]
+)
+    requires idx <=
+    blocks.length
+    requires
+    blocks.length <= state_kind.length
+    requires
+    blocks.length <= state_next.length
+    requires
+    blocks.length <= exit_block.length
+    requires
+    blocks.length <= exit_offset.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> {
+        },
+        true -> {
+            let b: BlockTrampolineRow = blocks[idx];
+            match b.is_trampoline {
+                false -> {
+                    state_kind[idx] = STATE_END;
+                    state_next[idx] = 0u64;
+                    exit_block[idx] = b.block_id;
+                    exit_offset[idx] = b.offset;
+                    init_states(blocks, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
+                },
+                true -> {
+                    let f: FindBlockResult = find_block_by_id(blocks, b.trampoline_target_block, 0u64);
+                    match f.found {
+                        false -> {
+                            state_kind[idx] = STATE_CYCLE;
+                            state_next[idx] = 0u64;
+                            exit_block[idx] = 0u32;
+                            exit_offset[idx] = 0u64;
+                            init_states(blocks, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
+                        },
+                        true -> {
+                            state_kind[idx] = STATE_FORWARD;
+                            state_next[idx] = f.idx;
+                            exit_block[idx] = 0u32;
+                            exit_offset[idx] = 0u64;
+                            init_states(blocks, idx + 1u64, state_kind, state_next, exit_block, exit_offset)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data WalkOutcome [copy] {
+    kind: u8;
+    block_id: u32;
+    offset: u64;
+    trail_len: u64;
+}
+
+machine walk_chain(
+    cur: u64,
+    state_kind: @mutable [u8],
+    state_next: @[u64],
+    exit_block: @[u32],
+    exit_offset: @[u64],
+    trail: @mutable [u64],
+    trail_len: u64,
+    budget: u64
+) -> WalkOutcome
+    requires trail_len <= trail.length
+    terminates by budget
+{
+    match budget == 0u64 {
+        true -> WalkOutcome {
+                kind: STATE_CYCLE,
+                block_id: 0u32,
+                offset: 0u64,
+                trail_len: trail_len
+            },
+        false ->
+            match cur < state_kind.length {
+                false -> WalkOutcome {
+                        kind: STATE_CYCLE,
+                        block_id: 0u32,
+                        offset: 0u64,
+                        trail_len: trail_len
+                    },
+                true -> {
+                    let st: u8 = state_kind[cur];
+                    match st == STATE_FORWARD {
+                        true ->
+                            match trail_len < trail.length {
+                                false -> WalkOutcome {
+                                        kind: STATE_CYCLE,
+                                        block_id: 0u32,
+                                        offset: 0u64,
+                                        trail_len: trail_len
+                                    },
+                                true ->
+                                    match cur < state_next.length {
+                                        false -> WalkOutcome {
+                                                kind: STATE_CYCLE,
+                                                block_id: 0u32,
+                                                offset: 0u64,
+                                                trail_len: trail_len
+                                            },
+                                        true -> {
+                                            trail[trail_len] = cur;
+                                            state_kind[cur] = STATE_VISITING;
+                                            walk_chain(state_next[cur], state_kind, state_next, exit_block, exit_offset, trail, trail_len + 1u64, budget - 1u64)
+                                        }
+                                    }
+                            },
+                        false ->
+                            match st == STATE_VISITING || st == STATE_CYCLE {
+                                true -> WalkOutcome {
+                                        kind: STATE_CYCLE,
+                                        block_id: 0u32,
+                                        offset: 0u64,
+                                        trail_len: trail_len
+                                    },
+                                false ->
+                                    match cur < exit_block.length {
+                                        false -> WalkOutcome {
+                                                kind: STATE_CYCLE,
+                                                block_id: 0u32,
+                                                offset: 0u64,
+                                                trail_len: trail_len
+                                            },
+                                        true ->
+                                            match cur < exit_offset.length {
+                                                false -> WalkOutcome {
+                                                        kind: STATE_CYCLE,
+                                                        block_id: 0u32,
+                                                        offset: 0u64,
+                                                        trail_len: trail_len
+                                                    },
+                                                true ->
+                                                    WalkOutcome {
+                                                        kind: STATE_END,
+                                                        block_id: exit_block[cur],
+                                                        offset: exit_offset[cur],
+                                                        trail_len: trail_len
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine write_back_trail(
+    trail: @[u64],
+    len: u64,
+    idx: u64,
+    kind: u8,
+    block_id: u32,
+    offset: u64,
+    state_kind: @mutable [u8],
+    exit_block: @mutable [u32],
+    exit_offset: @mutable [u64]
+)
+    requires len <= trail.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true -> {
+            let node: u64 = trail[idx];
+            match node < state_kind.length {
+                false -> {
+                },
+                true -> {
+                    state_kind[node] = kind;
+                }
+            };
+            match node < exit_block.length {
+                false -> {
+                },
+                true -> {
+                    exit_block[node] = block_id;
+                }
+            };
+            match node < exit_offset.length {
+                false -> {
+                },
+                true -> {
+                    exit_offset[node] = offset;
+                }
+            };
+            write_back_trail(trail, len, idx + 1u64, kind, block_id, offset, state_kind, exit_block, exit_offset)
+        }
+    }
+}
+
+machine compress_all(
+    count: u64,
+    idx: u64,
+    state_kind: @mutable [u8],
+    state_next: @[u64],
+    exit_block: @mutable [u32],
+    exit_offset: @mutable [u64],
+    trail: @mutable [u64]
+)
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {
+        },
+        true -> {
+            let out: WalkOutcome = walk_chain(idx, state_kind, state_next, @exit_block[..], @exit_offset[..], trail, 0u64, count +% 1u64);
+            let tlen: u64 = out.trail_len;
+            match tlen <= trail.length {
+                false -> {
+                },
+                true -> {
+                    write_back_trail(@trail[..], tlen, 0u64, out.kind, out.block_id, out.offset, state_kind, exit_block, exit_offset);
+                }
+            };
+            compress_all(count, idx + 1u64, state_kind, state_next, exit_block, exit_offset, trail)
+        }
+    }
+}
+
+machine finalize_exits(
+    count: u64,
+    idx: u64,
+    state_kind: @[u8],
+    exit_block: @[u32],
+    exit_offset: @[u64],
+    out_exits: @mutable [TrampolineExit]
+)
+    requires idx <= count
+    requires count <= state_kind.length
+    requires count <= exit_block.length
+    requires count <= exit_offset.length
+    requires count <= out_exits.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {
+        },
+        true -> {
+            out_exits[idx] = match state_kind[idx] == STATE_END {
+                true -> TrampolineExit {
+                        has_exit: true,
+                        block_id: exit_block[idx],
+                        offset: exit_offset[idx]
+                    },
+                false -> empty_exit()
+            };
+            finalize_exits(count, idx + 1u64, state_kind, exit_block, exit_offset, out_exits)
+        }
+    }
+}
+
+// Mirrors TrampolineExits::from_function with O(B) path compression and
+// zero-work fast path when no block is a jump-only trampoline.
+public machine resolve_trampoline_exits(
+    blocks: @[BlockTrampolineRow],
+    state_kind: @mutable [u8],
+    state_next: @mutable [u64],
+    exit_block: @mutable [u32],
+    exit_offset: @mutable [u64],
+    trail: @mutable [u64],
+    out_exits: @mutable [TrampolineExit]
+) -> u32 {
+    let n: u64 = blocks.length;
+    match n <= state_kind.length {
+        false -> ERR_CAPACITY_EXCEEDED,
+        true ->
+            match n <= state_next.length {
+                false -> ERR_CAPACITY_EXCEEDED,
+                true ->
+                    match n <= exit_block.length {
+                        false -> ERR_CAPACITY_EXCEEDED,
+                        true ->
+                            match n <= exit_offset.length {
+                                false -> ERR_CAPACITY_EXCEEDED,
+                                true ->
+                                    match n <= trail.length {
+                                        false -> ERR_CAPACITY_EXCEEDED,
+                                        true ->
+                                            match n <= out_exits.length {
+                                                false -> ERR_CAPACITY_EXCEEDED,
+                                                true ->
+                                                    match !has_any_trampoline(blocks, 0u64) {
+                                                        true -> {
+                                                            fill_identity_exits(blocks, 0u64, out_exits);
+                                                            OK
+                                                        },
+                                                        false -> {
+                                                            init_states(blocks, 0u64, state_kind, state_next, exit_block, exit_offset);
+                                                            compress_all(n, 0u64, state_kind, @state_next[..], exit_block, exit_offset, trail);
+                                                            finalize_exits(n, 0u64, @state_kind[..], @exit_block[..], @exit_offset[..], out_exits);
+                                                            OK
+                                                        }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine fill_identity_exits(
+    blocks: @[BlockTrampolineRow],
+    idx: u64,
+    out_exits: @mutable [TrampolineExit]
+)
+    requires idx <=
+    blocks.length
+    requires
+    blocks.length <= out_exits.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> {
+        },
+        true -> {
+            out_exits[idx] = TrampolineExit {
+                has_exit: true,
+                block_id: blocks[idx].block_id,
+                offset: blocks[idx].offset
+            };
+            fill_identity_exits(blocks, idx + 1u64, out_exits)
+        }
+    }
+}
+
+machine row_unchanged(
+    a: BranchRow,
+    b: BranchRow
+) -> bool {
+    a.instruction_id == b.instruction_id && a.alternative_key == b.alternative_key && a.offset == b.offset && a.branch_kind == b.branch_kind && a.source_block == b.source_block
+        && a.target_block == b.target_block && a.target_offset == b.target_offset && a.fallthrough_block == b.fallthrough_block && a.fallthrough_offset == b.fallthrough_offset
+        && a.byte_displacement == b.byte_displacement && a.decoded_target_offset == b.decoded_target_offset
+}
+
+// Mirrors zero-clone check_row in jump_threading.rs: compares scalar identity
+// fields and branch evidence directly against the redirected destination.
+public machine check_redirected_row(
+    source: BranchRow,
+    row: BranchRow,
+    dest_block: u32,
+    dest_offset: u64
+) -> u32 {
+    match source.instruction_id != row.instruction_id || source.alternative_key != row.alternative_key || source.offset != row.offset || source.branch_kind != row.branch_kind
+            || source.source_block != row.source_block || source.fallthrough_block != row.fallthrough_block || source.fallthrough_offset != row.fallthrough_offset {
+        true -> ERR_ARTIFACT_MISMATCH,
+        false ->
+            match source.offset > 0xffffffffffffffffu64 - source.reference_offset {
+                true -> ERR_OFFSET_OVERFLOW,
+                false -> {
+                    let ref_addr: u64 = source.offset + source.reference_offset;
+                    match dest_offset >= ref_addr {
+                        true -> {
+                            let mag: u64 = dest_offset - ref_addr;
+                            match mag > 0x7fffffffffffffffu64 {
+                                true -> ERR_OFFSET_OVERFLOW,
+                                false -> {
+                                    let disp: i64 = mag as i64;
+                                    match row.target_block == dest_block && row.target_offset == dest_offset && row.byte_displacement == disp
+                                            && row.decoded_target_offset == dest_offset {
+                                        true -> OK,
+                                        false -> ERR_ARTIFACT_MISMATCH
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            let mag: u64 = ref_addr - dest_offset;
+                            match mag > 0x7fffffffffffffffu64 {
+                                true -> ERR_OFFSET_OVERFLOW,
+                                false -> {
+                                    let disp: i64 = 0i64 - (mag as i64);
+                                    match row.target_block == dest_block && row.target_offset == dest_offset && row.byte_displacement == disp
+                                            && row.decoded_target_offset == dest_offset {
+                                        true -> OK,
+                                        false -> ERR_ARTIFACT_MISMATCH
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine lookup_exit(
+    blocks: @[BlockTrampolineRow],
+    exits: @[TrampolineExit],
+    target_id: u32,
+    idx: u64
+) -> TrampolineExit
+    requires
+    blocks.length <= exits.length
+    requires idx <=
+    blocks.length
+    terminates by
+    blocks.length - idx
+{
+    match idx < blocks.length {
+        false -> empty_exit(),
+        true ->
+            match blocks[idx].block_id == target_id {
+                true -> exits[idx],
+                false -> lookup_exit(blocks, exits, target_id, idx + 1u64)
+            }
+    }
+}
+
+machine validate_rows_loop(
+    blocks: @[BlockTrampolineRow],
+    exits: @[TrampolineExit],
+    before_rows: @[BranchRow],
+    after_rows: @[BranchRow],
+    idx: u64,
+    usage: WorkUsage
+) -> ValidateThreadingResult
+    requires
+    blocks.length <= exits.length
+    requires before_rows.length == after_rows.length
+    requires idx <= before_rows.length
+    terminates by before_rows.length - idx
+{
+    match idx < before_rows.length {
+        false -> ValidateThreadingResult { code: OK, usage: usage },
+        true -> {
+            let src: BranchRow = before_rows[idx];
+            let dst: BranchRow = after_rows[idx];
+            match src.branch_kind == BRANCH_NONE {
+                true ->
+                    match row_unchanged(src, dst) {
+                        false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: usage },
+                        true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, usage)
+                    },
+                false -> {
+                    let u_eval: WorkUsage = WorkUsage {
+                        iterations: usage.iterations,
+                        rule_evaluations: usage.rule_evaluations +% 1u64,
+                        candidates: usage.candidates,
+                        commits: usage.commits,
+                        validation_steps: usage.validation_steps
+                    };
+                    let ex: TrampolineExit = lookup_exit(blocks, exits, src.target_block, 0u64);
+                    match !ex.has_exit || ex.block_id == src.target_block || !src.reaches_rel8 {
+                        true ->
+                            match row_unchanged(src, dst) {
+                                false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: u_eval },
+                                true -> validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_eval)
+                            },
+                        false -> {
+                            let rc: u32 = check_redirected_row(src, dst, ex.block_id, ex.offset);
+                            match rc != OK {
+                                true -> ValidateThreadingResult { code: rc, usage: u_eval },
+                                false -> {
+                                    let u_next: WorkUsage = WorkUsage {
+                                        iterations: u_eval.iterations,
+                                        rule_evaluations: u_eval.rule_evaluations,
+                                        candidates: u_eval.candidates +% 1u64,
+                                        commits: u_eval.commits +% 1u64,
+                                        validation_steps: u_eval.validation_steps +% 1u64
+                                    };
+                                    validate_rows_loop(blocks, exits, before_rows, after_rows, idx + 1u64, u_next)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_jump_threading(
+    blocks: @[BlockTrampolineRow],
+    exits: @[TrampolineExit],
+    before_rows: @[BranchRow],
+    after_rows: @[BranchRow]
+) -> ValidateThreadingResult {
+    match blocks.length <= exits.length {
+        false -> ValidateThreadingResult { code: ERR_CAPACITY_EXCEEDED, usage: zero_usage() },
+        true ->
+            match before_rows.length == after_rows.length {
+                false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: zero_usage() },
+                true ->
+                    validate_rows_loop(
+                        blocks,
+                        exits,
+                        before_rows,
+                        after_rows,
+                        0u64,
+                        WorkUsage {
+                            iterations: 1u64,
+                            rule_evaluations: 0u64,
+                            candidates: 0u64,
+                            commits: 0u64,
+                            validation_steps: 0u64
+                        }
+                    )
+            }
+    }
+}

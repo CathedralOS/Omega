@@ -1,0 +1,221 @@
+use jump_threading.omg as jt;
+
+public trait JumpThreadingTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_trampoline_chain_compression_and_cycle_rejection()
+    satisfies JumpThreadingTests::run
+    crashes? Trap
+{
+    // Blocks:
+    //   b10 (off 0) -> trampoline to b20
+    //   b20 (off 5) -> trampoline to b30
+    //   b30 (off 10) -> real body (terminal exit)
+    //   b40 (off 24) -> trampoline to b50 (cycle)
+    //   b50 (off 29) -> trampoline to b40 (cycle)
+    let blocks: [|jt|::BlockTrampolineRow; 5] = [
+        |jt|::BlockTrampolineRow {
+            block_id: 10u32,
+            offset: 0u64,
+            is_trampoline: true,
+            trampoline_target_block: 20u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 20u32,
+            offset: 5u64,
+            is_trampoline: true,
+            trampoline_target_block: 30u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 30u32,
+            offset: 10u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 40u32,
+            offset: 24u64,
+            is_trampoline: true,
+            trampoline_target_block: 50u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 50u32,
+            offset: 29u64,
+            is_trampoline: true,
+            trampoline_target_block: 40u32
+        }
+    ];
+    mutable state_kind: [u8; 8];
+    mutable state_next: [u64; 8];
+    mutable exit_block: [u32; 8];
+    mutable exit_offset: [u64; 8];
+    mutable trail: [u64; 8];
+    mutable exits: [|jt|::TrampolineExit; 8];
+
+    let rc: u32 = |jt|::resolve_trampoline_exits(
+        @blocks[..],
+        @mutable state_kind[..],
+        @mutable state_next[..],
+        @mutable exit_block[..],
+        @mutable exit_offset[..],
+        @mutable trail[..],
+        @mutable exits[..]
+    );
+    assert_true(rc == |jt|::OK);
+    // b10 and b20 both compress to b30 @ 10.
+    assert_true(exits[0].has_exit && exits[0].block_id == 30u32 && exits[0].offset == 10u64);
+    assert_true(exits[1].has_exit && exits[1].block_id == 30u32 && exits[1].offset == 10u64);
+    assert_true(exits[2].has_exit && exits[2].block_id == 30u32 && exits[2].offset == 10u64);
+    // Cycle b40 <-> b50 has no terminal exit.
+    assert_true(!exits[3].has_exit);
+    assert_true(!exits[4].has_exit);
+
+    // Validate a redirected conditional branch from b10 -> b30 (offset 10, source offset 0, ref_offset 2 => disp = 8).
+    let before: [|jt|::BranchRow; 2] = [
+        |jt|::BranchRow {
+            instruction_id: 1u32,
+            alternative_key: 0u32,
+            offset: 0u64,
+            reference_offset: 2u64,
+            branch_kind: |jt|::BRANCH_CONDITIONAL,
+            source_block: 1u32,
+            target_block: 10u32,
+            target_offset: 0u64,
+            fallthrough_block: 2u32,
+            fallthrough_offset: 2u64,
+            byte_displacement: -2i64,
+            decoded_target_offset: 0u64,
+            reaches_rel8: true
+        },
+        |jt|::BranchRow {
+            instruction_id: 2u32,
+            alternative_key: 0u32,
+            offset: 2u64,
+            reference_offset: 5u64,
+            branch_kind: |jt|::BRANCH_JUMP,
+            source_block: 2u32,
+            target_block: 40u32,
+            target_offset: 24u64,
+            fallthrough_block: 0u32,
+            fallthrough_offset: 0u64,
+            byte_displacement: 17i64,
+            decoded_target_offset: 24u64,
+            reaches_rel8: true
+        }
+    ];
+    let after: [|jt|::BranchRow; 2] = [
+        |jt|::BranchRow {
+            instruction_id: 1u32,
+            alternative_key: 0u32,
+            offset: 0u64,
+            reference_offset: 2u64,
+            branch_kind: |jt|::BRANCH_CONDITIONAL,
+            source_block: 1u32,
+            target_block: 30u32,
+            target_offset: 10u64,
+            fallthrough_block: 2u32,
+            fallthrough_offset: 2u64,
+            byte_displacement: 8i64,
+            decoded_target_offset: 10u64,
+            reaches_rel8: true
+        },
+        // Branch into cycle b40 stays unchanged.
+        before[1]
+    ];
+    let vr: |jt|::ValidateThreadingResult = |jt|::validate_jump_threading(@blocks[..], @exits[..], @before[..], @after[..]);
+    assert_true(vr.code == |jt|::OK);
+    assert_true(vr.usage.iterations == 1u64);
+    assert_true(vr.usage.rule_evaluations == 2u64);
+    assert_true(vr.usage.candidates == 1u64);
+    assert_true(vr.usage.commits == 1u64);
+    assert_true(vr.usage.validation_steps == 1u64);
+}
+
+public machine test_zero_trampoline_fast_path_and_mismatch_refusal()
+    satisfies JumpThreadingTests::run
+    crashes? Trap
+{
+    let blocks: [|jt|::BlockTrampolineRow; 2] = [
+        |jt|::BlockTrampolineRow {
+            block_id: 1u32,
+            offset: 0u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        },
+        |jt|::BlockTrampolineRow {
+            block_id: 2u32,
+            offset: 16u64,
+            is_trampoline: false,
+            trampoline_target_block: 0u32
+        }
+    ];
+    mutable state_kind: [u8; 4];
+    mutable state_next: [u64; 4];
+    mutable exit_block: [u32; 4];
+    mutable exit_offset: [u64; 4];
+    mutable trail: [u64; 4];
+    mutable exits: [|jt|::TrampolineExit; 4];
+
+    assert_true(!|jt|::has_any_trampoline(@blocks[..], 0u64));
+    let rc: u32 = |jt|::resolve_trampoline_exits(
+        @blocks[..],
+        @mutable state_kind[..],
+        @mutable state_next[..],
+        @mutable exit_block[..],
+        @mutable exit_offset[..],
+        @mutable trail[..],
+        @mutable exits[..]
+    );
+    assert_true(rc == |jt|::OK);
+    assert_true(exits[0].has_exit && exits[0].block_id == 1u32);
+    assert_true(exits[1].has_exit && exits[1].block_id == 2u32);
+
+    // Wrong decoded displacement on redirected row refused.
+    let src: |jt|::BranchRow = |jt|::BranchRow {
+        instruction_id: 1u32,
+        alternative_key: 0u32,
+        offset: 0u64,
+        reference_offset: 5u64,
+        branch_kind: |jt|::BRANCH_JUMP,
+        source_block: 1u32,
+        target_block: 2u32,
+        target_offset: 16u64,
+        fallthrough_block: 0u32,
+        fallthrough_offset: 0u64,
+        byte_displacement: 11i64,
+        decoded_target_offset: 16u64,
+        reaches_rel8: true
+    };
+    let bad_dst: |jt|::BranchRow = |jt|::BranchRow {
+        instruction_id: 1u32,
+        alternative_key: 0u32,
+        offset: 0u64,
+        reference_offset: 5u64,
+        branch_kind: |jt|::BRANCH_JUMP,
+        source_block: 1u32,
+        target_block: 3u32,
+        target_offset: 32u64,
+        fallthrough_block: 0u32,
+        fallthrough_offset: 0u64,
+        byte_displacement: 99i64,
+        decoded_target_offset: 32u64,
+        reaches_rel8: true
+    };
+    assert_true(|jt|::check_redirected_row(src, bad_dst, 3u32, 32u64) == |jt|::ERR_ARTIFACT_MISMATCH);
+}
