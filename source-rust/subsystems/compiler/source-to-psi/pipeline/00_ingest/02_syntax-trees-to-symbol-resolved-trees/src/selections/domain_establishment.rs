@@ -21,7 +21,11 @@ pub(crate) fn normalize_domain_establishment_routes(
         return Ok(());
     }
     let policies = select_access_policies(program, first_domain)?;
+    if policies.is_empty() {
+        return Ok(());
+    }
 
+    let mut next_policy = 0;
     let mut ordinal = 0;
     program.domain_definitions.for_each_mut(|domain| {
         let current = ordinal;
@@ -30,10 +34,11 @@ pub(crate) fn normalize_domain_establishment_routes(
             return;
         }
         if let Some(policy) = &mut domain.access_policy
-            && let Some((_, implementation)) =
-                policies.iter().find(|(owner, _)| *owner == domain.symbol)
+            && let Some(&(owner, implementation)) = policies.get(next_policy)
+            && owner == domain.symbol
         {
-            policy.symbol = *implementation;
+            policy.symbol = implementation;
+            next_policy += 1;
         }
     });
     Ok(())

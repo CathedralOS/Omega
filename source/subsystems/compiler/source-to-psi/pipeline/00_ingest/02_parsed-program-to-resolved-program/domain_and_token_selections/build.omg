@@ -1,0 +1,8 @@
+use domain_and_token_selections_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_domain_and_token_selections" };
+    _ = builder.tests.group::<|domain_and_token_selections_test|::Stage02DomainAndTokenSelectionsTests::run>();
+}

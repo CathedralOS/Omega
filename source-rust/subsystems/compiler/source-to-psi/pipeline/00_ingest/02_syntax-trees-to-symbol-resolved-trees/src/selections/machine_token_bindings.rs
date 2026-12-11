@@ -191,6 +191,8 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
     let mut bindings: Vec<TokenBinding<'_>> = Vec::new();
     let mut buckets: FlatBucketMap<(OperatorSpelling, BindingOwner), OwnerSpellingBucket> =
         FlatBucketMap::default();
+    let mut binders_scratch: Vec<(SymbolHandle, Option<usize>)> = Vec::new();
+    let mut shape_scratch = String::new();
     let mut diagnostics = Vec::new();
     let mut pending = Vec::new();
     for machine in &program.machines {
@@ -213,10 +215,12 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
             diagnostics.push(diagnostic);
             continue;
         }
-        let operand_shape = ShapeNormalizer::new(program, machine.type_parameters)
-            .operand_shape(binding.parameters);
+        shape_scratch.clear();
+        let has_shape =
+            ShapeNormalizer::with_scratch(program, machine.type_parameters, &mut binders_scratch)
+                .write_operand_shape(binding.parameters, &mut shape_scratch);
         let bucket = buckets.get_or_default_mut((binding.spelling, binding.owner));
-        let pending_candidates = if operand_shape.is_none() {
+        let pending_candidates = if !has_shape {
             bucket.all.as_slice()
         } else {
             bucket.unshaped.as_slice()
@@ -230,8 +234,8 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
                 });
             }
         }
-        if let Some(shape) = operand_shape.as_deref()
-            && let Some(earlier_indices) = bucket.shaped.get(shape)
+        if has_shape
+            && let Some(earlier_indices) = bucket.shaped.get(shape_scratch.as_str())
             && let Some(earlier) = earlier_indices
                 .iter()
                 .map(|&index| &bindings[index])
@@ -242,8 +246,11 @@ pub(crate) fn reject_duplicate_direct_token_bindings(
         }
         let index = bindings.len();
         bucket.all.push(index);
-        if let Some(shape) = operand_shape {
-            bucket.shaped.get_or_default_mut(shape).push(index);
+        if has_shape {
+            bucket
+                .shaped
+                .get_or_default_mut(shape_scratch.clone())
+                .push(index);
         } else {
             bucket.unshaped.push(index);
         }
@@ -321,8 +328,8 @@ struct TokenBinding<'program> {
 
 impl TokenBinding<'_> {
     fn operand_display(&self, program: &SymbolResolvedTrees) -> String {
-        ShapeNormalizer::for_display(program, self.machine.type_parameters)
-            .operand_display(self.parameters)
+        let mut binders = Vec::new();
+        ShapeNormalizer::for_display(program, &mut binders).operand_display(self.parameters)
     }
 
     fn same_owner(&self, program: &SymbolResolvedTrees, other: &Self) -> bool {
@@ -945,11 +952,11 @@ fn attached_domain<'program>(
     first-occurrence positions across the telescope. Reference lifetimes are
     borrow-region tags and never distinguish operand shapes.
 */
-struct ShapeNormalizer<'program> {
+struct ShapeNormalizer<'program, 'scratch> {
     program: &'program SymbolResolvedTrees,
     /// Only this declaration's binders, sorted by full generational symbol identity.
     /// An encountered binder carries its first-use ordinal in the operand telescope.
-    binders: Vec<(SymbolHandle, Option<usize>)>,
+    binders: &'scratch mut Vec<(SymbolHandle, Option<usize>)>,
     next_ordinal: usize,
     /*
         Render authored spellings instead of identities: a diagnostic names
@@ -960,14 +967,16 @@ struct ShapeNormalizer<'program> {
     has_dependent_callable_operand: bool,
 }
 
-impl<'program> ShapeNormalizer<'program> {
-    fn new(
+impl<'program, 'scratch> ShapeNormalizer<'program, 'scratch> {
+    fn with_scratch(
         program: &'program SymbolResolvedTrees,
         type_parameters: HandleSpan<TypeParameter>,
+        binders: &'scratch mut Vec<(SymbolHandle, Option<usize>)>,
     ) -> Self {
+        binders.clear();
         let mut normalizer = Self {
             program,
-            binders: Vec::new(),
+            binders,
             next_ordinal: 0,
             display: false,
             callable_depth: 0,
@@ -985,26 +994,37 @@ impl<'program> ShapeNormalizer<'program> {
     }
 
     fn include_binders(&mut self, type_parameters: HandleSpan<TypeParameter>) {
-        for parameter in self.program.data_type_parameters(type_parameters) {
-            if let Err(slot) = self.binder_slot(parameter.symbol) {
-                self.binders.insert(slot, (parameter.symbol, None));
-            }
+        if self.display || type_parameters.is_empty() {
+            return;
         }
+        let parameters = self.program.data_type_parameters(type_parameters);
+        self.binders.reserve(parameters.len());
+        for parameter in parameters {
+            self.binders.push((parameter.symbol, None));
+        }
+        self.binders
+            .sort_by_key(|(binder, _)| (binder.generation(), binder.arena_index()));
+        self.binders.dedup_by_key(|(binder, _)| *binder);
     }
 
     fn for_display(
         program: &'program SymbolResolvedTrees,
-        type_parameters: HandleSpan<TypeParameter>,
+        binders: &'scratch mut Vec<(SymbolHandle, Option<usize>)>,
     ) -> Self {
+        binders.clear();
         Self {
+            program,
+            binders,
+            next_ordinal: 0,
             display: true,
-            ..Self::new(program, type_parameters)
+            callable_depth: 0,
+            has_dependent_callable_operand: false,
         }
     }
 
-    fn operand_shape(&mut self, parameters: &[StateParameter]) -> Option<String> {
-        let shape = self.operand_display(parameters);
-        (!self.has_dependent_callable_operand).then_some(shape)
+    fn write_operand_shape(&mut self, parameters: &[StateParameter], out: &mut String) -> bool {
+        self.write_operands(parameters, out);
+        !self.has_dependent_callable_operand
     }
 
     fn operand_display(&mut self, parameters: &[StateParameter]) -> String {
@@ -1062,7 +1082,9 @@ impl<'program> ShapeNormalizer<'program> {
         // This key distinguishes operand shapes, so the nested callable's
         // parameters and result participate. Predicates and effects remain
         // in its contract; they cannot distinguish enclosing token overloads.
-        let outer_binders = self.binders.clone();
+        let save_binders =
+            !self.display && (!self.binders.is_empty() || !signature.type_parameters.is_empty());
+        let outer_binders = save_binders.then(|| self.binders.clone());
         let outer_ordinal = self.next_ordinal;
         self.include_binders(signature.type_parameters);
         self.callable_depth += 1;
@@ -1139,7 +1161,9 @@ impl<'program> ShapeNormalizer<'program> {
             None => out.push_str("()"),
         }
         self.callable_depth -= 1;
-        self.binders = outer_binders;
+        if let Some(outer_binders) = outer_binders {
+            *self.binders = outer_binders;
+        }
         self.next_ordinal = outer_ordinal;
     }
 

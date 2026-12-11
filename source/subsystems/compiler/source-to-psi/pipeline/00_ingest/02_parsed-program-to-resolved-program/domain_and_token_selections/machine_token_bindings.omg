@@ -1,0 +1,1159 @@
+// Stage 02 semantic-home, package-custody, primitive-family, and duplicate
+// operand-shape validation for direct machine token bindings.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/selections/machine_token_bindings.rs.
+
+public const TOKEN_BINDING_ABSENT: u32 = 4294967295u32;
+
+public const BINDING_OWNER_ATTACHED_DATA: u32 = 0u32;
+public const BINDING_OWNER_DOMAIN: u32 = 1u32;
+public const BINDING_OWNER_MODULE: u32 = 2u32;
+
+public const TYPE_NODE_NAMED: u32 = 0u32;
+public const TYPE_NODE_GENERIC: u32 = 1u32;
+public const TYPE_NODE_REFERENCE: u32 = 2u32;
+public const TYPE_NODE_CONSTRAINED: u32 = 3u32;
+public const TYPE_NODE_FIXED_ARRAY: u32 = 4u32;
+public const TYPE_NODE_SLICE: u32 = 5u32;
+public const TYPE_NODE_CALLABLE: u32 = 6u32;
+public const TYPE_NODE_CONST_EXPRESSION: u32 = 7u32;
+public const TYPE_NODE_UNIT: u32 = 8u32;
+public const TYPE_NODE_ALIAS_USE: u32 = 9u32;
+
+public const DECL_SYMBOL_BUILTIN_OR_PARAM: u32 = 0u32;
+public const DECL_SYMBOL_OWNED_DECLARATION: u32 = 1u32;
+
+public const READING_SCOPE_EVERY_ARGUMENT: u32 = 0u32;
+public const READING_SCOPE_CHAIN: u32 = 1u32;
+
+public const TOKEN_AUDIT_MISSING_HOME: u32 = 1u32;
+public const TOKEN_AUDIT_FOREIGN_HOME: u32 = 2u32;
+public const TOKEN_AUDIT_PRIMITIVE_FAMILY: u32 = 3u32;
+public const TOKEN_AUDIT_DUPLICATE_BINDING: u32 = 4u32;
+
+public data TypeShapeNode [copy] {
+    node_kind: u32;
+    symbol: u32;
+    symbol_ownership_kind: u32;
+    symbol_package_id: u32;
+    domain_symbol: u32;
+    domain_package_id: u32;
+    primary_child_node: u32;
+    child_start: u32;
+    child_count: u32;
+    qualifier_tag: u64;
+}
+
+public data EntryOperandRow [copy] {
+    is_mutable: bool;
+    is_const: bool;
+    root_type_node: u32;
+}
+
+public data TokenBindingRow [copy] {
+    machine_symbol: u32;
+    spelling_code: u32;
+    owner_kind: u32;
+    owner_symbol: u32;
+    owner_spelling_hash: u64;
+    owner_package_id: u32;
+    has_package_identity: bool;
+    is_selected: bool;
+    is_top_level_requirement: bool;
+    is_toolchain_declaration: bool;
+    has_source_origin: bool;
+    binder_start: u32;
+    binder_count: u32;
+    operand_start: u32;
+    operand_count: u32;
+}
+
+public data BinderOrdinalSlot [copy] {
+    binder_symbol: u32;
+    assigned_ordinal: u32;
+}
+
+public data RecordedTokenBinding [copy] {
+    binding_index: u32;
+    machine_symbol: u32;
+    spelling_code: u32;
+    owner_kind: u32;
+    owner_symbol: u32;
+    owner_spelling_hash: u64;
+    owner_package_id: u32;
+    has_shape: bool;
+    shape_hash: u64;
+}
+
+public data PendingTokenShapeComparisonRow [copy] {
+    earlier_symbol: u32;
+    later_symbol: u32;
+}
+
+public data TokenBindingDiagnosticRow [copy] {
+    refusal_kind: u32;
+    machine_symbol: u32;
+    related_symbol: u32;
+}
+
+public data TokenBindingAuditResult [copy] {
+    accepted_count: u32;
+    diagnostic_count: u32;
+    pending_comparison_count: u32;
+}
+
+data ShapeHashOutcome [copy] {
+    shape_hash: u64;
+    has_dependent_callable_operand: bool;
+}
+
+public data WorkFrame [copy] {
+    node_index: u32;
+    callable_depth: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine mix_shape_hash(
+    current: u64,
+    word: u64
+) -> u64 {
+    let xored: u64 = current ^ word;
+    xored *% 1099511628211u64
+}
+
+machine same_binding_owner(
+    earlier: RecordedTokenBinding,
+    later: TokenBindingRow
+) -> bool {
+    match earlier.owner_kind != later.owner_kind {
+        true -> false,
+        false ->
+            match earlier.owner_kind == BINDING_OWNER_ATTACHED_DATA {
+                true ->
+                    match earlier.owner_symbol != TOKEN_BINDING_ABSENT && later.owner_symbol != TOKEN_BINDING_ABSENT {
+                        true -> earlier.owner_symbol == later.owner_symbol,
+                        false ->
+                            earlier.owner_symbol == later.owner_symbol && earlier.owner_spelling_hash == later.owner_spelling_hash && earlier.owner_package_id == later.owner_package_id
+                    },
+                false ->
+                    match earlier.owner_kind == BINDING_OWNER_MODULE {
+                        true -> earlier.owner_symbol == later.owner_symbol && earlier.owner_package_id == later.owner_package_id,
+                        false -> earlier.owner_symbol == later.owner_symbol
+                    }
+            }
+    }
+}
+
+// Iterative work-stack walk over one type reference's name positions.
+// Query modes:
+//   0 = names_symbol (target_symbol in EVERY_ARGUMENT)
+//   1 = qualified_by_domain (target_symbol as domain in CHAIN)
+//   2 = names_declaration (any owned declaration or declared domain in EVERY_ARGUMENT)
+//   3 = find_foreign_declaration (any owned declaration or domain with package != binding_package in EVERY_ARGUMENT)
+machine query_type_name_positions(
+    nodes: @[TypeShapeNode],
+    child_node_indices: @[u32],
+    root_node: u32,
+    reading_scope: u32,
+    query_mode: u32,
+    target_symbol: u32,
+    binding_package_id: u32,
+    work_stack: @mutable [u32]
+) -> u32
+    terminates?
+{
+    transition root_node == TOKEN_BINDING_ABSENT || work_stack.length == 0u64 {
+        true -> TOKEN_BINDING_ABSENT,
+        false -> {
+            work_stack[0u64] = root_node;
+            walk_loop(nodes, child_node_indices, reading_scope, query_mode, target_symbol, binding_package_id, work_stack, 1u64)
+        }
+    }
+
+    machine push_child_nodes(
+        children: @[u32],
+        stack: @mutable [u32],
+        child_index: u64,
+        child_end: u64,
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition child_index >= child_end || child_index >= children.length {
+            true -> stack_depth,
+            false -> {
+                let next_depth: u64 = match stack_depth < stack.length {
+                    true -> {
+                        stack[stack_depth] = children[child_index];
+                        stack_depth +% 1u64
+                    },
+                    false -> stack_depth
+                };
+                push_child_nodes(children, stack, child_index +% 1u64, child_end, next_depth)
+            }
+        }
+    }
+
+    machine check_declaration_hit(
+        node: TypeShapeNode,
+        mode: u32,
+        target: u32,
+        package_id: u32
+    ) -> u32 {
+        match mode == 0u32 {
+            true ->
+                match node.symbol == target && target != TOKEN_BINDING_ABSENT {
+                    true -> node.symbol,
+                    false -> TOKEN_BINDING_ABSENT
+                },
+            false ->
+                match mode == 2u32 {
+                    true ->
+                        match node.symbol != TOKEN_BINDING_ABSENT && node.symbol_ownership_kind == DECL_SYMBOL_OWNED_DECLARATION {
+                            true -> node.symbol,
+                            false -> TOKEN_BINDING_ABSENT
+                        },
+                    false ->
+                        match mode == 3u32 {
+                            true ->
+                                match node.symbol != TOKEN_BINDING_ABSENT && node.symbol_ownership_kind == DECL_SYMBOL_OWNED_DECLARATION && node.symbol_package_id != TOKEN_BINDING_ABSENT
+                                        && node.symbol_package_id != package_id {
+                                    true -> node.symbol,
+                                    false -> TOKEN_BINDING_ABSENT
+                                },
+                            false -> TOKEN_BINDING_ABSENT
+                        }
+                }
+        }
+    }
+
+    machine check_domain_hit(
+        node: TypeShapeNode,
+        mode: u32,
+        target: u32,
+        package_id: u32
+    ) -> u32 {
+        match node.domain_symbol == TOKEN_BINDING_ABSENT {
+            true -> TOKEN_BINDING_ABSENT,
+            false ->
+                match mode == 1u32 {
+                    true ->
+                        match node.domain_symbol == target {
+                            true -> node.domain_symbol,
+                            false -> TOKEN_BINDING_ABSENT
+                        },
+                    false ->
+                        match mode == 2u32 {
+                            true -> node.domain_symbol,
+                            false ->
+                                match mode == 3u32 {
+                                    true ->
+                                        match node.domain_package_id != TOKEN_BINDING_ABSENT && node.domain_package_id != package_id {
+                                            true -> node.domain_symbol,
+                                            false -> TOKEN_BINDING_ABSENT
+                                        },
+                                    false -> TOKEN_BINDING_ABSENT
+                                }
+                        }
+                }
+        }
+    }
+
+    machine walk_loop(
+        node_table: @[TypeShapeNode],
+        children: @[u32],
+        scope: u32,
+        mode: u32,
+        target: u32,
+        package_id: u32,
+        stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u32
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> TOKEN_BINDING_ABSENT,
+            false -> {
+                let top_slot: u64 = stack_depth - 1u64;
+                transition top_slot >= stack.length {
+                    true -> TOKEN_BINDING_ABSENT,
+                    false -> {
+                        let node_index: u32 = stack[top_slot];
+                        let node_slot: u64 = node_index as u64;
+                        transition node_index == TOKEN_BINDING_ABSENT || node_slot >= node_table.length {
+                            true -> walk_loop(node_table, children, scope, mode, target, package_id, stack, top_slot),
+                            false -> {
+                                let node: TypeShapeNode = node_table[node_slot];
+                                transition node.node_kind == TYPE_NODE_NAMED {
+                                    true -> {
+                                        let hit: u32 = check_declaration_hit(node, mode, target, package_id);
+                                        transition hit != TOKEN_BINDING_ABSENT {
+                                            true -> hit,
+                                            false -> walk_loop(node_table, children, scope, mode, target, package_id, stack, top_slot)
+                                        }
+                                    },
+                                    false -> {
+                                        transition node.node_kind == TYPE_NODE_GENERIC {
+                                            true -> {
+                                                let hit: u32 = check_declaration_hit(node, mode, target, package_id);
+                                                transition hit != TOKEN_BINDING_ABSENT {
+                                                    true -> hit,
+                                                    false -> {
+                                                        let next_depth: u64 = match scope == READING_SCOPE_EVERY_ARGUMENT {
+                                                            true -> {
+                                                                let child_start: u64 = node.child_start as u64;
+                                                                let child_end: u64 = child_start +% (node.child_count as u64);
+                                                                push_child_nodes(children, stack, child_start, child_end, top_slot)
+                                                            },
+                                                            false -> top_slot
+                                                        };
+                                                        walk_loop(node_table, children, scope, mode, target, package_id, stack, next_depth)
+                                                    }
+                                                }
+                                            },
+                                            false -> {
+                                                transition node.node_kind == TYPE_NODE_CONSTRAINED {
+                                                    true -> {
+                                                        let hit: u32 = check_domain_hit(node, mode, target, package_id);
+                                                        transition hit != TOKEN_BINDING_ABSENT {
+                                                            true -> hit,
+                                                            false -> {
+                                                                let next_depth: u64 = match node.primary_child_node != TOKEN_BINDING_ABSENT && top_slot < stack.length {
+                                                                    true -> {
+                                                                        stack[top_slot] = node.primary_child_node;
+                                                                        top_slot +% 1u64
+                                                                    },
+                                                                    false -> top_slot
+                                                                };
+                                                                walk_loop(node_table, children, scope, mode, target, package_id, stack, next_depth)
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        transition node.node_kind == TYPE_NODE_CALLABLE {
+                                                            true -> {
+                                                                let next_depth: u64 = match scope == READING_SCOPE_EVERY_ARGUMENT {
+                                                                    true -> {
+                                                                        let after_return: u64 = match node.primary_child_node != TOKEN_BINDING_ABSENT
+                                                                                && top_slot < stack.length {
+                                                                            true -> {
+                                                                                stack[top_slot] = node.primary_child_node;
+                                                                                top_slot +% 1u64
+                                                                            },
+                                                                            false -> top_slot
+                                                                        };
+                                                                        let child_start: u64 = node.child_start as u64;
+                                                                        let child_end: u64 = child_start +% (node.child_count as u64);
+                                                                        push_child_nodes(children, stack, child_start, child_end, after_return)
+                                                                    },
+                                                                    false -> top_slot
+                                                                };
+                                                                walk_loop(node_table, children, scope, mode, target, package_id, stack, next_depth)
+                                                            },
+                                                            false -> {
+                                                                let has_single_child: bool = node.node_kind == TYPE_NODE_ALIAS_USE || node.node_kind == TYPE_NODE_REFERENCE
+                                                                    || node.node_kind == TYPE_NODE_FIXED_ARRAY || node.node_kind == TYPE_NODE_SLICE;
+                                                                let next_depth: u64 = match has_single_child && node.primary_child_node != TOKEN_BINDING_ABSENT
+                                                                        && top_slot < stack.length {
+                                                                    true -> {
+                                                                        stack[top_slot] = node.primary_child_node;
+                                                                        top_slot +% 1u64
+                                                                    },
+                                                                    false -> top_slot
+                                                                };
+                                                                walk_loop(node_table, children, scope, mode, target, package_id, stack, next_depth)
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_operands_for_query(
+    operands: @[EntryOperandRow],
+    nodes: @[TypeShapeNode],
+    child_node_indices: @[u32],
+    operand_index: u64,
+    operand_end: u64,
+    reading_scope: u32,
+    query_mode: u32,
+    target_symbol: u32,
+    binding_package_id: u32,
+    work_stack: @mutable [u32]
+) -> u32
+    terminates?
+{
+    transition operand_index >= operand_end || operand_index >= operands.length {
+        true -> TOKEN_BINDING_ABSENT,
+        false -> {
+            let operand: EntryOperandRow = operands[operand_index];
+            let hit: u32 = query_type_name_positions(
+                nodes,
+                child_node_indices,
+                operand.root_type_node,
+                reading_scope,
+                query_mode,
+                target_symbol,
+                binding_package_id,
+                work_stack
+            );
+            transition hit != TOKEN_BINDING_ABSENT {
+                true -> hit,
+                false ->
+                    scan_operands_for_query(
+                        operands,
+                        nodes,
+                        child_node_indices,
+                        operand_index +% 1u64,
+                        operand_end,
+                        reading_scope,
+                        query_mode,
+                        target_symbol,
+                        binding_package_id,
+                        work_stack
+                    )
+            }
+        }
+    }
+}
+
+// Compute alpha-normalized structural hash over the operand telescope,
+// mapping declaration-owned generic binders to their first-occurrence ordinal
+// and marking dependent callable operands (`ConstExpression` inside `callable_depth > 0`).
+machine compute_operand_shape_hash(
+    binding: TokenBindingRow,
+    binder_symbols: @[u32],
+    operands: @[EntryOperandRow],
+    nodes: @[TypeShapeNode],
+    child_node_indices: @[u32],
+    binder_scratch: @mutable [BinderOrdinalSlot],
+    frame_stack: @mutable [WorkFrame]
+) -> ShapeHashOutcome
+    terminates?
+{
+    let binder_start: u64 = binding.binder_start as u64;
+    let binder_end: u64 = binder_start +% (binding.binder_count as u64);
+    let active_binders: u64 = init_binder_scratch(binder_symbols, binder_start, binder_end, binder_scratch, 0u64);
+    let operand_start: u64 = binding.operand_start as u64;
+    let operand_end: u64 = operand_start +% (binding.operand_count as u64);
+    hash_operands_loop(
+        operands,
+        nodes,
+        child_node_indices,
+        operand_start,
+        operand_end,
+        binder_scratch,
+        active_binders,
+        frame_stack,
+        0u32,
+        14695981039346656037u64,
+        false
+    )
+
+    machine init_binder_scratch(
+        source_binders: @[u32],
+        source_index: u64,
+        source_end: u64,
+        scratch: @mutable [BinderOrdinalSlot],
+        write_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition source_index >= source_end || source_index >= source_binders.length || write_count >= scratch.length {
+            true -> write_count,
+            false -> {
+                scratch[write_count] = BinderOrdinalSlot {
+                    binder_symbol: source_binders[source_index],
+                    assigned_ordinal: TOKEN_BINDING_ABSENT
+                };
+                init_binder_scratch(source_binders, source_index +% 1u64, source_end, scratch, write_count +% 1u64)
+            }
+        }
+    }
+
+    machine lookup_or_assign_binder_ordinal(
+        scratch: @mutable [BinderOrdinalSlot],
+        active_count: u64,
+        slot_index: u64,
+        symbol: u32,
+        next_ordinal: u32
+    ) -> u32
+        terminates?
+    {
+        transition slot_index >= active_count || slot_index >= scratch.length {
+            true -> TOKEN_BINDING_ABSENT,
+            false -> {
+                let entry: BinderOrdinalSlot = scratch[slot_index];
+                transition entry.binder_symbol == symbol {
+                    true ->
+                        match entry.assigned_ordinal != TOKEN_BINDING_ABSENT {
+                            true -> entry.assigned_ordinal,
+                            false -> {
+                                scratch[slot_index] = BinderOrdinalSlot { binder_symbol: symbol, assigned_ordinal: next_ordinal };
+                                next_ordinal
+                            }
+                        },
+                    false -> lookup_or_assign_binder_ordinal(scratch, active_count, slot_index +% 1u64, symbol, next_ordinal)
+                }
+            }
+        }
+    }
+
+    machine push_children_reverse(
+        children: @[u32],
+        stack: @mutable [WorkFrame],
+        child_start: u64,
+        remaining_count: u64,
+        depth_tag: u32,
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition remaining_count == 0u64 {
+            true -> stack_depth,
+            false -> {
+                let offset: u64 = remaining_count - 1u64;
+                let child_slot: u64 = child_start +% offset;
+                let next_depth: u64 = match child_slot < children.length && stack_depth < stack.length {
+                    true -> {
+                        stack[stack_depth] = WorkFrame { node_index: children[child_slot], callable_depth: depth_tag };
+                        stack_depth +% 1u64
+                    },
+                    false -> stack_depth
+                };
+                push_children_reverse(children, stack, child_start, offset, depth_tag, next_depth)
+            }
+        }
+    }
+
+    machine hash_node_stack(
+        node_table: @[TypeShapeNode],
+        children: @[u32],
+        scratch: @mutable [BinderOrdinalSlot],
+        active_count: u64,
+        stack: @mutable [WorkFrame],
+        stack_depth: u64,
+        next_ordinal: u32,
+        running_hash: u64,
+        dependent_callable: bool
+    ) -> ShapeHashOutcome
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> ShapeHashOutcome {
+                    shape_hash: running_hash,
+                    has_dependent_callable_operand: dependent_callable
+                },
+            false -> {
+                let top_slot: u64 = stack_depth - 1u64;
+                transition top_slot >= stack.length {
+                    true -> ShapeHashOutcome {
+                            shape_hash: running_hash,
+                            has_dependent_callable_operand: dependent_callable
+                        },
+                    false -> {
+                        let frame: WorkFrame = stack[top_slot];
+                        let node_slot: u64 = frame.node_index as u64;
+                        transition frame.node_index == TOKEN_BINDING_ABSENT || node_slot >= node_table.length {
+                            true ->
+                                hash_node_stack(node_table, children, scratch, active_count, stack, top_slot, next_ordinal, running_hash, dependent_callable),
+                            false -> {
+                                let node: TypeShapeNode = node_table[node_slot];
+                                transition node.node_kind == TYPE_NODE_ALIAS_USE {
+                                    true -> {
+                                        let next_depth: u64 = match node.primary_child_node != TOKEN_BINDING_ABSENT && top_slot < stack.length {
+                                            true -> {
+                                                stack[top_slot] = WorkFrame {
+                                                    node_index: node.primary_child_node,
+                                                    callable_depth: frame.callable_depth
+                                                };
+                                                top_slot +% 1u64
+                                            },
+                                            false -> top_slot
+                                        };
+                                        hash_node_stack(
+                                            node_table,
+                                            children,
+                                            scratch,
+                                            active_count,
+                                            stack,
+                                            next_depth,
+                                            next_ordinal,
+                                            running_hash,
+                                            dependent_callable
+                                        )
+                                    },
+                                    false -> {
+                                        let with_kind: u64 = mix_shape_hash(running_hash, (node.node_kind as u64) +% 17u64);
+                                        let with_tag: u64 = mix_shape_hash(with_kind, node.qualifier_tag);
+                                        let assigned: u32 = match node.node_kind == TYPE_NODE_NAMED || node.node_kind == TYPE_NODE_GENERIC {
+                                            true -> lookup_or_assign_binder_ordinal(scratch, active_count, 0u64, node.symbol, next_ordinal),
+                                            false -> TOKEN_BINDING_ABSENT
+                                        };
+                                        let updated_ordinal: u32 = match assigned == next_ordinal && assigned != TOKEN_BINDING_ABSENT {
+                                            true -> next_ordinal +% 1u32,
+                                            false -> next_ordinal
+                                        };
+                                        let identity_word: u64 = match assigned != TOKEN_BINDING_ABSENT {
+                                            true -> (assigned as u64) | (1u64 << 63u64),
+                                            false -> node.symbol as u64
+                                        };
+                                        let with_symbol: u64 = mix_shape_hash(with_tag, identity_word);
+                                        let with_domain: u64 = mix_shape_hash(with_symbol, node.domain_symbol as u64);
+                                        let next_dependent: bool = dependent_callable || (node.node_kind == TYPE_NODE_CONST_EXPRESSION && frame.callable_depth > 0u32);
+                                        let child_callable_depth: u32 = match node.node_kind == TYPE_NODE_CALLABLE {
+                                            true -> frame.callable_depth +% 1u32,
+                                            false -> frame.callable_depth
+                                        };
+                                        let after_primary: u64 = match node.primary_child_node != TOKEN_BINDING_ABSENT && top_slot < stack.length {
+                                            true -> {
+                                                stack[top_slot] = WorkFrame {
+                                                    node_index: node.primary_child_node,
+                                                    callable_depth: child_callable_depth
+                                                };
+                                                top_slot +% 1u64
+                                            },
+                                            false -> top_slot
+                                        };
+                                        let next_depth: u64 = push_children_reverse(
+                                            children,
+                                            stack,
+                                            node.child_start as u64,
+                                            node.child_count as u64,
+                                            child_callable_depth,
+                                            after_primary
+                                        );
+                                        hash_node_stack(
+                                            node_table,
+                                            children,
+                                            scratch,
+                                            active_count,
+                                            stack,
+                                            next_depth,
+                                            updated_ordinal,
+                                            with_domain,
+                                            next_dependent
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine hash_operands_loop(
+        operand_table: @[EntryOperandRow],
+        node_table: @[TypeShapeNode],
+        children: @[u32],
+        operand_index: u64,
+        operand_end: u64,
+        scratch: @mutable [BinderOrdinalSlot],
+        active_count: u64,
+        stack: @mutable [WorkFrame],
+        next_ordinal: u32,
+        running_hash: u64,
+        dependent_callable: bool
+    ) -> ShapeHashOutcome
+        terminates?
+    {
+        transition operand_index >= operand_end || operand_index >= operand_table.length {
+            true -> ShapeHashOutcome {
+                    shape_hash: running_hash,
+                    has_dependent_callable_operand: dependent_callable
+                },
+            false -> {
+                let operand: EntryOperandRow = operand_table[operand_index];
+                let flags_word: u64 = (
+                    match operand.is_mutable {
+                        true -> 1u64,
+                        false -> 0u64
+                    }
+                ) | (
+                    match operand.is_const {
+                        true -> 2u64,
+                        false -> 0u64
+                    }
+                );
+                let seeded_hash: u64 = mix_shape_hash(running_hash, flags_word +% 101u64);
+                let step_outcome: ShapeHashOutcome = match stack.length == 0u64 {
+                    true -> ShapeHashOutcome {
+                            shape_hash: seeded_hash,
+                            has_dependent_callable_operand: dependent_callable
+                        },
+                    false -> {
+                        stack[0u64] = WorkFrame { node_index: operand.root_type_node, callable_depth: 0u32 };
+                        hash_node_stack(node_table, children, scratch, active_count, stack, 1u64, next_ordinal, seeded_hash, dependent_callable)
+                    }
+                };
+                let refreshed_ordinal: u32 = count_assigned_binders(scratch, active_count, 0u64, 0u32);
+                hash_operands_loop(
+                    operand_table,
+                    node_table,
+                    children,
+                    operand_index +% 1u64,
+                    operand_end,
+                    scratch,
+                    active_count,
+                    stack,
+                    refreshed_ordinal,
+                    step_outcome.shape_hash,
+                    step_outcome.has_dependent_callable_operand
+                )
+            }
+        }
+    }
+
+    machine count_assigned_binders(
+        scratch: @[BinderOrdinalSlot],
+        active_count: u64,
+        slot_index: u64,
+        assigned_count: u32
+    ) -> u32
+        terminates?
+    {
+        transition slot_index >= active_count || slot_index >= scratch.length {
+            true -> assigned_count,
+            false -> {
+                let next_count: u32 = match scratch[slot_index].assigned_ordinal != TOKEN_BINDING_ABSENT {
+                    true -> assigned_count +% 1u32,
+                    false -> assigned_count
+                };
+                count_assigned_binders(scratch, active_count, slot_index +% 1u64, next_count)
+            }
+        }
+    }
+}
+
+// Mirrors machine_token_bindings.rs::reject_duplicate_direct_token_bindings.
+public machine reject_duplicate_direct_token_bindings(
+    bindings: @[TokenBindingRow],
+    binder_symbols: @[u32],
+    operands: @[EntryOperandRow],
+    nodes: @[TypeShapeNode],
+    child_node_indices: @[u32],
+    query_work_stack: @mutable [u32],
+    binder_scratch: @mutable [BinderOrdinalSlot],
+    frame_stack: @mutable [WorkFrame],
+    recorded_bindings: @mutable [RecordedTokenBinding],
+    diagnostics_out: @mutable [TokenBindingDiagnosticRow],
+    pending_comparisons_out: @mutable [PendingTokenShapeComparisonRow]
+) -> TokenBindingAuditResult
+    terminates?
+{
+    binding_loop(
+        bindings,
+        0u64,
+        binder_symbols,
+        operands,
+        nodes,
+        child_node_indices,
+        query_work_stack,
+        binder_scratch,
+        frame_stack,
+        recorded_bindings,
+        0u64,
+        diagnostics_out,
+        0u64,
+        pending_comparisons_out,
+        0u64
+    )
+
+    machine find_duplicate_and_record_pending(
+        recorded: @[RecordedTokenBinding],
+        recorded_count: u64,
+        recorded_index: u64,
+        current: TokenBindingRow,
+        has_shape: bool,
+        shape_hash: u64,
+        pending_out: @mutable [PendingTokenShapeComparisonRow],
+        pending_count: u64,
+        duplicate_symbol: u32
+    ) -> PendingTokenShapeComparisonRow
+        terminates?
+    {
+        transition recorded_index >= recorded_count || recorded_index >= recorded.length {
+            true -> PendingTokenShapeComparisonRow {
+                    earlier_symbol: duplicate_symbol,
+                    later_symbol: clamp_u64_to_u32(pending_count)
+                },
+            false -> {
+                let earlier: RecordedTokenBinding = recorded[recorded_index];
+                let matches_bucket: bool = earlier.spelling_code == current.spelling_code && same_binding_owner(earlier, current);
+                let next_pending: u64 = match matches_bucket && (!has_shape || !earlier.has_shape) {
+                    true ->
+                        match pending_count < pending_out.length {
+                            true -> {
+                                pending_out[pending_count] = PendingTokenShapeComparisonRow {
+                                    earlier_symbol: earlier.machine_symbol,
+                                    later_symbol: current.machine_symbol
+                                };
+                                pending_count +% 1u64
+                            },
+                            false -> pending_count
+                        },
+                    false -> pending_count
+                };
+                let next_duplicate: u32 = match duplicate_symbol == TOKEN_BINDING_ABSENT && matches_bucket && has_shape && earlier.has_shape && earlier.shape_hash == shape_hash {
+                    true -> earlier.machine_symbol,
+                    false -> duplicate_symbol
+                };
+                find_duplicate_and_record_pending(
+                    recorded,
+                    recorded_count,
+                    recorded_index +% 1u64,
+                    current,
+                    has_shape,
+                    shape_hash,
+                    pending_out,
+                    next_pending,
+                    next_duplicate
+                )
+            }
+        }
+    }
+
+    machine binding_loop(
+        binding_table: @[TokenBindingRow],
+        binding_index: u64,
+        binders: @[u32],
+        operand_table: @[EntryOperandRow],
+        node_table: @[TypeShapeNode],
+        children: @[u32],
+        query_stack: @mutable [u32],
+        scratch_binders: @mutable [BinderOrdinalSlot],
+        shape_frames: @mutable [WorkFrame],
+        recorded: @mutable [RecordedTokenBinding],
+        recorded_count: u64,
+        diagnostics: @mutable [TokenBindingDiagnosticRow],
+        diagnostic_count: u64,
+        pending: @mutable [PendingTokenShapeComparisonRow],
+        pending_count: u64
+    ) -> TokenBindingAuditResult
+        terminates?
+    {
+        transition binding_index >= binding_table.length {
+            true ->
+                TokenBindingAuditResult {
+                    accepted_count: clamp_u64_to_u32(recorded_count),
+                    diagnostic_count: clamp_u64_to_u32(diagnostic_count),
+                    pending_comparison_count: clamp_u64_to_u32(pending_count)
+                },
+            false -> {
+                let current: TokenBindingRow = binding_table[binding_index];
+                transition !current.is_selected {
+                    true ->
+                        binding_loop(
+                            binding_table,
+                            binding_index +% 1u64,
+                            binders,
+                            operand_table,
+                            node_table,
+                            children,
+                            query_stack,
+                            scratch_binders,
+                            shape_frames,
+                            recorded,
+                            recorded_count,
+                            diagnostics,
+                            diagnostic_count,
+                            pending,
+                            pending_count
+                        ),
+                    false -> {
+                        let operand_start: u64 = current.operand_start as u64;
+                        let operand_end: u64 = operand_start +% (current.operand_count as u64);
+                        // 1. Missing semantic home check.
+                        let missing_home: bool = match current.is_top_level_requirement || current.owner_kind == BINDING_OWNER_MODULE {
+                            true -> false,
+                            false ->
+                                match current.owner_kind == BINDING_OWNER_ATTACHED_DATA {
+                                    true ->
+                                        scan_operands_for_query(
+                                            operand_table,
+                                            node_table,
+                                            children,
+                                            operand_start,
+                                            operand_end,
+                                            READING_SCOPE_EVERY_ARGUMENT,
+                                            0u32,
+                                            current.owner_symbol,
+                                            current.owner_package_id,
+                                            query_stack
+                                        ) == TOKEN_BINDING_ABSENT,
+                                    false ->
+                                        scan_operands_for_query(
+                                            operand_table,
+                                            node_table,
+                                            children,
+                                            operand_start,
+                                            operand_end,
+                                            READING_SCOPE_CHAIN,
+                                            1u32,
+                                            current.owner_symbol,
+                                            current.owner_package_id,
+                                            query_stack
+                                        ) == TOKEN_BINDING_ABSENT
+                                }
+                        };
+                        transition missing_home {
+                            true -> {
+                                let next_diagnostic_count: u64 = match diagnostic_count < diagnostics.length {
+                                    true -> {
+                                        diagnostics[diagnostic_count] = TokenBindingDiagnosticRow {
+                                            refusal_kind: TOKEN_AUDIT_MISSING_HOME,
+                                            machine_symbol: current.machine_symbol,
+                                            related_symbol: current.owner_symbol
+                                        };
+                                        diagnostic_count +% 1u64
+                                    },
+                                    false -> diagnostic_count
+                                };
+                                binding_loop(
+                                    binding_table,
+                                    binding_index +% 1u64,
+                                    binders,
+                                    operand_table,
+                                    node_table,
+                                    children,
+                                    query_stack,
+                                    scratch_binders,
+                                    shape_frames,
+                                    recorded,
+                                    recorded_count,
+                                    diagnostics,
+                                    next_diagnostic_count,
+                                    pending,
+                                    pending_count
+                                )
+                            },
+                            false -> {
+                                // 2. Foreign semantic home check.
+                                let foreign_symbol: u32 = match current.is_top_level_requirement || !current.has_package_identity {
+                                    true -> TOKEN_BINDING_ABSENT,
+                                    false ->
+                                        match current.owner_kind == BINDING_OWNER_MODULE {
+                                            true ->
+                                                scan_operands_for_query(
+                                                    operand_table,
+                                                    node_table,
+                                                    children,
+                                                    operand_start,
+                                                    operand_end,
+                                                    READING_SCOPE_EVERY_ARGUMENT,
+                                                    3u32,
+                                                    TOKEN_BINDING_ABSENT,
+                                                    current.owner_package_id,
+                                                    query_stack
+                                                ),
+                                            false ->
+                                                match current.owner_symbol != TOKEN_BINDING_ABSENT && current.owner_spelling_hash != 0u64 && current.owner_package_id == TOKEN_BINDING_ABSENT {
+                                                    true -> current.owner_symbol,
+                                                    false -> TOKEN_BINDING_ABSENT
+                                                }
+                                        }
+                                };
+                                transition foreign_symbol != TOKEN_BINDING_ABSENT {
+                                    true -> {
+                                        let next_diagnostic_count: u64 = match diagnostic_count < diagnostics.length {
+                                            true -> {
+                                                diagnostics[diagnostic_count] = TokenBindingDiagnosticRow {
+                                                    refusal_kind: TOKEN_AUDIT_FOREIGN_HOME,
+                                                    machine_symbol: current.machine_symbol,
+                                                    related_symbol: foreign_symbol
+                                                };
+                                                diagnostic_count +% 1u64
+                                            },
+                                            false -> diagnostic_count
+                                        };
+                                        binding_loop(
+                                            binding_table,
+                                            binding_index +% 1u64,
+                                            binders,
+                                            operand_table,
+                                            node_table,
+                                            children,
+                                            query_stack,
+                                            scratch_binders,
+                                            shape_frames,
+                                            recorded,
+                                            recorded_count,
+                                            diagnostics,
+                                            next_diagnostic_count,
+                                            pending,
+                                            pending_count
+                                        )
+                                    },
+                                    false -> {
+                                        // 3. Primitive family binding check.
+                                        let rejects_primitive_family: bool = match current.owner_kind == BINDING_OWNER_DOMAIN || !current.has_source_origin
+                                                || current.is_toolchain_declaration {
+                                            true -> false,
+                                            false ->
+                                                scan_operands_for_query(
+                                                    operand_table,
+                                                    node_table,
+                                                    children,
+                                                    operand_start,
+                                                    operand_end,
+                                                    READING_SCOPE_EVERY_ARGUMENT,
+                                                    2u32,
+                                                    TOKEN_BINDING_ABSENT,
+                                                    current.owner_package_id,
+                                                    query_stack
+                                                ) == TOKEN_BINDING_ABSENT
+                                        };
+                                        transition rejects_primitive_family {
+                                            true -> {
+                                                let next_diagnostic_count: u64 = match diagnostic_count < diagnostics.length {
+                                                    true -> {
+                                                        diagnostics[diagnostic_count] = TokenBindingDiagnosticRow {
+                                                            refusal_kind: TOKEN_AUDIT_PRIMITIVE_FAMILY,
+                                                            machine_symbol: current.machine_symbol,
+                                                            related_symbol: TOKEN_BINDING_ABSENT
+                                                        };
+                                                        diagnostic_count +% 1u64
+                                                    },
+                                                    false -> diagnostic_count
+                                                };
+                                                binding_loop(
+                                                    binding_table,
+                                                    binding_index +% 1u64,
+                                                    binders,
+                                                    operand_table,
+                                                    node_table,
+                                                    children,
+                                                    query_stack,
+                                                    scratch_binders,
+                                                    shape_frames,
+                                                    recorded,
+                                                    recorded_count,
+                                                    diagnostics,
+                                                    next_diagnostic_count,
+                                                    pending,
+                                                    pending_count
+                                                )
+                                            },
+                                            false -> {
+                                                // 4. Alpha-normalized operand shape comparison and duplicate detection.
+                                                let shape_outcome: ShapeHashOutcome = compute_operand_shape_hash(
+                                                    current,
+                                                    binders,
+                                                    operand_table,
+                                                    node_table,
+                                                    children,
+                                                    scratch_binders,
+                                                    shape_frames
+                                                );
+                                                let has_shape: bool = !shape_outcome.has_dependent_callable_operand;
+                                                let check_result: PendingTokenShapeComparisonRow = find_duplicate_and_record_pending(
+                                                    recorded,
+                                                    recorded_count,
+                                                    0u64,
+                                                    current,
+                                                    has_shape,
+                                                    shape_outcome.shape_hash,
+                                                    pending,
+                                                    pending_count,
+                                                    TOKEN_BINDING_ABSENT
+                                                );
+                                                let updated_pending: u64 = check_result.later_symbol as u64;
+                                                transition check_result.earlier_symbol != TOKEN_BINDING_ABSENT {
+                                                    true -> {
+                                                        let next_diagnostic_count: u64 = match diagnostic_count < diagnostics.length {
+                                                            true -> {
+                                                                diagnostics[diagnostic_count] = TokenBindingDiagnosticRow {
+                                                                    refusal_kind: TOKEN_AUDIT_DUPLICATE_BINDING,
+                                                                    machine_symbol: current.machine_symbol,
+                                                                    related_symbol: check_result.earlier_symbol
+                                                                };
+                                                                diagnostic_count +% 1u64
+                                                            },
+                                                            false -> diagnostic_count
+                                                        };
+                                                        binding_loop(
+                                                            binding_table,
+                                                            binding_index +% 1u64,
+                                                            binders,
+                                                            operand_table,
+                                                            node_table,
+                                                            children,
+                                                            query_stack,
+                                                            scratch_binders,
+                                                            shape_frames,
+                                                            recorded,
+                                                            recorded_count,
+                                                            diagnostics,
+                                                            next_diagnostic_count,
+                                                            pending,
+                                                            updated_pending
+                                                        )
+                                                    },
+                                                    false -> {
+                                                        let next_recorded: u64 = match recorded_count < recorded.length {
+                                                            true -> {
+                                                                recorded[recorded_count] = RecordedTokenBinding {
+                                                                    binding_index: clamp_u64_to_u32(binding_index),
+                                                                    machine_symbol: current.machine_symbol,
+                                                                    spelling_code: current.spelling_code,
+                                                                    owner_kind: current.owner_kind,
+                                                                    owner_symbol: current.owner_symbol,
+                                                                    owner_spelling_hash: current.owner_spelling_hash,
+                                                                    owner_package_id: current.owner_package_id,
+                                                                    has_shape: has_shape,
+                                                                    shape_hash: shape_outcome.shape_hash
+                                                                };
+                                                                recorded_count +% 1u64
+                                                            },
+                                                            false -> recorded_count
+                                                        };
+                                                        binding_loop(
+                                                            binding_table,
+                                                            binding_index +% 1u64,
+                                                            binders,
+                                                            operand_table,
+                                                            node_table,
+                                                            children,
+                                                            query_stack,
+                                                            scratch_binders,
+                                                            shape_frames,
+                                                            recorded,
+                                                            next_recorded,
+                                                            diagnostics,
+                                                            diagnostic_count,
+                                                            pending,
+                                                            updated_pending
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
