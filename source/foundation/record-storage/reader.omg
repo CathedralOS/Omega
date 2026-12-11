@@ -353,7 +353,19 @@ public machine rr_read_var_u64(
         _ ->
             match first_byte.value < 128u8 {
                 true -> ReadU64Res { status: first_byte.status, value: first_byte.value as u64 },
-                _ -> read_group(r, bytes, 7u64, (first_byte.value & 127u8) as u64)
+                _ -> {
+                    let second_byte: ReadU8Res = rr_read_u8(r, bytes);
+                    match second_byte.status.code != |lim|::REC_OK {
+                        true -> ReadU64Res { status: second_byte.status, value: 0u64 },
+                        _ -> {
+                            let low_14: u64 = ((first_byte.value & 127u8) as u64) | (((second_byte.value & 127u8) as u64) << 7u64);
+                            match second_byte.value < 128u8 {
+                                true -> ReadU64Res { status: second_byte.status, value: low_14 },
+                                _ -> read_group(r, bytes, 14u64, low_14)
+                            }
+                        }
+                    }
+                }
             }
     }
 
@@ -385,6 +397,24 @@ public machine rr_read_var_u64(
                 }
             }
         }
+    }
+}
+
+public machine rr_read_var_u32(
+    r: @mutable RecordReader,
+    bytes: @[u8]
+) -> ReadU32Res {
+    let raw: ReadU64Res = rr_read_var_u64(r, bytes);
+    match raw.status.code != |lim|::REC_OK {
+        true -> ReadU32Res { status: raw.status, value: 0u32 },
+        _ ->
+            match raw.value <= 4294967295u64 {
+                true -> ReadU32Res { status: raw.status, value: raw.value as u32 },
+                _ -> ReadU32Res {
+                        status: |lim|::status_err(|lim|::REC_ERR_OVERFLOW, r.position),
+                        value: 0u32
+                    }
+            }
     }
 }
 
@@ -807,34 +837,39 @@ public machine rr_generation(
     original: u32
 ) -> ReadU32Res {
     let domain_count: u64 = r.gen_domain_count;
-    let count: u64 = r.gen_count;
-    match domain_count <= RR_MAX_DOMAINS && count <= RR_MAX_GENS {
-        false -> ReadU32Res {
-                status: |lim|::status_err(|lim|::REC_ERR_GEN_MISSING, r.position),
-                value: 0u32
-            },
-        true ->
-            match rr_has_domain_loop(r, domain_tag, 0u64, domain_count) {
-                false -> ReadU32Res { status: |lim|::status_ok(r.position), value: original },
-                true -> {
-                    let entry_index: u64 = rr_gen_lower_bound(r, 0u64, count, domain_tag, original);
-                    match entry_index < count {
+    match domain_count == 0u64 {
+        true -> ReadU32Res { status: |lim|::status_ok(r.position), value: original },
+        _ -> {
+            let count: u64 = r.gen_count;
+            match domain_count <= RR_MAX_DOMAINS && count <= RR_MAX_GENS {
+                false -> ReadU32Res {
+                        status: |lim|::status_err(|lim|::REC_ERR_GEN_MISSING, r.position),
+                        value: 0u32
+                    },
+                true ->
+                    match rr_has_domain_loop(r, domain_tag, 0u64, domain_count) {
+                        false -> ReadU32Res { status: |lim|::status_ok(r.position), value: original },
                         true -> {
-                            let entry: GenRemapEntry = r.gen_entries[entry_index];
-                            match entry.domain_tag == domain_tag && entry.original == original {
-                                true -> ReadU32Res { status: |lim|::status_ok(r.position), value: entry.restored },
+                            let entry_index: u64 = rr_gen_lower_bound(r, 0u64, count, domain_tag, original);
+                            match entry_index < count {
+                                true -> {
+                                    let entry: GenRemapEntry = r.gen_entries[entry_index];
+                                    match entry.domain_tag == domain_tag && entry.original == original {
+                                        true -> ReadU32Res { status: |lim|::status_ok(r.position), value: entry.restored },
+                                        _ -> ReadU32Res {
+                                                status: |lim|::status_err(|lim|::REC_ERR_GEN_MISSING, r.position),
+                                                value: 0u32
+                                            }
+                                    }
+                                },
                                 _ -> ReadU32Res {
                                         status: |lim|::status_err(|lim|::REC_ERR_GEN_MISSING, r.position),
                                         value: 0u32
                                     }
                             }
-                        },
-                        _ -> ReadU32Res {
-                                status: |lim|::status_err(|lim|::REC_ERR_GEN_MISSING, r.position),
-                                value: 0u32
-                            }
+                        }
                     }
-                }
             }
+        }
     }
 }

@@ -276,10 +276,15 @@ impl RecordWriter {
     }
 
     /* The table whose numbering `T` is written under, if any. */
+    #[inline]
     pub fn renumbering_owner<T: ?Sized + 'static>(&self) -> Option<(*const (), &[u32])> {
+        if self.renumberings.is_empty() {
+            return None;
+        }
+        let value_type = TypeId::of::<T>();
         self.renumberings
             .iter()
-            .find(|renumbering| renumbering.value_type == TypeId::of::<T>())
+            .find(|renumbering| renumbering.value_type == value_type)
             .map(|renumbering| (renumbering.owner as *const (), &*renumbering.numbers))
     }
 
@@ -288,7 +293,11 @@ impl RecordWriter {
         does not cover was minted after it was taken, or by another table, and
         is refused.
     */
+    #[inline]
     pub fn renumbered<T: ?Sized + 'static>(&self, slot: usize) -> Result<usize, RecordError> {
+        if self.renumberings.is_empty() {
+            return Ok(slot);
+        }
         match self.renumbering_owner::<T>() {
             None => Ok(slot),
             Some((_, numbers)) => numbers
@@ -300,6 +309,7 @@ impl RecordWriter {
 
     /* Whether any numbers are written renumbered; ordered collections then
     write in the order of their keys' bytes, not of the minted numbers. */
+    #[inline]
     pub fn is_renumbering(&self) -> bool {
         !self.renumberings.is_empty()
     }
@@ -335,10 +345,18 @@ impl RecordWriter {
     }
 
     #[inline]
-    pub fn write_var_u64(&mut self, mut remaining_value: u64) -> Result<(), RecordError> {
-        if remaining_value < 0x80 {
-            return self.push(remaining_value as u8);
+    pub fn write_var_u64(&mut self, value: u64) -> Result<(), RecordError> {
+        if value < 0x80 {
+            return self.push(value as u8);
         }
+        if value < 0x4000 {
+            return self.extend(&[(value as u8) | 0x80, (value >> 7) as u8]);
+        }
+        self.write_var_u64_slow(value)
+    }
+
+    #[cold]
+    fn write_var_u64_slow(&mut self, mut remaining_value: u64) -> Result<(), RecordError> {
         let mut encoded_bytes = [0u8; 10];
         let mut next_byte_index = 0;
         while remaining_value >= 0x80 {

@@ -228,18 +228,25 @@ public machine rw_write_var_u64(
 ) -> |lim|::RecordStatus {
     match value < 128u64 {
         true -> rw_write_u8(w, out, value as u8),
-        _ -> {
-            mutable scratch: [u8; 10];
-            let encoded: |framing|::EncodeResult = |compact|::write_unsigned(@mutable scratch[..], 0, value);
-            match encoded {
-                |framing|::EncodeResult::Encoded { next } ->
-                    match next <= scratch.length {
-                        true -> rw_extend(w, out, @scratch[0..next]),
+        _ ->
+            match value < 16384u64 {
+                true -> {
+                    let two_bytes: [u8; 2] = [((value & 127u64) as u8) | 128u8, (value >> 7u64) as u8];
+                    rw_extend(w, out, @two_bytes[..])
+                },
+                _ -> {
+                    mutable scratch: [u8; 10];
+                    let encoded: |framing|::EncodeResult = |compact|::write_unsigned(@mutable scratch[..], 0, value);
+                    match encoded {
+                        |framing|::EncodeResult::Encoded { next } ->
+                            match next <= scratch.length {
+                                true -> rw_extend(w, out, @scratch[0..next]),
+                                _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, w.pos)
+                            },
                         _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, w.pos)
-                    },
-                _ -> |lim|::status_err(|lim|::REC_ERR_OVERFLOW, w.pos)
+                    }
+                }
             }
-        }
     }
 }
 

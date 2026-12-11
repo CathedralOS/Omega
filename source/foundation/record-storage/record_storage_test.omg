@@ -387,16 +387,31 @@ machine test_varint_wire_limits(
     |wr|::rw_init(@mutable bufs.writer, limits);
     require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 127).code == |lim|::REC_OK);
     require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 128).code == |lim|::REC_OK);
+    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 16383u64).code == |lim|::REC_OK);
+    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 16384u64).code == |lim|::REC_OK);
+    require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 4294967296u64).code == |lim|::REC_OK);
     require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 18446744073709551615u64).code == |lim|::REC_OK);
-    require_true(bufs.writer.pos == 13 && bufs.buf[0] == 127 && bufs.buf[1] == 128 && bufs.buf[2] == 1 && bufs.buf[12] == 1);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 10, limits).code == |lim|::REC_OK);
-    let max: |rd|::ReadU64Res = |rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[3..13]);
+    require_true(bufs.writer.pos == 23u64 && bufs.buf[0] == 127u8 && bufs.buf[1] == 128u8 && bufs.buf[2] == 1u8 && bufs.buf[22] == 1u8);
+    require_true(|rd|::rr_init(@mutable bufs.reader, 23u64, limits).code == |lim|::REC_OK);
+    let v127: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    let v128: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    let v16383: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    let v16384: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    require_true(v127.status.code == |lim|::REC_OK && v127.value == 127u32);
+    require_true(v128.status.code == |lim|::REC_OK && v128.value == 128u32);
+    require_true(v16383.status.code == |lim|::REC_OK && v16383.value == 16383u32);
+    require_true(v16384.status.code == |lim|::REC_OK && v16384.value == 16384u32);
+    // 2^32 overflows `rr_read_var_u32` cleanly.
+    let v_u32_ovf: |rd|::ReadU32Res = |rd|::rr_read_var_u32(@mutable bufs.reader, @bufs.buf[0..23]);
+    require_true(v_u32_ovf.status.code == |lim|::REC_ERR_OVERFLOW);
+    let max: |rd|::ReadU64Res = |rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[0..23]);
     require_true(max.status.code == |lim|::REC_OK && max.value == 18446744073709551615u64);
-    bufs.buf[12] = 2;
-    require_true(|rd|::rr_init(@mutable bufs.reader, 10, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[3..13]).status.code == |lim|::REC_ERR_OVERFLOW);
-    require_true(|rd|::rr_init(@mutable bufs.reader, 9, limits).code == |lim|::REC_OK);
-    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[3..12]).status.code == |lim|::REC_ERR_TRUNCATED);
+    require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..23]).code == |lim|::REC_OK);
+    bufs.buf[22] = 2u8;
+    require_true(|rd|::rr_init(@mutable bufs.reader, 10u64, limits).code == |lim|::REC_OK);
+    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[13..23]).status.code == |lim|::REC_ERR_OVERFLOW);
+    require_true(|rd|::rr_init(@mutable bufs.reader, 9u64, limits).code == |lim|::REC_OK);
+    require_true(|rd|::rr_read_var_u64(@mutable bufs.reader, @bufs.buf[13..22]).status.code == |lim|::REC_ERR_TRUNCATED);
 
     // Scratch reset preserves installed renumbering while clearing position, budgets, and shared identities.
     let renum: [u32; 2] = [1u32, 0u32];
