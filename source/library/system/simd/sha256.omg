@@ -1,0 +1,125 @@
+use simd/simd.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// Low-to-high lanes match SHA256RNDS2: the two state halves are
+// [h, g, d, c] and [f, e, b, a], respectively, in FIPS 180-4 notation.
+// The low two message lanes hold the schedule words with round constants added.
+// The result is the new working half and the old working half becomes delayed.
+public machine sha256_rounds2(
+    delayed_state: @|simd|::Lanes<u32, 4>,
+    working_state: @|simd|::Lanes<u32, 4>,
+    message: @|simd|::Lanes<u32, 4>
+) -> |simd|::Lanes<u32, 4> {
+    let first_round_state: |simd|::Lanes<u32, 4> = round(delayed_state, working_state, message.values[0]);
+    let next_delayed_state: |simd|::Lanes<u32, 4> = |simd|::Lanes {
+        values: [
+            delayed_state.values[1],
+            working_state.values[0],
+            delayed_state.values[3],
+            working_state.values[2]
+        ]
+    };
+    round(@next_delayed_state, @first_round_state, message.values[1])
+}
+
+machine round(
+    delayed_state: @|simd|::Lanes<u32, 4>,
+    working_state: @|simd|::Lanes<u32, 4>,
+    message_with_constant: u32
+) -> |simd|::Lanes<u32, 4> {
+    let working_leader: u32 = working_state.values[3];
+    let working_second: u32 = working_state.values[2];
+    let working_third: u32 = delayed_state.values[3];
+    let working_fourth: u32 = delayed_state.values[2];
+    let choice_leader: u32 = working_state.values[1];
+    let choice_second: u32 = working_state.values[0];
+    let choice_third: u32 = delayed_state.values[1];
+    let choice_fourth: u32 = delayed_state.values[0];
+    let choice: u32 = choice_third ^ (choice_leader & (choice_second ^ choice_third));
+    let majority: u32 = (working_leader & working_second) ^ (working_leader & working_third) ^ (working_second & working_third);
+    let choice_rotation: u32 = choice_sigma(choice_leader);
+    let majority_rotation: u32 = majority_sigma(working_leader);
+    let choice_total: u32 = add_word(add_word(add_word(choice_fourth, choice_rotation), choice), message_with_constant);
+    let majority_total: u32 = add_word(majority_rotation, majority);
+    |simd|::Lanes {
+        values: [
+            choice_leader,
+            add_word(working_fourth, choice_total),
+            working_leader,
+            add_word(choice_total, majority_total)
+        ]
+    }
+}
+
+public machine sha256_msg1(
+    earlier: @|simd|::Lanes<u32, 4>,
+    later: @|simd|::Lanes<u32, 4>
+) -> |simd|::Lanes<u32, 4> {
+    |simd|::Lanes {
+        values: [
+            add_word(earlier.values[0], schedule_first_sigma(earlier.values[1])),
+            add_word(earlier.values[1], schedule_first_sigma(earlier.values[2])),
+            add_word(earlier.values[2], schedule_first_sigma(earlier.values[3])),
+            add_word(earlier.values[3], schedule_first_sigma(later.values[0]))
+        ]
+    }
+}
+
+public machine sha256_msg2(
+    partial: @|simd|::Lanes<u32, 4>,
+    previous: @|simd|::Lanes<u32, 4>
+) -> |simd|::Lanes<u32, 4> {
+    let first_word: u32 = add_word(partial.values[0], schedule_second_sigma(previous.values[2]));
+    let second_word: u32 = add_word(partial.values[1], schedule_second_sigma(previous.values[3]));
+    |simd|::Lanes {
+        values: [
+            first_word,
+            second_word,
+            add_word(partial.values[2], schedule_second_sigma(first_word)),
+            add_word(partial.values[3], schedule_second_sigma(second_word))
+        ]
+    }
+}
+
+machine add_word(
+    left: u32,
+    right: u32
+) -> u32 {
+    let sum: u32 in |numeric_policy|::Wrapping = (left as + |numeric_policy|::Wrapping) + (right as + |numeric_policy|::Wrapping);
+    sum as - |numeric_policy|::Wrapping
+}
+
+machine majority_sigma(
+    word: u32
+) -> u32 {
+    rotate_right(word, 2u32) ^ rotate_right(word, 13u32) ^ rotate_right(word, 22u32)
+}
+
+machine choice_sigma(
+    word: u32
+) -> u32 {
+    rotate_right(word, 6u32) ^ rotate_right(word, 11u32) ^ rotate_right(word, 25u32)
+}
+
+machine schedule_first_sigma(
+    word: u32
+) -> u32 {
+    rotate_right(word, 7u32) ^ rotate_right(word, 18u32) ^ (word >> 3u32)
+}
+
+machine schedule_second_sigma(
+    word: u32
+) -> u32 {
+    rotate_right(word, 17u32) ^ rotate_right(word, 19u32) ^ (word >> 10u32)
+}
+
+machine rotate_right(
+    word: u32,
+    count: u32
+) -> u32
+    requires count > 0u32 && count < 32u32
+{
+    let complement: u32 = 32u32 - count;
+    let high_bits: u32 in |numeric_policy|::Wrapping = (word as + |numeric_policy|::Wrapping) << complement;
+    (word >> count) | (high_bits as - |numeric_policy|::Wrapping)
+}

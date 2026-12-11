@@ -1,0 +1,289 @@
+use simd/simd.omg;
+use {omega}/language/core/numeric/numeric_policy.omg;
+
+// AES state bytes are in FIPS 197 column-major order. Decryption round keys
+// use InvMixColumns for intermediate rounds, as in AESDEC.
+public machine aes_encrypt_round(
+    state: @|simd|::Lanes<u8, 16>,
+    round_key: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    aes_round(state, round_key, false, false)
+}
+
+public machine aes_encrypt_last_round(
+    state: @|simd|::Lanes<u8, 16>,
+    round_key: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    aes_round(state, round_key, false, true)
+}
+
+public machine aes_decrypt_round(
+    state: @|simd|::Lanes<u8, 16>,
+    round_key: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    aes_round(state, round_key, true, false)
+}
+
+public machine aes_decrypt_last_round(
+    state: @|simd|::Lanes<u8, 16>,
+    round_key: @|simd|::Lanes<u8, 16>
+) -> |simd|::Lanes<u8, 16> {
+    aes_round(state, round_key, true, true)
+}
+
+machine aes_round(
+    state: @|simd|::Lanes<u8, 16>,
+    round_key: @|simd|::Lanes<u8, 16>,
+    inverse: bool,
+    last_round: bool
+) -> |simd|::Lanes<u8, 16> {
+    transition inverse {
+        true -> decrypt(state, round_key, last_round),
+        false -> encrypt(state, round_key, last_round)
+    }
+}
+
+machine encrypt(
+    state: @|simd|::Lanes<u8, 16>,
+    round_key: @|simd|::Lanes<u8, 16>,
+    last_round: bool
+) -> |simd|::Lanes<u8, 16> {
+    let first_column_substituted: [u8; 4] = [
+        substitute(state.values[0]),
+        substitute(state.values[5]),
+        substitute(state.values[10]),
+        substitute(state.values[15])
+    ];
+    let first_column: [u8; 4] = mix_intermediate_column(@first_column_substituted, last_round);
+    let second_column_substituted: [u8; 4] = [
+        substitute(state.values[4]),
+        substitute(state.values[9]),
+        substitute(state.values[14]),
+        substitute(state.values[3])
+    ];
+    let second_column: [u8; 4] = mix_intermediate_column(@second_column_substituted, last_round);
+    let third_column_substituted: [u8; 4] = [
+        substitute(state.values[8]),
+        substitute(state.values[13]),
+        substitute(state.values[2]),
+        substitute(state.values[7])
+    ];
+    let third_column: [u8; 4] = mix_intermediate_column(@third_column_substituted, last_round);
+    let fourth_column_substituted: [u8; 4] = [
+        substitute(state.values[12]),
+        substitute(state.values[1]),
+        substitute(state.values[6]),
+        substitute(state.values[11])
+    ];
+    let fourth_column: [u8; 4] = mix_intermediate_column(@fourth_column_substituted, last_round);
+    |simd|::Lanes {
+        values: [
+            first_column[0] ^ round_key.values[0],
+            first_column[1] ^ round_key.values[1],
+            first_column[2] ^ round_key.values[2],
+            first_column[3] ^ round_key.values[3],
+            second_column[0] ^ round_key.values[4],
+            second_column[1] ^ round_key.values[5],
+            second_column[2] ^ round_key.values[6],
+            second_column[3] ^ round_key.values[7],
+            third_column[0] ^ round_key.values[8],
+            third_column[1] ^ round_key.values[9],
+            third_column[2] ^ round_key.values[10],
+            third_column[3] ^ round_key.values[11],
+            fourth_column[0] ^ round_key.values[12],
+            fourth_column[1] ^ round_key.values[13],
+            fourth_column[2] ^ round_key.values[14],
+            fourth_column[3] ^ round_key.values[15]
+        ]
+    }
+}
+
+machine decrypt(
+    state: @|simd|::Lanes<u8, 16>,
+    round_key: @|simd|::Lanes<u8, 16>,
+    last_round: bool
+) -> |simd|::Lanes<u8, 16> {
+    let first_column_substituted: [u8; 4] = [
+        inverse_substitute(state.values[0]),
+        inverse_substitute(state.values[13]),
+        inverse_substitute(state.values[10]),
+        inverse_substitute(state.values[7])
+    ];
+    let first_column: [u8; 4] = inverse_mix_intermediate_column(@first_column_substituted, last_round);
+    let second_column_substituted: [u8; 4] = [
+        inverse_substitute(state.values[4]),
+        inverse_substitute(state.values[1]),
+        inverse_substitute(state.values[14]),
+        inverse_substitute(state.values[11])
+    ];
+    let second_column: [u8; 4] = inverse_mix_intermediate_column(@second_column_substituted, last_round);
+    let third_column_substituted: [u8; 4] = [
+        inverse_substitute(state.values[8]),
+        inverse_substitute(state.values[5]),
+        inverse_substitute(state.values[2]),
+        inverse_substitute(state.values[15])
+    ];
+    let third_column: [u8; 4] = inverse_mix_intermediate_column(@third_column_substituted, last_round);
+    let fourth_column_substituted: [u8; 4] = [
+        inverse_substitute(state.values[12]),
+        inverse_substitute(state.values[9]),
+        inverse_substitute(state.values[6]),
+        inverse_substitute(state.values[3])
+    ];
+    let fourth_column: [u8; 4] = inverse_mix_intermediate_column(@fourth_column_substituted, last_round);
+    |simd|::Lanes {
+        values: [
+            first_column[0] ^ round_key.values[0],
+            first_column[1] ^ round_key.values[1],
+            first_column[2] ^ round_key.values[2],
+            first_column[3] ^ round_key.values[3],
+            second_column[0] ^ round_key.values[4],
+            second_column[1] ^ round_key.values[5],
+            second_column[2] ^ round_key.values[6],
+            second_column[3] ^ round_key.values[7],
+            third_column[0] ^ round_key.values[8],
+            third_column[1] ^ round_key.values[9],
+            third_column[2] ^ round_key.values[10],
+            third_column[3] ^ round_key.values[11],
+            fourth_column[0] ^ round_key.values[12],
+            fourth_column[1] ^ round_key.values[13],
+            fourth_column[2] ^ round_key.values[14],
+            fourth_column[3] ^ round_key.values[15]
+        ]
+    }
+}
+
+machine mix_intermediate_column(
+    column: @[u8; 4],
+    last_round: bool
+) -> [u8; 4] {
+    transition last_round {
+        true -> ($column),
+        false -> (mix_column(column))
+    }
+}
+
+machine inverse_mix_intermediate_column(
+    column: @[u8; 4],
+    last_round: bool
+) -> [u8; 4] {
+    transition last_round {
+        true -> ($column),
+        false -> inverse_mix_column(column)
+    }
+}
+
+machine mix_column(
+    column: @[u8; 4]
+) -> [u8; 4] {
+    let column_sum: u8 = column[0] ^ column[1] ^ column[2] ^ column[3];
+    [
+        column[0] ^ column_sum ^ multiply_by_generator(column[0] ^ column[1]),
+        column[1] ^ column_sum ^ multiply_by_generator(column[1] ^ column[2]),
+        column[2] ^ column_sum ^ multiply_by_generator(column[2] ^ column[3]),
+        column[3] ^ column_sum ^ multiply_by_generator(column[3] ^ column[0])
+    ]
+}
+
+machine inverse_mix_column(
+    column: @[u8; 4]
+) -> [u8; 4] {
+    let even_correction: u8 = multiply_by_generator(multiply_by_generator(column[0] ^ column[2]));
+    let odd_correction: u8 = multiply_by_generator(multiply_by_generator(column[1] ^ column[3]));
+    let corrected: [u8; 4] = [
+        column[0] ^ even_correction,
+        column[1] ^ odd_correction,
+        column[2] ^ even_correction,
+        column[3] ^ odd_correction
+    ];
+    mix_column(@corrected)
+}
+
+machine substitute(
+    value: u8
+) -> u8 {
+    let inverse: u8 = multiplicative_inverse(value);
+    inverse ^ (wrapping_shift_left(inverse, 1u8) | (inverse >> 7u8)) ^ (wrapping_shift_left(inverse, 2u8) | (inverse >> 6u8)) ^ (wrapping_shift_left(
+        inverse,
+        3u8
+    ) | (inverse >> 5u8)) ^ (wrapping_shift_left(inverse, 4u8) | (inverse >> 4u8)) ^ 0x63u8
+}
+
+machine inverse_substitute(
+    value: u8
+) -> u8 {
+    let inverse_affine: u8 = (wrapping_shift_left(value, 1u8) | (value >> 7u8)) ^ (wrapping_shift_left(value, 3u8) | (value >> 5u8)) ^ (wrapping_shift_left(
+        value,
+        6u8
+    ) | (value >> 2u8)) ^ 0x05u8;
+    multiplicative_inverse(inverse_affine)
+}
+
+// Exponentiation to 254 in GF(2^8) gives the inverse and maps zero to zero.
+machine multiplicative_inverse(
+    value: u8
+) -> u8 {
+    let squared: u8 = multiply(value, value);
+    let cubed: u8 = multiply(squared, value);
+    let sixth: u8 = multiply(cubed, cubed);
+    let twelfth: u8 = multiply(sixth, sixth);
+    let fifteenth: u8 = multiply(twelfth, cubed);
+    let thirtieth: u8 = multiply(fifteenth, fifteenth);
+    let sixtieth: u8 = multiply(thirtieth, thirtieth);
+    let power_120: u8 = multiply(sixtieth, sixtieth);
+    let power_240: u8 = multiply(power_120, power_120);
+    multiply(multiply(power_240, twelfth), squared)
+}
+
+machine multiply(
+    left: u8,
+    right: u8
+) -> u8 {
+    multiply_bits(left, right, 0u8, 8u64)
+}
+
+machine multiply_bits(
+    left: u8,
+    right: u8,
+    product: u8,
+    remaining: u64
+) -> u8
+    terminates by remaining
+{
+    transition remaining > 0u64 {
+        true -> next_bit(left, right, product, remaining),
+        false -> (product)
+    }
+
+    machine next_bit(
+        left: u8,
+        right: u8,
+        product: u8,
+        remaining: u64
+    ) -> u8
+        requires remaining > 0u64
+    {
+        let low_bit: u8 = right & 1u8;
+        let pair: u8 = low_bit | (low_bit << 1u8);
+        let nibble: u8 = pair | wrapping_shift_left(pair, 2u8);
+        let selected: u8 = nibble | wrapping_shift_left(nibble, 4u8);
+        multiply_bits(multiply_by_generator(left), right >> 1u8, product ^ (left & selected), remaining - 1u64)
+    }
+}
+
+machine multiply_by_generator(
+    value: u8
+) -> u8 {
+    let high_bit: u8 = value >> 7u8;
+    wrapping_shift_left(value, 1u8) ^ ((high_bit << 4u8) | (high_bit << 3u8) | (high_bit << 1u8) | high_bit)
+}
+
+machine wrapping_shift_left(
+    value: u8,
+    count: u8
+) -> u8
+    requires count < 8u8
+{
+    let shifted: u8 in |numeric_policy|::Wrapping = (value as + |numeric_policy|::Wrapping) << count;
+    shifted as - |numeric_policy|::Wrapping
+}

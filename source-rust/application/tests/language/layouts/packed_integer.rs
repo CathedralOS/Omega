@@ -8261,6 +8261,18 @@ fn castagnoli_vectors_and_parallel_bit_masks_match_psi() {
 }
 
 #[test]
+fn fips197_aes128_round_vectors_match_psi_and_native() {
+    let source = include_str!("../../fixtures/simd/positive/aes128_round_vectors/main.omg");
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
+fn nist_sha256_round_and_schedule_vectors_match_psi_and_native() {
+    let source = include_str!("../../fixtures/simd/positive/sha256_round_vectors/main.omg");
+    assert_silent_return_under_each_selection(source);
+}
+
+#[test]
 fn ml_tensor_dot_half_and_reductions_match_psi_and_native() {
     let source = include_str!("../../fixtures/simd/positive/ml_tensor/main.omg");
     assert_silent_return_under_each_selection(source);
