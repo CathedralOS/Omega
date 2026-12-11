@@ -1,0 +1,188 @@
+// Functional tests for `pm_restricted_build_grants`.
+
+use {wire}/digest_encoder.omg as de;
+use restricted_build_grants.omg as rbg;
+
+public data GrantTestBufs {
+    enc: |de|::DomainDigestEncoder;
+    rows: [|rbg|::RequestRow; 16];
+    sections: [|rbg|::SectionOriginMatch; 8];
+    dep_masks: [u64; 8];
+    line_buf: [u8; 96];
+}
+
+public trait RestrictedBuildGrantsTests {
+    machine run(
+        bufs: @mutable GrantTestBufs
+    )
+        crashes? Trap;
+}
+
+public data TestFn = machine(bufs: @mutable GrantTestBufs) crashes? Trap;
+
+public machine with_grant_bufs<const Test: TestFn>()
+    crashes? Trap
+{
+    mutable bufs: GrantTestBufs;
+    Test(@mutable bufs);
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+machine copy_bytes_at(
+    dst: @mutable [u8; 96],
+    off: u64,
+    src: @[u8],
+    idx: u64
+)
+    requires off <= 96u64, src.length <= 96u64 - off, idx <= src.length
+    terminates by src.length - idx
+{
+    transition idx < src.length {
+        true -> {
+            dst[off + idx] = src[idx];
+            copy_bytes_at(dst, off, src, idx + 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+// Test 1: Sorted upsert (ascending fast path, middle insert, update in place) & BLAKE3 phase key / dependency subject digests.
+machine test_upsert_and_blake3_phase_keys(
+    bufs: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    mutable comp_id: [u8; 32];
+    comp_id[0] = 0x11u8;
+    mutable prog_id: [u8; 32];
+    prog_id[0] = 0x22u8;
+    mutable res_id: [u8; 32];
+    res_id[0] = 0x33u8;
+
+    let dep_root: [u8; 32] = |rbg|::dependency_subject_digest(@mutable bufs.enc, "local:/proj", @res_id, 0u8, false, "");
+    let dep_member: [u8; 32] = |rbg|::dependency_subject_digest(@mutable bufs.enc, "local:/proj", @res_id, 0u8, true, "crates/sub");
+    require_true(|rbg|::cmp_key32(@dep_root, @dep_member) != 0i8);
+
+    let scope: [u8; 32] = |rbg|::build_phase_scope_context(@mutable bufs.enc, "/proj", "machine build() {}", @comp_id, "macos_arm64", true, "linux_x86_64");
+    let k_root: [u8; 32] = |rbg|::build_phase_request_key(@mutable bufs.enc, @scope, false, @dep_root, "build.omg", @prog_id, "program_launch:cc");
+    let k_dep: [u8; 32] = |rbg|::build_phase_request_key(@mutable bufs.enc, @scope, true, @dep_root, "build.omg", @prog_id, "program_launch:cc");
+    require_true(|rbg|::cmp_key32(@k_root, @k_dep) != 0i8);
+
+    // Upsert in ascending, middle, and overwrite order.
+    mutable k1: [u8; 32];
+    k1[0] = 10u8;
+    mutable k2: [u8; 32];
+    k2[0] = 30u8;
+    mutable k3: [u8; 32];
+    k3[0] = 20u8;
+
+    let u1: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 0u64, k1, 100u64);
+    require_true(u1.err == |rbg|::GRANT_OK && u1.new_len == 1u64);
+    let u2: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 1u64, k2, 300u64);
+    require_true(u2.err == |rbg|::GRANT_OK && u2.new_len == 2u64);
+    let u3: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 2u64, k3, 200u64);
+    require_true(u3.err == |rbg|::GRANT_OK && u3.new_len == 3u64);
+    let u4: |rbg|::UpsertResult = |rbg|::upsert_request(@mutable bufs.rows, 3u64, k3, 250u64);
+    require_true(u4.err == |rbg|::GRANT_OK && u4.new_len == 3u64);
+
+    require_true(bufs.rows[0].key[0] == 10u8 && bufs.rows[0].text_hash == 100u64 && bufs.rows[1].key[0] == 20u8 && bufs.rows[1].text_hash == 250u64
+        && bufs.rows[2].key[0] == 30u8 && bufs.rows[2].text_hash == 300u64);
+
+    // BuildPhaseGrants::admits requires both key and exact description match.
+    require_true(|rbg|::build_phase_admits_target(@bufs.rows[..], 3u64, @k3, 250u64));
+    require_true(!|rbg|::build_phase_admits_target(@bufs.rows[..], 3u64, @k3, 200u64));
+    require_true(!|rbg|::build_phase_admits_target(@bufs.rows[..], 3u64, @k_root, 100u64));
+}
+
+// Test 2: OccurrenceBuildGrants::for_source & admits (multi-target agreement, mismatch refusal, phase override).
+machine test_occurrence_build_grants(
+    bufs: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    bufs.sections[0] = |rbg|::SectionOriginMatch {
+        match_count: 1,
+        package_name_id: 7,
+        has_occurrence: true,
+        accepted_row_mask: 3u64 // bits 0 and 1
+    };
+    bufs.sections[1] = |rbg|::SectionOriginMatch {
+        match_count: 1,
+        package_name_id: 7,
+        has_occurrence: true,
+        accepted_row_mask: 5u64 // bits 0 and 2
+    };
+    let sel: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants(@bufs.sections[..], 2u64, @mutable bufs.dep_masks);
+    require_true(sel.selected && sel.deployment_count == 2u64);
+
+    // Bit 0 accepted by both deployments -> admitted; bit 1 only in deployment 0 -> denied unless phase admits!
+    require_true(|rbg|::occurrence_build_grants_admits(false, @bufs.dep_masks[..], 2u64, 1u64));
+    require_true(!|rbg|::occurrence_build_grants_admits(false, @bufs.dep_masks[..], 2u64, 2u64));
+    require_true(|rbg|::occurrence_build_grants_admits(true, @bufs.dep_masks[..], 2u64, 2u64));
+
+    // Empty deployments denies without phase grant.
+    require_true(!|rbg|::occurrence_build_grants_admits(false, @bufs.dep_masks[..], 0u64, 1u64));
+
+    // Divergent package name across sections refuses selection.
+    bufs.sections[1].package_name_id = 8;
+    let bad_name: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants(@bufs.sections[..], 2u64, @mutable bufs.dep_masks);
+    require_true(!bad_name.selected);
+
+    // Ambiguous origin match (match_count == 2) refuses selection.
+    bufs.sections[1].package_name_id = 7;
+    bufs.sections[1].match_count = 2;
+    let ambig: |rbg|::SelectGrantsResult = |rbg|::select_occurrence_build_grants(@bufs.sections[..], 2u64, @mutable bufs.dep_masks);
+    require_true(!ambig.selected);
+}
+
+// Test 3: Decision document validation (CRLF/trailing LF) and decision line parsing.
+machine test_decision_document_parsing(
+    bufs: @mutable GrantTestBufs
+)
+    satisfies RestrictedBuildGrantsTests::run
+    crashes? Trap
+{
+    require_true(|rbg|::review_doc_format_valid("header\n"));
+    require_true(!|rbg|::review_doc_format_valid("header"));
+    require_true(!|rbg|::review_doc_format_valid("header\r\n"));
+
+    mutable key: [u8; 32];
+    key[0] = 0xab_u8;
+    key[31] = 0xcd_u8;
+    mutable hex_buf: [u8; 64];
+    let _hr: |de|::HexEncodeResult = |de|::hex_encode(@key[..], @mutable hex_buf[..]);
+
+    copy_bytes_at(@mutable bufs.line_buf, 0u64, "decision build ", 0u64);
+    copy_bytes_at(@mutable bufs.line_buf, 15u64, @hex_buf[..], 0u64);
+    copy_bytes_at(@mutable bufs.line_buf, 79u64, " accept", 0u64);
+    require_true(|rbg|::parse_decision_line(@bufs.line_buf[0..86], @key) == |rbg|::DECISION_ACCEPT);
+
+    copy_bytes_at(@mutable bufs.line_buf, 79u64, " pending", 0u64);
+    require_true(|rbg|::parse_decision_line(@bufs.line_buf[0..87], @key) == |rbg|::DECISION_PENDING);
+
+    copy_bytes_at(@mutable bufs.line_buf, 79u64, " reject", 0u64);
+    require_true(|rbg|::parse_decision_line(@bufs.line_buf[0..86], @key) == |rbg|::DECISION_REJECT);
+
+    // Tampered decision word or wrong key hex refuses.
+    copy_bytes_at(@mutable bufs.line_buf, 79u64, " allow!", 0u64);
+    require_true(|rbg|::parse_decision_line(@bufs.line_buf[0..86], @key) == |rbg|::DECISION_INVALID);
+    copy_bytes_at(@mutable bufs.line_buf, 79u64, " accept", 0u64);
+    key[0] = 0xac_u8;
+    require_true(|rbg|::parse_decision_line(@bufs.line_buf[0..86], @key) == |rbg|::DECISION_INVALID);
+}

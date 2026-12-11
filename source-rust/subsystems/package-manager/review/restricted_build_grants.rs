@@ -49,10 +49,10 @@ impl UngrantedRestrictedBuildRequest {
 
 impl std::fmt::Display for UngrantedRestrictedBuildRequest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let identity = Hex(&self.package.digest()[..4]).to_string();
         writeln!(
             formatter,
-            "package {identity}… {} {} occurrence requests:\n    {}",
+            "package {}… {} {} occurrence requests:\n    {}",
+            Hex(&self.package.digest()[..4]),
             self.context.purpose().name(),
             self.context.target().identity().as_str(),
             self.request_meaning
@@ -103,12 +103,12 @@ impl OccurrenceBuildGrants {
         purpose: Option<package_compilation::build_declarations::DependencyPurpose>,
     ) -> Option<Self> {
         use review_evidence::record::PackagePolicyRowKind;
-        let mut name = None;
+        let mut name: Option<&str> = None;
         if sections.is_empty() {
             return None;
         }
         let origin = acquired.acquisition_origin();
-        let mut deployments = Vec::new();
+        let mut deployments = Vec::with_capacity(sections.len());
         for section in sections {
             let source = section.source();
             let candidates = if purpose.is_some() {
@@ -122,11 +122,10 @@ impl OccurrenceBuildGrants {
                     && source.package_navigation(candidate.key()) == Some(origin.navigation)
             });
             let key = matching.next()?.key();
-            if matching.next().is_some() || name.as_ref().is_some_and(|n| n != key.name().as_str())
-            {
+            if matching.next().is_some() || name.is_some_and(|n| n != key.name().as_str()) {
                 return None;
             }
-            name = Some(key.name().as_str().to_owned());
+            name = Some(key.name().as_str());
             let package = key.identity();
             let context = PackageCheckedContext::new(
                 purpose
@@ -175,8 +174,9 @@ impl package_compilation::build_execution::RestrictedBuildGrants for OccurrenceB
             return Ok(true);
         }
         for (package, context, accepted) in &self.deployments {
-            let requested =
-                UngrantedRestrictedBuildRequest::project(*package, *context, None, request)
+            let targeted = request.clone().for_target(Some(context.target()));
+            let request_meaning =
+                restricted_build_request_acceptance_text(*package, context.target(), &targeted)
                     .map_err(|error| {
                         vec![
                             diagnostics::Diagnostic::error(error.to_string()).with_refusal_kind(
@@ -184,7 +184,7 @@ impl package_compilation::build_execution::RestrictedBuildGrants for OccurrenceB
                             ),
                         ]
                     })?;
-            if accepted.binary_search(&requested.request_meaning).is_err() {
+            if accepted.binary_search(&request_meaning).is_err() {
                 return Ok(false);
             }
         }

@@ -1,0 +1,474 @@
+/*
+Restricted Build grants, transaction phase review keys, and decision document round-trip.
+
+1:1 port of:
+  - `transaction/restricted_build.rs` (`upsert_request`, `merge_requests`,
+    `dependency_subject` BLAKE3 framing, `BuildPhaseGrants::{new,key,admits}`,
+    `render`, `decisions`)
+  - `review/restricted_build_grants.rs` (`OccurrenceBuildGrants::{for_source,admits}`)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+
+use {wire}/digest_encoder.omg as de;
+
+public const MAX_REQUEST_ROWS: u64 = 16;
+public const MAX_DEPLOYMENTS: u64 = 8;
+
+public const GRANT_OK: u8 = 0;
+public const ERR_CAPACITY: u8 = 1;
+public const ERR_FINDINGS_CHANGED: u8 = 2;
+
+// =========================================================================
+// 1. 32-byte key comparisons & sorted upsert (`transaction/restricted_build.rs`)
+// =========================================================================
+
+public data RequestRow [copy] {
+    key: [u8; 32];
+    text_hash: u64;
+}
+
+public data UpsertResult [copy] {
+    err: u8;
+    new_len: u64;
+}
+
+// Lexicographic comparison: -1 (a < b), 0 (a == b), 1 (a > b).
+machine cmp_key32_loop(
+    a: @[u8; 32],
+    b: @[u8; 32],
+    idx: u64
+) -> i8
+    requires idx <= 32u64
+    terminates by 32u64 - idx
+{
+    transition idx < 32u64 {
+        true -> {
+            let x: u8 = a[idx];
+            let y: u8 = b[idx];
+            match x < y {
+                true -> -1i8,
+                false -> {
+                    match x > y {
+                        true -> 1i8,
+                        false -> cmp_key32_loop(a, b, idx + 1u64)
+                    }
+                }
+            }
+        },
+        false -> 0i8
+    }
+}
+
+public machine cmp_key32(
+    a: @[u8; 32],
+    b: @[u8; 32]
+) -> i8 {
+    cmp_key32_loop(a, b, 0u64)
+}
+
+machine find_key_pos_loop(
+    rows: @[RequestRow],
+    len: u64,
+    key: @[u8; 32],
+    idx: u64
+) -> u64
+    requires len <= rows.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let cur: [u8; 32] = rows[idx].key;
+            match cmp_key32(@cur, key) >= 0i8 {
+                true -> idx,
+                false -> find_key_pos_loop(rows, len, key, idx + 1u64)
+            }
+        },
+        false -> len
+    }
+}
+
+machine shift_rows_right(
+    rows: @mutable [RequestRow; 16],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur, cur < MAX_REQUEST_ROWS
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            rows[cur] = rows[cur - 1u64];
+            shift_rows_right(rows, pos, cur - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+// Sorted upsert with O(1) ascending append fast path (mirrors Rust backport).
+public machine upsert_request(
+    rows: @mutable [RequestRow; 16],
+    len: u64,
+    key: [u8; 32],
+    text_hash: u64
+) -> UpsertResult
+    requires len <= MAX_REQUEST_ROWS
+{
+    transition len > 0u64 {
+        true -> {
+            let last_key: [u8; 32] = rows[len - 1u64].key;
+            match cmp_key32(@last_key, @key) < 0i8 {
+                true -> {
+                    transition len < MAX_REQUEST_ROWS {
+                        true -> {
+                            rows[len] = RequestRow { key: key, text_hash: text_hash };
+                            UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                        },
+                        false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+                    }
+                },
+                false -> upsert_general(rows, len, key, text_hash)
+            }
+        },
+        false -> {
+            rows[0] = RequestRow { key: key, text_hash: text_hash };
+            UpsertResult { err: GRANT_OK, new_len: 1u64 }
+        }
+    }
+}
+
+machine upsert_general(
+    rows: @mutable [RequestRow; 16],
+    len: u64,
+    key: [u8; 32],
+    text_hash: u64
+) -> UpsertResult
+    requires len <= MAX_REQUEST_ROWS
+{
+    let pos: u64 = find_key_pos_loop(@rows[..], len, @key, 0u64);
+    transition pos < len && pos < MAX_REQUEST_ROWS {
+        true -> {
+            let existing: [u8; 32] = rows[pos].key;
+            match cmp_key32(@existing, @key) == 0i8 {
+                true -> {
+                    rows[pos].text_hash = text_hash;
+                    UpsertResult { err: GRANT_OK, new_len: len }
+                },
+                false -> {
+                    transition len < MAX_REQUEST_ROWS {
+                        true -> {
+                            shift_rows_right(rows, pos, len);
+                            rows[pos] = RequestRow { key: key, text_hash: text_hash };
+                            UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                        },
+                        false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition len < MAX_REQUEST_ROWS {
+                true -> {
+                    rows[len] = RequestRow { key: key, text_hash: text_hash };
+                    UpsertResult { err: GRANT_OK, new_len: len + 1u64 }
+                },
+                false -> UpsertResult { err: ERR_CAPACITY, new_len: len }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. Bit-exact BLAKE3 framing (`dependency_subject`, `BuildPhaseGrants::{new,key}`)
+// =========================================================================
+
+public machine dependency_subject_digest(
+    enc: @mutable |de|::DomainDigestEncoder,
+    lineage_canonical: @[u8],
+    resolution_digest: @[u8; 32],
+    purpose_tag: u8,
+    has_member: bool,
+    member_path: @[u8]
+) -> [u8; 32] {
+    |de|::dde_init(enc, "");
+    |de|::dde_bytes(enc, "omega-dependency-build-occurrence-v1");
+    |de|::dde_raw(enc, lineage_canonical);
+    |de|::dde_bytes(enc, @resolution_digest[..]);
+    mutable tag_buf: [u8; 1];
+    tag_buf[0] = purpose_tag;
+    |de|::dde_bytes(enc, @tag_buf[..]);
+    match has_member {
+        false -> {
+            |de|::dde_bytes(enc, "root");
+        },
+        true -> {
+            |de|::dde_bytes(enc, "member");
+            |de|::dde_bytes(enc, member_path);
+        }
+    };
+    |de|::dde_finish(enc)
+}
+
+public machine build_phase_scope_context(
+    enc: @mutable |de|::DomainDigestEncoder,
+    root_bytes: @[u8],
+    candidate_bytes: @[u8],
+    compiler_identity: @[u8; 32],
+    target0: @[u8],
+    has_target1: bool,
+    target1: @[u8]
+) -> [u8; 32] {
+    |de|::dde_init(enc, "");
+    |de|::dde_bytes(enc, "omega-package-root-build-review-v1");
+    |de|::dde_bytes(enc, root_bytes);
+    |de|::dde_bytes(enc, candidate_bytes);
+    |de|::dde_bytes(enc, @compiler_identity[..]);
+    |de|::dde_bytes(enc, target0);
+    match has_target1 {
+        true -> {
+            |de|::dde_bytes(enc, target1);
+        },
+        false -> {
+        }
+    };
+    |de|::dde_finish(enc)
+}
+
+public machine build_phase_request_key(
+    enc: @mutable |de|::DomainDigestEncoder,
+    scope_context: @[u8; 32],
+    is_dependency: bool,
+    dep_digest: @[u8; 32],
+    entry: @[u8],
+    program: @[u8; 32],
+    meaning: @[u8]
+) -> [u8; 32] {
+    |de|::dde_init(enc, "");
+    |de|::dde_bytes(enc, @scope_context[..]);
+    match is_dependency {
+        true -> {
+            |de|::dde_bytes(enc, "dependency");
+            |de|::dde_bytes(enc, @dep_digest[..]);
+        },
+        false -> {
+        }
+    };
+    |de|::dde_bytes(enc, entry);
+    |de|::dde_bytes(enc, @program[..]);
+    |de|::dde_bytes(enc, meaning);
+    |de|::dde_finish(enc)
+}
+
+// =========================================================================
+// 3. BuildPhaseGrants::admits & OccurrenceBuildGrants (`review/restricted_build_grants.rs`)
+// =========================================================================
+
+public machine build_phase_admits_target(
+    accepted: @[RequestRow],
+    accepted_len: u64,
+    key: @[u8; 32],
+    desc_hash: u64
+) -> bool
+    requires accepted_len <= accepted.length
+{
+    let pos: u64 = find_key_pos_loop(accepted, accepted_len, key, 0u64);
+    transition pos < accepted_len && pos < accepted.length {
+        true -> {
+            let k: [u8; 32] = accepted[pos].key;
+            cmp_key32(@k, key) == 0i8 && accepted[pos].text_hash == desc_hash
+        },
+        false -> false
+    }
+}
+
+public data SectionOriginMatch [copy] {
+    match_count: u64;
+    package_name_id: u64;
+    has_occurrence: bool;
+    accepted_row_mask: u64;
+}
+
+public data SelectGrantsResult [copy] {
+    selected: bool;
+    deployment_count: u64;
+}
+
+machine select_sections_loop(
+    sections: @[SectionOriginMatch],
+    sec_len: u64,
+    idx: u64,
+    has_name: bool,
+    expected_name: u64,
+    out_masks: @mutable [u64; 8]
+) -> SelectGrantsResult
+    requires sec_len <= sections.length, sec_len <= MAX_DEPLOYMENTS, idx <= sec_len
+    terminates by sec_len - idx
+{
+    transition idx < sec_len {
+        false -> SelectGrantsResult { selected: sec_len > 0u64, deployment_count: sec_len },
+        true -> {
+            let s: SectionOriginMatch = sections[idx];
+            let name_ok: bool = !has_name || s.package_name_id == expected_name;
+            match s.match_count == 1u64 && name_ok && s.has_occurrence {
+                false -> SelectGrantsResult { selected: false, deployment_count: 0 },
+                true -> {
+                    out_masks[idx] = s.accepted_row_mask;
+                    select_sections_loop(sections, sec_len, idx + 1u64, true, s.package_name_id, out_masks)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `OccurrenceBuildGrants::for_source`: nonempty sections, unique origin match per section,
+// consistent package name across all sections (borrowed without allocation), matching occurrence.
+public machine select_occurrence_build_grants(
+    sections: @[SectionOriginMatch],
+    sec_len: u64,
+    out_masks: @mutable [u64; 8]
+) -> SelectGrantsResult
+    requires sec_len <= sections.length
+{
+    transition sec_len == 0u64 || sec_len > MAX_DEPLOYMENTS {
+        true -> SelectGrantsResult { selected: false, deployment_count: 0 },
+        false -> select_sections_loop(sections, sec_len, 0u64, false, 0u64, out_masks)
+    }
+}
+
+machine all_deployments_admit_loop(
+    dep_masks: @[u64],
+    dep_len: u64,
+    req_bit: u64,
+    idx: u64
+) -> bool
+    requires dep_len <= dep_masks.length, idx <= dep_len
+    terminates by dep_len - idx
+{
+    transition idx < dep_len {
+        false -> {
+            dep_len > 0u64
+        },
+        true -> {
+            match (dep_masks[idx] & req_bit) == req_bit {
+                true -> all_deployments_admit_loop(dep_masks, dep_len, req_bit, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine occurrence_build_grants_admits(
+    phase_admitted: bool,
+    dep_masks: @[u64],
+    dep_len: u64,
+    req_bit: u64
+) -> bool
+    requires dep_len <= dep_masks.length
+{
+    transition phase_admitted {
+        true -> true,
+        false -> all_deployments_admit_loop(dep_masks, dep_len, req_bit, 0u64)
+    }
+}
+
+// =========================================================================
+// 4. Decision line parser (`transaction/restricted_build.rs::decisions`)
+// =========================================================================
+
+public const DECISION_INVALID: u8 = 0;
+public const DECISION_ACCEPT: u8 = 1;
+public const DECISION_PENDING: u8 = 2;
+public const DECISION_REJECT: u8 = 3;
+
+machine eq_slice_at_loop(
+    buf: @[u8],
+    off: u64,
+    lit: @[u8],
+    idx: u64
+) -> bool
+    requires off <= buf.length, lit.length <= buf.length - off, idx <= lit.length
+    terminates by lit.length - idx
+{
+    transition idx < lit.length {
+        true -> {
+            match buf[off + idx] == lit[idx] {
+                true -> eq_slice_at_loop(buf, off, lit, idx + 1u64),
+                false -> false
+            }
+        },
+        false -> true
+    }
+}
+
+machine has_cr_loop(
+    buf: @[u8],
+    idx: u64
+) -> bool
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    transition idx < buf.length {
+        true -> {
+            match buf[idx] == 13u8 {
+                true -> true,
+                false -> has_cr_loop(buf, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+public machine review_doc_format_valid(
+    edited: @[u8]
+) -> bool {
+    transition edited.length > 0u64 {
+        true -> {
+            match edited[edited.length - 1u64] == 10u8 {
+                true -> !has_cr_loop(edited, 0u64),
+                false -> false
+            }
+        },
+        false -> false
+    }
+}
+
+// Parses `"decision build <64-hex> <accept|pending|reject>"` matching expected key hex.
+public machine parse_decision_line(
+    line: @[u8],
+    expected_key: @[u8; 32]
+) -> u8 {
+    // prefix = "decision build " (15 bytes) + 64 hex + " " (1 byte) = 80 bytes
+    transition line.length > 80u64 {
+        false -> DECISION_INVALID,
+        true -> {
+            match !eq_slice_at_loop(line, 0u64, "decision build ", 0u64) {
+                true -> DECISION_INVALID,
+                false -> {
+                    mutable hex_buf: [u8; 64];
+                    let _res: |de|::HexEncodeResult = |de|::hex_encode(@expected_key[..], @mutable hex_buf[..]);
+                    match !eq_slice_at_loop(line, 15u64, @hex_buf[..], 0u64) || line[79] != 32u8 {
+                        true -> DECISION_INVALID,
+                        false -> {
+                            let rem: u64 = line.length - 80u64;
+                            match rem == 6u64 && eq_slice_at_loop(line, 80u64, "accept", 0u64) {
+                                true -> DECISION_ACCEPT,
+                                false -> {
+                                    match rem == 7u64 && eq_slice_at_loop(line, 80u64, "pending", 0u64) {
+                                        true -> DECISION_PENDING,
+                                        false -> {
+                                            match rem == 6u64 && eq_slice_at_loop(line, 80u64, "reject", 0u64) {
+                                                true -> DECISION_REJECT,
+                                                false -> DECISION_INVALID
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
