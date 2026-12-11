@@ -1,0 +1,192 @@
+use block_scope_routing.omg;
+use spelled_integer_carriers.omg;
+
+public trait Stage02BlocksAndSpelledIntegersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Spelled integer classification distinguishes family heads, roster widths, custom widths, and plain identifiers.
+public machine test_spelled_integer_name_classification()
+    satisfies Stage02BlocksAndSpelledIntegersTests::run
+    crashes? Trap
+    terminates?
+{
+    // "u" -> unsigned family head.
+    mutable family_u: [u8; 1];
+    family_u[0u64] = 117u8;
+    let family_match: |spelled_integer_carriers|::SpelledIntegerMatch = |spelled_integer_carriers|::classify_spelled_integer_name(@family_u[..]);
+    assert_equal_u32(family_match.match_kind, |spelled_integer_carriers|::SPELLED_KIND_FAMILY_HEAD);
+    assert_equal_bool(family_match.is_signed, false);
+
+    // "u64" -> standard roster carrier.
+    mutable standard_u64: [u8; 3];
+    standard_u64[0u64] = 117u8;
+    standard_u64[1u64] = 54u8;
+    standard_u64[2u64] = 52u8;
+    let roster_match: |spelled_integer_carriers|::SpelledIntegerMatch = |spelled_integer_carriers|::classify_spelled_integer_name(@standard_u64[..]);
+    assert_equal_u32(roster_match.match_kind, |spelled_integer_carriers|::SPELLED_KIND_ROSTER_CARRIER);
+    assert_equal_u32(roster_match.bit_width, 64u32);
+
+    // "i24" -> custom signed carrier.
+    mutable custom_i24: [u8; 3];
+    custom_i24[0u64] = 105u8;
+    custom_i24[1u64] = 50u8;
+    custom_i24[2u64] = 52u8;
+    let custom_match: |spelled_integer_carriers|::SpelledIntegerMatch = |spelled_integer_carriers|::classify_spelled_integer_name(@custom_i24[..]);
+    assert_equal_u32(custom_match.match_kind, |spelled_integer_carriers|::SPELLED_KIND_CUSTOM_CARRIER);
+    assert_equal_bool(custom_match.is_signed, true);
+    assert_equal_u32(custom_match.bit_width, 24u32);
+
+    // "id" -> rejected in O(1) at second byte.
+    mutable plain_id: [u8; 2];
+    plain_id[0u64] = 105u8;
+    plain_id[1u64] = 100u8;
+    let plain_match: |spelled_integer_carriers|::SpelledIntegerMatch = |spelled_integer_carriers|::classify_spelled_integer_name(@plain_id[..]);
+    assert_equal_u32(plain_match.match_kind, |spelled_integer_carriers|::SPELLED_KIND_NONE);
+
+    // "u08" -> leading zero rejected.
+    mutable leading_zero: [u8; 3];
+    leading_zero[0u64] = 117u8;
+    leading_zero[1u64] = 48u8;
+    leading_zero[2u64] = 56u8;
+    let zero_match: |spelled_integer_carriers|::SpelledIntegerMatch = |spelled_integer_carriers|::classify_spelled_integer_name(@leading_zero[..]);
+    assert_equal_u32(zero_match.match_kind, |spelled_integer_carriers|::SPELLED_KIND_NONE);
+}
+
+// 2. Sorting and deduplicating custom carrier keys collapses duplicates cleanly.
+public machine test_sort_and_deduplicate_carrier_keys()
+    satisfies Stage02BlocksAndSpelledIntegersTests::run
+    crashes? Trap
+    terminates?
+{
+    let key_u13: u32 = |spelled_integer_carriers|::encode_carrier_key(false, 13u32);
+    let key_u24: u32 = |spelled_integer_carriers|::encode_carrier_key(false, 24u32);
+    let key_i24: u32 = |spelled_integer_carriers|::encode_carrier_key(true, 24u32);
+
+    mutable keys: [u32; 5];
+    keys[0u64] = key_i24;
+    keys[1u64] = key_u24;
+    keys[2u64] = key_u13;
+    keys[3u64] = key_i24;
+    keys[4u64] = key_u13;
+
+    let unique_count: u64 = |spelled_integer_carriers|::sort_and_deduplicate_carrier_keys(@mutable keys[..], 5u64);
+    assert_equal_u64(unique_count, 3u64);
+    assert_equal_u32(keys[0u64], key_u13);
+    assert_equal_u32(keys[1u64], key_u24);
+    assert_equal_u32(keys[2u64], key_i24);
+}
+
+// 3. Direct block discovery stops at outer Block boundaries and skips zero-block statements.
+public machine test_direct_block_discovery_stops_at_block_boundary()
+    satisfies Stage02BlocksAndSpelledIntegersTests::run
+    crashes? Trap
+    terminates?
+{
+    // Expression 0: ordinary call -> child [1]
+    // Expression 1: Block -> child [2] (nested inner Block must NOT be collected by outer scan!)
+    // Expression 2: Block -> no children
+    // Expression 3: ordinary leaf
+    mutable expressions: [|block_scope_routing|::BlockExpressionNode; 4];
+    expressions[0u64] = |block_scope_routing|::BlockExpressionNode {
+        node_kind: |block_scope_routing|::BLOCK_EXPRESSION_ORDINARY,
+        child_start: 0u32,
+        child_count: 1u32
+    };
+    expressions[1u64] = |block_scope_routing|::BlockExpressionNode {
+        node_kind: |block_scope_routing|::BLOCK_EXPRESSION_BLOCK,
+        child_start: 1u32,
+        child_count: 1u32
+    };
+    expressions[2u64] = |block_scope_routing|::BlockExpressionNode {
+        node_kind: |block_scope_routing|::BLOCK_EXPRESSION_BLOCK,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    expressions[3u64] = |block_scope_routing|::BlockExpressionNode {
+        node_kind: |block_scope_routing|::BLOCK_EXPRESSION_ORDINARY,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 2];
+    child_indices[0u64] = 1u32;
+    child_indices[1u64] = 2u32;
+
+    mutable statements: [|block_scope_routing|::StatementOperandRange; 2];
+    statements[0u64] = |block_scope_routing|::StatementOperandRange { operand_start: 0u32, operand_count: 1u32 };
+    statements[1u64] = |block_scope_routing|::StatementOperandRange { operand_start: 1u32, operand_count: 1u32 };
+    mutable operands: [u32; 2];
+    operands[0u64] = 3u32;
+    operands[1u64] = 0u32;
+    mutable work_stack: [u32; 8];
+    mutable output_blocks: [|block_scope_routing|::DiscoveredStatementBlock; 4];
+
+    let found_count: u32 = |block_scope_routing|::discover_outer_statement_blocks(
+        @statements[..],
+        @operands[..],
+        @expressions[..],
+        @child_indices[..],
+        @mutable work_stack[..],
+        @mutable output_blocks[..]
+    );
+    assert_equal_u32(found_count, 1u32);
+    assert_equal_u32(output_blocks[0u64].statement_ordinal, 1u32);
+    assert_equal_u32(output_blocks[0u64].block_expression, 1u32);
+}
+
+// 4. Block scope visible prefix combines enclosing predecessors and earlier block statements.
+public machine test_block_scope_visible_prefix_windows()
+    satisfies Stage02BlocksAndSpelledIntegersTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_equal_u32(|block_scope_routing|::visible_prefix_count_in_block(3u32, 0u32), 3u32);
+    assert_equal_u32(|block_scope_routing|::visible_prefix_count_in_block(3u32, 2u32), 5u32);
+}

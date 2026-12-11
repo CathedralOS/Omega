@@ -49,8 +49,9 @@ impl SpelledIntegers {
         }
         if bytes.len() == 1 {
             self.family_heads = true;
-        } else if let Some(carrier) =
-            numerics::integer_carrier::FixedInteger::from_decimal_spelling(name)
+        } else if bytes[1].is_ascii_digit()
+            && let Some(carrier) =
+                numerics::integer_carrier::FixedInteger::from_decimal_spelling(name)
         {
             self.record_carrier(carrier);
         }

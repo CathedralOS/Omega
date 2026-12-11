@@ -1,0 +1,235 @@
+// Stage 02 spelled integer carrier discovery (`u<N>`, `i<N>`, and family heads `u`/`i`).
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/spelled_integers.rs.
+
+public const SPELLED_KIND_NONE: u32 = 0u32;
+public const SPELLED_KIND_FAMILY_HEAD: u32 = 1u32;
+public const SPELLED_KIND_ROSTER_CARRIER: u32 = 2u32;
+public const SPELLED_KIND_CUSTOM_CARRIER: u32 = 3u32;
+
+public const MAXIMUM_FIXED_INTEGER_WIDTH: u32 = 65535u32;
+
+public data SpelledIntegerMatch [copy] {
+    match_kind: u32;
+    is_signed: bool;
+    bit_width: u32;
+}
+
+// Compact sortable key: bit 31 = signedness, bits 0..30 = bit width.
+public machine encode_carrier_key(
+    is_signed: bool,
+    bit_width: u32
+) -> u32 {
+    match is_signed {
+        true -> bit_width | 2147483648u32,
+        false -> bit_width
+    }
+}
+
+machine is_standard_roster_width(
+    bit_width: u32
+) -> bool {
+    bit_width == 8u32 || bit_width == 16u32 || bit_width == 32u32 || bit_width == 64u32 || bit_width == 128u32
+}
+
+machine parse_decimal_width(
+    name_bytes: @[u8],
+    byte_index: u64,
+    accumulated: u32
+) -> u32
+    terminates?
+{
+    transition byte_index >= name_bytes.length {
+        true -> accumulated,
+        false -> {
+            let byte_value: u8 = name_bytes[byte_index];
+            let is_digit: bool = byte_value >= 48u8 && byte_value <= 57u8;
+            match is_digit {
+                false -> 0u32,
+                true -> {
+                    let digit: u32 = (byte_value - 48u8) as u32;
+                    let limit_quotient: u32 = MAXIMUM_FIXED_INTEGER_WIDTH / 10u32;
+                    let overflowed: bool = accumulated > limit_quotient || (accumulated == limit_quotient && digit >(MAXIMUM_FIXED_INTEGER_WIDTH % 10u32));
+                    match overflowed {
+                        true -> 0u32,
+                        false -> parse_decimal_width(name_bytes, byte_index +% 1u64, (accumulated * 10u32) + digit)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Classify an identifier spelling as a family head (`u`/`i`), standard roster
+// carrier (`u8`..`u128`/`i8`..`i128`), custom width carrier (`u13`, `i24`), or none.
+// Rejects ordinary identifiers starting with `u`/`i` in O(1) via the second-byte digit check.
+public machine classify_spelled_integer_name(
+    name_bytes: @[u8]
+) -> SpelledIntegerMatch
+    terminates?
+{
+    transition name_bytes.length == 0u64 {
+        true -> SpelledIntegerMatch {
+                match_kind: SPELLED_KIND_NONE,
+                is_signed: false,
+                bit_width: 0u32
+            },
+        false -> {
+            let first_byte: u8 = name_bytes[0u64];
+            let is_unsigned_prefix: bool = first_byte == 117u8;
+            let is_signed_prefix: bool = first_byte == 105u8;
+            match is_unsigned_prefix || is_signed_prefix {
+                false -> SpelledIntegerMatch {
+                        match_kind: SPELLED_KIND_NONE,
+                        is_signed: false,
+                        bit_width: 0u32
+                    },
+                true -> {
+                    transition name_bytes.length == 1u64 {
+                        true -> SpelledIntegerMatch {
+                                match_kind: SPELLED_KIND_FAMILY_HEAD,
+                                is_signed: is_signed_prefix,
+                                bit_width: 0u32
+                            },
+                        false -> {
+                            let second_byte: u8 = name_bytes[1u64];
+                            // Reject non-digits and leading zero (`u0`, `u08`) immediately.
+                            let valid_first_digit: bool = second_byte >= 49u8 && second_byte <= 57u8;
+                            match valid_first_digit {
+                                false -> SpelledIntegerMatch {
+                                        match_kind: SPELLED_KIND_NONE,
+                                        is_signed: false,
+                                        bit_width: 0u32
+                                    },
+                                true -> {
+                                    let width: u32 = parse_decimal_width(name_bytes, 1u64, 0u32);
+                                    match width == 0u32 {
+                                        true -> SpelledIntegerMatch {
+                                                match_kind: SPELLED_KIND_NONE,
+                                                is_signed: false,
+                                                bit_width: 0u32
+                                            },
+                                        false ->
+                                            match is_standard_roster_width(width) {
+                                                true ->
+                                                    SpelledIntegerMatch {
+                                                        match_kind: SPELLED_KIND_ROSTER_CARRIER,
+                                                        is_signed: is_signed_prefix,
+                                                        bit_width: width
+                                                    },
+                                                false ->
+                                                    SpelledIntegerMatch {
+                                                        match_kind: SPELLED_KIND_CUSTOM_CARRIER,
+                                                        is_signed: is_signed_prefix,
+                                                        bit_width: width
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine insert_into_sorted_prefix(
+    keys: @mutable [u32],
+    position: u64,
+    value: u32
+)
+    terminates?
+{
+    transition position == 0u64 || position >= keys.length {
+        true ->
+            match position < keys.length {
+                true -> {
+                    keys[position] = value;
+                },
+                false -> {
+                }
+            },
+        false -> {
+            let previous_position: u64 = position - 1u64;
+            let previous_value: u32 = keys[previous_position];
+            match previous_value > value {
+                true -> {
+                    keys[position] = previous_value;
+                    insert_into_sorted_prefix(keys, previous_position, value)
+                },
+                false -> {
+                    keys[position] = value;
+                }
+            }
+        }
+    }
+}
+
+machine insertion_sort_keys(
+    keys: @mutable [u32],
+    count: u64,
+    current_position: u64
+)
+    terminates?
+{
+    transition current_position >= count || current_position >= keys.length {
+        true -> {
+        },
+        false -> {
+            let current_value: u32 = keys[current_position];
+            insert_into_sorted_prefix(keys, current_position, current_value);
+            insertion_sort_keys(keys, count, current_position +% 1u64)
+        }
+    }
+}
+
+machine compact_sorted_unique_keys(
+    keys: @mutable [u32],
+    count: u64,
+    read_position: u64,
+    write_position: u64,
+    last_written: u32
+) -> u64
+    terminates?
+{
+    transition read_position >= count || read_position >= keys.length {
+        true -> write_position,
+        false -> {
+            let value: u32 = keys[read_position];
+            match value == last_written {
+                true -> compact_sorted_unique_keys(keys, count, read_position +% 1u64, write_position, last_written),
+                false -> {
+                    transition write_position >= keys.length {
+                        true -> write_position,
+                        false -> {
+                            keys[write_position] = value;
+                            compact_sorted_unique_keys(keys, count, read_position +% 1u64, write_position +% 1u64, value)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Sort and deduplicate collected custom carrier keys in place, returning unique count.
+public machine sort_and_deduplicate_carrier_keys(
+    keys: @mutable [u32],
+    count: u64
+) -> u64
+    terminates?
+{
+    transition count <= 1u64 || keys.length == 0u64 {
+        true ->
+            match count <= keys.length {
+                true -> count,
+                false -> keys.length
+            },
+        false -> {
+            insertion_sort_keys(keys, count, 1u64);
+            let first_value: u32 = keys[0u64];
+            compact_sorted_unique_keys(keys, count, 1u64, 1u64, first_value)
+        }
+    }
+}

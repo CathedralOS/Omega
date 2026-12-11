@@ -1,0 +1,8 @@
+use blocks_and_spelled_integers_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_blocks_and_spelled_integers" };
+    _ = builder.tests.group::<|blocks_and_spelled_integers_test|::Stage02BlocksAndSpelledIntegersTests::run>();
+}

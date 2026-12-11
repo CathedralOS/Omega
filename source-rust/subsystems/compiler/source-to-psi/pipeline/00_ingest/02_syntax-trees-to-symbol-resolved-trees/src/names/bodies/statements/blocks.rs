@@ -31,8 +31,32 @@ impl BlockScopeRouting<'_> {
         state: SymbolHandle,
         outer: HandleSpan<statement::Statement>,
     ) {
-        let outer = self.statements.span_or_empty(outer).to_vec();
-        self.sequence(machine, parameters, state, &outer, 0);
+        let outer_slice = self.statements.span_or_empty(outer);
+        let mut outer_blocks = Vec::new();
+        let mut statement_blocks = Vec::new();
+        for (statement_ordinal, statement) in outer_slice.iter().enumerate() {
+            statement_blocks.clear();
+            statement.visit_operands(self.expressions, |operand| {
+                self.expressions
+                    .direct_blocks(operand, &mut statement_blocks);
+            });
+            for &block in &statement_blocks {
+                outer_blocks.push((statement_ordinal, block));
+            }
+        }
+        if outer_blocks.is_empty() {
+            return;
+        }
+        let outer = outer_slice.to_vec();
+        for (statement_ordinal, block) in outer_blocks {
+            self.block(
+                machine,
+                parameters,
+                state,
+                &outer[..statement_ordinal],
+                block,
+            );
+        }
     }
 
     /// The blocks of `sequence[first..]`, each seeing the statements
@@ -45,11 +69,20 @@ impl BlockScopeRouting<'_> {
         sequence: &[statement::Statement],
         first: usize,
     ) {
-        for index in first..sequence.len() {
-            let mut operands = Vec::new();
-            sequence[index].visit_operands(self.expressions, |operand| operands.push(operand));
-            for operand in operands {
-                self.blocks_in(machine, parameters, state, &sequence[..index], operand);
+        let mut blocks = Vec::new();
+        for statement_ordinal in first..sequence.len() {
+            blocks.clear();
+            sequence[statement_ordinal].visit_operands(self.expressions, |operand| {
+                self.expressions.direct_blocks(operand, &mut blocks);
+            });
+            for &block in &blocks {
+                self.block(
+                    machine,
+                    parameters,
+                    state,
+                    &sequence[..statement_ordinal],
+                    block,
+                );
             }
         }
     }

@@ -1,0 +1,281 @@
+// Stage 02 direct block expression discovery and block-scope statement prefix routing.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/bodies/statements/blocks.rs.
+
+public const BLOCK_EXPRESSION_ORDINARY: u32 = 0u32;
+public const BLOCK_EXPRESSION_BLOCK: u32 = 1u32;
+
+public data BlockExpressionNode [copy] {
+    node_kind: u32;
+    child_start: u32;
+    child_count: u32;
+}
+
+public data StatementOperandRange [copy] {
+    operand_start: u32;
+    operand_count: u32;
+}
+
+public data DiscoveredStatementBlock [copy] {
+    statement_ordinal: u32;
+    block_expression: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine block_already_recorded(
+    recorded: @[DiscoveredStatementBlock],
+    range_start: u64,
+    range_end: u64,
+    block_expression: u32
+) -> bool
+    terminates?
+{
+    transition range_start >= range_end || range_start >= recorded.length {
+        true -> false,
+        false ->
+            match recorded[range_start].block_expression == block_expression {
+                true -> true,
+                false -> block_already_recorded(recorded, range_start +% 1u64, range_end, block_expression)
+            }
+    }
+}
+
+// Collect direct `Block` expression handles reachable from `root_expression`,
+// stopping at block boundaries so nested blocks stay owned by their enclosing block.
+machine append_direct_blocks_for_operand(
+    expressions: @[BlockExpressionNode],
+    child_indices: @[u32],
+    statement_ordinal: u32,
+    root_expression: u32,
+    work_stack: @mutable [u32],
+    output_blocks: @mutable [DiscoveredStatementBlock],
+    statement_output_start: u64,
+    output_count: u64
+) -> u64
+    terminates?
+{
+    transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 {
+        true -> output_count,
+        false -> {
+            work_stack[0u64] = root_expression;
+            drain_operand_stack(expressions, child_indices, statement_ordinal, work_stack, 1u64, output_blocks, statement_output_start, output_count)
+        }
+    }
+
+    machine push_expression_children(
+        child_indices: @[u32],
+        child_offset: u64,
+        child_remaining: u64,
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
+            true -> stack_depth,
+            false -> {
+                work_stack[stack_depth] = child_indices[child_offset];
+                push_expression_children(child_indices, child_offset +% 1u64, child_remaining - 1u64, work_stack, stack_depth +% 1u64)
+            }
+        }
+    }
+
+    machine drain_operand_stack(
+        expressions: @[BlockExpressionNode],
+        child_indices: @[u32],
+        statement_ordinal: u32,
+        work_stack: @mutable [u32],
+        stack_depth: u64,
+        output_blocks: @mutable [DiscoveredStatementBlock],
+        statement_output_start: u64,
+        output_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> output_count,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                transition popped_depth >= work_stack.length {
+                    true -> output_count,
+                    false -> {
+                        let expression_index: u32 = work_stack[popped_depth];
+                        let expression_slot: u64 = expression_index as u64;
+                        transition expression_slot >= expressions.length {
+                            true ->
+                                drain_operand_stack(
+                                    expressions,
+                                    child_indices,
+                                    statement_ordinal,
+                                    work_stack,
+                                    popped_depth,
+                                    output_blocks,
+                                    statement_output_start,
+                                    output_count
+                                ),
+                            false -> {
+                                let node: BlockExpressionNode = expressions[expression_slot];
+                                match node.node_kind == BLOCK_EXPRESSION_BLOCK {
+                                    true -> {
+                                        let next_output: u64 = match output_count < output_blocks.length {
+                                            false -> output_count,
+                                            true ->
+                                                match block_already_recorded(@output_blocks[..], statement_output_start, output_count, expression_index) {
+                                                    true -> output_count,
+                                                    false -> {
+                                                        output_blocks[output_count] = DiscoveredStatementBlock {
+                                                            statement_ordinal: statement_ordinal,
+                                                            block_expression: expression_index
+                                                        };
+                                                        output_count +% 1u64
+                                                    }
+                                                }
+                                        };
+                                        drain_operand_stack(
+                                            expressions,
+                                            child_indices,
+                                            statement_ordinal,
+                                            work_stack,
+                                            popped_depth,
+                                            output_blocks,
+                                            statement_output_start,
+                                            next_output
+                                        )
+                                    },
+                                    false -> {
+                                        let next_depth: u64 = push_expression_children(
+                                            child_indices,
+                                            node.child_start as u64,
+                                            node.child_count as u64,
+                                            work_stack,
+                                            popped_depth
+                                        );
+                                        drain_operand_stack(
+                                            expressions,
+                                            child_indices,
+                                            statement_ordinal,
+                                            work_stack,
+                                            next_depth,
+                                            output_blocks,
+                                            statement_output_start,
+                                            output_count
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Pre-scan a statement slice's operands for direct block expressions without cloning
+// the statement slice when zero blocks exist.
+public machine discover_outer_statement_blocks(
+    statements: @[StatementOperandRange],
+    statement_operands: @[u32],
+    expressions: @[BlockExpressionNode],
+    child_indices: @[u32],
+    work_stack: @mutable [u32],
+    output_blocks: @mutable [DiscoveredStatementBlock]
+) -> u32
+    terminates?
+{
+    let total: u64 = walk_statements(statements, statement_operands, expressions, child_indices, work_stack, output_blocks, 0u64, 0u64);
+    clamp_u64_to_u32(total)
+
+    machine walk_operands(
+        statement_operands: @[u32],
+        expressions: @[BlockExpressionNode],
+        child_indices: @[u32],
+        statement_ordinal: u32,
+        operand_offset: u64,
+        operand_remaining: u64,
+        work_stack: @mutable [u32],
+        output_blocks: @mutable [DiscoveredStatementBlock],
+        statement_output_start: u64,
+        output_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition operand_remaining == 0u64 || operand_offset >= statement_operands.length {
+            true -> output_count,
+            false -> {
+                let operand_expression: u32 = statement_operands[operand_offset];
+                let next_output: u64 = append_direct_blocks_for_operand(
+                    expressions,
+                    child_indices,
+                    statement_ordinal,
+                    operand_expression,
+                    work_stack,
+                    output_blocks,
+                    statement_output_start,
+                    output_count
+                );
+                walk_operands(
+                    statement_operands,
+                    expressions,
+                    child_indices,
+                    statement_ordinal,
+                    operand_offset +% 1u64,
+                    operand_remaining - 1u64,
+                    work_stack,
+                    output_blocks,
+                    statement_output_start,
+                    next_output
+                )
+            }
+        }
+    }
+
+    machine walk_statements(
+        statements: @[StatementOperandRange],
+        statement_operands: @[u32],
+        expressions: @[BlockExpressionNode],
+        child_indices: @[u32],
+        work_stack: @mutable [u32],
+        output_blocks: @mutable [DiscoveredStatementBlock],
+        statement_index: u64,
+        output_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition statement_index >= statements.length {
+            true -> output_count,
+            false -> {
+                let range: StatementOperandRange = statements[statement_index];
+                let next_output: u64 = walk_operands(
+                    statement_operands,
+                    expressions,
+                    child_indices,
+                    clamp_u64_to_u32(statement_index),
+                    range.operand_start as u64,
+                    range.operand_count as u64,
+                    work_stack,
+                    output_blocks,
+                    output_count,
+                    output_count
+                );
+                walk_statements(statements, statement_operands, expressions, child_indices, work_stack, output_blocks, statement_index +% 1u64, next_output)
+            }
+        }
+    }
+}
+
+// A statement inside a block sees all outer predecessors before the enclosing
+// statement plus its own earlier statements inside the block.
+public machine visible_prefix_count_in_block(
+    enclosing_statement_ordinal: u32,
+    block_statement_ordinal: u32
+) -> u32 {
+    enclosing_statement_ordinal +% block_statement_ordinal
+}
