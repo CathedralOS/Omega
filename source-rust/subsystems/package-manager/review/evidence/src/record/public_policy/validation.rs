@@ -135,6 +135,36 @@ pub(in crate::record) fn ordered<T: Ord>(values: &[T]) -> Result {
     ordered_by(values, T::cmp)
 }
 
+/// Checks whether strictly ordered `subset` is contained in strictly ordered
+/// `superset` in a single `O(|subset| + |superset|)` merge scan with O(1)
+/// remaining-length early exit.
+pub(in crate::record) fn is_sorted_subset_by<T>(
+    subset: &[T],
+    superset: &[T],
+    mut compare: impl FnMut(&T, &T) -> std::cmp::Ordering,
+) -> bool {
+    let mut subset_index = 0usize;
+    let mut superset_index = 0usize;
+    while subset_index < subset.len() {
+        if superset.len() - superset_index < subset.len() - subset_index {
+            return false;
+        }
+        match compare(&superset[superset_index], &subset[subset_index]) {
+            std::cmp::Ordering::Less => superset_index += 1,
+            std::cmp::Ordering::Equal => {
+                subset_index += 1;
+                superset_index += 1;
+            }
+            std::cmp::Ordering::Greater => return false,
+        }
+    }
+    true
+}
+
+pub(in crate::record) fn is_sorted_subset<T: Ord>(subset: &[T], superset: &[T]) -> bool {
+    is_sorted_subset_by(subset, superset, T::cmp)
+}
+
 pub(in crate::record) fn scope(
     parameters: &[PackagePolicyTypeParameter],
     lifetimes: usize,

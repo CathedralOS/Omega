@@ -157,34 +157,57 @@ machine u64_subset_sorted(
 ) -> bool
     reaches none
 {
-    match sub_start <= pool.length && sub_len <= pool.length - sub_start {
+    match sub_start <= pool.length && sub_len <= pool.length - sub_start && sup_start <= pool.length && sup_len <= pool.length - sup_start {
         false -> false,
-        true -> check(pool, sub_start, sub_len, sup_start, sup_len, 0u64)
+        true -> merge_subset(pool, sub_start, sub_len, sup_start, sup_len, 0u64, 0u64)
     }
 
-    machine check(
+    machine merge_subset(
         pool: @[u64],
         sub_start: u64,
         sub_len: u64,
         sup_start: u64,
         sup_len: u64,
-        idx: u64
+        sub_offset: u64,
+        sup_offset: u64
     ) -> bool
-        requires sub_start <= pool.length && sub_len <= pool.length - sub_start && idx <= sub_len
-        terminates by sub_len - idx
+        requires sub_start <= pool.length
+            && sub_len <= pool.length - sub_start
+            && sup_start <= pool.length
+            && sup_len <= pool.length - sup_start
+            && sub_offset <= sub_len
+            && sup_offset <= sup_len
+        terminates by sup_len - sup_offset
     {
-        transition idx < sub_len {
+        transition sub_offset < sub_len {
             false -> true,
-            true ->
-                match |bv|::binary_search_u64_slice(pool, sup_start, sup_len, pool[sub_start + idx]) {
+            true -> {
+                transition sup_offset < sup_len {
                     false -> false,
-                    true -> check(pool, sub_start, sub_len, sup_start, sup_len, idx + 1u64)
+                    true ->
+                        match sup_len - sup_offset < sub_len - sub_offset {
+                            true -> false,
+                            false -> {
+                                let sub_value: u64 = pool[sub_start + sub_offset];
+                                let sup_value: u64 = pool[sup_start + sup_offset];
+                                transition sup_value < sub_value {
+                                    true -> merge_subset(pool, sub_start, sub_len, sup_start, sup_len, sub_offset, sup_offset + 1u64),
+                                    false ->
+                                        match sup_value == sub_value {
+                                            true -> merge_subset(pool, sub_start, sub_len, sup_start, sup_len, sub_offset + 1u64, sup_offset + 1u64),
+                                            false -> false
+                                        }
+                                }
+                            }
+                        }
                 }
+            }
         }
     }
 }
 
-// Binary search for `CRASH_GUARD_TRUTH` in a strictly ordered crash-guard slice.
+// O(1) check for `CRASH_GUARD_TRUTH` in a strictly ordered crash-guard slice
+// (`CRASH_GUARD_TRUTH == 0` is the minimum guard kind, so it can only appear first).
 public machine crash_guards_contain_truth(
     guards: @[CrashGuardSummary],
     start: u64,
@@ -192,40 +215,9 @@ public machine crash_guards_contain_truth(
 ) -> bool
     reaches none
 {
-    match start <= guards.length && len <= guards.length - start {
+    match len > 0u64 && start < guards.length && len <= guards.length - start {
         false -> false,
-        true -> search(guards, start, len)
-    }
-
-    machine search(
-        guards: @[CrashGuardSummary],
-        lo: u64,
-        span: u64
-    ) -> bool
-        terminates by span
-    {
-        transition span > 0u64 {
-            false -> false,
-            true -> {
-                let half: u64 = span / 2u64;
-                match half < span && half <= 18446744073709551615u64 - lo {
-                    false -> false,
-                    true -> {
-                        let mid: u64 = lo + half;
-                        match mid < guards.length {
-                            false -> false,
-                            true -> {
-                                let g: CrashGuardSummary = guards[mid];
-                                match g.kind == CRASH_GUARD_TRUTH {
-                                    true -> true,
-                                    false -> search(guards, lo, half)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        true -> guards[start].kind == CRASH_GUARD_TRUTH
     }
 }
 
@@ -401,7 +393,8 @@ public machine validate_callable_policy(
                                     || c.supply == |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM;
                                 let bad_role_supply: bool = (c.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION && c.supply != |bv|::CALLABLE_SUPPLY_ADMISSION_CLAIM)
                                     || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL && c.supply != |bv|::CALLABLE_SUPPLY_EXTERNAL_REALIZATION)
-                                    || (c.role == |bv|::CALLABLE_ROLE_BOUNDARY && !boundary_supply) || (c.role == |bv|::CALLABLE_ROLE_PUBLIC && boundary_supply);
+                                    || (c.role == |bv|::CALLABLE_ROLE_PRIVATE_CHECKED && c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY) || (c.role == |bv|::CALLABLE_ROLE_BOUNDARY
+                                    && !boundary_supply) || (c.role == |bv|::CALLABLE_ROLE_PUBLIC && boundary_supply);
                                 match bad_role_supply {
                                     true -> PUB_ERR_ROLE_SUPPLY_MISMATCH,
                                     false -> {
@@ -469,7 +462,8 @@ public machine validate_callable_policy(
                                                                                                     false -> {
                                                                                                         let bad_internal_crash: bool = c.crash_interface == CRASH_IFACE_INTERNAL_INFERRED
                                                                                                             && (c.crash_route_len > 0u64 || c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
-                                                                                                            || c.role != |bv|::CALLABLE_ROLE_BUILD);
+                                                                                                            || (c.role != |bv|::CALLABLE_ROLE_BUILD
+                                                                                                            && c.role != |bv|::CALLABLE_ROLE_PRIVATE_CHECKED));
                                                                                                         let bad_inferred_complete: bool = c.crash_inferred_kind == CRASH_INFERRED_COMPLETE
                                                                                                             && ((c.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
                                                                                                             && c.supply != |bv|::CALLABLE_SUPPLY_REQUIREMENT)

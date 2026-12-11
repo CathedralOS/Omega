@@ -1,6 +1,6 @@
 // Structural policy consistency for callable policy rows, without compiler proof or acceptance authority.
 
-use crate::record::validation::{ordered, ordered_by};
+use crate::record::validation::{is_sorted_subset, is_sorted_subset_by, ordered, ordered_by};
 use crate::record::{
     PackagePolicyCallable, PackagePolicyCallableRole, PackagePolicyCallables,
     PackagePolicyCrashGuard, PackagePolicyInferredCrash, PackagePolicyMachineParameterContract,
@@ -17,16 +17,14 @@ mod structural;
 impl PackagePolicyCallables {
     pub(crate) fn validate_canonical_structure(&self) -> Result<(), &'static str> {
         ordered_by(&self.callables, |a, b| a.identity.cmp(&b.identity))?;
-        if self
-            .callables
-            .iter()
-            .filter(|callable| callable.role == PackagePolicyCallableRole::Build)
-            .count()
-            > 1
-        {
-            return Err("callable policy contains multiple selected builds");
-        }
+        let mut build_callable_count = 0usize;
         for callable in &self.callables {
+            if callable.role == PackagePolicyCallableRole::Build {
+                build_callable_count += 1;
+                if build_callable_count > 1 {
+                    return Err("callable policy contains multiple selected builds");
+                }
+            }
             callable.target_context.validate_canonical_structure()?;
             callable.identity.validate_resolved()?;
             if callable.identity.owner != PackageReviewNominalOwner::Package(self.package) {
@@ -193,10 +191,7 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
         }
     }
     if let Some(ceiling) = &callable.declared_service_reach
-        && dependency
-            .concrete
-            .iter()
-            .any(|service| ceiling.binary_search(service).is_err())
+        && !is_sorted_subset(&dependency.concrete, ceiling)
     {
         return Err("callable service-reach dependency exceeds its conservative bound");
     }
@@ -205,10 +200,7 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
     {
         service_set(realized)?;
         service_set(concrete)?;
-        if concrete
-            .iter()
-            .any(|service| realized.binary_search(service).is_err())
-        {
+        if !is_sorted_subset(concrete, realized) {
             return Err("callable service reach exceeds its allowed bound");
         }
     }
@@ -233,16 +225,20 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
             flow.capability.validate_resolved()?;
         }
     }
-    if callable.capability_flows.iter().any(|flow| {
-        callable
-            .reachable_capability_flows
-            .binary_search_by(|candidate| candidate.compare_canonical(flow))
-            .is_err()
-    }) {
+    if !is_sorted_subset_by(
+        &callable.capability_flows,
+        &callable.reachable_capability_flows,
+        |superset_flow, subset_flow| superset_flow.compare_canonical(subset_flow),
+    ) {
         return Err("reachable callable flows omit a caller-local checked fact");
     }
     ordered(&callable.mutation.paths)?;
-    if callable.mutation.paths.iter().any(String::is_empty) {
+    if callable
+        .mutation
+        .paths
+        .first()
+        .is_some_and(String::is_empty)
+    {
         return Err("callable mutation contains an empty path");
     }
     if let Some(declared) = &callable.declared_termination {
@@ -277,10 +273,10 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
         ordered(&route.alternative_guards)?;
         if route.alternative_guards.is_empty()
             || (route.alternative_guards.len() != 1
-                && route
-                    .alternative_guards
-                    .binary_search(&PackagePolicyCrashGuard::Truth)
-                    .is_ok())
+                && matches!(
+                    route.alternative_guards.first(),
+                    Some(PackagePolicyCrashGuard::Truth)
+                ))
         {
             return Err("callable crash route has empty or redundant alternatives");
         }
