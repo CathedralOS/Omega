@@ -1,0 +1,191 @@
+// Stage 06 (`06_lowered-program-to-checked-program`) crash goal composition and route lookup.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/effects/crashes.rs`.
+//
+// Preserves exact Truth/Falsehood algebraic simplifications for `Unless`, `Path`,
+// and `Route` guards, and short-circuits unconditional (`Truth`) crash routes.
+
+public const GUARD_UNLESS: u64 = 0u64;
+public const GUARD_PATH: u64 = 1u64;
+public const GUARD_ROUTE: u64 = 2u64;
+
+public const PROP_TRUTH: u64 = 0u64;
+public const PROP_FALSEHOOD: u64 = 1u64;
+public const PROP_CLAUSE: u64 = 2u64;
+public const PROP_DISJUNCTION: u64 = 3u64;
+public const PROP_CONJUNCTION: u64 = 4u64;
+public const PROP_IMPLICATION: u64 = 5u64;
+
+public data ComposedGoal [copy] {
+    kind: u64;
+    left_id: u64;
+    right_id: u64;
+    part_count: u64;
+}
+
+public data CrashRouteRow [copy] {
+    cause: u64;
+    is_unconditional: bool;
+    clause_id: u64;
+}
+
+public data RouteLookupOut [copy] {
+    may_crash: bool;
+    unconditional: bool;
+    alternative_count: u64;
+}
+
+// Compose a crash site guard with the caller's published same-cause coverage.
+// Mirrors `crashes::compose_goal` across all three guard kinds (`Unless`, `Path`, `Route`).
+public machine compose_crash_goal(
+    guard_kind: u64,
+    guard_prop_kind: u64,
+    guard_prop_id: u64,
+    path_parts: u64,
+    coverage_kind: u64,
+    coverage_id: u64
+) -> ComposedGoal {
+    match guard_kind == GUARD_UNLESS {
+        true ->
+            match coverage_kind == PROP_TRUTH {
+                true -> ComposedGoal {
+                        kind: PROP_TRUTH,
+                        left_id: 0u64,
+                        right_id: 0u64,
+                        part_count: 0u64
+                    },
+                false ->
+                    match coverage_kind == PROP_FALSEHOOD {
+                        true -> ComposedGoal {
+                                kind: guard_prop_kind,
+                                left_id: guard_prop_id,
+                                right_id: 0u64,
+                                part_count: 1u64
+                            },
+                        false -> ComposedGoal {
+                                kind: PROP_DISJUNCTION,
+                                left_id: guard_prop_id,
+                                right_id: coverage_id,
+                                part_count: 2u64
+                            }
+                    }
+            },
+        false ->
+            match guard_kind == GUARD_PATH {
+                true -> {
+                    let capped_parts: u64 = match path_parts <= 1048576u64 {
+                        true -> path_parts,
+                        false -> 1048576u64
+                    };
+                    let total_parts: u64 = match coverage_kind == PROP_TRUTH {
+                        true -> capped_parts,
+                        false -> capped_parts + 1u64
+                    };
+                    match total_parts == 0u64 {
+                        true -> ComposedGoal {
+                                kind: PROP_TRUTH,
+                                left_id: 0u64,
+                                right_id: 0u64,
+                                part_count: 0u64
+                            },
+                        false ->
+                            match total_parts == 1u64 {
+                                true ->
+                                    match capped_parts == 1u64 {
+                                        true -> ComposedGoal {
+                                                kind: guard_prop_kind,
+                                                left_id: guard_prop_id,
+                                                right_id: 0u64,
+                                                part_count: 1u64
+                                            },
+                                        false -> ComposedGoal {
+                                                kind: coverage_kind,
+                                                left_id: coverage_id,
+                                                right_id: 0u64,
+                                                part_count: 1u64
+                                            }
+                                    },
+                                false -> ComposedGoal {
+                                        kind: PROP_CONJUNCTION,
+                                        left_id: guard_prop_id,
+                                        right_id: coverage_id,
+                                        part_count: total_parts
+                                    }
+                            }
+                    }
+                },
+                false ->
+                    match guard_prop_kind == PROP_FALSEHOOD || coverage_kind == PROP_TRUTH {
+                        true -> ComposedGoal {
+                                kind: PROP_TRUTH,
+                                left_id: 0u64,
+                                right_id: 0u64,
+                                part_count: 0u64
+                            },
+                        false ->
+                            match guard_prop_kind == PROP_TRUTH {
+                                true -> ComposedGoal {
+                                        kind: coverage_kind,
+                                        left_id: coverage_id,
+                                        right_id: 0u64,
+                                        part_count: 1u64
+                                    },
+                                false -> ComposedGoal {
+                                        kind: PROP_IMPLICATION,
+                                        left_id: guard_prop_id,
+                                        right_id: coverage_id,
+                                        part_count: 2u64
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_cause_routes_loop(
+    routes: @[CrashRouteRow],
+    route_count: u64,
+    cause: u64,
+    index: u64,
+    found_count: u64
+) -> RouteLookupOut
+    requires route_count <= routes.length
+    requires index <= route_count
+    requires found_count <= index
+    terminates by route_count - index
+{
+    match index < route_count {
+        false -> RouteLookupOut {
+                may_crash: found_count > 0u64,
+                unconditional: false,
+                alternative_count: found_count
+            },
+        true -> {
+            let row: CrashRouteRow = routes[index];
+            match row.cause == cause {
+                false -> scan_cause_routes_loop(routes, route_count, cause, index + 1u64, found_count),
+                true ->
+                    match row.is_unconditional {
+                        // Single unconditional route makes the disjunction Truth immediately.
+                        true -> RouteLookupOut {
+                                may_crash: true,
+                                unconditional: true,
+                                alternative_count: 1u64
+                            },
+                        false -> scan_cause_routes_loop(routes, route_count, cause, index + 1u64, found_count + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Single-pass crash route lookup for `cause`, short-circuiting immediately when
+// an unconditional route bucket is encountered.
+public machine find_cause_route_summary(
+    routes: @[CrashRouteRow],
+    route_count: u64,
+    cause: u64
+) -> RouteLookupOut
+    requires route_count <= routes.length
+{
+    scan_cause_routes_loop(routes, route_count, cause, 0u64, 0u64)
+}

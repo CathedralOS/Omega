@@ -1,0 +1,627 @@
+// Stage 06 (`06_lowered-program-to-checked-program`) static reach validation.
+// Ports `source-rust/subsystems/compiler/source-to-psi/pipeline/03_check/06_lowered-program-to-checked-program/src/effects/static_reach.rs`.
+//
+// Adopts an O(1) fast path for non-generic modules (avoiding requirement cloning
+// and sorting completely), a single reusable pending stack across application
+// validation loops, and O(1) dense machine probes before binary search.
+
+public const STATIC_REACH_OK: u64 = 0u64;
+public const STATIC_REACH_UNSORTED_GENERIC_DECLS: u64 = 1u64;
+public const STATIC_REACH_LOST_SOURCE_CONTRACT: u64 = 2u64;
+public const STATIC_REACH_PARAM_NO_HEADER: u64 = 3u64;
+public const STATIC_REACH_REFINEMENT_MISMATCH: u64 = 4u64;
+public const STATIC_REACH_OVERLAPPING_AUTHORITY: u64 = 5u64;
+public const STATIC_REACH_OPERATIONAL_BOUNDS_MISMATCH: u64 = 6u64;
+
+public const IMPL_MACHINE: u64 = 0u64;
+public const IMPL_PARAMETER: u64 = 1u64;
+public const IMPL_OTHER: u64 = 2u64;
+
+public data MachineMetaRow [copy] {
+    id: u64;
+    has_declaration: bool;
+    has_blocks: bool;
+    has_runtime_envelope: bool;
+    published_may_suspend: bool;
+    published_may_block: bool;
+}
+
+public data GenericCallableDeclRow [copy] {
+    machine: u64;
+    has_specialization: bool;
+    published_may_suspend: bool;
+    published_may_block: bool;
+}
+
+public data StaticReachParamRow [copy] {
+    owner: u64;
+    requirement: u64;
+    has_originating_header: bool;
+}
+
+public data StaticAppArgRow [copy] {
+    caller: u64;
+    requirement: u64;
+    selected: u64;
+    conformance_idx: u64;
+    child_start: u64;
+    child_count: u64;
+}
+
+public data StaticConformanceRow [copy] {
+    header_matches: bool;
+    envelope_matches: bool;
+    declaration_matches: bool;
+    impl_kind: u64;
+    impl_owner: u64;
+    impl_target: u64;
+}
+
+machine binary_search_u64_loop(
+    sorted: @[u64],
+    lo: u64,
+    hi: u64,
+    target: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= sorted.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let value: u64 = sorted[mid];
+            match value == target {
+                true -> true,
+                false ->
+                    match value < target {
+                        true -> binary_search_u64_loop(sorted, mid + 1u64, hi, target, fuel - 1u64),
+                        false -> binary_search_u64_loop(sorted, lo, mid, target, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine generic_decls_strictly_ordered_loop(
+    decls: @[GenericCallableDeclRow],
+    count: u64,
+    index: u64
+) -> bool
+    requires count <= decls.length
+    requires index <= count
+    terminates by count - index
+{
+    match count == 0u64 {
+        true -> true,
+        false ->
+            match index < count - 1u64 {
+                false -> true,
+                true ->
+                    match decls[index].machine >= decls[index + 1u64].machine {
+                        true -> false,
+                        false -> generic_decls_strictly_ordered_loop(decls, count, index + 1u64)
+                    }
+            }
+    }
+}
+
+machine binary_search_generic_decl_loop(
+    decls: @[GenericCallableDeclRow],
+    lo: u64,
+    hi: u64,
+    target_machine: u64,
+    fuel: u64
+) -> bool
+    requires lo <= hi
+    requires hi <= decls.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> false,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let value: u64 = decls[mid].
+            machine;
+            match value == target_machine {
+                true -> true,
+                false ->
+                    match value < target_machine {
+                        true -> binary_search_generic_decl_loop(decls, mid + 1u64, hi, target_machine, fuel - 1u64),
+                        false -> binary_search_generic_decl_loop(decls, lo, mid, target_machine, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+machine find_machine_meta_bsearch_loop(
+    machines: @[MachineMetaRow],
+    lo: u64,
+    hi: u64,
+    target_id: u64,
+    fuel: u64
+) -> u64
+    requires lo <= hi
+    requires hi <= machines.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> machines.length,
+        false -> {
+            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let value: u64 = machines[mid].id;
+            match value == target_id {
+                true -> mid,
+                false ->
+                    match value < target_id {
+                        true -> find_machine_meta_bsearch_loop(machines, mid + 1u64, hi, target_id, fuel - 1u64),
+                        false -> find_machine_meta_bsearch_loop(machines, lo, mid, target_id, fuel - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// O(1) dense probe at `target_id - 1` before binary search.
+machine find_machine_meta(
+    machines: @[MachineMetaRow],
+    machine_count: u64,
+    target_id: u64
+) -> u64
+    requires machine_count <= machines.length
+{
+    let dense_hit: bool = match target_id > 0u64 && target_id <= machine_count {
+        true -> machines[target_id - 1u64].id == target_id,
+        false -> false
+    };
+    match dense_hit {
+        true -> target_id - 1u64,
+        false -> {
+            let found: u64 = find_machine_meta_bsearch_loop(machines, 0u64, machine_count, target_id, 64u64);
+            match found < machine_count {
+                true -> found,
+                false -> machine_count
+            }
+        }
+    }
+}
+
+machine check_generic_binder_coverage_loop(
+    machines: @[MachineMetaRow],
+    machine_count: u64,
+    sorted_requirements: @[u64],
+    req_count: u64,
+    sorted_undeclared: @[u64],
+    undecl_count: u64,
+    generic_decls: @[GenericCallableDeclRow],
+    generic_decl_count: u64,
+    index: u64
+) -> u64
+    requires machine_count <= machines.length
+    requires req_count <= sorted_requirements.length
+    requires undecl_count <= sorted_undeclared.length
+    requires generic_decl_count <= generic_decls.length
+    requires index <= machine_count
+    terminates by machine_count - index
+{
+    match index < machine_count {
+        false -> STATIC_REACH_OK,
+        true -> {
+            let m: MachineMetaRow = machines[index];
+            let covered: bool = match m.has_declaration {
+                true -> true,
+                false ->
+                    binary_search_u64_loop(sorted_requirements, 0u64, req_count, m.id, 64u64) || binary_search_u64_loop(
+                        sorted_undeclared,
+                        0u64,
+                        undecl_count,
+                        m.id,
+                        64u64
+                    ) || binary_search_generic_decl_loop(generic_decls, 0u64, generic_decl_count, m.id, 64u64)
+            };
+            match covered {
+                false -> STATIC_REACH_LOST_SOURCE_CONTRACT,
+                true ->
+                    check_generic_binder_coverage_loop(
+                        machines,
+                        machine_count,
+                        sorted_requirements,
+                        req_count,
+                        sorted_undeclared,
+                        undecl_count,
+                        generic_decls,
+                        generic_decl_count,
+                        index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine check_reach_params_loop(
+    params: @[StaticReachParamRow],
+    param_count: u64,
+    index: u64
+) -> u64
+    requires param_count <= params.length
+    requires index <= param_count
+    terminates by param_count - index
+{
+    match index < param_count {
+        false -> STATIC_REACH_OK,
+        true ->
+            match params[index].has_originating_header {
+                false -> STATIC_REACH_PARAM_NO_HEADER,
+                true -> check_reach_params_loop(params, param_count, index + 1u64)
+            }
+    }
+}
+
+machine find_param_pair_loop(
+    params: @[StaticReachParamRow],
+    param_count: u64,
+    owner: u64,
+    requirement: u64,
+    index: u64
+) -> bool
+    requires param_count <= params.length
+    requires index <= param_count
+    terminates by param_count - index
+{
+    match index < param_count {
+        false -> false,
+        true -> {
+            let p: StaticReachParamRow = params[index];
+            match p.owner == owner && p.requirement == requirement {
+                true -> true,
+                false -> find_param_pair_loop(params, param_count, owner, requirement, index + 1u64)
+            }
+        }
+    }
+}
+
+machine push_app_children_loop(
+    child_start: u64,
+    child_count: u64,
+    offset: u64,
+    arg_count: u64,
+    pending: @mutable [u64],
+    sp: u64
+) -> u64
+    requires child_start <= 1048576u64
+    requires child_count <= 1048576u64
+    requires offset <= child_count
+    requires sp <= pending.length
+    ensures result <= pending.length
+    terminates by child_count - offset
+{
+    match offset < child_count {
+        false -> sp,
+        true -> {
+            let child_idx: u64 = child_start + offset;
+            let next_sp: u64 = match child_idx < arg_count && sp < pending.length {
+                true -> {
+                    pending[sp] = child_idx;
+                    sp + 1u64
+                },
+                false -> sp
+            };
+            push_app_children_loop(child_start, child_count, offset + 1u64, arg_count, pending, next_sp)
+        }
+    }
+}
+
+machine check_app_arg_refinement(
+    arg: StaticAppArgRow,
+    conformances: @[StaticConformanceRow],
+    conformance_count: u64,
+    params: @[StaticReachParamRow],
+    param_count: u64
+) -> bool
+    requires conformance_count <= conformances.length
+    requires param_count <= params.length
+{
+    match arg.conformance_idx < conformance_count {
+        false -> false,
+        true -> {
+            let q: StaticConformanceRow = conformances[arg.conformance_idx];
+            match q.header_matches && q.envelope_matches && q.declaration_matches {
+                false -> false,
+                true ->
+                    match q.impl_kind == IMPL_MACHINE {
+                        true -> q.impl_target == arg.selected,
+                        false ->
+                            match q.impl_kind == IMPL_PARAMETER {
+                                true ->
+                                    q.impl_owner == arg.caller && q.impl_target == arg.selected && arg.child_count == 0u64 && find_param_pair_loop(
+                                        params,
+                                        param_count,
+                                        q.impl_owner,
+                                        q.impl_target,
+                                        0u64
+                                    ),
+                                false -> false
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_app_stack_loop(
+    args: @[StaticAppArgRow],
+    arg_count: u64,
+    conformances: @[StaticConformanceRow],
+    conformance_count: u64,
+    params: @[StaticReachParamRow],
+    param_count: u64,
+    pending: @mutable [u64],
+    sp: u64,
+    fuel: u64
+) -> u64
+    requires arg_count <= args.length
+    requires conformance_count <= conformances.length
+    requires param_count <= params.length
+    requires sp <= pending.length
+    terminates by fuel
+{
+    match fuel == 0u64 || sp == 0u64 {
+        true -> STATIC_REACH_OK,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let idx: u64 = pending[top];
+            match idx < arg_count {
+                false -> STATIC_REACH_REFINEMENT_MISMATCH,
+                true -> {
+                    let arg: StaticAppArgRow = args[idx];
+                    match check_app_arg_refinement(arg, conformances, conformance_count, params, param_count) {
+                        false -> STATIC_REACH_REFINEMENT_MISMATCH,
+                        true -> {
+                            let next_sp: u64 = match arg.child_start <= 1048576u64 && arg.child_count <= 1048576u64 {
+                                true -> push_app_children_loop(arg.child_start, arg.child_count, 0u64, arg_count, pending, top),
+                                false -> top
+                            };
+                            validate_app_stack_loop(args, arg_count, conformances, conformance_count, params, param_count, pending, next_sp, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_root_apps_loop(
+    root_indices: @[u64],
+    root_count: u64,
+    args: @[StaticAppArgRow],
+    arg_count: u64,
+    conformances: @[StaticConformanceRow],
+    conformance_count: u64,
+    params: @[StaticReachParamRow],
+    param_count: u64,
+    pending: @mutable [u64],
+    index: u64
+) -> u64
+    requires root_count <= root_indices.length
+    requires arg_count <= args.length
+    requires conformance_count <= conformances.length
+    requires param_count <= params.length
+    requires pending.length > 0u64
+    requires index <= root_count
+    terminates by root_count - index
+{
+    match index < root_count {
+        false -> STATIC_REACH_OK,
+        true -> {
+            pending[0u64] = root_indices[index];
+            let status: u64 = validate_app_stack_loop(args, arg_count, conformances, conformance_count, params, param_count, pending, 1u64, 256u64);
+            match status != STATIC_REACH_OK {
+                true -> status,
+                false ->
+                    validate_root_apps_loop(
+                        root_indices,
+                        root_count,
+                        args,
+                        arg_count,
+                        conformances,
+                        conformance_count,
+                        params,
+                        param_count,
+                        pending,
+                        index + 1u64
+                    )
+            }
+        }
+    }
+}
+
+machine validate_generic_decls_loop(
+    generic_decls: @[GenericCallableDeclRow],
+    generic_decl_count: u64,
+    machines: @[MachineMetaRow],
+    machine_count: u64,
+    sorted_requirements: @[u64],
+    req_count: u64,
+    has_generic_binders: bool,
+    index: u64
+) -> u64
+    requires generic_decl_count <= generic_decls.length
+    requires machine_count <= machines.length
+    requires req_count <= sorted_requirements.length
+    requires index <= generic_decl_count
+    terminates by generic_decl_count - index
+{
+    match index < generic_decl_count {
+        false -> STATIC_REACH_OK,
+        true -> {
+            let decl: GenericCallableDeclRow = generic_decls[index];
+            let slot: u64 = find_machine_meta(machines, machine_count, decl.machine);
+            match slot < machine_count {
+                false -> STATIC_REACH_OVERLAPPING_AUTHORITY,
+                true -> {
+                    let m: MachineMetaRow = machines[slot];
+                    let overlaps: bool = !m.has_blocks || m.has_declaration || !has_generic_binders || binary_search_u64_loop(
+                        sorted_requirements,
+                        0u64,
+                        req_count,
+                        decl.machine,
+                        64u64
+                    ) || decl.has_specialization || m.has_runtime_envelope;
+                    match overlaps {
+                        true -> STATIC_REACH_OVERLAPPING_AUTHORITY,
+                        false ->
+                            match decl.published_may_suspend != m.published_may_suspend || decl.published_may_block != m.published_may_block {
+                                true -> STATIC_REACH_OPERATIONAL_BOUNDS_MISMATCH,
+                                false ->
+                                    validate_generic_decls_loop(
+                                        generic_decls,
+                                        generic_decl_count,
+                                        machines,
+                                        machine_count,
+                                        sorted_requirements,
+                                        req_count,
+                                        has_generic_binders,
+                                        index + 1u64
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate static reach metadata and generic callable declarations.
+// Mirrors `static_reach::validate`, returning immediately in O(1) for non-generic
+// modules before checking binder coverage or scanning applications.
+public machine validate_static_reach_module(
+    machines: @[MachineMetaRow],
+    machine_count: u64,
+    sorted_requirements: @[u64],
+    req_count: u64,
+    sorted_undeclared: @[u64],
+    undecl_count: u64,
+    has_generic_binders: bool,
+    params: @[StaticReachParamRow],
+    param_count: u64,
+    app_roots: @[u64],
+    app_root_count: u64,
+    app_args: @[StaticAppArgRow],
+    app_arg_count: u64,
+    conformances: @[StaticConformanceRow],
+    conformance_count: u64,
+    generic_decls: @[GenericCallableDeclRow],
+    generic_decl_count: u64
+) -> u64
+    requires machine_count <= machines.length
+    requires req_count <= sorted_requirements.length
+    requires undecl_count <= sorted_undeclared.length
+    requires param_count <= params.length
+    requires app_root_count <= app_roots.length
+    requires app_arg_count <= app_args.length
+    requires conformance_count <= conformances.length
+    requires generic_decl_count <= generic_decls.length
+{
+    match !has_generic_binders && param_count == 0u64 && app_root_count == 0u64 && generic_decl_count == 0u64 {
+        true -> STATIC_REACH_OK,
+        false ->
+            match generic_decls_strictly_ordered_loop(generic_decls, generic_decl_count, 0u64) {
+                false -> STATIC_REACH_UNSORTED_GENERIC_DECLS,
+                true -> {
+                    let binder_status: u64 = match has_generic_binders {
+                        false -> STATIC_REACH_OK,
+                        true ->
+                            check_generic_binder_coverage_loop(
+                                machines,
+                                machine_count,
+                                sorted_requirements,
+                                req_count,
+                                sorted_undeclared,
+                                undecl_count,
+                                generic_decls,
+                                generic_decl_count,
+                                0u64
+                            )
+                    };
+                    match binder_status != STATIC_REACH_OK {
+                        true -> binder_status,
+                        false ->
+                            match param_count == 0u64 && app_root_count == 0u64 && generic_decl_count == 0u64 {
+                                true -> STATIC_REACH_OK,
+                                false -> {
+                                    let param_status: u64 = check_reach_params_loop(params, param_count, 0u64);
+                                    match param_status != STATIC_REACH_OK {
+                                        true -> param_status,
+                                        false -> {
+                                            mutable pending: [u64; 32] = [
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64,
+                                                0u64
+                                            ];
+                                            let app_status: u64 = validate_root_apps_loop(
+                                                app_roots,
+                                                app_root_count,
+                                                app_args,
+                                                app_arg_count,
+                                                conformances,
+                                                conformance_count,
+                                                params,
+                                                param_count,
+                                                @mutable pending[..],
+                                                0u64
+                                            );
+                                            match app_status != STATIC_REACH_OK {
+                                                true -> app_status,
+                                                false ->
+                                                    validate_generic_decls_loop(
+                                                        generic_decls,
+                                                        generic_decl_count,
+                                                        machines,
+                                                        machine_count,
+                                                        sorted_requirements,
+                                                        req_count,
+                                                        has_generic_binders,
+                                                        0u64
+                                                    )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
