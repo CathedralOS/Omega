@@ -121,8 +121,14 @@ impl Program<'_> {
     /// Returns `true` if `record` is an `AccessView`, an `Accessor` leaf, or a
     /// fixed array of `Accessor` leaves.
     pub(super) fn is_access_projection_record(&self, mut record: StructuralTypeId) -> bool {
+        if self.access_views.is_empty() && self.access_view_accessors.is_empty() {
+            return false;
+        }
         if self.access_view_for_carrier(record).is_some() {
             return true;
+        }
+        if self.access_view_accessors.is_empty() {
+            return false;
         }
         let mut depth = 0usize;
         while depth < 16 {
@@ -149,6 +155,9 @@ impl Program<'_> {
         mut accessor_record: StructuralTypeId,
         declared: ValueType,
     ) -> bool {
+        if self.access_view_accessors.is_empty() {
+            return false;
+        }
         let ValueType::Record(mut declared_record, _, _) = declared else {
             return false;
         };
@@ -198,6 +207,9 @@ impl Program<'_> {
     /// `AccessView` (owned or borrowed by reference).
     pub(super) fn effective_qualification(&self, value_type: ValueType) -> Qualification {
         let mut qualification = value_type.qualification();
+        if self.access_views.is_empty() {
+            return qualification;
+        }
         if let ValueType::Record(record, _, _) = value_type {
             let view_carrier = match self.records.get(record).map(|row| &row.shape) {
                 Some(StorageShape::Reference { referent, .. }) => *referent,
@@ -249,6 +261,9 @@ impl Program<'_> {
         qualification: Qualification,
         regions: Regions,
     ) -> Checked<Option<ValueType>> {
+        if qualification.domains.is_empty() {
+            return Ok(None);
+        }
         let ValueType::Record(layout_record, _, _) = carrier else {
             return Ok(None);
         };
@@ -962,11 +977,13 @@ impl Program<'_> {
             | TerminalAccessorKind::Write
             | TerminalAccessorKind::Swap => ReferenceAccess::Mutable,
         };
-        let mut parameters = vec![ValueType::record(accessor_leaf)];
-        if matches!(
+        let has_value_arg = matches!(
             kind,
             TerminalAccessorKind::Write | TerminalAccessorKind::Swap
-        ) {
+        );
+        let mut parameters = Vec::with_capacity(if has_value_arg { 2 } else { 1 });
+        parameters.push(ValueType::record(accessor_leaf));
+        if has_value_arg {
             parameters.push(leaf_value);
         }
         let result = (kind != TerminalAccessorKind::Write).then_some(leaf_value);
@@ -1060,25 +1077,41 @@ impl Program<'_> {
             .governed_fields()
             .map_err(|_| foreign(id, "access policy lost governed fields"))?;
         let field_node = governed_fields.iter().find_map(|(node, candidate)| {
-            let canonical = candidate
-                .stable_number
-                .map_or_else(|| candidate.name.clone(), |n| format!("#{n}"));
-            (canonical == field.schema_field_identity).then_some(*node)
+            let matches = match candidate.stable_number {
+                Some(n) => {
+                    field
+                        .schema_field_identity
+                        .strip_prefix('#')
+                        .filter(|rest| {
+                            rest.as_bytes().first().is_some_and(|b| {
+                                b.is_ascii_digit() && (*b != b'0' || rest.len() == 1)
+                            })
+                        })
+                        .and_then(|rest| rest.parse::<u64>().ok())
+                        == Some(n)
+                }
+                None => candidate.name == field.schema_field_identity,
+            };
+            matches.then_some(*node)
         });
         let root_node = checked.normalized.schema.root();
-        let applicable: Vec<_> = rules
-            .iter()
-            .filter(|(region, _)| *region == root_node || Some(*region) == field_node)
-            .collect();
-        if applicable.is_empty() {
-            return Ok(());
-        }
-        let caller_symbol = self.machine_symbol(id)?;
-        let caller_template = self
-            .typed
-            .machine_specialization(caller_symbol)
-            .map_or(caller_symbol, |row| row.template);
-        for (_, allowed) in applicable {
+        let mut caller_pair: Option<(SymbolHandle, SymbolHandle)> = None;
+        for (region, allowed) in rules {
+            if *region != root_node && Some(*region) != field_node {
+                continue;
+            }
+            let (caller_symbol, caller_template) = match caller_pair {
+                Some(pair) => pair,
+                None => {
+                    let caller_symbol = self.machine_symbol(id)?;
+                    let caller_template = self
+                        .typed
+                        .machine_specialization(caller_symbol)
+                        .map_or(caller_symbol, |row| row.template);
+                    caller_pair = Some((caller_symbol, caller_template));
+                    (caller_symbol, caller_template)
+                }
+            };
             if allowed.is_empty() {
                 return Err(crate::reject(
                     id,
@@ -1122,6 +1155,9 @@ impl Program<'_> {
         id: MachineId,
         expr: Expression,
     ) -> Checked<Expression> {
+        if self.access_views.is_empty() && self.access_view_accessors.is_empty() {
+            return Ok(expr);
+        }
         let Some(result) = expr.result else {
             return Ok(expr);
         };
