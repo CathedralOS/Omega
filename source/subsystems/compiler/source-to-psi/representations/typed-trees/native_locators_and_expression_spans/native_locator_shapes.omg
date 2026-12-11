@@ -1,0 +1,259 @@
+// Native binding locator shape validation and unified 3-width parameter checking.
+// Mirrors source-rust/.../typed-trees/definitions/native_locators/{native_locators.rs,function_field.rs}.
+
+public data WidthParam [copy] {
+    name_tag: u64;
+    is_const_u64: bool;
+    symbol: u64;
+}
+
+public data WidthSymbolsResult [copy] {
+    valid: bool;
+    w0: u64;
+    w1: u64;
+    w2: u64;
+}
+
+public data FieldSpec [copy] {
+    name_tag: u64;
+    is_u16: bool;
+    is_u8_array: bool;
+    width_symbol: u64;
+}
+
+public data VariantSpec [copy] {
+    name_tag: u64;
+    field_start: u64;
+    field_len: u64;
+}
+
+public data FunctionFieldBindingField [copy] {
+    name_tag: u64;
+    is_erased: bool;
+    reflection_role: u64;
+}
+
+public machine validate_named_width_parameters(
+    params: @[WidthParam],
+    param_len: u64,
+    expected_name0: u64,
+    expected_name1: u64,
+    expected_name2: u64
+) -> WidthSymbolsResult
+    requires param_len <= params.length
+{
+    match param_len == 3u64 {
+        false -> WidthSymbolsResult { valid: false, w0: 0u64, w1: 0u64, w2: 0u64 },
+        true -> {
+            let p0: WidthParam = params[0u64];
+            let p1: WidthParam = params[1u64];
+            let p2: WidthParam = params[2u64];
+            let ok0: bool = p0.is_const_u64 && p0.name_tag == expected_name0;
+            let ok1: bool = p1.is_const_u64 && p1.name_tag == expected_name1;
+            let ok2: bool = p2.is_const_u64 && p2.name_tag == expected_name2;
+            match ok0 && ok1 && ok2 {
+                true -> WidthSymbolsResult { valid: true, w0: p0.symbol, w1: p1.symbol, w2: p2.symbol },
+                false -> WidthSymbolsResult { valid: false, w0: 0u64, w1: 0u64, w2: 0u64 }
+            }
+        }
+    }
+}
+
+machine check_fixed_bytes_field(
+    field: FieldSpec,
+    expected_name: u64,
+    expected_width: u64
+) -> bool {
+    field.name_tag == expected_name && field.is_u8_array && field.width_symbol == expected_width
+}
+
+machine check_1_bytes(
+    fields: @[FieldSpec],
+    start: u64,
+    name0: u64,
+    width0: u64
+) -> bool {
+    match start < fields.length {
+        false -> false,
+        true -> check_fixed_bytes_field(fields[start], name0, width0)
+    }
+}
+
+machine check_2_bytes(
+    fields: @[FieldSpec],
+    start: u64,
+    name0: u64,
+    width0: u64,
+    name1: u64,
+    width1: u64
+) -> bool {
+    match start <= 1000000u64 && start + 1u64 < fields.length {
+        false -> false,
+        true -> check_fixed_bytes_field(fields[start], name0, width0) && check_fixed_bytes_field(fields[start + 1u64], name1, width1)
+    }
+}
+
+machine check_bytes_u16(
+    fields: @[FieldSpec],
+    start: u64,
+    name0: u64,
+    width0: u64,
+    name1: u64
+) -> bool {
+    match start <= 1000000u64 && start + 1u64 < fields.length {
+        false -> false,
+        true -> {
+            let f1: FieldSpec = fields[start + 1u64];
+            check_fixed_bytes_field(fields[start], name0, width0) && f1.name_tag == name1 && f1.is_u16
+        }
+    }
+}
+
+machine check_u16_2_bytes(
+    fields: @[FieldSpec],
+    start: u64,
+    name0: u64,
+    name1: u64,
+    width1: u64,
+    name2: u64,
+    width2: u64
+) -> bool {
+    match start <= 1000000u64 && start + 2u64 < fields.length {
+        false -> false,
+        true -> {
+            let f0: FieldSpec = fields[start];
+            f0.name_tag == name0 && f0.is_u16 && check_fixed_bytes_field(fields[start + 1u64], name1, width1) && check_fixed_bytes_field(
+                fields[start + 2u64],
+                name2,
+                width2
+            )
+        }
+    }
+}
+
+machine check_3_bytes(
+    fields: @[FieldSpec],
+    start: u64,
+    name0: u64,
+    width0: u64,
+    name1: u64,
+    width1: u64,
+    name2: u64,
+    width2: u64
+) -> bool {
+    match start <= 1000000u64 && start + 2u64 < fields.length {
+        false -> false,
+        true ->
+            check_fixed_bytes_field(fields[start], name0, width0) && check_fixed_bytes_field(fields[start + 1u64], name1, width1) && check_fixed_bytes_field(
+                fields[start + 2u64],
+                name2,
+                width2
+            )
+    }
+}
+
+// DllImport variants:
+// 0: PeByName(library: [u8; w0], export: [u8; w1])
+// 1: PeByOrdinal(library: [u8; w0], ordinal: u16)
+// 2: ElfVersioned(object: [u8; w0], symbol: [u8; w1], version: [u8; w2])
+// 3: MachODylibSymbol(install_name: [u8; w0], symbol: [u8; w1])
+// 4: WasmImport(module: [u8; w0], name: [u8; w1])
+public machine validate_dll_import_shape(
+    variants: @[VariantSpec],
+    variant_len: u64,
+    fields: @[FieldSpec],
+    w0: u64,
+    w1: u64,
+    w2: u64
+) -> bool
+    requires variant_len <= variants.length
+{
+    match variant_len == 5u64 {
+        false -> false,
+        true -> {
+            let v0: VariantSpec = variants[0u64];
+            let v1: VariantSpec = variants[1u64];
+            let v2: VariantSpec = variants[2u64];
+            let v3: VariantSpec = variants[3u64];
+            let v4: VariantSpec = variants[4u64];
+            let names_ok: bool = v0.name_tag == 100u64 && v0.field_len == 2u64 && v1.name_tag == 101u64 && v1.field_len == 2u64 && v2.name_tag == 102u64
+                && v2.field_len == 3u64 && v3.name_tag == 103u64 && v3.field_len == 2u64 && v4.name_tag == 104u64 && v4.field_len == 2u64;
+            match names_ok {
+                false -> false,
+                true ->
+                    check_2_bytes(fields, v0.field_start, 200u64, w0, 201u64, w1) && check_bytes_u16(fields, v1.field_start, 200u64, w0, 202u64)
+                        && check_3_bytes(fields, v2.field_start, 203u64, w0, 204u64, w1, 205u64, w2) && check_2_bytes(
+                        fields,
+                        v3.field_start,
+                        206u64,
+                        w0,
+                        204u64,
+                        w1
+                    ) && check_2_bytes(fields, v4.field_start, 207u64, w0, 208u64, w1)
+            }
+        }
+    }
+}
+
+// ForeignExport variants:
+// 0: PeByName(export: [u8; w0], section: [u8; w2])
+// 1: PeByOrdinal(ordinal: u16, export: [u8; w0], section: [u8; w2])
+// 2: ElfVersioned(symbol: [u8; w0], version: [u8; w1], section: [u8; w2])
+// 3: MachOSymbol(symbol: [u8; w0], section: [u8; w2])
+// 4: WasmExport(name: [u8; w0])
+public machine validate_foreign_export_shape(
+    variants: @[VariantSpec],
+    variant_len: u64,
+    fields: @[FieldSpec],
+    w0: u64,
+    w1: u64,
+    w2: u64
+) -> bool
+    requires variant_len <= variants.length
+{
+    match variant_len == 5u64 {
+        false -> false,
+        true -> {
+            let v0: VariantSpec = variants[0u64];
+            let v1: VariantSpec = variants[1u64];
+            let v2: VariantSpec = variants[2u64];
+            let v3: VariantSpec = variants[3u64];
+            let v4: VariantSpec = variants[4u64];
+            let names_ok: bool = v0.name_tag == 100u64 && v0.field_len == 2u64 && v1.name_tag == 101u64 && v1.field_len == 3u64 && v2.name_tag == 102u64
+                && v2.field_len == 3u64 && v3.name_tag == 105u64 && v3.field_len == 2u64 && v4.name_tag == 106u64 && v4.field_len == 1u64;
+            match names_ok {
+                false -> false,
+                true ->
+                    check_2_bytes(fields, v0.field_start, 201u64, w0, 209u64, w2) && check_u16_2_bytes(fields, v1.field_start, 202u64, 201u64, w0, 209u64, w2)
+                        && check_3_bytes(fields, v2.field_start, 204u64, w0, 205u64, w1, 209u64, w2) && check_2_bytes(
+                        fields,
+                        v3.field_start,
+                        204u64,
+                        w0,
+                        209u64,
+                        w2
+                    ) && check_1_bytes(fields, v4.field_start, 208u64, w0)
+            }
+        }
+    }
+}
+
+public machine validate_function_field_binding_shape(
+    fields: @[FunctionFieldBindingField],
+    field_len: u64,
+    is_public: bool,
+    is_checked_shape: bool,
+    has_generic_instance: bool
+) -> bool
+    requires field_len <= fields.length
+{
+    match is_public && is_checked_shape && !has_generic_instance && field_len == 2u64 {
+        false -> false,
+        true -> {
+            let f0: FunctionFieldBindingField = fields[0u64];
+            let f1: FunctionFieldBindingField = fields[1u64];
+            // f0: table: ParameterInfo (role 1), f1: field: FieldInfo (role 2), both non-erased
+            f0.name_tag == 300u64 && !f0.is_erased && f0.reflection_role == 1u64 && f1.name_tag == 301u64 && !f1.is_erased && f1.reflection_role == 2u64
+        }
+    }
+}

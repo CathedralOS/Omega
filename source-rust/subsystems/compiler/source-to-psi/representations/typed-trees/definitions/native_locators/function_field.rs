@@ -1,6 +1,6 @@
 //! Check function table bindings against their exact Product signature and storage declaration.
 
-use super::exact_vocabulary;
+use super::{exact_vocabulary, exact_vocabulary_definition};
 use crate::source_state::TypedTrees;
 use crate::source_state::data::{DataDefinition, DataMember, DataShapeKind};
 use crate::source_state::reflection::construction::{
@@ -17,17 +17,19 @@ pub fn is_function_field_binding(
     use language_core::core_vocabulary::{
         CoreVocabulary, ExternalBindingVocabulary, ReflectionDeclaration,
     };
-    let declaration = typed
-        .unique_data_definition_by_symbol(declaration)
+    let fetched = typed.unique_data_definition_by_symbol(declaration);
+    let generic_base = fetched
         .and_then(|data| data.generic_instance)
-        .map_or(declaration, |application| {
-            typed.type_reference_table.type_symbol(application)
-        });
+        .map(|application| typed.type_reference_table.type_symbol(application));
+    let target = generic_base.unwrap_or(declaration);
     let role = ExternalBindingVocabulary::FunctionFieldBinding;
-    if typed.symbols.core_vocabulary(declaration) != Some(CoreVocabulary::ExternalBinding(role)) {
+    if typed.symbols.core_vocabulary(target) != Some(CoreVocabulary::ExternalBinding(role)) {
         return Ok(false);
     }
-    let definition = exact_vocabulary(typed, declaration, role)?;
+    let definition = match (generic_base, fetched) {
+        (None, Some(data)) => exact_vocabulary_definition(typed, target, data, role)?,
+        _ => exact_vocabulary(typed, target, role)?,
+    };
     let fields = typed.data_members(definition);
     let expected = [
         ("table", ReflectionDeclaration::ParameterInfo),

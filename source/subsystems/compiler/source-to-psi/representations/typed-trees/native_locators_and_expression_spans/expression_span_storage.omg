@@ -1,0 +1,179 @@
+// In-place arena span reuse and saved-subject capture resolution on ExpressionTable.
+// Mirrors source-rust/.../typed-trees/expressions/values/expression/storage.rs.
+
+public data SpanSlice [copy] {
+    start: u64;
+    len: u64;
+}
+
+public data SpanUpdateResult [copy] {
+    span: SpanSlice;
+    arena_len: u64;
+    // 0 = unchanged (no write), 1 = overwritten in-place, 2 = allocated new span
+    outcome: u64;
+}
+
+machine slices_equal_loop(
+    arena: @[u64],
+    a_start: u64,
+    incoming: @[u64],
+    idx: u64,
+    len: u64
+) -> bool
+    requires idx <= len
+    requires a_start <= arena.length
+    requires len <= arena.length - a_start
+    requires len <= incoming.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> true,
+        true ->
+            match arena[a_start + idx] == incoming[idx] {
+                true -> slices_equal_loop(arena, a_start, incoming, idx + 1u64, len),
+                false -> false
+            }
+    }
+}
+
+machine copy_into_arena_loop(
+    arena: @mutable [u64],
+    dst_start: u64,
+    incoming: @[u64],
+    idx: u64,
+    len: u64
+)
+    requires idx <= len
+    requires dst_start <= arena.length
+    requires len <= arena.length - dst_start
+    requires len <= incoming.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true -> {
+            arena[dst_start + idx] = incoming[idx];
+            copy_into_arena_loop(arena, dst_start, incoming, idx + 1u64, len)
+        }
+    }
+}
+
+// Mirrors set_static_machine_application_{arguments,bindings,selected_machines,lifetimes}:
+// 1) if existing span equals incoming, return immediately with zero writes/allocs
+// 2) if existing span has equal length, overwrite in-place without growing arena
+// 3) otherwise append a new span at arena_len
+public machine update_span_in_place_or_alloc(
+    arena: @mutable [u64],
+    arena_len: u64,
+    previous: SpanSlice,
+    incoming: @[u64],
+    incoming_len: u64
+) -> SpanUpdateResult
+    requires arena_len <= arena.length
+    requires previous.start <= arena.length
+    requires previous.len <= arena.length - previous.start
+    requires incoming_len <= incoming.length
+    requires incoming_len <= arena.length - arena_len
+{
+    match previous.len == incoming_len {
+        true -> {
+            let same: bool = slices_equal_loop(arena, previous.start, incoming, 0u64, incoming_len);
+            match same {
+                true -> SpanUpdateResult { span: previous, arena_len: arena_len, outcome: 0u64 },
+                false -> {
+                    copy_into_arena_loop(arena, previous.start, incoming, 0u64, incoming_len);
+                    SpanUpdateResult { span: previous, arena_len: arena_len, outcome: 1u64 }
+                }
+            }
+        },
+        false ->
+            match incoming_len == 0u64 {
+                true -> SpanUpdateResult {
+                        span: SpanSlice { start: 0u64, len: 0u64 },
+                        arena_len: arena_len,
+                        outcome: 2u64
+                    },
+                false -> {
+                    copy_into_arena_loop(arena, arena_len, incoming, 0u64, incoming_len);
+                    SpanUpdateResult {
+                        span: SpanSlice { start: arena_len, len: incoming_len },
+                        arena_len: arena_len + incoming_len,
+                        outcome: 2u64
+                    }
+                }
+            }
+    }
+}
+
+public machine snapshot_span_fast(
+    arena: @mutable [u64],
+    arena_len: u64,
+    source: SpanSlice
+) -> SpanUpdateResult
+    requires arena_len <= arena.length
+    requires source.start <= arena.length
+    requires source.len <= arena.length - source.start
+    requires source.len <= arena.length - arena_len
+{
+    match source.len == 0u64 {
+        true -> SpanUpdateResult {
+                span: SpanSlice { start: 0u64, len: 0u64 },
+                arena_len: arena_len,
+                outcome: 0u64
+            },
+        false -> {
+            copy_within_arena_loop(arena, source.start, arena_len, 0u64, source.len);
+            SpanUpdateResult {
+                span: SpanSlice { start: arena_len, len: source.len },
+                arena_len: arena_len + source.len,
+                outcome: 2u64
+            }
+        }
+    }
+}
+
+machine copy_within_arena_loop(
+    arena: @mutable [u64],
+    src_start: u64,
+    dst_start: u64,
+    idx: u64,
+    len: u64
+)
+    requires idx <= len
+    requires src_start <= arena.length
+    requires len <= arena.length - src_start
+    requires dst_start <= arena.length
+    requires len <= arena.length - dst_start
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true -> {
+            let v: u64 = arena[src_start + idx];
+            arena[dst_start + idx] = v;
+            copy_within_arena_loop(arena, src_start, dst_start, idx + 1u64, len)
+        }
+    }
+}
+
+public machine find_capture_position_loop(
+    captures: @[u64],
+    idx: u64,
+    len: u64,
+    target: u64
+) -> u64
+    requires idx <= len
+    requires len <= captures.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> len,
+        true ->
+            match captures[idx] == target {
+                true -> idx,
+                false -> find_capture_position_loop(captures, idx + 1u64, len, target)
+            }
+    }
+}

@@ -1,0 +1,279 @@
+use native_locator_shapes.omg as loc;
+use expression_span_storage.omg as spans;
+
+public trait NativeLocatorsAndExpressionSpansTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_native_locator_shapes_and_width_validation()
+    satisfies NativeLocatorsAndExpressionSpansTests::run
+    crashes? Trap
+{
+    // Unified 3-width parameter validation for DllImport / ForeignBinding and ForeignExport
+    let import_params: [|loc|::WidthParam; 3] = [
+        |loc|::WidthParam { name_tag: 1u64, is_const_u64: true, symbol: 10u64 },
+        |loc|::WidthParam { name_tag: 2u64, is_const_u64: true, symbol: 20u64 },
+        |loc|::WidthParam { name_tag: 3u64, is_const_u64: true, symbol: 30u64 }
+    ];
+    let w_imp: |loc|::WidthSymbolsResult = |loc|::validate_named_width_parameters(@import_params[..], 3u64, 1u64, 2u64, 3u64);
+    require_true(w_imp.valid);
+    require_true(w_imp.w0 == 10u64);
+    require_true(w_imp.w1 == 20u64);
+    require_true(w_imp.w2 == 30u64);
+
+    // Wrong parameter name fails closed
+    let w_bad: |loc|::WidthSymbolsResult = |loc|::validate_named_width_parameters(@import_params[..], 3u64, 2u64, 3u64, 4u64);
+    require_true(!w_bad.valid);
+
+    // Valid DllImport closed sum (5 variants, 11 payload fields)
+    let dll_variants: [|loc|::VariantSpec; 5] = [
+        |loc|::VariantSpec { name_tag: 100u64, field_start: 0u64, field_len: 2u64 },
+        |loc|::VariantSpec { name_tag: 101u64, field_start: 2u64, field_len: 2u64 },
+        |loc|::VariantSpec { name_tag: 102u64, field_start: 4u64, field_len: 3u64 },
+        |loc|::VariantSpec { name_tag: 103u64, field_start: 7u64, field_len: 2u64 },
+        |loc|::VariantSpec { name_tag: 104u64, field_start: 9u64, field_len: 2u64 }
+    ];
+    mutable dll_fields: [|loc|::FieldSpec; 11] = [
+        |loc|::FieldSpec {
+            name_tag: 200u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 201u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 20u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 200u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 202u64,
+            is_u16: true,
+            is_u8_array: false,
+            width_symbol: 0u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 203u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 204u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 20u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 205u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 30u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 206u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 204u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 20u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 207u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 208u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 20u64
+        }
+    ];
+    require_true(|loc|::validate_dll_import_shape(@dll_variants[..], 5u64, @dll_fields[..], 10u64, 20u64, 30u64));
+
+    // Drifting ordinal type fails closed
+    dll_fields[3u64] = |loc|::FieldSpec {
+        name_tag: 202u64,
+        is_u16: false,
+        is_u8_array: false,
+        width_symbol: 0u64
+    };
+    require_true(!|loc|::validate_dll_import_shape(@dll_variants[..], 5u64, @dll_fields[..], 10u64, 20u64, 30u64));
+
+    // Valid ForeignExport closed sum (5 variants, 11 payload fields)
+    let exp_variants: [|loc|::VariantSpec; 5] = [
+        |loc|::VariantSpec { name_tag: 100u64, field_start: 0u64, field_len: 2u64 },
+        |loc|::VariantSpec { name_tag: 101u64, field_start: 2u64, field_len: 3u64 },
+        |loc|::VariantSpec { name_tag: 102u64, field_start: 5u64, field_len: 3u64 },
+        |loc|::VariantSpec { name_tag: 105u64, field_start: 8u64, field_len: 2u64 },
+        |loc|::VariantSpec { name_tag: 106u64, field_start: 10u64, field_len: 1u64 }
+    ];
+    let exp_fields: [|loc|::FieldSpec; 11] = [
+        |loc|::FieldSpec {
+            name_tag: 201u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 209u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 30u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 202u64,
+            is_u16: true,
+            is_u8_array: false,
+            width_symbol: 0u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 201u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 209u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 30u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 204u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 205u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 20u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 209u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 30u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 204u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 209u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 30u64
+        },
+        |loc|::FieldSpec {
+            name_tag: 208u64,
+            is_u16: false,
+            is_u8_array: true,
+            width_symbol: 10u64
+        }
+    ];
+    require_true(|loc|::validate_foreign_export_shape(@exp_variants[..], 5u64, @exp_fields[..], 10u64, 20u64, 30u64));
+
+    // FunctionFieldBinding exact shape validation
+    let ff_fields: [|loc|::FunctionFieldBindingField; 2] = [
+        |loc|::FunctionFieldBindingField { name_tag: 300u64, is_erased: false, reflection_role: 1u64 },
+        |loc|::FunctionFieldBindingField { name_tag: 301u64, is_erased: false, reflection_role: 2u64 }
+    ];
+    require_true(|loc|::validate_function_field_binding_shape(@ff_fields[..], 2u64, true, true, false));
+    require_true(!|loc|::validate_function_field_binding_shape(@ff_fields[..], 2u64, true, true, true));
+}
+
+public machine test_expression_span_in_place_reuse_and_saved_subject()
+    satisfies NativeLocatorsAndExpressionSpansTests::run
+    crashes? Trap
+{
+    mutable arena: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let empty_span: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 0u64 };
+
+    // Empty snapshot fast path allocates nothing
+    let snap0: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable arena[..], 0u64, empty_span);
+    require_true(snap0.outcome == 0u64);
+    require_true(snap0.arena_len == 0u64);
+
+    // Initial allocation (len 0 -> 3)
+    let v1: [u64; 3] = [11u64, 22u64, 33u64];
+    let u1: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable arena[..], 0u64, empty_span, @v1[..], 3u64);
+    require_true(u1.outcome == 2u64);
+    require_true(u1.span.start == 0u64);
+    require_true(u1.span.len == 3u64);
+    require_true(u1.arena_len == 3u64);
+
+    // Equal content -> outcome 0 (no write, no growth)
+    let span1: |spans|::SpanSlice = |spans|::SpanSlice { start: 0u64, len: 3u64 };
+    let u2: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable arena[..], 3u64, span1, @v1[..], 3u64);
+    require_true(u2.outcome == 0u64);
+    require_true(u2.arena_len == 3u64);
+
+    // Same length, different content -> outcome 1 (in-place overwrite, no arena growth)
+    let v2: [u64; 3] = [11u64, 99u64, 33u64];
+    let u3: |spans|::SpanUpdateResult = |spans|::update_span_in_place_or_alloc(@mutable arena[..], 3u64, span1, @v2[..], 3u64);
+    require_true(u3.outcome == 1u64);
+    require_true(u3.arena_len == 3u64);
+    require_true(arena[1u64] == 99u64);
+
+    // Non-empty snapshot copies into arena[3..6]
+    let snap1: |spans|::SpanUpdateResult = |spans|::snapshot_span_fast(@mutable arena[..], 3u64, span1);
+    require_true(snap1.outcome == 2u64);
+    require_true(snap1.span.start == 3u64);
+    require_true(snap1.arena_len == 6u64);
+    require_true(arena[4u64] == 99u64);
+
+    // Capture position lookup
+    let caps: [u64; 3] = [101u64, 202u64, 303u64];
+    require_true(|spans|::find_capture_position_loop(@caps[..], 0u64, 3u64, 202u64) == 1u64);
+    require_true(|spans|::find_capture_position_loop(@caps[..], 0u64, 3u64, 999u64) == 3u64);
+}
