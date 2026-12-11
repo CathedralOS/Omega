@@ -1,7 +1,7 @@
 use super::{
-    BTreeSet, CorrelatedAffineBranch, CorrelatedAffineBranchWitness,
-    IntegerCorrelatedForbiddenRootWitness, IntegerCorrelatedForbiddenRootWitnessError, IntegerSign,
-    IntegerType, IntegerValue, Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId,
+    CorrelatedAffineBranch, CorrelatedAffineBranchWitness, IntegerCorrelatedForbiddenRootWitness,
+    IntegerCorrelatedForbiddenRootWitnessError, IntegerSign, IntegerType, IntegerValue,
+    Proposition, PropositionContext, ScalarTerm, ScalarType, ValueId,
     check_integer_correlated_forbidden_root_witness,
 };
 use crate::correlated_step;
@@ -196,7 +196,7 @@ fn checks_when_forbidden_roots_cover_the_complete_interval() {
         &witness,
     )
     .expect("whole interval forbidden");
-    assert_eq!(checked.forbidden_roots(), &BTreeSet::from([-1, 0]));
+    assert_eq!(checked.forbidden_roots(), &[-1, 0]);
     assert_eq!(checked.conclusion(), &Proposition::Falsehood);
 }
 
