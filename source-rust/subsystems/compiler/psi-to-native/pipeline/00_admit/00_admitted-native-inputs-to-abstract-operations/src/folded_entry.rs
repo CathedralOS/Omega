@@ -108,34 +108,46 @@ impl FoldedEntryReach {
         has_applications: bool,
     ) -> Result<Self, String> {
         let module = artifact.module();
-        let roots: Vec<semantic_vocabulary::MachineId> = match module.program_entry_contract(target)
-        {
-            Ok(contract) => vec![contract.entry],
-            Err(_)
-                if module.interfaces.program_entry_contracts.is_empty()
-                    && module
-                        .machines
-                        .iter()
-                        .any(|machine| !machine.blocks.is_empty()) =>
-            {
-                module
-                    .machines
-                    .iter()
-                    .filter(|machine| !machine.blocks.is_empty())
-                    .map(|machine| machine.id)
-                    .collect()
-            }
-            Err(reason) => return Err(reason),
-        };
+        let has_scalar_applications = !module.scalars.scalar_applications.declarations().is_empty();
         let mut selected = Vec::new();
         let mut reached = Default::default();
-        if !module.scalars.scalar_applications.declarations().is_empty() {
+        if !has_scalar_applications {
+            match module.program_entry_contract(target) {
+                Ok(_) => {}
+                Err(_)
+                    if module.interfaces.program_entry_contracts.is_empty()
+                        && module
+                            .machines
+                            .iter()
+                            .any(|machine| !machine.blocks.is_empty()) => {}
+                Err(reason) => return Err(reason),
+            }
+        } else {
+            let roots: Vec<semantic_vocabulary::MachineId> =
+                match module.program_entry_contract(target) {
+                    Ok(contract) => vec![contract.entry],
+                    Err(reason) if module.interfaces.program_entry_contracts.is_empty() => {
+                        let executable: Vec<_> = module
+                            .machines
+                            .iter()
+                            .filter(|machine| !machine.blocks.is_empty())
+                            .map(|machine| machine.id)
+                            .collect();
+                        if executable.is_empty() {
+                            return Err(reason);
+                        }
+                        executable
+                    }
+                    Err(reason) => return Err(reason),
+                };
             selected = bindings
                 .iter()
                 .map(|binding| (binding.boundary, binding.machine))
                 .collect();
-            selected.sort_unstable();
-            selected.dedup();
+            if selected.len() > 1 {
+                selected.sort_unstable();
+                selected.dedup();
+            }
             reached = scalar_boundaries(
                 analyses.get().map_err(Clone::clone)?,
                 target,
@@ -243,8 +255,10 @@ fn selected_bodies(
             )
         })
         .collect();
-    selected.sort_unstable();
-    selected.dedup();
+    if selected.len() > 1 {
+        selected.sort_unstable();
+        selected.dedup();
+    }
     selected
 }
 
@@ -262,13 +276,19 @@ fn folded_dependencies_for_rows(
         if row.plan.target != target {
             return Err("folded scalar evaluation received a plan for another target".into());
         }
+        if reached.is_empty() {
+            continue;
+        }
+        let mut plan_digest = None;
         for candidate in row.candidates {
             let candidate = candidate.conformance;
             if reached.binary_search(&candidate.boundary).is_ok() {
+                let plan =
+                    *plan_digest.get_or_insert_with(|| *row.plan.identity_digest().as_bytes());
                 dependencies.push(terminal_psi::FoldedConstantDependency {
                     target: target.to_owned(),
                     requirement: candidate.source_requirement_identity,
-                    plan: *row.plan.identity_digest().as_bytes(),
+                    plan,
                     candidate: Some(terminal_psi::FoldedConstantCandidate {
                         boundary: candidate.boundary,
                         machine: candidate.candidate,
@@ -278,8 +298,10 @@ fn folded_dependencies_for_rows(
             }
         }
     }
-    dependencies.sort_unstable();
-    dependencies.dedup();
+    if dependencies.len() > 1 {
+        dependencies.sort_unstable();
+        dependencies.dedup();
+    }
     let target = (!dependencies.is_empty()).then(|| target.to_owned());
     let closure = terminal_psi::FoldedConstantClosure {
         target,

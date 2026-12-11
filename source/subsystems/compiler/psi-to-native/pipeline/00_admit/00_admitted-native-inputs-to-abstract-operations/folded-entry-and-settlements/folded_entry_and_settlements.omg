@@ -1,0 +1,600 @@
+use {omega}/language/core/math/nat.omg;
+
+// Stage 00 folded constant entry reachability, closed-logical body agreement,
+// and prepared provider settlement / callback scoping (ported from
+// `folded_entry.rs`, `execution.rs`, and `abstract_lowering/admit_providers.rs`).
+
+// Folded entry capture and closure status codes matching `folded_entry.rs`.
+public const FOLDED_ENTRY_ACCEPTED: u64 = 0u64;
+public const FOLDED_ENTRY_NO_EXECUTABLE_BODY: u64 = 1u64;
+public const FOLDED_ENTRY_ALREADY_BOUND_OR_OPTIMIZED: u64 = 2u64;
+public const FOLDED_ENTRY_PROGRAM_OR_TARGET_MISMATCH: u64 = 3u64;
+public const FOLDED_ENTRY_PLAN_TARGET_EMPTY: u64 = 4u64;
+public const FOLDED_ENTRY_PLAN_TARGET_MISMATCH: u64 = 5u64;
+public const FOLDED_ENTRY_BOUND_APPLICATION_HAS_DEPENDENCIES: u64 = 6u64;
+
+// Closed logical body agreement outcomes matching `execution.rs`.
+public const BODY_AGREEMENT_ACCEPTED: u64 = 0u64;
+public const BODY_AGREEMENT_COMPETING_BODIES: u64 = 1u64;
+public const BODY_AGREEMENT_LOGICAL_DIVERGENCE: u64 = 2u64;
+
+public data MachineBodySummary [copy] {
+    machine_identifier: u64;
+    block_count: u64;
+}
+
+public data FoldedEntryCaptureSummary [copy] {
+    status_code: u64;
+    executable_root_count: u64;
+}
+
+public data FoldedPlanCandidateRecord [copy] {
+    plan_target_identifier: u64;
+    boundary_identifier: u64;
+    machine_identifier: u64;
+    is_independent_composition: bool;
+}
+
+public data FoldedClosureSummary [copy] {
+    status_code: u64;
+    dependency_count: u64;
+    local_candidate_count: u64;
+    independent_candidate_count: u64;
+}
+
+public data BoundaryImplementationRecord [copy] {
+    boundary_identifier: u64;
+    machine_identifier: u64;
+}
+
+public data BodyAgreementSummary [copy] {
+    status_code: u64;
+    detail_boundary_identifier: u64;
+}
+
+public data SettlementRecord [copy] {
+    requirement_identifier: u64;
+    matched_boundary_identifier: u64;
+    has_matched_boundary: bool;
+}
+
+public data CallSiteRecord [copy] {
+    machine_identifier: u64;
+    operation_identifier: u64;
+}
+
+public data ScopedAdmissionSummary [copy] {
+    retained_settlement_count: u64;
+    retained_callback_count: u64;
+    module_fallback_lookup_count: u64;
+}
+
+machine count_executable_machines(
+    machines: [MachineBodySummary; 8],
+    machine_count: u64,
+    machine_index: u64,
+    executable_count: u64
+) -> u64
+    requires machine_count <= 8u64
+    requires machine_index <= machine_count
+    requires executable_count <= machine_index
+    terminates by (machine_count - machine_index) -> |nat|::Nat::Descending
+{
+    transition machine_index >= machine_count {
+        true -> {
+            executable_count
+        },
+        false -> {
+            transition machines[machine_index].block_count > 0u64 {
+                true -> {
+                    count_executable_machines(machines, machine_count, machine_index + 1u64, executable_count + 1u64)
+                },
+                false -> {
+                    count_executable_machines(machines, machine_count, machine_index + 1u64, executable_count)
+                }
+            }
+        }
+    }
+}
+
+public machine capture_folded_entry_roots(
+    has_program_entry_contract: bool,
+    program_entry_contract_count: u64,
+    machines: [MachineBodySummary; 8],
+    machine_count: u64
+) -> FoldedEntryCaptureSummary
+    requires machine_count <= 8u64
+{
+    transition has_program_entry_contract {
+        true -> {
+            FoldedEntryCaptureSummary {
+                status_code: FOLDED_ENTRY_ACCEPTED,
+                executable_root_count: 1u64
+            }
+        },
+        false -> {
+            transition program_entry_contract_count == 0u64 {
+                true -> {
+                    let executable_count: u64 = count_executable_machines(machines, machine_count, 0u64, 0u64);
+                    transition executable_count > 0u64 {
+                        true -> {
+                            FoldedEntryCaptureSummary {
+                                status_code: FOLDED_ENTRY_ACCEPTED,
+                                executable_root_count: executable_count
+                            }
+                        },
+                        false -> {
+                            FoldedEntryCaptureSummary {
+                                status_code: FOLDED_ENTRY_NO_EXECUTABLE_BODY,
+                                executable_root_count: 0u64
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    FoldedEntryCaptureSummary {
+                        status_code: FOLDED_ENTRY_NO_EXECUTABLE_BODY,
+                        executable_root_count: 0u64
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine contains_identifier(
+    identifiers: [u64; 8],
+    identifier_count: u64,
+    needle: u64,
+    identifier_index: u64
+) -> bool
+    requires identifier_count <= 8u64
+    requires identifier_index <= identifier_count
+    terminates by (identifier_count - identifier_index) -> |nat|::Nat::Descending
+{
+    transition identifier_index >= identifier_count {
+        true -> {
+            false
+        },
+        false -> {
+            transition identifiers[identifier_index] == needle {
+                true -> {
+                    true
+                },
+                false -> {
+                    contains_identifier(identifiers, identifier_count, needle, identifier_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine collect_folded_dependencies_loop(
+    deployment_target_identifier: u64,
+    layout_only: bool,
+    reached_boundaries: [u64; 8],
+    reached_count: u64,
+    candidates: [FoldedPlanCandidateRecord; 8],
+    candidate_count: u64,
+    candidate_index: u64,
+    dependency_count: u64,
+    local_candidate_count: u64,
+    independent_candidate_count: u64,
+    has_bound_applications: bool
+) -> FoldedClosureSummary
+    requires reached_count <= 8u64
+    requires candidate_count <= 8u64
+    requires candidate_index <= candidate_count
+    requires dependency_count <= candidate_index
+    requires local_candidate_count <= candidate_index
+    requires independent_candidate_count <= candidate_index
+    terminates by (candidate_count - candidate_index) -> |nat|::Nat::Descending
+{
+    transition candidate_index >= candidate_count {
+        true -> {
+            transition has_bound_applications && dependency_count > 0u64 {
+                true -> {
+                    FoldedClosureSummary {
+                        status_code: FOLDED_ENTRY_BOUND_APPLICATION_HAS_DEPENDENCIES,
+                        dependency_count: dependency_count,
+                        local_candidate_count: local_candidate_count,
+                        independent_candidate_count: independent_candidate_count
+                    }
+                },
+                false -> {
+                    FoldedClosureSummary {
+                        status_code: FOLDED_ENTRY_ACCEPTED,
+                        dependency_count: dependency_count,
+                        local_candidate_count: local_candidate_count,
+                        independent_candidate_count: independent_candidate_count
+                    }
+                }
+            }
+        },
+        false -> {
+            let candidate: FoldedPlanCandidateRecord = candidates[candidate_index];
+            transition candidate.plan_target_identifier == 0u64 {
+                true -> {
+                    FoldedClosureSummary {
+                        status_code: FOLDED_ENTRY_PLAN_TARGET_EMPTY,
+                        dependency_count: dependency_count,
+                        local_candidate_count: local_candidate_count,
+                        independent_candidate_count: independent_candidate_count
+                    }
+                },
+                false -> {
+                    transition candidate.plan_target_identifier != deployment_target_identifier {
+                        true -> {
+                            FoldedClosureSummary {
+                                status_code: FOLDED_ENTRY_PLAN_TARGET_MISMATCH,
+                                dependency_count: dependency_count,
+                                local_candidate_count: local_candidate_count,
+                                independent_candidate_count: independent_candidate_count
+                            }
+                        },
+                        false -> {
+                            let is_reached: bool = contains_identifier(reached_boundaries, reached_count, candidate.boundary_identifier, 0u64);
+                            let next_dependencies: u64 = match is_reached {
+                                true -> dependency_count + 1u64,
+                                false -> dependency_count
+                            };
+                            let goes_independent: bool = layout_only && candidate.is_independent_composition;
+                            let next_local: u64 = match goes_independent {
+                                true -> local_candidate_count,
+                                false -> local_candidate_count + 1u64
+                            };
+                            let next_independent: u64 = match goes_independent {
+                                true -> independent_candidate_count + 1u64,
+                                false -> independent_candidate_count
+                            };
+                            collect_folded_dependencies_loop(
+                                deployment_target_identifier,
+                                layout_only,
+                                reached_boundaries,
+                                reached_count,
+                                candidates,
+                                candidate_count,
+                                candidate_index + 1u64,
+                                next_dependencies,
+                                next_local,
+                                next_independent,
+                                has_bound_applications
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine bind_folded_entry_closure(
+    expected_program_identifier: u64,
+    actual_program_identifier: u64,
+    expected_target_identifier: u64,
+    actual_target_identifier: u64,
+    already_folded_or_optimized: bool,
+    layout_only: bool,
+    has_bound_applications: bool,
+    reached_boundaries: [u64; 8],
+    reached_count: u64,
+    candidates: [FoldedPlanCandidateRecord; 8],
+    candidate_count: u64
+) -> FoldedClosureSummary
+    requires reached_count <= 8u64
+    requires candidate_count <= 8u64
+{
+    transition already_folded_or_optimized {
+        true -> {
+            FoldedClosureSummary {
+                status_code: FOLDED_ENTRY_ALREADY_BOUND_OR_OPTIMIZED,
+                dependency_count: 0u64,
+                local_candidate_count: 0u64,
+                independent_candidate_count: 0u64
+            }
+        },
+        false -> {
+            transition expected_program_identifier != actual_program_identifier || expected_target_identifier != actual_target_identifier {
+                true -> {
+                    FoldedClosureSummary {
+                        status_code: FOLDED_ENTRY_PROGRAM_OR_TARGET_MISMATCH,
+                        dependency_count: 0u64,
+                        local_candidate_count: 0u64,
+                        independent_candidate_count: 0u64
+                    }
+                },
+                false -> {
+                    collect_folded_dependencies_loop(
+                        actual_target_identifier,
+                        layout_only,
+                        reached_boundaries,
+                        reached_count,
+                        candidates,
+                        candidate_count,
+                        0u64,
+                        0u64,
+                        0u64,
+                        0u64,
+                        has_bound_applications
+                    )
+                }
+            }
+        }
+    }
+}
+
+machine verify_body_agreement_loop(
+    selected_bodies: [BoundaryImplementationRecord; 8],
+    selected_count: u64,
+    logical_bodies: [BoundaryImplementationRecord; 8],
+    logical_count: u64,
+    body_index: u64
+) -> BodyAgreementSummary
+    requires selected_count <= 8u64
+    requires logical_count <= 8u64
+    requires body_index <= selected_count
+    terminates by (selected_count - body_index) -> |nat|::Nat::Descending
+{
+    transition body_index >= selected_count {
+        true -> {
+            transition selected_count != logical_count {
+                true -> {
+                    BodyAgreementSummary {
+                        status_code: BODY_AGREEMENT_LOGICAL_DIVERGENCE,
+                        detail_boundary_identifier: 0u64
+                    }
+                },
+                false -> {
+                    BodyAgreementSummary {
+                        status_code: BODY_AGREEMENT_ACCEPTED,
+                        detail_boundary_identifier: 0u64
+                    }
+                }
+            }
+        },
+        false -> {
+            let current_selected: BoundaryImplementationRecord = selected_bodies[body_index];
+            transition body_index + 1u64 < selected_count && selected_bodies[body_index + 1u64].boundary_identifier == current_selected.boundary_identifier {
+                true -> {
+                    BodyAgreementSummary {
+                        status_code: BODY_AGREEMENT_COMPETING_BODIES,
+                        detail_boundary_identifier: current_selected.boundary_identifier
+                    }
+                },
+                false -> {
+                    transition body_index >= logical_count || logical_bodies[body_index].boundary_identifier != current_selected.boundary_identifier
+                            || logical_bodies[body_index].machine_identifier != current_selected.machine_identifier {
+                        true -> {
+                            BodyAgreementSummary {
+                                status_code: BODY_AGREEMENT_LOGICAL_DIVERGENCE,
+                                detail_boundary_identifier: current_selected.boundary_identifier
+                            }
+                        },
+                        false -> {
+                            verify_body_agreement_loop(selected_bodies, selected_count, logical_bodies, logical_count, body_index + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_selected_logical_body_agreement(
+    selected_bodies: [BoundaryImplementationRecord; 8],
+    selected_count: u64,
+    logical_bodies: [BoundaryImplementationRecord; 8],
+    logical_count: u64
+) -> BodyAgreementSummary
+    requires selected_count <= 8u64
+    requires logical_count <= 8u64
+{
+    verify_body_agreement_loop(selected_bodies, selected_count, logical_bodies, logical_count, 0u64)
+}
+
+machine contains_call_site(
+    call_sites: [CallSiteRecord; 8],
+    call_site_count: u64,
+    target_site: CallSiteRecord,
+    site_index: u64
+) -> bool
+    requires call_site_count <= 8u64
+    requires site_index <= call_site_count
+    terminates by (call_site_count - site_index) -> |nat|::Nat::Descending
+{
+    transition site_index >= call_site_count {
+        true -> {
+            false
+        },
+        false -> {
+            let current_site: CallSiteRecord = call_sites[site_index];
+            transition current_site.machine_identifier == target_site.machine_identifier && current_site.operation_identifier == target_site.operation_identifier {
+                true -> {
+                    true
+                },
+                false -> {
+                    contains_call_site(call_sites, call_site_count, target_site, site_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine count_retained_settlements(
+    settlements: [SettlementRecord; 8],
+    settlement_count: u64,
+    demands: [u64; 8],
+    demand_count: u64,
+    executed_boundaries: [u64; 8],
+    executed_boundary_count: u64,
+    settlement_index: u64,
+    retained_count: u64
+) -> u64
+    requires settlement_count <= 8u64
+    requires demand_count <= 8u64
+    requires executed_boundary_count <= 8u64
+    requires settlement_index <= settlement_count
+    requires retained_count <= settlement_index
+    terminates by (settlement_count - settlement_index) -> |nat|::Nat::Descending
+{
+    transition settlement_index >= settlement_count {
+        true -> {
+            retained_count
+        },
+        false -> {
+            let settlement: SettlementRecord = settlements[settlement_index];
+            let demanded: bool = contains_identifier(demands, demand_count, settlement.requirement_identifier, 0u64);
+            let boundary_executed: bool = !settlement.has_matched_boundary || contains_identifier(
+                executed_boundaries,
+                executed_boundary_count,
+                settlement.matched_boundary_identifier,
+                0u64
+            );
+            transition demanded && boundary_executed {
+                true -> {
+                    count_retained_settlements(
+                        settlements,
+                        settlement_count,
+                        demands,
+                        demand_count,
+                        executed_boundaries,
+                        executed_boundary_count,
+                        settlement_index + 1u64,
+                        retained_count + 1u64
+                    )
+                },
+                false -> {
+                    count_retained_settlements(
+                        settlements,
+                        settlement_count,
+                        demands,
+                        demand_count,
+                        executed_boundaries,
+                        executed_boundary_count,
+                        settlement_index + 1u64,
+                        retained_count
+                    )
+                }
+            }
+        }
+    }
+}
+
+data CallbackScopeResult [copy] {
+    retained_callback_count: u64;
+    module_fallback_lookup_count: u64;
+}
+
+machine scope_callbacks_loop(
+    callbacks: [CallSiteRecord; 8],
+    callback_count: u64,
+    plan_call_sites: [CallSiteRecord; 8],
+    plan_call_site_count: u64,
+    module_call_sites: [CallSiteRecord; 8],
+    module_call_site_count: u64,
+    callback_index: u64,
+    retained_callback_count: u64,
+    module_fallback_lookup_count: u64
+) -> CallbackScopeResult
+    requires callback_count <= 8u64
+    requires plan_call_site_count <= 8u64
+    requires module_call_site_count <= 8u64
+    requires callback_index <= callback_count
+    requires retained_callback_count <= callback_index
+    requires module_fallback_lookup_count <= callback_index
+    terminates by (callback_count - callback_index) -> |nat|::Nat::Descending
+{
+    transition callback_index >= callback_count {
+        true -> {
+            CallbackScopeResult {
+                retained_callback_count: retained_callback_count,
+                module_fallback_lookup_count: module_fallback_lookup_count
+            }
+        },
+        false -> {
+            let callback_site: CallSiteRecord = callbacks[callback_index];
+            transition contains_call_site(plan_call_sites, plan_call_site_count, callback_site, 0u64) {
+                true -> {
+                    scope_callbacks_loop(
+                        callbacks,
+                        callback_count,
+                        plan_call_sites,
+                        plan_call_site_count,
+                        module_call_sites,
+                        module_call_site_count,
+                        callback_index + 1u64,
+                        retained_callback_count + 1u64,
+                        module_fallback_lookup_count
+                    )
+                },
+                false -> {
+                    let absent_from_module: bool = !contains_call_site(module_call_sites, module_call_site_count, callback_site, 0u64);
+                    let next_retained: u64 = match absent_from_module {
+                        true -> retained_callback_count + 1u64,
+                        false -> retained_callback_count
+                    };
+                    scope_callbacks_loop(
+                        callbacks,
+                        callback_count,
+                        plan_call_sites,
+                        plan_call_site_count,
+                        module_call_sites,
+                        module_call_site_count,
+                        callback_index + 1u64,
+                        next_retained,
+                        module_fallback_lookup_count + 1u64
+                    )
+                }
+            }
+        }
+    }
+}
+
+public machine scope_prepared_provider_admission(
+    settlements: [SettlementRecord; 8],
+    settlement_count: u64,
+    demands: [u64; 8],
+    demand_count: u64,
+    executed_boundaries: [u64; 8],
+    executed_boundary_count: u64,
+    callbacks: [CallSiteRecord; 8],
+    callback_count: u64,
+    plan_call_sites: [CallSiteRecord; 8],
+    plan_call_site_count: u64,
+    module_call_sites: [CallSiteRecord; 8],
+    module_call_site_count: u64
+) -> ScopedAdmissionSummary
+    requires settlement_count <= 8u64
+    requires demand_count <= 8u64
+    requires executed_boundary_count <= 8u64
+    requires callback_count <= 8u64
+    requires plan_call_site_count <= 8u64
+    requires module_call_site_count <= 8u64
+{
+    let retained_settlement_count: u64 = count_retained_settlements(
+        settlements,
+        settlement_count,
+        demands,
+        demand_count,
+        executed_boundaries,
+        executed_boundary_count,
+        0u64,
+        0u64
+    );
+    let callback_scope: CallbackScopeResult = scope_callbacks_loop(
+        callbacks,
+        callback_count,
+        plan_call_sites,
+        plan_call_site_count,
+        module_call_sites,
+        module_call_site_count,
+        0u64,
+        0u64,
+        0u64
+    );
+    ScopedAdmissionSummary {
+        retained_settlement_count: retained_settlement_count,
+        retained_callback_count: callback_scope.retained_callback_count,
+        module_fallback_lookup_count: callback_scope.module_fallback_lookup_count
+    }
+}

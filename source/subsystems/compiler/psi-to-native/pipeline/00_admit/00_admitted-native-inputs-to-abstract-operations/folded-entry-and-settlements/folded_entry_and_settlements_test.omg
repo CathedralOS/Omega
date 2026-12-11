@@ -1,0 +1,271 @@
+use folded_entry_and_settlements.omg;
+
+public trait AdmitFoldedEntryAndSettlementsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_machine_body(
+) -> |folded_entry_and_settlements|::MachineBodySummary {
+    |folded_entry_and_settlements|::MachineBodySummary { machine_identifier: 0u64, block_count: 0u64 }
+}
+
+machine empty_folded_candidate(
+) -> |folded_entry_and_settlements|::FoldedPlanCandidateRecord {
+    |folded_entry_and_settlements|::FoldedPlanCandidateRecord {
+        plan_target_identifier: 0u64,
+        boundary_identifier: 0u64,
+        machine_identifier: 0u64,
+        is_independent_composition: false
+    }
+}
+
+machine empty_boundary_implementation(
+) -> |folded_entry_and_settlements|::BoundaryImplementationRecord {
+    |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 0u64, machine_identifier: 0u64 }
+}
+
+machine empty_settlement(
+) -> |folded_entry_and_settlements|::SettlementRecord {
+    |folded_entry_and_settlements|::SettlementRecord {
+        requirement_identifier: 0u64,
+        matched_boundary_identifier: 0u64,
+        has_matched_boundary: false
+    }
+}
+
+machine empty_call_site(
+) -> |folded_entry_and_settlements|::CallSiteRecord {
+    |folded_entry_and_settlements|::CallSiteRecord { machine_identifier: 0u64, operation_identifier: 0u64 }
+}
+
+machine test_folded_entry_capture_and_closure()
+    satisfies AdmitFoldedEntryAndSettlementsTests::run
+    crashes? Trap
+{
+    let empty_body: |folded_entry_and_settlements|::MachineBodySummary = empty_machine_body();
+    let shared_library_machines: [|folded_entry_and_settlements|::MachineBodySummary; 8] = [
+        |folded_entry_and_settlements|::MachineBodySummary { machine_identifier: 1u64, block_count: 0u64 },
+        |folded_entry_and_settlements|::MachineBodySummary { machine_identifier: 2u64, block_count: 3u64 },
+        empty_body,
+        empty_body,
+        empty_body,
+        empty_body,
+        empty_body,
+        empty_body
+    ];
+    let library_capture: |folded_entry_and_settlements|::FoldedEntryCaptureSummary = |folded_entry_and_settlements|::capture_folded_entry_roots(
+        false,
+        0u64,
+        shared_library_machines,
+        2u64
+    );
+    assert_true(library_capture.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_ACCEPTED);
+    assert_true(library_capture.executable_root_count == 1u64);
+
+    // Negative twin: declaration-only module without executable bodies is refused.
+    let bodyless_capture: |folded_entry_and_settlements|::FoldedEntryCaptureSummary = |folded_entry_and_settlements|::capture_folded_entry_roots(
+        false,
+        0u64,
+        shared_library_machines,
+        1u64
+    );
+    assert_true(bodyless_capture.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_NO_EXECUTABLE_BODY);
+
+    let empty_candidate: |folded_entry_and_settlements|::FoldedPlanCandidateRecord = empty_folded_candidate();
+    let candidates: [|folded_entry_and_settlements|::FoldedPlanCandidateRecord; 8] = [
+        |folded_entry_and_settlements|::FoldedPlanCandidateRecord {
+            plan_target_identifier: 1u64,
+            boundary_identifier: 10u64,
+            machine_identifier: 100u64,
+            is_independent_composition: false
+        },
+        |folded_entry_and_settlements|::FoldedPlanCandidateRecord {
+            plan_target_identifier: 1u64,
+            boundary_identifier: 20u64,
+            machine_identifier: 200u64,
+            is_independent_composition: true
+        },
+        empty_candidate,
+        empty_candidate,
+        empty_candidate,
+        empty_candidate,
+        empty_candidate,
+        empty_candidate
+    ];
+    let reached: [u64; 8] = [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let closed: |folded_entry_and_settlements|::FoldedClosureSummary = |folded_entry_and_settlements|::bind_folded_entry_closure(
+        500u64,
+        500u64,
+        1u64,
+        1u64,
+        false,
+        true,
+        false,
+        reached,
+        1u64,
+        candidates,
+        2u64
+    );
+    assert_true(closed.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_ACCEPTED);
+    assert_true(closed.dependency_count == 1u64);
+    assert_true(closed.local_candidate_count == 1u64);
+    assert_true(closed.independent_candidate_count == 1u64);
+
+    // Negative twin: bound application with folded dependencies is refused.
+    let bound_refused: |folded_entry_and_settlements|::FoldedClosureSummary = |folded_entry_and_settlements|::bind_folded_entry_closure(
+        500u64,
+        500u64,
+        1u64,
+        1u64,
+        false,
+        false,
+        true,
+        reached,
+        1u64,
+        candidates,
+        2u64
+    );
+    assert_true(bound_refused.status_code == |folded_entry_and_settlements|::FOLDED_ENTRY_BOUND_APPLICATION_HAS_DEPENDENCIES);
+}
+
+machine test_selected_logical_body_agreement()
+    satisfies AdmitFoldedEntryAndSettlementsTests::run
+    crashes? Trap
+{
+    let empty_impl: |folded_entry_and_settlements|::BoundaryImplementationRecord = empty_boundary_implementation();
+    let logical: [|folded_entry_and_settlements|::BoundaryImplementationRecord; 8] = [
+        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 1u64, machine_identifier: 11u64 },
+        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 2u64, machine_identifier: 22u64 },
+        empty_impl,
+        empty_impl,
+        empty_impl,
+        empty_impl,
+        empty_impl,
+        empty_impl
+    ];
+    let agreed: |folded_entry_and_settlements|::BodyAgreementSummary = |folded_entry_and_settlements|::verify_selected_logical_body_agreement(
+        logical,
+        2u64,
+        logical,
+        2u64
+    );
+    assert_true(agreed.status_code == |folded_entry_and_settlements|::BODY_AGREEMENT_ACCEPTED);
+
+    // Negative twin: competing exact bodies for the same boundary are refused.
+    let competing: [|folded_entry_and_settlements|::BoundaryImplementationRecord; 8] = [
+        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 1u64, machine_identifier: 11u64 },
+        |folded_entry_and_settlements|::BoundaryImplementationRecord { boundary_identifier: 1u64, machine_identifier: 12u64 },
+        empty_impl,
+        empty_impl,
+        empty_impl,
+        empty_impl,
+        empty_impl,
+        empty_impl
+    ];
+    let competing_result: |folded_entry_and_settlements|::BodyAgreementSummary = |folded_entry_and_settlements|::verify_selected_logical_body_agreement(
+        competing,
+        2u64,
+        logical,
+        2u64
+    );
+    assert_true(competing_result.status_code == |folded_entry_and_settlements|::BODY_AGREEMENT_COMPETING_BODIES);
+    assert_true(competing_result.detail_boundary_identifier == 1u64);
+}
+
+machine test_prepared_provider_settlement_and_callback_scoping()
+    satisfies AdmitFoldedEntryAndSettlementsTests::run
+    crashes? Trap
+{
+    let empty_row: |folded_entry_and_settlements|::SettlementRecord = empty_settlement();
+    let settlements: [|folded_entry_and_settlements|::SettlementRecord; 8] = [
+        |folded_entry_and_settlements|::SettlementRecord {
+            requirement_identifier: 7001u64,
+            matched_boundary_identifier: 10u64,
+            has_matched_boundary: true
+        },
+        |folded_entry_and_settlements|::SettlementRecord {
+            requirement_identifier: 7002u64,
+            matched_boundary_identifier: 20u64,
+            has_matched_boundary: true
+        },
+        |folded_entry_and_settlements|::SettlementRecord {
+            requirement_identifier: 7003u64,
+            matched_boundary_identifier: 0u64,
+            has_matched_boundary: false
+        },
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    let demands: [u64; 8] = [7001u64, 7002u64, 7003u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let executed_boundaries: [u64; 8] = [10u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let empty_site: |folded_entry_and_settlements|::CallSiteRecord = empty_call_site();
+    let callbacks: [|folded_entry_and_settlements|::CallSiteRecord; 8] = [
+        |folded_entry_and_settlements|::CallSiteRecord { machine_identifier: 1u64, operation_identifier: 5u64 },
+        |folded_entry_and_settlements|::CallSiteRecord { machine_identifier: 2u64, operation_identifier: 9u64 },
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site
+    ];
+    let plan_sites: [|folded_entry_and_settlements|::CallSiteRecord; 8] = [
+        |folded_entry_and_settlements|::CallSiteRecord { machine_identifier: 1u64, operation_identifier: 5u64 },
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site
+    ];
+    let module_sites: [|folded_entry_and_settlements|::CallSiteRecord; 8] = [
+        |folded_entry_and_settlements|::CallSiteRecord { machine_identifier: 1u64, operation_identifier: 5u64 },
+        |folded_entry_and_settlements|::CallSiteRecord { machine_identifier: 2u64, operation_identifier: 9u64 },
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site,
+        empty_site
+    ];
+
+    let scoped: |folded_entry_and_settlements|::ScopedAdmissionSummary = |folded_entry_and_settlements|::scope_prepared_provider_admission(
+        settlements,
+        3u64,
+        demands,
+        3u64,
+        executed_boundaries,
+        1u64,
+        callbacks,
+        2u64,
+        plan_sites,
+        1u64,
+        module_sites,
+        2u64
+    );
+    // Settlement 7001 (executed boundary 10) and 7003 (unmatched boundary) are retained; 7002 is dropped.
+    assert_true(scoped.retained_settlement_count == 2u64);
+    // Callback (1, 5) hits plan_sites fast path; callback (2, 9) misses plan_sites and is excluded via module_sites fallback.
+    assert_true(scoped.retained_callback_count == 1u64);
+    assert_true(scoped.module_fallback_lookup_count == 1u64);
+}
