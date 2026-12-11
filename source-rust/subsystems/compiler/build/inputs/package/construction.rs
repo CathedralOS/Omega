@@ -15,7 +15,7 @@ use crate::BuildDeclarationKind;
 use crate::build_declarations::DependencyPurpose;
 use diagnostics::Diagnostic;
 use semantic_vocabulary::PackageKeyIdentity;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -31,7 +31,7 @@ impl PackageCompilationInputs {
             errors.push(PackageCompilationInputError::InvalidRootRole { role: root_role });
         }
         let mut canonical_packages = BTreeMap::new();
-        let mut roots = BTreeMap::<PathBuf, PackageKeyIdentity>::new();
+        let mut roots: Vec<(PathBuf, PackageKeyIdentity)> = Vec::with_capacity(packages.len());
 
         for package in packages {
             if package.identity != root && package.canonical_source_metadata.is_some() {
@@ -111,31 +111,43 @@ impl PackageCompilationInputs {
                     identity: package.identity,
                 });
             }
-            if let Some(first) = roots.insert(
-                normalize_root_for_comparison(&canonical_root),
-                package.identity,
-            ) {
-                errors.push(PackageCompilationInputError::DuplicateSourceRoot {
-                    first,
-                    duplicate: package.identity,
-                    path: canonical_root,
-                });
+            let normalized_root = normalize_root_for_comparison(&canonical_root);
+            match roots.binary_search_by(|(existing_root, _)| existing_root.cmp(&normalized_root)) {
+                Ok(existing_index) => {
+                    let first = std::mem::replace(&mut roots[existing_index].1, package.identity);
+                    errors.push(PackageCompilationInputError::DuplicateSourceRoot {
+                        first,
+                        duplicate: package.identity,
+                        path: canonical_root,
+                    });
+                }
+                Err(insert_index) => {
+                    roots.insert(insert_index, (normalized_root, package.identity));
+                }
             }
         }
 
         // Directory handoffs retain their logical package paths for imports and
         // diagnostics. Compare the original acquisitions for physical overlap.
-        let mut acquired_roots = BTreeMap::new();
-        for identity in roots.values() {
+        let mut acquired_roots: Vec<(PathBuf, PackageKeyIdentity)> =
+            Vec::with_capacity(roots.len());
+        for (_, identity) in &roots {
             let acquired = canonical_packages[identity].acquired_root();
-            if let Some(first) =
-                acquired_roots.insert(normalize_root_for_comparison(acquired), *identity)
+            let normalized_acquired = normalize_root_for_comparison(acquired);
+            match acquired_roots
+                .binary_search_by(|(existing_root, _)| existing_root.cmp(&normalized_acquired))
             {
-                errors.push(PackageCompilationInputError::DuplicateSourceRoot {
-                    first,
-                    duplicate: *identity,
-                    path: acquired.to_owned(),
-                });
+                Ok(existing_index) => {
+                    let first = std::mem::replace(&mut acquired_roots[existing_index].1, *identity);
+                    errors.push(PackageCompilationInputError::DuplicateSourceRoot {
+                        first,
+                        duplicate: *identity,
+                        path: acquired.to_owned(),
+                    });
+                }
+                Err(insert_index) => {
+                    acquired_roots.insert(insert_index, (normalized_acquired, *identity));
+                }
             }
         }
         append_overlapping_source_roots(&acquired_roots, &canonical_packages, &mut errors);
@@ -200,26 +212,37 @@ impl PackageCompilationInputs {
             }
         }
 
-        if canonical_packages.contains_key(&root) {
-            let mut reachable = BTreeSet::new();
-            let mut pending = vec![root];
-            while let Some(identity) = pending.pop() {
-                if !reachable.insert(identity) {
+        let package_identities: Vec<PackageKeyIdentity> =
+            canonical_packages.keys().copied().collect();
+        if let Ok(root_index) = package_identities.binary_search(&root) {
+            let mut reachable = vec![false; package_identities.len()];
+            let mut pending_indices = Vec::with_capacity(package_identities.len());
+            pending_indices.push(root_index);
+            while let Some(package_index) = pending_indices.pop() {
+                if reachable[package_index] {
                     continue;
                 }
+                reachable[package_index] = true;
+                let identity = package_identities[package_index];
                 let Some(record) = canonical_packages.get(&identity) else {
                     continue;
                 };
-                pending.extend(record.dependencies.values().map(|edge| edge.target));
+                for edge in record.dependencies.values() {
+                    if let Ok(target_index) = package_identities.binary_search(&edge.target) {
+                        pending_indices.push(target_index);
+                    }
+                }
                 if identity == root {
-                    pending.extend(record.build_dependencies.values().map(|edge| edge.target));
+                    for edge in record.build_dependencies.values() {
+                        if let Ok(target_index) = package_identities.binary_search(&edge.target) {
+                            pending_indices.push(target_index);
+                        }
+                    }
                 }
             }
-            for identity in canonical_packages.keys() {
-                if !reachable.contains(identity) {
-                    errors.push(PackageCompilationInputError::UnreachablePackage {
-                        identity: *identity,
-                    });
+            for (package_index, &identity) in package_identities.iter().enumerate() {
+                if !reachable[package_index] {
+                    errors.push(PackageCompilationInputError::UnreachablePackage { identity });
                 }
             }
         }
@@ -228,7 +251,8 @@ impl PackageCompilationInputs {
             errors.push(PackageCompilationInputError::DependencyCycle { cycle });
         }
 
-        let mut filesystem = build_consent::source_acquisition::capture::SourceFileSystem::default();
+        let mut filesystem =
+            build_consent::source_acquisition::capture::SourceFileSystem::default();
         for (identity, record) in &canonical_packages {
             if let Some(tree) = &record.captured_source
                 && let Err(error) =
@@ -383,27 +407,31 @@ fn normalize_root_for_comparison(path: &Path) -> PathBuf {
 }
 
 pub(super) fn append_overlapping_source_roots(
-    roots: &BTreeMap<PathBuf, PackageKeyIdentity>,
+    roots: &[(PathBuf, PackageKeyIdentity)],
     packages: &BTreeMap<PackageKeyIdentity, PackageCompilationSourceRecord>,
     errors: &mut Vec<PackageCompilationInputError>,
 ) {
     let mut overlaps = Vec::new();
     for (root, identity) in roots {
         for ancestor in root.ancestors().skip(1) {
-            if let Some((ancestor_root, ancestor_identity)) = roots.get_key_value(ancestor) {
-                if let (Some(parent), Some(child)) = (
-                    acquired_tree(&packages[ancestor_identity]),
-                    acquired_tree(&packages[identity]),
-                ) {
-                    let relative = root
-                        .strip_prefix(ancestor_root)
-                        .expect("ancestor is a component prefix");
-                    if compatible_nested_capture(parent, relative, child) {
-                        continue;
-                    }
+            let Ok(ancestor_index) =
+                roots.binary_search_by(|(existing_root, _)| existing_root.as_path().cmp(ancestor))
+            else {
+                continue;
+            };
+            let (ancestor_root, ancestor_identity) = &roots[ancestor_index];
+            if let (Some(parent), Some(child)) = (
+                acquired_tree(&packages[ancestor_identity]),
+                acquired_tree(&packages[identity]),
+            ) {
+                let relative = root
+                    .strip_prefix(ancestor_root)
+                    .expect("ancestor is a component prefix");
+                if compatible_nested_capture(parent, relative, child) {
+                    continue;
                 }
-                overlaps.push((ancestor_root, root, ancestor_identity, identity));
             }
+            overlaps.push((ancestor_root, root, ancestor_identity, identity));
         }
     }
     overlaps.sort_unstable_by_key(|(first, second, _, _)| (*first, *second));
@@ -462,16 +490,22 @@ fn compatible_nested_capture(
     for (path, node) in parent.entries().filter_map(|(path, node)| {
         let member = path.strip_prefix(relative).ok()?;
         let first = member.components().next()?;
-        (!build_consent::source_acquisition::capture::local_package_root_excludes(first.as_os_str()))
-            .then_some((member, node))
+        (!build_consent::source_acquisition::capture::local_package_root_excludes(
+            first.as_os_str(),
+        ))
+        .then_some((member, node))
     }) {
         let Some((child_path, child_node)) = child_entries.next() else {
             return false;
         };
         let same_node = match (node, child_node) {
             (
-                build_consent::source_acquisition::capture::CapturedSourceNode::Symlink { target: a },
-                build_consent::source_acquisition::capture::CapturedSourceNode::Symlink { target: b },
+                build_consent::source_acquisition::capture::CapturedSourceNode::Symlink {
+                    target: a,
+                },
+                build_consent::source_acquisition::capture::CapturedSourceNode::Symlink {
+                    target: b,
+                },
             ) => a.as_os_str() == b.as_os_str(),
             _ => node == child_node,
         };
