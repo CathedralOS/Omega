@@ -491,11 +491,11 @@ pub(crate) fn prefix_xor_u64(mask: u64) -> u64 {
 pub(crate) fn find_escaped(backslash_mask: u64, escape_carry: &mut u64) -> u64 {
     const EVEN_BITS: u64 = 0x5555_5555_5555_5555;
     let incoming_escape = *escape_carry;
-    let unescaped_backslashes = backslash_mask & !incoming_escape;
-    let follows_escape = (unescaped_backslashes << 1) | incoming_escape;
-    let odd_run_starts = unescaped_backslashes & !EVEN_BITS & !follows_escape;
-    let (even_run_starts, outgoing_escape) = odd_run_starts.overflowing_add(unescaped_backslashes);
-    let invert_mask = even_run_starts << 1;
+    let backslashes_after_carry = backslash_mask & !incoming_escape;
+    let follows_escape = (backslashes_after_carry << 1) | incoming_escape;
+    let odd_run_starts = backslashes_after_carry & !EVEN_BITS & !follows_escape;
+    let (escape_run_sum, outgoing_escape) = odd_run_starts.overflowing_add(backslashes_after_carry);
+    let invert_mask = escape_run_sum << 1;
     let escaped = (EVEN_BITS ^ invert_mask) & follows_escape;
     *escape_carry = outgoing_escape as u64;
     escaped
