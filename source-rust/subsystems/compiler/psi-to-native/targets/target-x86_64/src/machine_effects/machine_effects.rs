@@ -558,6 +558,7 @@ fn encoded_effects(
             effects
         }
         Semantic::MaterializeBooleanEqual
+        | Semantic::MaterializeBooleanNotEqual
         | Semantic::MaterializeBooleanU64LessThan
         | Semantic::MaterializeBooleanI64LessThan
         | Semantic::MaterializeBooleanU64LessOrEqual
@@ -1073,6 +1074,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::Crash => Size::ExactBytes(2),
         Semantic::PrivilegedCrash => Size::ExactBytes(4),
         Semantic::MaterializeBooleanEqual
+        | Semantic::MaterializeBooleanNotEqual
         | Semantic::MaterializeBooleanU64LessThan
         | Semantic::MaterializeBooleanI64LessThan
         | Semantic::MaterializeBooleanU64LessOrEqual

@@ -2196,6 +2196,7 @@ pub(super) fn eliminate_redundant_extensions(
                 Some((dst, Some(cb), Some(sb)))
             }
             SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanNotEqual
             | SelectedInstructionKind::MaterializeBooleanU64LessThan
             | SelectedInstructionKind::MaterializeBooleanI64LessThan
             | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual

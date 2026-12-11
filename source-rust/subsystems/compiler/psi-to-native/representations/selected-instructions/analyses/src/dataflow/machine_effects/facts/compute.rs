@@ -474,6 +474,9 @@ pub fn machine_semantic_kind(kind: SelectedInstructionKind) -> MachineSemanticKi
         SelectedInstructionKind::MaterializeBooleanEqual => {
             MachineSemanticKind::MaterializeBooleanEqual
         }
+        SelectedInstructionKind::MaterializeBooleanNotEqual => {
+            MachineSemanticKind::MaterializeBooleanNotEqual
+        }
         SelectedInstructionKind::MaterializeBooleanU64LessThan => {
             MachineSemanticKind::MaterializeBooleanU64LessThan
         }

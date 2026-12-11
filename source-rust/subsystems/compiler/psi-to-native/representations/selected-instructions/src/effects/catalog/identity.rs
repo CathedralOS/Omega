@@ -880,6 +880,7 @@ macro_rules! effect_tag_arms {
             $enum::SignExtendI16 => 39,
             $enum::SignExtendI32 => 40,
             $enum::MaterializeBooleanEqual => 41,
+            $enum::MaterializeBooleanNotEqual => 1940,
             $enum::MaterializeBooleanU64LessThan => 42,
             $enum::MaterializeBooleanI64LessThan => 43,
             $enum::MaterializeBooleanU64LessOrEqual => 44,

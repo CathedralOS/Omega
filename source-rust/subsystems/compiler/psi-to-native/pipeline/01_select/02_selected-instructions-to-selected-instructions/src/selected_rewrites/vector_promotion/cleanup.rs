@@ -13,6 +13,7 @@ fn is_materialize_boolean(kind: &SelectedInstructionKind) -> bool {
     matches!(
         kind,
         SelectedInstructionKind::MaterializeBooleanEqual
+            | SelectedInstructionKind::MaterializeBooleanNotEqual
             | SelectedInstructionKind::MaterializeBooleanU64LessThan
             | SelectedInstructionKind::MaterializeBooleanI64LessThan
             | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
@@ -507,6 +508,19 @@ pub(super) fn fold_boolean_branches(
             let plan = match cset_base.kind {
                 SelectedInstructionKind::MaterializeBooleanEqual => {
                     if true_is_when_zero {
+                        Some(BooleanBranchFoldPlan::KeepEqual {
+                            invert_branch: false,
+                        })
+                    } else if can_invert {
+                        Some(BooleanBranchFoldPlan::KeepEqual {
+                            invert_branch: true,
+                        })
+                    } else {
+                        None
+                    }
+                }
+                SelectedInstructionKind::MaterializeBooleanNotEqual => {
+                    if !true_is_when_zero {
                         Some(BooleanBranchFoldPlan::KeepEqual {
                             invert_branch: false,
                         })

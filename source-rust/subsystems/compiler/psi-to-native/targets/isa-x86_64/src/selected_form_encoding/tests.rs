@@ -261,6 +261,13 @@ fn scalar_and_control_golden_vectors_round_trip_and_reject_mutations() {
             &[0x0f, 0x94, 0xc0, 0x0f, 0xb6, 0xc0],
         ),
         (
+            Kind::MaterializeBooleanNotEqual,
+            Family::MaterializeBooleanNotEqual,
+            0,
+            &["rax"],
+            &[0x0f, 0x95, 0xc0, 0x0f, 0xb6, 0xc0],
+        ),
+        (
             Kind::MaterializeBooleanEqual,
             Family::MaterializeBooleanEqual,
             0,

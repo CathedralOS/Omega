@@ -184,6 +184,7 @@ impl SelectI64Condition {
     pub const fn from_materialize_boolean(kind: SelectedInstructionKind) -> Option<Self> {
         match kind {
             SelectedInstructionKind::MaterializeBooleanEqual => Some(Self::Equal),
+            SelectedInstructionKind::MaterializeBooleanNotEqual => Some(Self::NotEqual),
             SelectedInstructionKind::MaterializeBooleanU64LessThan => Some(Self::U64LessThan),
             SelectedInstructionKind::MaterializeBooleanI64LessThan => Some(Self::I64LessThan),
             SelectedInstructionKind::MaterializeBooleanU64LessOrEqual => Some(Self::U64LessOrEqual),
@@ -1259,6 +1260,7 @@ pub enum SelectedInstructionKind {
         target: SelectedCallTarget,
     },
     MaterializeBooleanEqual,
+    MaterializeBooleanNotEqual,
     MaterializeBooleanU64LessThan,
     MaterializeBooleanI64LessThan,
     MaterializeBooleanU64LessOrEqual,

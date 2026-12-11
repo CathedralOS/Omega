@@ -1104,6 +1104,7 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::CompareI64Zero => self.rows.compare_i64_zero,
             MachineSemanticKind::MaterializeI64 => self.rows.materialize_i64,
             MachineSemanticKind::MaterializeBooleanEqual => self.rows.materialize_boolean,
+            MachineSemanticKind::MaterializeBooleanNotEqual => self.rows.materialize_boolean,
             MachineSemanticKind::MaterializeBooleanU64LessThan => self.rows.materialize_boolean,
             MachineSemanticKind::MaterializeBooleanI64LessThan => self.rows.materialize_boolean,
             MachineSemanticKind::MaterializeBooleanU64LessOrEqual => self.rows.materialize_boolean,

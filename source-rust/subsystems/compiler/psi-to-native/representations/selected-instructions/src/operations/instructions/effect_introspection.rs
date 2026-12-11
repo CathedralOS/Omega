@@ -943,6 +943,7 @@ impl SelectedInstructionKind {
             | Self::SaturatingSubtract { .. }
             | Self::SaturatingMultiply { .. }
             | Self::MaterializeBooleanEqual
+            | Self::MaterializeBooleanNotEqual
             | Self::MaterializeBooleanU64LessThan
             | Self::MaterializeBooleanI64LessThan
             | Self::MaterializeBooleanU64LessOrEqual
@@ -1677,6 +1678,7 @@ impl SelectedInstructionKind {
             | Self::NormalizedForeignCall { .. }
             | Self::CallAggregate { .. }
             | Self::MaterializeBooleanEqual
+            | Self::MaterializeBooleanNotEqual
             | Self::MaterializeBooleanU64LessThan
             | Self::MaterializeBooleanI64LessThan
             | Self::MaterializeBooleanU64LessOrEqual

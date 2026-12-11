@@ -123,6 +123,7 @@ impl ConditionMaterializationRule {
         // Declared consumers are strictly the 5 MaterializeBoolean* kinds.
         let holds = match self.consumer {
             MachineSemanticKind::MaterializeBooleanEqual => left == right,
+            MachineSemanticKind::MaterializeBooleanNotEqual => left != right,
             MachineSemanticKind::MaterializeBooleanU64LessThan => left < right,
             MachineSemanticKind::MaterializeBooleanI64LessThan => (left as i64) < (right as i64),
             MachineSemanticKind::MaterializeBooleanU64LessOrEqual => left <= right,

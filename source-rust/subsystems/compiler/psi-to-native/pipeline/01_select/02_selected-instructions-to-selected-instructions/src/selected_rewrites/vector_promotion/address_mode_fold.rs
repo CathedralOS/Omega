@@ -2444,6 +2444,7 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                     | SelectedInstructionKind::CompareI64
                     | SelectedInstructionKind::CompareI64Immediate { .. }
                     | SelectedInstructionKind::MaterializeBooleanEqual
+                    | SelectedInstructionKind::MaterializeBooleanNotEqual
                     | SelectedInstructionKind::MaterializeBooleanU64LessThan
                     | SelectedInstructionKind::MaterializeBooleanI64LessThan
                     | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
@@ -2638,6 +2639,7 @@ pub(super) fn fold_x86_scalar_memory_alu_operands(
                                         && !matches!(
                                             after.kind,
                                             SelectedInstructionKind::MaterializeBooleanEqual
+                                                | SelectedInstructionKind::MaterializeBooleanNotEqual
                                                 | SelectedInstructionKind::MaterializeBooleanU64LessThan
                                                 | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual
                                         )

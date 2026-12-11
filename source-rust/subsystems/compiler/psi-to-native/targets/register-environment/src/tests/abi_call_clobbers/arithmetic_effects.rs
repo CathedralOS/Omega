@@ -31,6 +31,7 @@ fn selected_arithmetic_rules(
             Some(keys.materialize_boolean),
             &[
                 MaterializeBooleanEqual,
+                MaterializeBooleanNotEqual,
                 MaterializeBooleanU64LessThan,
                 MaterializeBooleanI64LessThan,
                 MaterializeBooleanU64LessOrEqual,
@@ -268,6 +269,7 @@ fn expected_size(
         Architecture::X86_64 => match semantic {
             MaterializeI64 => resolved(5, 10),
             MaterializeBooleanEqual
+            | MaterializeBooleanNotEqual
             | MaterializeBooleanU64LessThan
             | MaterializeBooleanI64LessThan
             | MaterializeBooleanU64LessOrEqual
@@ -389,6 +391,7 @@ fn arithmetic_contract(
             alternatives
         }),
         MaterializeBooleanEqual
+        | MaterializeBooleanNotEqual
         | MaterializeBooleanU64LessThan
         | MaterializeBooleanI64LessThan
         | MaterializeBooleanU64LessOrEqual
@@ -557,7 +560,7 @@ fn every_selected_arithmetic_rule_binds_the_declared_abi_arithmetic_contract() {
         let arithmetic_rules = selected_arithmetic_rules(&environment);
         assert_eq!(
             arithmetic_rules.len(),
-            71,
+            72,
             "{} selects an unexpected arithmetic roster",
             case.convention
         );

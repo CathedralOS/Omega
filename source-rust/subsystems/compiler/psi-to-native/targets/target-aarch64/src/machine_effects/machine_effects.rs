@@ -1078,6 +1078,7 @@ fn encoded_effects(
             effects
         }
         S::MaterializeBooleanEqual
+        | S::MaterializeBooleanNotEqual
         | S::MaterializeBooleanU64LessThan
         | S::MaterializeBooleanI64LessThan
         | S::MaterializeBooleanU64LessOrEqual

@@ -615,6 +615,7 @@ macro_rules! non_slot_instruction_kinds {
         | SelectedInstructionKind::NormalizedForeignCall { .. }
         | SelectedInstructionKind::CallAggregate { .. }
         | SelectedInstructionKind::MaterializeBooleanEqual
+        | SelectedInstructionKind::MaterializeBooleanNotEqual
         | SelectedInstructionKind::MaterializeBooleanU64LessThan
         | SelectedInstructionKind::MaterializeBooleanI64LessThan
         | SelectedInstructionKind::MaterializeBooleanU64LessOrEqual

@@ -94,6 +94,7 @@ fn form_shape(kind: Kind) -> Result<(Family, usize, u32), Error> {
         Kind::ImageAddress { .. } => (Family::ImageAddress, 1, 0),
         Kind::CopyI64 => (Family::CopyI64, 2, 0),
         Kind::MaterializeBooleanEqual => (Family::MaterializeBooleanEqual, 1, 0),
+        Kind::MaterializeBooleanNotEqual => (Family::MaterializeBooleanNotEqual, 1, 0),
         Kind::MaterializeBooleanU64LessThan => (Family::MaterializeBooleanU64LessThan, 1, 0),
         Kind::MaterializeBooleanI64LessThan => (Family::MaterializeBooleanI64LessThan, 1, 0),
         Kind::MaterializeBooleanU64LessOrEqual => (Family::MaterializeBooleanU64LessOrEqual, 1, 0),
