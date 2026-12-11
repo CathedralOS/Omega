@@ -10,15 +10,13 @@ use layouts/geometry/layout_reports.omg as rep;
 
 public trait LayoutGeometryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
     ok: bool
 )
     crashes? Trap
-    terminates?
 {
     transition ok {
         true -> {
@@ -34,7 +32,6 @@ machine require_true(
 machine test_overlay_nested_intersections()
     satisfies LayoutGeometryTests::run
     crashes? Trap
-    terminates?
 {
     let wide: |ov|::FieldBits = |ov|::field_bits_grouped(|ov|::bit_pos_u64(0u64), |ov|::bit_pos_u64(32u64), 1u64, 0u64);
     let low: |ov|::FieldBits = |ov|::field_bits_grouped(|ov|::bit_pos_u64(0u64), |ov|::bit_pos_u64(8u64), 2u64, 0u64);
@@ -70,7 +67,6 @@ machine test_overlay_nested_intersections()
 machine test_tagged_payload_exclusivity()
     satisfies LayoutGeometryTests::run
     crashes? Trap
-    terminates?
 {
     let storage: |geom|::StorageGeometry = |geom|::storage_geometry(2u64, 1u64);
     let tag_reg: |tag|::FieldRegion = |tag|::field_region(0u64, 1u64, 1u64);
@@ -142,7 +138,6 @@ machine test_tagged_payload_exclusivity()
 machine test_tagged_read_write_and_distinct_tags()
     satisfies LayoutGeometryTests::run
     crashes? Trap
-    terminates?
 {
     let storage: |geom|::StorageGeometry = |geom|::storage_geometry(2u64, 1u64);
     let tag_reg: |tag|::FieldRegion = |tag|::field_region(0u64, 1u64, 1u64);
@@ -291,7 +286,6 @@ machine test_tagged_read_write_and_distinct_tags()
 machine test_private_callback_placements()
     satisfies LayoutGeometryTests::run
     crashes? Trap
-    terminates?
 {
     let split_gate: [|sf|::LayoutPlacementReport; 3] = [
         |sf|::placement_bits(0u64, 16u64, 0u64, 0u64, 16u64),
@@ -438,7 +432,6 @@ machine test_private_callback_placements()
 machine test_packing_and_layout_reports()
     satisfies LayoutGeometryTests::run
     crashes? Trap
-    terminates?
 {
     // Conventional record packing: { u8, u64, u16 } -> offsets [0, 8, 16], size 24, align 8.
     let rec_fields: [|geom|::StorageGeometry; 3] = [
@@ -541,7 +534,6 @@ machine test_packing_and_layout_reports()
 machine test_sum_and_native_layout_fingerprints()
     satisfies LayoutGeometryTests::run
     crashes? Trap
-    terminates?
 {
     let names: @[u8] = "alpha\0beta\0slot_a\0slot_b\0subj\0req_a\0req_b";
     let e_alpha: |rep|::LayoutFieldEntryReport = |rep|::LayoutFieldEntryReport {
