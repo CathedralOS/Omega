@@ -216,23 +216,22 @@ impl FlowAdapter<'_> {
             path,
             field,
         } = &operation.kind
+            && let Some(location) = self
+                .zeroed_cases
+                .types()
+                .canonical_descriptor_location_with_field(
+                    *source,
+                    *self.graph.place_types.get(source)?,
+                    path,
+                    Some(*field),
+                )
+            && let Some(result) = operation.result.scalar_ref()
         {
-            let mut path = path.clone();
-            path.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-                *field,
-            ));
-            if let Some(location) = self.zeroed_cases.types().canonical_descriptor_location(
-                *source,
-                *self.graph.place_types.get(source)?,
-                &path,
-            ) && let Some(result) = operation.result.scalar_ref()
-            {
-                self.graph
-                    .scalar_payload_reads
-                    .entry(position)
-                    .or_default()
-                    .push((location, ScalarTerm::value(result.id, result.scalar_type)));
-            }
+            self.graph
+                .scalar_payload_reads
+                .entry(position)
+                .or_default()
+                .push((location, ScalarTerm::value(result.id, result.scalar_type)));
         }
         if let OperationKind::PrimitiveScalarRead { source, path } = &operation.kind
             && let Some(location) = self.location(*source, path, None)
@@ -288,20 +287,15 @@ impl FlowAdapter<'_> {
                         path,
                     ),
                 ),
-                StructuralStorageUse::ObservedField { root, path, field } => {
-                    let mut selected = path.to_vec();
-                    selected.push(semantic_vocabulary::CanonicalStructuralPathSegment::Field(
-                        field,
-                    ));
-                    (
+                StructuralStorageUse::ObservedField { root, path, field } => (
+                    root,
+                    types.canonical_descriptor_location_with_field(
                         root,
-                        types.canonical_descriptor_location(
-                            root,
-                            *self.graph.place_types.get(&root)?,
-                            &selected,
-                        ),
-                    )
-                }
+                        *self.graph.place_types.get(&root)?,
+                        path,
+                        Some(field),
+                    ),
+                ),
                 StructuralStorageUse::Type(_) => continue,
             };
             let exposed = match operation.kind {
@@ -402,22 +396,21 @@ impl FlowAdapter<'_> {
         field: Option<StructuralFieldId>,
     ) -> Option<DescriptorContentsQuery> {
         let types = self.zeroed_cases.types();
-        let mut query = self.value_query(root, path, field)?;
+        let root_type = *self.graph.place_types.get(&root)?;
+        let mut query = super::super::contents::descriptor_contents_query_indexed(
+            types, root, root_type, path, field,
+        )?;
         if let Some(index) = path
             .iter()
             .position(|segment| matches!(segment, StructuralPathSegment::RuntimeIndex { .. }))
         {
-            let collection = crate::runtime_structural_path_tip(
-                types,
-                *self.graph.place_types.get(&root)?,
-                &path[..index],
-            )?;
+            let collection = crate::runtime_structural_path_tip(types, root_type, &path[..index])?;
             if matches!(collection.shape, StructuralTypeShape::FixedArray { .. }) {
                 // A later reference/view step names backing
                 // outside this array. Preserve that full query
                 // rather than turning it into an array write.
                 if query
-                    .inline_steps_indexed(types, *self.graph.place_types.get(&root)?)
+                    .inline_steps_indexed(types, root_type)
                     .is_none_or(|inline| inline[index..].contains(&false))
                 {
                     return Some(query);
@@ -428,18 +421,14 @@ impl FlowAdapter<'_> {
                 return super::super::contents::descriptor_contents_query_indexed(
                     types,
                     root,
-                    *self.graph.place_types.get(&root)?,
+                    root_type,
                     &path[..index],
                     None,
                 );
             }
         }
         if field.is_none() {
-            let selected = crate::runtime_structural_path_tip(
-                types,
-                *self.graph.place_types.get(&root)?,
-                path,
-            )?;
+            let selected = crate::runtime_structural_path_tip(types, root_type, path)?;
             match selected.shape {
                 StructuralTypeShape::ElementView { element, .. } => {
                     query
@@ -561,7 +550,8 @@ impl FlowAdapter<'_> {
                 path,
                 ..
             } => {
-                let mut selected = destination.path.clone();
+                let mut selected = Vec::with_capacity(destination.path.len() + 1 + path.len());
+                selected.extend_from_slice(&destination.path);
                 selected.push(StructuralPathSegment::RuntimeIndex {
                     index: *index,
                     obligation: *obligation,
