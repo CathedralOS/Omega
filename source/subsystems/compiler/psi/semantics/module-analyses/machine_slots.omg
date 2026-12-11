@@ -25,9 +25,7 @@ public data MachineSlotsBuildResult [copy] {
 }
 
 public machine empty_entry(
-) -> MachineSlotEntry
-    terminates?
-{
+) -> MachineSlotEntry {
     MachineSlotEntry { id: 0u64, slot: 0u64 }
 }
 
@@ -36,9 +34,7 @@ machine step_sorted(
     sorted_so_far: bool,
     prev_id: u64,
     id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition idx == 0u64 {
         true -> true,
         false -> {
@@ -56,7 +52,7 @@ machine copy_ids_loop(
 ) -> bool
     requires idx <= machine_ids.length
     requires machine_ids.length <= out.length
-    terminates?
+    terminates by machine_ids.length - idx
 {
     transition idx < machine_ids.length {
         true -> {
@@ -75,7 +71,7 @@ machine insert_entry_loop(
     key: MachineSlotEntry
 )
     requires pos < entries.length
-    terminates?
+    terminates by pos
 {
     transition pos > 0u64 {
         true -> {
@@ -104,7 +100,7 @@ machine sort_entries_loop(
 )
     requires count <= entries.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -124,7 +120,7 @@ machine find_duplicate_loop(
 ) -> SlotLookup
     requires count <= entries.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -151,7 +147,7 @@ machine clear_dense_loop(
 )
     requires limit <= dense_present.length
     requires idx <= limit
-    terminates?
+    terminates by limit - idx
 {
     transition idx < limit {
         true -> {
@@ -173,7 +169,7 @@ machine fill_dense_loop(
     requires count <= entries.length
     requires idx <= count
     requires dense_present.length == dense_slot.length
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -194,9 +190,7 @@ machine fill_dense_loop(
 
 machine dense_limit_for(
     count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition count <= 4611686018427387887u64 {
         true -> {
             count * 4u64 + 64u64
@@ -213,7 +207,6 @@ machine sort_entries_if_needed(
     already_sorted: bool
 )
     requires count <= by_id.length
-    terminates?
 {
     transition count > 1u64 {
         true -> {
@@ -238,7 +231,6 @@ public machine build_machine_slots(
 ) -> MachineSlotsBuildResult
     requires dense_present.length == dense_slot.length
     ensures result.count <= by_id.length
-    terminates?
 {
     let count: u64 = machine_ids.length;
     transition count > by_id.length {
@@ -330,22 +322,37 @@ machine binary_search_slot_loop(
     by_id: @[MachineSlotEntry],
     target: u64,
     lo: u64,
-    hi: u64
+    span: u64
 ) -> SlotLookup
-    requires lo <= hi
-    requires hi <= by_id.length
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let entry: MachineSlotEntry = by_id[mid];
-            transition entry.id == target {
-                true -> SlotLookup { found: true, slot: entry.slot },
-                false -> {
-                    transition entry.id < target {
-                        true -> binary_search_slot_loop(by_id, target, mid + 1u64, hi),
-                        false -> binary_search_slot_loop(by_id, target, lo, mid)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= 18446744073709551615u64 - lo {
+                false -> SlotLookup { found: false, slot: 0u64 },
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    transition mid < by_id.length {
+                        false -> SlotLookup { found: false, slot: 0u64 },
+                        true -> {
+                            let entry: MachineSlotEntry = by_id[mid];
+                            transition entry.id == target {
+                                true -> SlotLookup { found: true, slot: entry.slot },
+                                false -> {
+                                    transition entry.id < target {
+                                        true -> {
+                                            transition rem >= 1u64 {
+                                                true -> binary_search_slot_loop(by_id, target, mid + 1u64, rem - 1u64),
+                                                false -> SlotLookup { found: false, slot: 0u64 }
+                                            }
+                                        },
+                                        false -> binary_search_slot_loop(by_id, target, lo, half)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -367,7 +374,6 @@ public machine lookup_machine_slot(
 ) -> SlotLookup
     requires count <= by_id.length
     requires dense_present.length == dense_slot.length
-    terminates?
 {
     transition uses_dense {
         true -> {

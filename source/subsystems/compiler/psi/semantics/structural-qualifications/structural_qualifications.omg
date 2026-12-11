@@ -85,7 +85,8 @@ public machine path_slices_eq_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> true,
@@ -110,9 +111,7 @@ public machine path_slices_eq(
     pool_b: @[PathSegment],
     start_b: u64,
     len_b: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (len_a != len_b) {
         true -> false,
         false -> {
@@ -139,7 +138,8 @@ public machine qualification_prefix_matches_loop(
     query_len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= query_len
+    terminates by query_len - idx
 {
     transition (idx >= query_len) {
         true -> true,
@@ -196,7 +196,8 @@ public machine any_writes_default_storage_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= effects.length
+    terminates by effects.length - idx
 {
     transition (idx >= count || idx >= effects.length) {
         true -> false,
@@ -214,7 +215,8 @@ public machine any_exclusive_borrow_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= accesses.length
+    terminates by accesses.length - idx
 {
     transition (idx >= count || idx >= accesses.length) {
         true -> false,
@@ -232,9 +234,7 @@ public machine operation_writes_default_storage(
     effect_count: u64,
     arg_accesses: @[u8],
     arg_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     any_writes_default_storage_loop(effects, effect_count, 0u64) || any_exclusive_borrow_loop(arg_accesses, arg_count, 0u64)
 }
 
@@ -245,7 +245,8 @@ public machine u64_slice_contains_loop(
     target: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || start >= items.length || len > items.length - start) {
         true -> false,
@@ -263,9 +264,7 @@ public machine u64_slice_contains(
     start: u64,
     len: u64,
     target: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (len == 0u64) {
         true -> false,
         false -> u64_slice_contains_loop(items, start, len, target, 0u64)
@@ -278,7 +277,8 @@ public machine declared_find_row_loop(
     place: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= rows.length
+    terminates by rows.length - idx
 {
     transition (idx >= count || idx >= rows.length) {
         true -> count,
@@ -295,9 +295,7 @@ public machine declared_find_row(
     rows: @[DeclaredRootRow],
     count: u64,
     place: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     declared_find_row_loop(rows, count, place, 0u64)
 }
 
@@ -311,7 +309,8 @@ public machine memberships_has_any_at_loop(
     query_len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= proj_len
+    terminates by proj_len - idx
 {
     transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
         true -> false,
@@ -334,9 +333,7 @@ public machine memberships_empty_at(
     query_paths: @[PathSegment],
     query_start: u64,
     query_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (memberships_is_empty(m)) {
         true -> true,
         false -> {
@@ -362,7 +359,8 @@ public machine memberships_whole_at_copy_loop(
     out_domains: @mutable [u64],
     out_count: u64
 ) -> u64
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || start >= whole_pool.length || len > whole_pool.length - start || out_count >= out_domains.length) {
         true -> out_count,
@@ -385,7 +383,8 @@ public machine memberships_whole_at_projected_loop(
     out_domains: @mutable [u64],
     out_count: u64
 ) -> u64
-    terminates?
+    requires idx <= proj_len
+    terminates by proj_len - idx
 {
     transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start || out_count >= out_domains.length) {
         true -> out_count,
@@ -436,9 +435,7 @@ public machine memberships_whole_at(
     query_start: u64,
     query_len: u64,
     out_domains: @mutable [u64]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (query_len == 0u64) {
         true -> memberships_whole_at_copy_loop(whole_pool, m.whole_start, m.whole_len, 0u64, out_domains, 0u64),
         false -> {
@@ -473,7 +470,8 @@ public machine projected_contains_exact_loop(
     domain: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= proj_len
+    terminates by proj_len - idx
 {
     transition (idx >= proj_len || proj_start >= projected.length || proj_len > projected.length - proj_start) {
         true -> false,
@@ -494,9 +492,7 @@ public machine formal_requirement_covered(
     decl_paths: @[PathSegment],
     req_paths: @[PathSegment],
     req: DomainRequirementRow
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (req.path_len == 0u64) {
         true -> u64_slice_contains(whole_pool, m.whole_start, m.whole_len, req.domain),
         false ->
@@ -525,7 +521,8 @@ public machine formal_domains_cover_requirements_loop(
     req_paths: @[PathSegment],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= reqs.length
+    terminates by reqs.length - idx
 {
     transition (idx >= req_count || idx >= reqs.length) {
         true -> true,
@@ -571,9 +568,7 @@ public machine formal_domains_cover_requirements(
     reqs: @[DomainRequirementRow],
     req_count: u64,
     req_paths: @[PathSegment]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (req_count == 0u64) {
         true -> true,
         false -> formal_domains_cover_requirements_loop(formals, formal_count, whole_pool, projected_pool, decl_paths, reqs, req_count, req_paths, 0u64)

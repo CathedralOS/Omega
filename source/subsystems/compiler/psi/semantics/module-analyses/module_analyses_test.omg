@@ -5,15 +5,13 @@ use module_analyses.omg as ma;
 
 public trait PsiSemanticsModuleAnalysesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine machine_slots_dense_sparse_duplicate_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Dense unsorted input sorts and activates O(1) dense lookup.
     let ids: [u64; 3] = [6u64, 2u64, 4u64];
@@ -99,7 +96,6 @@ machine machine_slots_dense_sparse_duplicate_test()
 machine descriptor_closure_invalidation_and_dynamic_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
-    terminates?
 {
     // Verify callee extraction priority: activation step overrides target;
     // Public pushes effects + realization; OpaqueProvider pushes nothing.
@@ -267,7 +263,6 @@ machine descriptor_closure_invalidation_and_dynamic_test()
 machine reference_end_affected_machines_test()
     satisfies PsiSemanticsModuleAnalysesTests::run
     crashes? Trap
-    terminates?
 {
     // 4 machines:
     // slot 0 (id 1) calls 2

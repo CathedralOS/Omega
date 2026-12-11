@@ -63,7 +63,6 @@ public machine slot_kind_index(
     kind: u8
 ) -> u64
     ensures result < 4u64
-    terminates?
 {
     transition kind {
         0u8 -> 0u64,
@@ -74,9 +73,7 @@ public machine slot_kind_index(
 }
 
 public machine empty_edge(
-) -> InvocationEdge
-    terminates?
-{
+) -> InvocationEdge {
     InvocationEdge {
         has_activation_step: false,
         activation_worker: 0u64,
@@ -90,24 +87,18 @@ public machine empty_edge(
 }
 
 public machine row_cold(
-) -> RowSlotState
-    terminates?
-{
+) -> RowSlotState {
     RowSlotState { kind: ROW_COLD, error_code: 0u64 }
 }
 
 public machine row_ready(
-) -> RowSlotState
-    terminates?
-{
+) -> RowSlotState {
     RowSlotState { kind: ROW_READY, error_code: 0u64 }
 }
 
 public machine row_failed(
     code: u64
-) -> RowSlotState
-    terminates?
-{
+) -> RowSlotState {
     RowSlotState { kind: ROW_FAILED, error_code: code }
 }
 
@@ -115,22 +106,37 @@ machine binary_search_u64_loop(
     values: @[u64],
     target: u64,
     lo: u64,
-    hi: u64
+    span: u64
 ) -> bool
-    requires lo <= hi
-    requires hi <= values.length
-    terminates?
+    terminates by span
 {
-    transition lo < hi {
+    transition span > 0u64 {
         true -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            let value: u64 = values[mid];
-            transition value == target {
-                true -> true,
-                false -> {
-                    transition value < target {
-                        true -> binary_search_u64_loop(values, target, mid + 1u64, hi),
-                        false -> binary_search_u64_loop(values, target, lo, mid)
+            let half: u64 = span / 2u64;
+            transition half < span && half <= 18446744073709551615u64 - lo {
+                false -> false,
+                true -> {
+                    let mid: u64 = lo + half;
+                    let rem: u64 = span - half;
+                    transition mid < values.length {
+                        false -> false,
+                        true -> {
+                            let value: u64 = values[mid];
+                            transition value == target {
+                                true -> true,
+                                false -> {
+                                    transition value < target {
+                                        true -> {
+                                            transition rem >= 1u64 {
+                                                true -> binary_search_u64_loop(values, target, mid + 1u64, rem - 1u64),
+                                                false -> false
+                                            }
+                                        },
+                                        false -> binary_search_u64_loop(values, target, lo, half)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -145,7 +151,6 @@ public machine contains_sorted_u64(
     target: u64
 ) -> bool
     requires count <= values.length
-    terminates?
 {
     binary_search_u64_loop(values, target, 0u64, count)
 }
@@ -156,7 +161,7 @@ machine insert_u64_loop(
     key: u64
 )
     requires pos < values.length
-    terminates?
+    terminates by pos
 {
     transition pos > 0u64 {
         true -> {
@@ -185,7 +190,7 @@ machine sort_u64_loop(
 )
     requires count <= values.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -205,7 +210,7 @@ machine is_sorted_u64_loop(
 ) -> bool
     requires count <= values.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -233,7 +238,7 @@ machine dedup_sorted_u64_loop(
     requires read_idx <= count
     requires write_idx <= read_idx
     ensures result <= count
-    terminates?
+    terminates by count - read_idx
 {
     transition read_idx < count {
         true -> {
@@ -264,7 +269,6 @@ public machine sort_u64_if_needed(
     count: u64
 )
     requires count <= values.length
-    terminates?
 {
     transition count > 1u64 {
         true -> {
@@ -287,7 +291,6 @@ public machine sort_dedup_u64(
 ) -> u64
     requires count <= values.length
     ensures result <= count
-    terminates?
 {
     transition count > 1u64 {
         true -> {
@@ -305,7 +308,6 @@ machine push_u64(
 ) -> u64
     requires count <= buf.length
     ensures result <= buf.length
-    terminates?
 {
     transition count < buf.length {
         true -> {
@@ -324,7 +326,6 @@ machine push_if(
 ) -> u64
     requires count <= buf.length
     ensures result <= buf.length
-    terminates?
 {
     transition cond {
         true -> push_u64(buf, count, val),
@@ -339,7 +340,6 @@ machine push_edge_callees(
 ) -> u64
     requires written <= out.length
     ensures result <= out.length
-    terminates?
 {
     transition edge.has_activation_step {
         true -> push_u64(out, written, edge.activation_worker),
@@ -369,7 +369,7 @@ machine collect_callees_loop(
     requires idx <= edge_count
     requires written <= out.length
     ensures result <= out.length
-    terminates?
+    terminates by edge_count - idx
 {
     transition idx < edge_count {
         true -> {
@@ -389,7 +389,6 @@ public machine collect_sorted_callees(
 ) -> u64
     requires edge_count <= edges.length
     ensures result <= out.length
-    terminates?
 {
     let raw: u64 = collect_callees_loop(edges, edge_count, 0u64, out, 0u64);
     sort_dedup_u64(out, raw)
@@ -402,9 +401,7 @@ public machine reusable_analyses_compatible(
     carried_machines_len: u64,
     module_types_len: u64,
     carried_types_len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     module_machines_len == carried_machines_len && module_types_len == carried_types_len
 }
 
@@ -416,7 +413,7 @@ machine clear_mutated_slots_loop(
 )
     requires mutated_count <= mutated_slots.length
     requires idx <= mutated_count
-    terminates?
+    terminates by mutated_count - idx
 {
     transition idx < mutated_count {
         true -> {
@@ -444,7 +441,6 @@ public machine invalidate_family_slots(
     states: @mutable [RowSlotState]
 ) -> RowFamilyHeader
     requires mutated_count <= mutated_slots.length
-    terminates?
 {
     transition mutated_count == 0u64 {
         true -> header,
@@ -471,7 +467,6 @@ public machine entry_state_cell_eligible(
     same_machine_ptr: bool
 ) -> bool
     requires member_count <= members.length
-    terminates?
 {
     transition slot_kind_index(family.slot_kind) == slot_kind_index(requested_kind) {
         true -> {
@@ -506,7 +501,7 @@ machine clear_bools_loop(
 )
     requires count <= flags.length
     requires idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -529,7 +524,7 @@ machine push_slice_loop(
     requires end <= src.length
     requires dst_len <= dst.length
     ensures result <= dst.length
-    terminates?
+    terminates by end - start
 {
     transition start < end {
         true -> {
@@ -550,7 +545,6 @@ machine push_ready_callees(
 ) -> u64
     requires pending_len <= pending.length
     ensures result <= pending.length
-    terminates?
 {
     transition state.kind == ROW_READY {
         true -> {
@@ -605,7 +599,7 @@ machine reach_dfs_loop(
     requires missing_len <= missing_ids.length
     ensures result.reached_count <= reached_slots.length
     ensures result.missing_count <= missing_ids.length
-    terminates?
+    terminates by budget
 {
     transition pending_len == 0u64 {
         true -> ReachCounts {
@@ -745,7 +739,6 @@ machine slot_is_adapted_dynamic(
     dynamic_count: u64
 ) -> bool
     requires dynamic_count <= dynamic_slots.length
-    terminates?
 {
     transition slot < row_states.length {
         true -> {
@@ -769,7 +762,7 @@ machine any_adapted_dynamic_loop(
     requires reached_count <= reached_slots.length
     requires idx <= reached_count
     requires dynamic_count <= dynamic_slots.length
-    terminates?
+    terminates by reached_count - idx
 {
     transition idx < reached_count {
         true -> {
@@ -792,7 +785,6 @@ machine closure_has_dynamic(
 ) -> bool
     requires r_count <= reached_slots.length
     requires dynamic_count <= dynamic_slots.length
-    terminates?
 {
     transition dynamic_count > 0u64 {
         true -> any_adapted_dynamic_loop(reached_slots, r_count, 0u64, row_states, dynamic_slots, dynamic_count),
@@ -808,7 +800,7 @@ machine first_row_error_loop(
 ) -> |slots|::SlotLookup
     requires reached_count <= reached_slots.length
     requires idx <= reached_count
-    terminates?
+    terminates by reached_count - idx
 {
     transition idx < reached_count {
         true -> {
@@ -857,7 +849,6 @@ public machine descriptor_closure(
     requires slot_count <= callee_counts.length
     requires dynamic_count <= dynamic_slots.length
     requires dense_present.length == dense_slot.length
-    terminates?
 {
     clear_bools_loop(visited, slot_count, 0u64);
     let init_pending: u64 = push_slice_loop(roots, 0u64, root_count, pending, 0u64);
@@ -930,7 +921,7 @@ machine mark_local_only_loop(
     requires slot_count <= by_id.length
     requires slot_count <= edited_slot.length
     requires dense_present.length == dense_slot.length
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -966,7 +957,6 @@ machine maybe_enqueue_slot(
     requires slot < reached.length
     requires queue_len <= queue.length
     ensures result <= queue.length
-    terminates?
 {
     transition reached[slot] {
         true -> queue_len,
@@ -1000,7 +990,7 @@ machine seed_summary_changed_loop(
     requires queue_len <= queue.length
     requires dense_present.length == dense_slot.length
     ensures result.queue_len <= queue.length
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -1061,7 +1051,7 @@ machine check_callees_resolved_loop(
     requires end <= callee_pool.length
     requires slot_count <= by_id.length
     requires dense_present.length == dense_slot.length
-    terminates?
+    terminates by end - pos
 {
     transition pos < end {
         true -> {
@@ -1083,7 +1073,6 @@ machine classify_warm_slot(
     active_row: @mutable [bool]
 ) -> bool
     requires slot < active_row.length
-    terminates?
 {
     transition state.kind == ROW_FAILED {
         true -> false,
@@ -1129,7 +1118,6 @@ machine verify_active_slot_callees(
 ) -> bool
     requires slot_count <= by_id.length
     requires dense_present.length == dense_slot.length
-    terminates?
 {
     transition is_active {
         true -> {
@@ -1172,7 +1160,7 @@ machine verify_warm_rows_loop(
     requires slot_count <= by_id.length
     requires slot_count <= active_row.length
     requires dense_present.length == dense_slot.length
-    terminates?
+    terminates by slot_count - slot
 {
     transition slot < slot_count {
         true -> {
@@ -1227,7 +1215,7 @@ machine slot_calls_target_loop(
 ) -> bool
     requires pos <= end
     requires end <= callee_pool.length
-    terminates?
+    terminates by end - pos
 {
     transition pos < end {
         true -> {
@@ -1252,9 +1240,7 @@ machine should_enqueue_caller(
     len: u64,
     callee_pool: @[u64],
     target_machine_id: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition is_active {
         true -> {
             transition is_reached {
@@ -1301,7 +1287,7 @@ machine enqueue_callers_of_target_loop(
     requires affected_len <= affected.length
     ensures result.queue_len <= queue.length
     ensures result.affected_len <= affected.length
-    terminates?
+    terminates by slot_count - caller_slot
 {
     transition caller_slot < slot_count {
         true -> {
@@ -1378,7 +1364,7 @@ machine reverse_caller_closure_loop(
     requires queue_len <= queue.length
     requires affected_len <= affected.length
     ensures result <= affected.length
-    terminates?
+    terminates by budget
 {
     transition queue_len == 0u64 {
         true -> affected_len,
@@ -1481,7 +1467,6 @@ public machine reference_end_affected_machines(
     requires slot_count <= reached.length
     requires slot_count <= active_row.length
     requires dense_present.length == dense_slot.length
-    terminates?
 {
     let a1: u64 = push_slice_loop(local_only, 0u64, local_count, affected_out, 0u64);
     let a2: u64 = push_slice_loop(summary_changed, 0u64, summary_count, affected_out, a1);

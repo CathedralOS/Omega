@@ -18,7 +18,8 @@ public machine append_unique_u64_loop(
     dst: @mutable [u64],
     dst_count: u64
 ) -> u64
-    terminates?
+    requires idx <= src.length
+    terminates by src.length - idx
 {
     transition (idx >= src_count || idx >= src.length || dst_count >= dst.length) {
         true -> dst_count,
@@ -42,7 +43,8 @@ public machine copy_path_loop(
     idx: u64,
     dst: @mutable [|sq|::PathSegment]
 )
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || start >= src.length || len > src.length - start || idx >= dst.length) {
         true -> {
@@ -66,9 +68,7 @@ machine append_referent_domains(
     tmp_domains: @mutable [u64],
     out_domains: @mutable [u64],
     c0: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (displayed_m.projected_len > 0u64 && disp_len < ref_scratch.length) {
         true -> {
             copy_path_loop(disp_paths, disp_start, disp_len, 0u64, ref_scratch);
@@ -95,9 +95,7 @@ public machine delivered_domains(
     ref_scratch: @mutable [|sq|::PathSegment],
     tmp_domains: @mutable [u64],
     out_domains: @mutable [u64]
-) -> u64
-    terminates?
-{
+) -> u64 {
     let c0: u64 = |sq|::memberships_whole_at(displayed_m, whole_pool, projected, decl_paths, disp_paths, disp_start, disp_len, out_domains);
     let c1: u64 = append_referent_domains(
         displayed_m,
@@ -129,7 +127,8 @@ public machine unauthorized_routed_domain_loop(
     authorized_count: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= required_closure.length
+    terminates by required_closure.length - idx
 {
     transition (idx >= required_count || idx >= required_closure.length) {
         true -> 0u64,
@@ -186,9 +185,7 @@ public machine unauthorized_routed_domain(
     delivered_count: u64,
     authorized_domains: @[u64],
     authorized_count: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition (required_count == 0u64) {
         true -> 0u64,
         false ->
@@ -219,7 +216,8 @@ public machine req_list_contains_loop(
     target: |sq|::DefaultRequirement,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= reqs.length
+    terminates by reqs.length - idx
 {
     transition (idx >= count || idx >= reqs.length) {
         true -> false,
@@ -245,7 +243,8 @@ public machine append_lost_domains_loop(
     result: @mutable [|sq|::DefaultRequirement],
     result_count: u64
 ) -> u64
-    terminates?
+    requires idx <= lost_domains.length
+    terminates by lost_domains.length - idx
 {
     transition (idx >= lost_count || idx >= lost_domains.length || result_count >= result.length) {
         true -> result_count,
@@ -318,12 +317,14 @@ public machine strip_trailing_representation_views(
     start: u64,
     len: u64
 ) -> u64
-    terminates?
+    terminates by len
 {
-    transition (len == 0u64 || start >= path.length || len > path.length - start) {
-        true -> len,
-        false -> {
-            transition (path[start + (len - 1u64)].kind == |sq|::SEG_REPRESENTATION_VIEW) {
+    transition (len > 0u64 && start < path.length && len <= path.length - start) {
+        false -> len,
+        true -> {
+            let end_index: u64 = start + len;
+            let last_index: u64 = end_index - 1u64;
+            transition (last_index < path.length && path[last_index].kind == |sq|::SEG_REPRESENTATION_VIEW) {
                 true -> strip_trailing_representation_views(path, start, len - 1u64),
                 false -> len
             }
@@ -336,9 +337,7 @@ public machine displayed_container_length(
     start: u64,
     len: u64,
     strict: bool
-) -> ContainerLengthResult
-    terminates?
-{
+) -> ContainerLengthResult {
     transition (!strict) {
         true -> ContainerLengthResult { has_container: true, len: len },
         false -> {
@@ -357,7 +356,8 @@ public machine relative_crosses_boundary_loop(
     total_len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= total_len
+    terminates by total_len - idx
 {
     transition (idx >= total_len || start >= path.length || total_len > path.length - start) {
         true -> false,
@@ -377,10 +377,8 @@ public machine owner_demand(
     total_len: u64,
     prefix_len: u64,
     changes_member: bool
-) -> u8
-    terminates?
-{
-    transition ((changes_member || prefix_len < total_len) && !relative_crosses_boundary_loop(path, start, total_len, prefix_len)) {
+) -> u8 {
+    transition ((changes_member || prefix_len < total_len) && (prefix_len >= total_len || !relative_crosses_boundary_loop(path, start, total_len, prefix_len))) {
         true -> |dr|::DEMAND_PARTIAL_WRITE,
         false -> |dr|::DEMAND_RESTORATION
     }
@@ -396,7 +394,8 @@ public machine path_has_fixed_range_with_projected_loop(
     decl_paths: @[|sq|::PathSegment],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len || start >= path.length || len > path.length - start) {
         true -> false,
@@ -425,9 +424,7 @@ public machine check_window_element_domains_ok(
     path: @[|sq|::PathSegment],
     start: u64,
     len: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (root_m.projected_len == 0u64) {
         true -> true,
         false -> !path_has_fixed_range_with_projected_loop(path, start, len, projected, root_m.projected_start, root_m.projected_len, decl_paths, 0u64)

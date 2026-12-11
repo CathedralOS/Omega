@@ -5,15 +5,13 @@ use machine_validation.omg as mv;
 
 public trait PsiSemanticsStructuralQualificationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_true(
 machine test_memberships_and_formal_coverage()
     satisfies PsiSemanticsStructuralQualificationsTests::run
     crashes? Trap
-    terminates?
 {
     let whole_pool: [u64; 3] = [10u64, 20u64, 30u64];
     let decl_paths: [|sq|::PathSegment; 2] = [
@@ -107,7 +104,6 @@ machine test_memberships_and_formal_coverage()
 machine test_default_requirements_and_operations()
     satisfies PsiSemanticsStructuralQualificationsTests::run
     crashes? Trap
-    terminates?
 {
     let domains: [|dr|::DomainDeclRow; 3] = [
         |dr|::DomainDeclRow {
@@ -285,7 +281,6 @@ machine test_default_requirements_and_operations()
 machine test_machine_validation_and_provisional_uses()
     satisfies PsiSemanticsStructuralQualificationsTests::run
     crashes? Trap
-    terminates?
 {
     let domains: [|dr|::DomainDeclRow; 3] = [
         |dr|::DomainDeclRow {
