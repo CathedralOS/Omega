@@ -239,28 +239,68 @@ machine check_edges_order_loop(
     }
 }
 
-machine has_dup_alias_inner(
+data PurposeSliceCheck [copy] {
+    status: u64;
+    next_cursor: u64;
+}
+
+machine check_purpose_contiguous_loop(
     edges: @[SubjectEdgeRow; 32],
-    start: u64,
     end: u64,
     purpose: u64,
-    target_alias: u64,
-    pos: u64,
-    fuel: u64
-) -> bool
-    terminates by fuel
+    expected_total: u64,
+    edge_index: u64,
+    expected_index: u64,
+    remaining_steps: u64
+) -> PurposeSliceCheck
+    terminates by remaining_steps
 {
-    transition (fuel == 0u64) {
-        true -> false,
+    transition (remaining_steps == 0u64) {
+        true -> PurposeSliceCheck {
+                status: SUBJ_ERR_OCCURRENCE_MISMATCH,
+                next_cursor: edge_index
+            },
         false -> {
-            transition (pos < end && pos < 32u64) {
-                false -> false,
+            transition (edge_index < end && edge_index < 32u64) {
+                false -> {
+                    transition (expected_index == expected_total) {
+                        true -> PurposeSliceCheck { status: SUBJ_OK, next_cursor: edge_index },
+                        false -> PurposeSliceCheck {
+                                status: SUBJ_ERR_OCCURRENCE_MISMATCH,
+                                next_cursor: edge_index
+                            }
+                    }
+                },
                 true -> {
-                    let e: SubjectEdgeRow = edges[pos];
-                    transition (e.purpose == purpose && e.alias_id == target_alias) {
-                        true -> true,
+                    let edge: SubjectEdgeRow = edges[edge_index];
+                    transition (edge.purpose != purpose) {
+                        true -> {
+                            transition (expected_index == expected_total) {
+                                true -> PurposeSliceCheck { status: SUBJ_OK, next_cursor: edge_index },
+                                false -> PurposeSliceCheck {
+                                        status: SUBJ_ERR_OCCURRENCE_MISMATCH,
+                                        next_cursor: edge_index
+                                    }
+                            }
+                        },
                         false -> {
-                            has_dup_alias_inner(edges, start, end, purpose, target_alias, pos + 1u64, fuel - 1u64)
+                            transition (edge.dependency_index != expected_index || expected_index >= 32u64) {
+                                true -> PurposeSliceCheck {
+                                        status: SUBJ_ERR_OCCURRENCE_MISMATCH,
+                                        next_cursor: edge_index
+                                    },
+                                false -> {
+                                    check_purpose_contiguous_loop(
+                                        edges,
+                                        end,
+                                        purpose,
+                                        expected_total,
+                                        edge_index + 1u64,
+                                        expected_index + 1u64,
+                                        remaining_steps - 1u64
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -269,48 +309,70 @@ machine has_dup_alias_inner(
     }
 }
 
-machine check_purpose_slice_loop(
+machine check_contiguous_aliases_unique(
     edges: @[SubjectEdgeRow; 32],
     start: u64,
-    end: u64,
-    purpose: u64,
-    expected_total: u64,
-    pos: u64,
-    expected_idx: u64,
-    fuel: u64
-) -> u64
-    terminates by fuel
-{
-    transition (fuel == 0u64) {
-        true -> SUBJ_ERR_OCCURRENCE_MISMATCH,
+    end: u64
+) -> bool {
+    transition (end <= start || start >= 32u64 || end > 32u64) {
+        true -> true,
         false -> {
-            transition (pos < end && pos < 32u64) {
+            let count: u64 = end - start;
+            transition (count <= 1u64) {
+                true -> true,
                 false -> {
-                    transition (expected_idx == expected_total) {
-                        true -> SUBJ_OK,
-                        false -> SUBJ_ERR_OCCURRENCE_MISMATCH
-                    }
-                },
-                true -> {
-                    let e: SubjectEdgeRow = edges[pos];
-                    transition (e.purpose != purpose) {
+                    transition (count == 2u64) {
                         true -> {
-                            check_purpose_slice_loop(edges, start, end, purpose, expected_total, pos + 1u64, expected_idx, fuel - 1u64)
-                        },
-                        false -> {
-                            transition (e.dependency_index != expected_idx || expected_idx >= 32u64) {
-                                true -> SUBJ_ERR_OCCURRENCE_MISMATCH,
-                                false -> {
-                                    transition (has_dup_alias_inner(edges, start, end, purpose, e.alias_id, pos + 1u64, 32u64)) {
-                                        true -> SUBJ_ERR_DUPLICATE_ALIAS,
-                                        false -> {
-                                            check_purpose_slice_loop(edges, start, end, purpose, expected_total, pos + 1u64, expected_idx + 1u64, fuel - 1u64)
-                                        }
-                                    }
-                                }
+                            let second_index: u64 = start + 1u64;
+                            transition (second_index < 32u64) {
+                                true -> {
+                                    edges[start].alias_id != edges[second_index].alias_id
+                                },
+                                false -> true
                             }
-                        }
+                        },
+                        false -> check_alias_pairs_outer(edges, start, end, start, 32u64)
                     }
+                }
+            }
+        }
+    }
+
+    machine check_alias_pairs_inner(
+        edges: @[SubjectEdgeRow; 32],
+        end: u64,
+        target_alias: u64,
+        scan_index: u64,
+        remaining_steps: u64
+    ) -> bool
+        terminates by remaining_steps
+    {
+        transition (remaining_steps == 0u64 || scan_index >= end || scan_index >= 32u64) {
+            true -> true,
+            false -> {
+                transition (edges[scan_index].alias_id == target_alias) {
+                    true -> false,
+                    false -> check_alias_pairs_inner(edges, end, target_alias, scan_index + 1u64, remaining_steps - 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_alias_pairs_outer(
+        edges: @[SubjectEdgeRow; 32],
+        start: u64,
+        end: u64,
+        outer_index: u64,
+        remaining_steps: u64
+    ) -> bool
+        terminates by remaining_steps
+    {
+        transition (remaining_steps == 0u64 || outer_index >= end || outer_index >= 32u64) {
+            true -> true,
+            false -> {
+                transition (check_alias_pairs_inner(edges, end, edges[outer_index].alias_id, outer_index + 1u64, 32u64)) {
+                    false -> false,
+                    true -> check_alias_pairs_outer(edges, start, end, outer_index + 1u64, remaining_steps - 1u64)
                 }
             }
         }
@@ -363,18 +425,192 @@ machine check_all_requesters_loop(
                 true -> {
                     let pkg: SubjectPackageRow = pkgs[pkg_idx];
                     let end: u64 = advance_requester_cursor(edges, edge_len, pkg.key_id, edge_cursor, 33u64);
-                    let r0: u64 = check_purpose_slice_loop(edges, edge_cursor, end, 0u64, pkg.product_authored_count, edge_cursor, 0u64, 33u64);
-                    transition (r0 != SUBJ_OK) {
-                        true -> r0,
+                    let prod: PurposeSliceCheck = check_purpose_contiguous_loop(edges, end, 0u64, pkg.product_authored_count, edge_cursor, 0u64, 33u64);
+                    transition (prod.status != SUBJ_OK) {
+                        true -> prod.status,
                         false -> {
-                            let r1: u64 = check_purpose_slice_loop(edges, edge_cursor, end, 1u64, pkg.build_authored_count, edge_cursor, 0u64, 33u64);
-                            transition (r1 != SUBJ_OK) {
-                                true -> r1,
+                            transition (!check_contiguous_aliases_unique(edges, edge_cursor, prod.next_cursor)) {
+                                true -> SUBJ_ERR_DUPLICATE_ALIAS,
                                 false -> {
-                                    check_all_requesters_loop(pkgs, pkg_len, edges, edge_len, pkg_idx + 1u64, end, fuel - 1u64)
+                                    let bld: PurposeSliceCheck = check_purpose_contiguous_loop(
+                                        edges,
+                                        end,
+                                        1u64,
+                                        pkg.build_authored_count,
+                                        prod.next_cursor,
+                                        0u64,
+                                        33u64
+                                    );
+                                    transition (bld.status != SUBJ_OK) {
+                                        true -> bld.status,
+                                        false -> {
+                                            transition (bld.next_cursor != end) {
+                                                true -> SUBJ_ERR_OCCURRENCE_MISMATCH,
+                                                false -> {
+                                                    transition (!check_contiguous_aliases_unique(edges, prod.next_cursor, bld.next_cursor)) {
+                                                        true -> SUBJ_ERR_DUPLICATE_ALIAS,
+                                                        false -> {
+                                                            check_all_requesters_loop(pkgs, pkg_len, edges, edge_len, pkg_idx + 1u64, end, fuel - 1u64)
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public const CAT_OK: u64 = 0u64;
+public const CAT_ERR_ORDER: u64 = 1u64;
+public const CAT_ERR_SUCCESSOR_CONFLICT: u64 = 2u64;
+public const CAT_ERR_PACKAGE_LIMIT: u64 = 3u64;
+public const CAT_ERR_REQUEST_LIMIT: u64 = 4u64;
+
+public data CatalogDependencyRow [copy] {
+    observer_id: u64;
+    has_preparation: bool;
+    preparation_ordinal: u64;
+    successor_id: u64;
+    purpose: u64;
+    ordinal: u64;
+    provider_packages: u64;
+    provider_requests: u64;
+}
+
+machine catalog_row_strictly_before(
+    left: CatalogDependencyRow,
+    right: CatalogDependencyRow
+) -> bool {
+    transition (left.observer_id != right.observer_id) {
+        true -> {
+            left.observer_id < right.observer_id
+        },
+        false -> {
+            transition (left.has_preparation != right.has_preparation) {
+                true -> !left.has_preparation,
+                false -> {
+                    transition (left.has_preparation && left.preparation_ordinal != right.preparation_ordinal) {
+                        true -> {
+                            left.preparation_ordinal < right.preparation_ordinal
+                        },
+                        false -> {
+                            transition (left.purpose != right.purpose) {
+                                true -> {
+                                    left.purpose < right.purpose
+                                },
+                                false -> {
+                                    left.ordinal < right.ordinal
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_catalog_rows_loop(
+    rows: @[CatalogDependencyRow; 8],
+    row_count: u64,
+    row_index: u64,
+    total_packages: u64,
+    total_requests: u64,
+    maximum_packages: u64,
+    maximum_requests: u64,
+    remaining_steps: u64
+) -> u64
+    terminates by remaining_steps
+{
+    transition (remaining_steps == 0u64 || row_index >= row_count || row_index >= 8u64) {
+        true -> CAT_OK,
+        false -> {
+            let row: CatalogDependencyRow = rows[row_index];
+            transition (maximum_packages > 1000000u64 || maximum_requests > 1000000u64) {
+                true -> CAT_ERR_PACKAGE_LIMIT,
+                false -> {
+                    transition (row.provider_packages >= maximum_packages || total_packages > maximum_packages - (row.provider_packages + 1u64)) {
+                        true -> CAT_ERR_PACKAGE_LIMIT,
+                        false -> {
+                            let next_packages: u64 = total_packages + row.provider_packages + 1u64;
+                            transition (row.provider_requests >= maximum_requests || total_requests > maximum_requests - (row.provider_requests + 1u64)) {
+                                true -> CAT_ERR_REQUEST_LIMIT,
+                                false -> {
+                                    let next_requests: u64 = total_requests + row.provider_requests + 1u64;
+                                    transition (row_index > 0u64) {
+                                        true -> {
+                                            let previous_index: u64 = row_index - 1u64;
+                                            let previous: CatalogDependencyRow = rows[previous_index];
+                                            transition (!catalog_row_strictly_before(previous, row)) {
+                                                true -> CAT_ERR_ORDER,
+                                                false -> {
+                                                    let same_stage: bool = previous.observer_id == row.observer_id && previous.has_preparation
+                                                        && row.has_preparation && previous.preparation_ordinal == row.preparation_ordinal;
+                                                    transition (same_stage && previous.successor_id != row.successor_id) {
+                                                        true -> CAT_ERR_SUCCESSOR_CONFLICT,
+                                                        false ->
+                                                            validate_catalog_rows_loop(
+                                                                rows,
+                                                                row_count,
+                                                                row_index + 1u64,
+                                                                next_packages,
+                                                                next_requests,
+                                                                maximum_packages,
+                                                                maximum_requests,
+                                                                remaining_steps - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        false ->
+                                            validate_catalog_rows_loop(
+                                                rows,
+                                                row_count,
+                                                row_index + 1u64,
+                                                next_packages,
+                                                next_requests,
+                                                maximum_packages,
+                                                maximum_requests,
+                                                remaining_steps - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `catalog.rs::validate` canonical coordinate order, preparation successor
+// consistency, and aggregate package/request limit checks.
+public machine validate_catalog_order_and_preparation(
+    rows: @[CatalogDependencyRow; 8],
+    row_count: u64,
+    subject_packages: u64,
+    subject_requests: u64,
+    maximum_packages: u64,
+    maximum_requests: u64
+) -> u64 {
+    transition (row_count == 0u64) {
+        true -> CAT_OK,
+        false -> {
+            transition (row_count > 8u64 || subject_packages > maximum_packages) {
+                true -> CAT_ERR_PACKAGE_LIMIT,
+                false -> {
+                    transition (subject_requests > maximum_requests) {
+                        true -> CAT_ERR_REQUEST_LIMIT,
+                        false -> validate_catalog_rows_loop(rows, row_count, 0u64, subject_packages, subject_requests, maximum_packages, maximum_requests, 8u64)
                     }
                 }
             }

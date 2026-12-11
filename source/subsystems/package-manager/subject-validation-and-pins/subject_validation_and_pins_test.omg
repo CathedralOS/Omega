@@ -338,6 +338,143 @@ public machine test_subject_order_and_alias_uniqueness()
         p0
     ];
     assert_true(|sv|::validate_subject_order_and_aliases(@pkgs_empty, 1u64, @edges_ok, 0u64, 16u64, 32u64) == |sv|::SUBJ_OK);
+
+    // 3+ aliases in one purpose exercises the multi-alias uniqueness loop cleanly.
+    let pkgs_three: [|sv|::SubjectPackageRow; 16] = [
+        |sv|::SubjectPackageRow {
+            key_id: 10u64,
+            product_authored_count: 3u64,
+            build_authored_count: 0u64
+        },
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0,
+        p0
+    ];
+    let edges_three_dup: [|sv|::SubjectEdgeRow; 32] = [
+        |sv|::SubjectEdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dependency_index: 0u64,
+            alias_id: 100u64
+        },
+        |sv|::SubjectEdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dependency_index: 1u64,
+            alias_id: 101u64
+        },
+        |sv|::SubjectEdgeRow {
+            requester_key: 10u64,
+            purpose: 0u64,
+            dependency_index: 2u64,
+            alias_id: 100u64
+        },
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0,
+        e0
+    ];
+    assert_true(|sv|::validate_subject_order_and_aliases(@pkgs_three, 1u64, @edges_three_dup, 3u64, 16u64, 32u64) == |sv|::SUBJ_ERR_DUPLICATE_ALIAS);
+
+    // Catalog dependency coordinate order, preparation successor consistency, and limits.
+    let empty_cat: |sv|::CatalogDependencyRow = |sv|::CatalogDependencyRow {
+        observer_id: 0u64,
+        has_preparation: false,
+        preparation_ordinal: 0u64,
+        successor_id: 0u64,
+        purpose: 0u64,
+        ordinal: 0u64,
+        provider_packages: 0u64,
+        provider_requests: 0u64
+    };
+    let cat_ok: [|sv|::CatalogDependencyRow; 8] = [
+        |sv|::CatalogDependencyRow {
+            observer_id: 1u64,
+            has_preparation: true,
+            preparation_ordinal: 0u64,
+            successor_id: 77u64,
+            purpose: 0u64,
+            ordinal: 0u64,
+            provider_packages: 1u64,
+            provider_requests: 0u64
+        },
+        |sv|::CatalogDependencyRow {
+            observer_id: 1u64,
+            has_preparation: true,
+            preparation_ordinal: 0u64,
+            successor_id: 77u64,
+            purpose: 0u64,
+            ordinal: 1u64,
+            provider_packages: 1u64,
+            provider_requests: 1u64
+        },
+        empty_cat,
+        empty_cat,
+        empty_cat,
+        empty_cat,
+        empty_cat,
+        empty_cat
+    ];
+    assert_true(|sv|::validate_catalog_order_and_preparation(@cat_ok, 2u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_OK);
+    assert_true(|sv|::validate_catalog_order_and_preparation(@cat_ok, 2u64, 1u64, 0u64, 4u64, 16u64) == |sv|::CAT_ERR_PACKAGE_LIMIT);
+
+    let cat_conflict: [|sv|::CatalogDependencyRow; 8] = [
+        cat_ok[0u64],
+        |sv|::CatalogDependencyRow {
+            observer_id: 1u64,
+            has_preparation: true,
+            preparation_ordinal: 0u64,
+            successor_id: 88u64,
+            purpose: 0u64,
+            ordinal: 1u64,
+            provider_packages: 1u64,
+            provider_requests: 1u64
+        },
+        empty_cat,
+        empty_cat,
+        empty_cat,
+        empty_cat,
+        empty_cat,
+        empty_cat
+    ];
+    assert_true(|sv|::validate_catalog_order_and_preparation(@cat_conflict, 2u64, 1u64, 0u64, 16u64, 16u64) == |sv|::CAT_ERR_SUCCESSOR_CONFLICT);
 }
 
 public machine test_git_pin_updates_and_exact_revision_policy()

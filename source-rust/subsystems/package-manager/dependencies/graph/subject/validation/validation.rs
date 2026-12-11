@@ -81,7 +81,6 @@ pub(super) fn validate_subject(
             "source-closure packages are not in strict canonical order",
         ));
     }
-    validate_source_identity(&root.selected, limits.maximum_identity_bytes)?;
     let root_index = ResolvedSourceIdentity::exact_index_in(packages, &root.selected)
         .ok_or_else(|| Error::new("root request selection is absent or resolution-mismatched"))?;
     for (source, navigation) in packages.iter().zip(navigations) {
@@ -92,8 +91,6 @@ pub(super) fn validate_subject(
     let mut last_requester: Option<usize> = None;
     let mut edge_targets = budget.reserve::<u32>(edges.len())?;
     for edge in edges {
-        validate_source_identity(&edge.selected, limits.maximum_identity_bytes)?;
-        validate_dependency_request(&edge.request, limits.maximum_request_bytes)?;
         let requester = match last_requester {
             Some(index) if packages[index].key() == &edge.requester => index,
             _ => {
@@ -159,7 +156,11 @@ pub(super) fn validate_subject(
         return walk::validate(packages.len(), &[], &edge_targets, root_index, budget);
     }
     let mut edge_ranges = budget.reserve::<(u32, u32)>(packages.len())?;
-    let mut aliases = budget.reserve::<&str>(max_purpose_aliases)?;
+    let mut aliases = if max_purpose_aliases > 2 {
+        budget.reserve::<&str>(max_purpose_aliases)?
+    } else {
+        Vec::new()
+    };
     let mut edge_cursor = 0usize;
     for (source, projection) in packages.iter().zip(projections) {
         let start = edge_cursor;
@@ -168,38 +169,51 @@ pub(super) fn validate_subject(
         }
         edge_ranges.push((start as u32, edge_cursor as u32));
         let selected = &edges[start..edge_cursor];
+        let mut purpose_cursor = 0usize;
         for purpose in DependencyPurpose::ALL {
             let authored_requests = projection.requests(purpose);
+            let purpose_start = purpose_cursor;
             let mut expected_index = 0usize;
-            aliases.clear();
-            for edge in selected.iter().filter(|edge| edge.purpose == purpose) {
-                if edge.dependency_index != expected_index {
+            while purpose_cursor < selected.len() && selected[purpose_cursor].purpose == purpose {
+                if selected[purpose_cursor].dependency_index != expected_index {
                     return Err(Error::new(
                         "dependency selections do not match the authored dependency list",
                     ));
                 }
                 expected_index += 1;
-                aliases.push(edge.alias.as_str());
+                purpose_cursor += 1;
             }
             if expected_index != authored_requests.len() {
                 return Err(Error::new(
                     "dependency selections do not match the authored dependency list",
                 ));
             }
-            if aliases.len() == 2 {
-                if aliases[0] == aliases[1] {
-                    return Err(Error::new(
-                        "dependency aliases are not unique within their requester and purpose",
-                    ));
+            let purpose_edges = &selected[purpose_start..purpose_cursor];
+            match purpose_edges {
+                [] | [_] => {}
+                [first, second] => {
+                    if first.alias == second.alias {
+                        return Err(Error::new(
+                            "dependency aliases are not unique within their requester and purpose",
+                        ));
+                    }
                 }
-            } else if aliases.len() > 2 {
-                aliases.sort_unstable();
-                if aliases.windows(2).any(|pair| pair[0] == pair[1]) {
-                    return Err(Error::new(
-                        "dependency aliases are not unique within their requester and purpose",
-                    ));
+                many => {
+                    aliases.clear();
+                    aliases.extend(many.iter().map(|edge| edge.alias.as_str()));
+                    aliases.sort_unstable();
+                    if aliases.windows(2).any(|pair| pair[0] == pair[1]) {
+                        return Err(Error::new(
+                            "dependency aliases are not unique within their requester and purpose",
+                        ));
+                    }
                 }
             }
+        }
+        if purpose_cursor != selected.len() {
+            return Err(Error::new(
+                "dependency selections do not match the authored dependency list",
+            ));
         }
     }
     walk::validate(
