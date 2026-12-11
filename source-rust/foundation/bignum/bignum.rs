@@ -35,22 +35,27 @@ pub struct BigInt {
 }
 
 impl BigInt {
+    #[inline]
     pub fn zero() -> Self {
         Self::default()
     }
 
+    #[inline]
     pub fn is_zero(&self) -> bool {
         self.magnitude.is_empty()
     }
 
+    #[inline]
     pub fn is_one(&self) -> bool {
         !self.negative && self.magnitude.as_slice() == [1]
     }
 
+    #[inline]
     pub fn is_negative(&self) -> bool {
         self.negative
     }
 
+    #[inline]
     pub fn magnitude_words(&self) -> &[u64] {
         &self.magnitude
     }
@@ -100,6 +105,7 @@ impl BigInt {
         .normalized()
     }
 
+    #[inline]
     pub fn from_u64(value: u64) -> Self {
         Self {
             negative: false,
@@ -107,6 +113,7 @@ impl BigInt {
         }
     }
 
+    #[inline]
     pub fn from_i64(value: i64) -> Self {
         let negative = value < 0;
         let magnitude = value.unsigned_abs();
@@ -120,6 +127,7 @@ impl BigInt {
         }
     }
 
+    #[inline]
     pub fn from_u128(value: u128) -> Self {
         let low = value as u64;
         let high = (value >> 64) as u64;
@@ -134,6 +142,7 @@ impl BigInt {
         }
     }
 
+    #[inline]
     pub fn from_i128(value: i128) -> Self {
         let mut result = Self::from_u128(value.unsigned_abs());
         result.negative = value < 0 && !result.is_zero();
@@ -1306,20 +1315,32 @@ const POW10_U64: [u64; 20] = [
     10_000_000_000_000_000_000,
 ];
 
-pub(crate) fn pow10(mut exponent: usize) -> BigInt {
+pub(crate) fn pow10(exponent: usize) -> BigInt {
     if let Some(&small) = POW10_U64.get(exponent) {
         return BigInt::from_u64(small);
     }
-    let mut result = BigInt::from_u64(1);
-    let mut base = BigInt::from_u64(10);
-    while exponent != 0 {
-        if exponent & 1 == 1 {
-            result = result.mul(&base);
+    if exponent <= 38 {
+        return BigInt::from_u128(u128::from(POW10_U64[19]) * u128::from(POW10_U64[exponent - 19]));
+    }
+    let mut blocks = exponent / 19;
+    let remainder = exponent % 19;
+    let mut result: Option<BigInt> = None;
+    let mut base = BigInt::from_u64(POW10_U64[19]);
+    while blocks != 0 {
+        if blocks & 1 == 1 {
+            result = Some(match result {
+                Some(acc) => acc.mul(&base),
+                None => base.clone(),
+            });
         }
-        exponent >>= 1;
-        if exponent != 0 {
+        blocks >>= 1;
+        if blocks != 0 {
             base = base.mul(&base);
         }
+    }
+    let mut result = result.expect("exponent >= 39 implies blocks >= 2");
+    if remainder != 0 {
+        mul_add_u64_in_place(&mut result.magnitude, POW10_U64[remainder], 0);
     }
     result
 }

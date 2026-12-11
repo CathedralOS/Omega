@@ -285,70 +285,113 @@ pub(super) fn div_rem_magnitudes(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>
         }
         _ => {}
     }
-    let mut quotient = vec![0u64; dividend.len() - divisor.len() + 1];
-    let mut remainder: Vec<u64> = Vec::with_capacity(divisor.len() + 1);
-    for (dividend_limb_index, &dividend_limb) in dividend.iter().enumerate().rev() {
-        let bit_count = if dividend_limb_index + 1 == dividend.len() {
-            64 - dividend_limb.leading_zeros() as usize
+    div_rem_knuth(dividend, divisor)
+}
+
+/// Knuth Algorithm D (TAOCP Vol. 2, 4.3.1) for base-2^64 multi-limb division.
+/// Requires `divisor.len() >= 2`, `dividend.len() >= divisor.len()`, and `divisor` canonical.
+fn div_rem_knuth(dividend: &[u64], divisor: &[u64]) -> (Vec<u64>, Vec<u64>) {
+    let n = divisor.len();
+    let m = dividend.len() - n;
+    let shift = divisor[n - 1].leading_zeros();
+
+    // D1. Normalize divisor so its leading bit is set (`v[n - 1] >= 2^63`),
+    // and shift dividend left by the same amount into `u` of length `m + n + 1`.
+    let mut v = Vec::with_capacity(n);
+    let mut u = Vec::with_capacity(m + n + 1);
+    if shift == 0 {
+        v.extend_from_slice(divisor);
+        u.extend_from_slice(dividend);
+        u.push(0);
+    } else {
+        let inv_shift = 64 - shift;
+        let mut carry = 0u64;
+        for &limb in divisor {
+            v.push((limb << shift) | carry);
+            carry = limb >> inv_shift;
+        }
+        carry = 0;
+        for &limb in dividend {
+            u.push((limb << shift) | carry);
+            carry = limb >> inv_shift;
+        }
+        u.push(carry);
+    }
+
+    let v_hi = v[n - 1];
+    let v_lo = v[n - 2];
+    let mut quotient = vec![0u64; m + 1];
+
+    // D2. Main loop over quotient limbs from most significant to least significant.
+    for j in (0..=m).rev() {
+        // D3. Estimate quotient limb `q_hat` using the top two limbs of the
+        // current dividend window divided by `v_hi`, then refine with `v_lo`.
+        let u_hi = u[j + n];
+        let u_mid = u[j + n - 1];
+        let u_lo = u[j + n - 2];
+
+        let (mut q_hat, mut r_hat) = if u_hi >= v_hi {
+            (u128::from(u64::MAX), u128::from(u_mid) + u128::from(v_hi))
         } else {
-            64
+            let top = (u128::from(u_hi) << 64) | u128::from(u_mid);
+            (top / u128::from(v_hi), top % u128::from(v_hi))
         };
-        for bit_index in (0..bit_count).rev() {
-            shift_left_one_in_place(&mut remainder);
-            if (dividend_limb >> bit_index) & 1 == 1 {
-                if remainder.is_empty() {
-                    remainder.push(1);
-                } else {
-                    remainder[0] |= 1;
+
+        while r_hat < (1u128 << 64) && q_hat * u128::from(v_lo) > ((r_hat << 64) | u128::from(u_lo))
+        {
+            q_hat -= 1;
+            r_hat += u128::from(v_hi);
+        }
+
+        // D4. Multiply and subtract `u[j..=j + n] -= q_digit * v`.
+        let mut q_digit = q_hat as u64;
+        if q_digit != 0 {
+            let mut borrow = 0u128;
+            for i in 0..n {
+                let prod = u128::from(q_digit) * u128::from(v[i]) + borrow;
+                let (diff, underflow) = u[j + i].overflowing_sub(prod as u64);
+                u[j + i] = diff;
+                borrow = (prod >> 64) + u128::from(underflow);
+            }
+            debug_assert!(borrow <= u128::from(u64::MAX));
+            let (diff, underflow) = u[j + n].overflowing_sub(borrow as u64);
+            u[j + n] = diff;
+
+            // D6. Add back if `q_digit` overestimated by 1 (occurs with probability <= 2 / 2^64).
+            if underflow {
+                q_digit -= 1;
+                let mut carry = 0u64;
+                for i in 0..n {
+                    let (sum, carry_v) = u[j + i].overflowing_add(v[i]);
+                    let (sum, carry_c) = sum.overflowing_add(carry);
+                    u[j + i] = sum;
+                    carry = u64::from(carry_v) + u64::from(carry_c);
                 }
+                u[j + n] = u[j + n].wrapping_add(carry);
             }
-            if cmp_magnitudes(&remainder, divisor) != Ordering::Less {
-                sub_magnitudes_in_place(&mut remainder, divisor);
-                quotient[dividend_limb_index] |= 1 << bit_index;
-            }
+        }
+
+        // D5. Store quotient limb.
+        quotient[j] = q_digit;
+    }
+
+    // D8. Unnormalize remainder (`u[..n] >> shift`) and strip trailing zero limbs.
+    u.truncate(n);
+    if shift != 0 {
+        let inv_shift = 64 - shift;
+        for i in 0..n {
+            let low = u[i] >> shift;
+            let high = u.get(i + 1).copied().unwrap_or(0) << inv_shift;
+            u[i] = low | high;
         }
     }
     while quotient.last() == Some(&0) {
         quotient.pop();
     }
-    (quotient, remainder)
-}
-
-fn shift_left_one_in_place(magnitude: &mut Vec<u64>) {
-    let mut carry = 0u64;
-    for limb in magnitude.iter_mut() {
-        let next_carry = *limb >> 63;
-        *limb = (*limb << 1) | carry;
-        carry = next_carry;
+    while u.last() == Some(&0) {
+        u.pop();
     }
-    if carry != 0 {
-        magnitude.push(carry);
-    }
-}
-
-fn sub_magnitudes_in_place(original_limbs: &mut Vec<u64>, subtracted_limbs: &[u64]) {
-    debug_assert!(cmp_magnitudes(original_limbs, subtracted_limbs) != Ordering::Less);
-    let mut borrow = 0u64;
-    for (original_limb, &subtracted_limb) in original_limbs[..subtracted_limbs.len()]
-        .iter_mut()
-        .zip(subtracted_limbs)
-    {
-        let (difference, borrow_underflow) = original_limb.overflowing_sub(borrow);
-        let (difference, limb_underflow) = difference.overflowing_sub(subtracted_limb);
-        borrow = u64::from(borrow_underflow) + u64::from(limb_underflow);
-        *original_limb = difference;
-    }
-    for limb in &mut original_limbs[subtracted_limbs.len()..] {
-        if borrow == 0 {
-            break;
-        }
-        let (difference, underflow) = limb.overflowing_sub(borrow);
-        borrow = u64::from(underflow);
-        *limb = difference;
-    }
-    while original_limbs.last() == Some(&0) {
-        original_limbs.pop();
-    }
+    (quotient, u)
 }
 
 pub(super) fn divide_by_limb(dividend_limbs: &[u64], divisor_limb: u64) -> (Vec<u64>, u64) {

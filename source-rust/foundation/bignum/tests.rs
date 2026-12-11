@@ -521,3 +521,81 @@ fn multi_limb_tail_propagation_shifts_pow10_and_same_den_rationals() {
     let neg_zero_prod = BigRational::signed_zero(true).mul(&q1);
     assert!(neg_zero_prod.is_zero() && neg_zero_prod.is_negative());
 }
+
+#[test]
+fn knuth_multi_limb_division_handles_add_back_q_hat_saturation_and_grid() {
+    // 1. Trigger Knuth Algorithm D step D6 (add-back): v = [B-1, 0, B/2] (shift=0),
+    // u = (B-1)*v - 2 has q_hat = B-1 with r_hat = 0 and v_lo = 0, so D3 does not
+    // decrement q_hat and D4 underflows by 2, exercising D6 add-back.
+    let v_addback = BigInt::from_canonical_words(false, vec![u64::MAX, 0, 1u64 << 63]).unwrap();
+    let u_addback = v_addback
+        .mul(&BigInt::from_u64(u64::MAX))
+        .sub(&BigInt::from_u64(2));
+    let (q, r) = u_addback.div_rem(&v_addback).unwrap();
+    assert_eq!(q, BigInt::from_u64(u64::MAX - 1));
+    assert_eq!(r, v_addback.sub(&BigInt::from_u64(2)));
+    assert_eq!(q.mul(&v_addback).add(&r), u_addback);
+
+    // 2. Trigger u_hi == v_hi (q_hat saturates to u64::MAX) both with shift=0 and shift>0.
+    for divisor_limbs in [
+        vec![1, u64::MAX, 1u64 << 63],
+        vec![u64::MAX, u64::MAX, 1],
+        vec![0, 0, 1u64 << 63],
+        vec![0x1234, 0x5678, 0x9abc, 1],
+    ] {
+        let divisor = BigInt::from_canonical_words(false, divisor_limbs).unwrap();
+        let dividend = divisor
+            .shl_bits(64)
+            .sub(&BigInt::from_u64(1))
+            .add(&BigInt::from_u64(0));
+        let (q, r) = dividend.div_rem(&divisor).unwrap();
+        assert_eq!(q.mul(&divisor).add(&r), dividend);
+        assert!(r < divisor);
+    }
+
+    // 3. Deterministic multi-limb grid across shift=0..63, 2..6 divisor limbs, 2..10 dividend limbs.
+    let mut seed = 0x517c_c1b7_2722_0a95u64;
+    let mut next_u64 = || {
+        seed = seed
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        seed ^ (seed >> 29)
+    };
+    for case_index in 0..400usize {
+        let divisor_len = 2 + (case_index % 5);
+        let dividend_len = divisor_len + (case_index % 6);
+        let mut divisor_limbs = Vec::with_capacity(divisor_len);
+        for _ in 0..divisor_len - 1 {
+            divisor_limbs.push(next_u64());
+        }
+        let top_shift = (case_index % 64) as u32;
+        let top_limb = (next_u64() >> top_shift).max(1);
+        divisor_limbs.push(top_limb);
+
+        let mut dividend_limbs = Vec::with_capacity(dividend_len);
+        for _ in 0..dividend_len - 1 {
+            dividend_limbs.push(next_u64());
+        }
+        dividend_limbs.push(next_u64().max(1));
+
+        let (q_limbs, r_limbs) = div_rem_magnitudes(&dividend_limbs, &divisor_limbs);
+        assert_ne!(q_limbs.last(), Some(&0));
+        assert_ne!(r_limbs.last(), Some(&0));
+        let dividend = BigInt::from_canonical_words(false, dividend_limbs).unwrap();
+        let divisor = BigInt::from_canonical_words(false, divisor_limbs).unwrap();
+        let q = BigInt::from_canonical_words(false, q_limbs).unwrap();
+        let r = BigInt::from_canonical_words(false, r_limbs).unwrap();
+        assert_eq!(q.mul(&divisor).add(&r), dividend, "case {case_index}");
+        assert!(r < divisor, "case {case_index} remainder not smaller");
+    }
+
+    // 4. Verify pow10 across the u64 (0..=19), u128 (20..=38), and multi-block (>= 39) boundaries.
+    let mut expected = BigInt::from_u64(1);
+    let ten = BigInt::from_u64(10);
+    for exp in 0..=85 {
+        assert_eq!(super::pow10(exp), expected, "pow10({exp})");
+        expected = expected.mul(&ten);
+    }
+    let pow308 = super::pow10(308);
+    assert_eq!(pow308.to_string(), format!("1{}", "0".repeat(308)));
+}
