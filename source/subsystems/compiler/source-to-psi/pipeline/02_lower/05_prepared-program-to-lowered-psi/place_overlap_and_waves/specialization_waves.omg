@@ -1,0 +1,196 @@
+// Stage 05 specialization wave partitioning, polymorphic callback merging, and boundary publication gating.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/declare/{specializations.rs,boundaries.rs}.
+
+public const BOUNDARY_GATE_SKIP_EMPTY: u32 = 0u32;
+public const BOUNDARY_GATE_PUBLISH: u32 = 1u32;
+public const BOUNDARY_GATE_CONFLICT_ALREADY_PUBLISHED: u32 = 2u32;
+
+public const MERGE_STATUS_NO_INSTANCES: u32 = 0u32;
+public const MERGE_STATUS_OK: u32 = 1u32;
+public const MERGE_STATUS_COMMITMENT_MISMATCH: u32 = 2u32;
+
+public data SpecializationWaveEntry [copy] {
+    owner_machine: u32;
+    has_polymorphic_template_parameter: bool;
+}
+
+public data WavePartitionCounts [copy] {
+    direct_count: u32;
+    polymorphic_count: u32;
+}
+
+public data PolymorphicInstanceEffects [copy] {
+    template_commitment_hash: u64;
+    may_suspend: bool;
+    may_block: bool;
+    may_crash_trap: bool;
+    may_crash_typed: bool;
+    terminates: bool;
+    writes_are_empty: bool;
+}
+
+public data MergedPolymorphicEffects [copy] {
+    status: u32;
+    template_commitment_hash: u64;
+    may_suspend: bool;
+    may_block: bool;
+    may_crash_trap: bool;
+    may_crash_typed: bool;
+    terminates: bool;
+    all_writes_empty: bool;
+}
+
+// Gate boundary publication: refuse competing publications first, then skip
+// identity-table teardown/rebuild completely when zero boundary rows exist.
+public machine classify_boundary_publish_gate(
+    existing_published_count: u32,
+    pending_row_count: u32
+) -> u32 {
+    match existing_published_count > 0u32 {
+        true -> BOUNDARY_GATE_CONFLICT_ALREADY_PUBLISHED,
+        false ->
+            match pending_row_count == 0u32 {
+                true -> BOUNDARY_GATE_SKIP_EMPTY,
+                false -> BOUNDARY_GATE_PUBLISH
+            }
+    }
+}
+
+// Partition prepared specialization applications into direct-wave owners and
+// polymorphic-wave owners while preserving input order.
+public machine partition_specialization_waves(
+    entries: @[SpecializationWaveEntry],
+    direct_owners: @mutable [u32],
+    polymorphic_owners: @mutable [u32]
+) -> WavePartitionCounts
+    terminates?
+{
+    scan_entries(entries, 0u64, direct_owners, 0u64, polymorphic_owners, 0u64)
+
+    machine clamp_u64_to_u32(
+        value: u64
+    ) -> u32 {
+        match value <= 4294967295u64 {
+            true -> value as u32,
+            false -> 4294967295u32
+        }
+    }
+
+    machine scan_entries(
+        entries: @[SpecializationWaveEntry],
+        entry_index: u64,
+        direct_owners: @mutable [u32],
+        direct_count: u64,
+        polymorphic_owners: @mutable [u32],
+        polymorphic_count: u64
+    ) -> WavePartitionCounts
+        terminates?
+    {
+        transition entry_index >= entries.length {
+            true -> WavePartitionCounts {
+                    direct_count: clamp_u64_to_u32(direct_count),
+                    polymorphic_count: clamp_u64_to_u32(polymorphic_count)
+                },
+            false -> {
+                let entry: SpecializationWaveEntry = entries[entry_index];
+                match entry.has_polymorphic_template_parameter {
+                    false -> {
+                        transition direct_count >= direct_owners.length {
+                            true -> scan_entries(entries, entry_index +% 1u64, direct_owners, direct_count, polymorphic_owners, polymorphic_count),
+                            false -> {
+                                direct_owners[direct_count] = entry.owner_machine;
+                                scan_entries(entries, entry_index +% 1u64, direct_owners, direct_count +% 1u64, polymorphic_owners, polymorphic_count)
+                            }
+                        }
+                    },
+                    true -> {
+                        transition polymorphic_count >= polymorphic_owners.length {
+                            true -> scan_entries(entries, entry_index +% 1u64, direct_owners, direct_count, polymorphic_owners, polymorphic_count),
+                            false -> {
+                                polymorphic_owners[polymorphic_count] = entry.owner_machine;
+                                scan_entries(entries, entry_index +% 1u64, direct_owners, direct_count, polymorphic_owners, polymorphic_count +% 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Join effect summaries across all closed instances of a polymorphic callback
+// schema, verifying they agree on their template commitment hash.
+public machine merge_polymorphic_instance_effects(
+    instances: @[PolymorphicInstanceEffects]
+) -> MergedPolymorphicEffects
+    terminates?
+{
+    transition instances.length == 0u64 {
+        true ->
+            MergedPolymorphicEffects {
+                status: MERGE_STATUS_NO_INSTANCES,
+                template_commitment_hash: 0u64,
+                may_suspend: false,
+                may_block: false,
+                may_crash_trap: false,
+                may_crash_typed: false,
+                terminates: false,
+                all_writes_empty: false
+            },
+        false -> {
+            let first: PolymorphicInstanceEffects = instances[0u64];
+            let initial: MergedPolymorphicEffects = MergedPolymorphicEffects {
+                status: MERGE_STATUS_OK,
+                template_commitment_hash: first.template_commitment_hash,
+                may_suspend: first.may_suspend,
+                may_block: first.may_block,
+                may_crash_trap: first.may_crash_trap,
+                may_crash_typed: first.may_crash_typed,
+                terminates: first.terminates,
+                all_writes_empty: first.writes_are_empty
+            };
+            fold_instances(instances, 1u64, initial)
+        }
+    }
+
+    machine fold_instances(
+        instances: @[PolymorphicInstanceEffects],
+        instance_index: u64,
+        accumulated: MergedPolymorphicEffects
+    ) -> MergedPolymorphicEffects
+        terminates?
+    {
+        transition instance_index >= instances.length {
+            true -> accumulated,
+            false -> {
+                let current: PolymorphicInstanceEffects = instances[instance_index];
+                match current.template_commitment_hash != accumulated.template_commitment_hash {
+                    true ->
+                        MergedPolymorphicEffects {
+                            status: MERGE_STATUS_COMMITMENT_MISMATCH,
+                            template_commitment_hash: 0u64,
+                            may_suspend: false,
+                            may_block: false,
+                            may_crash_trap: false,
+                            may_crash_typed: false,
+                            terminates: false,
+                            all_writes_empty: false
+                        },
+                    false -> {
+                        let next_summary: MergedPolymorphicEffects = MergedPolymorphicEffects {
+                            status: MERGE_STATUS_OK,
+                            template_commitment_hash: accumulated.template_commitment_hash,
+                            may_suspend: accumulated.may_suspend || current.may_suspend,
+                            may_block: accumulated.may_block || current.may_block,
+                            may_crash_trap: accumulated.may_crash_trap || current.may_crash_trap,
+                            may_crash_typed: accumulated.may_crash_typed || current.may_crash_typed,
+                            terminates: accumulated.terminates && current.terminates,
+                            all_writes_empty: accumulated.all_writes_empty && current.writes_are_empty
+                        };
+                        fold_instances(instances, instance_index +% 1u64, next_summary)
+                    }
+                }
+            }
+        }
+    }
+}

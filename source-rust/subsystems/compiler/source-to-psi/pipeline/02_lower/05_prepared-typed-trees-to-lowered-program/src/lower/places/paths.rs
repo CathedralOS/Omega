@@ -210,18 +210,40 @@ impl<'a> Lowering<'a> {
         }
     }
 
+    /// The root storage place of `place`, without allocating a path vector.
+    fn root_of(&self, mut place: ExactPlaceId) -> Checked<PlaceId> {
+        loop {
+            let row = self
+                .tables
+                .places
+                .get(place)
+                .ok_or_else(|| self.internal("an exact place has no row"))?;
+            match row.origin {
+                PlaceOrigin::Root(root) => return Ok(root),
+                PlaceOrigin::Projection { parent, .. } => place = parent,
+            }
+        }
+    }
+
     /// Whether a write to `place` may change `subject`, by the checker's own
     /// relation: distinct roots are distinct storage, and beneath one root
     /// `place_paths::may_overlap` decides.
     pub(super) fn may_touch(&self, subject: ExactPlaceId, place: ExactPlaceId) -> Checked<bool> {
-        let (subject_root, subject_path) = self.lineage(subject)?;
-        let (root, path) = self.lineage(place)?;
-        Ok(subject_root == root
-            && terminal_semantics::storage::place_paths::may_overlap(
-                &Default::default(),
-                &subject_path,
-                &path,
-            ))
+        let subject_root = self.root_of(subject)?;
+        let root = self.root_of(place)?;
+        if subject_root != root {
+            return Ok(false);
+        }
+        if subject == place {
+            return Ok(true);
+        }
+        let (_, subject_path) = self.lineage(subject)?;
+        let (_, path) = self.lineage(place)?;
+        Ok(terminal_semantics::storage::place_paths::may_overlap(
+            &Default::default(),
+            &subject_path,
+            &path,
+        ))
     }
 
     /// Register a demanded scalar leaf. Logical identities are allocated in

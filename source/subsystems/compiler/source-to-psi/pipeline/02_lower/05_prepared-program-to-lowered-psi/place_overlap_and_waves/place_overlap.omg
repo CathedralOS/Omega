@@ -1,0 +1,214 @@
+// Stage 05 zero-allocation root-place fast check, path overlap, and dispatch payload invalidation.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/lower/places/paths.rs.
+
+public const PLACE_ABSENT: u32 = 4294967295u32;
+
+public const SEGMENT_KIND_FIELD: u32 = 0u32;
+public const SEGMENT_KIND_CASE: u32 = 1u32;
+public const SEGMENT_KIND_FIXED_INDEX: u32 = 2u32;
+public const SEGMENT_KIND_DYNAMIC_INDEX: u32 = 3u32;
+
+public data ExactPlaceNode [copy] {
+    is_root: bool;
+    root_identifier: u32;
+    parent_place: u32;
+    segment_kind: u32;
+    segment_value: u32;
+}
+
+public data ActiveDispatchSelection [copy] {
+    subject_place: u32;
+    payload_parameter_count: u32;
+}
+
+// Chase parent links without allocating any path buffer to obtain the root
+// storage identifier of `place_handle`, or `PLACE_ABSENT` on invalid handles.
+public machine root_place_of(
+    places: @[ExactPlaceNode],
+    place_handle: u32
+) -> u32
+    terminates?
+{
+    walk_to_root(places, place_handle, 64u32)
+
+    machine walk_to_root(
+        places: @[ExactPlaceNode],
+        current_place: u32,
+        remaining_steps: u32
+    ) -> u32
+        terminates?
+    {
+        let slot: u64 = current_place as u64;
+        transition remaining_steps == 0u32 || current_place == PLACE_ABSENT || slot >= places.length {
+            true -> PLACE_ABSENT,
+            false -> {
+                let node: ExactPlaceNode = places[slot];
+                match node.is_root {
+                    true -> node.root_identifier,
+                    false -> walk_to_root(places, node.parent_place, remaining_steps - 1u32)
+                }
+            }
+        }
+    }
+}
+
+// Decide whether writing `written_place` may affect `subject_place`:
+// 1. Different roots -> immediately false with zero path collection.
+// 2. Identical place handle -> immediately true with zero path collection.
+// 3. Same root -> collect both root-first paths into fixed stack buffers and
+//    compare segment-by-segment (distinct field/case/fixed-index segments are
+//    disjoint; dynamic indices conservatively overlap).
+public machine places_may_touch(
+    places: @[ExactPlaceNode],
+    subject_place: u32,
+    written_place: u32
+) -> bool
+    terminates?
+{
+    let subject_root: u32 = root_place_of(places, subject_place);
+    let written_root: u32 = root_place_of(places, written_place);
+    match subject_root == PLACE_ABSENT || written_root == PLACE_ABSENT || subject_root != written_root {
+        true -> false,
+        false ->
+            match subject_place == written_place {
+                true -> true,
+                false -> {
+                    mutable subject_kinds: [u32; 16];
+                    mutable subject_values: [u32; 16];
+                    mutable written_kinds: [u32; 16];
+                    mutable written_values: [u32; 16];
+                    let subject_depth: u64 = collect_lineage_reversed(
+                        places,
+                        subject_place,
+                        @mutable subject_kinds[..],
+                        @mutable subject_values[..],
+                        0u64,
+                        16u32
+                    );
+                    let written_depth: u64 = collect_lineage_reversed(
+                        places,
+                        written_place,
+                        @mutable written_kinds[..],
+                        @mutable written_values[..],
+                        0u64,
+                        16u32
+                    );
+                    compare_from_root(@subject_kinds[..], @subject_values[..], subject_depth, @written_kinds[..], @written_values[..], written_depth)
+                }
+            }
+    }
+
+    machine collect_lineage_reversed(
+        places: @[ExactPlaceNode],
+        current_place: u32,
+        kinds_buffer: @mutable [u32],
+        values_buffer: @mutable [u32],
+        depth: u64,
+        remaining_steps: u32
+    ) -> u64
+        terminates?
+    {
+        let slot: u64 = current_place as u64;
+        transition remaining_steps == 0u32 || current_place == PLACE_ABSENT || slot >= places.length || depth >= kinds_buffer.length || depth >= values_buffer.length {
+            true -> depth,
+            false -> {
+                let node: ExactPlaceNode = places[slot];
+                match node.is_root {
+                    true -> depth,
+                    false -> {
+                        kinds_buffer[depth] = node.segment_kind;
+                        values_buffer[depth] = node.segment_value;
+                        collect_lineage_reversed(places, node.parent_place, kinds_buffer, values_buffer, depth +% 1u64, remaining_steps - 1u32)
+                    }
+                }
+            }
+        }
+    }
+
+    machine segments_may_overlap(
+        left_kind: u32,
+        left_value: u32,
+        right_kind: u32,
+        right_value: u32
+    ) -> bool {
+        match left_kind == SEGMENT_KIND_DYNAMIC_INDEX || right_kind == SEGMENT_KIND_DYNAMIC_INDEX {
+            true -> true,
+            false -> left_kind == right_kind && left_value == right_value
+        }
+    }
+
+    // Reversed buffers store root's direct child at `depth - 1` down to leaf at `0`.
+    machine compare_from_root(
+        subject_kinds: @[u32],
+        subject_values: @[u32],
+        subject_remaining: u64,
+        written_kinds: @[u32],
+        written_values: @[u32],
+        written_remaining: u64
+    ) -> bool
+        terminates?
+    {
+        transition subject_remaining == 0u64 || written_remaining == 0u64 {
+            true -> true,
+            false -> {
+                let subject_slot: u64 = subject_remaining - 1u64;
+                let written_slot: u64 = written_remaining - 1u64;
+                transition subject_slot >= subject_kinds.length || subject_slot >= subject_values.length || written_slot >= written_kinds.length
+                        || written_slot >= written_values.length {
+                    true -> true,
+                    false ->
+                        match segments_may_overlap(
+                                subject_kinds[subject_slot],
+                                subject_values[subject_slot],
+                                written_kinds[written_slot],
+                                written_values[written_slot]
+                            ) {
+                            false -> false,
+                            true -> compare_from_root(subject_kinds, subject_values, subject_slot, written_kinds, written_values, written_slot)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Clear cached payload parameter counts on every active dispatch whose subject
+// place may overlap `written_place`, returning how many dispatches were cleared.
+public machine invalidate_touched_dispatches(
+    places: @[ExactPlaceNode],
+    selections: @mutable [ActiveDispatchSelection],
+    written_place: u32
+) -> u32
+    terminates?
+{
+    scan_selections(places, selections, written_place, 0u64, 0u32)
+
+    machine scan_selections(
+        places: @[ExactPlaceNode],
+        selections: @mutable [ActiveDispatchSelection],
+        written_place: u32,
+        selection_index: u64,
+        cleared_count: u32
+    ) -> u32
+        terminates?
+    {
+        transition selection_index >= selections.length {
+            true -> cleared_count,
+            false -> {
+                let current: ActiveDispatchSelection = selections[selection_index];
+                let should_clear: bool = current.payload_parameter_count > 0u32 && places_may_touch(places, current.subject_place, written_place);
+                let next_cleared: u32 = match should_clear {
+                    true -> {
+                        selections[selection_index] = ActiveDispatchSelection {
+                            subject_place: current.subject_place,
+                            payload_parameter_count: 0u32
+                        };
+                        cleared_count +% 1u32
+                    },
+                    false -> cleared_count
+                };
+                scan_selections(places, selections, written_place, selection_index +% 1u64, next_cleared)
+            }
+        }
+    }
+}
