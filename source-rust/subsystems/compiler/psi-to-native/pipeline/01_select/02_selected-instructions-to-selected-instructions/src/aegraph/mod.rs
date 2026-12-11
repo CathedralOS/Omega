@@ -9,7 +9,7 @@
     64-bit scalar expression regions separated by barriers (memory accesses,
     calls, branches, traps, flag-defining/flag-reading ops, multi-def or
     fixed/tied operand instructions, and boundary settlements).
-  - Tries folding the preceding region's final pure producer into its consumers
+  - With `region-lookback`, tries folding the preceding region's final pure producer into its consumers
     across independent loads and address operations (`visibility.rs`). The
     intervening instructions never enter the graph.
   - Builds a flat-arena acyclic e-graph (`egraph.rs`), seeds Stage-03
@@ -450,7 +450,8 @@ pub(crate) fn optimize_function_aegraph_with_model(
                 #[cfg(feature = "dag-profile")]
                 true,
             );
-            if !region_has_select
+            if cfg!(feature = "region-lookback")
+                && !region_has_select
                 && let Some(position) = visibility::foldable_tail(
                     &function.blocks[block_idx].instructions,
                     previous_end,
@@ -3953,7 +3954,7 @@ mod tests {
     }
 
     #[test]
-    fn aegraph_folds_an_independent_shift_but_preserves_a_load_address() {
+    fn aegraph_only_folds_a_shift_across_an_independent_load_with_lookback() {
         let target = NativeTarget::macos_arm64();
         let env = baseline_target_register_environment(target).unwrap();
         let keys = env.selected_keys();
@@ -4013,7 +4014,7 @@ mod tests {
                 build_single_block_fn(target, 1, 3, body, VirtualRegisterId(3));
             optimize_function_aegraph(&mut function, &environment, &keys, class, None);
             let output = &function.blocks[0].instructions;
-            if load_base == 0 {
+            if load_base == 0 && cfg!(feature = "region-lookback") {
                 assert_eq!(output.len(), 2);
                 assert_eq!(output[0], load);
                 assert_eq!(

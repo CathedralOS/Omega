@@ -205,38 +205,70 @@ fn fixture(
 
 #[test]
 fn paired_inputs_preserve_the_separator_and_pass_verification() {
+    fn separators(function: &SelectedFunction) -> Vec<SelectedInstruction> {
+        function.blocks[0]
+            .instructions
+            .iter()
+            .filter(|instruction| {
+                matches!(
+                    instruction.kind,
+                    Load64 { .. }
+                        | LoadIndexed { .. }
+                        | AddressOffset { .. }
+                        | BitwiseXorI64Immediate { .. }
+                )
+            })
+            .cloned()
+            .collect()
+    }
     for target in [NativeTarget::windows_x64(), NativeTarget::macos_arm64()] {
         for shape in shapes(target) {
             for separated in [false, true] {
                 let (mut function, environment, keys, class) = fixture(target, shape, separated);
                 selected_instructions::verify_selected_function_invariants(&function).unwrap();
+                let original = separators(&function);
                 optimize_function_aegraph(&mut function, &environment, &keys, class, None);
                 selected_instructions::verify_selected_function_invariants(&function).unwrap();
-                let instructions = &function.blocks[0].instructions;
-                let count = |predicate: fn(&SelectedInstructionKind) -> bool| {
-                    instructions
-                        .iter()
-                        .filter(|instruction| predicate(&instruction.kind))
-                        .count()
-                };
-                assert_eq!(
-                    count(|kind| matches!(kind, Load64 { .. })),
-                    usize::from(!matches!(shape, Shape::Immediate))
-                );
-                assert_eq!(
-                    count(|kind| matches!(kind, LoadIndexed { .. })),
-                    2 * usize::from(matches!(shape, Shape::Indexed))
-                );
-                assert_eq!(
-                    count(|kind| matches!(kind, AddressOffset { .. })),
-                    usize::from(matches!(shape, Shape::Mix { .. }))
-                );
-                assert_eq!(
-                    count(|kind| matches!(kind, BitwiseXorI64Immediate { .. })),
-                    usize::from(matches!(shape, Shape::Immediate))
-                );
+                assert_eq!(separators(&function), original);
+                let count = function.blocks[0].instructions.len();
+                let extra = usize::from(separated && !cfg!(feature = "region-lookback"));
+                match shape {
+                    Shape::Shift | Shape::Copies => assert_eq!(count, 2 + extra),
+                    Shape::Indexed => assert_eq!(count, 5 + extra),
+                    Shape::Mix { .. } | Shape::Immediate => {}
+                }
             }
         }
+    }
+}
+
+#[test]
+fn a_use_beyond_the_consumer_region_keeps_the_shared_definition() {
+    for target in [NativeTarget::windows_x64(), NativeTarget::macos_arm64()] {
+        let environment = baseline_target_register_environment(target).unwrap();
+        let mut body = Fixture {
+            environment: &environment,
+            keys: environment.selected_keys(),
+            instructions: Vec::new(),
+        };
+        let offset = body.scale(LEFT);
+        let first = body.load(ADDRESS);
+        let sum = body.add(first, offset);
+        let second = body.load(RIGHT);
+        let end = body.add(second, offset);
+        let result = body.xor(sum, end);
+        let (mut function, environment, keys, class) = super::tests::build_single_block_fn(
+            target,
+            PARAMETERS,
+            body.instructions.len() as u32,
+            body.instructions,
+            VirtualRegisterId(result),
+        );
+        let original = function.blocks[0].instructions.clone();
+        optimize_function_aegraph(&mut function, &environment, &keys, class, None);
+        selected_instructions::verify_selected_function_invariants(&function).unwrap();
+        // Both later adds still depend on this first instruction.
+        assert_eq!(function.blocks[0].instructions, original);
     }
 }
 
