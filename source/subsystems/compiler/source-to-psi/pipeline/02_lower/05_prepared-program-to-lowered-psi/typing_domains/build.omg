@@ -1,0 +1,8 @@
+use typing_domains_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_typing_domains" };
+    _ = builder.tests.group::<|test|::Stage05TypingDomainsTests::run>();
+}

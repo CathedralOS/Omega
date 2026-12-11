@@ -1,0 +1,248 @@
+// Stage 05 rigid type-parameter storage carriers, logical parameter matching, and bindings.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/generics/type_parameters.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+
+public const KIND_TYPE: u64 = 0u64;
+public const KIND_CONST: u64 = 1u64;
+public const KIND_VALUE_SORT: u64 = 2u64;
+public const KIND_OTHER: u64 = 3u64;
+
+public const VAL_SCALAR: u64 = 0u64;
+public const VAL_RECORD: u64 = 1u64;
+public const VAL_RIGID: u64 = 2u64;
+
+public const NO_RIGID: u64 = 18446744073709551615u64;
+
+public data ParameterStorageSlot [copy] {
+    occupied: bool;
+    rigid_ordinal: u64;
+    declaration_symbol: u64;
+    storage_id: u64;
+    identity_tag: u64;
+    multiplicity: u64;
+}
+
+public data ParamAllocInput [copy] {
+    is_named_ref: bool;
+    symbol_valid: bool;
+    symbol: u64;
+    rigid_ordinal: u64;
+    has_declaring_binder: bool;
+    param_kind: u64;
+    is_mathematical: bool;
+    identity_tag: u64;
+    multiplicity: u64;
+    next_storage_id: u64;
+}
+
+public data ParamAllocResult [copy] {
+    status: u64;
+    storage_id: u64;
+    reused: bool;
+    new_rigid_count: u64;
+}
+
+public data ValueTypeTag [copy] {
+    kind: u64;
+    id: u64;
+    qual_is_none: bool;
+}
+
+public data RecordShapeTag [copy] {
+    is_type_parameter: bool;
+    rigid_ordinal: u64;
+    stored_identity_tag: u64;
+}
+
+public data LogicalParamLookup [copy] {
+    rigid_ordinal: u64;
+    skipped_record_probe: bool;
+}
+
+public machine can_check_implementation_parameter(
+    param_kind: u64,
+    has_default_bounds: bool,
+    const_carrier_supported: bool,
+    is_reflection_callable_info: bool
+) -> bool {
+    match param_kind == KIND_TYPE {
+        true -> true,
+        false -> param_kind == KIND_CONST && has_default_bounds && (const_carrier_supported || is_reflection_callable_info)
+    }
+}
+
+public machine allocate_parameter_storage(
+    slots: @mutable [ParameterStorageSlot],
+    rigid_count: u64,
+    input: ParamAllocInput
+) -> ParamAllocResult {
+    match !input.is_named_ref || !input.symbol_valid || input.rigid_ordinal >= slots.length {
+        true -> ParamAllocResult {
+                status: STATUS_FOREIGN_IDENTITY,
+                storage_id: 0u64,
+                reused: false,
+                new_rigid_count: rigid_count
+            },
+        false -> {
+            let existing: ParameterStorageSlot = slots[input.rigid_ordinal];
+            match existing.occupied {
+                true ->
+                    match existing.declaration_symbol != input.symbol {
+                        true -> ParamAllocResult {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                storage_id: 0u64,
+                                reused: false,
+                                new_rigid_count: rigid_count
+                            },
+                        false -> ParamAllocResult {
+                                status: STATUS_OK,
+                                storage_id: existing.storage_id,
+                                reused: true,
+                                new_rigid_count: rigid_count
+                            }
+                    },
+                false -> {
+                    let kind_ok: bool = input.param_kind == KIND_TYPE || (input.is_mathematical && input.param_kind == KIND_VALUE_SORT);
+                    match !input.has_declaring_binder || !kind_ok || input.identity_tag == 0u64 || rigid_count >= 18446744073709551615u64 {
+                        true -> ParamAllocResult {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                storage_id: 0u64,
+                                reused: false,
+                                new_rigid_count: rigid_count
+                            },
+                        false -> {
+                            slots[input.rigid_ordinal] = ParameterStorageSlot {
+                                occupied: true,
+                                rigid_ordinal: input.rigid_ordinal,
+                                declaration_symbol: input.symbol,
+                                storage_id: input.next_storage_id,
+                                identity_tag: input.identity_tag,
+                                multiplicity: input.multiplicity
+                            };
+                            ParamAllocResult {
+                                status: STATUS_OK,
+                                storage_id: input.next_storage_id,
+                                reused: false,
+                                new_rigid_count: rigid_count + 1u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `Program::logical_parameter`.
+// Fast path: when `rigid_count == 0`, no `StorageShape::TypeParameter` record exists,
+// so `VAL_RECORD` skips the record-table probe in O(1).
+public machine logical_parameter_of(
+    value: ValueTypeTag,
+    rigid_count: u64,
+    records: @[RecordShapeTag]
+) -> LogicalParamLookup {
+    match value.kind == VAL_RIGID {
+        true -> LogicalParamLookup { rigid_ordinal: value.id, skipped_record_probe: true },
+        false ->
+            match value.kind == VAL_RECORD && value.qual_is_none {
+                false -> LogicalParamLookup { rigid_ordinal: NO_RIGID, skipped_record_probe: true },
+                true ->
+                    match rigid_count == 0u64 {
+                        true -> LogicalParamLookup { rigid_ordinal: NO_RIGID, skipped_record_probe: true },
+                        false ->
+                            match value.id < records.length && records[value.id].is_type_parameter {
+                                true -> LogicalParamLookup {
+                                        rigid_ordinal: records[value.id].rigid_ordinal,
+                                        skipped_record_probe: false
+                                    },
+                                false -> LogicalParamLookup { rigid_ordinal: NO_RIGID, skipped_record_probe: false }
+                            }
+                    }
+            }
+    }
+}
+
+machine same_type_arguments_loop(
+    left: @[ValueTypeTag],
+    right: @[ValueTypeTag],
+    rigid_count: u64,
+    records: @[RecordShapeTag],
+    pos: u64
+) -> bool
+    requires pos <= left.length
+    requires left.length == right.length
+    terminates by left.length - pos
+{
+    match pos >= left.length {
+        true -> true,
+        false -> {
+            let l: ValueTypeTag = left[pos];
+            let r: ValueTypeTag = right[pos];
+            let exact: bool = l.kind == r.kind && l.id == r.id && l.qual_is_none == r.qual_is_none;
+            match exact {
+                true -> same_type_arguments_loop(left, right, rigid_count, records, pos + 1u64),
+                false -> {
+                    let lp: LogicalParamLookup = logical_parameter_of(l, rigid_count, records);
+                    let rp: LogicalParamLookup = logical_parameter_of(r, rigid_count, records);
+                    match lp.rigid_ordinal != NO_RIGID && lp.rigid_ordinal == rp.rigid_ordinal {
+                        true -> same_type_arguments_loop(left, right, rigid_count, records, pos + 1u64),
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine same_type_arguments(
+    left: @[ValueTypeTag],
+    right: @[ValueTypeTag],
+    rigid_count: u64,
+    records: @[RecordShapeTag]
+) -> bool {
+    match left.length != right.length {
+        true -> false,
+        false -> same_type_arguments_loop(left, right, rigid_count, records, 0u64)
+    }
+}
+
+// Mirrors `Program::generic_storage_bindings`: verifies each registered parameter's storage
+// row exists and reuses its stored identity directly without recomputing qualified text.
+machine verify_storage_bindings_loop(
+    slots: @[ParameterStorageSlot],
+    records: @[RecordShapeTag],
+    pos: u64,
+    emitted: u64
+) -> u64
+    requires pos <= slots.length
+    requires emitted <= pos
+    terminates by slots.length - pos
+{
+    match pos >= slots.length {
+        true -> STATUS_OK,
+        false -> {
+            let s: ParameterStorageSlot = slots[pos];
+            match !s.occupied {
+                true -> verify_storage_bindings_loop(slots, records, pos + 1u64, emitted),
+                false ->
+                    match s.storage_id < records.length && records[s.storage_id].stored_identity_tag == s.identity_tag {
+                        false -> STATUS_FOREIGN_IDENTITY,
+                        true -> verify_storage_bindings_loop(slots, records, pos + 1u64, emitted + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine verify_generic_storage_bindings(
+    slots: @[ParameterStorageSlot],
+    rigid_count: u64,
+    records: @[RecordShapeTag]
+) -> u64 {
+    match rigid_count == 0u64 {
+        true -> STATUS_OK,
+        false -> verify_storage_bindings_loop(slots, records, 0u64, 0u64)
+    }
+}
