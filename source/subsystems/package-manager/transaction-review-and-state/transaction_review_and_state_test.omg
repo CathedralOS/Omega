@@ -1,3 +1,4 @@
+use publication_journal.omg as pjournal;
 use transaction_review_and_state.omg as trs;
 
 public trait TransactionReviewAndStateTests {
@@ -10,6 +11,7 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
+    ensures actual == expected
 {
     transition (actual == expected) {
         true -> {
@@ -25,6 +27,7 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
+    ensures actual == expected
 {
     transition (actual == expected) {
         true -> {
@@ -173,4 +176,150 @@ public machine test_old_source_recovery_routing()
         recovered_matches_expected: false
     });
     assert_eq_u64(local_miss.status, |trs|::ERR_BASELINE_UNAVAILABLE);
+}
+
+public machine test_publication_journal_zero_copy_roundtrip_and_refusals()
+    satisfies TransactionReviewAndStateTests::run
+    crashes? Trap
+{
+    let digest_hex: [u8; 64] = [
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8,
+        97u8,
+        48u8
+    ];
+    let before_build: [u8; 4] = [98u8, 49u8, 46u8, 111u8];
+    let after_build: [u8; 5] = [98u8, 50u8, 46u8, 111u8, 33u8];
+    let before_lock: [u8; 3] = [108u8, 49u8, 10u8];
+    let after_lock: [u8; 6] = [108u8, 50u8, 45u8, 111u8, 107u8, 10u8];
+    mutable encoded_buf: [u8; 512];
+
+    // 1. Install with absent before-lock round-trips zero-copy
+    let encoded_install: |pjournal|::JournalEncodeResult = |pjournal|::encode_publication_journal(
+        |pjournal|::COMMAND_INSTALL,
+        @digest_hex[..],
+        @before_build[..],
+        @after_build[..],
+        false,
+        @before_lock[..],
+        @after_lock[..],
+        1024u64,
+        512u64,
+        @mutable encoded_buf[..]
+    );
+    assert_eq_u64(encoded_install.status, |pjournal|::JOURNAL_OK);
+    let install_len: u64 = encoded_install.bytes_written;
+    assert_eq_bool(install_len > 0u64 && install_len <= 512u64, true);
+    let recovered_install: |pjournal|::RecoveredJournalView = |pjournal|::recover_publication_journal(@encoded_buf[0u64..install_len], 1024u64, 512u64);
+    assert_eq_u64(recovered_install.status, |pjournal|::JOURNAL_OK);
+    assert_eq_bool(recovered_install.command_kind == |pjournal|::COMMAND_INSTALL, true);
+    assert_eq_u64(recovered_install.before_build.length, 4u64);
+    assert_eq_u64(recovered_install.after_build.length, 5u64);
+    assert_eq_bool(recovered_install.has_before_lock, false);
+    assert_eq_u64(recovered_install.after_lock.length, 6u64);
+
+    // 2. Update with present before-lock round-trips zero-copy
+    let encoded_update: |pjournal|::JournalEncodeResult = |pjournal|::encode_publication_journal(
+        |pjournal|::COMMAND_UPDATE,
+        @digest_hex[..],
+        @before_build[..],
+        @after_build[..],
+        true,
+        @before_lock[..],
+        @after_lock[..],
+        1024u64,
+        512u64,
+        @mutable encoded_buf[..]
+    );
+    assert_eq_u64(encoded_update.status, |pjournal|::JOURNAL_OK);
+    let update_len: u64 = encoded_update.bytes_written;
+    assert_eq_bool(update_len > 0u64 && update_len < 512u64, true);
+    let recovered_update: |pjournal|::RecoveredJournalView = |pjournal|::recover_publication_journal(@encoded_buf[0u64..update_len], 1024u64, 512u64);
+    assert_eq_u64(recovered_update.status, |pjournal|::JOURNAL_OK);
+    assert_eq_bool(recovered_update.command_kind == |pjournal|::COMMAND_UPDATE, true);
+    assert_eq_bool(recovered_update.has_before_lock, true);
+    assert_eq_u64(recovered_update.before_lock.length, 3u64);
+    assert_eq_bool(recovered_update.before_lock.offset < 512u64, true);
+    assert_eq_bool(encoded_buf[recovered_update.before_lock.offset] == 108u8, true);
+
+    // 3. Trailing byte rejected
+    encoded_buf[update_len] = 120u8;
+    let trailing: |pjournal|::RecoveredJournalView = |pjournal|::recover_publication_journal(@encoded_buf[0u64..(update_len + 1u64)], 1024u64, 512u64);
+    assert_eq_u64(trailing.status, |pjournal|::JOURNAL_ERR_TRAILING_BYTES);
+
+    // 4. Byte limit enforced on both journal total and per-file payload
+    let too_small_journal: |pjournal|::RecoveredJournalView = |pjournal|::recover_publication_journal(
+        @encoded_buf[0u64..update_len],
+        1024u64,
+        update_len - 1u64
+    );
+    assert_eq_u64(too_small_journal.status, |pjournal|::JOURNAL_ERR_BYTE_LIMIT);
+    let too_small_file: |pjournal|::RecoveredJournalView = |pjournal|::recover_publication_journal(@encoded_buf[0u64..update_len], 4u64, 512u64);
+    assert_eq_u64(too_small_file.status, |pjournal|::JOURNAL_ERR_BYTE_LIMIT);
+
+    // 5. Corrupted uppercase hex digest byte rejected
+    assert_eq_bool(recovered_update.digest_offset < 512u64, true);
+    encoded_buf[recovered_update.digest_offset] = 65u8;
+    let bad_hex: |pjournal|::RecoveredJournalView = |pjournal|::recover_publication_journal(@encoded_buf[0u64..update_len], 1024u64, 512u64);
+    assert_eq_u64(bad_hex.status, |pjournal|::JOURNAL_ERR_INVALID_DIGEST);
 }

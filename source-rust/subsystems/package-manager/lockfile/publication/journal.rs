@@ -1,5 +1,5 @@
 // Length-framed commit-intent journal (`PackageFileJournal`) for `build.omg` and `omega.lock` before/after byte pairs.
-// Each present row is `name length\n`, `length` raw bytes, and `\n` (only `before-lock` may be `before-lock absent\n`), and recovery validates the complete envelope before allocating any owned field vectors.
+// Each present row is `name length\n`, `length` raw bytes, and `\n` (only `before-lock` may be `before-lock absent\n`), and recovery validates the complete envelope zero-copy directly against the input buffer.
 
 use super::{PackagePublicationError, PackagePublicationLimits};
 
@@ -23,24 +23,24 @@ const ABSENT: &[u8] = b"absent\n";
 const DECIMAL_CAPACITY: usize = usize::MAX.ilog10() as usize + 1;
 
 #[derive(Debug, PartialEq, Eq)]
-pub(super) struct PackageFileJournal {
+pub(super) struct PackageFileJournal<'a> {
     pub proposal: ReviewedProposal,
-    pub before_build: Vec<u8>,
-    pub after_build: Vec<u8>,
-    pub before_lock: Option<Vec<u8>>,
-    pub after_lock: Vec<u8>,
+    pub before_build: &'a [u8],
+    pub after_build: &'a [u8],
+    pub before_lock: Option<&'a [u8]>,
+    pub after_lock: &'a [u8],
 }
 
-impl PackageFileJournal {
+impl<'a> PackageFileJournal<'a> {
     pub(super) fn encode(
         &self,
         limits: PackagePublicationLimits,
     ) -> Result<Vec<u8>, PackagePublicationError> {
         let rows = [
-            (BEFORE_BUILD, Some(self.before_build.as_slice())),
-            (AFTER_BUILD, Some(self.after_build.as_slice())),
-            (BEFORE_LOCK, self.before_lock.as_deref()),
-            (AFTER_LOCK, Some(self.after_lock.as_slice())),
+            (BEFORE_BUILD, Some(self.before_build)),
+            (AFTER_BUILD, Some(self.after_build)),
+            (BEFORE_LOCK, self.before_lock),
+            (AFTER_LOCK, Some(self.after_lock)),
         ];
         let command = match self.proposal.kind {
             PackageCommandKind::Install => INSTALL,
@@ -90,7 +90,7 @@ impl PackageFileJournal {
     }
 
     pub(super) fn recover(
-        bytes: &[u8],
+        bytes: &'a [u8],
         limits: PackagePublicationLimits,
     ) -> Result<Self, PackagePublicationError> {
         if bytes.len() > limits.maximum_journal_bytes {
@@ -99,8 +99,8 @@ impl PackageFileJournal {
         let mut remaining = bytes
             .strip_prefix(HEADER)
             .ok_or(PackagePublicationError::InvalidJournal("invalid header"))?;
-        let kind = if remaining.starts_with(INSTALL) {
-            consume(&mut remaining, INSTALL)?;
+        let kind = if let Some(rest) = remaining.strip_prefix(INSTALL) {
+            remaining = rest;
             PackageCommandKind::Install
         } else {
             consume(&mut remaining, UPDATE)?;
@@ -131,10 +131,10 @@ impl PackageFileJournal {
 
         Ok(Self {
             proposal,
-            before_build: copy_payload(before_build)?,
-            after_build: copy_payload(after_build)?,
-            before_lock: before_lock.map(copy_payload).transpose()?,
-            after_lock: copy_payload(after_lock)?,
+            before_build,
+            after_build,
+            before_lock,
+            after_lock,
         })
     }
 }
@@ -182,19 +182,21 @@ fn read_payload<'a>(
         PackagePublicationError::InvalidJournal("missing length terminator"),
     )?;
     let digits = &remaining[..end];
-    if digits.is_empty()
-        || (digits.len() > 1 && digits[0] == b'0')
-        || !digits.iter().all(u8::is_ascii_digit)
-    {
+    if digits.is_empty() || (digits.len() > 1 && digits[0] == b'0') {
         return Err(PackagePublicationError::InvalidJournal(
             "noncanonical length",
         ));
     }
     let mut length = 0usize;
-    for digit in digits {
+    for &digit in digits {
+        if !digit.is_ascii_digit() {
+            return Err(PackagePublicationError::InvalidJournal(
+                "noncanonical length",
+            ));
+        }
         length = length
             .checked_mul(10)
-            .and_then(|length| length.checked_add(usize::from(*digit - b'0')))
+            .and_then(|length| length.checked_add(usize::from(digit - b'0')))
             .ok_or(PackagePublicationError::InvalidJournal("length overflow"))?;
     }
     if length > limits.maximum_file_bytes {
@@ -210,9 +212,46 @@ fn read_payload<'a>(
     Ok(payload)
 }
 
-fn copy_payload(payload: &[u8]) -> Result<Vec<u8>, PackagePublicationError> {
-    let mut bytes = Vec::new();
-    crate::reserve!(bytes, payload.len(), PackagePublicationError);
-    bytes.extend_from_slice(payload);
-    Ok(bytes)
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn journal_encodes_and_recovers_zero_copy_with_and_without_before_lock() {
+        let limits = PackagePublicationLimits::default();
+        let install_journal = PackageFileJournal {
+            proposal: ReviewedProposal {
+                kind: PackageCommandKind::Install,
+                digest: [0x5a; 32],
+            },
+            before_build: b"old build",
+            after_build: b"new build",
+            before_lock: None,
+            after_lock: b"new lock",
+        };
+        let encoded_install = install_journal.encode(limits).unwrap();
+        let recovered_install = PackageFileJournal::recover(&encoded_install, limits).unwrap();
+        assert_eq!(recovered_install, install_journal);
+
+        let update_journal = PackageFileJournal {
+            proposal: ReviewedProposal {
+                kind: PackageCommandKind::Update,
+                digest: [0xa5; 32],
+            },
+            before_build: b"build v1",
+            after_build: b"build v2",
+            before_lock: Some(b"lock v1"),
+            after_lock: b"lock v2",
+        };
+        let encoded_update = update_journal.encode(limits).unwrap();
+        let recovered_update = PackageFileJournal::recover(&encoded_update, limits).unwrap();
+        assert_eq!(recovered_update, update_journal);
+
+        let mut trailing = encoded_update.clone();
+        trailing.push(b'x');
+        assert!(matches!(
+            PackageFileJournal::recover(&trailing, limits),
+            Err(PackagePublicationError::InvalidJournal("trailing bytes"))
+        ));
+    }
 }
