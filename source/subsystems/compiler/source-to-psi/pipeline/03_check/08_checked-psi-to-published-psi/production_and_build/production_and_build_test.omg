@@ -1,0 +1,581 @@
+use production_verification.omg;
+use build_custody.omg;
+
+public trait Stage08ProductionAndBuildTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_invocation_site_and_portable_custody()
+    satisfies Stage08ProductionAndBuildTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_custody: |production_verification|::ProducedProgramCustody = |production_verification|::ProducedProgramCustody {
+        artifact_custody_identity: 9001u64,
+        has_source_selections: true,
+        selections_custody_identity: 9001u64,
+        has_evidence_seals: true
+    };
+    assert_equal_u32(|production_verification|::verify_portable_publication_custody(ok_custody), |production_verification|::PRODUCTION_OK);
+
+    let foreign_custody: |production_verification|::ProducedProgramCustody = |production_verification|::ProducedProgramCustody {
+        artifact_custody_identity: 9001u64,
+        has_source_selections: true,
+        selections_custody_identity: 9002u64,
+        has_evidence_seals: true
+    };
+    assert_equal_u32(
+        |production_verification|::verify_portable_publication_custody(foreign_custody),
+        |production_verification|::PRODUCTION_ERR_CUSTODY_MISMATCH
+    );
+
+    let request: |production_verification|::SourceInvocationRequest = |production_verification|::SourceInvocationRequest {
+        source_owner_id: 100u64,
+        request_program_identity: 200u64,
+        entry_machine_id: 7u32,
+        target_machine_symbol: 41u32,
+        requester_symbol: 12u32,
+        call_expression_id: 55u32,
+        call_expression_valid: true,
+        all_applications_valid: true,
+        call_target_symbol: 41u32,
+        call_target_holding_machine_symbol: 41u32,
+        callable_declaration_kind: |production_verification|::CALLABLE_KIND_SIGNATURE,
+        static_argument_role: |production_verification|::STATIC_ARGUMENT_ROLE_VALUE_DEPENDENCY,
+        expected_machine_callable_identity: 777u64,
+        expected_requirement_callable_identity: 888u64
+    };
+    let context: |production_verification|::AcceptedInvocationContext = |production_verification|::AcceptedInvocationContext {
+        source_owner_id: 100u64,
+        source_identity: 200u64,
+        is_invocation: true,
+        source_records_digest: 300u64,
+        program_records_digest: 300u64,
+        module_digest: 400u64,
+        program_module_digest: 400u64,
+        has_invocation_scope: true,
+        has_evidence_seals: true,
+        caller_symbol: 19u32,
+        caller_symbol_present: true,
+        caller_is_entry: true,
+        caller_generated_from: 12u32,
+        caller_state_count: 1u32,
+        caller_return_call_expression_id: 55u32,
+        caller_has_return_transition: true,
+        requester_symbol_valid: true,
+        target_machine_symbol_present: true
+    };
+
+    mutable call_sites: [|production_verification|::SourceCallSiteRow; 2];
+    call_sites[0u64] = |production_verification|::SourceCallSiteRow {
+        owner_symbol: 19u32,
+        call_expression_id: 55u32,
+        source_member_symbol: 19u32,
+        emitted_machine_id: 7u32,
+        emitted_site_id: 3u32
+    };
+    call_sites[1u64] = |production_verification|::SourceCallSiteRow {
+        owner_symbol: 99u32,
+        call_expression_id: 55u32,
+        source_member_symbol: 99u32,
+        emitted_machine_id: 8u32,
+        emitted_site_id: 4u32
+    };
+
+    mutable emitted_rows: [|production_verification|::EmittedModuleInvocationRow; 1];
+    emitted_rows[0u64] = |production_verification|::EmittedModuleInvocationRow {
+        caller_machine_id: 7u32,
+        site_id: 3u32,
+        callee_callable_identity: 777u64,
+        has_required_contract: true,
+        contract_callable_identity: 888u64,
+        contract_has_selected_application: true
+    };
+
+    let selected_result: |production_verification|::InvocationAuthenticationResult = |production_verification|::authenticate_source_invocation(
+        request,
+        context,
+        @call_sites[..],
+        @emitted_rows[..]
+    );
+    assert_equal_u32(selected_result.status, |production_verification|::PRODUCTION_OK);
+    assert_true(selected_result.has_emitted_call_site);
+    assert_equal_u32(selected_result.emitted_site_id, 3u32);
+
+    // Direct call replaced by selected contract must be refused.
+    mutable direct_request: |production_verification|::SourceInvocationRequest = request;
+    direct_request.callable_declaration_kind = |production_verification|::CALLABLE_KIND_MACHINE;
+    let direct_refused: |production_verification|::InvocationAuthenticationResult = |production_verification|::authenticate_source_invocation(
+        direct_request,
+        context,
+        @call_sites[..],
+        @emitted_rows[..]
+    );
+    assert_equal_u32(direct_refused.status, |production_verification|::PRODUCTION_ERR_DIRECT_REPLACED_BY_SELECTED);
+
+    // Duplicate emitted sites for the same caller/call must be refused.
+    call_sites[1u64] = call_sites[0u64];
+    let duplicate_refused: |production_verification|::InvocationAuthenticationResult = |production_verification|::authenticate_source_invocation(
+        request,
+        context,
+        @call_sites[..],
+        @emitted_rows[..]
+    );
+    assert_equal_u32(duplicate_refused.status, |production_verification|::PRODUCTION_ERR_MULTIPLE_CALL_SITES);
+
+    // Declaration-description fallback without emitted call site must succeed when role & target match.
+    mutable empty_sites: [|production_verification|::SourceCallSiteRow; 1];
+    empty_sites[0u64] = |production_verification|::SourceCallSiteRow {
+        owner_symbol: 99u32,
+        call_expression_id: 1u32,
+        source_member_symbol: 99u32,
+        emitted_machine_id: 8u32,
+        emitted_site_id: 4u32
+    };
+    mutable description_request: |production_verification|::SourceInvocationRequest = request;
+    description_request.static_argument_role = |production_verification|::STATIC_ARGUMENT_ROLE_DECLARATION_DESCRIPTION;
+    let description_ok: |production_verification|::InvocationAuthenticationResult = |production_verification|::authenticate_source_invocation(
+        description_request,
+        context,
+        @empty_sites[..],
+        @emitted_rows[..]
+    );
+    assert_equal_u32(description_ok.status, |production_verification|::PRODUCTION_OK);
+    assert_true(description_ok.has_emitted_call_site == false);
+}
+
+public machine test_generic_service_reach_and_boundary_requirements()
+    satisfies Stage08ProductionAndBuildTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable required_machines: [u32; 3];
+    required_machines[0u64] = 20u32;
+    required_machines[1u64] = 21u32;
+    required_machines[2u64] = 22u32;
+
+    mutable reach_params: [|production_verification|::StaticReachParameterRow; 3];
+    reach_params[0u64] = |production_verification|::StaticReachParameterRow {
+        owner_machine_id: 5u32,
+        requirement_machine_id: 20u32,
+        parameter_position: 2u32,
+        binder_symbol: 100u32,
+        is_direct_machine_parameter: true,
+        direct_callback_has_applied_arguments: false
+    };
+    reach_params[1u64] = |production_verification|::StaticReachParameterRow {
+        owner_machine_id: 5u32,
+        requirement_machine_id: 21u32,
+        parameter_position: 0u32,
+        binder_symbol: 101u32,
+        is_direct_machine_parameter: true,
+        direct_callback_has_applied_arguments: false
+    };
+    reach_params[2u64] = |production_verification|::StaticReachParameterRow {
+        owner_machine_id: 5u32,
+        requirement_machine_id: 22u32,
+        parameter_position: 1u32,
+        binder_symbol: 102u32,
+        is_direct_machine_parameter: false,
+        direct_callback_has_applied_arguments: false
+    };
+
+    mutable member_instances: [|production_verification|::StaticSchemaMemberInstanceRow; 1];
+    member_instances[0u64] = |production_verification|::StaticSchemaMemberInstanceRow {
+        parameter_symbol: 102u32,
+        instance_machine_id: 22u32,
+        declaring_trait_symbol: 300u32,
+        requirement_symbol: 301u32,
+        member_application_identity: 5555u64,
+        member_signature_symbol: 301u32,
+        instance_signature_symbol: 302u32,
+        has_symbolic_value_arguments: false,
+        has_closed_application: true,
+        applied_template_symbol: 301u32,
+        applied_declaring_trait_symbol: 300u32,
+        applied_trait_identity: 5555u64,
+        applied_argument_count: 2u32
+    };
+
+    mutable direct_out: [u32; 4];
+    mutable members_out: [|production_verification|::GenericReachMemberResult; 4];
+    let reach_result: |production_verification|::GenericReachResolutionResult = |production_verification|::resolve_generic_service_reach(
+        5u32,
+        @required_machines[..],
+        @reach_params[..],
+        @member_instances[..],
+        @mutable direct_out[..],
+        @mutable members_out[..]
+    );
+    assert_equal_u32(reach_result.status, |production_verification|::PRODUCTION_OK);
+    assert_equal_u64(reach_result.direct_parameter_count, 2u64);
+    assert_equal_u32(direct_out[0u64], 0u32);
+    assert_equal_u32(direct_out[1u64], 2u32);
+    assert_equal_u64(reach_result.member_count, 1u64);
+    assert_equal_u32(members_out[0u64].requirement_symbol, 301u32);
+    assert_equal_u32(members_out[0u64].applied_argument_count, 2u32);
+
+    // Boundary requirements: skip compiler primitive & generated accessor (via bitmap), collect operator + trait.
+    mutable boundary_rows: [|production_verification|::BoundaryDeclarationRow; 4];
+    boundary_rows[0u64] = |production_verification|::BoundaryDeclarationRow {
+        boundary_id: 0u32,
+        source_symbol: 10u32,
+        source_kind: |production_verification|::BOUNDARY_SOURCE_PRIMITIVE,
+        is_direct_compiler_primitive: true,
+        primitive_callable_valid: true,
+        slot_owner_symbol: 10u32,
+        slot_owner_is_boundary: false,
+        has_closed_application: false,
+        application_template_symbol: |production_verification|::ABSENT_INDEX,
+        receiving_trait_identity: 0u64,
+        callable_identity: 0u64
+    };
+    boundary_rows[1u64] = |production_verification|::BoundaryDeclarationRow {
+        boundary_id: 1u32,
+        source_symbol: 11u32,
+        source_kind: |production_verification|::BOUNDARY_SOURCE_TRAIT_REQUIREMENT,
+        is_direct_compiler_primitive: false,
+        primitive_callable_valid: true,
+        slot_owner_symbol: 50u32,
+        slot_owner_is_boundary: false,
+        has_closed_application: false,
+        application_template_symbol: |production_verification|::ABSENT_INDEX,
+        receiving_trait_identity: 0u64,
+        callable_identity: 0u64
+    };
+    boundary_rows[2u64] = |production_verification|::BoundaryDeclarationRow {
+        boundary_id: 2u32,
+        source_symbol: 12u32,
+        source_kind: |production_verification|::BOUNDARY_SOURCE_OPERATOR,
+        is_direct_compiler_primitive: false,
+        primitive_callable_valid: true,
+        slot_owner_symbol: 12u32,
+        slot_owner_is_boundary: true,
+        has_closed_application: false,
+        application_template_symbol: |production_verification|::ABSENT_INDEX,
+        receiving_trait_identity: 0u64,
+        callable_identity: 0u64
+    };
+    boundary_rows[3u64] = |production_verification|::BoundaryDeclarationRow {
+        boundary_id: 3u32,
+        source_symbol: 13u32,
+        source_kind: |production_verification|::BOUNDARY_SOURCE_TRAIT_REQUIREMENT,
+        is_direct_compiler_primitive: false,
+        primitive_callable_valid: true,
+        slot_owner_symbol: 70u32,
+        slot_owner_is_boundary: true,
+        has_closed_application: true,
+        application_template_symbol: 71u32,
+        receiving_trait_identity: 8001u64,
+        callable_identity: 8002u64
+    };
+
+    // Mark boundary_id = 1 as a generated accessor in the dense bitmap.
+    mutable accessor_bitmap: [u64; 1];
+    accessor_bitmap[0u64] = 2u64;
+    mutable declared_out: [|production_verification|::DeclaredBoundaryRequirementRow; 4];
+    let collection_result: |production_verification|::BoundaryRequirementCollectionResult = |production_verification|::collect_declared_boundary_requirements(
+        4u64,
+        @boundary_rows[..],
+        @accessor_bitmap[..],
+        @mutable declared_out[..]
+    );
+    assert_equal_u32(collection_result.status, |production_verification|::PRODUCTION_OK);
+    assert_equal_u64(collection_result.declared_count, 2u64);
+    assert_equal_u32(declared_out[0u64].boundary_id, 2u32);
+    assert_equal_u32(declared_out[0u64].slot_symbol, 12u32);
+    assert_equal_u32(declared_out[1u64].boundary_id, 3u32);
+    assert_equal_u32(declared_out[1u64].slot_symbol, 70u32);
+    assert_true(declared_out[1u64].has_application);
+    assert_equal_u64(declared_out[1u64].callable_identity, 8002u64);
+
+    // Count mismatch must refuse.
+    let mismatch_result: |production_verification|::BoundaryRequirementCollectionResult = |production_verification|::collect_declared_boundary_requirements(
+        3u64,
+        @boundary_rows[..],
+        @accessor_bitmap[..],
+        @mutable declared_out[..]
+    );
+    assert_equal_u32(mismatch_result.status, |production_verification|::PRODUCTION_ERR_BOUNDARY_COUNT_MISMATCH);
+}
+
+public machine test_requirement_review_unsafe_services_and_build_backing()
+    satisfies Stage08ProductionAndBuildTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable reviews: [|production_verification|::RequirementReviewRow; 3];
+    reviews[0u64] = |production_verification|::RequirementReviewRow {
+        declaration_arena_index: 5u32,
+        declaration_generation: 1u32,
+        metadata_digest: 444u64
+    };
+    reviews[1u64] = |production_verification|::RequirementReviewRow {
+        declaration_arena_index: 5u32,
+        declaration_generation: 1u32,
+        metadata_digest: 444u64
+    };
+    reviews[2u64] = |production_verification|::RequirementReviewRow {
+        declaration_arena_index: 9u32,
+        declaration_generation: 2u32,
+        metadata_digest: 999u64
+    };
+
+    let agreed: |production_verification|::RequirementReviewResult = |production_verification|::verify_requirement_review(true, 5u32, 1u32, @reviews[..]);
+    assert_equal_u32(agreed.status, |production_verification|::PRODUCTION_OK);
+    assert_equal_u64(agreed.metadata_digest, 444u64);
+
+    // Competing duplicate reading must refuse.
+    reviews[1u64].metadata_digest = 445u64;
+    let competing: |production_verification|::RequirementReviewResult = |production_verification|::verify_requirement_review(true, 5u32, 1u32, @reviews[..]);
+    assert_equal_u32(competing.status, |production_verification|::PRODUCTION_ERR_REVIEW_COMPETING);
+
+    // Unsafe services dense indexing and sorted lookup.
+    mutable unsafe_identities: [|production_verification|::UnsafeServiceIdentityRow; 2];
+    unsafe_identities[0u64] = |production_verification|::UnsafeServiceIdentityRow { service_identity: 1000u64, unsafe_atom_code: 1u32 };
+    unsafe_identities[1u64] = |production_verification|::UnsafeServiceIdentityRow { service_identity: 3000u64, unsafe_atom_code: 4u32 };
+    mutable published_services: [|production_verification|::PublishedServiceRow; 3];
+    published_services[0u64] = |production_verification|::PublishedServiceRow { service_id: 0u32, service_identity: 2000u64 };
+    published_services[1u64] = |production_verification|::PublishedServiceRow { service_id: 1u32, service_identity: 3000u64 };
+    published_services[2u64] = |production_verification|::PublishedServiceRow { service_id: 2u32, service_identity: 1000u64 };
+    mutable service_atoms_out: [u32; 3];
+    let unsafe_result: |production_verification|::UnsafeServicesResult = |production_verification|::classify_unsafe_services(
+        @unsafe_identities[..],
+        @published_services[..],
+        @mutable service_atoms_out[..]
+    );
+    assert_equal_u32(unsafe_result.status, |production_verification|::PRODUCTION_OK);
+    assert_equal_u64(unsafe_result.classified_count, 3u64);
+    assert_equal_u64(unsafe_result.matched_unsafe_count, 2u64);
+    assert_equal_u32(service_atoms_out[0u64], |production_verification|::ABSENT_INDEX);
+    assert_equal_u32(service_atoms_out[1u64], 4u32);
+    assert_equal_u32(service_atoms_out[2u64], 1u32);
+
+    // Build backing: unique closed boundary conformance succeeds; ambiguous refuses.
+    mutable conformances: [|production_verification|::ConformanceBackingRow; 2];
+    conformances[0u64] = |production_verification|::ConformanceBackingRow {
+        conformance_symbol: 80u32,
+        trait_symbol: 81u32,
+        is_public: true,
+        package_identity: 500u64,
+        declaration_path_hash: 600u64,
+        trait_is_boundary: true,
+        type_parameter_count: 0u32,
+        lifetime_parameter_count: 0u32
+    };
+    conformances[1u64] = |production_verification|::ConformanceBackingRow {
+        conformance_symbol: 82u32,
+        trait_symbol: 83u32,
+        is_public: false,
+        package_identity: 500u64,
+        declaration_path_hash: 600u64,
+        trait_is_boundary: true,
+        type_parameter_count: 0u32,
+        lifetime_parameter_count: 0u32
+    };
+    let backing_ok: |production_verification|::BuildBackingResolutionResult = |production_verification|::resolve_build_backing(
+        @conformances[..],
+        500u64,
+        600u64
+    );
+    assert_equal_u32(backing_ok.status, |production_verification|::PRODUCTION_OK);
+    assert_equal_u32(backing_ok.conformance_symbol, 80u32);
+    assert_equal_u32(backing_ok.trait_symbol, 81u32);
+
+    conformances[1u64].is_public = true;
+    let backing_ambiguous: |production_verification|::BuildBackingResolutionResult = |production_verification|::resolve_build_backing(
+        @conformances[..],
+        500u64,
+        600u64
+    );
+    assert_equal_u32(backing_ambiguous.status, |production_verification|::PRODUCTION_ERR_BACKING_AMBIGUOUS);
+}
+
+public machine test_build_receiver_and_companion_validation()
+    satisfies Stage08ProductionAndBuildTests::run
+    crashes? Trap
+    terminates?
+{
+    let source_entry: |build_custody|::SourceBuildEntrySummary = |build_custody|::SourceBuildEntrySummary {
+        parent_valid: true,
+        parent_kind: |build_custody|::SYMBOL_PARENT_ROOT,
+        has_attached_data: false,
+        has_entry_state: true,
+        entry_state_parameter_count: 1u32,
+        parameter_is_const: false,
+        parameter_is_erased: false,
+        parameter_is_mutable_reference: true,
+        referee_is_exact_toolchain_build_plan: true,
+        build_plan_symbol: 14u32
+    };
+    let accepted_entry: |build_custody|::AcceptedBuildEntrySummary = |build_custody|::AcceptedBuildEntrySummary {
+        is_invocation: true,
+        has_invocation_scope: true,
+        invocation_scope_id: 909u64,
+        entry_machine_id: 2u32,
+        entry_matches_selected_symbol: true,
+        scalar_parameter_count: 0u32,
+        structural_parameter_count: 1u32,
+        single_structural_parameter_order: true,
+        receiver_position: 0u32,
+        receiver_access: |build_custody|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        receiver_structural_type_id: 4u32,
+        module_storage_identity: 12345u64,
+        module_declaration_identity: 67890u64
+    };
+    mutable source_records: [|build_custody|::SourceRecordRow; 1];
+    source_records[0u64] = |build_custody|::SourceRecordRow {
+        structural_type_id: 4u32,
+        declaration_symbol: 14u32,
+        storage_identity: 12345u64
+    };
+
+    let receiver_result: |build_custody|::BuildReceiverAdmissionResult = |build_custody|::verify_build_receiver_from_source(
+        source_entry,
+        accepted_entry,
+        @source_records[..]
+    );
+    assert_equal_u32(receiver_result.status, |build_custody|::BUILD_CUSTODY_OK);
+
+    let published_view: |build_custody|::PublishedBuildEntryView = |build_custody|::PublishedBuildEntryView {
+        has_invocation_scope: true,
+        invocation_scope_id: 909u64,
+        entry_is_machine: true,
+        entry_machine_id: 2u32,
+        has_entry_machine: true,
+        declaration_identity: 67890u64,
+        scalar_parameter_count: 0u32,
+        structural_parameter_count: 1u32,
+        single_structural_parameter_order: true,
+        receiver_position: 0u32,
+        receiver_access: |build_custody|::STRUCTURAL_ACCESS_MUTABLE_BORROW,
+        receiver_structural_type_id: 4u32,
+        storage_identity: 12345u64
+    };
+    assert_equal_u32(|build_custody|::verify_build_receiver_for_module(receiver_result.receiver, published_view), |build_custody|::BUILD_CUSTODY_OK);
+
+    // Cross-invocation check must refuse.
+    mutable other_invocation_view: |build_custody|::PublishedBuildEntryView = published_view;
+    other_invocation_view.invocation_scope_id = 910u64;
+    assert_equal_u32(
+        |build_custody|::verify_build_receiver_for_module(receiver_result.receiver, other_invocation_view),
+        |build_custody|::BUILD_ERR_INVOCATION_ROOT_MISMATCH
+    );
+
+    // Companion validation: unsorted valid sites pass; duplicate (machine, operation) refuses; missing refuses.
+    mutable emitted_calls: [|build_custody|::EmittedBoundaryCallSite; 3];
+    emitted_calls[0u64] = |build_custody|::EmittedBoundaryCallSite {
+        machine_id: 4u32,
+        operation_id: 9u32,
+        boundary_id: 2u32,
+        boundary_is_declared: true
+    };
+    emitted_calls[1u64] = |build_custody|::EmittedBoundaryCallSite {
+        machine_id: 1u32,
+        operation_id: 2u32,
+        boundary_id: 0u32,
+        boundary_is_declared: true
+    };
+    emitted_calls[2u64] = |build_custody|::EmittedBoundaryCallSite {
+        machine_id: 2u32,
+        operation_id: 5u32,
+        boundary_id: 1u32,
+        boundary_is_declared: true
+    };
+    mutable companion_sites: [|build_custody|::BuildCompanionSite; 2];
+    companion_sites[0u64] = |build_custody|::BuildCompanionSite { machine_id: 4u32, operation_id: 9u32, boundary_id: 2u32 };
+    companion_sites[1u64] = |build_custody|::BuildCompanionSite { machine_id: 1u32, operation_id: 2u32, boundary_id: 0u32 };
+    mutable emitted_scratch: [|build_custody|::BuildCompanionSite; 4];
+    mutable companion_scratch: [|build_custody|::BuildCompanionSite; 4];
+
+    assert_equal_u32(
+        |build_custody|::validate_build_companions(@emitted_calls[..], @companion_sites[..], @mutable emitted_scratch[..], @mutable companion_scratch[..]),
+        |build_custody|::BUILD_CUSTODY_OK
+    );
+
+    // Duplicate (machine, operation) even with different boundary_id must refuse.
+    companion_sites[1u64] = |build_custody|::BuildCompanionSite { machine_id: 4u32, operation_id: 9u32, boundary_id: 7u32 };
+    assert_equal_u32(
+        |build_custody|::validate_build_companions(@emitted_calls[..], @companion_sites[..], @mutable emitted_scratch[..], @mutable companion_scratch[..]),
+        |build_custody|::BUILD_ERR_DUPLICATE_COMPANION_SITE
+    );
+
+    // Missing emitted boundary call must refuse.
+    companion_sites[1u64] = |build_custody|::BuildCompanionSite { machine_id: 9u32, operation_id: 1u32, boundary_id: 0u32 };
+    assert_equal_u32(
+        |build_custody|::validate_build_companions(@emitted_calls[..], @companion_sites[..], @mutable emitted_scratch[..], @mutable companion_scratch[..]),
+        |build_custody|::BUILD_ERR_COMPANION_MISSING_EMITTED_CALL
+    );
+
+    // Provider declaration matching + distribution verification + query/request classifiers.
+    let provider_decl: |build_custody|::BuildProviderDeclaration = |build_custody|::BuildProviderDeclaration {
+        package_identity: 11u64,
+        path_hash: 22u64,
+        declaration_identity: 33u64
+    };
+    let produced_provider: |build_custody|::ProducedBuildProvider = |build_custody|::ProducedBuildProvider {
+        has_artifact: true,
+        package_identity: 11u64,
+        path_hash: 22u64,
+        declaration_identity: 33u64,
+        requirement_identity: 44u64,
+        application_identity: 55u64
+    };
+    assert_true(|build_custody|::build_provider_declaration_matches(provider_decl, produced_provider));
+
+    mutable candidates: [u64; 2];
+    candidates[0u64] = 19u64;
+    candidates[1u64] = 33u64;
+    assert_equal_u32(|build_custody|::verify_provider_from_distribution(@candidates[..], 33u64), |build_custody|::BUILD_CUSTODY_OK);
+    assert_equal_u32(|build_custody|::verify_provider_from_distribution(@candidates[..], 99u64), |build_custody|::BUILD_ERR_DISTRIBUTION_MISSING_PROVIDER);
+    assert_true(|build_custody|::build_query_requires_named_source(|build_custody|::QUERY_OP_FIELD));
+    assert_true(|build_custody|::build_query_requires_named_source(|build_custody|::QUERY_OP_ENTRY) == false);
+    assert_true(|build_custody|::build_request_configures_test_group(|build_custody|::REQUEST_OP_CONFIGURE_TEST_ENGINE));
+    assert_true(|build_custody|::protocol_calls_match_execution_identity(77u64, 77u64));
+}

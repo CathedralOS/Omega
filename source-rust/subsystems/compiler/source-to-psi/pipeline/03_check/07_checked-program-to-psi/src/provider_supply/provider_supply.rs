@@ -24,9 +24,7 @@ use validation::{
     explicit_build_requirements, locate_checked_float_machine, names_requirement, refuse,
     require_numeric_support, unplanned_boundary, unplanned_demands,
 };
-pub(crate) use validation::{
-    generated_accessor_boundaries, is_direct_compiler_primitive, is_generated_accessor_boundary,
-};
+pub(crate) use validation::{generated_accessor_boundaries, is_direct_compiler_primitive};
 
 impl crate::AcceptedTerminalSource {
     /// Completes logical body discovery without checking calling policies or

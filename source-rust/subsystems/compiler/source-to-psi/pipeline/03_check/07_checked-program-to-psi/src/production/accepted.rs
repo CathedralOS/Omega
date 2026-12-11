@@ -75,17 +75,33 @@ impl GenericServiceReach {
         else {
             return Ok(None);
         };
+        if row.term.parameters.is_empty() {
+            return Ok(Some(Self {
+                parameters: Vec::new(),
+                concrete: row.term.concrete.clone(),
+                members: Vec::new(),
+            }));
+        }
+        let mut entry_origins: Vec<_> = program
+            .static_reach_parameters
+            .iter()
+            .filter(|parameter| parameter.owner == entry)
+            .collect();
+        entry_origins.sort_unstable_by_key(|parameter| parameter.requirement);
         let mut direct = Vec::new();
         let mut members = Vec::new();
         let parameters = typed.declaration_type_parameters(declaration);
         for &requirement in &row.term.parameters {
-            let mut origins = program
-                .static_reach_parameters
-                .iter()
-                .filter(|p| p.owner == entry && p.requirement == requirement);
-            let (Some(origin), None) = (origins.next(), origins.next()) else {
-                return Err("the selected requirement's unique static parameter");
-            };
+            let start = entry_origins.partition_point(|origin| origin.requirement < requirement);
+            let origin = entry_origins
+                .get(start)
+                .filter(|origin| origin.requirement == requirement)
+                .filter(|_| {
+                    entry_origins
+                        .get(start + 1)
+                        .is_none_or(|next| next.requirement != requirement)
+                })
+                .ok_or("the selected requirement's unique static parameter")?;
             let binder = parameters
                 .get(origin.parameter as usize)
                 .ok_or("the selected requirement's declared parameter")?;
@@ -563,7 +579,8 @@ impl AcceptedTerminalSource {
                 || crate::build::companions::produce(self, module.module()),
             )
             .map_err(|diagnostic| vec![diagnostic])?;
-        let mut calling_locations = Vec::new();
+        let mut calling_locations =
+            Vec::with_capacity(elaboration.calling_relationship_spans.len());
         for &(declaration, span) in &elaboration.calling_relationship_spans {
             if span == source_text::SourceSpan::default() {
                 continue;
@@ -837,23 +854,13 @@ impl AcceptedTerminalSource {
     ) -> Result<semantic_vocabulary::dependency_reach::UnsafeServices, Vec<Diagnostic>> {
         let typed = self.source();
         let module = self.module();
-        fn record_identity(
-            identities: &mut Vec<(String, language_core::core_vocabulary::UnsafeAtom)>,
-            identity: String,
-            atom: language_core::core_vocabulary::UnsafeAtom,
-        ) {
-            match identities.binary_search_by(|(existing, _)| existing.cmp(&identity)) {
-                Ok(index) => identities[index].1 = atom,
-                Err(index) => identities.insert(index, (identity, atom)),
-            }
-        }
         let mut identities = Vec::new();
         for (id, row) in typed.service_reaches.all_definitions() {
             if let Some(language_core::core_vocabulary::CoreVocabulary::UnsafeAtom(atom)) =
                 typed.core_vocabulary(row.symbol)
             {
                 if let Some(identity) = typed.service_reach_application_identity(id) {
-                    record_identity(&mut identities, identity, atom);
+                    identities.push((identity, atom));
                 } else if let Some(service) =
                     module
                         .retained_core_unsafe_service(atom)
@@ -871,13 +878,22 @@ impl AcceptedTerminalSource {
                                 ),
                         ]
                     })?;
-                    record_identity(&mut identities, identity.to_owned(), atom);
+                    identities.push((identity.to_owned(), atom));
                 }
             }
         }
         if identities.is_empty() {
             return Ok(Default::default());
         }
+        identities.sort_by(|left, right| left.0.cmp(&right.0));
+        identities.dedup_by(|later, earlier| {
+            if later.0 == earlier.0 {
+                earlier.1 = later.1;
+                true
+            } else {
+                false
+            }
+        });
         semantic_vocabulary::dependency_reach::UnsafeServices::from_rows(
             module.interfaces.services.iter().map(|row| {
                 let atom = module.identities.text(row.identity).and_then(|identity| {
@@ -939,9 +955,10 @@ impl AcceptedTerminalSource {
         let start = self.requirement_reviews.partition_point(|row| {
             (row.declaration.arena_index(), row.declaration.generation()) < key
         });
-        let end = self.requirement_reviews.partition_point(|row| {
-            (row.declaration.arena_index(), row.declaration.generation()) <= key
-        });
+        let end = start
+            + self.requirement_reviews[start..].partition_point(|row| {
+                (row.declaration.arena_index(), row.declaration.generation()) == key
+            });
         let rows = &self.requirement_reviews[start..end];
         let first = rows
             .first()
@@ -1061,6 +1078,8 @@ pub fn boundary_requirements_declared_for(
             "differ from the requirements the module was lowered from",
         ));
     }
+    let generated_accessors =
+        crate::provider_supply::generated_accessor_boundaries(&elaboration.module);
     let mut declared = Vec::with_capacity(elaboration.boundaries.len());
     for (boundary, symbol) in elaboration.boundaries.iter() {
         let declaration = elaboration
@@ -1068,7 +1087,7 @@ pub fn boundary_requirements_declared_for(
             .boundary_machine(boundary)
             .ok_or_else(|| lost("omit a requirement the module was lowered from"))?;
         if crate::provider_supply::is_direct_compiler_primitive(declaration)
-            || crate::provider_supply::is_generated_accessor_boundary(&elaboration.module, boundary)
+            || generated_accessors.contains(boundary)
         {
             terminal_semantics::closed_conformances::validate_boundary_callable(
                 &elaboration.module,
