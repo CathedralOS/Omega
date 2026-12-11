@@ -1,0 +1,299 @@
+use {omega}/language/core/math/nat.omg;
+
+// Direct external binding merge outcomes matching `native_execution/provider_bindings.rs`.
+public const EXTERNAL_MERGE_IDENTICAL_EXISTING: u64 = 1u64;
+public const EXTERNAL_MERGE_INSERT_NEW: u64 = 2u64;
+public const EXTERNAL_MERGE_REFUSE_COMPETING: u64 = 10u64;
+
+// Match cardinality states for zero-allocation shared-library export resolution.
+public const MATCH_STATE_NONE: u64 = 0u64;
+public const MATCH_STATE_UNIQUE: u64 = 1u64;
+public const MATCH_STATE_AMBIGUOUS: u64 = 2u64;
+
+// Export resolution outcomes matching `published_application.rs`.
+public const EXPORT_TARGET_DATA: u64 = 1u64;
+public const EXPORT_TARGET_FUNCTION: u64 = 2u64;
+public const EXPORT_TARGET_REFUSE_BOTH_DATA_AND_MACHINE: u64 = 10u64;
+public const EXPORT_TARGET_REFUSE_UNRESOLVED_OR_AMBIGUOUS: u64 = 11u64;
+
+// Anchor priority classes for data-only shared libraries.
+public const ANCHOR_KIND_OTHER: u64 = 0u64;
+public const ANCHOR_KIND_UNIT_ZERO_PARAM: u64 = 1u64;
+public const ANCHOR_KIND_EXPLICIT_DATA_ANCHOR: u64 = 2u64;
+
+public data ExternalBindingSlot [copy] {
+    target_id: u64;
+    requirement_identity_hash: u64;
+    payload_digest_hash: u64;
+}
+
+public data ExportMatchRecord [copy] {
+    match_state: u64;
+    matched_id: u64;
+}
+
+public data MachineCandidate [copy] {
+    machine_id: u64;
+    exact_name_hash: u64;
+    leaf_name_hash: u64;
+    anchor_kind: u64;
+}
+
+public data ExportResolution [copy] {
+    verdict: u64;
+    resolved_id: u64;
+}
+
+// Record one candidate match into a zero-allocation `None -> Unique -> Ambiguous` state.
+public machine record_export_match(
+    current: ExportMatchRecord,
+    candidate_id: u64
+) -> ExportMatchRecord {
+    match current.match_state {
+        // MATCH_STATE_NONE
+        0u64 -> ExportMatchRecord { match_state: MATCH_STATE_UNIQUE, matched_id: candidate_id },
+        _ -> ExportMatchRecord { match_state: MATCH_STATE_AMBIGUOUS, matched_id: 0u64 }
+    }
+}
+
+// Single-pass merge check for adding a direct boundary leaf's foreign binding into
+// `external_bindings` without cloning when an identical binding is already retained.
+public machine classify_direct_external_binding_merge(
+    incoming: ExternalBindingSlot,
+    existing_bindings: [ExternalBindingSlot; 12],
+    existing_count: u64
+) -> u64
+    requires existing_count <= 12u64
+{
+    scan_existing(incoming, existing_bindings, existing_count, 0u64, 0u64, false)
+
+    machine scan_existing(
+        candidate: ExternalBindingSlot,
+        entries: [ExternalBindingSlot; 12],
+        count: u64,
+        entry_index: u64,
+        slot_match_count: u64,
+        exact_match: bool
+    ) -> u64
+        requires count <= 12u64
+        requires entry_index <= count
+        requires slot_match_count <= entry_index
+        terminates by (count - entry_index) -> |nat|::Nat::Descending
+    {
+        transition entry_index == count {
+            true -> {
+                transition slot_match_count == 0u64 {
+                    true -> {
+                        EXTERNAL_MERGE_INSERT_NEW
+                    },
+                    false -> {
+                        transition slot_match_count == 1u64 && exact_match {
+                            true -> {
+                                EXTERNAL_MERGE_IDENTICAL_EXISTING
+                            },
+                            false -> {
+                                EXTERNAL_MERGE_REFUSE_COMPETING
+                            }
+                        }
+                    }
+                }
+            },
+            false -> {
+                let entry: ExternalBindingSlot = entries[entry_index];
+                let same_slot: bool = entry.target_id == candidate.target_id && entry.requirement_identity_hash == candidate.requirement_identity_hash;
+                transition same_slot {
+                    false -> {
+                        scan_existing(candidate, entries, count, entry_index + 1u64, slot_match_count, exact_match)
+                    },
+                    true -> {
+                        let is_equal: bool = entry.payload_digest_hash == candidate.payload_digest_hash;
+                        transition slot_match_count == 0u64 {
+                            true -> {
+                                scan_existing(candidate, entries, count, entry_index + 1u64, 1u64, is_equal)
+                            },
+                            false -> {
+                                EXTERNAL_MERGE_REFUSE_COMPETING
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Resolve a shared-library export against lowered machines with exact-name precedence
+// over leaf-name fallback, combined with data-object match state in zero allocations.
+public machine resolve_shared_library_export(
+    data_match: ExportMatchRecord,
+    export_exact_hash: u64,
+    export_leaf_hash: u64,
+    allow_leaf_fallback: bool,
+    machines: [MachineCandidate; 12],
+    machine_count: u64
+) -> ExportResolution
+    requires machine_count <= 12u64
+{
+    let empty_match: ExportMatchRecord = ExportMatchRecord { match_state: MATCH_STATE_NONE, matched_id: 0u64 };
+    let machine_match: ExportMatchRecord = scan_machines(
+        export_exact_hash,
+        export_leaf_hash,
+        allow_leaf_fallback,
+        machines,
+        machine_count,
+        0u64,
+        empty_match,
+        empty_match
+    );
+    transition data_match.match_state != MATCH_STATE_NONE && machine_match.match_state != MATCH_STATE_NONE {
+        true -> {
+            ExportResolution {
+                verdict: EXPORT_TARGET_REFUSE_BOTH_DATA_AND_MACHINE,
+                resolved_id: 0u64
+            }
+        },
+        false -> {
+            transition data_match.match_state == MATCH_STATE_UNIQUE && machine_match.match_state == MATCH_STATE_NONE {
+                true -> {
+                    ExportResolution {
+                        verdict: EXPORT_TARGET_DATA,
+                        resolved_id: data_match.matched_id
+                    }
+                },
+                false -> {
+                    transition data_match.match_state == MATCH_STATE_NONE && machine_match.match_state == MATCH_STATE_UNIQUE {
+                        true -> {
+                            ExportResolution {
+                                verdict: EXPORT_TARGET_FUNCTION,
+                                resolved_id: machine_match.matched_id
+                            }
+                        },
+                        false -> {
+                            ExportResolution {
+                                verdict: EXPORT_TARGET_REFUSE_UNRESOLVED_OR_AMBIGUOUS,
+                                resolved_id: 0u64
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine scan_machines(
+        exact_hash: u64,
+        leaf_hash: u64,
+        leaf_enabled: bool,
+        entries: [MachineCandidate; 12],
+        count: u64,
+        machine_index: u64,
+        exact_match: ExportMatchRecord,
+        leaf_match: ExportMatchRecord
+    ) -> ExportMatchRecord
+        requires count <= 12u64
+        requires machine_index <= count
+        terminates by (count - machine_index) -> |nat|::Nat::Descending
+    {
+        transition machine_index == count {
+            true -> {
+                transition exact_match.match_state != MATCH_STATE_NONE {
+                    true -> {
+                        exact_match
+                    },
+                    false -> {
+                        leaf_match
+                    }
+                }
+            },
+            false -> {
+                let candidate: MachineCandidate = entries[machine_index];
+                transition candidate.exact_name_hash == exact_hash {
+                    true -> {
+                        let next_exact: ExportMatchRecord = record_export_match(exact_match, candidate.machine_id);
+                        scan_machines(exact_hash, leaf_hash, leaf_enabled, entries, count, machine_index + 1u64, next_exact, leaf_match)
+                    },
+                    false -> {
+                        transition leaf_enabled && candidate.leaf_name_hash == leaf_hash {
+                            true -> {
+                                let next_leaf: ExportMatchRecord = record_export_match(leaf_match, candidate.machine_id);
+                                scan_machines(exact_hash, leaf_hash, leaf_enabled, entries, count, machine_index + 1u64, exact_match, next_leaf)
+                            },
+                            false -> {
+                                scan_machines(exact_hash, leaf_hash, leaf_enabled, entries, count, machine_index + 1u64, exact_match, leaf_match)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Single-pass anchor selection for data-only shared libraries matching
+// `published_application.rs` (`@foreign-shared-library-data-anchor` > unit zero-param > first).
+public machine select_data_only_library_anchor(
+    machines: [MachineCandidate; 12],
+    machine_count: u64
+) -> u64
+    requires machine_count <= 12u64
+{
+    transition machine_count == 0u64 {
+        true -> {
+            0u64
+        },
+        false -> {
+            scan_anchors(machines, machine_count, 0u64, 0u64, 0u64, machines[0u64].machine_id)
+        }
+    }
+
+    machine scan_anchors(
+        entries: [MachineCandidate; 12],
+        count: u64,
+        machine_index: u64,
+        explicit_anchor_id: u64,
+        unit_zero_param_id: u64,
+        first_machine_id: u64
+    ) -> u64
+        requires count <= 12u64
+        requires machine_index <= count
+        terminates by (count - machine_index) -> |nat|::Nat::Descending
+    {
+        transition machine_index == count {
+            true -> {
+                transition explicit_anchor_id != 0u64 {
+                    true -> {
+                        explicit_anchor_id
+                    },
+                    false -> {
+                        transition unit_zero_param_id != 0u64 {
+                            true -> {
+                                unit_zero_param_id
+                            },
+                            false -> {
+                                first_machine_id
+                            }
+                        }
+                    }
+                }
+            },
+            false -> {
+                let candidate: MachineCandidate = entries[machine_index];
+                transition candidate.anchor_kind == ANCHOR_KIND_EXPLICIT_DATA_ANCHOR && explicit_anchor_id == 0u64 {
+                    true -> {
+                        scan_anchors(entries, count, machine_index + 1u64, candidate.machine_id, unit_zero_param_id, first_machine_id)
+                    },
+                    false -> {
+                        transition candidate.anchor_kind == ANCHOR_KIND_UNIT_ZERO_PARAM && unit_zero_param_id == 0u64 {
+                            true -> {
+                                scan_anchors(entries, count, machine_index + 1u64, explicit_anchor_id, candidate.machine_id, first_machine_id)
+                            },
+                            false -> {
+                                scan_anchors(entries, count, machine_index + 1u64, explicit_anchor_id, unit_zero_param_id, first_machine_id)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
