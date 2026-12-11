@@ -1,0 +1,200 @@
+// Boundary reference-output staging, lifetime anchor matching, address-only
+// scalar-storage preservation, and storage-buffer reference selection guards.
+// Mirrors `source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/reference_outputs.rs`
+// and `source-rust/subsystems/interpreter/embedding/boundary_storage_inputs/boundary_storage_inputs.rs`.
+// Buffer kinds (`TerminalBoundaryStorageBuffer`).
+public const STORAGE_BUFFER_SCALAR: u8 = 0u8;
+public const STORAGE_BUFFER_STRUCTURAL: u8 = 1u8;
+public const STORAGE_BUFFER_BYTE_VIEW: u8 = 2u8;
+
+// Structural access kinds (`terminal_psi::StructuralAccess`).
+public const REF_ACCESS_OWNED: u8 = 0u8;
+public const REF_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const REF_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const REF_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+// Status codes for reference selection & staging.
+public const REF_STAGE_OK: u8 = 0u8;
+public const REF_STAGE_ERR_BYTE_VIEW_DISALLOWED: u8 = 1u8;
+public const REF_STAGE_ERR_ACCESS_EXCEEDED: u8 = 2u8;
+public const REF_STAGE_ERR_UNDECLARED_REQUEST: u8 = 3u8;
+public const REF_STAGE_ERR_SOURCE_NOT_UNIQUE: u8 = 4u8;
+public const REF_STAGE_ERR_ANCHOR_MISMATCH: u8 = 5u8;
+public const REF_STAGE_ERR_ADDRESS_SCALAR_CHANGED: u8 = 6u8;
+public const REF_STAGE_ERR_REQUEST_COUNT_MISMATCH: u8 = 7u8;
+
+public data CapturedReferenceEntry [copy] {
+    identity_token: u64;
+    argument_index: u64;
+    access: u8;
+}
+
+public data ReferenceSourceLookupResult [copy] {
+    status: u8;
+    capture_index: u64;
+}
+
+public data LifetimeAnchorCheck [copy] {
+    dependency_argument_index: u64;
+    request_source_argument_index: u64;
+    expected_access: u8;
+    output_access: u8;
+    selected_access: u8;
+    dependency_is_stored_path: bool;
+    relative_has_referent_step: bool;
+    relative_prefix_matches_anchor: bool;
+}
+
+// Mirrors `storage::reference::access_covers`.
+public machine ref_access_covers(
+    available_access: u8,
+    requested_access: u8
+) -> bool
+    reaches none
+{
+    match available_access == requested_access {
+        true -> true,
+        false ->
+            match available_access == REF_ACCESS_MUTABLE_BORROW {
+                true -> requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW,
+                false -> false
+            }
+    }
+}
+
+// Mirrors `boundary_storage_inputs.rs::TerminalBoundaryStorageBuffer::select_reference`.
+public machine validate_storage_buffer_reference_selection(
+    buffer_kind: u8,
+    available_access: u8,
+    requested_access: u8
+) -> u8
+    reaches none
+{
+    match buffer_kind == STORAGE_BUFFER_BYTE_VIEW {
+        true -> REF_STAGE_ERR_BYTE_VIEW_DISALLOWED,
+        false -> {
+            let valid_borrow_target: bool = requested_access == REF_ACCESS_SHARED_BORROW || requested_access == REF_ACCESS_MUTABLE_BORROW || requested_access == REF_ACCESS_WRITE_ONLY_BORROW;
+            match ref_access_covers(available_access, requested_access) && valid_borrow_target {
+                true -> REF_STAGE_OK,
+                false -> REF_STAGE_ERR_ACCESS_EXCEEDED
+            }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs::source`: locates a unique captured reference
+// matching `(argument_index, identity_token)`.
+public machine find_unique_captured_reference_source(
+    captures: @[CapturedReferenceEntry],
+    target_argument_index: u64,
+    target_identity_token: u64
+) -> ReferenceSourceLookupResult
+    reaches none
+{
+    scan_captures(captures, target_argument_index, target_identity_token, 0u64, false, 0u64)
+
+    machine scan_captures(
+        entries: @[CapturedReferenceEntry],
+        argument_index: u64,
+        identity_token: u64,
+        scan_index: u64,
+        has_match: bool,
+        matched_index: u64
+    ) -> ReferenceSourceLookupResult
+        requires scan_index <= entries.length
+        terminates by entries.length - scan_index
+    {
+        transition scan_index < entries.length {
+            false ->
+                match has_match {
+                    true -> ReferenceSourceLookupResult { status: REF_STAGE_OK, capture_index: matched_index },
+                    false -> ReferenceSourceLookupResult { status: REF_STAGE_ERR_SOURCE_NOT_UNIQUE, capture_index: 0u64 }
+                },
+            true -> {
+                let entry: CapturedReferenceEntry = entries[scan_index];
+                match entry.argument_index == argument_index && entry.identity_token == identity_token {
+                    false -> scan_captures(entries, argument_index, identity_token, scan_index + 1u64, has_match, matched_index),
+                    true ->
+                        match has_match {
+                            true -> ReferenceSourceLookupResult { status: REF_STAGE_ERR_SOURCE_NOT_UNIQUE, capture_index: 0u64 },
+                            false -> scan_captures(entries, argument_index, identity_token, scan_index + 1u64, true, scan_index)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs::stage` undeclared-request gate and final
+// request-count agreement check.
+public machine validate_reference_output_totals(
+    declared_output_count: u64,
+    total_request_count: u64,
+    staged_output_count: u64
+) -> u8
+    reaches none
+{
+    match declared_output_count == 0u64 {
+        true ->
+            match total_request_count != 0u64 {
+                true -> REF_STAGE_ERR_UNDECLARED_REQUEST,
+                false -> REF_STAGE_OK
+            },
+        false ->
+            match total_request_count != staged_output_count {
+                true -> REF_STAGE_ERR_REQUEST_COUNT_MISMATCH,
+                false -> REF_STAGE_OK
+            }
+    }
+}
+
+// Mirrors `reference_outputs.rs::stage` lifetime dependency anchor matching (lines 218-237).
+public machine check_reference_output_lifetime_anchor(
+    check: LifetimeAnchorCheck
+) -> u8
+    reaches none
+{
+    let argument_and_access_match: bool = check.dependency_argument_index == check.request_source_argument_index && ref_access_covers(
+        check.expected_access,
+        check.output_access
+    );
+    match !argument_and_access_match {
+        true -> REF_STAGE_ERR_ANCHOR_MISMATCH,
+        false -> {
+            let path_matches: bool = match check.dependency_is_stored_path {
+                false -> !check.relative_has_referent_step && check.selected_access != REF_ACCESS_OWNED,
+                true -> check.relative_has_referent_step && check.relative_prefix_matches_anchor
+            };
+            match path_matches {
+                true -> REF_STAGE_OK,
+                false -> REF_STAGE_ERR_ANCHOR_MISMATCH
+            }
+        }
+    }
+}
+
+// Mirrors `reference_outputs.rs::stage` `ReferenceOutputWrite::Address` check (lines 337-359):
+// an address-only reference update must preserve the exact stored scalar
+// interpretation and cannot leave a primitive referent without a scalar loan.
+public machine validate_address_only_reference_write(
+    referent_is_primitive: bool,
+    has_old_scalar: bool,
+    old_scalar_type_id: u32,
+    has_new_scalar: bool,
+    new_scalar_type_id: u32
+) -> u8
+    reaches none
+{
+    let scalars_equal: bool = match has_old_scalar != has_new_scalar {
+        true -> false,
+        false ->
+            match has_old_scalar {
+                false -> true,
+                true -> old_scalar_type_id == new_scalar_type_id
+            }
+    };
+    match !scalars_equal || (referent_is_primitive && !has_old_scalar) {
+        true -> REF_STAGE_ERR_ADDRESS_SCALAR_CHANGED,
+        false -> REF_STAGE_OK
+    }
+}

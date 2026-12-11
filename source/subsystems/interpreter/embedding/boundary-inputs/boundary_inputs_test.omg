@@ -1,6 +1,7 @@
 use access_views_and_initialization.omg as avi;
 use scalar_fields_and_borrowed_completion.omg as sfbc;
 use byte_views_and_structural_buffers.omg as bvsb;
+use reference_outputs_and_storage_buffers.omg as rosb;
 
 public trait InterpreterEmbeddingBoundaryInputsTests {
     machine run()
@@ -382,4 +383,86 @@ public machine test_byte_views_and_structural_buffer_custody()
         222u64
     );
     require_true(stage2.status == |bvsb|::BUFFER_STATUS_OK && stage2.new_count == 2u64 && staged_paths[1u64] == 222u64);
+}
+
+public machine test_reference_output_staging_and_storage_buffer_selection()
+    satisfies InterpreterEmbeddingBoundaryInputsTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Storage-buffer reference selection guards.
+    require_true(|rosb|::validate_storage_buffer_reference_selection(
+        |rosb|::STORAGE_BUFFER_BYTE_VIEW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW
+    ) == |rosb|::REF_STAGE_ERR_BYTE_VIEW_DISALLOWED);
+    require_true(|rosb|::validate_storage_buffer_reference_selection(
+        |rosb|::STORAGE_BUFFER_STRUCTURAL,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        |rosb|::REF_ACCESS_SHARED_BORROW
+    ) == |rosb|::REF_STAGE_OK);
+    require_true(|rosb|::validate_storage_buffer_reference_selection(
+        |rosb|::STORAGE_BUFFER_STRUCTURAL,
+        |rosb|::REF_ACCESS_SHARED_BORROW,
+        |rosb|::REF_ACCESS_MUTABLE_BORROW
+    ) == |rosb|::REF_STAGE_ERR_ACCESS_EXCEEDED);
+    require_true(|rosb|::validate_storage_buffer_reference_selection(|rosb|::STORAGE_BUFFER_SCALAR, |rosb|::REF_ACCESS_OWNED, |rosb|::REF_ACCESS_OWNED) == |rosb|::REF_STAGE_ERR_ACCESS_EXCEEDED);
+
+    // 2. Unique captured reference source lookup.
+    let captures: [|rosb|::CapturedReferenceEntry; 3] = [
+        |rosb|::CapturedReferenceEntry {
+            identity_token: 10u64,
+            argument_index: 0u64,
+            access: |rosb|::REF_ACCESS_SHARED_BORROW
+        },
+        |rosb|::CapturedReferenceEntry {
+            identity_token: 20u64,
+            argument_index: 1u64,
+            access: |rosb|::REF_ACCESS_MUTABLE_BORROW
+        },
+        |rosb|::CapturedReferenceEntry {
+            identity_token: 10u64,
+            argument_index: 0u64,
+            access: |rosb|::REF_ACCESS_SHARED_BORROW
+        }
+    ];
+    let hit: |rosb|::ReferenceSourceLookupResult = |rosb|::find_unique_captured_reference_source(@captures[..], 1u64, 20u64);
+    require_true(hit.status == |rosb|::REF_STAGE_OK && hit.capture_index == 1u64);
+    require_true(|rosb|::find_unique_captured_reference_source(@captures[..], 0u64, 10u64).status == |rosb|::REF_STAGE_ERR_SOURCE_NOT_UNIQUE);
+    require_true(|rosb|::find_unique_captured_reference_source(@captures[..], 2u64, 30u64).status == |rosb|::REF_STAGE_ERR_SOURCE_NOT_UNIQUE);
+
+    // 3. Reference output totals & lifetime anchor matching.
+    require_true(|rosb|::validate_reference_output_totals(0u64, 1u64, 0u64) == |rosb|::REF_STAGE_ERR_UNDECLARED_REQUEST);
+    require_true(|rosb|::validate_reference_output_totals(2u64, 2u64, 2u64) == |rosb|::REF_STAGE_OK);
+    require_true(|rosb|::validate_reference_output_totals(2u64, 2u64, 1u64) == |rosb|::REF_STAGE_ERR_REQUEST_COUNT_MISMATCH);
+
+    let referent_anchor_ok: |rosb|::LifetimeAnchorCheck = |rosb|::LifetimeAnchorCheck {
+        dependency_argument_index: 1u64,
+        request_source_argument_index: 1u64,
+        expected_access: |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        output_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+        selected_access: |rosb|::REF_ACCESS_MUTABLE_BORROW,
+        dependency_is_stored_path: false,
+        relative_has_referent_step: false,
+        relative_prefix_matches_anchor: false
+    };
+    require_true(|rosb|::check_reference_output_lifetime_anchor(referent_anchor_ok) == |rosb|::REF_STAGE_OK);
+
+    let stored_anchor_mismatch: |rosb|::LifetimeAnchorCheck = |rosb|::LifetimeAnchorCheck {
+        dependency_argument_index: 1u64,
+        request_source_argument_index: 1u64,
+        expected_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+        output_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+        selected_access: |rosb|::REF_ACCESS_SHARED_BORROW,
+        dependency_is_stored_path: true,
+        relative_has_referent_step: true,
+        relative_prefix_matches_anchor: false
+    };
+    require_true(|rosb|::check_reference_output_lifetime_anchor(stored_anchor_mismatch) == |rosb|::REF_STAGE_ERR_ANCHOR_MISMATCH);
+
+    // 4. Address-only reference output scalar storage preservation.
+    require_true(|rosb|::validate_address_only_reference_write(true, true, 7u32, true, 7u32) == |rosb|::REF_STAGE_OK);
+    require_true(|rosb|::validate_address_only_reference_write(true, true, 7u32, true, 8u32) == |rosb|::REF_STAGE_ERR_ADDRESS_SCALAR_CHANGED);
+    require_true(|rosb|::validate_address_only_reference_write(true, false, 0u32, false, 0u32) == |rosb|::REF_STAGE_ERR_ADDRESS_SCALAR_CHANGED);
+    require_true(|rosb|::validate_address_only_reference_write(false, false, 0u32, false, 0u32) == |rosb|::REF_STAGE_OK);
 }
