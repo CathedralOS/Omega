@@ -959,14 +959,14 @@ impl DirInner {
         )?;
         let parent = Arc::new(dup_handle(self.handle.as_raw_handle())?);
         let mut results = Vec::new();
-        let mut buf = vec![0u64; 2048]; // 16 KiB aligned buffer
+        let mut directory_entry_buffer = vec![0u64; 2048]; // 16 KiB aligned buffer
         let mut restart = 1u8;
         loop {
             let mut iosb = IoStatusBlock {
                 status_or_pointer: 0,
                 information: 0,
             };
-            // SAFETY: `scan_handle` is live and `buf` is 8-byte aligned writable storage.
+            // SAFETY: `scan_handle` is live and `directory_entry_buffer` is 8-byte aligned writable storage.
             let status = unsafe {
                 NtQueryDirectoryFile(
                     scan_handle.as_raw_handle(),
@@ -974,8 +974,8 @@ impl DirInner {
                     std::ptr::null_mut(),
                     std::ptr::null_mut(),
                     &raw mut iosb,
-                    buf.as_mut_ptr().cast::<c_void>(),
-                    (buf.len() * 8) as u32,
+                    directory_entry_buffer.as_mut_ptr().cast::<c_void>(),
+                    (directory_entry_buffer.len() * 8) as u32,
                     FILE_DIRECTORY_INFORMATION_CLASS,
                     0,
                     std::ptr::null_mut(),
@@ -989,11 +989,15 @@ impl DirInner {
             if status < 0 {
                 return Err(ntstatus_to_io_error(status));
             }
-            let base = buf.as_ptr().cast::<u8>();
-            let mut offset = 0usize;
+            let base = directory_entry_buffer.as_ptr().cast::<u8>();
+            let mut entry_byte_offset = 0usize;
             loop {
-                // SAFETY: Kernel guarantees aligned `FileDirectoryInformation` entries within `buf`.
-                let entry = unsafe { &*base.add(offset).cast::<FileDirectoryInformation>() };
+                // SAFETY: Kernel guarantees aligned `FileDirectoryInformation` entries within `directory_entry_buffer`.
+                let entry = unsafe {
+                    &*base
+                        .add(entry_byte_offset)
+                        .cast::<FileDirectoryInformation>()
+                };
                 let name_u16_len = (entry.file_name_length as usize) / 2;
                 let name_slice =
                     unsafe { std::slice::from_raw_parts(entry.file_name.as_ptr(), name_u16_len) };
@@ -1009,7 +1013,7 @@ impl DirInner {
                 if entry.next_entry_offset == 0 {
                     break;
                 }
-                offset += entry.next_entry_offset as usize;
+                entry_byte_offset += entry.next_entry_offset as usize;
             }
         }
         Ok(ReadDirInner {
@@ -1303,42 +1307,46 @@ impl DirInner {
             FILE_OPEN,
             FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
         )?;
-        let mut buf = vec![0u8; 16 * 1024];
-        let mut returned = 0u32;
-        // SAFETY: `handle` is live and `buf` is a 16 KiB output buffer (max reparse data size).
+        let mut reparse_buffer = vec![0u8; 16 * 1024];
+        let mut returned_byte_count = 0u32;
+        // SAFETY: `handle` is live and `reparse_buffer` is a 16 KiB output buffer (max reparse data size).
         if unsafe {
             DeviceIoControl(
                 handle.as_raw_handle(),
                 FSCTL_GET_REPARSE_POINT,
                 std::ptr::null(),
                 0,
-                buf.as_mut_ptr().cast::<c_void>(),
-                buf.len() as u32,
-                &raw mut returned,
+                reparse_buffer.as_mut_ptr().cast::<c_void>(),
+                reparse_buffer.len() as u32,
+                &raw mut returned_byte_count,
                 std::ptr::null_mut(),
             )
         } == 0
         {
             return Err(io::Error::last_os_error());
         }
-        let len = returned as usize;
-        if len < 16 {
+        let reparse_byte_count = returned_byte_count as usize;
+        if reparse_byte_count < 16 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "truncated reparse point buffer",
             ));
         }
-        let tag = u32::from_le_bytes(buf[0..4].try_into().unwrap());
-        let (sub_off, sub_len, path_buf_start) = match tag {
-            IO_REPARSE_TAG_SYMLINK if len >= 20 => {
-                let off = u16::from_le_bytes(buf[8..10].try_into().unwrap()) as usize;
-                let slen = u16::from_le_bytes(buf[10..12].try_into().unwrap()) as usize;
-                (off, slen, 20usize)
+        let tag = u32::from_le_bytes(reparse_buffer[0..4].try_into().unwrap());
+        let (substitute_name_offset, substitute_name_byte_count, path_bytes_offset) = match tag {
+            IO_REPARSE_TAG_SYMLINK if reparse_byte_count >= 20 => {
+                let name_offset =
+                    u16::from_le_bytes(reparse_buffer[8..10].try_into().unwrap()) as usize;
+                let name_byte_count =
+                    u16::from_le_bytes(reparse_buffer[10..12].try_into().unwrap()) as usize;
+                (name_offset, name_byte_count, 20usize)
             }
             IO_REPARSE_TAG_MOUNT_POINT => {
-                let off = u16::from_le_bytes(buf[8..10].try_into().unwrap()) as usize;
-                let slen = u16::from_le_bytes(buf[10..12].try_into().unwrap()) as usize;
-                (off, slen, 16usize)
+                let name_offset =
+                    u16::from_le_bytes(reparse_buffer[8..10].try_into().unwrap()) as usize;
+                let name_byte_count =
+                    u16::from_le_bytes(reparse_buffer[10..12].try_into().unwrap()) as usize;
+                (name_offset, name_byte_count, 16usize)
             }
             _ => {
                 return Err(io::Error::new(
@@ -1347,15 +1355,15 @@ impl DirInner {
                 ));
             }
         };
-        let start = path_buf_start + sub_off;
-        let end = start + sub_len;
-        if end > len || !sub_len.is_multiple_of(2) {
+        let start = path_bytes_offset + substitute_name_offset;
+        let end = start + substitute_name_byte_count;
+        if end > reparse_byte_count || !substitute_name_byte_count.is_multiple_of(2) {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "reparse target bounds exceed buffer",
             ));
         }
-        let words: Vec<u16> = buf[start..end]
+        let words: Vec<u16> = reparse_buffer[start..end]
             .as_chunks::<2>()
             .0
             .iter()

@@ -753,26 +753,26 @@ impl DirInner {
             ValidatedPath::Relative { parents, leaf } => (self.walk_parents(&parents)?, leaf),
         };
         let cname = os_str_to_cstring(leaf)?;
-        let mut buf = vec![0u8; 256];
+        let mut link_target_buffer = vec![0u8; 256];
         loop {
-            // SAFETY: `parent` is live, `cname` is NUL-terminated, `buf` is writable.
-            let n = unsafe {
+            // SAFETY: `parent` is live, `cname` is NUL-terminated, `link_target_buffer` is writable.
+            let readlink_result = unsafe {
                 libc::readlinkat(
                     parent.as_raw_fd(),
                     cname.as_ptr(),
-                    buf.as_mut_ptr().cast::<libc::c_char>(),
-                    buf.len(),
+                    link_target_buffer.as_mut_ptr().cast::<libc::c_char>(),
+                    link_target_buffer.len(),
                 )
             };
-            if n < 0 {
+            if readlink_result < 0 {
                 return Err(io::Error::last_os_error());
             }
-            let len = n as usize;
-            if len < buf.len() {
-                buf.truncate(len);
-                return Ok(PathBuf::from(OsString::from_vec(buf)));
+            let target_byte_count = readlink_result as usize;
+            if target_byte_count < link_target_buffer.len() {
+                link_target_buffer.truncate(target_byte_count);
+                return Ok(PathBuf::from(OsString::from_vec(link_target_buffer)));
             }
-            buf.resize(buf.len().saturating_mul(2), 0);
+            link_target_buffer.resize(link_target_buffer.len().saturating_mul(2), 0);
         }
     }
 

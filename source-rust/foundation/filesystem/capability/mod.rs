@@ -507,20 +507,20 @@ pub mod fs {
     }
 
     impl Read for File {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            self.0.read(buf)
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            self.0.read(buffer)
         }
     }
 
     impl Read for &File {
-        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-            (&self.0).read(buf)
+        fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+            (&self.0).read(buffer)
         }
     }
 
     impl Write for File {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.write(buf)
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            self.0.write(buffer)
         }
 
         fn flush(&mut self) -> io::Result<()> {
@@ -529,8 +529,8 @@ pub mod fs {
     }
 
     impl Write for &File {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            (&self.0).write(buf)
+        fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+            (&self.0).write(buffer)
         }
 
         fn flush(&mut self) -> io::Result<()> {
@@ -539,8 +539,8 @@ pub mod fs {
     }
 
     impl Seek for File {
-        fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
-            self.0.seek(pos)
+        fn seek(&mut self, position: SeekFrom) -> io::Result<u64> {
+            self.0.seek(position)
         }
     }
 
