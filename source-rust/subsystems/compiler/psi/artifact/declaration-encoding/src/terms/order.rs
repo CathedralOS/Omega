@@ -1,11 +1,19 @@
 //! Check the order of clauses and operands in encoded propositions.
 use crate::CodecError;
 use crate::terms::proposition::encode_proposition;
-use crate::terms::scalar::canonical_scalar_term_order_key;
+use crate::terms::scalar::encode_scalar_term;
 use crate::wire::Writer;
 use semantic_vocabulary::Proposition;
 
 pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), CodecError> {
+    let mut scratch = None;
+    validate_canonical_proposition_with_scratch(proposition, &mut scratch)
+}
+
+pub(crate) fn validate_canonical_proposition_with_scratch(
+    proposition: &Proposition,
+    scratch: &mut Option<(Writer, Writer)>,
+) -> Result<(), CodecError> {
     enum Step<'a> {
         Validate(&'a Proposition),
         StrictlyIncreasing(&'a [Proposition], &'static str),
@@ -24,9 +32,14 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
                 }
                 Proposition::Truth | Proposition::Falsehood | Proposition::Atom(_) => {}
                 Proposition::Equal(left, right) => {
-                    if canonical_scalar_term_order_key(left)?
-                        > canonical_scalar_term_order_key(right)?
-                    {
+                    let (left_writer, right_writer) = scratch.get_or_insert_with(|| {
+                        (Writer::checking_identity(), Writer::checking_identity())
+                    });
+                    left_writer.clear();
+                    encode_scalar_term(left_writer, left)?;
+                    right_writer.clear();
+                    encode_scalar_term(right_writer, right)?;
+                    if left_writer.as_bytes() > right_writer.as_bytes() {
                         return Err(CodecError::NonCanonicalOrder("equality operands"));
                     }
                 }
@@ -118,7 +131,14 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
                 Proposition::ContentConservation(_) => {}
             },
             Step::StrictlyIncreasing(propositions, order_label) => {
-                if !canonical_propositions_strictly_increase(propositions)? {
+                let (previous, current_writer) = scratch.get_or_insert_with(|| {
+                    (Writer::checking_identity(), Writer::checking_identity())
+                });
+                if !canonical_propositions_strictly_increase_with_scratch(
+                    propositions,
+                    previous,
+                    current_writer,
+                )? {
                     return Err(CodecError::NonCanonicalOrder(order_label));
                 }
             }
@@ -127,8 +147,10 @@ pub fn validate_canonical_proposition(proposition: &Proposition) -> Result<(), C
     Ok(())
 }
 
-pub fn canonical_propositions_strictly_increase(
+fn canonical_propositions_strictly_increase_with_scratch(
     propositions: &[Proposition],
+    previous: &mut Writer,
+    current: &mut Writer,
 ) -> Result<bool, CodecError> {
     let Some((first, rest)) = propositions.split_first() else {
         return Ok(true);
@@ -136,16 +158,26 @@ pub fn canonical_propositions_strictly_increase(
     if rest.is_empty() {
         return Ok(true);
     }
-    let mut previous = Writer::checking_identity();
-    encode_proposition(&mut previous, first)?;
-    let mut current = Writer::checking_identity();
+    previous.clear();
+    encode_proposition(previous, first)?;
     for proposition in rest {
         current.clear();
-        encode_proposition(&mut current, proposition)?;
+        encode_proposition(current, proposition)?;
         if previous.as_bytes() >= current.as_bytes() {
             return Ok(false);
         }
-        std::mem::swap(&mut previous, &mut current);
+        std::mem::swap(previous, current);
     }
     Ok(true)
+}
+
+pub fn canonical_propositions_strictly_increase(
+    propositions: &[Proposition],
+) -> Result<bool, CodecError> {
+    if propositions.len() < 2 {
+        return Ok(true);
+    }
+    let mut previous = Writer::checking_identity();
+    let mut current = Writer::checking_identity();
+    canonical_propositions_strictly_increase_with_scratch(propositions, &mut previous, &mut current)
 }

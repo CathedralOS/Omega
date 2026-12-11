@@ -22,15 +22,13 @@ public trait PlacesResultsTests {
     machine run(
         bufs: @mutable PlacesResultsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PlacesResultsTestFn = machine(bufs: @mutable PlacesResultsTestBufs) crashes? Trap terminates?;
+public data PlacesResultsTestFn = machine(bufs: @mutable PlacesResultsTestBufs) crashes? Trap;
 
 public machine with_places_results_bufs<const Test: PlacesResultsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PlacesResultsTestBufs;
     Test(@mutable bufs);
@@ -56,7 +54,6 @@ public machine test_structural_place_kind_round_trip_and_invalid_tag(
 )
     satisfies PlacesResultsTests::run
     crashes? Trap
-    terminates?
 {
     mutable writer: |w|::WireWriter = |w|::writer_new();
     let p_block: |pl|::StructuralPlaceWire = |pl|::StructuralPlaceWire {
@@ -123,7 +120,6 @@ public machine test_paths_admissibility_and_refusals(
 )
     satisfies PlacesResultsTests::run
     crashes? Trap
-    terminates?
 {
     let zero_scalar: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let u64_scalar: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire {
@@ -196,7 +192,6 @@ public machine test_results_and_dispatch_round_trip(
 )
     satisfies PlacesResultsTests::run
     crashes? Trap
-    terminates?
 {
     let zero_scalar: |pl|::ScalarTypeWire = |pl|::ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
 

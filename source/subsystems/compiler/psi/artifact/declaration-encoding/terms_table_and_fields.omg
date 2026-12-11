@@ -84,7 +84,6 @@ public machine term_table_begin(
     minimum_row_bytes: u64
 ) -> TermTableBeginResult
     requires minimum_row_bytes >= 1u64
-    terminates?
 {
     mutable st: TermTableStack;
     st.row_count = 0u32;
@@ -111,9 +110,7 @@ public machine term_table_take_n(
     rd: @mutable |w|::WireReader,
     input: @[u8],
     count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let cur_len: u64 = st.len;
     let has_enough: bool = cur_len >= count;
     let base: u64 = match has_enough {
@@ -143,7 +140,7 @@ public machine term_table_take_n(
         n: u64
     ) -> u8
         requires pos <= n
-        terminates?
+        terminates by n - pos
     {
         match pos == n {
             true -> |err|::CODEC_OK,
@@ -174,9 +171,7 @@ public machine term_table_take_one(
     st: @mutable TermTableStack,
     rd: @mutable |w|::WireReader,
     input: @[u8]
-) -> TakeOneHandleResult
-    terminates?
-{
+) -> TakeOneHandleResult {
     let h: |w|::ReadU32Result = |w|::read_u32(rd, input);
     match h.status != |err|::CODEC_OK {
         true -> TakeOneHandleResult { status: h.status, child: 0u32 },
@@ -211,9 +206,7 @@ public machine term_table_take_two(
     st: @mutable TermTableStack,
     rd: @mutable |w|::WireReader,
     input: @[u8]
-) -> TakeTwoHandlesResult
-    terminates?
-{
+) -> TakeTwoHandlesResult {
     let h0: |w|::ReadU32Result = |w|::read_u32(rd, input);
     match h0.status != |err|::CODEC_OK {
         true -> TakeTwoHandlesResult { status: h0.status, left: 0u32, right: 0u32 },
@@ -275,9 +268,7 @@ public machine term_table_take_two(
 
 public machine term_table_push_row(
     st: @mutable TermTableStack
-) -> u8
-    terminates?
-{
+) -> u8 {
     match st.len >= TERM_STACK_CAP || st.current_row >= st.row_count {
         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         false -> {
@@ -291,9 +282,7 @@ public machine term_table_push_row(
 
 public machine term_table_finish_single_root(
     st: @TermTableStack
-) -> u8
-    terminates?
-{
+) -> u8 {
     match st.current_row == st.row_count && st.len == 1u64 {
         true -> |err|::CODEC_OK,
         false -> |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE
@@ -316,9 +305,7 @@ public machine encode_ieee_float_format(
     wr: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     format: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match format == IEEE_FMT_BINARY32 || format == IEEE_FMT_BINARY64 {
         false -> |err|::CODEC_ERR_INVALID_TAG,
         true -> |w|::write_u8(wr, buf, format)
@@ -328,9 +315,7 @@ public machine encode_ieee_float_format(
 public machine decode_ieee_float_format(
     rd: @mutable |w|::WireReader,
     input: @[u8]
-) -> |w|::ReadU8Result
-    terminates?
-{
+) -> |w|::ReadU8Result {
     let r: |w|::ReadU8Result = |w|::read_u8(rd, input);
     match r.status != |err|::CODEC_OK {
         true -> r,
@@ -346,9 +331,7 @@ public machine encode_ieee_float_comparison_kind(
     wr: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     kind: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     match kind >= IEEE_CMP_EQUAL && kind <= IEEE_CMP_NOT_LESS_OR_EQUAL {
         false -> |err|::CODEC_ERR_INVALID_TAG,
         true -> |w|::write_u8(wr, buf, kind)
@@ -358,9 +341,7 @@ public machine encode_ieee_float_comparison_kind(
 public machine decode_ieee_float_comparison_kind(
     rd: @mutable |w|::WireReader,
     input: @[u8]
-) -> |w|::ReadU8Result
-    terminates?
-{
+) -> |w|::ReadU8Result {
     let r: |w|::ReadU8Result = |w|::read_u8(rd, input);
     match r.status != |err|::CODEC_OK {
         true -> r,
@@ -376,9 +357,7 @@ public machine encode_canonical_structural_segment(
     wr: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     seg: CanonicalStructuralSegment
-) -> u8
-    terminates?
-{
+) -> u8 {
     match seg.tag == CANON_SEG_REFERENT {
         true -> |w|::write_u8(wr, buf, CANON_SEG_REFERENT),
         false ->
@@ -412,9 +391,7 @@ public machine encode_canonical_structural_segment(
 public machine decode_canonical_structural_segment(
     rd: @mutable |w|::WireReader,
     input: @[u8]
-) -> ReadCanonicalSegmentResult
-    terminates?
-{
+) -> ReadCanonicalSegmentResult {
     let empty: CanonicalStructuralSegment = CanonicalStructuralSegment { tag: 0u8, id_or_index: 0u64 };
     let t: |w|::ReadU8Result = |w|::read_u8(rd, input);
     match t.status != |err|::CODEC_OK {
@@ -479,9 +456,7 @@ public machine encode_structural_place_kind(
     wr: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     rec: StructuralPlaceKindRecord
-) -> u8
-    terminates?
-{
+) -> u8 {
     let t: u8 = rec.tag;
     match t < PLACE_PARAMETER || t > PLACE_BLOCK_PARAMETER {
         true -> |err|::CODEC_ERR_INVALID_TAG,
@@ -571,9 +546,7 @@ public machine encode_structural_place_kind(
 public machine decode_structural_place_kind(
     rd: @mutable |w|::WireReader,
     input: @[u8]
-) -> ReadStructuralPlaceKindResult
-    terminates?
-{
+) -> ReadStructuralPlaceKindResult {
     mutable out: StructuralPlaceKindRecord = StructuralPlaceKindRecord {
         tag: 0u8,
         u32_field: 0u32,
@@ -736,9 +709,7 @@ public machine decode_structural_place_kind(
 public machine validate_capacity_scalar_wire(
     rd: @mutable |w|::WireReader,
     input: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let beg: TermTableBeginResult = term_table_begin(rd, input, 1u64);
     match beg.status != |err|::CODEC_OK {
         true -> beg.status,
@@ -758,7 +729,7 @@ public machine validate_capacity_scalar_wire(
         buf: @[u8],
         rem: u64
     ) -> u8
-        terminates?
+        terminates by rem
     {
         match rem == 0u64 {
             true -> |err|::CODEC_OK,
@@ -778,7 +749,7 @@ public machine validate_capacity_scalar_wire(
         buf: @[u8],
         rem: u64
     ) -> u8
-        terminates?
+        terminates by rem
     {
         match rem == 0u64 {
             true -> |err|::CODEC_OK,

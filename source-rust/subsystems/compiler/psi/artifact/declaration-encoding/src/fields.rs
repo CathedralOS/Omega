@@ -182,6 +182,7 @@ impl<Left, Right, LeftField: Field<Left>, RightField: Field<Right>> Field<(Left,
 pub struct List<K, const MIN_ELEMENT_BYTES: usize = 1>(std::marker::PhantomData<K>);
 impl<T, K: Field<T>, const MIN_ELEMENT_BYTES: usize> Field<Vec<T>> for List<K, MIN_ELEMENT_BYTES> {
     fn write(writer: &mut Writer, value: &Vec<T>) -> Result<(), CodecError> {
+        writer.reserve(4usize.saturating_add(value.len().saturating_mul(MIN_ELEMENT_BYTES)));
         writer.len("wire roster", value.len())?;
         for element in value {
             K::write(writer, element)?;
