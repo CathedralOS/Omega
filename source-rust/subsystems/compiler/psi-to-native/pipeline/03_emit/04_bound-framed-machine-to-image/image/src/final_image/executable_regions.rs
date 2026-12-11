@@ -136,7 +136,9 @@ pub fn place_executable_extent(
     mut regions: Vec<FinalExecutableRegion>,
     text_address: u64,
 ) -> Result<PlacedExecutableRegionInventory, Diagnostic> {
-    regions.sort_by_key(|region| region.section_offset);
+    if !regions.is_sorted_by_key(|region| region.section_offset) {
+        regions.sort_by_key(|region| region.section_offset);
+    }
     let (regions, unclassified_gaps) = TEXT.place(
         "executable",
         text_bytes,

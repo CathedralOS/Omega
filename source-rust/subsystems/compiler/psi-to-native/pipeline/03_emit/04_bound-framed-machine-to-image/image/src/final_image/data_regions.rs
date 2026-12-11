@@ -110,7 +110,9 @@ pub fn place_data_extent(
     base_address: u64,
     extent_name: &'static str,
 ) -> Result<PlacedDataRegionInventory, Diagnostic> {
-    regions.sort_by_key(|region| region.section_offset);
+    if !regions.is_sorted_by_key(|region| region.section_offset) {
+        regions.sort_by_key(|region| region.section_offset);
+    }
     let (regions, unclassified_gaps) = DATA.place(
         extent_name,
         extent_bytes,
