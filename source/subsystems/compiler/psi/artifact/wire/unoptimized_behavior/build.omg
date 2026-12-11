@@ -1,0 +1,8 @@
+use unoptimized_behavior_test.omg as ubtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_unoptimized_behavior" };
+    _ = builder.tests.group::<|ubtest|::UnoptimizedBehaviorTests::run>();
+}
