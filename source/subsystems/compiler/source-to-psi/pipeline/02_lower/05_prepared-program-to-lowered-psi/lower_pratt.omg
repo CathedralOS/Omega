@@ -4132,6 +4132,29 @@ public machine lower_turbofish_atom(
             expected_ty: u16,
             ir: @mutable |fir|::FlatIR
         ) -> |lcor|::ExprResult
+            terminates?
+        {
+            transition alias < |arena|::MAX_DECLS && callee < |arena|::MAX_DECLS {
+                true -> emit_known_family_call_checked(src, prog, mono, prov, ts, alias, callee, sub, arg_i, pos, base, expected_ty, ir),
+                _ -> reject_unrepresented_family_application(pos, ir)
+            }
+        }
+
+        machine emit_known_family_call_checked(
+            src: @[u8],
+            prog: @mutable |pops|::ProgramArena,
+            mono: @mutable |mcor|::MonoTable,
+            prov: @|ptab|::ProviderTable,
+            ts: @|lex|::TokenStream,
+            alias: u64,
+            callee: u64,
+            sub: @|mcor|::TypeSubst,
+            arg_i: u64,
+            pos: u64,
+            base: u64,
+            expected_ty: u16,
+            ir: @mutable |fir|::FlatIR
+        ) -> |lcor|::ExprResult
             requires alias < |arena|::MAX_DECLS, callee < |arena|::MAX_DECLS
             terminates?
         {
