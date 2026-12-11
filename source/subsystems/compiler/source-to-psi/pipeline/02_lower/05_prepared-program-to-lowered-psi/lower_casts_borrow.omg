@@ -4645,8 +4645,16 @@ machine lower_field_read_mode(
                 true -> emit_fr(next_i, pos, pid, leaf_slot, byte_off, fty, is_deref, do_move, fw_k, owner_did, ir),
                 _ -> |lcor|::err_expr_d(ir, 216, pos)
             };
+            let field_owner: u64 = match owner_did > 0 {
+                true -> owner_did,
+                _ -> |lcor|::resolve_ls_or_data_did(prog, rec_ty)
+            };
+            let owner_file: u64 = match field_owner > 0 && field_owner < |arena|::MAX_DECLS {
+                true -> prog.decls[field_owner].file_id,
+                _ -> prog.mods.active_fid
+            };
             let f_elem: u16 = match res.val_id > 0 && |fir|::is_borrow_type(|fir|::strip_domains(prog, fty)) {
-                true -> |llfp|::resolve_member_borrow_elem(src, prog, mslot),
+                true -> |llfp|::resolve_member_borrow_elem_in_file(src, prog, mslot, owner_file),
                 _ -> |fir|::TY_NONE
             };
             match f_elem != |fir|::TY_NONE && res.val_id > 0 && res.val_id < |fir|::MAX_VALS {
@@ -6062,7 +6070,8 @@ public machine pratt_after_atom(
                     bit as u64,
                     scope,
                     external,
-                    prog.access_policies.has_policy[bit as u64] == 0,
+                    prog.access_policies.has_policy[bit as u64] == 0 || (prog.access_policies.issuance_kind[bit as u64] == |arena|::ISSUANCE_UNRESTRICTED
+                        && prog.access_policies.reader_restricted[bit as u64] == 0 && prog.access_policies.obs_kind[bit as u64] == |arena|::OBS_STABLE),
                     next,
                     pos,
                     ir
