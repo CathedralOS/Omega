@@ -63,16 +63,16 @@ pub fn write_full_diagnostic(
 
 fn write_escaped_literal_bytes(formatter: &mut impl fmt::Write, bytes: &[u8]) -> fmt::Result {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut run_start = 0usize;
-    for (index, &byte) in bytes.iter().enumerate() {
-        let is_plain = (0x20..=0x7e).contains(&byte) && byte != b'\\' && byte != b'"';
-        if is_plain {
+    let mut plain_run_start_offset = 0usize;
+    for (byte_index, &byte) in bytes.iter().enumerate() {
+        let is_unescaped_ascii = (0x20..=0x7e).contains(&byte) && byte != b'\\' && byte != b'"';
+        if is_unescaped_ascii {
             continue;
         }
-        if run_start < index {
-            let run = std::str::from_utf8(&bytes[run_start..index])
+        if plain_run_start_offset < byte_index {
+            let plain_text = std::str::from_utf8(&bytes[plain_run_start_offset..byte_index])
                 .expect("plain ASCII byte run is valid UTF-8");
-            formatter.write_str(run)?;
+            formatter.write_str(plain_text)?;
         }
         match byte {
             b'\\' => formatter.write_str("\\\\")?,
@@ -91,12 +91,12 @@ fn write_escaped_literal_bytes(formatter: &mut impl fmt::Write, bytes: &[u8]) ->
                 formatter.write_str(escaped)?;
             }
         }
-        run_start = index + 1;
+        plain_run_start_offset = byte_index + 1;
     }
-    if run_start < bytes.len() {
-        let run =
-            std::str::from_utf8(&bytes[run_start..]).expect("plain ASCII byte run is valid UTF-8");
-        formatter.write_str(run)?;
+    if plain_run_start_offset < bytes.len() {
+        let plain_text = std::str::from_utf8(&bytes[plain_run_start_offset..])
+            .expect("plain ASCII byte run is valid UTF-8");
+        formatter.write_str(plain_text)?;
     }
     Ok(())
 }
@@ -104,7 +104,7 @@ fn write_escaped_literal_bytes(formatter: &mut impl fmt::Write, bytes: &[u8]) ->
 fn write_diagnostic(
     formatter: &mut impl fmt::Write,
     diagnostic: &Diagnostic,
-    limit: usize,
+    message_byte_limit: usize,
 ) -> fmt::Result {
     let severity = match diagnostic.severity {
         DiagnosticSeverity::Error => "error",
@@ -113,13 +113,13 @@ fn write_diagnostic(
     };
     write!(formatter, "\n  {severity}: ")?;
     let bytes = diagnostic.message.as_bytes();
-    let shown = bytes.len().min(limit);
-    write_escaped_literal_bytes(formatter, &bytes[..shown])?;
-    if shown != bytes.len() {
+    let shown_byte_count = bytes.len().min(message_byte_limit);
+    write_escaped_literal_bytes(formatter, &bytes[..shown_byte_count])?;
+    if shown_byte_count != bytes.len() {
         write!(
             formatter,
             " [truncated; {} message bytes omitted]",
-            bytes.len() - shown
+            bytes.len() - shown_byte_count
         )?;
     }
     write_location(formatter, diagnostic)
