@@ -47,25 +47,41 @@ fn write_grouped_diagnostics(
     let output = DiagnosticOutput { verbose: every };
     // The build returns one verdict per test. Two tests with the same outcome
     // are separate results, even when the user requests a concise report.
-    if diagnostics.iter().all(|row| {
-        row.build_context == Some(diagnostics::BuildDiagnosticContext::RunningRegisteredTests)
-    }) {
+    // A single diagnostic (or empty slice) needs no grouping or cause scratch.
+    if diagnostics.len() <= 1
+        || diagnostics.iter().all(|row| {
+            row.build_context == Some(diagnostics::BuildDiagnosticContext::RunningRegisteredTests)
+        })
+    {
         return diagnostics
             .iter()
             .try_for_each(|row| output.write_row(formatter, row));
     }
     // Few causes, many diagnostics: a linear search over the causes seen so
-    // far keeps one small vector instead of a map.
-    let mut causes: Vec<(_, Vec<usize>)> = Vec::new();
+    // far keeps one small vector instead of a map, reusing one scratch buffer
+    // so duplicate diagnostics allocate nothing.
+    let mut causes: Vec<((_, _, String), Vec<usize>)> = Vec::new();
+    let mut cause_buf = String::new();
     for (position, diagnostic) in diagnostics.iter().enumerate() {
-        let cause = (
+        write_cause_of(&diagnostic.message, &mut cause_buf);
+        let key = (
             diagnostic.stage,
             diagnostic.build_context,
-            cause_of(&diagnostic.message),
+            cause_buf.as_str(),
         );
-        match causes.iter_mut().find(|(seen, _)| *seen == cause) {
+        match causes
+            .iter_mut()
+            .find(|((stage, context, text), _)| (*stage, *context, text.as_str()) == key)
+        {
             Some((_, members)) => members.push(position),
-            None => causes.push((cause, vec![position])),
+            None => causes.push((
+                (
+                    diagnostic.stage,
+                    diagnostic.build_context,
+                    cause_buf.clone(),
+                ),
+                vec![position],
+            )),
         }
     }
     causes.sort_by_key(|(_, members)| std::cmp::Reverse(members.len()));
@@ -89,14 +105,15 @@ fn write_grouped_diagnostics(
 /// reading ..." chain that says where the reader was or the "; ..." advice
 /// after it, without its quoted names or numbers. It only orders and counts
 /// the report; nothing decides on it.
-fn cause_of(message: &str) -> String {
+fn write_cause_of(message: &str, cause: &mut String) {
+    cause.clear();
     let end = [" while reading ", "; "]
         .iter()
         .filter_map(|marker| message.find(marker))
         .min()
         .unwrap_or(message.len());
     let message = &message[..end];
-    let mut cause = String::with_capacity(message.len());
+    cause.reserve(message.len());
     let mut quoted = false;
     let mut digits = false;
     for character in message.chars() {
@@ -121,7 +138,6 @@ fn cause_of(message: &str) -> String {
         digits = false;
         cause.push(character);
     }
-    cause
 }
 
 #[cfg(test)]

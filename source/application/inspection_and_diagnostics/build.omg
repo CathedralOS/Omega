@@ -1,0 +1,8 @@
+use inspection_and_diagnostics_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "inspection_and_diagnostics" };
+    _ = builder.tests.group::<|tests|::InspectionAndDiagnosticsTests::run>();
+}

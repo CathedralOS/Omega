@@ -5,7 +5,7 @@
 // column so checked proof evidence is never confused with a runtime ABI slot.
 
 use semantic_vocabulary::{ServiceId, StructuralTypeId};
-use std::fmt::Write;
+use std::fmt::{self, Write};
 use terminal_psi::{
     ByteSequenceCarrier, OperationKind, StructuralArgument, StructuralTypeShape,
     TerminalMachineResult, TerminalModule, Terminator,
@@ -76,12 +76,11 @@ pub fn terminal_summary(selected_machine: &str, module: &TerminalModule) -> Stri
                 .identities
                 .text(declaration.identity)
                 .unwrap_or_default(),
-            format_ids(
-                declaration
-                    .parents
-                    .iter()
-                    .map(|parent| format!("service:{}", parent.get()))
-            )
+            bracketed(&declaration.parents, |f, parent| write!(
+                f,
+                "service:{}",
+                parent.get()
+            ))
         );
     }
     for boundary in &module.interfaces.boundary_machines {
@@ -95,12 +94,13 @@ pub fn terminal_summary(selected_machine: &str, module: &TerminalModule) -> Stri
                 .unwrap_or_default(),
             attachment_identity(module, boundary.attachment),
             service_ceiling(module, &boundary.published_service_ceiling),
-            format_ids(boundary.requires.iter().map(|requirement| format!(
+            bracketed(&boundary.requires, |f, requirement| write!(
+                f,
                 "argument:{}:domain:{}:path:{:?}",
                 requirement.argument_index,
                 requirement.domain.get(),
                 requirement.path
-            )))
+            ))
         );
     }
     for machine in &module.machines {
@@ -109,50 +109,57 @@ pub fn terminal_summary(selected_machine: &str, module: &TerminalModule) -> Stri
     output
 }
 
-fn format_type_shape(shape: &StructuralTypeShape) -> String {
-    match shape {
-        StructuralTypeShape::TypeParameter => "unresolved type parameter".into(),
-        StructuralTypeShape::Opaque => "opaque".into(),
+fn format_type_shape(shape: &StructuralTypeShape) -> impl fmt::Display + '_ {
+    fmt::from_fn(move |f| match shape {
+        StructuralTypeShape::TypeParameter => f.write_str("unresolved type parameter"),
+        StructuralTypeShape::Opaque => f.write_str("opaque"),
         StructuralTypeShape::BorrowingOpaque { lifetime_count } => {
-            format!("opaque ({} retained lifetime parameters)", lifetime_count)
+            write!(f, "opaque ({lifetime_count} retained lifetime parameters)")
         }
         StructuralTypeShape::Reference { referent, access } => {
-            format!(
+            write!(
+                f,
                 "reference(referent=type:{},access={access:?})",
                 referent.get()
             )
         }
         StructuralTypeShape::PrimitiveScalar(scalar_type) => {
-            format!("primitive_scalar({scalar_type:?})")
+            write!(f, "primitive_scalar({scalar_type:?})")
         }
-        StructuralTypeShape::AtomicCell(cell) => format!("atomic_cell({cell:?})"),
+        StructuralTypeShape::AtomicCell(cell) => write!(f, "atomic_cell({cell:?})"),
         StructuralTypeShape::ByteSequence(carrier) => match carrier {
-            ByteSequenceCarrier::BorrowedView { .. } => "byte_sequence(borrowed_view)".to_owned(),
+            ByteSequenceCarrier::BorrowedView { .. } => f.write_str("byte_sequence(borrowed_view)"),
             ByteSequenceCarrier::BoundedView { capacity, .. } => {
-                format!("byte_sequence(bounded_view,capacity={capacity})")
+                write!(f, "byte_sequence(bounded_view,capacity={capacity})")
             }
             ByteSequenceCarrier::BoundedOwned { capacity } => {
-                format!("byte_sequence(bounded_owned,capacity={capacity})")
+                write!(f, "byte_sequence(bounded_owned,capacity={capacity})")
             }
         },
-        StructuralTypeShape::Record { fields, .. } => format!("record(fields={})", fields.len()),
+        StructuralTypeShape::Record { fields, .. } => write!(f, "record(fields={})", fields.len()),
         StructuralTypeShape::FixedArray { element, length } => {
-            format!(
+            write!(
+                f,
                 "fixed_array(element=type:{},length={length})",
                 element.get()
             )
         }
         StructuralTypeShape::ElementView { element, .. } => {
-            format!("element_view(element=type:{})", element.get())
+            write!(f, "element_view(element=type:{})", element.get())
         }
-        StructuralTypeShape::Sum { cases } => format!("sum(cases={})", cases.len()),
+        StructuralTypeShape::Sum { cases } => write!(f, "sum(cases={})", cases.len()),
         StructuralTypeShape::Mixed { fields, cases } => {
-            format!("mixed(fields={},cases={})", fields.len(), cases.len())
+            write!(f, "mixed(fields={},cases={})", fields.len(), cases.len())
         }
         StructuralTypeShape::TargetSum { fields, cases, .. } => {
-            format!("target_sum(fields={},cases={})", fields.len(), cases.len())
+            write!(
+                f,
+                "target_sum(fields={},cases={})",
+                fields.len(),
+                cases.len()
+            )
         }
-    }
+    })
 }
 
 fn write_machine_summary(
@@ -199,12 +206,11 @@ fn write_machine_summary(
             parameter.place.get(),
             structural_type_identity(module, parameter.structural_type).unwrap_or("unknown"),
             parameter.multiplicity,
-            format_ids(
-                parameter
-                    .qualifications
-                    .iter()
-                    .map(|domain| format!("domain:{}", domain.get()))
-            ),
+            bracketed(&parameter.qualifications, |f, domain| write!(
+                f,
+                "domain:{}",
+                domain.get()
+            )),
             parameter.projected_qualifications,
         );
     }
@@ -306,11 +312,12 @@ fn write_operation_summary(
                 callee.get(),
                 callee_attachment,
                 argument_places(structural_arguments),
-                format_ids(claim_transfers.iter().map(|transfer| format!(
+                bracketed(claim_transfers, |f, transfer| write!(
+                    f,
                     "claim:{}->argument:{}",
                     transfer.claim.get(),
                     transfer.argument_index
-                )))
+                ))
             );
         }
         OperationKind::BoundaryCall {
@@ -337,11 +344,12 @@ fn write_operation_summary(
                 boundary.get(),
                 identity,
                 argument_places(structural_arguments),
-                format_ids(completion_receipts.iter().map(|receipt| format!(
+                bracketed(completion_receipts, |f, receipt| write!(
+                    f,
                     "claim:{}->argument:{}",
                     receipt.claim.get(),
                     receipt.argument_index
-                )))
+                ))
             );
         }
         OperationKind::PortWrite {
@@ -367,8 +375,20 @@ fn write_operation_summary(
     }
 }
 
-fn format_ids(values: impl IntoIterator<Item = String>) -> String {
-    format!("[{}]", values.into_iter().collect::<Vec<_>>().join(","))
+fn bracketed<'a, T>(
+    items: &'a [T],
+    render: impl Fn(&mut fmt::Formatter<'_>, &'a T) -> fmt::Result + 'a,
+) -> impl fmt::Display + 'a {
+    fmt::from_fn(move |f| {
+        f.write_char('[')?;
+        for (index, item) in items.iter().enumerate() {
+            if index > 0 {
+                f.write_char(',')?;
+            }
+            render(f, item)?;
+        }
+        f.write_char(']')
+    })
 }
 
 fn attachment_identity(module: &TerminalModule, attachment: Option<StructuralTypeId>) -> &str {
@@ -377,22 +397,24 @@ fn attachment_identity(module: &TerminalModule, attachment: Option<StructuralTyp
         .unwrap_or("none")
 }
 
-fn service_ceiling(module: &TerminalModule, ceiling: &[ServiceId]) -> String {
-    format_ids(ceiling.iter().map(|service| {
-        format!(
+fn service_ceiling<'a>(
+    module: &'a TerminalModule,
+    ceiling: &'a [ServiceId],
+) -> impl fmt::Display + 'a {
+    bracketed(ceiling, move |f, service| {
+        write!(
+            f,
             "service:{}:{}",
             service.get(),
             service_identity(module, *service).unwrap_or("unknown")
         )
-    }))
+    })
 }
 
-fn argument_places(arguments: &[StructuralArgument]) -> String {
-    format_ids(
-        arguments
-            .iter()
-            .map(|argument| format!("place:{}", argument.place.get())),
-    )
+fn argument_places(arguments: &[StructuralArgument]) -> impl fmt::Display + '_ {
+    bracketed(arguments, |f, argument| {
+        write!(f, "place:{}", argument.place.get())
+    })
 }
 
 fn structural_type_identity(module: &TerminalModule, id: StructuralTypeId) -> Option<&str> {
@@ -407,18 +429,22 @@ fn service_identity(module: &TerminalModule, id: ServiceId) -> Option<&str> {
         .and_then(|declaration| module.identities.text(declaration.identity))
 }
 
-fn proof_formals(module: &TerminalModule, formals: &[terminal_psi::ErasedProofFormal]) -> String {
-    format_ids(formals.iter().map(|formal| {
+fn proof_formals<'a>(
+    module: &'a TerminalModule,
+    formals: &'a [terminal_psi::ErasedProofFormal],
+) -> impl fmt::Display + 'a {
+    bracketed(formals, move |f, formal| {
         let (kind, position) = match formal.source {
             terminal_psi::ProofFormalSource::ValueParameter(position) => ("parameter", position),
             terminal_psi::ProofFormalSource::GenericParameter(position) => ("generic", position),
         };
-        format!(
+        write!(
+            f,
             "source:{kind}:{position}:{}",
             module
                 .identities
                 .text(formal.type_identity)
                 .unwrap_or("unknown"),
         )
-    }))
+    })
 }

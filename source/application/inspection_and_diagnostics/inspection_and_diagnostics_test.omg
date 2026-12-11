@@ -1,0 +1,109 @@
+use inspection_and_diagnostics.omg as id;
+
+public trait InspectionAndDiagnosticsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_diagnostic_grouping_and_cause_normalization()
+    satisfies InspectionAndDiagnosticsTests::run
+    crashes? Trap
+{
+    assert_true(|id|::should_bypass_diagnostic_grouping(0u64, false));
+    assert_true(|id|::should_bypass_diagnostic_grouping(1u64, false));
+    assert_true(!|id|::should_bypass_diagnostic_grouping(2u64, false));
+    assert_true(|id|::should_bypass_diagnostic_grouping(5u64, true));
+
+    assert_true(|id|::grouped_display_count(false, 4u64) == 1u64);
+    assert_true(|id|::grouped_display_count(true, 4u64) == 4u64);
+    assert_true(|id|::omitted_peer_count(false, 4u64) == 3u64);
+    assert_true(|id|::omitted_peer_count(true, 4u64) == 0u64);
+    assert_true(|id|::omitted_peer_count(false, 1u64) == 0u64);
+
+    // "err 12 `A`; tip" (15 bytes): cuts at "; " (idx 10), collapses "12"->"#", "`A`"->"`" -> "err # `" (7 bytes).
+    let msg1: [u8; 15] = [
+        101u8,
+        114u8,
+        114u8,
+        32u8,
+        49u8,
+        50u8,
+        32u8,
+        96u8,
+        65u8,
+        96u8,
+        59u8,
+        32u8,
+        116u8,
+        105u8,
+        112u8
+    ];
+    let s1: |id|::CauseNormalizeSummary = |id|::summarize_normalized_cause(@msg1[..]);
+    assert_true(s1.truncated_len == 10u64);
+    assert_true(s1.emitted_len == 7u64);
+    assert_true(s1.collapsed_quotes == 1u64);
+    assert_true(s1.collapsed_number_runs == 1u64);
+
+    // "x 9 while reading y" (19 bytes): cuts at " while reading " (idx 3) -> "x #" (3 bytes).
+    let msg2: [u8; 19] = [
+        120u8,
+        32u8,
+        57u8,
+        32u8,
+        119u8,
+        104u8,
+        105u8,
+        108u8,
+        101u8,
+        32u8,
+        114u8,
+        101u8,
+        97u8,
+        100u8,
+        105u8,
+        110u8,
+        103u8,
+        32u8,
+        121u8
+    ];
+    let s2: |id|::CauseNormalizeSummary = |id|::summarize_normalized_cause(@msg2[..]);
+    assert_true(s2.truncated_len == 3u64);
+    assert_true(s2.emitted_len == 3u64);
+    assert_true(s2.collapsed_quotes == 0u64);
+    assert_true(s2.collapsed_number_runs == 1u64);
+}
+
+public machine test_terminal_summary_classifications()
+    satisfies InspectionAndDiagnosticsTests::run
+    crashes? Trap
+{
+    assert_true(|id|::result_kind_code(|id|::TerminalResultKind::Unit) == 0u64);
+    assert_true(|id|::result_kind_code(|id|::TerminalResultKind::Scalar) == 1u64);
+    assert_true(|id|::result_kind_code(|id|::TerminalResultKind::Structural) == 2u64);
+
+    assert_true(!|id|::proof_formal_source_is_generic(|id|::ProofFormalSourceKind::ValueParameter));
+    assert_true(|id|::proof_formal_source_is_generic(|id|::ProofFormalSourceKind::GenericParameter));
+
+    assert_true(|id|::type_shape_has_cases(|id|::TypeShapeSummaryKind::Sum));
+    assert_true(|id|::type_shape_has_cases(|id|::TypeShapeSummaryKind::Mixed));
+    assert_true(|id|::type_shape_has_cases(|id|::TypeShapeSummaryKind::TargetSum));
+    assert_true(!|id|::type_shape_has_cases(|id|::TypeShapeSummaryKind::Record));
+
+    assert_true(|id|::type_shape_is_byte_sequence(|id|::TypeShapeSummaryKind::ByteSeqBorrowedView));
+    assert_true(|id|::type_shape_is_byte_sequence(|id|::TypeShapeSummaryKind::ByteSeqBoundedOwned));
+    assert_true(!|id|::type_shape_is_byte_sequence(|id|::TypeShapeSummaryKind::ElementView));
+}
