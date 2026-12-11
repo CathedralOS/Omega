@@ -89,6 +89,31 @@ machine decode(
     |body|::read(encoded, 63, 1, 0, 63, @mutable types[..], @mutable parameters[..], @mutable operations[..])
 }
 
+public machine test_unit_result_matches_the_terminator()
+    satisfies ScalarMachineBodyTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable scalar_bytes: [u8; 466];
+    tick_bytes(@mutable scalar_bytes);
+    mutable unit_bytes: [u8; 438];
+    require_true(|bytes|::write_bytes(@mutable unit_bytes[..], 0, @scalar_bytes[0..237]).ok);
+    // Replace the return and contract result while retaining the machine's scalar operations.
+    require_true(|bytes|::write_bytes(@mutable unit_bytes[..], 237, "\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\0").ok);
+    require_true(|bytes|::write_bytes(@mutable unit_bytes[..], 251, @scalar_bytes[259..365]).ok);
+    unit_bytes[357] = 0;
+    require_true(|bytes|::write_bytes(@mutable unit_bytes[..], 358, @scalar_bytes[386..466]).ok);
+    let row: |body|::ScalarBodyResult = decode(@unit_bytes[..]);
+    require_true(row.ok && row.next_offset == unit_bytes.length && row.operation_count == 2 && row.return_edge == 1 && row.return_value == 0);
+    require_true(|body|::same_type(row.result.scalar_type, |body|::unit_result_type()));
+    // A unit return cannot satisfy a scalar contract or carry an unvalidated cleanup.
+    unit_bytes[357] = 1;
+    require_true(!decode(@unit_bytes[..]).ok);
+    unit_bytes[357] = 0;
+    unit_bytes[246] = 1;
+    require_true(!decode(@unit_bytes[..]).ok);
+}
+
 public machine test_checked_rust_machine()
     satisfies ScalarMachineBodyTests::run
     crashes? Trap

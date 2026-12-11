@@ -426,7 +426,7 @@ public machine test_inspection_reads_independent_records(
 {
     // Contains the module header and empty interned identity only. A record
     // reader can advance to the first theorem table without closing a module.
-    let semantic: [u8; 21] = "PSITERM\0A\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    let semantic: [u8; 21] = "PSITERM\0B\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
     |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @semantic[..]);
     let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
@@ -436,7 +436,10 @@ public machine test_inspection_reads_independent_records(
     opt.output_semantic = identity;
     let encoded: |loading|::OptExecEncodeResult = |loading|::opt_exec_record_encode(opt);
     require_ok(encoded.len <= 111);
-    let opt_len: u64 = match encoded.len <= 111 { true -> encoded.len, _ -> 0 };
+    let opt_len: u64 = match encoded.len <= 111 {
+        true -> encoded.len,
+        _ -> 0
+    };
     // PublishedEntryMetadata from Rust's named-machine exporter.
     let declaration: [u8; 21] = "\x01\x01\0\0\0\0\0\0\0\x04tick\0\0\0\0\0\0\0";
     mutable evidence: [u8; 48];
@@ -446,10 +449,19 @@ public machine test_inspection_reads_independent_records(
     require_ok(publication.status == |env|::ENV_OK && publication.written == 77);
     let empty: @[u8] = @evidence[0..0];
     let artifact: |env|::EnvelopeEncodeResult = |env|::envelope_encode(
-        @semantic[..], @encoded.bytes[0..opt_len], false, empty, true, @bufs.pub_buf[0..77], @mutable bufs.buf_a[..]
+        @semantic[..],
+        @encoded.bytes[0..opt_len],
+        false,
+        empty,
+        true,
+        @bufs.pub_buf[0..77],
+        @mutable bufs.buf_a[..]
     );
     require_ok(artifact.status == |env|::ENV_OK && artifact.written <= 512);
-    let n: u64 = match artifact.written <= 512 { true -> artifact.written, _ -> 0 };
+    let n: u64 = match artifact.written <= 512 {
+        true -> artifact.written,
+        _ -> 0
+    };
     let shape: |env|::EnvelopeDecodeResult = |env|::envelope_decode_within(@bufs.buf_a[0..n], |cm|::default_load_limits());
     let evidence_at: u64 = shape.slices.pub_evidence_start;
     require_ok(shape.status == |env|::ENV_OK);

@@ -112,7 +112,10 @@ machine write_machine(
 {
     |console|::Console::write("machine id=machine:");
     |output|::write_u64(machine);
-    |console|::Console::write_line(" attachment=none result=scalar services=[]");
+    match body.return_value == 0 {
+        true -> |console|::Console::write_line(" attachment=none result=unit services=[]"),
+        _ -> |console|::Console::write_line(" attachment=none result=scalar services=[]")
+    };
     |console|::Console::write("signature machine=machine:");
     |output|::write_u64(machine);
     |console|::Console::write(" runtime_scalars=[");
@@ -122,11 +125,20 @@ machine write_machine(
     |console|::Console::write_line(" runtime_scalars=[] erased_scalars=[] erased_proofs=[]");
     print_operations(@operations[0..body.operation_count], machine, body.entry_block, arguments, 0);
     locator("terminator", machine, body.entry_block);
-    |console|::Console::write(" kind=Return { edge: EdgeId(");
-    |output|::write_u64(body.return_edge);
-    |console|::Console::write("), value: ValueId(");
-    |output|::write_u64(body.return_value);
-    |console|::Console::write_line("), cleanup_actions: [] }");
+    match body.return_value == 0 {
+        true -> {
+            |console|::Console::write(" kind=ReturnUnit edge=edge:");
+            |output|::write_u64(body.return_edge);
+            |console|::Console::write_line(" cleanup_actions=[]");
+        },
+        _ -> {
+            |console|::Console::write(" kind=Return { edge: EdgeId(");
+            |output|::write_u64(body.return_edge);
+            |console|::Console::write("), value: ValueId(");
+            |output|::write_u64(body.return_value);
+            |console|::Console::write_line("), cleanup_actions: [] }");
+        }
+    }
 }
 
 machine finish(
