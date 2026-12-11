@@ -6029,6 +6029,120 @@ public data CallInferenceArg [copy] {
     array_shape: u64;
 }
 
+// A lifetime-only nominal has no MonoId. Compare its exact declaration before
+// treating the formal as a fixed carrier that contributes no inference slots.
+machine matches_lifetime_only_borrow(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    callee: u64,
+    p: |ptab|::Param,
+    arg: CallInferenceArg
+) -> bool
+    requires callee < |arena|::MAX_DECLS
+    terminates?
+{
+    let did: u64 = |fir|::data_decl_id(arg.type_id);
+    let start: u64 = p.type_start;
+    let len: u64 = p.type_len;
+    transition arg.borrowed && |fir|::is_data_type(arg.type_id) && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].gparam_count > 0 && |mcor|::count_non_lt_gparams(
+            prog,
+            did
+        ) == 0 && len > 4 && start < src.length && len <= src.length - start && src[start] == 64 {
+        true -> match_carrier(src, prog, prog.decls[callee].file_id, did, start + 1, start + len, prog.decls[did].gparam_count),
+        _ -> false
+    }
+    machine match_carrier(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        fid: u64,
+        did: u64,
+        start: u64,
+        end: u64,
+        count: u64
+    ) -> bool
+        requires start <= end, end <= src.length
+        terminates?
+    {
+        let s0: u64 = |mcor|::trim_start(src, start, end);
+        let s1: u64 = match s0 <= end {
+            true -> |mcor|::skip_lt_prefix(src, s0, end),
+            _ -> end
+        };
+        let s: u64 = match {
+            s1 <= end && end - s1 > 8 && |mcor|::span_eq_lit(src, s1, 8, "mutable ") -> |mcor|::trim_start(src, s1 + 8, end),
+            s1 <= end && end - s1 > 6 && |mcor|::span_eq_lit(src, s1, 6, "write ") -> |mcor|::trim_start(src, s1 + 6, end),
+            _ -> s1
+        };
+        let finish: u64 = |mcor|::trim_end(src, s, end);
+        let lt: u64 = |mcor|::find_top_byte(src, s, finish, 60);
+        transition s < lt && lt < finish && finish <= src.length && lt + 1 < finish - 1 && src[finish - 1] == 62 {
+            true -> matches_name(src, prog, fid, did, s, lt, finish - 1, count),
+            _ -> false
+        }
+    }
+    machine matches_name(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        fid: u64,
+        did: u64,
+        start: u64,
+        lt: u64,
+        end: u64,
+        count: u64
+    ) -> bool
+        requires start < lt, lt < end, end <= src.length
+        terminates?
+    {
+        let stop: u64 = |mcor|::trim_end(src, start, lt);
+        let len: u64 = match stop > start {
+            true -> stop - start,
+            _ -> 0
+        };
+        let q: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, start, len);
+        let named: u64 = match q.is_qual {
+            true -> |arena|::lookup_qualified_decl_in_file(src, prog, fid, q.alias_s, q.alias_l, q.name_s, q.name_l, |arena|::DECL_DATA),
+            _ -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_DATA, false, start, len)
+        };
+        named == did && lifetimes_only(src, lt + 1, end, count)
+    }
+    machine lifetimes_only(
+        src: @[u8],
+        cur: u64,
+        end: u64,
+        count: u64
+    ) -> bool
+        requires end <= src.length
+        terminates?
+    {
+        let s: u64 = |mcor|::trim_start(src, cur, end);
+        transition {
+            s == end -> (count == 0),
+            s < end && count > 0 && src[s] == 39 -> lifetime_arg(src, s, end, count),
+            _ -> false
+        }
+    }
+    machine lifetime_arg(
+        src: @[u8],
+        s: u64,
+        end: u64,
+        count: u64
+    ) -> bool
+        requires s < end, end <= src.length, count > 0
+        terminates?
+    {
+        let comma: u64 = |mcor|::find_top_byte(src, s, end, 44);
+        let stop: u64 = |mcor|::trim_end(src, s, comma);
+        let next: u64 = match comma < end {
+            true -> comma + 1,
+            _ -> end
+        };
+        transition stop > s && stop - s > 1 && |mcor|::is_runtime_val_arg_ident(src, s + 1, stop - s - 1) {
+            true -> lifetimes_only(src, next, end, count - 1),
+            _ -> false
+        }
+    }
+}
+
 public machine infer_call_generic_args(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -6129,14 +6243,17 @@ public machine infer_call_generic_args(
         terminates?
     {
         let p: |ptab|::Param = prog.params[slot];
-        transition |mcor|::unify_type_span(src, prog, mono, callee_did, p.type_start, p.type_len, args[k].type_id, out_subst, ust) && remember_array_shape(
+        let carrier_ok: bool = callee_did < |arena|::MAX_DECLS && matches_lifetime_only_borrow(src, prog, callee_did, p, args[k]);
+        transition (carrier_ok || |mcor|::unify_type_span(src, prog, mono, callee_did, p.type_start, p.type_len, args[k].type_id, out_subst, ust))
+                && remember_array_shape(src, prog, callee_did, p, args[k], out_subst) && infer_borrowed_array_extent(
                 src,
                 prog,
                 callee_did,
                 p,
                 args[k],
-                out_subst
-            ) && infer_borrowed_array_extent(src, prog, callee_did, p, args[k], out_subst, ust) {
+                out_subst,
+                ust
+            ) {
             true -> walk_p(src, prog, mono, callee_did, fp, pc, args, argc, k + 1, out_subst, ust),
             _ -> false
         }
@@ -6434,6 +6551,23 @@ public machine eval_const_garg(
     terminates?
 {
     |mcor|::eval_const_garg(src, prog, start, len, subst)
+}
+
+// Read only an authored callable slot from the active specialization.
+public machine bound_callable_target(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    subst: @|mcor|::TypeSubst,
+    start: u64,
+    length: u64
+) -> u64
+    terminates?
+{
+    let idx: u64 = |mcor|::find_non_lt_gparam(src, prog, subst.template_decl, |arena|::GPARAM_CALLABLE, start, length);
+    transition idx > 0 && idx <= 16 && idx <= (subst.arg_count as u64) && subst.arg_kinds[idx - 1] == |arena|::GPARAM_CALLABLE {
+        true -> subst.arg_consts[idx - 1],
+        _ -> 0
+    }
 }
 
 public machine lookup_callable_garg(

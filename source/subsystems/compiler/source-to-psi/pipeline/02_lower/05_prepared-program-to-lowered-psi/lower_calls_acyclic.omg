@@ -109,6 +109,134 @@ machine lower_slice_call_arg(
     }
 }
 
+machine lower_acyclic_leaf_or_const(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    ts: @|lex|::TokenStream,
+    i: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |fir|::FlatIR
+) -> |lcor|::ExprResult
+    terminates?
+{
+    let saved_ok: bool = ir.ok;
+    let saved_diag: u8 = ir.err_diag;
+    let saved_pos: u64 = ir.err_pos;
+    let r0: |lcor|::ExprResult = |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir);
+    transition r0.val_id > 0 {
+        true -> r0,
+        _ -> {
+            let rc: |lcor|::ExprResult = try_const(src, prog, ts, i, base, expected_ty, ir);
+            match rc.val_id > 0 {
+                true -> {
+                    ir.ok = saved_ok;
+                    ir.err_diag = saved_diag;
+                    ir.err_pos = saved_pos;
+                },
+                _ -> {
+                }
+            };
+            rc
+        }
+    }
+    machine try_const(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        ts: @|lex|::TokenStream,
+        i: u64,
+        base: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
+        let len: u64 = |lcor|::tok_len(ts, i);
+        let ident: bool = |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::lookup_place(src, ir, pos, len) == 0;
+        let did: u64 = ir.decl_id;
+        let scoped: u64 = match ident && did > 0 && did < |arena|::MAX_DECLS {
+            true -> lookup_specialized_const(src, prog, did, pos, len, 0),
+            _ -> 0
+        };
+        let cid: u64 = match {
+            scoped > 0 -> scoped,
+            ident -> |lcor|::lookup_const_decl(src, prog, pos, len),
+            _ -> 0
+        };
+        transition cid > 0 && cid < |arena|::MAX_DECLS && i < |lex|::TOK_LAST {
+            true -> emit_ac(src, prog, i + 1, pos, cid, expected_ty, ir),
+            _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+        }
+    }
+    machine lookup_specialized_const(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        did: u64,
+        pos: u64,
+        len: u64,
+        depth: u64
+    ) -> u64
+        requires did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[did];
+        let here: u64 = match d.mono_origin_decl > 0 {
+            true -> |arena|::lookup_decl_scoped(src, prog, did, d.file_id, |arena|::DECL_CONST, false, pos, len),
+            _ -> 0
+        };
+        transition {
+            here > 0 -> here,
+            d.gparam_count == 0 && depth < 32 && d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS && prog.decls[d.parent_decl].kind == |arena|::DECL_MACHINE ->
+                lookup_specialized_const(src, prog, d.parent_decl, pos, len, depth + 1),
+            _ -> 0
+        }
+    }
+    machine emit_ac(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        next_i: u64,
+        pos: u64,
+        cid: u64,
+        expected_ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires cid < |arena|::MAX_DECLS
+        terminates?
+    {
+        let d: |ptab|::Decl = prog.decls[cid];
+        let cty: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
+            true -> (d.byte_size as u16),
+            _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
+        };
+        let cur_ic: u64 = ir.inst_count;
+        transition cty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || cty == expected_ty) && cur_ic < 1023 {
+            true -> write_ac(next_i, pos, cur_ic + 1, d.const_val, cty, ir),
+            _ -> |lcor|::err_expr_d(ir, 129, pos)
+        }
+    }
+    machine write_ac(
+        next_i: u64,
+        pos: u64,
+        next_inst_id: u64,
+        cv: u64,
+        ty: u16,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: ty, def_inst: next_inst_id, src_tok: pos }, pos);
+        let iid: u64 = match vid > 0 {
+            true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: ty, dst: vid, arg0: 0, arg1: 0, imm: cv, src_tok: pos }, pos),
+            _ -> 0
+        };
+        transition iid > 0 {
+            true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
+            _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+        }
+    }
+}
+
 // The proof checker handles this operation in the same way as the main expression lowerer.
 machine lower_acyclic_embed(
     src: @[u8],
@@ -126,8 +254,10 @@ machine lower_acyclic_embed(
         ts,
         i + 2
     ));
-    let arg: |lcor|::ExprResult = match field {
-        true -> |lcst|::lower_field_read(src, prog, ts, i, base, |fir|::TY_NONE, ir),
+    let name: bool = |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_RPAREN;
+    let arg: |lcor|::ExprResult = match {
+        field -> |lcst|::lower_field_read(src, prog, ts, i, base, |fir|::TY_NONE, ir),
+        name -> lower_acyclic_leaf_or_const(src, prog, ts, i, base, |fir|::TY_NONE, ir),
         _ -> |llfp|::lower_arg_expr(src, ts, i, base, |fir|::TY_NONE, ir)
     };
     transition arg.val_id > 0 && arg.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, arg.next_tok) == |lex|::TOK_RPAREN {
@@ -1586,134 +1716,6 @@ public machine lower_acyclic_pratt_from(
         transition out_v > 0 && r2.next_tok < |lex|::TOK_LAST {
             true -> |lcor|::ExprResult { val_id: out_v, type_id: res_ty, next_tok: r2.next_tok + 1 },
             _ -> |lcor|::err_expr_d(ir, 129, pos)
-        }
-    }
-
-    machine lower_acyclic_leaf_or_const(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        ts: @|lex|::TokenStream,
-        i: u64,
-        base: u64,
-        expected_ty: u16,
-        ir: @mutable |fir|::FlatIR
-    ) -> |lcor|::ExprResult
-        terminates?
-    {
-        let saved_ok: bool = ir.ok;
-        let saved_diag: u8 = ir.err_diag;
-        let saved_pos: u64 = ir.err_pos;
-        let r0: |lcor|::ExprResult = |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir);
-        transition r0.val_id > 0 {
-            true -> r0,
-            _ -> {
-                let rc: |lcor|::ExprResult = try_const(src, prog, ts, i, base, expected_ty, ir);
-                match rc.val_id > 0 {
-                    true -> {
-                        ir.ok = saved_ok;
-                        ir.err_diag = saved_diag;
-                        ir.err_pos = saved_pos;
-                    },
-                    _ -> {
-                    }
-                };
-                rc
-            }
-        }
-        machine try_const(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            ts: @|lex|::TokenStream,
-            i: u64,
-            base: u64,
-            expected_ty: u16,
-            ir: @mutable |fir|::FlatIR
-        ) -> |lcor|::ExprResult
-            terminates?
-        {
-            let pos: u64 = |lcor|::tok_abs_start(ts, i, base);
-            let len: u64 = |lcor|::tok_len(ts, i);
-            let ident: bool = |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::lookup_place(src, ir, pos, len) == 0;
-            let did: u64 = ir.decl_id;
-            let scoped: u64 = match ident && did > 0 && did < |arena|::MAX_DECLS {
-                true -> lookup_specialized_const(src, prog, did, pos, len, 0),
-                _ -> 0
-            };
-            let cid: u64 = match {
-                scoped > 0 -> scoped,
-                ident -> |lcor|::lookup_const_decl(src, prog, pos, len),
-                _ -> 0
-            };
-            transition cid > 0 && cid < |arena|::MAX_DECLS && i < |lex|::TOK_LAST {
-                true -> emit_ac(src, prog, i + 1, pos, cid, expected_ty, ir),
-                _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
-            }
-        }
-        machine lookup_specialized_const(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            did: u64,
-            pos: u64,
-            len: u64,
-            depth: u64
-        ) -> u64
-            requires did < |arena|::MAX_DECLS
-            terminates?
-        {
-            let d: |ptab|::Decl = prog.decls[did];
-            let here: u64 = match d.mono_origin_decl > 0 {
-                true -> |arena|::lookup_decl_scoped(src, prog, did, d.file_id, |arena|::DECL_CONST, false, pos, len),
-                _ -> 0
-            };
-            transition {
-                here > 0 -> here,
-                d.gparam_count == 0 && depth < 32 && d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS && prog.decls[d.parent_decl].kind == |arena|::DECL_MACHINE ->
-                    lookup_specialized_const(src, prog, d.parent_decl, pos, len, depth + 1),
-                _ -> 0
-            }
-        }
-        machine emit_ac(
-            src: @[u8],
-            prog: @|pops|::ProgramArena,
-            next_i: u64,
-            pos: u64,
-            cid: u64,
-            expected_ty: u16,
-            ir: @mutable |fir|::FlatIR
-        ) -> |lcor|::ExprResult
-            requires cid < |arena|::MAX_DECLS
-            terminates?
-        {
-            let d: |ptab|::Decl = prog.decls[cid];
-            let cty: u16 = match d.ret_type_len == 0 && d.byte_size > 0 && d.byte_size < 65536 {
-                true -> (d.byte_size as u16),
-                _ -> |lcor|::resolve_builtin_type(src, d.ret_type_start, d.ret_type_len)
-            };
-            let cur_ic: u64 = ir.inst_count;
-            transition cty != |fir|::TY_NONE && (expected_ty == |fir|::TY_NONE || cty == expected_ty) && cur_ic < 1023 {
-                true -> write_ac(next_i, pos, cur_ic + 1, d.const_val, cty, ir),
-                _ -> |lcor|::err_expr_d(ir, 129, pos)
-            }
-        }
-        machine write_ac(
-            next_i: u64,
-            pos: u64,
-            next_inst_id: u64,
-            cv: u64,
-            ty: u16,
-            ir: @mutable |fir|::FlatIR
-        ) -> |lcor|::ExprResult
-            terminates?
-        {
-            let vid: u64 = |fir|::push_val(ir, |fir|::Val { kind: |fir|::VAL_CONST_INT, type_id: ty, def_inst: next_inst_id, src_tok: pos }, pos);
-            let iid: u64 = match vid > 0 {
-                true -> |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_CONST_INT, type_id: ty, dst: vid, arg0: 0, arg1: 0, imm: cv, src_tok: pos }, pos),
-                _ -> 0
-            };
-            transition iid > 0 {
-                true -> |lcor|::ExprResult { val_id: vid, type_id: ty, next_tok: next_i },
-                _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
-            }
         }
     }
 
