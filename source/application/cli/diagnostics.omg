@@ -430,6 +430,8 @@ public machine chk_message(
             237 -> "selected termination ranking view does not resolve to a measure",
             238 -> "cannot prove that this write preserves invariant",
             241 -> "exact left shift may overflow its integer carrier",
+            242 -> "initializer is incompatible with floating-point type `f32`",
+            243 -> "initializer is incompatible with floating-point type `f64`",
             233 -> "cannot prove progress for the private atomic retry",
             234 -> "synchronization deadlock: the private atomic flag cannot change while this worker retries",
             191 -> "lock acquired while already held (self-loop)",

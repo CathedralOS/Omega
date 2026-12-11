@@ -1563,6 +1563,38 @@ public machine lookup_callee_param_arg(
     }
 }
 
+// A streamed literal declaration keeps its resolved scalar type and exact bits.
+// Float initializers that still need evaluation retain their source span.
+public machine emit_declared_constant(
+    src: @[u8],
+    decl: |ptab|::Decl,
+    expected: u16,
+    next: u64,
+    pos: u64,
+    diagnostic: u8,
+    ir: @mutable |psi|::TerminalMachine
+) -> ExprResult
+    terminates?
+{
+    let ty: u16 = match decl.ret_type_len == 0 && decl.byte_size > 0 && decl.byte_size < 65536 {
+        true -> decl.byte_size as u16,
+        _ -> resolve_builtin_type(src, decl.ret_type_start, decl.ret_type_len)
+    };
+    let floating: bool = |psi|::is_float_type(ty);
+    let op: u8 = match floating {
+        true -> |psi|::OP_CONST_FLOAT,
+        _ -> |psi|::OP_CONST_INT
+    };
+    let vid: u64 = match ty != |psi|::TY_NONE && (expected == |psi|::TY_NONE || expected == ty) && (!floating || decl.alias_type_len == 0) {
+        true -> emit_val_inst_local(op, ty, 0, 0, decl.const_val, pos, ir),
+        _ -> 0
+    };
+    transition vid > 0 {
+        true -> ExprResult { val_id: vid, type_id: ty, next_tok: next },
+        _ -> err_expr_d(ir, diagnostic, pos)
+    }
+}
+
 public machine emit_val_inst_local(
     op: u8,
     ty: u16,

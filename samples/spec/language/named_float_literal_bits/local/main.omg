@@ -1,0 +1,23 @@
+use constants.omg as numbers;
+
+const One: f32 = 1.0f32;
+const NegativeZero: f32 = -0.0f32;
+const AnonymousIntegerZero: f32 = -0;
+
+machine main() crashes? Trap {
+    let one: f32 = One;
+    let local: f32 = NegativeZero;
+    let imported: f64 = |numbers|::NegativeZero;
+    let integer: f32 = AnonymousIntegerZero;
+    let one_bits: @u32 = @one as @u32;
+    let local_bits: @u32 = @local as @u32;
+    let imported_bits: @u64 = @imported as @u64;
+    let integer_bits: @u32 = @integer as @u32;
+    transition $one_bits == 0x3f800000u32 && $local_bits == 0x80000000u32
+        && $imported_bits == 0x8000000000000000u64 && $integer_bits == 0u32 {
+        true -> done(),
+        _ -> wrong_bits()
+    }
+    machine done() {}
+    machine wrong_bits() crashes Trap { crash Trap; }
+}
