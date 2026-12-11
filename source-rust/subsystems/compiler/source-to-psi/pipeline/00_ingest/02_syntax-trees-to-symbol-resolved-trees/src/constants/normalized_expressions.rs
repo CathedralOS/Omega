@@ -77,18 +77,22 @@ pub(crate) fn validate_normalized_const_argument(
         ) => name.as_str(syntax_trees) == value.to_string(),
         (syntax_trees::types::TypeReferenceNode::Named(name), Some(decoded)) => {
             CanonicalConstValue::from_atom(name.as_str(syntax_trees)).is_some_and(|value| {
-                let carrier = match &decoded {
+                if value.encoding != normalization.canonical_result_encoding {
+                    return false;
+                }
+                match &decoded {
                     DecodedCanonicalConstValue::Float { .. }
-                    | DecodedCanonicalConstValue::StaticCallable { .. } => return false,
-                    DecodedCanonicalConstValue::Boolean(_) => "bool".to_owned(),
-                    DecodedCanonicalConstValue::Integer { integer_type, .. } => integer_type.name(),
+                    | DecodedCanonicalConstValue::StaticCallable { .. } => false,
+                    DecodedCanonicalConstValue::Boolean(_) => value.type_name == "bool",
+                    DecodedCanonicalConstValue::Integer { integer_type, .. } => {
+                        value.type_name == integer_type.name()
+                    }
                     DecodedCanonicalConstValue::Array { type_name, .. }
                     | DecodedCanonicalConstValue::Record { type_name, .. }
-                    | DecodedCanonicalConstValue::Variant { type_name, .. } => type_name.clone(),
-                };
-                value.encoding == normalization.canonical_result_encoding
-                    && value.type_name == carrier
-                    && value.decode_encoding() == Some(decoded)
+                    | DecodedCanonicalConstValue::Variant { type_name, .. } => {
+                        value.type_name == *type_name
+                    }
+                }
             })
         }
         _ => false,
