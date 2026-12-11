@@ -96,7 +96,9 @@ pub(crate) fn validate_establish_element_view(
     ) {
         return malformed("element-view establishment requires its exact borrowed result place");
     }
-    validate_element_memberships(analyses, machine, operation)?;
+    if !result.projected_qualifications.is_empty() {
+        validate_element_memberships(analyses, machine, operation, result)?;
+    }
     Ok(())
 }
 
@@ -123,7 +125,9 @@ pub(crate) fn validate_establish_mutable_element_view(
             "mutable element-view establishment requires its exact borrowed result place",
         );
     }
-    validate_element_memberships(analyses, machine, operation)?;
+    if !result.projected_qualifications.is_empty() {
+        validate_element_memberships(analyses, machine, operation, result)?;
+    }
     Ok(())
 }
 
@@ -172,6 +176,14 @@ pub(crate) fn validate_element_view_subslice(
         return malformed("element subslice has no source declaration");
     };
     let selected = validate_structural_path(module, root, &source.path)?;
+    if result.multiplicity == StructuralMultiplicity::Affine
+        && !matches!(
+            source.access,
+            terminal_psi::StructuralAccess::Owned | terminal_psi::StructuralAccess::MutableBorrow
+        )
+    {
+        return malformed("element subslice must preserve its selected descriptor and access");
+    }
     let same_element = module
         .structural_type(selected)
         .zip(module.structural_type(result.structural_type))
@@ -180,20 +192,15 @@ pub(crate) fn validate_element_view_subslice(
             (StructuralTypeShape::ElementView { element: source, .. },
              StructuralTypeShape::ElementView { element: result, .. }) if source == result)
         });
-    if !same_element
-        || (result.multiplicity == StructuralMultiplicity::Affine
-            && !matches!(
-                source.access,
-                terminal_psi::StructuralAccess::Owned
-                    | terminal_psi::StructuralAccess::MutableBorrow
-            ))
-    {
+    if !same_element {
         return malformed("element subslice must preserve its selected descriptor and access");
     }
     if !is_element_view_measurement(previous, source, *length) {
         return malformed("element-view subslice length does not measure its exact descriptor");
     }
-    validate_element_memberships(analyses, machine, operation)?;
+    if !result.projected_qualifications.is_empty() {
+        validate_element_memberships(analyses, machine, operation, result)?;
+    }
     Ok(())
 }
 
@@ -234,26 +241,9 @@ pub(crate) fn validate_element_view_fixed_array(
         return malformed("element-view fixed array has no source declaration");
     };
     let selected = validate_structural_path(module, root, &source.path)?;
-    let byte = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
-    let (element, measured) = match module.structural_type(selected).map(|row| &row.shape) {
-        Some(StructuralTypeShape::ElementView { element, .. }) => (
-            Some(*element),
-            is_element_view_measurement(previous, source, *length),
-        ),
-        Some(shape) if shape.is_borrowed_byte_view() => (
-            None,
-            previous.is_some_and(|measurement| {
-                measurement
-                    .result
-                    .scalar_ref()
-                    .is_some_and(|result| result.id == *length)
-                    && matches!(
-                        &measurement.kind,
-                        OperationKind::ByteSequenceLength { source: observed }
-                            if terminal_semantics::same_descriptor_coordinate(observed, source)
-                    )
-            }),
-        ),
+    let element = match module.structural_type(selected).map(|row| &row.shape) {
+        Some(StructuralTypeShape::ElementView { element, .. }) => Some(*element),
+        Some(shape) if shape.is_borrowed_byte_view() => None,
         _ => {
             return malformed("element-view fixed array requires an element or byte view source");
         }
@@ -267,6 +257,7 @@ pub(crate) fn validate_element_view_fixed_array(
     else {
         return malformed("element-view fixed array requires a shared reference result");
     };
+    let byte = IntegerType::new(IntegerSign::Unsigned, 8).expect("u8 is valid");
     if !module
         .structural_type(*referent)
         .is_some_and(|row| match &row.shape {
@@ -290,6 +281,21 @@ pub(crate) fn validate_element_view_fixed_array(
             "element-view fixed array requires the view's element at its stated extent",
         );
     }
+    let measured = if element.is_some() {
+        is_element_view_measurement(previous, source, *length)
+    } else {
+        previous.is_some_and(|measurement| {
+            measurement
+                .result
+                .scalar_ref()
+                .is_some_and(|result| result.id == *length)
+                && matches!(
+                    &measurement.kind,
+                    OperationKind::ByteSequenceLength { source: observed }
+                        if terminal_semantics::same_descriptor_coordinate(observed, source)
+                )
+        })
+    };
     if !measured {
         return malformed("element-view fixed array length does not measure its exact descriptor");
     }
@@ -348,15 +354,12 @@ pub(crate) fn validate_element_view_read(
     if !is_element_view_measurement(previous, source, *length) {
         return malformed("element-view read length does not measure its exact descriptor");
     }
-    let Some(element) = module.types.structural_types.iter().find_map(|row| {
-        match (row.id == source_type, &row.shape) {
-            (true, StructuralTypeShape::ElementView { element, .. }) => Some(*element),
-            _ => None,
-        }
-    }) else {
+    let Some(StructuralTypeShape::ElementView { element, .. }) =
+        module.structural_type(source_type).map(|row| &row.shape)
+    else {
         return malformed("element-view read requires an element-view source");
     };
-    let Some(expected) = element_view_read_scalar(&module.types.structural_types, element, path)
+    let Some(expected) = element_view_read_scalar(&module.types.structural_types, *element, path)
     else {
         return malformed("element-view read requires a static scalar leaf of a copyable element");
     };
@@ -374,14 +377,9 @@ fn validate_element_memberships(
     analyses: &terminal_semantics::ModuleAnalyses<'_>,
     machine: &TerminalMachine,
     operation: &Operation,
+    result: &terminal_psi::StructuralOperationResult,
 ) -> Result<(), CodecError> {
     let module = analyses.module();
-    let Some(result) = operation.result.structural() else {
-        return malformed("element membership result is absent");
-    };
-    if result.projected_qualifications.is_empty() {
-        return Ok(());
-    }
     let Some(StructuralTypeShape::ElementView { element, .. }) = module
         .structural_type(result.structural_type)
         .map(|row| &row.shape)
