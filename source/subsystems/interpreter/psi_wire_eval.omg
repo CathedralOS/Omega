@@ -825,6 +825,15 @@ public machine append_checked_ir_to_psi(
         };
         m.op_tag[oslot] = ptag;
         m.op_res_ty[oslot] = eff_rty;
+        m.code_layout_field[oslot] = match inst.arg0 > 0 && inst.arg0 < |psi|::MAX_PLACES {
+            true ->
+                match {
+                    inst.op == |psi|::OP_FIELD_READ && ir.places[inst.arg0].type_id == |psi|::TY_CODE_LAYOUT -> 1,
+                    inst.op == |psi|::OP_DEREF_FIELD_READ && ir.places[inst.arg0].elem_type == |psi|::TY_CODE_LAYOUT -> 2,
+                    _ -> 0
+                },
+            _ -> 0
+        };
         m.op_dst[oslot] = inst.dst;
         m.op_arg0[oslot] = inst.arg0;
         m.op_arg1[oslot] = match inst.op == |psi|::OP_DEREF_WRITE || inst.op == |psi|::OP_DEREF_FIELD_WRITE {

@@ -42,6 +42,7 @@ use representations/output_buffer.omg as obuf;
 use pipeline/03_emit/05_machine-program-to-verified-image/unwind_debug.omg as ud;
 
 public const ELF64_MAX_IMAGE: u64 = 65792;
+public const ELF64_STATIC_BODY_ADDRESS: u64 = 4194304 + 134;
 
 public data Elf64Image {
     bytes: [u8; 65792]; // ELF64 header (64) + Phdr (56) + _start (14) + code (<= 65536).

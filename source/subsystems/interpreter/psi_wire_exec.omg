@@ -301,9 +301,38 @@ public machine eval_simple_op(
     let v1: u64 = |pw_cod|::get_val(st, f, a1);
     let v2: u64 = |pw_cod|::get_val(st, f, imm);
     let pv: u64 = |pw_evl|::get_place(st, f, a0);
-    transition tag <= 95 {
-        true -> eval_lo(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv),
+    transition {
+        m.native_code_layout_count > 0 && m.code_layout_field[oidx] == 1 && tag == |pw_cod|::P_OP_FIELD_READ -> read_layout_field(m, st, f, dst, pv, imm),
+        m.native_code_layout_count > 0 && m.code_layout_field[oidx] == 2 && tag == |pw_cod|::P_OP_DEREF_FIELD_READ -> {
+            let layout_handle: u64 = |pw_cod|::mem_read_le(st, pv, 8);
+            read_layout_field(m, st, f, dst, layout_handle, imm)
+        },
+        tag <= 95 -> eval_lo(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv),
         _ -> eval_hi(m, st, f, tag, rty, dst, a0, a1, imm, v0, v1, v2, pv)
+    }
+    machine read_layout_field(
+        module: @|pw_cod|::PsiModule,
+        state: @mutable |pw_cod|::PsiExecState,
+        frame: u64,
+        destination: u64,
+        handle: u64,
+        offset: u64
+    ) -> bool
+        requires frame < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
+        transition handle > 0 && handle <= module.native_code_layout_count && handle <= |pw_cod|::PSI_MAX_NATIVE_CODE_LAYOUTS {
+            true -> {
+                let layout: |pw_cod|::NativeCodeLayout = module.native_code_layouts[handle - 1];
+                transition {
+                    offset == 0 || offset == 16 -> do_set(state, frame, destination, layout.entry),
+                    offset == 8 -> do_set(state, frame, destination, 1),
+                    offset == 24 -> do_set(state, frame, destination, layout.region_length),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
     }
     machine eval_lo(
         m: @|pw_cod|::PsiModule,

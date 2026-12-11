@@ -300,6 +300,14 @@ public machine checked_native_provider_signature(
     }
 }
 
+public const PSI_MAX_NATIVE_CODE_LAYOUTS: u64 = 32;
+
+public data NativeCodeLayout [copy] {
+    declaration: u64;
+    entry: u64;
+    region_length: u64;
+}
+
 public data PsiModule {
     build_invocation: bool;
     entry_machine_id: u64;
@@ -337,6 +345,9 @@ public data PsiModule {
     has_native_provider_calls: bool;
     op_native_provider_import: [u8; 4096]; // One-based ELF import roster row, live only.
     native_provider_signatures: [NativeProviderSignature; 32];
+    native_code_layout_count: u64;
+    native_code_layouts: [NativeCodeLayout; 32];
+    code_layout_field: [u8; 4096]; // Live field reads marked during construction from checked Psi.
     // Flat call args across all ops (1-based 1..=call_arg_count):
     call_arg_count: u64; // <= 2047
     call_args: [u64; 2048];
@@ -458,6 +469,7 @@ public machine reset_psi_module(
     };
     m.has_memset_admission = false;
     m.has_native_provider_calls = false;
+    m.native_code_layout_count = 0;
     m.build_invocation = false;
     m.entry_machine_id = 0;
     m.machine_count = 0;

@@ -11,6 +11,9 @@ use {compiler_foundation}/check_state.omg as cst;
 use cli/diagnostics.omg as diag;
 use {compiler_source_to_psi}/pipeline/03_check/07_checked-psi-to-checked-psi/psi_opt.omg as popt;
 use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/emit.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/elf64.omg;
+use {compiler_psi_to_native}/pipeline/03_emit/05_machine-program-to-verified-image/obj_verify.omg as image_verify;
+use {compiler_psi_to_native}/driver/driver.omg as native;
 use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 use {omega_interpreter}/psi_wire.omg;
 use {omega_interpreter}/psi_wire_codec.omg as pw_cod;
@@ -278,7 +281,7 @@ public machine os_handle_run_loaded(
 {
     mutable pm: |pw_cod|::PsiModule;
     let disable_opt_mask: u64 = |lr_hlp|::eff_disable_opt_mask(plan);
-    let compiled: bool = compile_to_psi_leaf(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, pol, ts, prog, @mutable pm);
+    let compiled: bool = compile_to_psi_leaf(path, src, entry_fid, entry_name_s, entry_name_l, disable_opt_mask, plan.target, pol, ts, prog, @mutable pm);
     transition compiled {
         true -> {
             match pm.has_native_provider_calls && (plan.target == |cli|::TGT_LINUX_X86_64 || plan.target == |cli|::TGT_NONE) {
@@ -337,6 +340,7 @@ public machine os_handle_run_loaded(
         entry_name_s: u64,
         entry_name_l: u64,
         disable_opt_mask: u64,
+        target: u8,
         pol: @|lr_hlp|::BuildPolicyState,
         ts: @mutable |lex|::TokenStream,
         prog: @mutable |pops|::ProgramArena,
@@ -349,6 +353,12 @@ public machine os_handle_run_loaded(
         mutable cs: |cst|::CheckState;
         mutable ef: |sa_cor|::ExclFacts;
         mutable psi_buf: |pw_cod|::PsiBuffer;
+        mutable native_layout: [|cli|::NativeLayoutRetention; 1];
+        let retain_count: u64 = match (target == |cli|::TGT_LINUX_X86_64 || (target == |cli|::TGT_NONE && pol.prov.active_target == |cli|::TGT_LINUX_X86_64))
+                && pol.elf_imports.spec.import_count == 0 {
+            true -> 1,
+            _ -> 0
+        };
         ts.ok = true;
         ts.err_pos = 0;
         ir.ok = true;
@@ -357,7 +367,7 @@ public machine os_handle_run_loaded(
         cs.ok = true;
         cs.err_kind = 0;
         cs.err_pos = 0;
-        let ok0: bool = |cli|::cli_emit_loaded_prog_psi_mask_prov_excl(
+        let ok0: bool = |cli|::cli_emit_loaded_prog_psi_with_layouts(
             src,
             entry_fid,
             entry_name_s,
@@ -370,7 +380,8 @@ public machine os_handle_run_loaded(
             @mutable ir,
             @mutable cs,
             pm,
-            @mutable psi_buf
+            @mutable psi_buf,
+            @mutable native_layout[..retain_count]
         );
         let excl_rc: u8 = match ok0 {
             true -> |lr_hlp|::verify_direct_excl_and_unsafe(src, prog, pol, @ef, entry_fid, entry_name_s, entry_name_l),
@@ -386,6 +397,11 @@ public machine os_handle_run_loaded(
             }
         };
         let ok: bool = ok0 && excl_rc == 0 && |psi_wire|::decode_psi_module(@mutable psi_buf, |psi_wire|::PSI_MAX_BYTES, pm);
+        match ok && retain_count == 1 && native_layout[0].needed && !native_layout[0].incomplete {
+            true -> install_live_code_layouts(@mutable native_layout[0].output, pm),
+            _ -> {
+            }
+        };
         match ok && (pol.nat_ffi_count > 0 || pol.elf_imports.spec.import_count > 0) {
             true -> |cln_ir|::rewrite_psi_mod_nat_ffi(src, pm, prog, @pol.nat_ffi_req_did, @pol.nat_ffi_sym, pol.nat_ffi_count, @pol.elf_imports),
             _ -> {
@@ -401,6 +417,92 @@ public machine os_handle_run_loaded(
                 |lr_hlp|::report_err_compiler_fail("run", path, "psi", ts, prog, @ir, @cs);
                 false
             }
+        }
+    }
+}
+
+machine install_live_code_layouts(
+    native_output: @mutable |obuf|::OutputBuffer,
+    module: @mutable |pw_cod|::PsiModule
+)
+    terminates?
+{
+    mutable image: |elf64|::Elf64Image;
+    let entry: u64 = |native|::finish_program(|cli|::TGT_LINUX_X86_64, module.entry_machine_id, native_output);
+    let linked: bool = entry > 0 && |elf64|::emit_elf64(native_output, entry, @mutable image);
+    let verified: bool = linked && |image_verify|::verify_elf64_image(@image.bytes[..], image.len).ok;
+    match verified && !collect_layouts(native_output, module, 1) {
+        true -> {
+            module.native_code_layout_count = 0;
+        },
+        _ -> {
+        }
+    };
+
+    machine collect_layouts(
+        native_output: @|obuf|::OutputBuffer,
+        module: @mutable |pw_cod|::PsiModule,
+        operation: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            operation > module.op_count -> true,
+            operation < |pw_cod|::PSI_MAX_OPS -> {
+                let target: u64 = module.op_arg0[operation];
+                let added: bool = module.op_tag[operation] != |pw_cod|::P_OP_CODE_LAYOUT || add_layout(native_output, module, target);
+                transition added {
+                    true -> collect_layouts(native_output, module, operation + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine add_layout(
+        native_output: @|obuf|::OutputBuffer,
+        module: @mutable |pw_cod|::PsiModule,
+        declaration: u64
+    ) -> bool
+        terminates?
+    {
+        let layout_count: u64 = module.native_code_layout_count;
+        transition {
+            declaration == 0 || declaration >= |arena|::MAX_DECLS -> false,
+            contains_layout(module, declaration, 0) -> true,
+            layout_count < |pw_cod|::PSI_MAX_NATIVE_CODE_LAYOUTS -> {
+                let start: u64 = native_output.decl_offsets[declaration];
+                let byte_count: u64 = native_output.decl_code_lengths[declaration] as u64;
+                transition native_output.decl_emitted[declaration] == 1 && start < native_output.len && native_output.len <= |obuf|::OUT_BUF_CAP
+                        && byte_count > 0 && byte_count <= native_output.len - start {
+                    true -> {
+                        module.native_code_layouts[layout_count] = |pw_cod|::NativeCodeLayout {
+                            declaration: declaration,
+                            entry: |elf64|::ELF64_STATIC_BODY_ADDRESS + start,
+                            region_length: byte_count
+                        };
+                        module.native_code_layout_count = layout_count + 1;
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+
+    machine contains_layout(
+        module: @|pw_cod|::PsiModule,
+        declaration: u64,
+        layout_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            layout_index >= module.native_code_layout_count || layout_index >= |pw_cod|::PSI_MAX_NATIVE_CODE_LAYOUTS -> false,
+            module.native_code_layouts[layout_index].declaration == declaration -> true,
+            _ -> contains_layout(module, declaration, layout_index + 1)
         }
     }
 }

@@ -1111,12 +1111,33 @@ machine exec_one_step(
                     status: |pw_cod|::PSI_OUTCOME_HALTED,
                     exit_code: m.op_imm[oidx]
                 },
-            tag == |pw_cod|::P_OP_CODE_LAYOUT -> |pw_cod|::StepRes {
-                    status: |pw_cod|::PSI_OUTCOME_UNAVAILABLE,
-                    exit_code: m.op_arg0[oidx]
-                },
+            tag == |pw_cod|::P_OP_CODE_LAYOUT -> load_native_code_layout(m, st, f, m.op_dst[oidx], m.op_arg0[oidx], 0),
             tag == |pw_cod|::P_OP_FOREIGN_CALL -> |pw_cod|::StepRes { status: |pw_cod|::PSI_OUTCOME_FAULTED, exit_code: 0 },
             _ -> do_simple(m, st, f, oidx)
+        }
+    }
+    machine load_native_code_layout(
+        module: @|pw_cod|::PsiModule,
+        state: @mutable |pw_cod|::PsiExecState,
+        frame: u64,
+        destination: u64,
+        declaration: u64,
+        layout_index: u64
+    ) -> |pw_cod|::StepRes
+        requires frame < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
+        transition {
+            layout_index >= module.native_code_layout_count || layout_index >= |pw_cod|::PSI_MAX_NATIVE_CODE_LAYOUTS ->
+                |pw_cod|::StepRes {
+                    status: |pw_cod|::PSI_OUTCOME_UNAVAILABLE,
+                    exit_code: declaration
+                },
+            module.native_code_layouts[layout_index].declaration == declaration -> {
+                |pw_cod|::set_val(state, frame, destination, layout_index + 1);
+                |pw_cod|::StepRes { status: 0, exit_code: 0 }
+            },
+            _ -> load_native_code_layout(module, state, frame, destination, declaration, layout_index + 1)
         }
     }
     machine do_owned_act(

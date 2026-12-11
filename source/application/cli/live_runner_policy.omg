@@ -3492,6 +3492,7 @@ public machine flush_batch_link(
         let ppos64: u64 = f.patch_pos as u64;
         transition {
             f.kind == |emit|::FIXUP_BLOCK -> rec_fixes(src, prog, sidx, pkg_id, fhash, batch_base, out, link, fk, fp, ft, k + 1),
+            f.kind == |obuf|::FIXUP_CODE_LAYOUT -> false,
             ppos64 <= 65536 -> push_fx(src, prog, sidx, pkg_id, fhash, batch_base, out, link, fk, fp, ft, k, f, ((batch_base + ppos64) & 4294967295u64) as u32),
             _ -> false
         }
