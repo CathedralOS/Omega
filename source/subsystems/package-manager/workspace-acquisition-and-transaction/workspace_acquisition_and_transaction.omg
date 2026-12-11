@@ -61,7 +61,9 @@ public data ApplyPlan [copy] {
 machine cap_u64(
     value: u64,
     limit: u64
-) -> u64 {
+) -> u64
+    ensures result <= limit
+{
     transition (value > limit) {
         true -> limit,
         false -> value
@@ -76,12 +78,12 @@ machine project_member_scan_loop(
     found_dir: bool,
     projected_count: u64,
     member_bytes: u64,
-    overflowed: bool,
-    rem: u64
+    overflowed: bool
 ) -> MemberProjectionResult
-    terminates by rem
+    requires count <= 8u64 && idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 8u64) {
+    transition (idx >= count) {
         true -> {
             transition (found_dir) {
                 false ->
@@ -120,7 +122,7 @@ machine project_member_scan_loop(
             let next_found: bool = found_dir || is_dir_match;
             let is_descendant: bool = row.parent_dir_id == member_dir_id && row.self_dir_id != member_dir_id;
             transition (is_descendant) {
-                false -> project_member_scan_loop(entries, count, idx + 1u64, member_dir_id, next_found, projected_count, member_bytes, overflowed, rem - 1u64),
+                false -> project_member_scan_loop(entries, count, idx + 1u64, member_dir_id, next_found, projected_count, member_bytes, overflowed),
                 true -> {
                     let add_bytes: u64 = transition_file_bytes(row.node_kind, row.byte_len);
                     transition (overflowed || member_bytes > U64_MAX_VALUE - add_bytes) {
@@ -133,8 +135,7 @@ machine project_member_scan_loop(
                                 next_found,
                                 (projected_count & 255u64) + 1u64,
                                 U64_MAX_VALUE,
-                                true,
-                                rem - 1u64
+                                true
                             ),
                         false ->
                             project_member_scan_loop(
@@ -145,8 +146,7 @@ machine project_member_scan_loop(
                                 next_found,
                                 (projected_count & 255u64) + 1u64,
                                 member_bytes + add_bytes,
-                                false,
-                                rem - 1u64
+                                false
                             )
                     }
                 }
@@ -175,7 +175,7 @@ public machine project_workspace_member_single_pass(
     max_bytes: u64
 ) -> MemberProjectionResult {
     let count: u64 = cap_u64(raw_count, 8u64);
-    let scan: MemberProjectionResult = project_member_scan_loop(entries, count, 0u64, member_dir_id, false, 0u64, 0u64, false, 8u64);
+    let scan: MemberProjectionResult = project_member_scan_loop(entries, count, 0u64, member_dir_id, false, 0u64, 0u64, false);
     transition (scan.status != PROJ_OK) {
         true -> scan,
         false -> {

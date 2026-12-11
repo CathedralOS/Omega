@@ -95,17 +95,17 @@ machine is_bad_location_byte(
 machine has_bad_location_bytes_loop(
     buf: @[u8; 64],
     pos: u64,
-    len: u64,
-    rem: u64
+    len: u64
 ) -> bool
-    terminates by rem
+    requires len <= 64u64 && pos <= len
+    terminates by len - pos
 {
-    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+    transition (pos >= len) {
         true -> false,
         false -> {
             transition (is_bad_location_byte(buf[pos])) {
                 true -> true,
-                false -> has_bad_location_bytes_loop(buf, pos + 1u64, len, rem - 1u64)
+                false -> has_bad_location_bytes_loop(buf, pos + 1u64, len)
             }
         }
     }
@@ -114,17 +114,18 @@ machine has_bad_location_bytes_loop(
 machine find_slash(
     buf: @[u8; 64],
     pos: u64,
-    len: u64,
-    rem: u64
+    len: u64
 ) -> u64
-    terminates by rem
+    requires len <= 64u64
+    requires pos <= len
+    terminates by len - pos
 {
-    transition (rem == 0u64 || pos >= len || pos >= 64u64) {
+    transition (pos >= len) {
         true -> len,
         false -> {
             transition (buf[pos] == 47u8) {
                 true -> pos,
-                false -> find_slash(buf, pos + 1u64, len, rem - 1u64)
+                false -> find_slash(buf, pos + 1u64, len)
             }
         }
     }
@@ -134,16 +135,17 @@ machine seed_requester_loop(
     req: @[u8; 64],
     pos: u64,
     len: u64,
-    state: @mutable MemberPathResult,
-    rem: u64
+    state: @mutable MemberPathResult
 )
-    terminates by rem
+    requires len <= 64u64
+    requires pos <= len
+    terminates by 64u64 - pos
 {
-    transition (rem == 0u64 || pos >= len || pos >= 64u64 || len > 64u64) {
+    transition (pos >= len) {
         true -> {
         },
         false -> {
-            let next_slash: u64 = find_slash(req, pos, len, 64u64) & 127u64;
+            let next_slash: u64 = find_slash(req, pos, len);
             transition (next_slash < pos || next_slash > len) {
                 true -> {
                 },
@@ -159,7 +161,14 @@ machine seed_requester_loop(
                             transition (next_slash >= len) {
                                 true -> {
                                 },
-                                false -> seed_requester_loop(req, next_slash + 1u64, len, state, rem - 1u64)
+                                false -> {
+                                    let next_pos: u64 = next_slash + 1u64;
+                                    transition (64u64 - next_pos < 64u64 - pos) {
+                                        true -> seed_requester_loop(req, next_pos, len, state),
+                                        false -> {
+                                        }
+                                    }
+                                }
                             }
                         },
                         false -> {
@@ -175,58 +184,72 @@ machine apply_location_loop(
     loc: @[u8; 64],
     pos: u64,
     len: u64,
-    state: @mutable MemberPathResult,
-    rem: u64
+    state: @mutable MemberPathResult
 ) -> u64
-    terminates by rem
+    requires len <= 64u64
+    requires pos <= len
+    terminates by 64u64 - pos
 {
-    transition (rem == 0u64 || pos > len || len > 64u64) {
-        true -> PATH_OK,
+    let next_slash: u64 = find_slash(loc, pos, len);
+    transition (next_slash < pos || next_slash > len) {
+        true -> PATH_NOT_PORTABLE,
         false -> {
-            let next_slash: u64 = find_slash(loc, pos, len, 64u64) & 127u64;
-            transition (next_slash < pos || next_slash > len) {
-                true -> PATH_NOT_PORTABLE,
+            let seg_len: u64 = next_slash - pos;
+            transition (seg_len == 0u64) {
+                true -> PATH_EMPTY_COMPONENT,
                 false -> {
-                    let seg_len: u64 = next_slash - pos;
-                    transition (seg_len == 0u64) {
-                        true -> PATH_EMPTY_COMPONENT,
-                        false -> {
-                            let is_dot: bool = seg_len == 1u64 && pos < 64u64 && loc[pos] == 46u8;
-                            let is_dotdot: bool = seg_len == 2u64 && pos <= 62u64 && loc[pos] == 46u8 && loc[pos + 1u64] == 46u8;
-                            transition (is_dot) {
-                                true -> {
-                                    transition (next_slash >= len) {
-                                        true -> PATH_OK,
-                                        false -> apply_location_loop(loc, next_slash + 1u64, len, state, rem - 1u64)
-                                    }
-                                },
+                    let is_dot: bool = seg_len == 1u64 && pos < 64u64 && loc[pos] == 46u8;
+                    let is_dotdot: bool = seg_len == 2u64 && pos <= 62u64 && loc[pos] == 46u8 && loc[pos + 1u64] == 46u8;
+                    transition (is_dot) {
+                        true -> {
+                            transition (next_slash >= len) {
+                                true -> PATH_OK,
                                 false -> {
-                                    transition (is_dotdot) {
-                                        true -> {
-                                            let cur: u64 = state.seg_count;
-                                            transition (cur == 0u64) {
-                                                true -> PATH_ESCAPES_WORKSPACE,
+                                    let next_pos: u64 = next_slash + 1u64;
+                                    transition (next_pos > pos) {
+                                        true -> apply_location_loop(loc, next_pos, len, state),
+                                        false -> PATH_NOT_PORTABLE
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (is_dotdot) {
+                                true -> {
+                                    let cur: u64 = state.seg_count;
+                                    transition (cur == 0u64) {
+                                        true -> PATH_ESCAPES_WORKSPACE,
+                                        false -> {
+                                            state.seg_count = cur - 1u64;
+                                            transition (next_slash >= len) {
+                                                true -> PATH_OK,
                                                 false -> {
-                                                    state.seg_count = cur - 1u64;
-                                                    transition (next_slash >= len) {
-                                                        true -> PATH_OK,
-                                                        false -> apply_location_loop(loc, next_slash + 1u64, len, state, rem - 1u64)
+                                                    let next_pos: u64 = next_slash + 1u64;
+                                                    transition (next_pos > pos) {
+                                                        true -> apply_location_loop(loc, next_pos, len, state),
+                                                        false -> PATH_NOT_PORTABLE
                                                     }
                                                 }
                                             }
-                                        },
-                                        false -> {
-                                            let idx: u64 = state.seg_count;
-                                            transition (idx < 8u64) {
-                                                false -> PATH_NOT_PORTABLE,
-                                                true -> {
-                                                    state.seg_starts[idx] = pos;
-                                                    state.seg_lens[idx] = seg_len;
-                                                    state.seg_from_req[idx] = false;
-                                                    state.seg_count = idx + 1u64;
-                                                    transition (next_slash >= len) {
-                                                        true -> PATH_OK,
-                                                        false -> apply_location_loop(loc, next_slash + 1u64, len, state, rem - 1u64)
+                                        }
+                                    }
+                                },
+                                false -> {
+                                    let idx: u64 = state.seg_count;
+                                    transition (idx < 8u64) {
+                                        false -> PATH_NOT_PORTABLE,
+                                        true -> {
+                                            state.seg_starts[idx] = pos;
+                                            state.seg_lens[idx] = seg_len;
+                                            state.seg_from_req[idx] = false;
+                                            state.seg_count = idx + 1u64;
+                                            transition (next_slash >= len) {
+                                                true -> PATH_OK,
+                                                false -> {
+                                                    let next_pos: u64 = next_slash + 1u64;
+                                                    transition (64u64 - next_pos < 64u64 - pos) {
+                                                        true -> apply_location_loop(loc, next_pos, len, state),
+                                                        false -> PATH_NOT_PORTABLE
                                                     }
                                                 }
                                             }
@@ -265,14 +288,14 @@ public machine normalize_member_path(
         false -> {
             let last_idx: u64 = (location_len - 1u64) & 63u64;
             let bad_edge: bool = location[0u64] == 47u8 || location[last_idx] == 47u8;
-            transition (bad_edge || has_bad_location_bytes_loop(location, 0u64, location_len, location_len)) {
+            transition (bad_edge || has_bad_location_bytes_loop(location, 0u64, location_len)) {
                 true -> {
                     state.err = PATH_NOT_PORTABLE;
                     state
                 },
                 false -> {
                     maybe_seed_requester(has_requester, requester, requester_len, @mutable state);
-                    let status: u64 = apply_location_loop(location, 0u64, location_len, @mutable state, 16u64);
+                    let status: u64 = apply_location_loop(location, 0u64, location_len, @mutable state);
                     transition (status != PATH_OK) {
                         true -> {
                             state.err = status;
@@ -301,7 +324,7 @@ machine maybe_seed_requester(
     state: @mutable MemberPathResult
 ) {
     transition (has_requester && requester_len > 0u64 && requester_len <= 64u64) {
-        true -> seed_requester_loop(requester, 0u64, requester_len, state, 16u64),
+        true -> seed_requester_loop(requester, 0u64, requester_len, state),
         false -> {
         }
     }
@@ -311,17 +334,17 @@ machine find_package_linear(
     packages: @[PackageEntry; 4],
     count: u64,
     key: u64,
-    idx: u64,
-    rem: u64
+    idx: u64
 ) -> u64
-    terminates by rem
+    requires count <= 4u64 && idx <= count
+    terminates by count - idx
 {
-    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+    transition (idx >= count) {
         true -> 4u64,
         false -> {
             transition (packages[idx].key == key) {
                 true -> idx,
-                false -> find_package_linear(packages, count, key, idx + 1u64, rem - 1u64)
+                false -> find_package_linear(packages, count, key, idx + 1u64)
             }
         }
     }
@@ -335,12 +358,12 @@ machine check_packages_loop(
     expected_compiler: u64,
     idx: u64,
     aligned_hits: u64,
-    linear_fallbacks: u64,
-    rem: u64
+    linear_fallbacks: u64
 ) -> AcceptanceResult
-    terminates by rem
+    requires cur_count <= 4u64 && acc_count <= 4u64 && idx <= cur_count
+    terminates by cur_count - idx
 {
-    transition (rem == 0u64 || idx >= cur_count || idx >= 4u64) {
+    transition (idx >= cur_count) {
         true -> AcceptanceResult {
                 err: ACCEPT_OK,
                 aligned_hits: aligned_hits,
@@ -383,8 +406,7 @@ machine check_packages_loop(
                                                 expected_compiler,
                                                 idx + 1u64,
                                                 next_hits,
-                                                linear_fallbacks,
-                                                rem - 1u64
+                                                linear_fallbacks
                                             )
                                     }
                                 }
@@ -393,7 +415,7 @@ machine check_packages_loop(
                     }
                 },
                 false -> {
-                    let found: u64 = find_package_linear(accepted, acc_count, cur.key, 0u64, acc_count) & 7u64;
+                    let found: u64 = find_package_linear(accepted, acc_count, cur.key, 0u64) & 7u64;
                     let next_fallbacks: u64 = (linear_fallbacks & 15u64) + 1u64;
                     transition (found >= acc_count || found >= 4u64) {
                         true -> AcceptanceResult {
@@ -433,8 +455,7 @@ machine check_packages_loop(
                                                         expected_compiler,
                                                         idx + 1u64,
                                                         aligned_hits,
-                                                        next_fallbacks,
-                                                        rem - 1u64
+                                                        next_fallbacks
                                                     )
                                             }
                                         }
@@ -480,17 +501,7 @@ public machine require_current_acceptance(
                                 linear_fallbacks: 0u64
                             },
                         false -> {
-                            let pkg_res: AcceptanceResult = check_packages_loop(
-                                current,
-                                cur_count,
-                                accepted,
-                                acc_count,
-                                expected_compiler,
-                                0u64,
-                                0u64,
-                                0u64,
-                                cur_count
-                            );
+                            let pkg_res: AcceptanceResult = check_packages_loop(current, cur_count, accepted, acc_count, expected_compiler, 0u64, 0u64, 0u64);
                             transition (pkg_res.err != ACCEPT_OK) {
                                 true -> pkg_res,
                                 false -> {
@@ -541,12 +552,12 @@ machine ascii_hex_nibble(
 machine decode_hex_pin_loop(
     src: @[u8; 64],
     dst: @mutable [u8; 32],
-    pair_idx: u64,
-    rem: u64
+    pair_idx: u64
 ) -> bool
-    terminates by rem
+    requires pair_idx <= 32u64
+    terminates by 32u64 - pair_idx
 {
-    transition (rem == 0u64 || pair_idx >= 32u64) {
+    transition (pair_idx >= 32u64) {
         true -> true,
         false -> {
             let hi_idx: u64 = pair_idx * 2u64;
@@ -556,7 +567,7 @@ machine decode_hex_pin_loop(
                 false -> false,
                 true -> {
                     dst[pair_idx] = (hi * 16u8) + lo;
-                    decode_hex_pin_loop(src, dst, pair_idx + 1u64, rem - 1u64)
+                    decode_hex_pin_loop(src, dst, pair_idx + 1u64)
                 }
             }
         }
@@ -571,7 +582,7 @@ public machine decode_hex_digest_ignore_case(
     transition (len != 64u64) {
         true -> PinDecodeResult { ok: false, bytes: out, heap_allocs: 0u64 },
         false -> {
-            let ok: bool = decode_hex_pin_loop(src, @mutable out, 0u64, 32u64);
+            let ok: bool = decode_hex_pin_loop(src, @mutable out, 0u64);
             PinDecodeResult { ok: ok, bytes: out, heap_allocs: 0u64 }
         }
     }
