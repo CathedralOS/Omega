@@ -2870,9 +2870,14 @@ public machine check_index_read_inst(
                 };
                 let cp_imm: bool = cp_src > 0 && cp_src < 128 && cp_src != pid && ir.places[cp_src].mutable_flag == 0;
                 let read_instruction: u64 = |psi|::defining_inst(ir, cp_src_unw, k);
-                let copy_block: u64 = match !saw_cf && imm == 0 && cp_src > 0 && cp_src < 128 && cp_src != pid && !cp_imm && read_instruction > 0
-                        && read_instruction < |psi|::MAX_INSTS && ir.insts[read_instruction].op == |psi|::OP_READ && cs.place_val[pid] == cp_src_raw
-                        && |psi|::observed_place_unchanged(ir, read_instruction + 1, k) {
+                let destination_slot: u64 = |cint|::place_slot(ir, pid);
+                let copy_block: u64 = match !saw_cf && imm == 0 && cp_src > 0 && cp_src < 128 && cp_src != pid && !cp_imm && |psi|::strip_domains(
+                        prog,
+                        ir.places[cp_src].type_id
+                    ) == |psi|::TY_ARRAY && |psi|::strip_domains(prog, ir.places[pid].type_id) == |psi|::TY_ARRAY && ir.places[cp_src].elem_type == eff_ty
+                        && ir.places[pid].elem_type == eff_ty && ir.places[cp_src].field_count == ir.places[pid].field_count && read_instruction > 0
+                        && read_instruction < |psi|::MAX_INSTS && ir.insts[read_instruction].op == |psi|::OP_READ && destination_slot > 0 && destination_slot < |psi|::MAX_PLACES
+                        && cs.place_val[destination_slot] == cp_src_raw && |psi|::observed_place_unchanged(ir, read_instruction + 1, k) {
                     true -> |psi|::block_start(ir, ir.vals[dst].def_inst, 1),
                     _ -> 0
                 };
@@ -3556,23 +3561,39 @@ public machine check_index_write_inst(
             vhi,
             |cint|::carrier_max_sm_p(prog, eff_ty)
         )));
+        let direct_array: bool = ins.imm == 0 && (pb == |psi|::TY_ARRAY || ir.borrowed_array_params[pid]);
+        let exact_index: bool = direct_array && cs.val_known[idx_v] == 1 && cs.val_lo_neg[idx_v] == 0 && cs.val_hi_neg[idx_v] == 0 && cs.val_lo[idx_v] == cs.val_hi[idx_v]
+            && cs.val_lo[idx_v] < 64;
+        let element_index: u64 = cs.val_lo[idx_v];
+        let write_mask: u64 = match {
+            exact_index -> |cown|::field_bit(element_index),
+            direct_array -> |cown|::all_fields_mask(ir, pid),
+            _ -> 1
+        };
         transition {
-            |cown|::has_loan_conflict(cs, pid, 1, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
+            |cown|::has_loan_conflict(cs, pid, write_mask, true) -> |cint|::reject(cs, |cst|::CHK_BORROW_CONFLICT, idx, ins.src_tok),
             p.mutable_flag != 1 -> |cint|::reject(cs, |cst|::CHK_IMMUTABLE_WRITE, idx, ins.src_tok),
             !base_ok -> |cint|::reject(cs, |cst|::CHK_BAD_IR, idx, ins.src_tok),
             cs.val_known[idx_v] != 1 || cs.val_lo_neg[idx_v] != 0 || cs.val_hi_neg[idx_v] != 0 || cs.val_hi[idx_v] >= eff_len ->
                 |cint|::reject(cs, |cst|::CHK_INDEX_OOB, idx, ins.src_tok),
             val_ok -> {
                 |crel|::invalidate_elem_cache_place(pid, cs);
-                |cown|::invalidate_place_keys(ir, pid, cs);
                 let lid: u64 = cs.place_loan_id[pid] as u64;
+                let exact_root: bool = exact_index && ir.borrowed_array_params[pid] && lid > 0 && lid < 32 && (cs.loan_root[lid] as u64) == pid
+                    && cs.loan_parent[lid] == 0 && cs.loan_root_is_recast[lid] == 0;
+                match {
+                    exact_root -> |cown|::invalidate_root_field_facts_p(prog, ir, pid, element_index, cs),
+                    direct_array && ir.borrowed_array_params[pid] -> |cown|::invalidate_root_facts_p(prog, ir, pid, cs),
+                    _ -> |cown|::invalidate_place_keys(ir, pid, cs)
+                };
                 |cown|::mark_param_written(ir, pid, lid, cs);
                 match lid > 0 && lid < 32 {
                     true -> {
                         cs.loan_field_written[lid] = 3;
                         let lr: u64 = cs.loan_root[lid] as u64;
-                        match lr > 0 && lr < 128 && lr != pid {
-                            true -> |cown|::invalidate_place_keys(ir, lr, cs),
+                        match {
+                            lr > 0 && lr < 128 && lr != pid && direct_array -> |cown|::invalidate_root_facts_p(prog, ir, lr, cs),
+                            lr > 0 && lr < 128 && lr != pid -> |cown|::invalidate_place_keys(ir, lr, cs),
                             _ -> {
                             }
                         };
