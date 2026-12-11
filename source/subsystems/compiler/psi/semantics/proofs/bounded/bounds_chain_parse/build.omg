@@ -1,0 +1,8 @@
+use bounds_chain_parse_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_bounds_chain_parse" };
+    _ = builder.tests.group::<|tests|::BoundedBoundsChainParseTests::run>();
+}
