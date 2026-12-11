@@ -1,0 +1,8 @@
+use code_and_entry_layout_test.omg as celtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "encoding_and_layout_code_and_entry_layout" };
+    _ = builder.tests.group::<|celtest|::CodeAndEntryLayoutTests::run>();
+}

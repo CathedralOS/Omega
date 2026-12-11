@@ -1,0 +1,396 @@
+// Canonical native code layout spans, hosted/physical entry fixup validation,
+// and unresolved adapter call field resolution.
+// 1:1 port of encoding-and-layout/src/{code_layout,program_entry_layout,entry_layout}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const ARCH_X86_64: u64 = 0u64;
+public const ARCH_AARCH64: u64 = 1u64;
+public const ARCH_WASM32: u64 = 2u64;
+public const ARCH_WASM64: u64 = 3u64;
+
+public const FIXUP_X86_REL32: u64 = 0u64;
+public const FIXUP_AARCH64_BRANCH26: u64 = 1u64;
+public const FIXUP_AARCH64_PAGE21: u64 = 2u64;
+public const FIXUP_AARCH64_PAGEOFF12: u64 = 3u64;
+
+public const ADAPTER_CALL_NONE: u64 = 0u64;
+public const ADAPTER_CALL_X86_REL32: u64 = 1u64;
+public const ADAPTER_CALL_AARCH64_BRANCH26: u64 = 2u64;
+
+public data NativeCodeRegion [copy] {
+    section_offset: u64;
+    length: u64;
+}
+
+public data AttributedSpan [copy] {
+    function_offset: u64;
+    section_offset: u64;
+    byte_count: u64;
+}
+
+public data CanonicalRegionsResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public data HostedFixup [copy] {
+    offset: u64;
+    kind: u64;
+    is_import: bool;
+    import_index: u64;
+}
+
+public data AdapterCallFieldResult [copy] {
+    ok: bool;
+    kind: u64;
+    offset: u64;
+}
+
+machine read_u32_le(
+    bytes: @[u8],
+    offset: u64
+) -> u32
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
+    let b0: u32 = bytes[offset] as u32;
+    let b1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
+    let b2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
+    let b3: u32 = (bytes[offset + 3u64] as u32) << 24u32;
+    b0 | b1 | b2 | b3
+}
+
+machine collect_spans_loop(
+    fragment_section_offset: u64,
+    function_end: u64,
+    spans: @[AttributedSpan],
+    out_regions: @mutable [NativeCodeRegion],
+    index: u64,
+    written: u64
+) -> CanonicalRegionsResult
+    requires index <= spans.length && written <= out_regions.length
+    terminates by spans.length - index
+{
+    match index >= spans.length {
+        true -> CanonicalRegionsResult { ok: true, count: written },
+        false -> {
+            let span: AttributedSpan = spans[index];
+            let fn_off: u64 = span.function_offset;
+            let sec_off: u64 = span.section_offset;
+            let len: u64 = span.byte_count;
+            let coord_ok: bool = sec_off >= fragment_section_offset && sec_off - fragment_section_offset == fn_off && sec_off <= function_end
+                && len <= function_end - sec_off;
+            match coord_ok {
+                false -> CanonicalRegionsResult { ok: false, count: 0u64 },
+                true ->
+                    match len == 0u64 {
+                        true -> collect_spans_loop(fragment_section_offset, function_end, spans, out_regions, index + 1u64, written),
+                        false ->
+                            match written < out_regions.length {
+                                false -> CanonicalRegionsResult { ok: false, count: 0u64 },
+                                true -> {
+                                    out_regions[written] = NativeCodeRegion { section_offset: sec_off, length: len };
+                                    collect_spans_loop(fragment_section_offset, function_end, spans, out_regions, index + 1u64, written + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_and_collect_fragment_spans(
+    fragment_section_offset: u64,
+    fragment_byte_count: u64,
+    text_length: u64,
+    spans: @[AttributedSpan],
+    out_regions: @mutable [NativeCodeRegion]
+) -> CanonicalRegionsResult {
+    match fragment_section_offset <= text_length && fragment_byte_count <= text_length - fragment_section_offset {
+        false -> CanonicalRegionsResult { ok: false, count: 0u64 },
+        true -> {
+            let function_end: u64 = fragment_section_offset + fragment_byte_count;
+            collect_spans_loop(fragment_section_offset, function_end, spans, out_regions, 0u64, 0u64)
+        }
+    }
+}
+
+machine insert_region_loop(
+    regions: @mutable [NativeCodeRegion],
+    key: NativeCodeRegion,
+    pos: u64
+)
+    requires pos < regions.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            regions[0u64] = key;
+        },
+        false -> {
+            let prev: NativeCodeRegion = regions[pos - 1u64];
+            match prev.section_offset > key.section_offset {
+                false -> {
+                    regions[pos] = key;
+                },
+                true -> {
+                    regions[pos] = prev;
+                    insert_region_loop(regions, key, pos - 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine sort_regions_loop(
+    regions: @mutable [NativeCodeRegion],
+    count: u64,
+    index: u64
+)
+    requires count <= regions.length && index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> {
+        },
+        false -> {
+            let key: NativeCodeRegion = regions[index];
+            insert_region_loop(regions, key, index);
+            sort_regions_loop(regions, count, index + 1u64)
+        }
+    }
+}
+
+machine coalesce_regions_loop(
+    regions: @mutable [NativeCodeRegion],
+    count: u64,
+    read_idx: u64,
+    write_idx: u64,
+    previous_end: u64
+) -> CanonicalRegionsResult
+    requires count <= regions.length && read_idx <= count && write_idx <= read_idx
+    terminates by count - read_idx
+{
+    match read_idx >= count {
+        true -> CanonicalRegionsResult { ok: true, count: write_idx },
+        false -> {
+            let span: NativeCodeRegion = regions[read_idx];
+            let sec_off: u64 = span.section_offset;
+            let len: u64 = span.length;
+            match sec_off <= MAX_U64 - len {
+                false -> CanonicalRegionsResult { ok: false, count: 0u64 },
+                true -> {
+                    let end: u64 = sec_off + len;
+                    match write_idx > 0u64 && sec_off <= previous_end {
+                        true -> {
+                            let new_end: u64 = match end > previous_end {
+                                true -> end,
+                                false -> previous_end
+                            };
+                            let prev: NativeCodeRegion = regions[write_idx - 1u64];
+                            match new_end >= prev.section_offset {
+                                false -> CanonicalRegionsResult { ok: false, count: 0u64 },
+                                true -> {
+                                    regions[write_idx - 1u64] = NativeCodeRegion {
+                                        section_offset: prev.section_offset,
+                                        length: new_end - prev.section_offset
+                                    };
+                                    coalesce_regions_loop(regions, count, read_idx + 1u64, write_idx, new_end)
+                                }
+                            }
+                        },
+                        false -> {
+                            regions[write_idx] = span;
+                            coalesce_regions_loop(regions, count, read_idx + 1u64, write_idx + 1u64, end)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine canonical_regions(
+    regions: @mutable [NativeCodeRegion],
+    count: u64
+) -> CanonicalRegionsResult {
+    match count <= regions.length {
+        false -> CanonicalRegionsResult { ok: false, count: 0u64 },
+        true -> {
+            match count > 1u64 {
+                true -> sort_regions_loop(regions, count, 1u64),
+                false -> {
+                }
+            };
+            coalesce_regions_loop(regions, count, 0u64, 0u64, 0u64)
+        }
+    }
+}
+
+machine has_entry_loop(
+    regions: @[NativeCodeRegion],
+    count: u64,
+    entry: u64,
+    index: u64
+) -> bool
+    requires count <= regions.length && index <= count
+    terminates by count - index
+{
+    match index >= count {
+        true -> false,
+        false -> {
+            let r: NativeCodeRegion = regions[index];
+            match r.section_offset <= entry && entry - r.section_offset < r.length {
+                true -> true,
+                false -> has_entry_loop(regions, count, entry, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine has_entry_instruction(
+    regions: @[NativeCodeRegion],
+    count: u64,
+    entry: u64
+) -> bool {
+    match count <= regions.length {
+        false -> false,
+        true -> has_entry_loop(regions, count, entry, 0u64)
+    }
+}
+
+machine is_hosted_fixup_word_admissible(
+    arch: u64,
+    offset: u64,
+    kind: u64,
+    word: u32
+) -> bool {
+    match arch == ARCH_X86_64 {
+        true -> kind == FIXUP_X86_REL32 && word == 0u32,
+        false ->
+            match arch == ARCH_AARCH64 && offset % 4u64 == 0u64 {
+                false -> false,
+                true ->
+                    match kind == FIXUP_AARCH64_BRANCH26 {
+                        true -> word == 0x94000000u32,
+                        false ->
+                            match kind == FIXUP_AARCH64_PAGE21 {
+                                true -> (word & 0xffffffe0u32) == 0x90000000u32,
+                                false ->
+                                    match kind == FIXUP_AARCH64_PAGEOFF12 {
+                                        true -> (word & 0xfffffc00u32) == 0x91000000u32,
+                                        false -> false
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine validate_hosted_fixups_loop(
+    arch: u64,
+    bytes: @[u8],
+    fixups: @[HostedFixup],
+    import_count: u64,
+    index: u64,
+    previous_end: u64
+) -> bool
+    requires index <= fixups.length
+    terminates by fixups.length - index
+{
+    match index >= fixups.length {
+        true -> true,
+        false -> {
+            let f: HostedFixup = fixups[index];
+            let off: u64 = f.offset;
+            let import_ok: bool = match f.is_import {
+                false -> true,
+                true -> f.import_index < import_count
+            };
+            match import_ok && off >= previous_end && bytes.length >= 4u64 && off <= bytes.length - 4u64 {
+                false -> false,
+                true -> {
+                    let word: u32 = read_u32_le(bytes, off);
+                    match is_hosted_fixup_word_admissible(arch, off, f.kind, word) {
+                        false -> false,
+                        true -> validate_hosted_fixups_loop(arch, bytes, fixups, import_count, index + 1u64, off + 4u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_hosted_entry_fixups(
+    arch: u64,
+    bytes: @[u8],
+    fixups: @[HostedFixup],
+    import_count: u64
+) -> bool {
+    validate_hosted_fixups_loop(arch, bytes, fixups, import_count, 0u64, 0u64)
+}
+
+machine validate_physical_fixups_loop(
+    bytes: @[u8],
+    fixup_offsets: @[u64],
+    index: u64,
+    previous_end: u64
+) -> bool
+    requires index <= fixup_offsets.length
+    terminates by fixup_offsets.length - index
+{
+    match index >= fixup_offsets.length {
+        true -> true,
+        false -> {
+            let off: u64 = fixup_offsets[index];
+            match off >= previous_end && off <= MAX_U64 - 4u64 && bytes.length >= 4u64 && off <= bytes.length - 4u64 {
+                false -> false,
+                true -> {
+                    let word: u32 = read_u32_le(bytes, off);
+                    match word == 0u32 {
+                        false -> false,
+                        true -> validate_physical_fixups_loop(bytes, fixup_offsets, index + 1u64, off + 4u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_physical_switch_fixups(
+    bytes: @[u8],
+    fixup_offsets: @[u64]
+) -> bool {
+    validate_physical_fixups_loop(bytes, fixup_offsets, 0u64, 0u64)
+}
+
+public machine unresolved_call_field(
+    arch: u64,
+    bytes: @[u8],
+    field: u64
+) -> AdapterCallFieldResult {
+    match arch == ARCH_X86_64 {
+        true ->
+            match field >= 1u64 && bytes.length >= 5u64 && field <= bytes.length - 4u64 {
+                false -> AdapterCallFieldResult { ok: false, kind: ADAPTER_CALL_NONE, offset: 0u64 },
+                true ->
+                    match bytes[field - 1u64] == 0xe8u8 && read_u32_le(bytes, field) == 0u32 {
+                        true -> AdapterCallFieldResult { ok: true, kind: ADAPTER_CALL_X86_REL32, offset: field },
+                        false -> AdapterCallFieldResult { ok: false, kind: ADAPTER_CALL_NONE, offset: 0u64 }
+                    }
+            },
+        false ->
+            match arch == ARCH_AARCH64 {
+                true ->
+                    match field % 4u64 == 0u64 && bytes.length >= 4u64 && field <= bytes.length - 4u64 {
+                        false -> AdapterCallFieldResult { ok: false, kind: ADAPTER_CALL_NONE, offset: 0u64 },
+                        true ->
+                            match read_u32_le(bytes, field) == 0x94000000u32 {
+                                true -> AdapterCallFieldResult { ok: true, kind: ADAPTER_CALL_AARCH64_BRANCH26, offset: field },
+                                false -> AdapterCallFieldResult { ok: false, kind: ADAPTER_CALL_NONE, offset: 0u64 }
+                            }
+                    },
+                false -> AdapterCallFieldResult { ok: false, kind: ADAPTER_CALL_NONE, offset: 0u64 }
+            }
+    }
+}
