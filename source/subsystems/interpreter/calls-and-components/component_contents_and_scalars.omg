@@ -1,0 +1,190 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/instructions/calls/component_contents.rs
+//   - source-rust/subsystems/interpreter/instructions/calls/component_scalar_arguments.rs
+//
+// Component contents capture/rehoming validation across component namespaces,
+// scalar argument loan writability/aliasing rules, and child establishment
+// address-conflict admission.
+
+public const SEGMENT_CASE: u8 = 0u8;
+public const SEGMENT_FIELD: u8 = 1u8;
+public const SEGMENT_FIXED_INDEX: u8 = 2u8;
+public const SEGMENT_REFERENT: u8 = 3u8;
+
+public const REHOME_OK: u8 = 0u8;
+public const REHOME_MALFORMED: u8 = 1u8;
+public const REHOME_UNSUPPORTED_REFERENCE: u8 = 2u8;
+
+public const SCALAR_ACCESS_SHARED: u8 = 0u8;
+public const SCALAR_ACCESS_MUTABLE: u8 = 1u8;
+
+public const ESTABLISH_OK: u8 = 0u8;
+public const ESTABLISH_REJECTED: u8 = 1u8;
+public const ESTABLISH_MALFORMED: u8 = 2u8;
+
+public data RehomeSegmentStep [copy] {
+    segment_kind: u8;
+    type_identities_match: bool;
+    owner_identities_match: bool;
+    member_is_erased: bool;
+    source_field_is_structural: bool;
+    destination_field_is_structural: bool;
+    array_lengths_match: bool;
+    element_index: u64;
+    array_length: u64;
+}
+
+public data ScalarCellLoanInfo [copy] {
+    is_atomic_cell: bool;
+    scalar_type_matches: bool;
+    stored_scalar_matches: bool;
+    restriction_matches: bool;
+}
+
+public data EstablishCellCheck [copy] {
+    parameter_access: u8;
+    loan_access: u8;
+    has_existing_binding: bool;
+    existing_binding_matches: bool;
+    has_existing_address: bool;
+    existing_address_matches: bool;
+    parent_root_matches: bool;
+    parent_depth_matches: bool;
+}
+
+public machine component_contents_leaves_capturable(
+    requires_erased_establishment: bool,
+    has_opaque_leaf: bool,
+    has_byte_field_leaf: bool,
+    has_elements_contents: bool
+) -> bool {
+    !requires_erased_establishment && !has_opaque_leaf && !has_byte_field_leaf && !has_elements_contents
+}
+
+machine rehome_path_step_loop(
+    steps: @[RehomeSegmentStep],
+    step_index: u64,
+    in_case_fields: bool
+) -> u8
+    requires step_index <= steps.length
+    terminates by steps.length - step_index
+{
+    match step_index < steps.length {
+        false ->
+            match in_case_fields {
+                true -> REHOME_MALFORMED,
+                false -> REHOME_OK
+            },
+        true -> {
+            let step: RehomeSegmentStep = steps[step_index];
+            match step.segment_kind == SEGMENT_REFERENT {
+                true -> REHOME_UNSUPPORTED_REFERENCE,
+                false ->
+                    match step.segment_kind == SEGMENT_CASE {
+                        true ->
+                            match !in_case_fields && step.owner_identities_match {
+                                false -> REHOME_MALFORMED,
+                                true -> rehome_path_step_loop(steps, step_index + 1u64, true)
+                            },
+                        false ->
+                            match step.segment_kind == SEGMENT_FIELD {
+                                true -> {
+                                    let is_final_step: bool = step_index + 1u64 == steps.length;
+                                    let field_pair_ok: bool = (step.source_field_is_structural && step.destination_field_is_structural && step.type_identities_match)
+                                        || (!step.source_field_is_structural && !step.destination_field_is_structural && is_final_step);
+                                    match !step.member_is_erased && step.owner_identities_match && field_pair_ok {
+                                        false -> REHOME_MALFORMED,
+                                        true -> rehome_path_step_loop(steps, step_index + 1u64, false)
+                                    }
+                                },
+                                false ->
+                                    match step.segment_kind == SEGMENT_FIXED_INDEX {
+                                        true ->
+                                            match !in_case_fields && step.array_lengths_match && step.element_index < step.array_length && step.type_identities_match
+                                                    && step.owner_identities_match {
+                                                false -> REHOME_MALFORMED,
+                                                true -> rehome_path_step_loop(steps, step_index + 1u64, false)
+                                            },
+                                        false -> REHOME_MALFORMED
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_component_rehome_path(
+    root_type_identities_match: bool,
+    root_owner_identities_match: bool,
+    steps: @[RehomeSegmentStep]
+) -> u8 {
+    match root_type_identities_match && root_owner_identities_match {
+        false -> REHOME_MALFORMED,
+        true -> rehome_path_step_loop(steps, 0u64, false)
+    }
+}
+
+machine any_atomic_cell(
+    cells: @[ScalarCellLoanInfo],
+    cell_index: u64
+) -> bool
+    requires cell_index <= cells.length
+    terminates by cells.length - cell_index
+{
+    match cell_index < cells.length {
+        false -> false,
+        true ->
+            match cells[cell_index].is_atomic_cell {
+                true -> true,
+                false -> any_atomic_cell(cells, cell_index + 1u64)
+            }
+    }
+}
+
+// Mirrors `PreparedScalarArgument::mutated_home` with O(1) mutable borrow fast path.
+public machine component_scalar_argument_may_mutate(
+    access: u8,
+    cells: @[ScalarCellLoanInfo]
+) -> bool {
+    match cells.length == 0u64 {
+        true -> false,
+        false ->
+            match access == SCALAR_ACCESS_MUTABLE {
+                true -> true,
+                false -> any_atomic_cell(cells, 0u64)
+            }
+    }
+}
+
+public machine component_scalar_loans_may_alias(
+    first_access: u8,
+    first_is_atomic: bool,
+    second_access: u8,
+    second_is_atomic: bool
+) -> bool {
+    first_access == SCALAR_ACCESS_SHARED && second_access == SCALAR_ACCESS_SHARED && first_is_atomic == second_is_atomic
+}
+
+public machine validate_component_scalar_establish_cell(
+    cell_info: ScalarCellLoanInfo,
+    establish_check: EstablishCellCheck
+) -> u8 {
+    match establish_check.parameter_access == establish_check.loan_access {
+        false -> ESTABLISH_MALFORMED,
+        true ->
+            match cell_info.scalar_type_matches && cell_info.stored_scalar_matches && cell_info.restriction_matches {
+                false -> ESTABLISH_REJECTED,
+                true -> {
+                    let existing_binding_ok: bool = !establish_check.has_existing_binding || (establish_check.loan_access == SCALAR_ACCESS_SHARED
+                        && establish_check.existing_binding_matches);
+                    let existing_address_ok: bool = !establish_check.has_existing_address || (establish_check.loan_access == SCALAR_ACCESS_SHARED
+                        && establish_check.existing_address_matches);
+                    match existing_binding_ok && existing_address_ok && establish_check.parent_root_matches && establish_check.parent_depth_matches {
+                        true -> ESTABLISH_OK,
+                        false -> ESTABLISH_MALFORMED
+                    }
+                }
+            }
+    }
+}

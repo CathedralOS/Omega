@@ -34,17 +34,17 @@ impl TerminalExecution<'_> {
         if !empty_record(self, value)? {
             return Ok(None);
         }
-        let home = StructuralRuntimePlace::from(value);
         let formed = self
             .local_structural_identities
-            .owns_allocated(home.opaque_identity)
+            .owns_allocated(value.opaque_identity)
             && self.structural_values.values().any(|owner| {
-                owner.opaque_identity == home.opaque_identity && home.path.starts_with(&owner.path)
+                owner.opaque_identity == value.opaque_identity
+                    && value.path.starts_with(&owner.path)
             });
         if !formed && self.component_borrowed_addresses.is_empty() {
             return Ok(None);
         }
-        let key = ScalarStorageAddressKey::Scalar(home);
+        let key = ScalarStorageAddressKey::Scalar(StructuralRuntimePlace::from(value));
         if !formed && !self.component_borrowed_addresses.contains_key(&key) {
             return Ok(None);
         }
