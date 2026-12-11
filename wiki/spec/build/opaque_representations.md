@@ -7,7 +7,7 @@ Both types are ordinary trait arguments; the implementation has no data subject.
 Declarations do nothing until selected. The compiler derives descriptors from
 the concrete `Representation` carrier; Build code cannot author sizes,
 alignment, ABI classes, offsets, movement rules, or numeric representation IDs.
-Compiler-owned families like `Ptr<T>` derive directly from pinned
+Compiler-owned families like `Ptr<Value>` derive directly from pinned
 TargetSemantics without authored selection.
 
 The namespace has no receiver. `builder` is an explicit mutable borrow of the

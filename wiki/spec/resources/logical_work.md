@@ -129,8 +129,8 @@ shortcuts cannot silently substitute a new accounting subject.
 
 ## Restricted proof evidence records
 
-A maximum-logical-work proof evidence states that entry `E`, under preconditions
-`P`, uses at most `K` units under schedule `S`. It binds exact Terminal
+A maximum-logical-work proof evidence states that entry `entry`, under preconditions
+`preconditions`, uses at most `bound` units under schedule `schedule`. It binds exact Terminal
 identity, entry, relevant preconditions, schedule, and scalar ceiling; segment
 proof evidence records also bind start and endpoint. Private maximizing-path evidence may
 aid diagnosis, but has no semantic identity and never seeds target WCET
@@ -172,7 +172,7 @@ unranked cycle can be legal without a finite-work guarantee.
 
 Selected-point reports distinguish:
 
-- `Bounded(K, evidence)`: the restricted checker proved the bound.
+- `Bounded(bound, evidence)`: the restricted checker proved the bound.
 - `Unknown(reason)`: the checker could not prove the requested bound.
 - `NoFiniteGuarantee(subject, cause)`: an exact reachable edge or component
   publishes no finite bound.

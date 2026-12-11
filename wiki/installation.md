@@ -121,7 +121,7 @@ source commit printed by `omega --version`.
 `build.omg`
 
 ```omega
-use main.omg as app;
+use main.omg as application;
 use {omega}/build/dependency.omg;
 use {omega}/language/core/process/process_exit.omg as process;
 
@@ -136,11 +136,11 @@ machine build(plan: @mutable BuildPlan) {
         Build::service::<|process|::ProcessExit>(plan)
     ];
     _ = |dependency|::add(plan, system, @allowed[..]);
-    Build::bind(plan, windows_x86_64::ProgramEntry, |app|::start);
-    Build::bind(plan, windows_arm64::ProgramEntry, |app|::start);
-    Build::bind(plan, linux_x86_64::ProgramEntry, |app|::start);
-    Build::bind(plan, linux_arm64::ProgramEntry, |app|::start);
-    Build::bind(plan, macos_arm64::ProgramEntry, |app|::start);
+    Build::bind(plan, windows_x86_64::ProgramEntry, |application|::start);
+    Build::bind(plan, windows_arm64::ProgramEntry, |application|::start);
+    Build::bind(plan, linux_x86_64::ProgramEntry, |application|::start);
+    Build::bind(plan, linux_arm64::ProgramEntry, |application|::start);
+    Build::bind(plan, macos_arm64::ProgramEntry, |application|::start);
 }
 ```
 

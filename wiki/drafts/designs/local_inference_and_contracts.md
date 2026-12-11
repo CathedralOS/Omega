@@ -51,17 +51,17 @@ narrower inputs than their published or originating contract allows.
 A written `requires` is complete even on a private helper:
 
 ```text
-private previous(n: u32), no requires, body n - 1
-    inferred entry: n > 0
-    normal result: result == n - 1
-    guarded call with n > 0: accepted
+private previous(value: u32), no requires, body value - 1
+    inferred entry: value > 0
+    normal result: result == value - 1
+    guarded call with value > 0: accepted
     call with zero: rejected
 
-private previous_small(n: u32), requires n <= 7, body n - 1
+private previous_small(value: u32), requires value <= 7, body value - 1
     rejected: the written contract admits zero
-    repair: explicitly require n > 0 and n <= 7
+    repair: explicitly require value > 0 and value <= 7
 
-private helper, requires true, body n - 1
+private helper, requires true, body value - 1
     rejected: every otherwise valid u32 input must be handled
 ```
 
@@ -77,12 +77,12 @@ relied on 1000 depend on the body.
 
 ## Separately checked traversal
 
-Test published contract expressiveness with a library predicate `all<P>(items)`
+Test published contract expressiveness with a library predicate `all<Predicate>(items)`
 and a separately checked traversal. In math notation (not new syntax):
 
 ```text
-all<P>(empty)       = true
-all<P>(head + tail) = P(head) && all<P>(tail)
+all<Predicate>(empty)       = true
+all<Predicate>(head + tail) = Predicate(head) && all<Predicate>(tail)
 ```
 
 The library implements `all` with ordinary checked machines and proves the
@@ -90,7 +90,7 @@ split and join lemmas; neither `all` nor the traversal gets a compiler builtin
 collection-proof rule.
 
 The traversal accepts a static predicate and a callback promising that
-predicate on each visited `u32`, and publishes `all<P>` on the finished slice.
+predicate on each visited `u32`, and publishes `all<Predicate>` on the finished slice.
 A separately checked client passes a zero predicate and a callback that writes
 zero; afterward it proves the whole slice is zero without inspecting either
 body or writing a custom adapter.
@@ -117,7 +117,7 @@ instead of leaking library body facts across unit boundaries.
 - A private predecessor without `requires` accepts a guarded positive call,
   rejects zero, and rejects conversion to a callable accepting any `u32`. Extra
   unguarded calls must still fail.
-- A private `requires n <= 7` does not gain positivity from the body or a
+- A private `requires value <= 7` does not gain positivity from the body or a
   guarded caller. `requires true`, public omission, and trait implementations
   likewise cannot hide narrower input needs.
 - A private stored-reference rank with no ambient helper bound still rejects

@@ -4,7 +4,7 @@
 **Builds on:** M1 (`07_tier1_blueprints.md` Blueprint 1 — DAG CFG, `OP_JUMP`, `CfgStates`) and M2 (`07_tier1_blueprints.md` Blueprint 2 — `TypeEntry`, `TYK_SUM = 6`, low-address frame layout, sign-magnitude intervals).
 **Governing Spec:** `wiki/spec/language/data_and_literals.md`, `wiki/spec/language/expressions.md`, `wiki/spec/terminal-psi/patterns.md`, `wiki/spec/language/state_contracts.md`.
 
-> **Spec alignment note:** Omega declares sums in `data` with `case` members (`data Name [copy] { case V1; case V2(x: T); }`), never a standalone `case Name { ... }` block, and forbids mixing fields with `case` members. Case values always name their type (`Name::V1`, `Name::V2 { x: e }`, or `..` to zero-fill). Header clauses (`requires`, `ensures`) take no trailing semicolons.
+> **Spec alignment note:** Omega declares sums in `data` with `case` members (`data Name [copy] { case Empty; case Value(payload: Element); }`), never a standalone `case Name { ... }` block, and forbids mixing fields with `case` members. Case values always name their type (`Name::Empty`, `Name::Value { payload: value }`, or `..` to zero-fill). Header clauses (`requires`, `ensures`) take no trailing semicolons.
 
 ---
 
@@ -33,7 +33,7 @@
   - `OP_CASE_PAYLOAD = 41` (`dst = ValId`, `arg0 = sum/borrow PlaceId`, `arg1 = tag`, `imm = field_idx`)
   - `OP_UNREACHABLE = 42` (`TERM_UNREACHABLE = 3`)
   - `OP_ASSUME = 43`, `OP_ASSERT_REQ = 44`, `OP_ASSERT_ENS = 45` (all `INST_ERASED`)
-- Pattern arms (strict DAG `target_blk > cur_blk`): wildcard `_`, bare binding (no shadowing), literal, `lo..=hi` range, `Sum::V { ... }` variant + payload, irrefutable record destructuring (`let Rec { ... } = e`). Emit `OP_UNREACHABLE` after the last arm.
+- Pattern arms (strict DAG `target_blk > cur_blk`): wildcard `_`, bare binding (no shadowing), literal, `lower..=upper` range, `Sum::Variant { ... }` variant + payload, irrefutable record destructuring (`let Record { ... } = subject`). Emit `OP_UNREACHABLE` after the last arm.
 - Contracts: snapshot entry params into `param_entry_val[p]` (erased), emit `OP_ASSUME` for `requires`, `OP_ASSERT_REQ` + `OP_ASSUME` (callee `ensures`) around `OP_CALL`, and `OP_ASSERT_ENS` before `OP_RETURN`.
 
 ---

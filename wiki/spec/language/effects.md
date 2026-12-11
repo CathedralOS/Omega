@@ -14,7 +14,7 @@ keyword** asserts *guaranteed / must*.
 
 | Clause | Meaning |
 | --- | --- |
-| `reaches A + B` | Bounds service reach by the named boundary services and their boundary parents. |
+| `reaches FirstService + SecondService` | Bounds service reach by the named boundary services and their boundary parents. |
 | `reaches none` | Explicitly bounds service reach by the empty set. |
 | `invokes handler` | May synchronously enter that callback or inbound entry before returning. |
 | `suspends?` | May park the current activation (`{ no, yes }`). |
@@ -51,7 +51,7 @@ no checked body needs an annotation.
 
 An authored `reaches` clause sets an upper bound, not exact equality and not an
 additive contribution: the body's complete derived reach must fit the
-normalized ceiling. `reaches A + B` allows a body reaching only `A`;
+normalized ceiling. `reaches FirstService + SecondService` allows a body reaching only `FirstService`;
 `reaches none` rejects any nonempty derived row; writing the keyword with no
 value is malformed. Omitting `reaches` requests inference and differs from
 writing an explicit empty ceiling. Reach ignores local mutation, and empty
@@ -153,7 +153,7 @@ name a shared memberless label like `boundary trait SensorRead {}` with
 Boundary-parent closure substitutes the child's arguments into its declared
 boundary parents and closes transitively. For
 `boundary trait Child<const Id: u64>: Parent<0u64>`, reaching `Child<17u64>`
-also reaches `Parent<0u64>`, not `Parent<17u64>`; `Child<N>: Parent<N>` gives
+also reaches `Parent<0u64>`, not `Parent<17u64>`; `Child<Id>: Parent<Id>` gives
 `Parent<17u64>`. Ordinary trait parents add no service identity. `invokes`
 resolves applied entries the same way, keeping entry semantics with no parent
 closure.
@@ -374,9 +374,9 @@ rows form a deterministic, idempotent set union closed under boundary parents
 and direct invocations:
 
 ```text
-R + R = R
-R + empty = R
-parents(R) subset-of normalize(R)
+Row + Row = Row
+Row + empty = Row
+parents(Row) subset-of normalize(Row)
 ```
 
 If `Filesystem` inherits `Readable`, reaching `Filesystem` also reaches
@@ -462,7 +462,7 @@ This section specifies the reach row of
 [static binder contract dependencies](#static-binder-contract-dependencies).
 Calling a structural or nominal static callable automatically contributes a
 reach dependency keyed by its binder, exact requirement member, and
-substitutions (for example, `S::apply` through `const S: ElementStep<T>`).
+substitutions (for example, `Step::apply` through `const Step: ElementStep<Element>`).
 Separate members of one conformance keep distinct rows; evidence selects an
 implementation rather than attaching code to data.
 
@@ -538,7 +538,7 @@ blocks, never crashes, terminates), `?` relaxes to *might* (`suspends?`,
 `blocks?`, `crashes? Cause`, `terminates?`), and bare `suspends`, `blocks`, or
 `crashes Cause` asserts *guaranteed / must*. Reach infers on bodies and defers
 on requirements (a body cannot exceed its held authority, and `reaches none` or
-`reaches A` can state a narrower bound). [Write frames](dependent_values.md#mutation-frames)
+`reaches Service` can state a narrower bound). [Write frames](dependent_values.md#mutation-frames)
 infer on bodies and defer on requirements for the same reason, with no authored
 form. Boundary requirements and runtime callable types have no body to infer
 from and no static selection to defer to, so they write `reaches`, take safe
@@ -566,7 +566,7 @@ premises compose in
 
 Each static callback binder carries a proof-only result relation: the selected
 callback's published normal-return guarantee, bounded by the binder's
-requirement. A normal return from `F(x)` proves that relation for that exact
+requirement. A normal return from `Callback(input)` proves that relation for that exact
 call's arguments and result, and nothing else—it applies only on normal-return
 paths, promises no progress, and still holds on normal returns of callbacks
 that might crash or diverge. Inside the generic body, the relation is opaque:
@@ -580,7 +580,7 @@ Composition follows value flow, not union: returning a result unchanged keeps
 its relation; sequential calls chain through the intermediate value; branching
 produces a guarded alternative; discarding a result transfers no relation to
 unrelated values (though the call still proves some related result existed).
-Call admission is unchanged—passing `F`'s result back into `F` still proves the
+Call admission is unchanged—passing `Callback`'s result back into `Callback` still proves the
 second call's preconditions. Applying the relation states a proposition without
 calling the machine.
 
@@ -591,7 +591,7 @@ available for independently authored specs. Result relations cover immutable
 arguments and normal returns (mutable arguments follow normal storage-version
 and invalidation rules), and no derived relation is exported unauthored.
 
-Spell the projection `F::ensures(a1, ..., an, r)` on the static binder: the
+Spell the projection `Callback::ensures(first_input, ..., last_input, output)` on the static binder: the
 callback's parameters in declaration order followed by the result subject (any
 in-scope value fits any slot; `result` is conventional, not mandatory). It is a
 normal proof-only proposition composable with other propositions and
@@ -602,17 +602,17 @@ and introduces no `requires` projection.
 ```omega
 public data Nondecreasing = machine(value: u64) -> u64 ensures result >= value;
 
-public machine forward<const F: Nondecreasing>(x: u64) -> u64
-ensures F::ensures(x, result)
+public machine forward<const Transform: Nondecreasing>(input: u64) -> u64
+ensures Transform::ensures(input, result)
 {
-    F(x)
+    Transform(input)
 }
 ```
 
-The requirement sets the minimum any `F` must guarantee, and `forward` promises
-the selected `F`'s published relation between `x` and `result`—so a callback
+The requirement sets the minimum any `Transform` must guarantee, and `forward` promises
+the selected `Transform`'s published relation between `input` and `result`—so a callback
 guaranteeing `result == value + 1` gives `forward` that stronger guarantee. A
-two-call wrapper links `x` to its result via the intermediate value using
+two-call wrapper links `input` to its result via the intermediate value using
 ordinary [witness machinery](../proofs/mathematical_bindings.md#witnesses-existence-and-proof-construction),
 with no existential syntax.
 
@@ -659,10 +659,10 @@ can state that guarantee directly.
 ```omega
 public data SuspendingTransform = machine(value: u32) -> u32 suspends?;
 
-public machine apply<const F: SuspendingTransform>(value: u32) -> u32
+public machine apply<const Transform: SuspendingTransform>(value: u32) -> u32
     suspends?
 {
-    suspends? F(value)
+    suspends? Transform(value)
 }
 
 public machine local(value: u32) -> u32 {
@@ -687,7 +687,7 @@ This example uses a structural callable contract; a nominal slot also requires
 the selected machine's satisfaction edge (which inferred wrapper requirements
 never invent).
 
-`apply` acknowledges possible suspension with `suspends?` and depends on `F`:
+`apply` acknowledges possible suspension with `suspends?` and depends on `Transform`:
 `example_sync` substitutes non-suspending `local` (`Never`) and needs no
 marker, while `example_async` substitutes `always_yield` (`Must`) and may write
 `suspends apply::<always_yield>(42)` or `suspends? apply::<always_yield>(42)`.
@@ -850,7 +850,7 @@ suspends? blocks? may_do_either();
 Call-site markers share the plural spelling and 3-state lattice of machine
 headers (`Never = { no }`, `Must = { yes }`, `May = { no, yes }`).
 
-* **Omitted** (`f()`) requires the callee's specialized envelope to be `Never`.
+* **Omitted** (`ordinary_call()`) requires the callee's specialized envelope to be `Never`.
 * **`suspends?` / `blocks?`** (`May`) covers `Never`, `May`, and `Must`
   (conservative acknowledgement: `{ no } ⊆ { no, yes }` and `{ yes } ⊆ { no, yes }`).
 * **Bare `suspends` / `blocks`** (`Must`) asserts that the call is guaranteed
@@ -916,8 +916,8 @@ and [hermetic semantic evaluation](evaluation.md#invocation-admission) forbid
 suspension and blocking in the checked envelope (redundant markers alone do not
 violate that floor). Interpreter budget suspension is not source `suspends`.
 
-Task creation is separate: `TaskRuntime::start<M>` acknowledges only what
-`start` does to the current activation, not what `M` does in its new one. See
+Task creation is separate: `TaskRuntime::start<Entry>` acknowledges only what
+`start` does to the current activation, not what `Entry` does in its new one. See
 [Terminal suspension](../terminal-psi/calls_and_outcomes.md#suspension).
 
 ## Guarded crashes
@@ -938,8 +938,8 @@ Fixed integers and addresses use proof-integer embedding, floats use
 `FloatMeaning`, and the body operation creates the crash site under its
 compiler-defined semantics.
 
-For every derived site guard `D`, same-cause published guards `C_i` must prove
-`D implies OR_i(C_i)`. Across calls, substitute actuals, conjoin current path
+For every derived site guard `SiteGuard`, same-cause published guards `PublishedGuard_index` must prove
+`SiteGuard implies OR_index(PublishedGuard_index)`. Across calls, substitute actuals, conjoin current path
 facts, and drop disproved routes; disproving all routes eliminates that cause
 at the call site without altering the published contract (unlike suspension and
 blocking ceilings, which one non-waiting path never narrows).

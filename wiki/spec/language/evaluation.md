@@ -107,7 +107,7 @@ not canonical target-semantic values; recording an entry relocation for later
 realization differs from evaluating its numeric address as a constant, type
 argument, or proof input.
 
-`size_of::<T>()` and `align_of::<T>()` read the selected validated layout under
+`size_of::<Value>()` and `align_of::<Value>()` read the selected validated layout under
 ordinary rules. `code_layout::<Machine>()` is late native artifact metadata, not
 a value computed from an unfinished product, so its sizes cannot feed that
 product's types, constants, or layouts.
@@ -119,7 +119,7 @@ may exist inside evaluation; dynamic owned sequences use the ordinary collection
 model when const-evaluable, not a special byte-blob type. Structural equality
 and hashing keep their type meaning; constant-pool interning is unobservable.
 
-The compiler derives `ConstEvaluable(T, value)` for a complete pure/copy-eligible
+The compiler derives `ConstEvaluable(Type, value)` for a complete pure/copy-eligible
 snapshot and `ConstMaterializable(value, layout)` for determined observable
 runtime bits; neither is user-satisfiable. The latter is a value-sensitive
 judgment in [constant materialization](constants.md#materialization). Canonical

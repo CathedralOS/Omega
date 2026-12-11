@@ -19,8 +19,8 @@ ensures body.mass in 1..=100
     body.mass = mass;
 }
 
-// set_mass(@mutable b, 50);  // OK: 50 is in 1..=100.
-// set_mass(@mutable b, 0);   // Rejected: 0 is out of range.
+// set_mass(@mutable body, 50);  // OK: 50 is in 1..=100.
+// set_mass(@mutable body, 0);   // Rejected: 0 is out of range.
 ```
 
 The caller proves `mass` is in range. The assignment carries that fact to
@@ -91,8 +91,8 @@ A bracket list after a type name states how values may be handled:
 
 ```omega
 data Point [copy] {
-    x: i32;
-    y: i32;
+    x_coordinate: i32;
+    y_coordinate: i32;
 }
 ```
 
@@ -106,9 +106,9 @@ runtime storage
 ([Chapter 10](chapter_10_compile_time_proofs.md#keep-evidence-without-runtime-storage)):
 
 ```omega
-data Certified<T> {
-    value: T;
-    proof [erased]: Valid<T>;
+data Certified<Value> {
+    value: Value;
+    proof [erased]: Valid<Value>;
 }
 ```
 

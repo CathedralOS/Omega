@@ -123,7 +123,7 @@ data User {
 
 data Command {
     command_id: u64;
-    op: Operation;
+    operation: Operation;
 
     data Operation {
         case GetUser(user_id: u64);
@@ -133,7 +133,7 @@ data Command {
 }
 
 machine targets_one_user(command: @Command) -> bool {
-    let Command { command_id as _, op as operation } = command;
+    let Command { command_id as _, operation } = command;
 
     match operation {
         Command::Operation::GetUser { user_id as _ } -> true
@@ -146,10 +146,10 @@ machine targets_one_user(command: @Command) -> bool {
 `command_id` is present regardless of the operation and can be read as
 `command.command_id` without matching first. `user_id` exists only in GetUser
 and DeleteUser. The `let` pattern reads the common field once and binds the
-operation held in `op`. This pattern cannot fail for a valid Command; an
+operation held in `operation`. This pattern cannot fail for a valid Command; an
 equivalent one-arm match is also allowed. The match patterns name only
 payload fields; `as _` explicitly ignores values this helper does not need.
-Nesting `Operation` scopes its name; the `op` field stores its value. See
+Nesting `Operation` scopes its name; the `operation` field stores its value. See
 [records and sums](wiki/spec/language/data_and_literals.md#records-sums-and-nested-declarations),
 [data decomposition](wiki/spec/language/patterns.md#data-and-case-decomposition)
 and [irrefutable bindings](wiki/spec/language/patterns.md#irrefutable-data-bindings).
@@ -215,16 +215,16 @@ implementation.
 Suppose commands are sent as data. GetUser should produce a User, CountUsers a u64, and DeleteUser a bool indicating whether a user was deleted. A more complex declaration adds common metadata, stable identities for serialization, and GADT (generalized algebraic data type) constraints tying each command to its result type:
 
 ```omega
-data Command<T>
+data Command<Response>
 requires
-    ((self.op in Operation::GetUser) && T == User)
-    || ((self.op in Operation::CountUsers) && T == u64)
-    || ((self.op in Operation::DeleteUser) && T == bool)
+    ((self.operation in Operation::GetUser) && Response == User)
+    || ((self.operation in Operation::CountUsers) && Response == u64)
+    || ((self.operation in Operation::DeleteUser) && Response == bool)
 {
     #1 request_id: u64;
     #2 requested_at_ms: u64;
     #3 sequence: u32;
-    #4 op: Operation;
+    #4 operation: Operation;
 
     data Operation {
         #10 case GetUser(#1 user_id: u64);
@@ -234,36 +234,36 @@ requires
 }
 
 let accepted: Command<User> = Command<User> {
-    op: Command<User>::Operation::GetUser { user_id: 42 },
+    operation: Command<User>::Operation::GetUser { user_id: 42 },
     ..
 }; // Accepted.
 let rejected: Command<bool> = Command<bool> {
-    op: Command<bool>::Operation::GetUser { user_id: 42 },
+    operation: Command<bool>::Operation::GetUser { user_id: 42 },
     ..
-}; // Rejected: GetUser requires T == User.
+}; // Rejected: GetUser requires Response == User.
 
-machine execute<T>(
+machine execute<Response>(
     connection: @mutable Database,
-    command: @Command<T>
-) -> Result<T, DatabaseError>
+    command: @Command<Response>
+) -> Result<Response, DatabaseError>
 {
     let (_, _, _, operation) = command;
 
     transition operation {
-        Command<T>::Operation::GetUser { user_id } -> database::get_user(connection, user_id)
-        Command<T>::Operation::CountUsers -> database::count_users(connection)
-        Command<T>::Operation::DeleteUser { user_id } -> database::delete_user(connection, user_id)
+        Command<Response>::Operation::GetUser { user_id } -> database::get_user(connection, user_id)
+        Command<Response>::Operation::CountUsers -> database::count_users(connection)
+        Command<Response>::Operation::DeleteUser { user_id } -> database::delete_user(connection, user_id)
     }
 }
 ```
 
-The positional binding follows declaration order: request_id, requested_at_ms, sequence, then the `op` field. `_` ignores each metadata field. The transition keeps the original Command's domain facts, so each case arm knows the matching equality for T.
+The positional binding follows declaration order: `request_id`, `requested_at_ms`, `sequence`, then the `operation` field. `_` ignores each metadata field. The transition keeps the original Command's domain facts, so each case arm knows the matching equality for `Response`.
 
-`Database`, `DatabaseError`, and the `database::` helper machines are application-defined; their implementations are omitted here. The helpers return `Result<User, DatabaseError>`, `Result<u64, DatabaseError>`, and `Result<bool, DatabaseError>`, respectively. Every arm therefore returns `Result<T, DatabaseError>` without a cast.
+`Database`, `DatabaseError`, and the `database::` helper machines are application-defined; their implementations are omitted here. The helpers return `Result<User, DatabaseError>`, `Result<u64, DatabaseError>`, and `Result<bool, DatabaseError>`, respectively. Every arm therefore returns `Result<Response, DatabaseError>` without a cast.
 
-GetUser carries only an ID, not a User: T describes what executing the command produces. The second construction is invalid on purpose: changing only its type argument breaks that relationship. The explicit `..` sets omitted metadata fields to zero; without it, every runtime field must be given. It does not bypass the case constraint. See [case constraints and GADT-style refinement](wiki/language_guide/chapter_1_data_values_literals.md#constraints-on-individual-cases).
+GetUser carries only an ID, not a User: `Response` describes what executing the command produces. The second construction is invalid on purpose: changing only its type argument breaks that relationship. The explicit `..` sets omitted metadata fields to zero; without it, every runtime field must be given. It does not bypass the case constraint. See [case constraints and GADT-style refinement](wiki/language_guide/chapter_1_data_values_literals.md#constraints-on-individual-cases).
 
-The `#N` identities are neither offsets nor runtime tags, and each payload numbers its fields separately. The two Command declarations above are alternative examples, not declarations for one module.
+The `#1`, `#2`, ... field identities are neither offsets nor runtime tags, and each payload numbers its fields separately. The two Command declarations above are alternative examples, not declarations for one module.
 
 The same data can be stored in different layouts. A custom layout policy uses compile-time reflection to choose a layout, and the compiler checks it. The declarations below illustrate storage types, not implicit conversions. The unnumbered `User` record above is eligible for C layout:
 
@@ -272,7 +272,7 @@ The same data can be stored in different layouts. A custom layout policy uses co
 let user: User;
 
 // Select C layout, which may be mandated by foreign API calls.
-let user_c: CLayout<User>;
+let c_layout_user: CLayout<User>;
 ```
 
 The numbered Command schema with its nested sum is not automatically eligible for that C-record policy. A library can instead encode it as protobuf using explicit byte storage and checked encode and decode operations; variable-length encoding is not just a fixed C-style layout.

@@ -148,7 +148,7 @@ are not recurring loop invariants.
 
 Machine parameters are always immutable logical inputs and never carry a
 `mutable` binding modifier in the signature (`mutable` in a signature appears
-only as exclusive borrow access `@mutable T`). In `requires`, `ensures`,
+only as exclusive borrow access `@mutable Value`). In `requires`, `ensures`,
 declared crash-route guards, and executable body expressions alike, a by-value
 parameter name always denotes the exact supplied input. A body that wants a
 writable local copy of an owned by-value parameter declares a `mutable` local

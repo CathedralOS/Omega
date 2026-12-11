@@ -9,25 +9,25 @@
 
 ### 1.1 Multiplicity: Default Affine vs. `[copy]` vs. `[linear]`
 - **Spec:** `wiki/spec/language/ownership.md#property-declarations`, `#establishment-and-erasure`, `#paths-and-control-flow`; `wiki/spec/terminal-psi/ownership.md#claim-paths`.
-- Attach `[copy]` or `[linear]` to `data` (`data Foo [copy] { ... }`, `data Tok [linear] { ... }`); never both. Plain owned `data` is **affine**: move at most once, or discard when allowed.
-- Primitives (`u8..u64`, `i8..i64`, `bool`, `Unit`, `Never`), `@T`, and `@[u8]` are `[copy]`. Exclusive references (`@mutable T`, `@write T`) are **affine**, even when `T` is `[copy]`.
-- **Declaration checks:** Pass 1 rejects `data Foo [copy]` if any field or payload is not `[copy]` (affine, linear, `@mutable`, or `@write`). All-`[copy]` records stay **affine** unless marked `[copy]`.
+- Attach `[copy]` or `[linear]` to `data` (`data Record [copy] { ... }`, `data Token [linear] { ... }`); never both. Plain owned `data` is **affine**: move at most once, or discard when allowed.
+- Primitives (`u8..u64`, `i8..i64`, `bool`, `Unit`, `Never`), `@Value`, and `@[u8]` are `[copy]`. Exclusive references (`@mutable Value`, `@write Value`) are **affine**, even when `Value` is `[copy]`.
+- **Declaration checks:** Pass 1 rejects `data Record [copy]` if any field or payload is not `[copy]` (affine, linear, `@mutable`, or `@write`). All-`[copy]` records stay **affine** unless marked `[copy]`.
 - **Linear values:** Any record or active sum payload holding a `[linear]` value must transfer or consume it before `OP_RETURN` or scope exit (inactive sum cases do not). Joining paths must **agree identically** on live `[linear]` values.
 
 ### 1.2 Partial Moves, Field-Level Restoration, and Borrowed-Storage Invariant Windows
 - **Spec:** `wiki/spec/language/ownership.md#paths-and-control-flow`, `#borrowed-storage-invariant-windows`; `wiki/spec/terminal-psi/ownership.md#partial-ownership-and-residuals`, `#borrowed-storage-restoration`.
-- Moving `a.f` marks `a.f` moved and `a` partially moved. You cannot read, move, borrow, or return `a` or `a.f`, while sibling `a.g` stays usable. Pass 3 rejects duplicate or overlapping moves.
-- Assigning a replacement into `a.f` (`a` must be `mutable`) restores `a.f`; once all fields are initialized, `a` is whole again.
+- Moving `record.first` marks `record.first` moved and `record` partially moved. You cannot read, move, borrow, or return `record` or `record.first`, while sibling `record.second` stays usable. Pass 3 rejects duplicate or overlapping moves.
+- Assigning a replacement into `record.first` (`record` must be `mutable`) restores `record.first`; once all fields are initialized, `record` is whole again.
 - Moving an owned field out through `@mutable` opens a **restoration window** on `(borrow_place, field_idx)`. Until you refill that exact field, Pass 3 rejects reading, moving, or borrowing it or the whole referent; siblings stay usable. No open windows may remain at return, scope exit, or parent loan end, and joining paths must agree on open windows.
 
 ### 1.3 Per-Field NLL Loans & Reborrow Lineage
 - **Spec:** `wiki/spec/language/ownership.md#borrows-and-aliases`, `#owned-local-mutability`; `wiki/spec/terminal-psi/loans.md#reborrow-lineage-and-access`, `#restoration-and-publication`.
 - Taking `@mutable` or `@write` on owned storage requires `mutable_flag == 1` (`immutable-binding-exclusive-loan`).
-- **Per-field overlap** on `(root_place, field_mask)` (overlaps when `(m1 & m2) != 0`):
+- **Per-field overlap** on `(root_place, field_mask)` (overlaps when `(left_mask & right_mask) != 0`):
   - `SHARED` with `SHARED`: allowed.
   - `MUT` or `WRITE` with any overlapping loan: **conflict** (`CHK_BORROW_CONFLICT`).
-  - Direct read of `(p, f)`: conflicts with overlapping `MUT` or `WRITE`.
-  - Direct write or move of `(p, f)`: conflicts with overlapping `SHARED`, `MUT`, or `WRITE`.
+  - Direct read of `(place, field)`: conflicts with overlapping `MUT` or `WRITE`.
+  - Direct write or move of `(place, field)`: conflicts with overlapping `SHARED`, `MUT`, or `WRITE`.
 - **Reborrow matrix (`loans.md#reborrow-lineage-and-access`):**
   | Parent | Shared child (`@`) | Mutable child (`@mutable`) | Write-only child (`@write`) |
   | --- | --- | --- | --- |
@@ -37,17 +37,17 @@
   | **Write-only (`@write`)** | Reject | Reject | Suspend parent branch |
 - **NLL release:** A local borrow ends right after the **last use** (`last_use_inst`) of it and every child loan derived from it. Pass 3 closes nested exclusive reborrows deepest-first and shared groups together.
 
-### 1.4 `@write T` Authority — Spec Alignment Note
+### 1.4 `@write Value` Authority — Spec Alignment Note
 - **Spec:** `wiki/spec/language/ownership.md#borrows-and-aliases`, `wiki/spec/terminal-psi/structural_access.md#write-only-authority`.
-- **Key rule:** `@write T` borrows an **already-initialized `T`**, not vacant out-parameter storage:
-  - Taking `@write x` requires `x` to be initialized (`PSTATE_INIT`) and `mutable` (or narrowed from `@mutable T`).
-  - Pass 3 rejects reading through `@write T` (`$w`, reading `w.f`, sum tag checks), moving out of `@write T`, or taking `@$w` / `@mutable $w` (`CHK_WRITE_ONLY_READ`).
-  - Writing (`$w = v`, `w.f = v`) and reborrowing `@write $w` / `@write w.f` are **allowed**. Overwriting a `[linear]` value through `@write T` fails.
-  - Because the referent is already valid on entry, `@write T` does **not** require a write before return. (Uninitialized owned locals `let mutable x: T;` use `PSTATE_UNINIT` and fail reads with `CHK_UNINIT_READ`.)
+- **Key rule:** `@write Value` borrows an **already-initialized `Value`**, not vacant out-parameter storage:
+  - Taking `@write target` requires `target` to be initialized (`PSTATE_INIT`) and `mutable` (or narrowed from `@mutable Value`).
+  - Pass 3 rejects reading through `@write Value` (`$writer`, reading `writer.field`, sum tag checks), moving out of `@write Value`, or taking `@$writer` / `@mutable $writer` (`CHK_WRITE_ONLY_READ`).
+  - Writing (`$writer = next_value`, `writer.field = next_value`) and reborrowing `@write $writer` / `@write writer.field` are **allowed**. Overwriting a `[linear]` value through `@write Value` fails.
+  - Because the referent is already valid on entry, `@write Value` does **not** require a write before return. (Uninitialized owned locals `let mutable binding: Value;` use `PSTATE_UNINIT` and fail reads with `CHK_UNINIT_READ`.)
 
 ### 1.5 Lifetimes & Return-Borrow Provenance
 - **Spec:** `wiki/spec/language/lifetimes.md#binders-and-source-applications`, `#returned-views`, `#caller-chosen-result-lifetimes`.
-- `data` and `machine` bind lifetimes with `<'a, 'b>`; references write `@'a T`, `@'a mutable T`, or `@'a write T`.
+- `data` and `machine` bind lifetimes with `<'a, 'b>`; references write `@'a Value`, `@'a mutable Value`, or `@'a write Value`.
 - **Elision:**
   - One reference input: elided output lifetime matches that input.
   - Multiple reference inputs with elided output: Pass 1 **rejects** as ambiguous.

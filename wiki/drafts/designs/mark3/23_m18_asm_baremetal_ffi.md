@@ -8,7 +8,7 @@
 3. **`interrupt_obligations.md`:** Separate fatal (`-> Never`) and returning handlers. Require controller authority for `InterruptMaskControl::save_and_mask` (reject forged `CompilerIntrinsic`), linear `InterruptMaskGuard` / `InterruptAcknowledgement` (`Pending -> complete`), and `reaches <= MachineControl + PortIo`.
 4. **`uefi_entry.md`:** Emit PE32+ `Subsystem = 10` (EFI Application), Microsoft x64 ABI, returning `UefiApplicationEntry` vs non-returning `ProgramStorageEntry` (bounded `GetMemoryMap`/`ExitBootServices` retry loop), disjoint `image`/`initial_storage`, 128 KiB stack.
 5. **`foreign_bindings.md`:** Resolve `Build::bind_native` (`ForeignBinding` = `DllImport` | `Syscall`, `FunctionFieldBinding` via `|reflect|::parameter`/`|reflect|::field`). Reject retired `via` / `ExternalBinding`, check lifetime partitions, and wrap returning DLL/table calls (not syscalls) with MXCSR/FPCR save/restore.
-6. **`foreign_storage.md`:** Keep `address` and `Ptr<T>` inert (no deref/index), separate call-scoped from retained custody, and preserve untouched complement facts across `@write T`.
+6. **`foreign_storage.md`:** Keep `address` and `Ptr<Target>` inert (no deref/index), separate call-scoped from retained custody, and preserve untouched complement facts across `@write Target`.
 7. **`opaque_representations.md`:** Select representations via `Build::select_representation::<Opaque, Conf>(builder)`. Reference-only opaques may stay `Unbound`; by-value use needs closed selection plus transitive `Inert` proof.
 8. **`private_callbacks.md`:** Realize `native callback name from Selected` and `PrivateCallbackSlot<Record, Layout, Req>` with 1-to-1 thunks and acyclic synchronous `invokes`.
 9. **`assumed_binding_contracts.md`:** Reject `Build::assume_binding_contract` and legacy v4 assumed-binding lock rows.
@@ -27,6 +27,6 @@
 - **G1–G2:** Checked `asm machine` CFG, 0-byte `transition`, exact clobbers, parallel `registers`, barriers, provenance, MXCSR restoration.
 - **G3–G4:** Writer/installer split, interrupt validator, mask authority, linear ack custody, `reaches <= Bound`.
 - **G5:** UEFI PE32+ returning app vs OS handoff, disjointness, 128 KiB stack.
-- **G6–G7:** `ForeignBinding` / `FunctionFieldBinding`, retired `via` refusal, inert `Ptr<T>`, `@write` custody.
+- **G6–G7:** `ForeignBinding` / `FunctionFieldBinding`, retired `via` refusal, inert `Ptr<Target>`, `@write` custody.
 - **G8–G10:** `Opaque` `Build::select_representation` / `Inert` proof, `PrivateCallbackSlot` / acyclic `invokes`, removed `Build::assume_binding_contract`.
 - **G11–G12:** External roots, `interruption_fence`, AP lifecycle, state ceilings, `PSI_OUTCOME_HALTED`.

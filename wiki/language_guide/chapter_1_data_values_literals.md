@@ -134,14 +134,14 @@ case check on the left of `&&` lets the right side inspect that case's payload:
 ```omega
 data Interval
     requires (self in Interval::Empty)
-       || ((self in Interval::Range) && self.lo <= self.hi)
+       || ((self in Interval::Range) && self.low <= self.high)
 {
     case Empty;
-    case Range(lo: u64, hi: u64);
+    case Range(low: u64, high: u64);
 }
 ```
 
-Building a `Range` must prove `lo <= hi`, and matching a `Range` gives that fact
+Building a `Range` must prove `low <= high`, and matching a `Range` gives that fact
 back inside the match arm. Case constraints can also relate cases to generic
 type parameters; see
 [case constraints](../spec/language/data_and_literals.md#case-constraints).
@@ -157,7 +157,7 @@ Every `let` binding states its type explicitly and uses a fresh name—shadowing
 an in-scope parameter or local is rejected
 ([local type annotations](../spec/language/ownership.md#local-type-annotations)).
 
-Built-in integers have explicit widths (`u8`, `i32`, `u64`, or any `u<N>`/`i<N>`),
+Built-in integers have explicit widths (`u8`, `i32`, `u64`, or any `u<WIDTH>`/`i<WIDTH>`),
 while bare `u` and `i` are unbounded integers. See
 [integer widths](../spec/language/numeric_values.md#width-indexed-integers).
 
@@ -171,7 +171,7 @@ public const DLL_NAME: [u8; 12] = "kernel32.dll";
 
 A `const` is a compile-time value (scalar, array, or record)
 ([constants](../spec/language/constants.md)). A quoted literal is a byte slice
-`@[u8]`, or copies into an exact-length `[u8; N]`. Escapes are `\n`, `\0`,
+`@[u8]`, or copies into an exact-length `[u8; LENGTH]`. Escapes are `\n`, `\0`,
 `\xNN`, `\"`, and `\\`. Text validation is explicit—for example `"hi" as +Utf8`
 ([Chapter 8](chapter_8_domains.md)).
 
@@ -181,4 +181,4 @@ A `const` is a compile-time value (scalar, array, or record)
 borrowing. See [data and literals](../spec/language/data_and_literals.md) for
 the full rules, and
 [Chapter 20](chapter_20_memory_layout_abi.md#relationship-to-serialized-bytes)
-for stable `#N` serialization member numbers.
+for stable `#<id>` serialization member numbers.

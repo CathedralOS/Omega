@@ -45,7 +45,7 @@ build on `Extent` plus layout and access plans, differing in read/write/atomic
 operations, transfer widths, alignment, volatility/observation rules, and
 provider matching.
 
-Cathedral uses `Placed<P, T>` and ordinary access-plan operations rather than
+Cathedral uses `Placed<Place, Value>` and ordinary access-plan operations rather than
 asking the compiler for UART, page-table, or DMA types. Untrusted shared memory
 requires copy-and-validate or checked revocation/remapping; a writable peer can
 never be treated as an exclusive borrow.

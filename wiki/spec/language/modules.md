@@ -31,8 +31,8 @@ file_qualified := "|" IDENT "|" "::" declaration
 
 The compiler resolves a relative `file_path` from the current package root,
 even when the importing file lives in a subdirectory. In
-`use {geometry}/math/vector.omg as vec;`, the active dependency scope supplies
-the root `geometry`; local `geometry/x.omg` and rooted `{geometry}/x.omg` name
+`use {geometry}/math/vector.omg as vector;`, the active dependency scope supplies
+the root `geometry`; local `geometry/point.omg` and rooted `{geometry}/point.omg` name
 different sources. The toolchain provides `{omega}/language/core/` in both
 checked build and product contexts. For example,
 `use {omega}/language/core/proof/foundation.omg as proof;` exposes
@@ -165,14 +165,14 @@ Each use resolves in its syntactic role before any operation is chosen:
 - Expression operands read value bindings; a builtin type never stands in for a
   missing value.
 - Generic arguments take their role from the declaration's binder: a type binder
-  reads a type, `const N: u64` reads a value, and a universe-level argument
-  reads a level expression (in `<u: |proof|::Level, A: |proof|::Type<u>>`, the
+  reads a type, `const COUNT: u64` reads a value, and a universe-level argument
+  reads a level expression (in `<level: |proof|::Level, Subject: |proof|::Type<level>>`, the
   argument to `|proof|::Type` reads the bound level). Lookup never tries another
   role to make an expression check, and type lookup still enforces integer-family
   spelling and width rules.
 - Where an operand could be either (such as a type equality), a value binding
   claims the value role and a type/value mismatch rejects. With a parameter
-  named `i32` in scope, `requires T == i32` rejects; the diagnostic names both
+  named `i32` in scope, `requires Carrier == i32` rejects; the diagnostic names both
   meanings and suggests renaming the parameter or using a type alias.
 - A domain head like `domain u32::NonZero` selects the carrier type, whereas a
   static machine call like `u32::play()` can select a supplied operation record

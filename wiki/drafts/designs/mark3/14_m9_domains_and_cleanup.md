@@ -3,7 +3,7 @@
 **Builds on:** M2 (`TypeEntry` table, sign-magnitude intervals), M3 (`INST_ERASED`, `OP_ASSUME`/`OP_ASSERT_REQ`, `ContractSpan`), M4 (scaled `MAX_*` arenas), M5 (`place_linear_mask`, `place_rest_mask`, `NllUses`, partial-move checks), M6 (generics), M8 (`EffectTable`, `CRASH_TRAP`, `EFF_IS_CLEANUP`, `OP_CRASH`).  
 **Governing Spec:** `wiki/spec/language/domains.md`, `wiki/spec/language/numeric_values.md`, `wiki/spec/language/ownership.md`, `wiki/spec/terminal-psi/ownership.md`.
 
-> **Spec alignment note:** In Omega, domain conjunction in types uses `&` (`i32 in Km & Positive`), never `+`. Domain casts use `=`, `+`, `-` (`x as =Km -Positive +Small`), and domain declarations end with `;` with no `{ }` body (`domain-brace-retirement`, `predicate-subject-self`).
+> **Spec alignment note:** In Omega, domain conjunction in types uses `&` (`i32 in Km & Positive`), never `+`. Domain casts use `=`, `+`, `-` (`distance as =Km -Positive +Small`), and domain declarations end with `;` with no `{ }` body (`domain-brace-retirement`, `predicate-subject-self`).
 
 ---
 
@@ -19,53 +19,53 @@
   public domain Guard::Held dropped by release_guard;       // Automatic cleanup selection
   public domain Socket::Usable = Socket::Connected & Socket::Authenticated; // Transparent alias
   ```
-- In `requires`, `self` names the bare underlying value (no `(x)` binder, field, or runtime parameter).
+- In `requires`, `self` names the bare underlying value (no `(value)` binder, field, or runtime parameter).
 - **Carrier-exact membership:** A domain on `u16` applies only to `u16`, never `u8` or `u32`.
-- **Refinement (`A::B::C`):** Single-parent inheritance; having a child implies having every ancestor. Aliases expand to their underlying domains before identity checks.
+- **Refinement (`Parent::Child::Leaf`):** Single-parent inheritance; having a child implies having every ancestor. Aliases expand to their underlying domains before identity checks.
 
-### 1.2 Type Syntax (`T in D1 & D2`) & Domain-Set Algebra
+### 1.2 Type Syntax (`BaseType in FirstDomain & SecondDomain`) & Domain-Set Algebra
 - **Spec:** `wiki/spec/language/domains.md#literals-and-expected-types`, `#domain-composition-and-operators`, `#aliases-and-identity`.
-- `T in D1 & D2` shares the exact layout, size, alignment, and ABI of `T` (no runtime tag or wrapper).
-- **Set algebra:** Normalized domain sets expand aliases and include ancestors; order ignores position (`A & B == B & A`) and duplicates collapse (`A & A == A`).
-- **No implicit subtyping or weakening:** `let` bindings, arguments, fields, returns, and CFG joins require **exact** normalized domain equality (`lhs.domain_mask == rhs.domain_mask`). A proved flow fact `x in D` neither changes `x`'s static type nor selects operators.
+- `BaseType in FirstDomain & SecondDomain` shares the exact layout, size, alignment, and ABI of `BaseType` (no runtime tag or wrapper).
+- **Set algebra:** Normalized domain sets expand aliases and include ancestors; order ignores position (`First & Second == Second & First`) and duplicates collapse (`First & First == First`).
+- **No implicit subtyping or weakening:** `let` bindings, arguments, fields, returns, and CFG joins require **exact** normalized domain equality (`lhs.domain_mask == rhs.domain_mask`). A proved flow fact `value in Domain` neither changes `value`'s static type nor selects operators.
 
-### 1.3 Domain Casts (`as =D -D +D`) & Carrier Casts (`as T +D`)
+### 1.3 Domain Casts (`as =Keep -Remove +Add`) & Carrier Casts (`as BaseType +Add`)
 - **Spec:** `wiki/spec/language/domains.md#exact-coercion-and-erasure`, `#domain-only-casts`, `#carrier-casts`, `#mutable-views`, `#grouping`.
-- **Domain-only cast (`value as =A -B +C`):** Keeps the base type and accounts for **every** domain on `value`:
-  - `=D`: `value` has `D`; result keeps it.
-  - `-D`: `value` has `D`; result drops it. Proved facts survive (`x > 0` survives `as -Positive`), but `-D` **cannot** drop a `dropped by` cleanup handler or access restriction.
-  - `+D`: `value` lacks `D`; result adds `D` and missing ancestors after proving each `requires` predicate on `value`.
-  - Rejects unaccounted domains (`CHK_DOMAIN_MISMATCH`), duplicates, `=D`/`-D` on absent domains, `+D` on present domains, or dropping an ancestor while keeping/adding its child (`CHK_DOMAIN_CONFLICT`).
-- **Carrier cast (`value as T [+D...]`):** Requires **no** domains on `value` (`domain_mask == 0`, else `CHK_DOMAIN_MISMATCH`); converts the base type exactly, then proves any `+D`.
-- **Mutable views (`@mutable x as -D`):** Dropping `-D` through `@mutable` records `D` in `place_dom_debt_mask` on `x`; when the loan ends, the checker must prove `D`'s predicate on `x`.
+- **Domain-only cast (`value as =Keep -Remove +Add`):** Keeps the base type and accounts for **every** domain on `value`:
+  - `=Domain`: `value` has `Domain`; result keeps it.
+  - `-Domain`: `value` has `Domain`; result drops it. Proved facts survive (`value > 0` survives `as -Positive`), but `-Domain` **cannot** drop a `dropped by` cleanup handler or access restriction.
+  - `+Domain`: `value` lacks `Domain`; result adds `Domain` and missing ancestors after proving each `requires` predicate on `value`.
+  - Rejects unaccounted domains (`CHK_DOMAIN_MISMATCH`), duplicates, `=Domain`/`-Domain` on absent domains, `+Domain` on present domains, or dropping an ancestor while keeping/adding its child (`CHK_DOMAIN_CONFLICT`).
+- **Carrier cast (`value as BaseType [+Domain...]`):** Requires **no** domains on `value` (`domain_mask == 0`, else `CHK_DOMAIN_MISMATCH`); converts the base type exactly, then proves any `+Domain`.
+- **Mutable views (`@mutable value as -Domain`):** Dropping `-Domain` through `@mutable` records `Domain` in `place_dom_debt_mask` on `value`; when the loan ends, the checker must prove `Domain`'s predicate on `value`.
 - **Zero runtime effect:** `as` never runs user code, traps, saturates, wraps, or allocates.
 
 ### 1.4 Built-In Numeric Policy Domains (`Wrapping`, `Saturating`, `Trapping`) & Policy Operators
 - **Spec:** `wiki/spec/language/numeric_values.md#overflow-policies`, `#policy-operators`, `#policy-domains`, `#integer-quotient-and-remainder`, `#shift-counts`, `#policy-realization`.
 - **Mutual exclusion:** At most one of `Wrapping`, `Saturating`, or `Trapping` may qualify a type (`CHK_DOMAIN_CONFLICT`).
 - **Operand rules:**
-  - Core policy domains define `+`, `-`, `*`, `/`, `%`, unary `-`, `&`, `|`, `^`, `~` on `(T in P, T in P)`, `(T in P, T)`, and `(T, T in P)` returning `T in P` when no other user domain is attached. Comparisons `<`, `<=`, `>`, `>=`, `==`, `!=` accept the same shapes and return `bool` (`crashes none`).
-  - For shifts `<<`, `>>`, the shifted operand picks the policy and result `T in P`. The count may be `U` or `U in {Wrapping|Saturating|Trapping}`; its policy never changes shift behavior.
-  - Suffixed operators (`+%`, `-%`, `*%`, `/%`, `%%`, `<<%`, `>>%`; `+|`, `-|`, `*|`, `/|`, `%|`, `<<|`, `>>|`; `+!`, `-!`, `*!`, `/!`, `%!`, `<<!`, `>>!`) take **unqualified** operands and return **unqualified** `T`.
+  - Core policy domains define `+`, `-`, `*`, `/`, `%`, unary `-`, `&`, `|`, `^`, `~` on `(Carrier in Policy, Carrier in Policy)`, `(Carrier in Policy, Carrier)`, and `(Carrier, Carrier in Policy)` returning `Carrier in Policy` when no other user domain is attached. Comparisons `<`, `<=`, `>`, `>=`, `==`, `!=` accept the same shapes and return `bool` (`crashes none`).
+  - For shifts `<<`, `>>`, the shifted operand picks the policy and result `Carrier in Policy`. The count may be `ShiftCarrier` or `ShiftCarrier in {Wrapping|Saturating|Trapping}`; its policy never changes shift behavior.
+  - Suffixed operators (`+%`, `-%`, `*%`, `/%`, `%%`, `<<%`, `>>%`; `+|`, `-|`, `*|`, `/|`, `%|`, `<<|`, `>>|`; `+!`, `-!`, `*!`, `/!`, `%!`, `<<!`, `>>!`) take **unqualified** operands and return **unqualified** `Carrier`.
 - **Exact operation semantics (fixed-width `u8..u64`, `i8..i64`):**
 
-| Op | `Exact` (default) | `Wrapping` | `Saturating` | `Trapping` (`crashes Trap`) |
+| Operation | `Exact` (default) | `Wrapping` | `Saturating` | `Trapping` (`crashes Trap`) |
 | --- | --- | --- | --- | --- |
-| `+`, `-`, `*` | Static proof in `[MIN, MAX]` | Modulo `2^W` (total) | Clamp to `[MIN, MAX]` (total) | Trap if outside `[MIN, MAX]` |
-| Unary `-` | Static proof (`u`: `x==0`; `i`: `x!=MIN`) | `0 -% x` (`-MIN -> MIN`) | `u`: `0`; `i`: `-MIN -> MAX` | Trap on `u: x!=0`, `i: x==MIN` |
-| `/` | Static `rhs != 0` & `!(MIN / -1)` | Static `rhs != 0`; `MIN / -1 -> MIN` | Static `rhs != 0`; `MIN / -1 -> MAX` | Trap on `rhs == 0` or `MIN / -1` |
-| `%` | Static `rhs != 0` & `!(MIN % -1)` | Static `rhs != 0`; `MIN % -1 -> 0` | Static `rhs != 0`; `MIN % -1 -> 0` | Trap on `rhs == 0` or `MIN % -1` |
-| `<<`, `>>` | Static `0 <= cnt < W` (+ `<<` fit) | Count `mod W` (Euclidean) | Static `0 <= cnt < W`; `<<` clamps | Trap if `cnt < 0 \|\| cnt >= W` or `<<` overflows |
+| `+`, `-`, `*` | Static proof in `[MIN, MAX]` | Modulo `2^BITS` (total) | Clamp to `[MIN, MAX]` (total) | Trap if outside `[MIN, MAX]` |
+| Unary `-` | Static proof (`u`: `value == 0`; `i`: `value != MIN`) | `0 -% value` (`-MIN -> MIN`) | `u`: `0`; `i`: `-MIN -> MAX` | Trap on `u: value != 0`, `i: value == MIN` |
+| `/` | Static `divisor != 0` & `!(MIN / -1)` | Static `divisor != 0`; `MIN / -1 -> MIN` | Static `divisor != 0`; `MIN / -1 -> MAX` | Trap on `divisor == 0` or `MIN / -1` |
+| `%` | Static `divisor != 0` & `!(MIN % -1)` | Static `divisor != 0`; `MIN % -1 -> 0` | Static `divisor != 0`; `MIN % -1 -> 0` | Trap on `divisor == 0` or `MIN % -1` |
+| `<<`, `>>` | Static `0 <= shift < BITS` (+ `<<` fit) | Count `mod BITS` (Euclidean) | Static `0 <= shift < BITS`; `<<` clamps | Trap if `shift < 0 \|\| shift >= BITS` or `<<` overflows |
 | `&`, `\|`, `^`, `~` | Total | Total | Total | Total (`crashes none`) |
 
-- **Crash contract:** Any reachable `Trapping` arithmetic, shift, or negation op whose trap cannot be statically disproved is a `CRASH_TRAP` site requiring caller `crashes Trap` (M8 `CHK_EFFECT_CRASHES`).
+- **Crash contract:** Any reachable `Trapping` arithmetic, shift, or negation operation whose trap cannot be statically disproved is a `CRASH_TRAP` site requiring caller `crashes Trap` (M8 `CHK_EFFECT_CRASHES`).
 
 ### 1.5 Domain-Selected Automatic Cleanup (`dropped by`)
 - **Spec:** `wiki/spec/language/domains.md#domain-selected-automatic-cleanup`, `wiki/spec/language/ownership.md#consumers-and-cleanup`, `wiki/spec/terminal-psi/ownership.md#nominal-cleanup`.
-- `domain T::D dropped by fn;` or `data T [linear] dropped by fn { ... }` binds one static cleanup machine `fn(value: T [in D]) -> Unit`.
+- `domain Carrier::DomainName dropped by release;` or `data Carrier [linear] dropped by release { ... }` binds one static cleanup machine `release(value: Carrier [in DomainName]) -> Unit`.
 - Each owned value may select at most one distinct `cleanup_decl` across default and attached domains; identical handlers coalesce, conflicts reject (`CHK_DOMAIN_CONFLICT`).
-- **Cleanup contract (M8 `EFF_IS_CLEANUP`):** `fn` takes one by-value parameter, returns `Unit`, declares `crashes none`, avoids `ProcessExit`, and has `suspends false` and `blocks false` (`CHK_DOMAIN_CLEANUP_FAIL` / `CHK_CRASH_LINEAR_LEAK`).
-- **Scope exit and M5 linearity:** On normal scope exit, return, or overwrite, live owned places with `cleanup_decl != 0` call `cleanup_decl(move p)` in reverse declaration order, clearing `place_linear_mask[p]` for `[linear]` types. Partial moves out of places with cleanup reject (`CHK_DOMAIN_CLEANUP_FAIL`). Inside `cleanup_decl` or the type's owning package, `let T { ... } = move value;` unpacks the value without re-running cleanup.
+- **Cleanup contract (M8 `EFF_IS_CLEANUP`):** `release` takes one by-value parameter, returns `Unit`, declares `crashes none`, avoids `ProcessExit`, and has `suspends false` and `blocks false` (`CHK_DOMAIN_CLEANUP_FAIL` / `CHK_CRASH_LINEAR_LEAK`).
+- **Scope exit and M5 linearity:** On normal scope exit, return, or overwrite, live owned places with `cleanup_decl != 0` call `cleanup_decl(move place)` in reverse declaration order, clearing `place_linear_mask[place]` for `[linear]` types. Partial moves out of places with cleanup reject (`CHK_DOMAIN_CLEANUP_FAIL`). Inside `cleanup_decl` or the type's owning package, `let Carrier { ... } = move value;` unpacks the value without re-running cleanup.
 
 ---
 

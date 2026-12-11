@@ -45,7 +45,7 @@ its parameters.
   a proposition cannot prove its own well-formedness; partial applications stay
   propositions).
 - `wiki/spec/proofs/foundation.md` — kernel `Strict`/`Squash` vocabulary
-  (`P : Strict v`, proof irrelevance).
+  (`Proposition : Strict level`, proof irrelevance).
 - `wiki/spec/proofs/mathematical_bindings.md` — settled removal: no
   `proposition` keyword remains after migration.
 - `wiki/spec/proofs/inductive_profile.md:138` — propositional laws alter a

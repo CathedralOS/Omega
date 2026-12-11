@@ -19,7 +19,7 @@ Implementation belongs to **DOMAIN-ACCESS-AUTHORITY** in
   routed construction, access, and cleanup limits—never grant authority just
   because a predicate holds.
 - Support composed repairs for unqualified owners and owners or fields declared
-  `T in D`: entry facts, weaker intermediate contracts, successor
+  `ValueType in Domain`: entry facts, weaker intermediate contracts, successor
   postconditions, and restored handback. A successor's guarantee proves
   completion, never its own entry check. Preserve substitutions, backing
   storage, loans, and value versions through the pipeline.

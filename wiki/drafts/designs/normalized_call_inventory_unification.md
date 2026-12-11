@@ -160,7 +160,7 @@ boundary leaves hold settlement evidence outside the call model.
 
 ## Invariants
 
-1. **Parameter order is explicit data.** `arguments[i]` records the written
+1. **Parameter order is explicit data.** `arguments[argument_index]` records the written
    parameter index (scalar args already carry `parameter_index`). Validation
    reconstructs the plan and result placement from the same inputs as today.
 2. **No variant per signature.** Any mix of scalar, structural, and descriptor

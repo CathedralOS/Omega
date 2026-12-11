@@ -33,9 +33,9 @@ not an unconditional receiver replay rule.
 
 | Parameter | Required treatment |
 | --- | --- |
-| Value, such as `const N: u64` | An exact symbolic value with its declared type and requirements. Specialization substitutes the actual value, not its text spelling. |
-| Opaque type `T` | A rigid type parameter with only its declared structural properties and operation contracts—never assumed width, layout, or comparison. |
-| Explicit finite family, such as `T == u32 || T == u64` | Check every allowed alternative, used or not. Static equations refine operations and guarded contracts in scope. |
+| Value, such as `const COUNT: u64` | An exact symbolic value with its declared type and requirements. Specialization substitutes the actual value, not its text spelling. |
+| Opaque type `Element` | A rigid type parameter with only its declared structural properties and operation contracts—never assumed width, layout, or comparison. |
+| Explicit finite family, such as `Element == u32 || Element == u64` | Check every allowed alternative, used or not. Static equations refine operations and guarded contracts in scope. |
 
 A runtime-capable value parameter does not automatically ask for separate
 specializations; follow its source contract and ordinary argument semantics.
@@ -44,10 +44,10 @@ relationships instead of collapsing to whichever literal one caller passes.
 
 ### Opaque types
 
-Moving, storing, returning, and borrowing an opaque `T` preserve its exact type
+Moving, storing, returning, and borrowing an opaque `Element` preserve its exact type
 and ownership. Copying requires the declared copy property; cleanup requires
 the declared drop rule; loans track their backing storage and lifetime. An open
-type like `Pair<T>` keeps its declaration and argument list rather than turning
+type like `Pair<Element>` keeps its declaration and argument list rather than turning
 into a structural record keyed by field names.
 
 Proof rules declare what properties they require. A rule needing integer width

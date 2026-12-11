@@ -9,15 +9,15 @@
 
 ### 1.1 Storage Authority, Linear `Extent`s, & WCSU
 - **Spec:** `wiki/spec/resources/storage.md#concrete-storage-authority`, `#stack-demand-and-backing`, `#capacity-is-not-placement`; `wiki/spec/resources/authority.md#establishment-routes`, `#external-roots-and-issuance`; `wiki/spec/resources/extents.md#qualified-geometry`, `#conservation-and-loans`; `wiki/spec/resources/allocation.md`.
-- **No ambient heap or global memory meter:** Storage requires concrete authority: `[linear]` `Extent { base: address; length: u64; }` values qualified by core domains (`Extent::Granted`, `Extent::Vacant`, `Extent::Resident<P, T>`). Building an `Extent` with matching `(base, length)` produces plain data, not authority; only an authorized route (`Issuance::Only`, e.g., `ExtentRootProvider::grant` or an entry parameter) issues `Extent::Granted`.
+- **No ambient heap or global memory meter:** Storage requires concrete authority: `[linear]` `Extent { base: address; length: u64; }` values qualified by core domains (`Extent::Granted`, `Extent::Vacant`, `Extent::Resident<Provider, Payload>`). Building an `Extent` with matching `(base, length)` produces plain data, not authority; only an authorized route (`Issuance::Only`, e.g., `ExtentRootProvider::grant` or an entry parameter) issues `Extent::Granted`.
 - **Geometry & conservation:** Every `Extent in Granted` obeys `embed(base) + embed(length) <= address::Bound` (`extents.md#qualified-geometry`). Split/merge conserve exact half-open intervals (`parent content = separate(all child content)`): split consumes the parent and returns disjoint adjacent children; merge consumes adjacent children (`left.base + left.length == right.base`) and returns their union.
 - **WCSU (Worst-Case Stack Usage):** Computed from the validated physical frame size (locals, spills, alignment, saved regs, call frontier). Sequential callees and mutually exclusive branches take `max`; nested non-tail calls add `caller_frontier + callee_wcsu`; tail calls (`OP_TAIL_CALL`) add `0` frames.
 
 ### 1.2 Domain `access` Policies & Atomics
 - **Spec:** `wiki/spec/resources/access.md#plans-and-admitted-supply`, `#access-rule-subjects`, `#projected-events`, `#atomic-compare-exchange-outcomes`; `wiki/spec/language/concurrency.md#atomic-operations`, `#orderings`, `#fences-and-participants`.
-- **Domain `access` clause:** `domain T::D [requires ...] access Policy;` replaces retired `established by` / `read by` / `written by`. Each `AccessPolicy` chooses `Issuance::Only { routes: [...] }` (default empty: admits nobody) or `Issuance::Unrestricted`; core provides `IssuedBy<R>` and `IssuedByAny<N, Routes>`. Optional `allow_readers` / `allow_writers` lists intersect across parent and child domains: omitted means unrestricted; empty denies all callers.
+- **Domain `access` clause:** `domain Carrier::DomainName [requires ...] access Policy;` replaces retired `established by` / `read by` / `written by`. Each `AccessPolicy` chooses `Issuance::Only { routes: [...] }` (default empty: admits nobody) or `Issuance::Unrestricted`; core provides `IssuedBy<Route>` and `IssuedByAny<COUNT, Routes>`. Optional `allow_readers` / `allow_writers` lists intersect across parent and child domains: omitted means unrestricted; empty denies all callers.
 - **Atomic primitives (core types/requirements taking a shared `&` subject):**
-  - `AtomicLoad<T>`, `AtomicStore<T>`, `AtomicSwap<T>`, `AtomicCompareExchange<T>`, `AtomicCompareExchangeOnce<T>`, `AtomicTryExchange<T, Key>`, `AtomicTryExchangeOnce<T, Key>`, `AtomicFetchAdd<T>` (and `Sub`/`And`/`Or`/`Xor`), plus `Atomic::fence(ord: FenceOrdering)`.
+  - `AtomicLoad<Value>`, `AtomicStore<Value>`, `AtomicSwap<Value>`, `AtomicCompareExchange<Value>`, `AtomicCompareExchangeOnce<Value>`, `AtomicTryExchange<Value, Key>`, `AtomicTryExchangeOnce<Value, Key>`, `AtomicFetchAdd<Value>` (and `Sub`/`And`/`Or`/`Xor`), plus `Atomic::fence(ordering: FenceOrdering)`.
   - **Omega orderings (compile-time constants; `concurrency.md#orderings`):**
     - `NoOrdering` (Relaxed), `Receive` (Acquire), `Publish` (Release), `ReceivePublish` (AcqRel), `GlobalOrder` (SeqCst). *(Conventional names are reference terms, not source spellings.)*
     - **Legality rules:**
@@ -26,16 +26,16 @@
       - Swap and Fetch RMW allow all 5.
       - Compare-exchange allows all 5 for `success`; `failure` allows `NoOrdering | Receive | GlobalOrder` with `failure <= success` (`Receive` requires `success ∈ {Receive, ReceivePublish, GlobalOrder}`; `GlobalOrder` requires `success == GlobalOrder`).
       - `Atomic::fence` accepts only `FenceOrdering` values `Receive | Publish | ReceivePublish`.
-  - **Multiplicity & domain policy:** `AtomicLoad` and observing `AtomicCompareExchange[Once]` require `[copy]` `T`. `AtomicStore` rejects `[linear]` `T`. `AtomicSwap` and non-observing `AtomicTryExchange[Once]` preserve affine/linear ownership. CAS returns `Mismatched = 0`, `Exchanged = 1`, or `Uncommitted = 2` (for `Once`). Domain `access` allowlists apply: loads need read, stores need write, RMW needs both.
+  - **Multiplicity & domain policy:** `AtomicLoad` and observing `AtomicCompareExchange[Once]` require `[copy]` `Value`. `AtomicStore` rejects `[linear]` `Value`. `AtomicSwap` and non-observing `AtomicTryExchange[Once]` preserve affine/linear ownership. CAS returns `Mismatched = 0`, `Exchanged = 1`, or `Uncommitted = 2` (for `Once`). Domain `access` allowlists apply: loads need read, stores need write, RMW needs both.
 
 ### 1.3 `native_borrows` (`{omega}/language/core/memory/unsafe.omg`)
 - **Spec:** `wiki/spec/resources/native_borrows.md#forming-a-borrow`, `#upgrading-an-existing-borrow`, `#build-admission-and-diagnostics`.
 - **Three generic core operations (memberless boundary parent `Unsafe`):**
-  - `|unsafe|::borrow_at::<T>(address: address) -> @T` — reaches `RawMemoryRead`.
-  - `|unsafe|::borrow_mutable_at::<T>(address: address) -> @mutable T` — reaches `RawMemoryRead + RawMemoryWrite`.
-  - `|unsafe|::upgrade_mutability::<T>(value: @T) -> @mutable T` — reaches `BorrowMutabilityUpgrade`.
+  - `|unsafe|::borrow_at::<Target>(address: address) -> @Target` — reaches `RawMemoryRead`.
+  - `|unsafe|::borrow_mutable_at::<Target>(address: address) -> @mutable Target` — reaches `RawMemoryRead + RawMemoryWrite`.
+  - `|unsafe|::upgrade_mutability::<Target>(value: @Target) -> @mutable Target` — reaches `BorrowMutabilityUpgrade`.
 - **Fail-closed Build admission:** Every reachable child atom needs `Build::enable_unsafe::<Atom>(build)` in the product Build and permission on every dependency edge along the path. `Build::enable_unsafe::<Unsafe>(build)` fails (`Unsafe` is a memberless parent); enabling one child never enables siblings; source `reaches` reports/bounds reach without enabling it. Unreachable decls need no opt-in.
-- **Borrow & interpreter rules:** `borrow_at` / `borrow_mutable_at` produce caller-chosen lifetimes (`loan_origin_param = 255`); the Psi interpreter rejects paths invoking either op. `upgrade_mutability` reborrows the input for at most its remaining lifetime, suspends `@T` while active, keeps domain qualification, and invalidates value facts on writes.
+- **Borrow & interpreter rules:** `borrow_at` / `borrow_mutable_at` produce caller-chosen lifetimes (`loan_origin_param = 255`); the Psi interpreter rejects paths invoking either operation. `upgrade_mutability` reborrows the input for at most its remaining lifetime, suspends `@Target` while active, keeps domain qualification, and invalidates value facts on writes.
 
 ### 1.4 `logical_work` (Schedule-1 Accounting)
 - **Spec:** `wiki/spec/resources/logical_work.md#work-is-an-accounting-domain`, `#composition-and-charged-work`, `#restricted-proof_evidence`, `#cycles-and-unavailable-bounds`; `wiki/spec/terminal-psi/observations.md#other-observation-domains`.

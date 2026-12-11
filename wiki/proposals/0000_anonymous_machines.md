@@ -40,7 +40,7 @@ let above_threshold = [threshold = threshold](value: u32) -> bool {
 
 Rules shared by both candidates:
 - **Explicit captures only:** Captures are comma-separated initializers
-  (`[x = x]`, `[out = @mutable out]`, `[job = move job]`), never implicit free
+  (`[threshold = threshold]`, `[output = @mutable output]`, `[job = move job]`), never implicit free
   variables, evaluated once in written order.
 - **No implicit globals or heap allocation:** Capture types determine layout,
   ownership, loans, and cleanup in ordinary local storage.

@@ -16,7 +16,7 @@ transition suspends? blocks? TaskLifecycle::finish(move task) {
 }
 ```
 
-`Task<T>` is `[linear]`, so dropping it is a compile error: you must finish it,
+`Task<Value>` is `[linear]`, so dropping it is a compile error: you must finish it,
 store it, or hand it to a supervisor. When starting may be refused at run time,
 `TaskRuntime::try_start` returns your arguments back in a `Rejected` case. The
 build chooses the runtime behind `TaskRuntime`.
@@ -120,9 +120,9 @@ A generator is a `[linear]` machine you resume one step at a time using the
 same `suspends?` mechanism—there is no `yield` keyword:
 
 ```omega
-machine announce(out: @mutable Emitter<u32>, job: Announcement) suspends? {
-    suspends? Emitter::emit(out, job.first);
-    suspends? Emitter::emit(out, job.second);
+machine announce(emitter: @mutable Emitter<u32>, job: Announcement) suspends? {
+    suspends? Emitter::emit(emitter, job.first);
+    suspends? Emitter::emit(emitter, job.second);
 }
 
 machine drain(generator: Generator<u32>) suspends? {

@@ -60,7 +60,7 @@ the zero-copy side-table pipeline described in
      discharged.
 4. **Per-file equality (`==`) instead of overlap (`may_overlap`).** Whenever a
    cycle or preemption check compared `LockSubject` or `LockResource` with `==`
-   instead of overlap, `arr[0]` vs `arr[i]` or aliased `@Lock` references
+   instead of overlap, `locks[0]` vs `locks[lock_index]` or aliased `@Lock` references
    slipped past cycle detection (PR #9628).
 
 ## Target architecture
@@ -69,7 +69,7 @@ the zero-copy side-table pipeline described in
 flowchart TD
     TP["Terminal Psi Module<br/>(CFG, atomics, asm, spawns, handlers)"] --> L1
     subgraph L1["Layer 1: Canonical Place & Overlap Algebra"]
-        PA["PlacePath (root + projections)<br/>may_overlap(a, b) / must_equal(a, b)"]
+        PA["PlacePath (root + projections)<br/>may_overlap(left, right) / must_equal(left, right)"]
     end
     L1 --> L2
     subgraph L2["Layer 2: Uniform CFG Dataflow Summarizer"]
@@ -115,13 +115,13 @@ struct PlacePath {
 
 Two relations are defined once and tested for algebraic laws:
 
-- **`may_overlap(a, b) -> bool`** (reflexive, symmetric): returns `true`
-  whenever `a` and `b` can alias the same atomic cell at runtime (`arr[0]` and
-  `arr[i]` return `true`; `p.a` and `p.b` return `false`; two `Formal`
+- **`may_overlap(left, right) -> bool`** (reflexive, symmetric): returns `true`
+  whenever `left` and `right` can alias the same atomic cell at runtime (`locks[0]` and
+  `locks[lock_index]` return `true`; `pair.first` and `pair.second` return `false`; two `Formal`
   parameters of the same call return `true` unless proved disjoint at the call
   site).
-- **`must_equal(a, b) -> bool`** (implies `may_overlap(a, b)`): returns `true`
-  only when `a` and `b` denote the exact same cell (never `true` across
+- **`must_equal(left, right) -> bool`** (implies `may_overlap(left, right)`): returns `true`
+  only when `left` and `right` denote the exact same cell (never `true` across
   `RuntimeIndex`, `Range`, `AllElements`, or unproved aliases).
 
 Negative checks (lock cycles, preemption, interference, invalidation) always
@@ -144,31 +144,31 @@ meaning instead of collapsing to booleans:
 enum ValuePredicate {
     Eq(u64),
     Ne(u64),
-    MaskEq { mask: u64, expected: u64 },   // (v & mask) == expected
-    MaskNe { mask: u64, forbidden: u64 },  // (v & mask) != forbidden
+    MaskEq { mask: u64, expected: u64 },   // (value & mask) == expected
+    MaskNe { mask: u64, forbidden: u64 },  // (value & mask) != forbidden
     Unknown,                               // fail-closed: never discharged
 }
 
 enum WriteEffect {
-    StoreConst(u64),                       // v' = c
-    FetchOrConst(u64),                     // v' = v | m
-    FetchAndConst(u64),                    // v' = v & m
+    StoreConst(u64),                       // next_value = constant
+    FetchOrConst(u64),                     // next_value = value | bits
+    FetchAndConst(u64),                    // next_value = value & bits
     FetchAddNonZero,                       // monotonic increment when wrap is ruled out
     Unknown,                               // fail-closed: never discharges a wait
 }
 ```
 
-`WriteEffect::implies(&self, pred: &ValuePredicate) -> bool` is pure and total:
+`WriteEffect::implies(&self, predicate: &ValuePredicate) -> bool` is pure and total:
 
-- `StoreConst(c)` implies `Eq(k)` iff `c == k`, `Ne(k)` iff `c != k`,
-  `MaskEq { mask, expected }` iff `(c & mask) == expected`, and
-  `MaskNe { mask, forbidden }` iff `(c & mask) != forbidden`.
-- `FetchOrConst(m)` implies `MaskEq { mask, expected }` iff
-  `(m & mask) == expected && (expected & !m) == 0`, and implies
-  `MaskNe { mask, forbidden: 0 }` iff `(m & mask) != 0`. Under this rule,
+- `StoreConst(constant)` implies `Eq(target)` iff `constant == target`, `Ne(target)` iff `constant != target`,
+  `MaskEq { mask, expected }` iff `(constant & mask) == expected`, and
+  `MaskNe { mask, forbidden }` iff `(constant & mask) != forbidden`.
+- `FetchOrConst(bits)` implies `MaskEq { mask, expected }` iff
+  `(bits & mask) == expected && (expected & !bits) == 0`, and implies
+  `MaskNe { mask, forbidden: 0 }` iff `(bits & mask) != 0`. Under this rule,
   `fetch_or(2)` returns `false` for `(prior & 1) == 1` (`R11_01b`).
-- `FetchAndConst(m)` implies `Eq(0)` iff `m == 0`, and implies
-  `MaskEq { mask, expected: 0 }` iff `(m & mask) == 0`.
+- `FetchAndConst(bits)` implies `Eq(0)` iff `bits == 0`, and implies
+  `MaskEq { mask, expected: 0 }` iff `(bits & mask) == 0`.
 - Anything involving `Unknown`, `CompareExchange`, or `FetchOrConst(0)` returns
   `false`.
 
@@ -188,20 +188,20 @@ enum WriteEffect {
 Given `ParticipantSummary` records for a closed composition, one ~500-line
 kernel runs four universal checks:
 
-1. **Lock order and preemption.** Collect every `LockEdge(A -> B)` from nested
-   acquires and from interrupt preemption (holding `A` while `MayUnmasked` when
-   an installed handler acquires `B`). Reject if any cycle exists under
-   `may_overlap` adjacency (including self-edges where `may_overlap(A, B)`), or
+1. **Lock order and preemption.** Collect every `LockEdge(outer_lock -> inner_lock)` from nested
+   acquires and from interrupt preemption (holding `outer_lock` while `MayUnmasked` when
+   an installed handler acquires `inner_lock`). Reject if any cycle exists under
+   `may_overlap` adjacency (including self-edges where `may_overlap(outer_lock, inner_lock)`), or
    if any participant holds a lock across an unknown call, return, or unrelated
    wait.
 2. **Monotone fixed-point wait discharge.** Seed initial state from stores
    proved to run before all concurrent participants start. Start `unblocked`
    with participants that have zero unsatisfied waits and
    `!may_diverge && !may_crash && !has_unknown_call`. At each step, discharge a
-   wait `(P, exit_pred)` only if initial state satisfies `exit_pred` without
+   wait `(wait_place, exit_predicate)` only if initial state satisfies `exit_predicate` without
    conflicting interference, or an `unblocked` participant (or an installed
-   handler when Check 3 passes) has a `MustWrite(Q, effect)` with
-   `must_equal(P, Q)` and `effect.implies(exit_pred)` and no conflicting
+   handler when Check 3 passes) has a `MustWrite(write_place, effect)` with
+   `must_equal(wait_place, write_place)` and `effect.implies(exit_predicate)` and no conflicting
    unprotocolled reset. A participant enters `unblocked` only when **all** of
    its waits are discharged (`∀`). Reject if any wait remains undischarged at
    fixed point.
@@ -215,7 +215,7 @@ kernel runs four universal checks:
    transition to the idle sleep path on the next iteration). This rejects
    `R11_02` and every nested masked sub-cycle in one check.
 4. **Capacity and permit rank.** Check bounded pool permits
-   (`Capacity(pool, k)`) in the same acyclicity kernel so cross-pool AB-BA
+   (`Capacity(pool, permit_count)`) in the same acyclicity kernel so cross-pool AB-BA
    permit cycles and same-pool multi-permit exhaustion fail uniformly.
 
 ## Guarantee and explicit boundaries
@@ -246,7 +246,7 @@ In `source-rust/`, the small kernel serves as the 1:1 differential oracle. In
 enough to carry Omega `requires` / `ensures` and `terminates` contracts on the
 checker itself:
 
-- `may_overlap` symmetry and reflexivity, and `must_equal(a, b) => may_overlap(a, b)`.
+- `may_overlap` symmetry and reflexivity, and `must_equal(left, right) => may_overlap(left, right)`.
 - `WriteEffect::implies` soundness against bit-vector semantics.
 - Fixed-point loop termination via strictly growing `unblocked` cardinality.
 - Masked-subgraph DAG check termination over a finite vertex set.

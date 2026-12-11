@@ -23,17 +23,17 @@ guarantee.
 ## Set-quotient foundation
 
 This section uses kernel mathematics, not new Omega syntax. Start with
-`A : Type u` and `R : A → A → Type v`, plus selected proofs that every `R(a,b)`
+`Carrier : Type carrier_level` and `Relation : Carrier → Carrier → Type relation_level`, plus selected proofs that every `Relation(left, right)`
 is a mere proposition (any two inhabitants are propositionally equal, not
-necessarily definitionally irrelevant) and that `R` is an equivalence relation.
-The carrier `A` need not be a set.
+necessarily definitionally irrelevant) and that `Relation` is an equivalence relation.
+The carrier `Carrier` need not be a set.
 
 For a proof-relevant relation, an author may explicitly select its boxed
-squash, `Box(Squash(R(a,b)))`, in relevant `Type`. This is not implicit witness
+squash, `Box(Squash(Relation(left, right)))`, in relevant `Type`. This is not implicit witness
 erasure: original witnesses and their dependencies stay distinct wherever kept,
 and the quotient's laws govern the selected relation.
 
-The quotient type is `Q(A,R) : Type max(u,v)`, with no universe lowering. Its
+The quotient type is `Quotient(Carrier, Relation) : Type max(carrier_level, relation_level)`, with no universe lowering. Its
 identity depends on the carrier, relation, and level application, not on which
 equivalence or mere-proposition proof was chosen. The carrier is opaque: its
 declaration provides no record destructuring, no recursor from a private
@@ -41,28 +41,29 @@ representative, and no executable provider.
 
 | Required item | Exact obligation |
 | --- | --- |
-| `project : A → Q(A,R)` | Maps a representative to its quotient class. |
-| `setQ` | `isSet(Q)`: for all `x,y : Q` and `p,q : Id Q x y`, `Id (Id Q x y) p q` (propositional, not definitional proof irrelevance). |
-| `sound` | For all `a,b : A`, `R(a,b) → Id Q (project(a)) (project(b))`. |
-| `effective` | For all `a,b : A`, `Id Q (project(a)) (project(b)) → R(a,b)`, yielding evidence of the exact selected relation. |
+| `project : Carrier → Quotient(Carrier, Relation)` | Maps a representative to its quotient class. |
+| `setQuotient` | `isSet(Quotient)`: for all `first, second : Quotient` and `first_proof, second_proof : Id Quotient first second`, `Id (Id Quotient first second) first_proof second_proof` (propositional, not definitional proof irrelevance). |
+| `sound` | For all `left, right : Carrier`, `Relation(left, right) → Id Quotient (project(left)) (project(right))`. |
+| `effective` | For all `left, right : Carrier`, `Id Quotient (project(left)) (project(right)) → Relation(left, right)`, yielding evidence of the exact selected relation. |
 | Dependent elimination | Builds a section into a set-valued family from representative cases and the transport coherence below. |
-| Point computation | A relevant identity relating the section at `project(a)` to its case; adds no conversion rule. |
+| Point computation | A relevant identity relating the section at `project(representative)` to its case; adds no conversion rule. |
 
-For any checked level `w`:
+For any checked level `motive_level`:
 
 ```text
-P : Q → Type w
-sets : (z : Q) → isSet(P(z))
-d : (a : A) → P(project(a))
-c : (a b : A) → (r : R(a,b))
-    → Id (P(project(b))) (transport(P,sound(r),d(a))) (d(b))
+Motive : Quotient → Type motive_level
+sets : (element : Quotient) → isSet(Motive(element))
+on_representative : (representative : Carrier) → Motive(project(representative))
+coherence : (left right : Carrier) → (related : Relation(left, right))
+    → Id (Motive(project(right))) (transport(Motive, sound(related), on_representative(left))) (on_representative(right))
 
-elim(P,sets,d,c) : (z : Q) → P(z)
-beta(P,sets,d,c,a) : Id (P(project(a))) (elim(P,sets,d,c,project(a))) (d(a))
+elim(Motive, sets, on_representative, coherence) : (element : Quotient) → Motive(element)
+beta(Motive, sets, on_representative, coherence, representative) :
+    Id (Motive(project(representative))) (elim(Motive, sets, on_representative, coherence, project(representative))) (on_representative(representative))
 ```
 
 The final argument to `elim` applies the resulting section. Elimination targets
-only set-valued families, not arbitrary higher types; `c` states coherence, and
+only set-valued families, not arbitrary higher types; `coherence` states coherence, and
 set-valued fibers make parallel transport proofs propositionally unique without
 adding proof-irrelevance conversions. Strict-valued properties use the reference
 core's boxing and unboxing rules.
@@ -82,7 +83,7 @@ axioms:
 
 - Ordinary `lift`, via a constant set-valued family and representative
   congruence.
-- Coverage: `Squash(Σ (a : A). Id Q (project(a)) z)` for every `z : Q` (without
+- Coverage: `Squash(Σ (representative : Carrier). Id Quotient (project(representative)) element)` for every `element : Quotient` (without
   allowing representative extraction).
 - Proposition-valued induction, via set-valued elimination and boxing where
   needed.
@@ -90,7 +91,7 @@ axioms:
   functions still needs an extensionality justification).
 
 When the selected relation is a boxed squash, effectivity returns that boxed
-existence evidence and unboxing yields `Squash(R(a,b))`—never an original `R`
+existence evidence and unboxing yields `Squash(Relation(left, right))`—never an original `Relation`
 witness or an executable extraction. Quotient setness also never erases the
 identities or assumption dependencies of relation witnesses elsewhere.
 
@@ -146,8 +147,8 @@ quotient reduction rules.
 
 ## Families, relations, and evidence
 
-For a carrier family `C` with complete typed index pack `I`, a heterogeneous
-relation has the shape `R<I,J>(left: C<I>, right: C<J>)`. Its subjects are
+For a carrier family `Family` with complete typed index pack `Index`, a heterogeneous
+relation has the shape `Relation<LeftIndex, RightIndex>(left: Family<LeftIndex>, right: Family<RightIndex>)`. Its subjects are
 values, not bare index symbols. A relation may instead share one pack and
 require equal indices; no global `index`/`phantom` role on carrier parameters
 decides this. Different families never match, and empty telescopes form the
@@ -163,18 +164,18 @@ A heterogeneous family enters the set-quotient interface through its total
 carrier over the admissible index telescope:
 
 ```text
-A = Σ (I : IndexPack). C<I>
-R_total((I,x),(J,y)) = R<I,J>(x,y)
+TotalCarrier = Σ (index : IndexPack). Family<index>
+TotalRelation((left_index, left), (right_index, right)) = Relation<left_index, right_index>(left, right)
 ```
 
 The checker verifies the pack's dependent fields and universe levels without
 erasing them from mathematical identity or resizing them. A homogeneous
-fixed-pack application uses `C<I>` directly. Formation requires explicitly
+fixed-pack application uses `Family<Index>` directly. Formation requires explicitly
 selected laws proving both equivalence and that every instance of the exact
 selected relation is a mere proposition. For a proof-relevant relation, select
 its boxed squash—with the
 [foundation import](mathematical_bindings.md#importing-the-mathematical-foundation)
-aliased as `proof`, write `|proof|::Box<|proof|::Squash<R(a, b)>>`. Quotient
+aliased as `proof`, write `|proof|::Box<|proof|::Squash<Relation(left, right)>>`. Quotient
 formation checks the relation as written: the kernel's boxed-proposition theorem
 proves any two witnesses equal, and the selected conformance must still prove
 reflexivity, symmetry, and transitivity. This interpretation adds neither
@@ -194,9 +195,9 @@ visibility, declaration order, or bare exact-requirement satisfiers:
 Generic selection follows the explicit-argument and closed-map rules for
 [named conformances](../language/conformances.md#declaration-and-selection).
 
-Each law quantifies its index packs independently: symmetry maps `R<I,J>(x,y)`
-to `R<J,I>(y,x)`, and transitivity composes `R<I,J>(x,y)` and `R<J,K>(y,z)` into
-`R<I,K>(x,z)`. Equivalence inherits its laws without redeclaring them. Swapping
+Each law quantifies its index packs independently: symmetry maps `Relation<LeftIndex, RightIndex>(left, right)`
+to `Relation<RightIndex, LeftIndex>(right, left)`, and transitivity composes `Relation<FirstIndex, SecondIndex>(first, second)` and `Relation<SecondIndex, ThirdIndex>(second, third)` into
+`Relation<FirstIndex, ThirdIndex>(first, third)`. Equivalence inherits its laws without redeclaring them. Swapping
 one valid proof conformance for another changes proof provenance, not relation
 or quotient identity.
 
@@ -228,53 +229,53 @@ Core represents a rational sequence as a state paired with a statically selected
 sampling machine (abbreviating the core paths for `Nat` and `Rat`):
 
 ```omega
-data Sampler<S> = machine(state: S, n: Nat) -> Rat
+data Sampler<State> = machine(state: State, index: Nat) -> Rat
     reaches none;
 
-data Sequence<S, const At: Sampler<S>> {
-    state: S;
+data Sequence<State, const At: Sampler<State>> {
+    state: State;
 }
 ```
 
-The sample at index `n` is `At(s.state, n)`, and each selected sampler must
+The sample at index `index` is `At(sequence.state, index)`, and each selected sampler must
 admit a [mathematical denotation](../language/evaluation.md#invocation-admission)
-on all inputs. For a constant sequence, the state is a rational `q` and the
-machine `repeat(q, n)` returns `q` for every `q`. In a proof, a theorem can
+on all inputs. For a constant sequence, the state is a rational `constant_value` and the
+machine `repeat(constant_value, index)` returns `constant_value` for every `constant_value`. In a proof, a theorem can
 store a mathematical function from natural numbers to rationals as the state,
-with `apply` sampling it at `n`. The field `S` and sampler parameter `At` cover
+with `apply` sampling it at `index`. The field `State` and sampler parameter `At` cover
 both patterns; see
 [mathematical function types](mathematical_bindings.md#universes-and-mathematical-function-types).
 
 Core exports one `Real` type with no universe parameter. Projecting
-`Sequence<S, At>` into `Real` requires `S` to belong to `Type<0>`, which both
+`Sequence<State, At>` into `Real` requires `State` to belong to `Type<0>`, which both
 `Rat` and the function type from `Nat` to `Rat` satisfy.
 
-A proof can still compute samples from a value `x` living in a higher universe
-by fixing `x`, defining `f(n) = At(x, n)`, storing `f`, and selecting `apply`.
-For example, a pair of `T : Type<0>` and a value of type `T` lives in `Type<1>`
+A proof can still compute samples from a value `source` living in a higher universe
+by fixing `source`, defining `sample(index) = At(source, index)`, storing `sample`, and selecting `apply`.
+For example, a pair of `Element : Type<0>` and a value of type `Element` lives in `Type<1>`
 and cannot be stored directly as the sequence state, whereas the resulting
 function from `Nat` to `Rat` can.
 
-Projection requires regularity of the exact sequence: for positive indices `m`
-and `n`, its samples must lie within `1/m + 1/n`. Two regular sequences may use
+Projection requires regularity of the exact sequence: for positive indices `first_index`
+and `second_index`, its samples must lie within `1/first_index + 1/second_index`. Two regular sequences may use
 different state types and samplers; proving their samples converge together
 identifies their projections via quotient soundness.
 
 Because the [total carrier](#families-relations-and-evidence) stores each state
-type `S : Type<0>`, it lives in at least `Type<1>`. The
+type `State : Type<0>`, it lives in at least `Type<1>`. The
 [set-quotient rules](#set-quotient-foundation) fix the universe of `Real` from
 the levels of this carrier and the convergence relation, and require the
 selected equivalence laws.
 
 ## Formation and representation
 
-Every closed quotient application selects one closed `MereEquivalence<C, R>`
+Every closed quotient application selects one closed `MereEquivalence<Carrier, Relation>`
 conformance whose four laws apply to that exact carrier and relation. For
 example, when `sign` classifies representatives:
 
 ```omega
-let same_sign(a: Representative, b: Representative): |core|::Type<0> =
-    |core|::Identity::<Representative>(sign(a), sign(b));
+let same_sign(left: Representative, right: Representative): |core|::Type<0> =
+    |core|::Identity::<Representative>(sign(left), sign(right));
 
 data Sign = Representative % same_sign
 requires same_sign satisfies MereEquivalence<Representative, same_sign> as SameSign;
@@ -287,9 +288,9 @@ conformance after `as`. For example, this declaration identifies sequences of
 each element type by length:
 
 ```omega
-data SequenceLength<T> = Seq<T> % same_length<T>
-    requires same_length<T> satisfies MereEquivalence<Seq<T>, same_length<T>>
-    as SameLength<T>;
+data SequenceLength<Element> = Seq<Element> % same_length<Element>
+    requires same_length<Element> satisfies MereEquivalence<Seq<Element>, same_length<Element>>
+    as SameLength<Element>;
 ```
 
 For `SequenceLength<u8>`, the carrier is `Seq<u8>`, the relation is
@@ -302,38 +303,38 @@ Core defines the fourth law using a
 whose dependent arrows bind two witnesses of the same relation application:
 
 ```omega
-let IsMere<v: |core|::Level>(P: |core|::Type<v>): |core|::Type<v> =
-    (p: P) -> (q: P) -> |core|::Identity::<P>(p, q);
+let IsMere<level: |core|::Level>(Proposition: |core|::Type<level>): |core|::Type<level> =
+    (first: Proposition) -> (second: Proposition) -> |core|::Identity::<Proposition>(first, second);
 
-public trait MereRelation<C, R: C -> C -> |core|::Type> {
-    machine proofs_agree(a: C, b: C)
-    ensures IsMere(R(a, b));
+public trait MereRelation<Carrier, Relation: Carrier -> Carrier -> |core|::Type> {
+    machine proofs_agree(left: Carrier, right: Carrier)
+    ensures IsMere(Relation(left, right));
 }
 
-public trait MereEquivalence<C, R: C -> C -> |core|::Type>:
-    Equivalence<C, R> + MereRelation<C, R>
+public trait MereEquivalence<Carrier, Relation: Carrier -> Carrier -> |core|::Type>:
+    Equivalence<Carrier, Relation> + MereRelation<Carrier, Relation>
 {}
 ```
 
-These examples elide universe levels. Both parents take the same function `R`,
+These examples elide universe levels. Both parents take the same function `Relation`,
 whose result universe is independent of the carrier's universe. `Equivalence`
 still requires only reflexivity, symmetry, and transitivity. Given closed parent
-implementations `eqv` and `mere` at the same arguments, a library can assemble
+implementations `equivalence` and `mere_relation` at the same arguments, a library can assemble
 the four fields using ordinary
 [inherited fields](../language/conformances.md#construction-and-inherited-fields):
 
 ```omega
 MereEquivalence {
-    reflexive: eqv.reflexive,
-    symmetric: eqv.symmetric,
-    transitive: eqv.transitive,
-    proofs_agree: mere.proofs_agree,
+    reflexive: equivalence.reflexive,
+    symmetric: equivalence.symmetric,
+    transitive: equivalence.transitive,
+    proofs_agree: mere_relation.proofs_agree,
 }
 ```
 
-For `Sign`, the checker accepts the guarantee of `proofs_agree(a, b)` as
-mathematical evidence and applies it to arbitrary `p, q: same_sign(a, b)` to
-derive `|core|::Identity::<same_sign(a, b)>(p, q)`. It rejects a conformance
+For `Sign`, the checker accepts the guarantee of `proofs_agree(left, right)` as
+mathematical evidence and applies it to arbitrary `first, second: same_sign(left, right)` to
+derive `|core|::Identity::<same_sign(left, right)>(first, second)`. It rejects a conformance
 proved for a definitionally unequal relation on the same carrier. Erasure does
 not prove this law. The law discharges the mere-proposition premise of
 [effectivity](#set-quotient-foundation), while effectivity itself still needs
@@ -342,7 +343,7 @@ its named admission or a checked derivation.
 The selected conformance contributes proof dependencies, while the relation
 determines quotient identity for a given carrier and level application. Casting
 an exact carrier value with `as Quotient` is the only way to construct a
-quotient; struct and case literals cannot build one directly. Proving `R(a,b)`
+quotient; struct and case literals cannot build one directly. Proving `Relation(left, right)`
 identifies the quotient images, not the underlying representatives.
 
 Construction does not normalize: it may keep the chosen representative and its
@@ -371,12 +372,12 @@ those belong to libraries.
 
 ## Lifting operations
 
-Every lifted operation explicitly names a representative machine `F` and a
+Every lifted operation explicitly names a representative machine `Operation` and a
 checked resultless congruence theorem. Equivalence alone permits no operation,
 and Omega has no ambient theorem search, runtime proof dictionary, or second
 witness-selection mechanism.
 
-The compiler derives the expected theorem schema from the exact `F` application,
+The compiler derives the expected theorem schema from the exact `Operation` application,
 argument correspondence, input relations, and requested result relation. Each
 quotient-bearing argument becomes a left/right representative pair; each
 pass-through argument uses one shared binder across both calls. The theorem must
@@ -386,21 +387,21 @@ caller supplies a public precondition. Extra premises, a finer relation,
 redirected calls, missing or duplicate representatives, or rebound shared
 arguments reject—checking an explicit selection never performs discovery.
 
-Let `Q` be the public quotient precondition and `P` the representative
-precondition. The owner writes `Q`; implementation changes cannot rewrite it.
+Let `PublicPrecondition` be the public quotient precondition and `RepresentativePrecondition` the representative
+precondition. The owner writes `PublicPrecondition`; implementation changes cannot rewrite it.
 
 | Form | Required correspondence |
 | --- | --- |
-| `Quotient::lift<F,Congruence>` | The complete exact/arithmetic judgment proves `Q -> P` for every admitted representative application. |
-| `Quotient::lift<F,Congruence,Transport>` | One selected resultless theorem proves the complete ordered implication schema. |
-| `Quotient::define<F,Congruence>` | `Q <-> P`, position-preserving arguments, matching modes/multiplicities, and unchanged result flow on every normal exit. |
+| `Quotient::lift<Operation, Congruence>` | The complete exact/arithmetic judgment proves `PublicPrecondition -> RepresentativePrecondition` for every admitted representative application. |
+| `Quotient::lift<Operation, Congruence, Transport>` | One selected resultless theorem proves the complete ordered implication schema. |
+| `Quotient::define<Operation, Congruence>` | `PublicPrecondition <-> RepresentativePrecondition`, position-preserving arguments, matching modes/multiplicities, and unchanged result flow on every normal exit. |
 
 Once all obligations hold, `lift` allows explicit adaptation, constants,
 omission, permutation, duplication, and result computation. A supplied transport
 theorem is authoritative even when automation could prove the implication; a row
 never mixes automatic and theorem-supplied transport. `define` checks normalized
 IR rather than source syntax and rejects any argument or result adaptation with
-a hint to use `lift`. For partial `F`, the universally checked forward
+a hint to use `lift`. For partial `Operation`, the universally checked forward
 implication establishes legality for both representatives with no extra public
 biconditional surface.
 
@@ -420,14 +421,14 @@ selected application, role-specific correspondence, and common eligibility.
 Missing, extra, duplicate, reordered, or unknown roles reject, and there is no
 reserved reverse-transport role. Selection and provenance belong to the
 operation (never varying by call site). Publication keeps the public operation,
-`F` application, exact relations, positional correspondence, form, and
+`Operation` application, exact relations, positional correspondence, form, and
 contract/result-flow evidence.
 
 ## Executable observers
 
 Logical quotient equality needs no decision procedure. Executable equality is
 unavailable until a named quotient-owned operation proves `DecidesEquivalence`:
-`equals(x,y) == true <-> R(x,y)`. Representative independence alone is too weak
+`equals(left, right) == true <-> Relation(left, right)`. Representative independence alone is too weak
 because a constant-false function satisfies congruence.
 
 That exact checked law from the named conformance may fill the lift's theorem

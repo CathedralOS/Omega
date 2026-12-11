@@ -32,7 +32,7 @@ The [integer carrier families](numeric_values.md#integer-carrier-families) are
 constrained via ordinary `requires` clauses on type parameters. A checked
 classification fact unlocks the operations of that carrier; open families check
 symbolically under their shared contracts rather than enumerating widths or
-selecting implementations implicitly. Width parameters of `i<N>` and `u<N>` are
+selecting implementations implicitly. Width parameters of `i<WIDTH>` and `u<WIDTH>` are
 positive proof-static `u64` values using normal static substitution, canonical
 identity, and proved index compatibility.
 
@@ -54,20 +54,20 @@ realization, or foreign calling convention.
 
 Machine requirements accept every generic binder kind an ordinary machine
 accepts, including named implementation parameters such as
-`const Order: Ordering<T>`. This covers ordinary traits, boundary traits, and
+`const Order: Ordering<Element>`. This covers ordinary traits, boundary traits, and
 static callable requirements; declaring a requirement never drops a binder kind
 its checked implementation can use.
 
 ```omega
 boundary trait Sorting {
-    machine sort<T, const Order: Ordering<T>>(
-        items: @mutable [T]
+    machine sort<Element, const Order: Ordering<Element>>(
+        items: @mutable [Element]
     )
         reaches none;
 }
 ```
 
-Here `Ordering<T>` is an ordinary trait, and the caller passes the exact
+Here `Ordering<Element>` is an ordinary trait, and the caller passes the exact
 ordering implementation at each static application just as for any generic
 machine. The selected body declares matching ordered binders, kinds, and
 requirements and satisfies the full contract for every admitted application.
@@ -111,8 +111,8 @@ generic subjects explicitly when a nested machine needs them, and enclosing
 lifetime binders constrain explicit references without supplying an activation
 or borrowed storage. See [nested machines](machines.md#nested-machines-and-identity).
 
-Type arguments use angle brackets. `const N: u64` binds a static value usable
-in layouts, ranges, and contracts; `N: u64` binds a value that may be static or
+Type arguments use angle brackets. `const Count: u64` binds a static value usable
+in layouts, ranges, and contracts; `Count: u64` binds a value that may be static or
 supplied at runtime. Every application checks the full argument tuple—including
 kinds, ranges, and constraints of unused parameters—and rejects conflicting,
 excess, or incomplete selections.
@@ -132,7 +132,7 @@ A `data` declaration written with `=` and a type expression is a transparent
 alias, not a new nominal type:
 
 ```omega
-public data CLayout<T> = LayoutStorage<T, CAbiPolicy<T>>;
+public data CLayout<Value> = LayoutStorage<Value, CAbiPolicy<Value>>;
 data ByteBuffer<const Capacity: u64> = Buffer<u8, Capacity>;
 data SmallBytes = ByteBuffer<64>;
 ```
@@ -285,7 +285,7 @@ implies neither growth nor automatic reallocation.
 
 [Typed runs](../resources/typed_runs.md) own a runtime count of initialized
 elements over supplied backing without creating a runtime-sized inline
-`[T; N]`. Their custody and cell transformations supply the initialized-prefix
+`[Element; COUNT]`. Their custody and cell transformations supply the initialized-prefix
 contract a library vector needs; a bare count or byte slice does not.
 
 A range like `0..=65536` or a full `u32` carrier never instructs the compiler
@@ -302,27 +302,27 @@ may combine type equations with Boolean connectives:
 
 ```omega
 requires
-    T == u16 || T == u32 || T == u64
+    Carrier == u16 || Carrier == u32 || Carrier == u64
 ```
 
 Both operands must resolve in the type role; mixing a type and a value rejects
 rather than turning a type into a runtime ID. Type equations also work as
-static branch conditions: inside a branch where `T == u32` holds, operations
-check `T` as `u32`, and after the branch only facts common to surviving
+static branch conditions: inside a branch where `Carrier == u32` holds, operations
+check `Carrier` as `u32`, and after the branch only facts common to surviving
 predecessors remain. Unspecialized bodies check every admitted alternative; one
 caller never rescues an invalid generic body.
 
-Outside such a branch, an operation on `T` is well-typed when every admitted
+Outside such a branch, an operation on `Carrier` is well-typed when every admitted
 alternative supports it and its obligations hold for every alternative:
-`requires T == u32 || T == u64` with `{ left + right }` checks addition as both
-`u32` and `u64`. Checking the body once per listed alternative with `T` fixed
-to each type suffices for a finite closed list; an open `T` has no such list
+`requires Carrier == u32 || Carrier == u64` with `{ left + right }` checks addition as both
+`u32` and `u64`. Checking the body once per listed alternative with `Carrier` fixed
+to each type suffices for a finite closed list; an open `Carrier` has no such list
 and relies only on its bounds.
 
 A type equation in a contract guards subsequent conjuncts in the same
 conjunction, just like a case test: in
-`(T == u8 && result == 0u8) || (T == u16 && result == 0u16)`, conjuncts after
-`T == u8` check left-to-right with `T` fixed to `u8`. When the equation is
+`(Carrier == u8 && result == 0u8) || (Carrier == u16 && result == 0u16)`, conjuncts after
+`Carrier == u8` check left-to-right with `Carrier` fixed to `u8`. When the equation is
 false, that conjunction is false and later conjuncts do not evaluate, so
 `min<u16>` simplifies to `result == 0u16`. Type parameters stay static even
 with multiple alternatives, with no runtime type objects or RTTI.
@@ -396,12 +396,12 @@ with no ambient search or omitted required arguments.
 Inference selects arguments before checking compatibility. For example:
 
 ```omega
-machine upper_bound<const N: u64>(value: u64::AtMost<N>) -> u64 {
-    N
+machine upper_bound<const BOUND: u64>(value: u64::AtMost<BOUND>) -> u64 {
+    BOUND
 }
 ```
 
-Passing a value declared `u64::AtMost<256>` without explicit `N` infers `256`
+Passing a value declared `u64::AtMost<256>` without explicit `BOUND` infers `256`
 from its domain argument, not a tighter fact known about that value.
 `AtMost<256>` and `AtMost<512>` stay distinct because predicate containment
 grants no implicit variance; qualify a value for `AtMost<512>` explicitly after
@@ -412,14 +412,14 @@ Branch facts, literal values, and stronger private contracts never alter
 declared type structure for inference—they prove obligations after selection.
 If an actual lacks the needed domain-application structure, pass the argument
 explicitly and prove the qualification rather than inventing a type from bounds.
-Index expressions bind as a whole: matching `AtMost<N>` can bind `Limit + 1`,
-but solving `N * 2 == 256` is not structural inference. A `const` index needs
+Index expressions bind as a whole: matching `AtMost<BOUND>` can bind `Limit + 1`,
+but solving `BOUND * 2 == 256` is not structural inference. A `const` index needs
 static inputs; a runtime index binds only where the value binder and its
 subject/lifetime rules allow dynamic values.
 
-A zero-argument machine `upper_bound<const N: u64>() -> u64 { N }` simply
-returns its bound `N`. `upper_bound::<N>()` needs no reflection, `upper_bound()`
-cannot invent an unconstrained `N`, and no compiler primitive named
+A zero-argument machine `upper_bound<const BOUND: u64>() -> u64 { BOUND }` simply
+returns its bound `BOUND`. `upper_bound::<BOUND>()` needs no reflection, `upper_bound()`
+cannot invent an unconstrained `BOUND`, and no compiler primitive named
 `upper_bound` is needed.
 
 ## Canonical domain-index matching
@@ -445,7 +445,7 @@ simplifications. User algebra laws and distributive expansion prove
 renaming indices, so a caller's proof budget never changes inferred arguments,
 declaration matching, or specialization keys.
 
-Open `Buffer<A * (B + C)>` and `Buffer<A * B + A * C>` can exchange values via
+Open `Buffer<Scale * (Left + Right)>` and `Buffer<Scale * Left + Scale * Right>` can exchange values via
 checked equality while keeping separate canonical keys; a conformance for one
 does not automatically match the other. Use a shared canonical expression or
 alias when declaration identity is required, or expose the relation via generic
@@ -575,7 +575,7 @@ Required member operations belong to named traits and arrive via explicit
 implementation parameters like `const Order: Ranked<Element>`—a static parameter
 of the trait's
 [operation-record schema](conformances.md#implementations-are-operation-records).
-Omega has no anonymous member requirement inferred or carried by `T::member(...)`;
+Omega has no anonymous member requirement inferred or carried by `Type::member(...)`;
 use the structural callable form below for an independent callback.
 
 [Named conformances](conformances.md#declaration-and-selection) governs
@@ -604,20 +604,20 @@ values passed through that form rather than separate binder species:
 
 | Role | Parameter | Permitted use |
 | --- | --- | --- |
-| Structural callable | `const F: Transform` | Static calls under the contract of the named callable alias. |
+| Structural callable | `const Action: Transform` | Static calls under the contract of the named callable alias. |
 | Nominal callable | `const Handler: HookProcedure::call` | Static calls or contextual realization under that exact requirement. |
 | Declaration identity | `const Requirement: \|reflect\|::CallableInfo` | Identity relationships only; no invocation. |
-| Implementation | `const Order: Ranked<T>` | Calls to its exact selections, written `Order::member(...)`. |
-| Inferred callable | `const F: machine` | As inferred under [inferred callable parameter types](#inferred-callable-parameter-types). |
+| Implementation | `const Order: Ranked<Element>` | Calls to its exact selections, written `Order::member(...)`. |
+| Inferred callable | `const Action: machine` | As inferred under [inferred callable parameter types](#inferred-callable-parameter-types). |
 
 ```omega
 data Transform = machine(value: u32) -> u32;
 
-machine apply<const F: Transform>(x: u32) -> u32 {
-    F(x)
+machine apply<const Action: Transform>(value: u32) -> u32 {
+    Action(value)
 }
 
-machine sort<T, const Order: Ranked<T>>(items: @mutable [T]) { ... }
+machine sort<Element, const Order: Ranked<Element>>(items: @mutable [Element]) { ... }
 
 machine install<const Handler: HookProcedure::call>(slot: @mutable HookSlot) { ... }
 ```
@@ -712,24 +712,24 @@ relocation, never an exposed numeric address.
 <a id="forwarded-callback-requirements"></a>
 ## Inferred callable parameter types
 
-`const F: machine` lets the compiler infer and publish a callable parameter's
+`const Step: machine` lets the compiler infer and publish a callable parameter's
 type from its static forwarding uses.
 
 ```omega
-public trait ElementStep<T> {
-    machine apply(item: @mutable T);
+public trait ElementStep<Element> {
+    machine apply(item: @mutable Element);
 }
 
-public machine apply_one<T, const F: ElementStep<T>::apply>(item: @mutable T) {
-    F(item);
+public machine apply_one<Element, const Step: ElementStep<Element>::apply>(item: @mutable Element) {
+    Step(item);
 }
 
-public machine visit_one<T, const F: machine>(item: @mutable T) {
-    apply_one::<T, F>(item);
+public machine visit_one<Element, const Step: machine>(item: @mutable Element) {
+    apply_one::<Element, Step>(item);
 }
 ```
 
-`visit_one` publishes `const F: ElementStep<T>::apply`. Neither machine
+`visit_one` publishes `const Step: ElementStep<Element>::apply`. Neither machine
 searches for implementations; callers still pass a selection bound to that
 requirement.
 
@@ -737,7 +737,7 @@ requirement.
   constraint from that callee's published parameter type, substituting the
   wrapper's arguments and keeping nested parameters.
 - Every use participates regardless of source order.
-- Bare calls `F(item)`, matching signatures, and visible conformances are not
+- Bare calls `Step(item)`, matching signatures, and visible conformances are not
   origins; recursive forwarding needs an exact originating type because cycles
   cannot invent one.
 - The compiler publishes the inferred type with exact substitutions, origin
@@ -824,10 +824,10 @@ use machine binders as family indices; finite-layout data rejects them, and
 binders are never stored field types. Selected arguments must satisfy the full
 callable contract.
 
-A proof family may pair a field `state: S` with a static callable parameter
-`const At: Sampler<S>`. In the core rational sequence, `At` names the machine
+A proof family may pair a field `state: State` with a static callable parameter
+`const At: Sampler<State>`. In the core rational sequence, `At` names the machine
 and each sequence value carries its own state; when a theorem passes a
-mathematical function as state, the sequence still uses `S` and the named
+mathematical function as state, the sequence still uses `State` and the named
 sampling machine. See
 [Cauchy sequences and the Real quotient](../proofs/quotients.md#cauchy-sequences-and-the-real-quotient).
 
@@ -840,7 +840,7 @@ Executable machine binders do not replace mathematical function/predicate
 [selected foundation](../proofs/foundation.md) rather than machine-symbol
 lookup.
 
-`u: |proof|::Level` adds universe-level binders to generic telescopes (not
+`level: |proof|::Level` adds universe-level binders to generic telescopes (not
 runtime integer parameters). Mathematical function values may appear as
 ordinary parameters and generic value indices under their staging rules, and
 logical uses of machine-shaped hypotheses accept checked term evidence under
@@ -871,9 +871,9 @@ proofs.
 ## Source spelling
 
 Expressions pass explicit generic arguments with `::<…>`, as in
-`id::<u32>(value)`, `|integer|::max::<u32>()`, and `Sensor::<29u64>::read()`.
+`identity::<u32>(value)`, `|integer|::max::<u32>()`, and `Sensor::<29u64>::read()`.
 Type applications use `Buffer<8>`, and declarations introduce parameters with
-`machine id<T>(value: T)`. Reference syntax lives under
+`machine identity<Value>(value: Value)`. Reference syntax lives under
 [borrows and aliases](ownership.md#borrows-and-aliases).
 
 ## Inferring operand types from a generic result
@@ -887,10 +887,10 @@ no expected type, and competing signatures supply one only when they agree. Two
 applications of the same domain form an unordered set, so their order in the
 normalized result cannot decide which type argument each binds.
 
-For example, with `machine identity<T>(value: T) -> T`, a destination of
-`u8 in WireByte` fixes `T` in `identity(encode(value))`, so both it and
+For example, with `machine identity<Value>(value: Value) -> Value`, a destination of
+`u8 in WireByte` fixes `Value` in `identity(encode(value))`, so both it and
 `identity::<u8 in WireByte>(encode(value))` pick the `encode` overload
-returning `u8 in WireByte`. With `machine is_valid<T>(value: T) -> bool`, a
-`bool` destination leaves `T` open, so the inner call uses ordinary
+returning `u8 in WireByte`. With `machine is_valid<Value>(value: Value) -> bool`, a
+`bool` destination leaves `Value` open, so the inner call uses ordinary
 [result-domain selection](domains.md#result-domain-overloads). Inference never
 searches combinations of inner overloads to make an outer call fit.

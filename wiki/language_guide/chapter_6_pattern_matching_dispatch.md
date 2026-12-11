@@ -34,13 +34,13 @@ fields:
 data Command {
     command_id: u64;
 
-    op: data Operation {
+    operation: data Operation {
         case GetUser(user_id: u64);
         case CountUsers;
     };
 }
 
-match command.op {
+match command.operation {
     Command::Operation::GetUser { user_id } -> lookup(user_id),
     Command::Operation::CountUsers -> count(),
 }
@@ -60,7 +60,7 @@ transition header {
 | `..` | Ignore unmentioned fields. |
 
 Patterns are one level deep: to inspect a sum inside a record, match that field
-directly (`command.op`).
+directly (`command.operation`).
 
 ## Tuples and `let` destructuring
 
@@ -74,14 +74,14 @@ transition (player_defeated, enemy_defeated) {
     (false, false) -> exchange_blows(),
 }
 
-let Command { command_id as _, op as operation } = command;
-let (_, op) = other_command; // positional form
+let Command { command_id as _, operation as selected_operation } = command;
+let (_, other_operation) = other_command; // positional form
 ```
 
 ## Facts, exhaustiveness, and domains
 
 Inside an arm, the compiler knows what matched—including case constraints like
-`lo <= hi` inside `Interval::Range`
+`low <= high` inside `Interval::Range`
 ([Chapter 1](chapter_1_data_values_literals.md#constraints-on-individual-cases)):
 
 ```omega

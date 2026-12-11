@@ -61,7 +61,7 @@ let plan: AccessPlan = |access|::new_plan(
 
 | Choice | Who may introduce the qualification |
 | --- | --- |
-| `Issuance::Only { routes: [a, b] }` | Those exact routes. |
+| `Issuance::Only { routes: [first_route, second_route] }` | Those exact routes. |
 | `Issuance::Only { routes: [] }` | Nobody. Values that already carry the qualification still move, lend and forward. |
 | `Issuance::Unrestricted` | This policy adds no issuer restriction. |
 
@@ -81,15 +81,15 @@ domain Folder::Writable
     access IssuedBy<|reflect|::callable(choose_folder)>;
 
 domain Handle::Open
-    access IssuedByAny<2, [|reflect|::callable(open_file), |reflect|::callable(open_dir)]>;
+    access IssuedByAny<2, [|reflect|::callable(open_file), |reflect|::callable(open_directory)]>;
 ```
 
-`IssuedBy<const R: |reflect|::CallableInfo>` and
-`IssuedByAny<const N: u64, const Routes: [|reflect|::CallableInfo; N]>` are
+`IssuedBy<const Route: |reflect|::CallableInfo>` and
+`IssuedByAny<const COUNT: u64, const Routes: [|reflect|::CallableInfo; COUNT]>` are
 ordinary named `AccessPolicy` implementations that place their descriptors in
 `Issuance::Only` and add no reader or writer rules. Because establishment and
 writing are decoupled, `IssuedBy` and `IssuedByAny` restrict only who may mint
-the qualification (`as +D`)—they never block later field writes on an
+the qualification (`as +Domain`)—they never block later field writes on an
 already-qualified value. A domain that also wants to seal or gate field writes
 uses an `AccessPolicy` with `allow_writers` (for example, `[]` for immutable
 fields, or the same machine as the issuer when one machine owns both minting
@@ -150,12 +150,12 @@ read permission, stores need write permission, and read-modify-writes need
 both. Operation and backing contracts independently check supported atomic
 operations, ordering, and custody.
 
-`Accessor<T>`, `AccessPolicy`, `AccessPlan`, `LayoutPlan`, `FieldInfo`, and
+`Accessor<Value>`, `AccessPolicy`, `AccessPlan`, `LayoutPlan`, `FieldInfo`, and
 `CallableInfo` are core library names subject to ordinary name resolution and
 imports, not keywords. Domain-qualified values and views provide restricted
 projections and checked operations.
 
-Ordinary `@T`, `@mutable T`, and `@write T` loans plus domain access rules are
+Ordinary `@Value`, `@mutable Value`, and `@write Value` loans plus domain access rules are
 enough whenever whole-value loans and ordinary projections express the needed
 operations. Use access policies for field-specific operations, exposure, and
 observation behavior. Access or mutation outside Omega's ordinary loan
@@ -225,8 +225,8 @@ only attenuate rights, reach, and operations; they never add capabilities.
 ## Compatibility
 
 Plan validation checks layout, representation, legal transfer derivation,
-requested operations, widths, and reach. Every transfer at field offset `o`
-with alignment `a` requires `base mod a = -o mod a`. Power-of-two constraints
+requested operations, widths, and reach. Every transfer at field offset `offset`
+with alignment `alignment` requires `base mod alignment = -offset mod alignment`. Power-of-two constraints
 combine only when residues agree modulo the smaller alignment, with the larger
 modulus winning; conflicting fields reject before deployment. Admission checks
 the remaining base condition against actual geometry or a provider alignment
@@ -263,16 +263,16 @@ An access-qualified value or view interprets one exact qualified owned extent
 or ordinary borrow without adding authority. There is no source `ExtentLoan` or
 accepted-admission object. Weakening a borrow to unqualified `@Extent` drops
 `Granted` and cannot establish an access view. Ordinary owned RAM stays
-ordinary `T` and lvalue borrows, while access views preserve the selected field
+ordinary `Value` and lvalue borrows, while access views preserve the selected field
 policy and exact source authority.
 
 Ordinary shared, mutable, and write-only loans may establish a domain-qualified
 view with no stronger authority than their source. Resident backing keeps its
-exact `Extent in Granted & Resident<P, T>` custody. These routes keep separate
+exact `Extent in Granted & Resident<Placement, Value>` custody. These routes keep separate
 source polarity, establishment evidence, and custody contracts; none of them
 acts as a permission-granting cast. Across
-`Extent::Resident<P, T>`, `Run<P, T>`, and their custody and evidence families,
-`P` is the canonical domain-qualified type: for
+`Extent::Resident<Placement, Value>`, `Run<Placement, Value>`, and their custody and evidence families,
+`Placement` is the canonical domain-qualified type: for
 `domain Word::Placed access WordAccess;`, use `Word in Word::Placed`. A
 transparent alias like `data WordPlacement = Word in Word::Placed;` names the
 same index, whereas a second domain on `Word` has a different index even if it
@@ -280,17 +280,17 @@ picks the exact same `WordAccess` implementation, plan, and layout. Forwarding,
 viewing, and extraction preserve that distinction.
 
 Ordinary [structural matching](../language/generics.md#canonical-domain-index-matching)
-may recover `P` from a typed argument or expected result, but a policy
+may recover `Placement` from a typed argument or expected result, but a policy
 implementation or evaluated plan cannot select a domain in reverse. Matching a
 type index establishes no live backing, field permission, or loan; the
 independently selected layout and access evidence stay on the occurrence.
 
 Ordinary Stable field projection stays ordinary projection under the policy.
 External and Atomic views use restricted accessors wherever ordinary field
-loans would falsely promise stable exclusive backing; qualifying `T` never
+loans would falsely promise stable exclusive backing; qualifying `Value` never
 turns hardware mutation into an ordinary exclusive reference. Mutably borrowing
 a view descriptor neither enables a denied field operation nor proves exclusive
-device ownership, and there is no unwrap to unrestricted `@mutable T`. Casts
+device ownership, and there is no unwrap to unrestricted `@mutable Value`. Casts
 keep access and observation restrictions even inside an invariant window, since
 a window relaxes predicate checks rather than authorization. An ordinary lender
 regains its original access only after the entire temporary qualified loan
@@ -299,7 +299,7 @@ cohort ends.
 | Family | Meaning |
 | --- | --- |
 | View | Interpret already-established content. |
-| Initialize | Encode an owned `T` into exclusive `Vacant` Stable storage. |
+| Initialize | Encode an owned `Value` into exclusive `Vacant` Stable storage. |
 | Validate | Inspect Stable content using one structurally checked static validator. |
 
 Each family has separate borrowed and owned operations: rejection ends the
@@ -318,7 +318,7 @@ callback—and records its identity and derivation in occurrence provenance.
 Dynamic validation rejection preserves the validator's declared error sum as
 typed data, never an opaque number, string, or generic `InvalidContent` code.
 
-`Extent::Resident<P, T>` owns one complete live `T` over the exact placement
+`Extent::Resident<Placement, Value>` owns one complete live `Value` over the exact placement
 range—including padding, transfer footprint, and every non-runtime Type field.
 Its invariant type indices provide semantic identity, while addresses,
 revisions, mappings, and claim occurrences are dynamic evidence. It cannot be
@@ -330,7 +330,7 @@ readability, allocation strategy, or capacity, and cannot be inferred from the
 absence of an active view.
 
 [Dense owned runs](typed_runs.md) provide the runtime-count counterpart:
-`Run<P, T>` under `Live<P, T>` owns ordered established cells with their
+`Run<Placement, Value>` under `Live<Placement, Value>` owns ordered established cells with their
 custody, and sealed core split/merge primitives transfer that custody while
 ordinary extent splitting stays restricted to admitted content. Singleton
 conversion must preserve resident field-view, footprint, and non-runtime
@@ -345,7 +345,7 @@ enforce custody. Core declarations and checked operations encode that contract
 directly rather than using a carrier-wide exception.
 
 All `Resident` instantiations share one route set: initialization derives it
-from `Vacant` plus an owned `T`, and `ResidentContentTransfer<P, T>` introduces
+from `Vacant` plus an owned `Value`, and `ResidentContentTransfer<Placement, Value>` introduces
 it only at an installed or provider-issuance occurrence with its receipt. View,
 loan end, and resident-preserving retirement only forward existing custody.
 Establishing `Vacant` likewise requires an authorized operation proving no live
@@ -353,8 +353,8 @@ content remains, or transferring existing vacancy evidence through a checked
 operation. Route authorization alone proves neither vacancy nor residency;
 predicates and custody obligations stay separate.
 
-Non-runtime Type fields use an ordinary authored custody record `C` with one
-named implementation of `AccessCustody<C, P, T>`. Agreement checks canonical
+Non-runtime Type fields use an ordinary authored custody record `Custody` with one
+named implementation of `AccessCustody<Custody, Placement, Value>`. Agreement checks canonical
 field paths, types, multiplicities, and the evaluated plan's representation and
 custody decisions without granting storage, content, provider, or domain
 authority. Case-dependent custody requires an authored machine that classifies
@@ -363,7 +363,7 @@ call-site-generated conformance is allowed.
 
 `AccessOutcome<View, Returned, Reason>` reports dynamic establishment outcomes.
 Borrowed rejection returns custody and ends the loan; owned rejection returns
-`AccessReturn<Extent in Granted, C>`. Every moved Type input must end up
+`AccessReturn<Extent in Granted, Custody>`. Every moved Type input must end up
 embedded in the view, returned, or consumed by a named authorized operation,
 and every borrow must be kept or released. Checked `ensures` facts establish no
 custody disposition, and missing outputs never prove consumption. Statically
@@ -373,7 +373,7 @@ installation time instead.
 Borrowed initialization builds and destroys the resident inside the exclusive
 borrow, returning the lender from `Vacant` back to `Vacant`. Owned retirement
 returns either `Granted & Vacant` after destruction or move-out, or the
-original `Granted & Resident<P, T>` claim intact. Borrowed resident retirement
+original `Granted & Resident<Placement, Value>` claim intact. Borrowed resident retirement
 ends only that loan, and provider-owned content returns to its provider.
 Partially moved views must refill holes or dispose of every remaining field
 before retirement. In-place migration takes the full old value, reaches
@@ -398,7 +398,7 @@ reflection or source-free artifacts.
 ## Occurrences and views
 
 Terminal Psi neither serializes a concrete address as authority nor re-resolves
-source fields, qualified type `P`, or resident type `T`. An `AccessOccurrenceId`
+source fields, qualified type `Placement`, or resident type `Value`. An `AccessOccurrenceId`
 binds the qualified root occurrence, normalized domain access plan,
 independently validated layout and semantic-to-physical correspondence,
 provider/profile receipt, mapping and revision, range, lifetime, and boundary
@@ -428,7 +428,7 @@ inputs or the active carrier unchanged.
 
 ## Projected events
 
-Projecting operation-governed backing is pure and yields `Accessor<T>`, not an
+Projecting operation-governed backing is pure and yields `Accessor<Value>`, not an
 unrestricted lvalue, while ordinary Stable lvalues keep their domain
 restrictions. `read`, `write`, `take`, `swap`, and the atomic families enforce
 their exact operation requirements; holding an accessor of a given value type
@@ -437,7 +437,7 @@ A sealed operation authorization binds exact plan, receipt, loan, field,
 geometry, observation, borrow polarity, lifetime, reach, and atomic ordering,
 and specialization failure returns custody unchanged.
 
-Each event carries its access occurrence, normalized `P`/`T`, canonical field
+Each event carries its access occurrence, normalized `Placement`/`Value`, canonical field
 key, normalized displacement and width, logical extent, physical effect
 footprint, operation family, plan receipt, and applicable lifetime, revision,
 reach, and custody identities.
@@ -514,10 +514,10 @@ single-attempt, not non-observing.
 
 | Operation | Result type and canonical cases | Resident requirement |
 | --- | --- | --- |
-| `AtomicCompareExchange<T>` | `AtomicCompareExchangeOutcome<T>`: `Mismatched(observed: T)`, `Exchanged`. | Copyable `T`. |
-| `AtomicCompareExchangeOnce<T>` | `AtomicCompareExchangeOnceOutcome<T>`: `Mismatched(observed: T)`, `Exchanged`, `Uncommitted(observed: T)`. | Copyable `T`. |
-| `AtomicTryExchange<T, Key>` | `AtomicTryExchangeOutcome<T>`: `Mismatched(proposed: T)`, `Exchanged(displaced: T)`. | Affine or linear `T` is allowed. |
-| `AtomicTryExchangeOnce<T, Key>` | `AtomicTryExchangeOnceOutcome<T>`: `Mismatched(proposed: T)`, `Exchanged(displaced: T)`, `Uncommitted(proposed: T)`. | Affine or linear `T` is allowed. |
+| `AtomicCompareExchange<Value>` | `AtomicCompareExchangeOutcome<Value>`: `Mismatched(observed: Value)`, `Exchanged`. | Copyable `Value`. |
+| `AtomicCompareExchangeOnce<Value>` | `AtomicCompareExchangeOnceOutcome<Value>`: `Mismatched(observed: Value)`, `Exchanged`, `Uncommitted(observed: Value)`. | Copyable `Value`. |
+| `AtomicTryExchange<Value, Key>` | `AtomicTryExchangeOutcome<Value>`: `Mismatched(proposed: Value)`, `Exchanged(displaced: Value)`. | Affine or linear `Value` is allowed. |
+| `AtomicTryExchangeOnce<Value, Key>` | `AtomicTryExchangeOnceOutcome<Value>`: `Mismatched(proposed: Value)`, `Exchanged(displaced: Value)`, `Uncommitted(proposed: Value)`. | Affine or linear `Value` is allowed. |
 
 Because observing failure returns a copy of the resident, affine and linear
 residents reject. Canonical outcome tags are `Mismatched = 0`, `Exchanged = 1`,
@@ -527,7 +527,7 @@ permission identity, and the closed result shape; a try-exchange-only field
 gains no observing permission.
 
 For non-observing operations, the copyable key and checked raw-transition law
-decide comparison without building another owned `T`. That law cannot discard
+decide comparison without building another owned `Value`. That law cannot discard
 displaced custody: success returns it, and ordinary multiplicity decides
 whether the caller may drop it. Key and encoding law stay call evidence rather
 than runtime outcome parameters.
@@ -551,7 +551,7 @@ for encoding into access-policy-governed storage.
 
 ## Generic provider demand
 
-`ResidentContentTransfer<P, T>` is one requirement schema, not an ambient
+`ResidentContentTransfer<Placement, Value>` is one requirement schema, not an ambient
 provider slot for every monomorph. Artifacts store concrete applications and
 export symbolic ones. Final composition substitutes reachable arguments,
 computes closed demand, and verifies the selected realization for every

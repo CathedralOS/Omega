@@ -85,14 +85,14 @@ visible claim, so the stored record holds what status shows. A write keeps
 fields it does not understand. Pruning does not rewrite the
 reference's history: each earlier record is the message of an earlier commit,
 so a dropped note can still be read with
-`git fetch --depth=<n> origin work/claims` and
+`git fetch --depth=<count> origin work/claims` and
 `git show -s --format=%B <commit>`. The branch continues the coordination
 ref's history, so older records are its ancestors. The last record before
 pruning began is commit `c5e5deebd226ac4eb3b35065eed81607c06d97f1`.
 
 Help and malformed requests are answered before workspace discovery or Git
 access. A help flag after the subcommand works too. A consumed value, as in
-`claims note --ticket t --text --help`, stays ordinary text.
+`claims note --ticket example-ticket --text --help`, stays ordinary text.
 
 A valid command fetches only the registry commit the remote advertises
 (`--depth=1`): each commit's message holds the whole record, and the history

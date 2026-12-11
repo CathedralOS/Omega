@@ -28,7 +28,7 @@ machine digit_or_zero(byte: u8) -> u32 {
 
 Callers must handle every case, and `value` exists only in `Parsed`. There is
 no `?` operator: each layer matches and returns its own sum (or a generic
-`Result<T, E>`). Write `_ = call();` to ignore a non-linear result. OS errors
+`Result<Value, Error>`). Write `_ = call();` to ignore a non-linear result. OS errors
 and task cancellation ([Chapter 18](chapter_18_concurrency.md#cancel-a-task))
 use the same pattern.
 

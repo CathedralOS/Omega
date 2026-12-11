@@ -260,11 +260,11 @@ PYTHONPATH=tests/bootstrap python3 - "$work" <<'PY'
 from pathlib import Path
 import sys
 from conformance.vectors import epsilon_request, ocreq_request
-w = Path(sys.argv[1])
+work_directory = Path(sys.argv[1])
 valid = ocreq_request(b"machine main() -> u8 { 42 }", b"program.omg")
-for name, req in [("valid", valid), ("bad-identity", valid[:3] + b"!" + valid[4:])]:
-    frame = epsilon_request((w / "evaluator-library").read_bytes(), (w / "public").read_bytes(), req)
-    (w / (name + ".eereq")).write_bytes(frame)
+for name, request in [("valid", valid), ("bad-identity", valid[:3] + b"!" + valid[4:])]:
+    frame = epsilon_request((work_directory / "evaluator-library").read_bytes(), (work_directory / "public").read_bytes(), request)
+    (work_directory / (name + ".eereq")).write_bytes(frame)
 PY
 for name in valid bad-identity; do
   "$EVALUATOR" < "$work/$name.eereq" > "$work/$name.out" || exit 1
@@ -274,10 +274,10 @@ PYTHONPATH=tests/bootstrap python3 - "$work" <<'PY'
 from pathlib import Path
 import sys
 from compiled import execute, stamp
-w = Path(sys.argv[1])
-(w / "tape").write_bytes((w / "valid.out").read_bytes()[5:])
-stamp(w / "tape", w / "product")
-assert execute(w / "product") == (42, b"")
+work_directory = Path(sys.argv[1])
+(work_directory / "tape").write_bytes((work_directory / "valid.out").read_bytes()[5:])
+stamp(work_directory / "tape", work_directory / "product")
+assert execute(work_directory / "product") == (42, b"")
 PY
 ```
 
@@ -343,12 +343,12 @@ python3 tests/bootstrap/independent/successor_test.py --compile-epsilon
 For the module comparison, the early snapshot packs the same Omega compiler and entry as #4540. Feed those exact bytes to both Epsilon compilers. The SHA-256 of `early-input/whole.epsilon` is `8bdbb90999c6b62a04754a3d452966b4903af74179fbc113fdc910a628d27401`. The request builder selects the Delta construction profile.
 
 ```sh
-for rev in early keywords; do
-  cd "$audit/$rev"
-  python3 tests/bootstrap/independent/whole_request.py "$audit/$rev-input" --entry-control
-  tests/bootstrap/linux_x86_64/bootstrap --delta . "$audit/$rev-build" \
-    "$audit/$rev-input/compiler.dcreq"
-  "$audit/$rev-build/successor" < "$audit/early-input/whole.epsilon" > "$audit/$rev.module"
+for revision in early keywords; do
+  cd "$audit/$revision"
+  python3 tests/bootstrap/independent/whole_request.py "$audit/$revision-input" --entry-control
+  tests/bootstrap/linux_x86_64/bootstrap --delta . "$audit/$revision-build" \
+    "$audit/$revision-input/compiler.dcreq"
+  "$audit/$revision-build/successor" < "$audit/early-input/whole.epsilon" > "$audit/$revision.module"
 done
 cmp "$audit/early.module" "$audit/keywords.module"
 sha256sum "$audit/early.module"

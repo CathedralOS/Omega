@@ -46,7 +46,7 @@ body (or a trailing `;` on a bodyless trait requirement) ends the header.
 | Clause | Meaning |
 | --- | --- |
 | `requires` | Precondition the caller must establish. |
-| `ensures` | Postcondition the caller may rely on (`old(x)` reads entry state of `@mutable` inputs). |
+| `ensures` | Postcondition the caller may rely on (`old(parameter)` reads entry state of `@mutable` inputs). |
 | `terminates?` / `terminates by` | Opt out of termination, or name what decreases in a recursive machine. |
 | `reaches`, `crashes?`, `suspends?`, `blocks?` | Service reach and whether the machine may fail or wait ([Ch. 16](chapter_16_errors_traps_failure.md), [18](chapter_18_concurrency.md), [19](chapter_19_capabilities_effects_boundaries.md)). |
 
@@ -89,7 +89,7 @@ machine start() {
 }
 ```
 
-Calls that may wait are marked at the call site: `blocks? Mutex::lock(@mutable m)`
+Calls that may wait are marked at the call site: `blocks? Mutex::lock(@mutable mutex)`
 may block the worker thread, and `suspends? Inbox::take(@mutable inbox)` may park
 the task ([Chapter 18](chapter_18_concurrency.md)).
 
@@ -99,12 +99,12 @@ Omega has no loop statement. A machine repeats by calling itself as its last
 action:
 
 ```omega
-machine countdown(n: u64)
-terminates by n
+machine countdown(remaining: u64)
+terminates by remaining
 {
-    transition n {
+    transition remaining {
         0 -> {},
-        _ -> countdown(n - 1),
+        _ -> countdown(remaining - 1),
     }
 }
 ```

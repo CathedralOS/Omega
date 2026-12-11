@@ -8,8 +8,8 @@ constraints). An implementation is a named record that supplies them.
 ```omega
 public data Card { power: u32; cost: u32; }
 
-public trait Ranked<T> {
-    machine before(card: @T, other: @T) -> bool;
+public trait Ranked<Element> {
+    machine before(item: @Element, other: @Element) -> bool;
 }
 
 public PowerOrder satisfies Ranked<Card> {
@@ -28,7 +28,7 @@ just extra trait parameters, such as `trait WireEncodable<Value, Message>`.
 ## Using an implementation
 
 ```omega
-machine comes_first<T, const Order: Ranked<T>>(left: @T, right: @T) -> bool {
+machine comes_first<Element, const Order: Ranked<Element>>(left: @Element, right: @Element) -> bool {
     Order::before(left, right)
 }
 
@@ -42,16 +42,16 @@ direct call.
 ## Defaults and supertraits
 
 A trait machine with a body is a default; implementations may omit it. A trait
-can require another trait with `: Other<T>` (or `requires Other<T>;`):
+can require another trait with `: Other<Target>` (or `requires Other<Target>;`):
 
 ```omega
-trait Resettable<T> {
-    machine set(counter: @mutable T, value: i32);
-    machine reset(counter: @mutable T) { Resettable::set(counter, 0); }
+trait Resettable<Target> {
+    machine set(counter: @mutable Target, value: i32);
+    machine reset(counter: @mutable Target) { Resettable::set(counter, 0); }
 }
 
-trait ManagedCounter<T>: Resettable<T> {
-    machine increment(counter: @mutable T);
+trait ManagedCounter<Target>: Resettable<Target> {
+    machine increment(counter: @mutable Target);
 }
 ```
 
@@ -71,18 +71,18 @@ public data PlayerMessage {
     #2 health: u32;
 }
 
-trait Codec<T> {
-    machine encode(value: @T, out: @mutable [u8]) -> u64 reaches none;
-    machine decode(input: @[u8], out: @mutable T) -> bool reaches none;
+trait Codec<Value> {
+    machine encode(value: @Value, output: @mutable [u8]) -> u64 reaches none;
+    machine decode(input: @[u8], output: @mutable Value) -> bool reaches none;
 }
 
 WireCodec satisfies Codec<PlayerMessage> {
-    Codec::encode = |lib_a|::encode;
-    Codec::decode = |lib_b|::decode;
+    Codec::encode = |encoder_library|::encode;
+    Codec::decode = |decoder_library|::decode;
 }
 ```
 
-Stable `#N` field and case tags identify members across versions, while the
+Stable `#<id>` field and case tags identify members across versions, while the
 chosen codec defines the byte layout and compatibility rules. See
 [codecs](../spec/layouts/codecs.md).
 
@@ -99,8 +99,8 @@ See [component publication](../spec/build/component_publication.md).
 A trait can require an operator so generic code can write `<` directly:
 
 ```omega
-trait Ordered<T> {
-    machine < before(left: T, right: T) -> bool;
+trait Ordered<Element> {
+    machine < before(left: Element, right: Element) -> bool;
 }
 
 Ascending satisfies Ordered<Card> {
@@ -127,16 +127,16 @@ When a generic asks for a single trait requirement, matching the signature is
 not enough—the machine must be explicitly bound with `satisfies`:
 
 ```omega
-trait Tidy<T> { machine clear(item: @mutable T); }
-machine tidy<T, const F: Tidy<T>::clear>(item: @mutable T) { F(item); }
+trait Tidy<Target> { machine clear(item: @mutable Target); }
+machine tidy<Target, const Action: Tidy<Target>::clear>(item: @mutable Target) { Action(item); }
 
 machine zero(item: @mutable u32) { item = 0; }                       // unbound
 machine wipe(item: @mutable u32) satisfies Tidy<u32>::clear { ... }  // bound at declaration
 const zero_tidy = (zero satisfies Tidy<u32>::clear);                 // bound by expression
 
-tidy::<u32, wipe>(@mutable x);       // accepted
-tidy::<u32, zero_tidy>(@mutable x);  // accepted
-tidy::<u32, zero>(@mutable x);       // Rejected: zero is not bound.
+tidy::<u32, wipe>(@mutable counter);       // accepted
+tidy::<u32, zero_tidy>(@mutable counter);  // accepted
+tidy::<u32, zero>(@mutable counter);       // Rejected: zero is not bound.
 ```
 
 See [binding](../spec/language/conformances.md#binding-a-machine-to-a-requirement).
@@ -152,12 +152,12 @@ Because `Codec` above writes `reaches none`, the same trait works both
 statically and dynamically:
 
 ```omega
-machine save_static<T, const Format: Codec<T>>(value: @T, out: @mutable [u8]) -> u64 {
-    Format::encode(value, out)      // direct call
+machine save_static<Value, const Format: Codec<Value>>(value: @Value, output: @mutable [u8]) -> u64 {
+    Format::encode(value, output)      // direct call
 }
 
-machine save_dynamic<T>(format: @Codec<T>, value: @T, out: @mutable [u8]) -> u64 {
-    (format.encode)(value, out)     // indirect call through record
+machine save_dynamic<Value>(format: @Codec<Value>, value: @Value, output: @mutable [u8]) -> u64 {
+    (format.encode)(value, output)     // indirect call through record
 }
 ```
 
@@ -168,20 +168,20 @@ and [Chapter 19](chapter_19_capabilities_effects_boundaries.md).
 
 ### Different state types in one container
 
-A `some S` parameter lets each element pair its own state type with a matching
+A `some State` parameter lets each element pair its own state type with a matching
 machine, replacing trait objects and closures:
 
 ```omega
-data ReadInto<S> = machine(state: @mutable S, output: @mutable [u8]) -> u64
+data ReadInto<State> = machine(state: @mutable State, output: @mutable [u8]) -> u64
     requires output.length > 0
     reaches none;
 
-data Reader<'a, some S> {
-    state: @'a mutable S;
-    read: ReadInto<S>;
+data Reader<'state, some State> {
+    state: @'state mutable State;
+    read: ReadInto<State>;
 }
 
-machine read_one(reader: @mutable Reader<some S>, output: @mutable [u8]) -> u64
+machine read_one(reader: @mutable Reader<some State>, output: @mutable [u8]) -> u64
 requires output.length > 0
 {
     (reader.read)(reader.state, output)
@@ -193,7 +193,7 @@ mutable readers: [Reader; 2] = [
 ];
 ```
 
-Each entry must pair a state with a machine for that same `S`. See
+Each entry must pair a state with a machine for that same `State`. See
 [some packages](../spec/language/some_packages.md).
 
 ## Narrowing a trait
@@ -202,12 +202,12 @@ A transparent refinement tightens an existing trait's contract without creating
 a new trait to implement:
 
 ```omega
-public trait LocalLogger<T> = Logger<T> {
+public trait LocalLogger<Target> = Logger<Target> {
     machine * reaches none suspends false blocks false;
 }
 ```
 
-Any `Logger<L>` implementation whose contract fits `LocalLogger<L>` is accepted
+Any `Logger<Target>` implementation whose contract fits `LocalLogger<Target>` is accepted
 directly.
 
 ## Synthesized core traits
@@ -216,7 +216,7 @@ Request field-by-field equality on a record or payload-bearing sum with an
 empty implementation of Core's `Equatable`:
 
 ```omega
-data Point { x: i32; y: i32; }
+data Point { x_coordinate: i32; y_coordinate: i32; }
 StructuralEquality satisfies Equatable<Point> { }
 ```
 

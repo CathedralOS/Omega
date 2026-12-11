@@ -695,10 +695,10 @@ PYTHONPATH=tests/bootstrap python3 - "$work" <<'PYTEST'
 from pathlib import Path
 import sys
 from conformance.vectors import epsilon_program_cases
-w = Path(sys.argv[1])
-_, source, _, _ = next(c for c in epsilon_program_cases() if c[0] == "stdin")
-(w / "echo.epsilon").write_bytes(source)
-(w / "stdin").write_bytes(b"Z" + bytes(4886384 - 52 - len(source) - 1))
+work_directory = Path(sys.argv[1])
+_, source, _, _ = next(case_entry for case_entry in epsilon_program_cases() if case_entry[0] == "stdin")
+(work_directory / "echo.epsilon").write_bytes(source)
+(work_directory / "stdin").write_bytes(b"Z" + bytes(4886384 - 52 - len(source) - 1))
 PYTEST
 for delta in alpha native; do
   python3 tests/bootstrap/route.py "$work/$delta" --gamma native --delta "$delta" \

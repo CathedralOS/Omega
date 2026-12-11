@@ -94,24 +94,24 @@ Zone (flat N × N array of i64 in ScratchArena):
    - Give each entry `ValId` the full range of its `TypeId` (`u32` → `[0, 4_294_967_295]`).
    - Assume the machine's `requires` clauses into `Interval[]` and `Zone[]`.
 2. **Walk `Insts[]` linearly inside each reachable `Block`:**
-   - **`Read(place)` → `Val[v]`:**
+   - **`Read(place)` → `Val[value_id]`:**
      - Engine A: check that `place` is `Live` with no conflicting `WriteOnly` or exclusive loan.
      - Engine B: copy `Interval` from `PlaceState[place].current_val` if known, else seed from `place.type_id`.
-   - **`Store(place, val)`:**
+   - **`Store(place, value)`:**
      - Engine A: check that `place` is mutable and has **zero** active loans (`loan_bits == 0` on `place`, its ancestors, and its descendants).
-     - Engine B: set `PlaceState[place].current_val = val`. Clear `current_val` on ancestors (`p`), keeping sibling fields (`p.b`) intact.
-   - **`Add[Trapping](v1, v2)` → `Val[v3]`:**
-     - Engine B: compute exact sum bounds `[lo1 + lo2, hi1 + hi2]`.
-     - Prove `lo1 + lo2 >= type.min` and `hi1 + hi2 <= type.max`, or **Reject (`ArithmeticOverflow`, `inst.src_tok`)**.
-   - **`IndexProj(slice, idx)`:**
-     - Engine B: prove `Interval[idx].lo >= 0` and `Zone[idx, slice_len] <= -1`, or **Reject (`IndexOutOfBounds`, `inst.src_tok`)**.
-   - **`Call(callee, args)`:**
-     - Engine A: reject overlapping exclusive borrows among `args`; invalidate only `callee`'s published write frame under each `@mutable` arg.
-     - Engine B: prove each `requires` clause of `callee` against `args`, then assume `callee`'s `ensures` clauses on the result `ValId`.
-   - **`Branch(cond, true_blk, false_blk)`:**
-     - Copy `Interval[]` and `Zone[]` to `true_blk` (tightened by `cond == true`) and `false_blk` (tightened by `cond == false`). At joins, take the conservative hull (`min(lo)`, `max(hi)`, `max(zone[i,j])`).
-   - **`Return(val)`:**
-     - Engine A: verify no loan of local storage escapes in `val`, and every linear value was consumed or dropped.
+     - Engine B: set `PlaceState[place].current_val = value`. Clear `current_val` on ancestors (`pair`), keeping sibling fields (`pair.second`) intact.
+   - **`Add[Trapping](left_val, right_val)` → `Val[sum_val]`:**
+     - Engine B: compute exact sum bounds `[left_min + right_min, left_max + right_max]`.
+     - Prove `left_min + right_min >= type.min` and `left_max + right_max <= type.max`, or **Reject (`ArithmeticOverflow`, `inst.src_tok`)**.
+   - **`IndexProj(slice, element_index)`:**
+     - Engine B: prove `Interval[element_index].lo >= 0` and `Zone[element_index, slice_len] <= -1`, or **Reject (`IndexOutOfBounds`, `inst.src_tok`)**.
+   - **`Call(callee, arguments)`:**
+     - Engine A: reject overlapping exclusive borrows among `arguments`; invalidate only `callee`'s published write frame under each `@mutable` argument.
+     - Engine B: prove each `requires` clause of `callee` against `arguments`, then assume `callee`'s `ensures` clauses on the result `ValId`.
+   - **`Branch(condition, true_block, false_block)`:**
+     - Copy `Interval[]` and `Zone[]` to `true_block` (tightened by `condition == true`) and `false_block` (tightened by `condition == false`). At joins, take the conservative hull (`min(lower)`, `max(upper)`, `max(zone[row, column])`).
+   - **`Return(value)`:**
+     - Engine A: verify no loan of local storage escapes in `value`, and every linear value was consumed or dropped.
      - Engine B: prove every `ensures` postcondition of the current machine.
 
 ## Cross-Machine Rules & Full-Spec Proof Kernel (From MARK II Audit)
@@ -128,7 +128,7 @@ and B:
      writes one 64-byte `MachineSummary` per machine into `ProgramArena`.
      Callers read only that summary, never the callee's body.
 2. **Mathematical Stratum & Proof Kernel (Full MARK III `omega1` Only):**
-   - Self-referential math data (`Nat`, `Seq<T>`, indexed families like
+   - Self-referential math data (`Nat`, `Seq<Element>`, indexed families like
      `Vector<Length, Total>`, and quotients `Rep % rel`) have no runtime
      storage and never reach Pass 4 emission.
    - Full MARK III (`omega1`) checks their laws by induction and rewriting in
@@ -140,12 +140,12 @@ and B:
 ## Positive / Negative Twin: `add_pair`
 
 - **Negative twin (no `requires`):**
-  - `Val[1]` (`p.a`) has `Interval = [0, 4_294_967_295]`.
-  - `Val[2]` (`p.b`) has `Interval = [0, 4_294_967_295]`.
-  - At `Inst[3]: Add[Trap](Val[1], Val[2])`: `hi1 + hi2 = 8_589_934_590 > 4_294_967_295` → **REJECTED at `tok=4` (`+`)**.
-- **Positive twin (`requires p.a <= 1000, p.b <= 1000`):**
+  - `Val[1]` (`pair.first`) has `Interval = [0, 4_294_967_295]`.
+  - `Val[2]` (`pair.second`) has `Interval = [0, 4_294_967_295]`.
+  - At `Inst[3]: Add[Trap](Val[1], Val[2])`: `left_max + right_max = 8_589_934_590 > 4_294_967_295` → **REJECTED at `tok=4` (`+`)**.
+- **Positive twin (`requires pair.first <= 1000, pair.second <= 1000`):**
   - Entry `requires` tightens `Val[1]` → `[0, 1000]` and `Val[2]` → `[0, 1000]`.
-  - At `Inst[3]: Add[Trap](Val[1], Val[2])`: `hi1 + hi2 = 2000 <= 4_294_967_295` → **PROVED**. `Val[3]` gets `Interval = [0, 2000]`.
+  - At `Inst[3]: Add[Trap](Val[1], Val[2])`: `left_max + right_max = 2000 <= 4_294_967_295` → **PROVED**. `Val[3]` gets `Interval = [0, 2000]`.
   - `Inst[4]: Return(Val[3])` → **`Verdict::Ok`** → proceed to Pass 4.
 
 ## Profiling & Testing Hook for Pass 3

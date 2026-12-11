@@ -10,7 +10,7 @@
   - Component cohorts with monotonic attenuation; linear W^X executable install; macOS GUI `.app/Contents/Info.plist` + `CS_CodeDirectory` ID matching.
   - Launch delegation, 16-bit `PhysicalAuthorityClass` containment, `Network` + 5 child services, `scoped_execution` (`RequiredOutput`, `artifact_only`), `configuration` (`index_expansion_terms`, 64 KiB ELF `PT_LOAD`, `PT_INTERP`), OCREQ v1 / OCOUT framing, empty-default `optimizations` with `--disable-optimization` rollback, pre-opt `behavior_exclusions`, `boundary_shapes`.
 - **Advanced Proofs & Terminal Psi (`source/subsystems/compiler/{foundation,source-to-psi}/` + `source/subsystems/interpreter/psi_wire.omg`):**
-  - Quotients (`data Q = C % rel requires rel satisfies MereEquivalence<C, rel> as Impl;`), opacity, `Quotient::lift`/`define`, `DecidesEquivalence`.
+  - Quotients (`data QuotientType = Carrier % relation requires relation satisfies MereEquivalence<Carrier, relation> as Impl;`), opacity, `Quotient::lift`/`define`, `DecidesEquivalence`.
   - `ProofRuleFoundation` classicality audit (zero `Classical` rules; provisional tags `28..32`, marker `9`) and scoped constructive contradiction elimination.
   - Kernel metatheory: prefix-checked signatures, budgeted conversion (`StepCeiling -> Incomplete`), strict positivity, stored-syntax assumption closure.
   - `psi-execution-admission` (`TrustedArtifact` / `UntrustedArtifact` / `Inspection`), pre-opt history, and `structural_predicates` canonical `Equatable` expansion.

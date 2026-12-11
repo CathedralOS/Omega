@@ -8,11 +8,11 @@ valid checkers could disagree on the same program. The spec now fixes a floor
 every checker must discharge on its own:
 
 ```omega
-machine get(items: @[u8], i: u64, n: u64) -> u8
-requires i < n
-requires n <= items.length
+machine get(items: @[u8], index: u64, limit: u64) -> u8
+requires index < limit
+requires limit <= items.length
 {
-    items[i]             // order reasoning: i < n <= items.length
+    items[index]         // order reasoning: index < limit <= items.length
 }
 
 machine area(count: u32, size: u32) -> u32
@@ -22,11 +22,11 @@ requires size <= 1000
     count * size         // range propagation: at most 1,000,000
 }
 
-machine halves(i: u64, j: u64, n: u64) -> bool
-requires 2 * i <= n
-requires n <= 2 * j
+machine halves(lower: u64, upper: u64, total: u64) -> bool
+requires 2 * lower <= total
+requires total <= 2 * upper
 {
-    i <= j               // true, but outside the floor: cite a lemma
+    lower <= upper       // true, but outside the floor: cite a lemma
 }
 ```
 
@@ -74,7 +74,7 @@ this decision aligns them.
 
 Full linear integer arithmetic was the alternative, but it misses nonlinear
 products like `count * size` and needs linear combination and rounding steps
-(`2 * i <= n` and `n <= 2 * j` implying `i <= j`) that no kernel rule currently
+(`2 * lower <= total` and `total <= 2 * upper` implying `lower <= upper`) that no kernel rule currently
 expresses.
 
 ## Work
@@ -94,7 +94,7 @@ expresses.
 
 - A must-accept corpus passes on both checkers in native and interpreted tests
   with no cited lemmas: transitivity chains of length 2, 8, and 64; equality
-  substitution through a projection; `a < b` used as `a + 1 <= b`; mixed signed
+  substitution through a projection; `left < right` used as `left + 1 <= right`; mixed signed
   and unsigned subjects; add, subtract, multiply, shift, and cast
   representability from operand ranges; nonzero divisor from a range; and case
   splits over two-arm and three-arm premises.

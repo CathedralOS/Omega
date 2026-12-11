@@ -98,16 +98,16 @@ Fixup (16 bytes — flat array in ScratchArena for intra-machine branches,
         `MachineSummary.frame_bytes` across the handler's call closure fits its
         supplied stack view.
 
-## Concrete Byte Output: `add_pair(p: @Pair) -> u32` (Proved Safe!)
+## Concrete Byte Output: `add_pair(pair: @Pair) -> u32` (Proved Safe!)
 
-Because Pass 3 proved `p.a + p.b <= u32::MAX`, Pass 4 emits **8 bytes** of
+Because Pass 3 proved `pair.first + pair.second <= u32::MAX`, Pass 4 emits **8 bytes** of
 branchless x86-64 code:
 
 ```text
-Inst[1]: Val[1] = Read(Place[2] p.a)        →  8B 07        mov eax, [rdi + 0]
-Inst[2]: Val[2] = Read(Place[3] p.b)        →  8B 4F 04     mov ecx, [rdi + 4]
-Inst[3]: Val[3] = Add[Trap](Val[1], Val[2]) →  01 C8        add eax, ecx     (0 overflow branch!)
-Inst[4]: Return(Val[3])                     →  C3           ret
+Inst[1]: Val[1] = Read(Place[2] pair.first)   →  8B 07        mov eax, [rdi + 0]
+Inst[2]: Val[2] = Read(Place[3] pair.second)  →  8B 4F 04     mov ecx, [rdi + 4]
+Inst[3]: Val[3] = Add[Trap](Val[1], Val[2])   →  01 C8        add eax, ecx     (0 overflow branch!)
+Inst[4]: Return(Val[3])                       →  C3           ret
 ```
 
 Total output for `add_pair`: **8 bytes (`8B 07 8B 4F 04 01 C8 C3`)**. Pass 4

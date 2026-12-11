@@ -85,7 +85,7 @@ flowchart LR
 ```text
 ┌──────────────────────────────────────────────────────────────────────┐
 │ PROGRAM ARENA  (grows linearly, read-only once Pass 1 finishes)      │
-│ [Source Bytes] [Decls: Decl[N]] [Types: Type[M]] [Fields: Field[K]]  │
+│ [Source Bytes] [Decls: Decl[DECL_COUNT]] [Types: Type[TYPE_COUNT]] [Fields: Field[FIELD_COUNT]] │
 └──────────────────────────────────────────────────────────────────────┘
         │ (read-only)                                        ▲
         ▼                                                    │ (append bytes)
@@ -148,13 +148,13 @@ warnings):
   escapes, nested block comments up to depth 64, `<<`/`>>`, `match`, `const`.
 - **Layer 2 (`arena/program.omg`, `pass1_index/index.omg`):** Multi-file
   `SourceFile[]` indexing (`scan_file_append`), `use ... as alias`, `const`,
-  `data` layouts, `machine` headers with `@T`/`@mutable T` params, `requires`
+  `data` layouts, `machine` headers with `@Value`/`@mutable Value` params, `requires`
   clauses, and nested `machine` declarations (`parent_decl`).
 - **Layer 3 (`arena/flat_ir.omg`, `pass2_lower/lower.omg`):** Per-machine
   `FlatIR` lowering with `|alias|::name` visibility checks, nested machine
   scoping, `transition` CFG, value `match` (`OP_SELECT`), `data` records and
   field projections, `@`/`@mutable` borrows and dereferenced field access, ZII
-  fixed arrays `[T; N]`, `u8`/`u16`/`u32`/`u64`/`bool`, `*`/`/`/`%`/`&`/`|`/
+  fixed arrays `[Element; COUNT]`, `u8`/`u16`/`u32`/`u64`/`bool`, `*`/`/`/`%`/`&`/`|`/
   `<<`/`>>`/`!`/`&&`/`||`, and `as` casts.
 - **Layer 4 (`pass3_check/check.omg`):** Fail-closed lowered-form checker
   (Engine A field-sensitive storage liveness, Engine B interval arithmetic and

@@ -215,13 +215,13 @@ Assembly machines use ordinary type, value, const, static-machine, and named
 implementation binders. Nested declarations inherit enclosing static
 applications rather than forming runtime closures. Every specialization must
 justify its instructions, operand widths, layouts, multiplicity, and target
-features; equal byte size never authorizes copying or relocating arbitrary `T`.
+features; equal byte size never authorizes copying or relocating arbitrary `Value`.
 An assembly machine satisfies a generic machine parameter under the same
 contract as an ordinary machine, so library iterators need no asm-only variants.
 Composition neither injects source instructions nor guarantees inlining or
 unrolling.
 
-Ordinary `@[T]` and `@mutable [T]` parameters keep their length, backing,
+Ordinary `@[Element]` and `@mutable [Element]` parameters keep their length, backing,
 lifetime, and access obligations in assembly. Native boundary policies must
 explicitly admit their foreign shape or use a checked pointer/length adapter;
 that ABI limit never forbids slices under Omega's internal convention.

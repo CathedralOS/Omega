@@ -137,9 +137,9 @@ Block (16 bytes — 4 per cache line):
 ## Why This Representation Makes Pass 3 (Checking) Simple
 
 1. **Fixed evaluation order.** `Insts[]` is a linear sequence. In
-   `a[i] = f(@mutable i)`, `IndexProj` captures `i`'s `ValId` *before* `f` runs,
+   `elements[entry_index] = update(@mutable entry_index)`, `IndexProj` captures `entry_index`'s `ValId` *before* `update` runs,
    so Pass 3 never reconstructs evaluation order from an AST.
-2. **Separate storage (`PlaceId`) and values (`ValId`).** Reading `p.a` creates
+2. **Separate storage (`PlaceId`) and values (`ValId`).** Reading `pair.first` creates
    `Val[1] = Read(Place[2])`. A later write to `Place[2]` changes what
    `Place[2]` holds without changing `Val[1]`, giving snapshots for free.
 3. **Exact source locations on every `Inst`.** Each `Inst` stores its `src_tok`
@@ -149,16 +149,16 @@ Block (16 bytes — 4 per cache line):
    and lowering walks `ScratchAST` linearly. Call-stack depth stays O(1), which
    matters on bootstrap hosts with small stacks.
 
-## Concrete Trace: `add_pair(p: Pair) -> u32 { p.a + p.b }`
+## Concrete Trace: `add_pair(pair: Pair) -> u32 { pair.first + pair.second }`
 
-- **Input:** `Decl[2].body_span = {82, 17}` (`{ p.a + p.b }`), `Param[1] = p: Type[2] (Pair)`.
+- **Input:** `Decl[2].body_span = {82, 17}` (`{ pair.first + pair.second }`), `Param[1] = pair: Type[2] (Pair)`.
 - **Places created:**
-  - `Place[1]` = `Param(0)` (`p`, `Type[2] Pair`)
-  - `Place[2]` = `FieldProj(base=Place[1], field=0)` (`p.a`, `Type[1] u32`)
-  - `Place[3]` = `FieldProj(base=Place[1], field=1)` (`p.b`, `Type[1] u32`)
+  - `Place[1]` = `Param(0)` (`pair`, `Type[2] Pair`)
+  - `Place[2]` = `FieldProj(base=Place[1], field=0)` (`pair.first`, `Type[1] u32`)
+  - `Place[3]` = `FieldProj(base=Place[1], field=1)` (`pair.second`, `Type[1] u32`)
 - **Instructions emitted into `Block[1]`:**
-  1. `Inst[1]`: `Val[1] = Read(Place[2])` (`p.a`, `u32`)
-  2. `Inst[2]`: `Val[2] = Read(Place[3])` (`p.b`, `u32`)
+  1. `Inst[1]`: `Val[1] = Read(Place[2])` (`pair.first`, `u32`)
+  2. `Inst[2]`: `Val[2] = Read(Place[3])` (`pair.second`, `u32`)
   3. `Inst[3]`: `Val[3] = Add[Trapping](Val[1], Val[2])` (`u32`) — tells Pass 3 to prove `Val[1] + Val[2] <= u32::MAX`.
   4. `Inst[4]`: `Return(Val[3])`
 - **Total `ScratchArena` used:** ~760 bytes (~2.3% of L1d cache).

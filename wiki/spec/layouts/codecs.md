@@ -11,7 +11,7 @@ explicitly selected implementations. Core or system may ship a C policy, while
 protobuf and other formats can live in third-party packages; none of their names
 are compiler built-ins. Fixed-memory layout and variable-length wire encoding
 have different capabilities even when both expose a library family such as
-`CLayout<T>` or `ProtoLayout<T>`.
+`CLayout<Value>` or `ProtoLayout<Value>`.
 
 ## Representation conversions
 
@@ -19,7 +19,7 @@ The standard trait `TryFrom<Source, Destination, Error>` defines a checked
 conversion returning `Result<Destination, Error>`. Both endpoints are explicit
 complete types—there is no implicit `Self`, data subject, or visible-implementation
 search. Full-conversion families provide selected conversions to and from their
-semantic type `T` under stated resource and value preconditions. To/Into helpers
+semantic type `Value` under stated resource and value preconditions. To/Into helpers
 delegate to that same selected implementation instead of defining a competing
 map.
 
@@ -61,8 +61,8 @@ actual capabilities without claiming full bidirectional conversion.
 A representation author writes generic reading/materialization and
 writing/encoding rules once. [Typed reflection](../language/reflection.md) and
 ordinary specialization elaborate the authorized fields, active cases, and
-callbacks for each supported `T`. Cross-representation adapters compose through
-semantic `T` rather than needing a separate adapter per pair. Optimizers may
+callbacks for each supported `Value`. Cross-representation adapters compose through
+semantic `Value` rather than needing a separate adapter per pair. Optimizers may
 drop intermediate storage only while preserving behavior, custody, effects, and
 failure contracts. The compiler rejects unsupported members with the exact field
 or case and missing operation; it never skips a member silently. Semantic field
@@ -71,7 +71,7 @@ selected rules. Generated source text, macros, format-specific derive
 operations, and spelling-based proof rules are not the mechanism, and
 specialization alone creates no new trust class.
 
-Raw bytes are not an established `T`. A carrier's physical geometry and its
+Raw bytes are not an established `Value`. A carrier's physical geometry and its
 value-validity facts are separate; checked construction or conversion
 establishes validity before any API relies on it. Exclusive byte writes and
 deferred establishment follow the existing invariant-window and restoration
@@ -141,7 +141,7 @@ round-trip law does not imply compatibility.
 
 ## Presence and representation
 
-A missing required field is invalid. An omitted `Optional<T>` field decodes as
+A missing required field is invalid. An omitted `Optional<Value>` field decodes as
 `None`; omission is its canonical encoding, while `Some(value)` encodes the
 field and value. A new required semantic value needs an authored migration, not
 an implicit wire default. Exact arrays hold their exact declared count;
@@ -152,7 +152,7 @@ Home-layout facts define case encodings and the meaning of zero storage; under
 [home-layout realization](plans.md#home-layout-realization), case identity need
 not occupy a separate discriminant. Stable case identities do not choose those
 encodings. A representation-sensitive API states the relationship it needs as an
-ordinary checked obligation. The `Optional<T>` home-representation rule that
+ordinary checked obligation. The `Optional<Value>` home-representation rule that
 zero means `None` is separate from the codec's omission rule. The compiler
 rejects a layout that violates an authored representation obligation where that
 obligation is declared.
@@ -163,12 +163,12 @@ obligation is declared.
 fields or cases. `ProjectingDecode<Policy, Value>` validates known members and
 drops unknown ones. `PreservingDecode<Policy, Value>` keeps unknown members for
 relay. These are distinct normalized traits, not an unrecorded decoder option.
-`DecodeResult<T>` is the fail-closed result sum; preserving decode returns
-`DecodeResult<Relayed<T>>`.
+`DecodeResult<Value>` is the fail-closed result sum; preserving decode returns
+`DecodeResult<Relayed<Value>>`.
 
-`Relayed<T>` separates its validated value from an `OpaqueWireRemainder` binding
+`Relayed<Value>` separates its validated value from an `OpaqueWireRemainder` binding
 the producing codec identity and a codec-private envelope holding the exact
-unknown-member bytes and their relay-ordering sidecar. Facts about `T` describe
+unknown-member bytes and their relay-ordering sidecar. Facts about `Value` describe
 only the known validated value. Opaque means uninterpreted, not confidential or
 unforgeable. A zero-copy remainder or decoded view keeps a loan on the input
 buffer; an owned copy carries explicit allocation and resource obligations.

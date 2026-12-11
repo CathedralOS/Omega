@@ -360,9 +360,9 @@ array vs. view indexing, slice bounds, `.len`, `self` receiver binding, grouped
 data/`Console` receiver calls, field fallback, field/method call selection,
 static-machine rejection, receiver place checks, unknown members, and chained
 resultless/`never` receivers. Array-view tests add place-valued arrays,
-`array[i()].as_slice`, view `.as_slice` (`TypeMismatch`), non-place array
+`array[select_index()].as_slice`, view `.as_slice` (`TypeMismatch`), non-place array
 (`InvalidPlace`), `array.as_slice()` (`TypeMismatch`), record field `as_slice`,
-and `f().as_slice = x` reporting only the inner `InvalidPlace`. Constructor vs.
+and `compute().as_slice = value` reporting only the inner `InvalidPlace`. Constructor vs.
 method tests cover nullary/payload cases, same-name case/method and
 field/method, unqualified `&`, explicit `()`, and static receiver rejection.
 Transition tests add bare zero-arg state, bare parameterized state, bare

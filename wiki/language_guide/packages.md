@@ -29,8 +29,8 @@ machine build(plan: @mutable BuildPlan) {
 ```
 
 Names use lowercase underscore-separated words and double as the default import
-alias (override with `--as`). In `use {geometry}/math/vector.omg as vec;`,
-`geometry` names the registered dependency and `vec` names that file locally
+alias (override with `--as`). In `use {geometry}/math/vector.omg as geometry_vector;`,
+`geometry` names the registered dependency and `geometry_vector` names that file locally
 ([Chapter 15](chapter_15_modules_imports_visibility.md#build-helpers),
 [build declarations](../spec/build/declarations.md)).
 
@@ -238,18 +238,18 @@ editor selects its default `Console` provider, a plugin exports its own:
 
 ```omega
 // editor/build.omg
-Build::select_provider::<Console, TerminalConsole>(b);
+Build::select_provider::<Console, TerminalConsole>(plan);
 
 // quiet/build.omg
-Build::export_provider::<Console, QuietConsole>(b);
+Build::export_provider::<Console, QuietConsole>(plan);
 ```
 
 At runtime, the editor holds a loaded `Provider<Console>` as ordinary owned
 data and borrows its operations with `Provider::get`:
 
 ```omega
-let ops: @Console = Provider::get(@preview);
-ops.write_line("preview");        // calls the loaded plugin export
+let operations: @Console = Provider::get(@preview);
+operations.write_line("preview"); // calls the loaded plugin export
 Console::write_line("editor");    // calls the Build-selected terminal
 ```
 

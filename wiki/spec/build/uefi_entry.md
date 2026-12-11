@@ -58,7 +58,7 @@ The minimal physical arrival contract delivers:
 - a linear `EfiBootSession in Active` holding the opaque `EFI_HANDLE` (`RCX`);
 - a shared borrow `@EfiSystemTable in FirmwareArrival` (`RDX`), whose embedded
   pointer fields (`boot_services`, `console_out`, `runtime_services`,
-  `configuration_table`, etc.) stay inert `address`/`Ptr<T>` values rather than
+  `configuration_table`, etc.) stay inert `address`/`Ptr<Value>` values rather than
   assumed non-null borrows; and
 - a return value `EfiReturn in PreExitReturn` (`RAX`), produced only by
   consuming `EfiBootSession in Active` before any `ExitBootServices` attempt.
@@ -90,7 +90,7 @@ The physical entry contract establishes `EfiBootSession::Active` and
 `EfiSystemTable::FirmwareArrival` via `Issuance::Only` in their `AccessPlan`, so
 ordinary code cannot forge either domain by matching field values. Loaders and
 adapters delegate firmware authority to subsystems by lending
-`@'p EfiBootSession in Active` (or a qualified handle/table view tied to `'p`).
+`@'session EfiBootSession in Active` (or a qualified handle/table view tied to `'session`).
 The target package owns minimal physical arrival types and phase-transitioning
 Boot Services contracts (`return_to_firmware`, `ExitBootServices`, and the
 `ExitRetry`-permitted Memory Allocation Services). Session transitions must be
@@ -100,7 +100,7 @@ private to the owning session-transition boundary (or consumes the exact linear
 can invoke `ExitBootServices` while leaving `EfiBootSession in Active` live.
 Ordinary packages define additional UEFI protocols (`SimpleTextOutput`,
 `LoadedImage`, `GraphicsOutput`, `SimpleFileSystem`, `AcpiTable`, etc.) as
-Build-admitted boundary traits gated on `@'p EfiBootSession in Active`, using
+Build-admitted boundary traits gated on `@'session EfiBootSession in Active`, using
 [function-table bindings](foreign_bindings.md#function-table-bindings) and
 [freestanding table views](foreign_storage.md#freestanding-table-views).
 Allocating or freeing pages, reading the memory map, and exiting Boot Services
@@ -158,7 +158,7 @@ bound to `uefi_x86_64::PhysicalEntry` follows three linear session phases (UEFI
 
 | Phase | Linear state | Permitted operations |
 | --- | --- | --- |
-| Pre-exit | `EfiBootSession in Active` | Full Boot Services and boot-phase protocols borrowing `@'p EfiBootSession in Active`, pre-exit firmware return (`return_to_firmware` → `EfiReturn in PreExitReturn`), or the first `ExitBootServices` attempt. |
+| Pre-exit | `EfiBootSession in Active` | Full Boot Services and boot-phase protocols borrowing `@'session EfiBootSession in Active`, pre-exit firmware return (`return_to_firmware` → `EfiReturn in PreExitReturn`), or the first `ExitBootServices` attempt. |
 | Stale-key retry | `EfiBootSession in ExitRetry` | Entered when `ExitBootServices` fails (for example, stale map key). Because firmware may already have partially shut down other services, only UEFI Memory Allocation Services (`GetMemoryMap`, `AllocatePages`, `FreePages`, `AllocatePool`, `FreePool`) and retry `ExitBootServices` are legal—never arbitrary Boot Services or `return_to_firmware`. Exhausting retries or hitting an unrecoverable error halts, resets, or aborts (under `terminates?`). |
 | Post-exit | `BootServicesExited in Exited` | Boot Services are permanently consumed; neither Boot Services calls nor `return_to_firmware` compile. The loader establishes its storage grants and enters its kernel directly with typed arguments. |
 

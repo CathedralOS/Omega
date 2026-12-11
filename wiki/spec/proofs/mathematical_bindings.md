@@ -35,18 +35,18 @@ the local alias name. Same-named declarations in local code or other packages
 keep their ordinary meaning, and these names remain normal identifiers. Only an
 explicit import exposes these core declarations to another file.
 
-The sealed core declaration `|proof|::Identity::<T>(left, right)` exposes
+The sealed core declaration `|proof|::Identity::<Carrier>(left, right)` exposes
 proof-relevant identity, checked by the `Id` formation rules for its type,
 universe, and subjects. It neither returns an executable Boolean, assumes its
 own proof, nor introduces arbitrary proposition-returning machines. Value `==`
 keeps ordinary operator selection in facts; see
 [data identity in facts](contracts.md#data-identity-in-facts).
 
-For `S : |proof|::Strict<u>`, `|proof|::Box<S>` forms a type in
-`|proof|::Type<u>`. The kernel's `BoxIntro` rule wraps evidence of `S` into a
+For `Proposition : |proof|::Strict<level>`, `|proof|::Box<Proposition>` forms a type in
+`|proof|::Type<level>`. The kernel's `BoxIntro` rule wraps evidence of `Proposition` into a
 box, and `BoxElim` opens the box in a dependent proof targeting either `Type` or
-`Strict`, passing the wrapped proof to the elimination body. When `S` is
-`|proof|::Squash<W>`, opening the box yields `|proof|::Squash<W>`, which still
+`Strict`, passing the wrapped proof to the elimination body. When `Proposition` is
+`|proof|::Squash<Witness>`, opening the box yields `|proof|::Squash<Witness>`, which still
 obeys ordinary squash elimination. See [the kernel rules](kernel_metatheory.md)
 and their use in [set quotients](quotients.md#set-quotient-foundation).
 
@@ -56,11 +56,11 @@ Compiler-known core names expose the universe hierarchy without reserving sort
 keywords:
 
 ```text
-u: |proof|::Level                    universe-level binder
-A: |proof|::Type<u>                  mathematical type
-P: A -> |proof|::Strict<v>           predicate
-F: A -> |proof|::Type<v>             dependent family of types
-f: (value: A) -> F(value)            dependent mathematical function
+domain_level: |proof|::Level                         universe-level binder
+Domain: |proof|::Type<domain_level>                  mathematical type
+Predicate: Domain -> |proof|::Strict<target_level>   predicate
+Family: Domain -> |proof|::Type<target_level>        dependent family of types
+function: (value: Domain) -> Family(value)           dependent mathematical function
 ```
 
 `|proof|::Level` is the checked universe-binder kind—not a runtime integer
@@ -75,15 +75,15 @@ elimination follow the foundation, separate from `[erased]`, multiplicity, and
 runtime representation.
 
 In the notation above, arrows represent dependent Π-types (this notation is not
-an inline function-type spelling for an Omega generic argument). `A -> B`
+an inline function-type spelling for an Omega generic argument). `Domain -> Codomain`
 abbreviates a non-dependent Π. Arrows associate to the right, and a named domain
 binder scopes over its codomain, never over earlier parameters. A type family
-`A -> |proof|::Type<v>` needs no dependent arrow itself; applying that family in
+`Domain -> |proof|::Type<target_level>` needs no dependent arrow itself; applying that family in
 a function's result type does.
 
 In proofs, a well-formed mathematical function type can instantiate a generic
 type parameter at its checked universe level. For a Cauchy sequence's field
-`state: S`, a theorem may supply a function from natural numbers to rationals;
+`state: State`, a theorem may supply a function from natural numbers to rationals;
 projecting `state` recovers that function, and the named sampler can apply it to
 an index. Any runtime use still requires a checked realization.
 
@@ -107,10 +107,10 @@ machine locals.
 let greater_than(limit: i32, value: i32): |proof|::Strict<0> =
     value > limit;
 
-let compose<u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
-            A: |proof|::Type<u>, B: |proof|::Type<v>, C: |proof|::Type<w>>(
-    f: B -> C, g: A -> B, value: A
-): C = f(g(value));
+let compose<input_level: |proof|::Level, middle_level: |proof|::Level, output_level: |proof|::Level,
+            Input: |proof|::Type<input_level>, Middle: |proof|::Type<middle_level>, Output: |proof|::Type<output_level>>(
+    outer: Middle -> Output, inner: Input -> Middle, value: Input
+): Output = outer(inner(value));
 ```
 
 This single form covers mathematical functions, predicates, and type-valued
@@ -126,11 +126,11 @@ parameters. Generic arguments resolve first under their own binder rules, then
 ordinary arguments apply left to right by prefix:
 
 ```text
-let f(x: A, y: B(x)): C(x,y) = ...
+let combine(first: First, second: Second(first)): Result(first, second) = ...
 
-f       : (x: A) -> (y: B(x)) -> C(x,y)
-f(a)    : (y: B(a)) -> C(a,y)
-f(a,b)  : C(a,b)
+combine                            : (first: First) -> (second: Second(first)) -> Result(first, second)
+combine(first_value)               : (second: Second(first_value)) -> Result(first_value, second)
+combine(first_value, second_value) : Result(first_value, second_value)
 ```
 
 Passing fewer ordinary arguments yields the remaining function term; the
@@ -170,21 +170,21 @@ states the hypothesis's premises and conclusions over its formal parameters, and
 the theorem header fixes the proof-argument order:
 
 ```omega
-data NonzeroIsPositive = machine(x: u8)
-    requires x != 0
-    ensures x > 0;
+data NonzeroIsPositive = machine(value: u8)
+    requires value != 0
+    ensures value > 0;
 
-machine use_step<Step: NonzeroIsPositive>(n: u8)
-requires n != 0
-ensures n > 0
+machine use_step<Step: NonzeroIsPositive>(count: u8)
+requires count != 0
+ensures count > 0
 {
-    Step(n);
+    Step(count);
 }
 ```
 
 A call such as `use_step::<nonzero_is_positive>(7)` supplies a proof valid for
-every `x` admitted by the alias, and the theorem body establishes the premise
-for its specific use `Step(n)`. The compiler rejects any inline
+every `value` admitted by the alias, and the theorem body establishes the premise
+for its specific use `Step(count)`. The compiler rejects any inline
 `requires machine` hypothesis at a declaration (even if it repeats a header
 parameter) and rejects any call that omits a required proof argument.
 
@@ -224,10 +224,10 @@ checks its guarantee against the instantiated codomain. This covers theorem
 evidence in conformance rows and congruence evidence for quotient lifts;
 ordinary machine calls still pass all their arguments.
 
-For example, if `agree(x, z)` unfolds to `(n: Nat) -> close(x, z, n)`, a row
-requiring `agree(x, y)` and `agree(y, z)` and ensuring `agree(x, z)` may cite a
-theorem over `x, y, z, n` proving `close(x, z, n)` under those premises. A
-theorem that also requires `n > 0` fails because `n = 0` is uncovered.
+For example, if `agree(first, third)` unfolds to `(index: Nat) -> close(first, third, index)`, a row
+requiring `agree(first, second)` and `agree(second, third)` and ensuring `agree(first, third)` may cite a
+theorem over `first, second, third, index` proving `close(first, third, index)` under those premises. A
+theorem that also requires `index > 0` fails because `index = 0` is uncovered.
 
 Evidence identity follows its actual sort under the
 [foundation](foundation.md#logical-proofs-and-mathematical-witnesses): strict
@@ -279,56 +279,56 @@ acknowledgment, or resource receipt.
 For a strict predicate, an ordinary constrained record gives the source form:
 
 ```omega
-data Witness<u: |proof|::Level, v: |proof|::Level,
-             A: |proof|::Type<u>, P: A -> |proof|::Strict<v>>
+data Witness<carrier_level: |proof|::Level, predicate_level: |proof|::Level,
+             Carrier: |proof|::Type<carrier_level>, Predicate: Carrier -> |proof|::Strict<predicate_level>>
 requires
-    P(value)
+    Predicate(value)
 {
-    value: A;
+    value: Carrier;
 }
 ```
 
 Constructing a `Witness` must establish the full default domain; zero storage is
-not evidence of `P(value)`. Its mathematical meaning keeps both the witness and
+not evidence of `Predicate(value)`. Its mathematical meaning keeps both the witness and
 the checked predicate evidence (bridging strict/relevant sorts where needed),
 with no authored proof field required and no permission to drop derivation or
 assumption dependencies.
 
-`|proof|::Squash<Witness<u,v,A,P>>` expresses witness-hidden existence. Squash
+`|proof|::Squash<Witness<carrier_level, predicate_level, Carrier, Predicate>>` expresses witness-hidden existence. Squash
 elimination can prove an eligible strict conclusion without extracting an
 accessible witness. General dependent pairs remain available: when evidence is
 relevant, a bundle stores it explicitly rather than treating it as predicate
 gating. Bundle and squash universe levels follow checked formation rules, never
 a fixed level-zero shortcut.
 
-This theorem transfers existence from `P` to `Q`, passing both predicates
+This theorem transfers existence from `Premise` to `Conclusion`, passing both predicates
 explicitly so the alias contract binds the exact predicates in the theorem
 header:
 
 ```omega
 data Implication<
-    u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
-    A: |proof|::Type<u>, P: A -> |proof|::Strict<v>, Q: A -> |proof|::Strict<w>
-> = machine(value: A)
-    requires P(value)
-    ensures Q(value);
+    carrier_level: |proof|::Level, premise_level: |proof|::Level, conclusion_level: |proof|::Level,
+    Carrier: |proof|::Type<carrier_level>, Premise: Carrier -> |proof|::Strict<premise_level>, Conclusion: Carrier -> |proof|::Strict<conclusion_level>
+> = machine(value: Carrier)
+    requires Premise(value)
+    ensures Conclusion(value);
 
 machine existence_follows<
-    u: |proof|::Level, v: |proof|::Level, w: |proof|::Level,
-    A: |proof|::Type<u>, P: A -> |proof|::Strict<v>, Q: A -> |proof|::Strict<w>,
-    Step: Implication<u,v,w,A,P,Q>
+    carrier_level: |proof|::Level, premise_level: |proof|::Level, conclusion_level: |proof|::Level,
+    Carrier: |proof|::Type<carrier_level>, Premise: Carrier -> |proof|::Strict<premise_level>, Conclusion: Carrier -> |proof|::Strict<conclusion_level>,
+    Step: Implication<carrier_level, premise_level, conclusion_level, Carrier, Premise, Conclusion>
 >(
-    present: |proof|::Squash<Witness<u,v,A,P>>
+    present: |proof|::Squash<Witness<carrier_level, premise_level, Carrier, Premise>>
 )
-ensures |proof|::Squash::<Witness<u,w,A,Q>>
+ensures |proof|::Squash::<Witness<carrier_level, conclusion_level, Carrier, Conclusion>>
 {
-    // Open present, apply Step to the witness, then squash the resulting Q witness.
+    // Open present, apply Step to the witness, then squash the resulting Conclusion witness.
 }
 ```
 
-Because the conclusion is strict squashed `Q` existence, the proof eliminates
+Because the conclusion is strict squashed `Conclusion` existence, the proof eliminates
 the input squash into that conclusion, obtains the temporary witness and its
-premise, applies `Step`, builds the `Q` witness, and squashes it. The witness
+premise, applies `Step`, builds the `Conclusion` witness, and squashes it. The witness
 never escapes, and choice is not needed. Explicit constructors, eliminators, and
 named proof-machine calls elaborate to checked terms; automation may construct
 those terms but never substitute an unchecked success claim.
@@ -339,9 +339,9 @@ those terms but never substitute an unchecked success claim.
 explicit mathematical assumption:
 
 ```omega
-boundary let choose<u: |proof|::Level, A: |proof|::Type<u>>(
-    inhabited: |proof|::Squash<A>
-): A;
+boundary let choose<carrier_level: |proof|::Level, Carrier: |proof|::Type<carrier_level>>(
+    inhabited: |proof|::Squash<Carrier>
+): Carrier;
 ```
 
 It has an exact declaration and trust identity, no provider-search slot, and no
