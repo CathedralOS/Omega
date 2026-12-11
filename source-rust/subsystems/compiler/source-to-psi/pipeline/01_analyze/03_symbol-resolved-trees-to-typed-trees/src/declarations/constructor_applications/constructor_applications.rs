@@ -46,25 +46,26 @@ pub(crate) fn prepare_in_cohort(
         .iter_expressions_from(frontier + 1)
         .map(|(handle, _)| handle)
         .collect();
-    // A call written as another call's operand has no statement of its own,
-    // so its overload family is selected here, from its operand types.
-    let mut operands: Vec<u32> = expressions
-        .iter()
-        .filter_map(|&expression| program.expression_table.call_node(expression))
-        .flat_map(|call| {
-            program
-                .expression_table
-                .expression_handles(call.arguments)
-                .iter()
-                .map(|operand| operand.arena_index())
-        })
-        .collect();
-    // A call written as an operator's operand is selected the same way, so
-    // `pick(get(x) | 2u32)` learns the type of `get(x)` before `pick`.
+    // A call written as another call's operand or an operator's operand has no
+    // statement of its own, so its overload family is selected here from its
+    // operand types (e.g. `pick(get(x) | 2u32)` learns `get(x)` before `pick`).
+    let mut operands: Vec<u32> = Vec::new();
     for &expression in &expressions {
-        if let ExpressionNode::Binary(binary) = program.expression_table.expression(expression) {
-            operands.push(binary.left.arena_index());
-            operands.push(binary.right.arena_index());
+        match program.expression_table.expression(expression) {
+            ExpressionNode::Call(call) => {
+                operands.extend(
+                    program
+                        .expression_table
+                        .expression_handles(call.arguments)
+                        .iter()
+                        .map(|operand| operand.arena_index()),
+                );
+            }
+            ExpressionNode::Binary(binary) => {
+                operands.push(binary.left.arena_index());
+                operands.push(binary.right.arena_index());
+            }
+            _ => {}
         }
     }
     // A constant's initializer has no statement of its own either, so

@@ -72,13 +72,89 @@ pub(super) fn infer(
         )
         .with_refusal_kind(diagnostics::TypingRefusalKind::ConstructorInferenceInvalid));
     }
+    enum InferNode {
+        StructLiteral {
+            application_type: TypeReferenceHandle,
+            type_symbol: symbols::SymbolHandle,
+            fields: arena::HandleSpan<crate::source_state::expression::TableStructLiteralField>,
+            case_symbol: Option<symbols::SymbolHandle>,
+        },
+        Member {
+            receiver: ExpressionHandle,
+            field_symbol: symbols::SymbolHandle,
+        },
+        Borrow {
+            target: ExpressionHandle,
+            access: language_core::ReferenceAccess,
+        },
+        ArrayLiteral,
+        Integer(Option<numeric_literals::IntegerLanding>),
+        Float(Option<numeric_literals::FloatFormat>),
+        Boolean,
+        Name(crate::source_state::expression::TableNamePath),
+        Call {
+            target_symbol: symbols::SymbolHandle,
+            authored_machine_application:
+                crate::source_state::static_applications::StaticMachineApplicationHandle,
+        },
+        Direct(TypeReferenceHandle),
+        Unhandled,
+    }
+    let kind = match program.expression_table.expression(value) {
+        ExpressionNode::StructLiteral(literal) => InferNode::StructLiteral {
+            application_type: literal.application_type,
+            type_symbol: literal.type_symbol,
+            fields: literal.fields,
+            case_symbol: literal.case_symbol,
+        },
+        ExpressionNode::Member(member) => InferNode::Member {
+            receiver: member.receiver,
+            field_symbol: member.selection.field_symbol(),
+        },
+        // The owner selects the range operator and its access in retain_borrow_type.
+        ExpressionNode::Borrow(borrow)
+            if program
+                .expression_table
+                .indexed_node(borrow.target)
+                .is_some_and(|indexed| {
+                    program.expression_table.range_node(indexed.index).is_some()
+                }) =>
+        {
+            InferNode::Unhandled
+        }
+        ExpressionNode::Borrow(borrow) => InferNode::Borrow {
+            target: borrow.target,
+            access: borrow.access,
+        },
+        ExpressionNode::ArrayLiteral(_) => InferNode::ArrayLiteral,
+        ExpressionNode::Integer(literal) => InferNode::Integer(literal.landing()),
+        ExpressionNode::Float(literal) => InferNode::Float(literal.landing()),
+        ExpressionNode::Boolean(_) => InferNode::Boolean,
+        ExpressionNode::Name(path) => InferNode::Name(*path),
+        ExpressionNode::Call(call) => InferNode::Call {
+            target_symbol: call.target_symbol,
+            authored_machine_application: call.authored_machine_application,
+        },
+        ExpressionNode::ZeroValue(reference) | ExpressionNode::TypeExpression(reference) => {
+            InferNode::Direct(*reference)
+        }
+        _ => InferNode::Unhandled,
+    };
+    if matches!(kind, InferNode::Unhandled) {
+        return Ok(None);
+    }
     active.push(value);
-    let result = match program.expression_table.expression(value).clone() {
-        ExpressionNode::StructLiteral(literal) => {
-            if literal.application_type.is_valid() {
-                Some(literal.application_type)
+    let result = match kind {
+        InferNode::StructLiteral {
+            application_type,
+            type_symbol,
+            fields: literal_fields,
+            case_symbol,
+        } => {
+            if application_type.is_valid() {
+                Some(application_type)
             } else if let Some(data) = program
-                .unique_data_definition_by_symbol(literal.type_symbol)
+                .unique_data_definition_by_symbol(type_symbol)
                 .cloned()
             {
                 let parameters = program.data_type_parameters(&data).to_vec();
@@ -98,7 +174,7 @@ pub(super) fn infer(
                     let mut inferred = vec![None; parameters.len()];
                     let fields = program
                         .expression_table
-                        .struct_fields(literal.fields)
+                        .struct_fields(literal_fields)
                         .to_vec();
                     for field in fields {
                         if let Some(declared) = crate::types::typing_queries::exact_declared_field(
@@ -134,7 +210,7 @@ pub(super) fn infer(
                             .iter()
                             .filter_map(|member| match member {
                                 crate::source_state::data::DataMember::Variant(case)
-                                    if Some(case.symbol) == literal.case_symbol =>
+                                    if Some(case.symbol) == case_symbol =>
                                 {
                                     Some(case)
                                 }
@@ -181,38 +257,32 @@ pub(super) fn infer(
                 None
             }
         }
-        ExpressionNode::Member(member) => {
-            infer(program, member.receiver, active, mutated.as_deref_mut())?.and_then(|receiver| {
-                let field = crate::types::typing_queries::declared_field_type(
-                    program,
-                    receiver,
-                    member.member.as_str(),
-                    member.selection.field_symbol(),
-                )
-                .ok()?;
-                let owner = program.type_reference_table.peeled_type_reference(receiver);
-                program.instantiate_data_member_type(field, owner).ok()
-            })
+        InferNode::Member {
+            receiver,
+            field_symbol,
+        } => infer(program, receiver, active, mutated.as_deref_mut())?.and_then(|receiver| {
+            let member_name = match program.expression_table.expression(value) {
+                ExpressionNode::Member(member) => member.member.as_str(),
+                _ => return None,
+            };
+            let field = crate::types::typing_queries::declared_field_type(
+                program,
+                receiver,
+                member_name,
+                field_symbol,
+            )
+            .ok()?;
+            let owner = program.type_reference_table.peeled_type_reference(receiver);
+            program.instantiate_data_member_type(field, owner).ok()
+        }),
+        InferNode::Borrow { target, access } => {
+            infer(program, target, active, mutated.as_deref_mut())?
+                .map(|referee| reference_formation_type(program, referee, access))
         }
-        // The owner selects the range operator and its access in retain_borrow_type.
-        ExpressionNode::Borrow(borrow)
-            if program
-                .expression_table
-                .indexed_node(borrow.target)
-                .is_some_and(|indexed| {
-                    program.expression_table.range_node(indexed.index).is_some()
-                }) =>
-        {
-            None
-        }
-        ExpressionNode::Borrow(borrow) => {
-            infer(program, borrow.target, active, mutated.as_deref_mut())?
-                .map(|referee| reference_formation_type(program, referee, borrow.access))
-        }
-        ExpressionNode::ArrayLiteral(_) => {
+        InferNode::ArrayLiteral => {
             infer_array(program, value, None, active, mutated.as_deref_mut())?
         }
-        ExpressionNode::Integer(literal) => literal.landing().and_then(|landing| {
+        InferNode::Integer(landing) => landing.and_then(|landing| {
             let reference = builtin(
                 program,
                 crate::source_state::types::builtin_type_atom(landing.landed_type),
@@ -232,14 +302,14 @@ pub(super) fn infer(
                 .type_reference_table
                 .find_arithmetic_result_type_reference(*symbol, landing.domain)
         }),
-        ExpressionNode::Float(literal) => literal.landing().and_then(|format| {
+        InferNode::Float(landing) => landing.and_then(|format| {
             builtin(
                 program,
                 crate::types::typing_queries::float_literal_atom(format),
             )
         }),
-        ExpressionNode::Boolean(_) => builtin(program, BuiltinTypeAtom::Bool),
-        ExpressionNode::Name(path) => {
+        InferNode::Boolean => builtin(program, BuiltinTypeAtom::Bool),
+        InferNode::Name(path) => {
             if let Some(constant) = program.named_const_declaration(&path) {
                 Some(constant.declared_type)
             } else {
@@ -269,11 +339,12 @@ pub(super) fn infer(
                 })
             }
         }
-        ExpressionNode::Call(call) => call_result(program, &call)?,
-        ExpressionNode::ZeroValue(reference) | ExpressionNode::TypeExpression(reference) => {
-            Some(reference)
-        }
-        _ => None,
+        InferNode::Call {
+            target_symbol,
+            authored_machine_application,
+        } => call_result(program, value, target_symbol, authored_machine_application)?,
+        InferNode::Direct(reference) => Some(reference),
+        InferNode::Unhandled => unreachable!("handled before pushing active"),
     };
     active.pop();
     if let Some(reference) = result
@@ -488,46 +559,52 @@ fn names_bare_lifetime_bearing_data(program: &TypedTrees, reference: TypeReferen
 /// that type does not claim the call satisfies its preconditions.
 pub(super) fn call_result(
     program: &mut TypedTrees,
-    call: &crate::source_state::expression::TableCallExpression,
+    expression: ExpressionHandle,
+    target_symbol: symbols::SymbolHandle,
+    authored_machine_application: crate::source_state::static_applications::StaticMachineApplicationHandle,
 ) -> Result<Option<TypeReferenceHandle>, Diagnostic> {
-    let declaration =
-        if let Some((_, signature)) = program.trait_machine_signature(call.target_symbol) {
-            Some((
-                signature.return_type,
-                program.state_signature_type_parameters(signature).to_vec(),
-            ))
-        } else {
-            let machine = program.machine_by_symbol(call.target_symbol).or_else(|| {
-                program
-                    .state_by_symbol(call.target_symbol)
-                    .and_then(|state| {
-                        program.machine_by_symbol(program.symbols.get(state.symbol).parent)
-                    })
-            });
-            machine.and_then(|machine| {
-                program.machine_states(machine).first().map(|state| {
-                    (
-                        state.return_type,
-                        program.machine_type_parameters(machine).to_vec(),
-                    )
-                })
+    let declaration = if let Some((_, signature)) = program.trait_machine_signature(target_symbol) {
+        let params = program.state_signature_type_parameters(signature);
+        if !signature.return_type.is_valid() {
+            return Ok(None);
+        }
+        if params.is_empty() {
+            return Ok(Some(signature.return_type));
+        }
+        Some((signature.return_type, params.to_vec()))
+    } else {
+        let machine = program.machine_by_symbol(target_symbol).or_else(|| {
+            program.state_by_symbol(target_symbol).and_then(|state| {
+                program.machine_by_symbol(program.symbols.get(state.symbol).parent)
             })
+        });
+        let Some(machine) = machine else {
+            return Ok(None);
         };
+        let Some(state) = program.machine_states(machine).first() else {
+            return Ok(None);
+        };
+        if !state.return_type.is_valid() {
+            return Ok(None);
+        }
+        let params = program.machine_type_parameters(machine);
+        if params.is_empty() {
+            return Ok(Some(state.return_type));
+        }
+        Some((state.return_type, params.to_vec()))
+    };
     let Some((result, parameters)) = declaration else {
         return Ok(None);
     };
-    if !result.is_valid() {
-        return Ok(None);
-    }
-    if parameters.is_empty() {
-        return Ok(Some(result));
-    }
-    let arguments = if call.authored_machine_application.is_valid() {
+    let arguments = if authored_machine_application.is_valid() {
         program
             .expression_table
-            .static_machine_application_arguments(call.authored_machine_application)
+            .static_machine_application_arguments(authored_machine_application)
             .to_vec()
     } else {
+        let ExpressionNode::Call(call) = program.expression_table.expression(expression) else {
+            return Ok(None);
+        };
         call.machine_arguments.to_vec()
     };
     if arguments.len() != parameters.len() {

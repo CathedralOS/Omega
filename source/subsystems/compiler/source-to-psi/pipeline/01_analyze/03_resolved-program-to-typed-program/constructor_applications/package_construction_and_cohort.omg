@@ -1,0 +1,194 @@
+// Stage 03 single-pass cohort operand discovery, recast storage root peeling,
+// and package literal field/witness validation.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/declarations/constructor_applications/{constructor_applications.rs,package.rs}.
+
+public const COHORT_ABSENT: u32 = 4294967295u32;
+
+public const COHORT_NODE_CALL: u32 = 0u32;
+public const COHORT_NODE_BINARY: u32 = 1u32;
+public const COHORT_NODE_BORROW: u32 = 2u32;
+public const COHORT_NODE_MEMBER: u32 = 3u32;
+public const COHORT_NODE_INDEXED: u32 = 4u32;
+public const COHORT_NODE_OTHER: u32 = 5u32;
+
+public const PACKAGE_VALIDATION_OK: u32 = 0u32;
+public const PACKAGE_VALIDATION_FOREIGN_FIELD: u32 = 1u32;
+public const PACKAGE_VALIDATION_UNDETERMINED_WITNESS: u32 = 2u32;
+public const PACKAGE_VALIDATION_UNSIZED_WITNESS: u32 = 3u32;
+
+public data CohortExpressionRow [copy] {
+    node_kind: u32;
+    first_operand: u32;
+    second_operand: u32;
+    argument_start: u32;
+    argument_count: u32;
+}
+
+public data PackageFieldOwnerRow [copy] {
+    field_parent_symbol: u32;
+    field_grandparent_symbol: u32;
+}
+
+public data PackageWitnessRow [copy] {
+    is_determined: bool;
+    is_unsized: bool;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Single-pass collection of both Call argument operands and Binary left/right
+// operands across all cohort expressions.
+public machine collect_cohort_call_and_binary_operands(
+    expressions: @[CohortExpressionRow],
+    call_arguments: @[u32],
+    output_operands: @mutable [u32]
+) -> u32
+    terminates?
+{
+    let total: u64 = scan_expressions(expressions, call_arguments, output_operands, 0u64, 0u64);
+    clamp_u64_to_u32(total)
+
+    machine append_call_arguments(
+        call_arguments: @[u32],
+        argument_offset: u64,
+        remaining_count: u64,
+        output_operands: @mutable [u32],
+        output_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition remaining_count == 0u64 || argument_offset >= call_arguments.length || output_count >= output_operands.length {
+            true -> output_count,
+            false -> {
+                output_operands[output_count] = call_arguments[argument_offset];
+                append_call_arguments(call_arguments, argument_offset +% 1u64, remaining_count - 1u64, output_operands, output_count +% 1u64)
+            }
+        }
+    }
+
+    machine scan_expressions(
+        expressions: @[CohortExpressionRow],
+        call_arguments: @[u32],
+        output_operands: @mutable [u32],
+        expression_index: u64,
+        output_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition expression_index >= expressions.length {
+            true -> output_count,
+            false -> {
+                let row: CohortExpressionRow = expressions[expression_index];
+                let next_count: u64 = match row.node_kind {
+                    0u32 -> append_call_arguments(call_arguments, row.argument_start as u64, row.argument_count as u64, output_operands, output_count),
+                    1u32 -> {
+                        let after_left: u64 = match output_count < output_operands.length {
+                            false -> output_count,
+                            true -> {
+                                output_operands[output_count] = row.first_operand;
+                                output_count +% 1u64
+                            }
+                        };
+                        match after_left < output_operands.length {
+                            false -> after_left,
+                            true -> {
+                                output_operands[after_left] = row.second_operand;
+                                after_left +% 1u64
+                            }
+                        }
+                    },
+                    _ -> output_count
+                };
+                scan_expressions(expressions, call_arguments, output_operands, expression_index +% 1u64, next_count)
+            }
+        }
+    }
+}
+
+// Peel Borrow / Member / Indexed projections to locate the enclosing storage root
+// of a recast view.
+public machine peel_recast_storage_root(
+    expressions: @[CohortExpressionRow],
+    root_expression: u32,
+    remaining_steps: u32
+) -> u32
+    terminates?
+{
+    let slot: u64 = root_expression as u64;
+    transition remaining_steps == 0u32 || slot >= expressions.length {
+        true -> root_expression,
+        false -> {
+            let row: CohortExpressionRow = expressions[slot];
+            match row.node_kind == COHORT_NODE_BORROW || row.node_kind == COHORT_NODE_MEMBER || row.node_kind == COHORT_NODE_INDEXED {
+                true -> peel_recast_storage_root(expressions, row.first_operand, remaining_steps - 1u32),
+                false -> root_expression
+            }
+        }
+    }
+}
+
+// Validate package construction field ownership and witness determination/sizedness.
+public machine validate_package_construction(
+    declaration_symbol: u32,
+    active_case_symbol: u32,
+    fields: @[PackageFieldOwnerRow],
+    witnesses: @[PackageWitnessRow]
+) -> u32
+    terminates?
+{
+    match verify_fields(declaration_symbol, active_case_symbol, fields, 0u64) {
+        false -> PACKAGE_VALIDATION_FOREIGN_FIELD,
+        true -> verify_witnesses(witnesses, 0u64)
+    }
+
+    machine verify_fields(
+        declaration_symbol: u32,
+        active_case_symbol: u32,
+        fields: @[PackageFieldOwnerRow],
+        field_index: u64
+    ) -> bool
+        terminates?
+    {
+        transition field_index >= fields.length {
+            true -> true,
+            false -> {
+                let row: PackageFieldOwnerRow = fields[field_index];
+                let direct_owner: bool = row.field_parent_symbol == declaration_symbol;
+                let variant_owner: bool = active_case_symbol != COHORT_ABSENT && row.field_parent_symbol == active_case_symbol && row.field_grandparent_symbol == declaration_symbol;
+                match direct_owner || variant_owner {
+                    false -> false,
+                    true -> verify_fields(declaration_symbol, active_case_symbol, fields, field_index +% 1u64)
+                }
+            }
+        }
+    }
+
+    machine verify_witnesses(
+        witnesses: @[PackageWitnessRow],
+        witness_index: u64
+    ) -> u32
+        terminates?
+    {
+        transition witness_index >= witnesses.length {
+            true -> PACKAGE_VALIDATION_OK,
+            false -> {
+                let row: PackageWitnessRow = witnesses[witness_index];
+                match row.is_determined {
+                    false -> PACKAGE_VALIDATION_UNDETERMINED_WITNESS,
+                    true ->
+                        match row.is_unsized {
+                            true -> PACKAGE_VALIDATION_UNSIZED_WITNESS,
+                            false -> verify_witnesses(witnesses, witness_index +% 1u64)
+                        }
+                }
+            }
+        }
+    }
+}

@@ -62,6 +62,7 @@ pub(super) fn construct(
         .to_vec();
     let mut inferred = vec![None; hidden.len()];
     let mut field_types = Vec::with_capacity(fields.len());
+    let mut visiting = Vec::new();
     for field in fields {
         let declared = exact_declared_field(program, field.field_symbol).ok_or_else(|| {
             Diagnostic::error("package constructor field has no declaration")
@@ -78,13 +79,14 @@ pub(super) fn construct(
         }
         let ty = declared.type_reference;
         let span = program.expression_table.source_span(field.value);
+        visiting.clear();
         infer_operand_bindings(
             program,
             ty,
             field.value,
             &hidden,
             &mut inferred,
-            &mut Vec::new(),
+            &mut visiting,
         )
         .map_err(|diagnostic| diagnostic.with_source_span(span))?;
         for (formal, actual) in callable_operands(program, ty, field.value) {
