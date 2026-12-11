@@ -1,0 +1,82 @@
+use vocabulary_and_bound_rules.omg as vbr;
+
+public trait BoundedVocabularyAndBoundRulesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fixed_magnitude_and_operation_arity()
+    satisfies BoundedVocabularyAndBoundRulesTests::run
+    crashes? Trap
+    terminates?
+{
+    let zero: |vbr|::FixedMagnitudeResult = |vbr|::decode_fixed_magnitude_limbs(false, 0u64, 0u64, 99u64, 88u64);
+    assert_true(zero.fits);
+    assert_true(!zero.negative);
+    assert_true(zero.lo == 0u64);
+    assert_true(zero.hi == 0u64);
+
+    let two_limb: |vbr|::FixedMagnitudeResult = |vbr|::decode_fixed_magnitude_limbs(true, 128u64, 2u64, 42u64, 7u64);
+    assert_true(two_limb.fits);
+    assert_true(two_limb.negative);
+    assert_true(two_limb.lo == 42u64);
+    assert_true(two_limb.hi == 7u64);
+
+    let too_wide: |vbr|::FixedMagnitudeResult = |vbr|::decode_fixed_magnitude_limbs(false, 129u64, 3u64, 1u64, 2u64);
+    assert_true(!too_wide.fits);
+
+    assert_true(|vbr|::integer_operation_arity(|vbr|::OP_FAMILY_UNARY) == 1u64);
+    assert_true(|vbr|::integer_operation_arity(|vbr|::OP_FAMILY_TYPED_VALUE) == 1u64);
+    assert_true(|vbr|::integer_operation_arity(|vbr|::OP_FAMILY_MATH_VALUE) == 1u64);
+    assert_true(|vbr|::integer_operation_arity(|vbr|::OP_FAMILY_BITWISE) == 2u64);
+    assert_true(|vbr|::integer_operation_arity(|vbr|::OP_FAMILY_SHIFT) == 2u64);
+    assert_true(|vbr|::integer_operation_arity(|vbr|::OP_FAMILY_ARITH) == 2u64);
+}
+
+public machine test_affine_rule_precedence_and_exact_orientation()
+    satisfies BoundedVocabularyAndBoundRulesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|vbr|::classify_affine_accepted_rule(true, true, true, true) == |vbr|::RULE_REMAINDER_WITHIN_DIVIDEND);
+    assert_true(|vbr|::classify_affine_accepted_rule(false, true, true, true) == |vbr|::RULE_QUOTIENT_AT_MOST_DIVIDEND);
+    assert_true(|vbr|::classify_affine_accepted_rule(false, false, true, true) == |vbr|::RULE_BITWISE_WITHIN_PREFIX);
+    assert_true(|vbr|::classify_affine_accepted_rule(false, false, false, true) == |vbr|::RULE_MULTIPLE_REMAINDER);
+    assert_true(|vbr|::classify_affine_accepted_rule(false, false, false, false) == |vbr|::RULE_AFFINE_BOUND);
+
+    assert_true(|vbr|::check_exact_definition_orientation(true, true, false, false) == |vbr|::DEF_ORIENT_LEFT_VALUE);
+    assert_true(|vbr|::check_exact_definition_orientation(false, false, true, true) == |vbr|::DEF_ORIENT_RIGHT_VALUE);
+    assert_true(|vbr|::check_exact_definition_orientation(true, false, true, false) == |vbr|::DEF_ORIENT_MISMATCH);
+}
+
+public machine test_correlated_ledger_boundaries()
+    satisfies BoundedVocabularyAndBoundRulesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Semantic axioms: 3 (0..3), assumptions: 2 (ledger 3..5).
+    assert_true(|vbr|::check_correlated_ledger_boundaries(3u64, 3u64, 2u64, 2u64, true, 3u64, 4u64) == |vbr|::LEDGER_OK);
+    // Witness def count mismatch -> DEF_BOUNDARY.
+    assert_true(|vbr|::check_correlated_ledger_boundaries(2u64, 3u64, 2u64, 1u64, true, 3u64, 4u64) == |vbr|::LEDGER_ERR_DEF_BOUNDARY);
+    // Cited semantic >= semantic_len -> UNKNOWN_SEMANTIC.
+    assert_true(|vbr|::check_correlated_ledger_boundaries(3u64, 3u64, 2u64, 3u64, true, 3u64, 4u64) == |vbr|::LEDGER_ERR_UNKNOWN_SEMANTIC);
+    // Bound ledger index < semantic_len -> REQ_BOUNDARY.
+    assert_true(|vbr|::check_correlated_ledger_boundaries(3u64, 3u64, 2u64, 2u64, true, 2u64, 4u64) == |vbr|::LEDGER_ERR_REQ_BOUNDARY);
+    // Bound assumption index >= assumption_len -> UNKNOWN_ASSUMPTION.
+    assert_true(|vbr|::check_correlated_ledger_boundaries(3u64, 3u64, 2u64, 2u64, true, 3u64, 5u64) == |vbr|::LEDGER_ERR_UNKNOWN_ASSUMPTION);
+}
