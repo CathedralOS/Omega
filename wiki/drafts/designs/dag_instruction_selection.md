@@ -76,6 +76,10 @@ On this i9-12900K, all five Omega kernel executables had identical SHA-256 hashe
 
 These are three-run `runtime/v1` measurements with the compiler sources held at `a6f0cbca04e54` apart from the selector changes. Both measurements preceded the final rebase. Keep the [hardware scorecard](../../benchmarks/windows_x86_64.md) as the broader baseline.
 
+## Larger applications
+
+The [region boundary study](instruction_selection_regions.md) measures where consumers fall outside the graph in Squalr, Prism and the compiler. It includes a cost-only replay and paired benchmarks for the patterns observed there.
+
 ## Next decision
 
 The current extractor compares summed latency plus a register penalty, then latency and reciprocal throughput. Emission separately checks legality and output copies, then compares latency, instruction count and peak live values. A lowering of the first score need not pass the second check. If larger workloads expose losses, rank all legal schedules together including copies and measure the effect on spills. Compare independent materialization choices to that same objective before investing in broader search. A [NOLTIS-style](https://llvm.org/pubs/2008-CGO-DagISel.pdf) decision would need to track which operations fused instructions cover. The current throughput tie-breaker does not force a cut in the graph.

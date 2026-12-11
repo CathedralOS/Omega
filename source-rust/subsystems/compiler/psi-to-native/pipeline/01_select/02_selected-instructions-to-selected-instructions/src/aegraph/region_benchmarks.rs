@@ -66,6 +66,7 @@ impl Fixture<'_> {
 enum Shape {
     Copies,
     Shift,
+    Indexed,
     Mix { groups: usize },
     Immediate,
 }
@@ -73,6 +74,7 @@ enum Shape {
 const SHAPES: &[Shape] = &[
     Shape::Copies,
     Shape::Shift,
+    Shape::Indexed,
     Shape::Mix { groups: 1 },
     Shape::Mix { groups: 16 },
     Shape::Immediate,
@@ -81,7 +83,7 @@ const SHAPES: &[Shape] = &[
 impl Shape {
     fn separator(self, body: &mut Fixture<'_>) -> u32 {
         match self {
-            Self::Copies | Self::Shift => body.load(ADDRESS),
+            Self::Copies | Self::Shift | Self::Indexed => body.load(ADDRESS),
             Self::Mix { .. } => {
                 let address = body.append(
                     AddressOffset { byte_offset: 8 },
@@ -131,12 +133,43 @@ fn fixture(
     let early = (!separated).then(|| shape.separator(&mut body));
     let producer = match shape {
         Shape::Shift => body.scale(LEFT),
+        Shape::Indexed => body.append(
+            MaterializeI64 {
+                value: IntegerValue::Unsigned(8),
+            },
+            body.keys.materialize_i64,
+            &[],
+        ),
         Shape::Copies => body.append(CopyI64, body.keys.copy_i64, &[LEFT]),
         Shape::Mix { .. } | Shape::Immediate => body.add(LEFT, RIGHT),
     };
     let mut result = early.unwrap_or_else(|| shape.separator(&mut body));
     match shape {
         Shape::Shift => result = body.add(result, producer),
+        Shape::Indexed => {
+            // The compiler frequently passes a product to excluded address
+            // and load instructions. Both address users must keep the index.
+            let index = body.append(
+                WrappingMultiplyI64,
+                body.keys.multiply_i64,
+                &[LEFT, producer],
+            );
+            let mut load = |base| {
+                body.append(
+                    LoadIndexed {
+                        byte_offset: 0,
+                        byte_size: 8,
+                        scale: 1,
+                        signed: false,
+                    },
+                    body.keys.load_indexed.unwrap(),
+                    &[base, index],
+                )
+            };
+            let first = load(result);
+            let second = load(RIGHT);
+            result = body.xor(first, second);
+        }
         Shape::Copies => {
             let copied = body.append(CopyI64, body.keys.copy_i64, &[producer]);
             result = body.xor(result, copied);
@@ -191,6 +224,10 @@ fn paired_inputs_preserve_the_separator_and_pass_verification() {
                     usize::from(!matches!(shape, Shape::Immediate))
                 );
                 assert_eq!(
+                    count(|kind| matches!(kind, LoadIndexed { .. })),
+                    2 * usize::from(matches!(shape, Shape::Indexed))
+                );
+                assert_eq!(
                     count(|kind| matches!(kind, AddressOffset { .. })),
                     usize::from(matches!(shape, Shape::Mix { .. }))
                 );
@@ -205,11 +242,11 @@ fn paired_inputs_preserve_the_separator_and_pass_verification() {
 
 #[cfg(not(feature = "dag-profile"))]
 #[test]
-#[ignore = "manual selector timing, use the release profile without dag-profile"]
 fn time_region_boundaries() {
     use std::hint::black_box;
     use std::time::Instant;
-    const BATCH: usize = 256;
+    // Exercise the timing path in ordinary tests with one input per sample.
+    const BATCH: usize = if cfg!(debug_assertions) { 1 } else { 256 };
     for target in [NativeTarget::windows_x64(), NativeTarget::macos_arm64()] {
         for shape in shapes(target) {
             for separated in [false, true] {
