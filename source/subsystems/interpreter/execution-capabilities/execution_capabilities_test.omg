@@ -1,4 +1,5 @@
 use execution_capabilities.omg as cap;
+use startup_and_transformations.omg as sat;
 
 public trait InterpreterExecutionCapabilitiesTests {
     machine run()
@@ -119,4 +120,123 @@ public machine test_recipes_assembly_return_capabilities_and_boundary_routing()
     require_true(|cap|::boundary_is_internally_bound_only(@internally_bound[..], 3u64, @unresolved[..], 1u64, 2u64));
     require_true(!|cap|::boundary_is_internally_bound_only(@internally_bound[..], 3u64, @unresolved[..], 1u64, 5u64));
     require_true(!|cap|::boundary_is_internally_bound_only(@internally_bound[..], 3u64, @unresolved[..], 1u64, 7u64));
+}
+
+public machine test_startup_native_layout_and_content_transformations()
+    satisfies InterpreterExecutionCapabilitiesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 1. Inline empty host value validation.
+    let valid_inline: |sat|::InlineEmptyHostValueCheck = |sat|::InlineEmptyHostValueCheck {
+        require_field_only_path: true,
+        path_is_field_only: true,
+        stays_in_inline_storage: true,
+        is_packed_empty_record: true,
+        no_code_affine_cleanup: true,
+        owns_linear_claim: false,
+        has_nominal_cleanup: false,
+        described_leaf_count: 0u64,
+        requires_atomic_storage: false,
+        requires_erased_establishment: false
+    };
+    require_true(|sat|::validate_inline_empty_host_value(valid_inline) == |sat|::STARTUP_OK);
+
+    let non_field_inline: |sat|::InlineEmptyHostValueCheck = |sat|::InlineEmptyHostValueCheck {
+        require_field_only_path: true,
+        path_is_field_only: false,
+        stays_in_inline_storage: true,
+        is_packed_empty_record: true,
+        no_code_affine_cleanup: true,
+        owns_linear_claim: false,
+        has_nominal_cleanup: false,
+        described_leaf_count: 0u64,
+        requires_atomic_storage: false,
+        requires_erased_establishment: false
+    };
+    require_true(|sat|::validate_inline_empty_host_value(non_field_inline) == |sat|::STARTUP_ERR_MALFORMED);
+
+    // 2. Projected host identity duplicate groups & retained payload classification.
+    let valid_copies: [|sat|::SortedProjectedHostAtom; 2] = [
+        |sat|::SortedProjectedHostAtom {
+            opaque_identity: 5u64,
+            multiplicity: |sat|::MULTIPLICITY_UNRESTRICTED,
+            value_fingerprint: 42u64
+        },
+        |sat|::SortedProjectedHostAtom {
+            opaque_identity: 5u64,
+            multiplicity: |sat|::MULTIPLICITY_UNRESTRICTED,
+            value_fingerprint: 42u64
+        }
+    ];
+    require_true(|sat|::validate_sorted_projected_host_atoms(@valid_copies[..], 2u64) == |sat|::STARTUP_OK);
+
+    let aliased_linear: [|sat|::SortedProjectedHostAtom; 2] = [
+        |sat|::SortedProjectedHostAtom {
+            opaque_identity: 5u64,
+            multiplicity: |sat|::MULTIPLICITY_LINEAR,
+            value_fingerprint: 42u64
+        },
+        |sat|::SortedProjectedHostAtom {
+            opaque_identity: 5u64,
+            multiplicity: |sat|::MULTIPLICITY_LINEAR,
+            value_fingerprint: 42u64
+        }
+    ];
+    require_true(|sat|::validate_sorted_projected_host_atoms(@aliased_linear[..], 2u64) == |sat|::STARTUP_ERR_ALIASING);
+
+    require_true(|sat|::classify_retained_host_structural_payload(true, false, false, true) == |sat|::HOST_PAYLOAD_MATERIALIZED);
+    require_true(|sat|::classify_retained_host_structural_payload(true, false, false, false) == |sat|::HOST_PAYLOAD_OPAQUE);
+    require_true(|sat|::classify_retained_host_structural_payload(false, false, false, false) == |sat|::HOST_PAYLOAD_SKIP);
+    require_true(|sat|::validate_callable_scalar_read(true, true, true, true, true) == |sat|::STARTUP_OK);
+    require_true(|sat|::validate_callable_scalar_read(true, true, true, true, false) == |sat|::STARTUP_ERR_MALFORMED);
+
+    // 3. Native code layout result schema admission.
+    let valid_layout: |sat|::NativeCodeLayoutSchemaCheck = |sat|::NativeCodeLayoutSchemaCheck {
+        has_environment: true,
+        has_machine_layout: true,
+        result_is_structural: true,
+        multiplicity: |sat|::MULTIPLICITY_AFFINE,
+        claims_empty: true,
+        qualifications_empty: true,
+        projected_qualifications_empty: true,
+        establishments_empty: true,
+        place_already_bound: false,
+        outer_is_two_field_record: true,
+        entry_field_is_integer: true,
+        regions_field_is_element_view: true,
+        element_is_two_field_record: true,
+        base_field_is_integer: true,
+        length_field_is_integer: true
+    };
+    require_true(|sat|::validate_native_code_layout_result_schema(valid_layout) == |sat|::STARTUP_OK);
+
+    let linear_layout: |sat|::NativeCodeLayoutSchemaCheck = |sat|::NativeCodeLayoutSchemaCheck {
+        has_environment: true,
+        has_machine_layout: true,
+        result_is_structural: true,
+        multiplicity: |sat|::MULTIPLICITY_LINEAR,
+        claims_empty: true,
+        qualifications_empty: true,
+        projected_qualifications_empty: true,
+        establishments_empty: true,
+        place_already_bound: false,
+        outer_is_two_field_record: true,
+        entry_field_is_integer: true,
+        regions_field_is_element_view: true,
+        element_is_two_field_record: true,
+        base_field_is_integer: true,
+        length_field_is_integer: true
+    };
+    require_true(|sat|::validate_native_code_layout_result_schema(linear_layout) == |sat|::STARTUP_ERR_MALFORMED);
+
+    // 4. Content transformation parent claims validation.
+    let valid_parents: [|sat|::ContentParentCheck; 1] = [|sat|::ContentParentCheck { access_is_owned: true, has_live_loan_or_resident_overlap: false, projected_claim_count: 2u64, has_affine_frontier_overlap: false, descendants_accounted: true, memberships_valid: true }];
+    let expected_claims: [u64; 2] = [10u64, 20u64];
+    let actual_claims: [u64; 2] = [10u64, 20u64];
+    require_true(|sat|::validate_content_transformation_parent_claims(@valid_parents[..], 1u64, 1u64, @expected_claims[..], 2u64, @actual_claims[..], 2u64) == |sat|::STARTUP_OK);
+    require_true(|sat|::validate_content_transformation_parent_claims(@valid_parents[..], 0u64, 0u64, @expected_claims[..], 0u64, @actual_claims[..], 0u64) == |sat|::STARTUP_OK);
+
+    let loaned_parents: [|sat|::ContentParentCheck; 1] = [|sat|::ContentParentCheck { access_is_owned: true, has_live_loan_or_resident_overlap: true, projected_claim_count: 2u64, has_affine_frontier_overlap: false, descendants_accounted: true, memberships_valid: true }];
+    require_true(|sat|::validate_content_transformation_parent_claims(@loaned_parents[..], 1u64, 1u64, @expected_claims[..], 2u64, @actual_claims[..], 2u64) == |sat|::STARTUP_ERR_CONTENT_TRANSFORMATION_MISMATCH);
 }

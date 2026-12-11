@@ -134,10 +134,11 @@ impl TerminalExecution<'_> {
         descriptor
             .path
             .push(StructuralPathSegment::Field(regions_identity));
-        let view = ElementView::immutable_sequence(elements, descriptor.clone(), result.place);
+        let descriptor_place = StructuralRuntimePlace::from(&descriptor);
+        let view = ElementView::immutable_sequence(elements, descriptor, result.place);
         storage.publish(self)?;
         self.structural_element_view_fields
-            .insert(StructuralRuntimePlace::from(&descriptor), view)?;
+            .insert(descriptor_place, view)?;
         self.structural_values.insert(result.place, value)?;
         self.track_affine_result(result);
         Ok(())

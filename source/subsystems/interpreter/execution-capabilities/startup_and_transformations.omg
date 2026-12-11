@@ -1,0 +1,271 @@
+// Omega port of `startup.rs`, `content_transformations.rs`, and `native_code_layouts.rs`
+// from `source-rust/subsystems/interpreter/instructions/execution/`.
+// Mirrors inline empty host-value checks, projected host identity aliasing groups,
+// retained host payload classification, callable/unsigned scalar reads, native code
+// layout record schema admission, and content-transformation parent claim validation.
+
+public const STARTUP_OK: u32 = 0u32;
+public const STARTUP_ERR_MALFORMED: u32 = 1u32;
+public const STARTUP_ERR_ALIASING: u32 = 2u32;
+public const STARTUP_ERR_UNSUPPORTED_CAPABILITY: u32 = 3u32;
+public const STARTUP_ERR_CLAIM_TRANSFER_MISMATCH: u32 = 4u32;
+public const STARTUP_ERR_CONTENT_TRANSFORMATION_MISMATCH: u32 = 5u32;
+public const STARTUP_ERR_AFFINE_FRONTIER_MISMATCH: u32 = 6u32;
+
+public const MULTIPLICITY_UNRESTRICTED: u32 = 0u32;
+public const MULTIPLICITY_AFFINE: u32 = 1u32;
+public const MULTIPLICITY_LINEAR: u32 = 2u32;
+
+public const HOST_PAYLOAD_SKIP: u32 = 0u32;
+public const HOST_PAYLOAD_OPAQUE: u32 = 1u32;
+public const HOST_PAYLOAD_MATERIALIZED: u32 = 2u32;
+
+public data InlineEmptyHostValueCheck [copy] {
+    require_field_only_path: bool;
+    path_is_field_only: bool;
+    stays_in_inline_storage: bool;
+    is_packed_empty_record: bool;
+    no_code_affine_cleanup: bool;
+    owns_linear_claim: bool;
+    has_nominal_cleanup: bool;
+    described_leaf_count: u64;
+    requires_atomic_storage: bool;
+    requires_erased_establishment: bool;
+}
+
+public data SortedProjectedHostAtom [copy] {
+    opaque_identity: u64;
+    multiplicity: u32;
+    value_fingerprint: u64;
+}
+
+public data NativeCodeLayoutSchemaCheck [copy] {
+    has_environment: bool;
+    has_machine_layout: bool;
+    result_is_structural: bool;
+    multiplicity: u32;
+    claims_empty: bool;
+    qualifications_empty: bool;
+    projected_qualifications_empty: bool;
+    establishments_empty: bool;
+    place_already_bound: bool;
+    outer_is_two_field_record: bool;
+    entry_field_is_integer: bool;
+    regions_field_is_element_view: bool;
+    element_is_two_field_record: bool;
+    base_field_is_integer: bool;
+    length_field_is_integer: bool;
+}
+
+public data ContentParentCheck [copy] {
+    access_is_owned: bool;
+    has_live_loan_or_resident_overlap: bool;
+    projected_claim_count: u64;
+    has_affine_frontier_overlap: bool;
+    descendants_accounted: bool;
+    memberships_valid: bool;
+}
+
+public machine validate_inline_empty_host_value(
+    check: InlineEmptyHostValueCheck
+) -> u32 {
+    match (check.require_field_only_path && !check.path_is_field_only) || !check.stays_in_inline_storage || !check.is_packed_empty_record || !check.no_code_affine_cleanup
+            || check.owns_linear_claim || check.has_nominal_cleanup || check.described_leaf_count > 0u64 || check.requires_atomic_storage || check.requires_erased_establishment {
+        true -> STARTUP_ERR_MALFORMED,
+        false -> STARTUP_OK
+    }
+}
+
+machine scan_sorted_projected_host_atoms(
+    atoms: @[SortedProjectedHostAtom],
+    entry_index: u64,
+    atom_count: u64
+) -> u32
+    requires entry_index <= atom_count
+    terminates by atom_count - entry_index
+{
+    match entry_index == atom_count || entry_index >= atoms.length {
+        true -> STARTUP_OK,
+        false ->
+            match entry_index == 0u64 {
+                true -> scan_sorted_projected_host_atoms(atoms, 1u64, atom_count),
+                false -> {
+                    let previous: SortedProjectedHostAtom = atoms[entry_index - 1u64];
+                    let current: SortedProjectedHostAtom = atoms[entry_index];
+                    match previous.opaque_identity == current.opaque_identity {
+                        false ->
+                            match previous.opaque_identity < current.opaque_identity {
+                                true -> scan_sorted_projected_host_atoms(atoms, entry_index + 1u64, atom_count),
+                                false -> STARTUP_ERR_MALFORMED
+                            },
+                        true ->
+                            match previous.multiplicity != MULTIPLICITY_UNRESTRICTED || previous.value_fingerprint != current.value_fingerprint {
+                                true -> STARTUP_ERR_ALIASING,
+                                false -> scan_sorted_projected_host_atoms(atoms, entry_index + 1u64, atom_count)
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine validate_sorted_projected_host_atoms(
+    atoms: @[SortedProjectedHostAtom],
+    atom_count: u64
+) -> u32 {
+    match atom_count > atoms.length {
+        true -> STARTUP_ERR_MALFORMED,
+        false -> scan_sorted_projected_host_atoms(atoms, 0u64, atom_count)
+    }
+}
+
+public machine classify_retained_host_structural_payload(
+    access_is_owned: bool,
+    is_zero_initialized: bool,
+    requires_materialized_custody: bool,
+    has_materialized_input_for_argument: bool
+) -> u32 {
+    match !access_is_owned || is_zero_initialized || requires_materialized_custody {
+        true -> HOST_PAYLOAD_SKIP,
+        false ->
+            match has_materialized_input_for_argument {
+                true -> HOST_PAYLOAD_MATERIALIZED,
+                false -> HOST_PAYLOAD_OPAQUE
+            }
+    }
+}
+
+public machine validate_callable_scalar_read(
+    value_present: bool,
+    is_callable: bool,
+    contract_exists: bool,
+    descriptor_exists: bool,
+    descriptor_contract_matches: bool
+) -> u32 {
+    match !value_present {
+        true -> STARTUP_ERR_MALFORMED,
+        false ->
+            match is_callable && (!contract_exists || !descriptor_exists || !descriptor_contract_matches) {
+                true -> STARTUP_ERR_MALFORMED,
+                false -> STARTUP_OK
+            }
+    }
+}
+
+public machine validate_native_code_layout_result_schema(
+    check: NativeCodeLayoutSchemaCheck
+) -> u32 {
+    match !check.has_environment || !check.has_machine_layout {
+        true -> STARTUP_ERR_UNSUPPORTED_CAPABILITY,
+        false ->
+            match !check.result_is_structural || (check.multiplicity != MULTIPLICITY_UNRESTRICTED && check.multiplicity != MULTIPLICITY_AFFINE)
+                    || !check.claims_empty || !check.qualifications_empty || !check.projected_qualifications_empty || !check.establishments_empty
+                    || check.place_already_bound || !check.outer_is_two_field_record || !check.entry_field_is_integer || !check.regions_field_is_element_view
+                    || !check.element_is_two_field_record || !check.base_field_is_integer || !check.length_field_is_integer {
+                true -> STARTUP_ERR_MALFORMED,
+                false -> STARTUP_OK
+            }
+    }
+}
+
+machine scan_content_parents(
+    parents: @[ContentParentCheck],
+    parent_index: u64,
+    parent_count: u64
+) -> u32
+    requires parent_index <= parent_count
+    terminates by parent_count - parent_index
+{
+    match parent_index == parent_count {
+        true -> STARTUP_OK,
+        false ->
+            match parent_index >= parents.length {
+                true -> STARTUP_ERR_CLAIM_TRANSFER_MISMATCH,
+                false -> {
+                    let parent: ContentParentCheck = parents[parent_index];
+                    match !parent.access_is_owned {
+                        true -> STARTUP_ERR_CLAIM_TRANSFER_MISMATCH,
+                        false ->
+                            match parent.has_live_loan_or_resident_overlap {
+                                true -> STARTUP_ERR_CONTENT_TRANSFORMATION_MISMATCH,
+                                false ->
+                                    match parent.projected_claim_count == 0u64 {
+                                        true -> STARTUP_ERR_CLAIM_TRANSFER_MISMATCH,
+                                        false ->
+                                            match !parent.descendants_accounted {
+                                                true -> STARTUP_ERR_CONTENT_TRANSFORMATION_MISMATCH,
+                                                false ->
+                                                    match parent.has_affine_frontier_overlap {
+                                                        true -> STARTUP_ERR_AFFINE_FRONTIER_MISMATCH,
+                                                        false ->
+                                                            match !parent.memberships_valid {
+                                                                true -> STARTUP_ERR_CONTENT_TRANSFORMATION_MISMATCH,
+                                                                false -> scan_content_parents(parents, parent_index + 1u64, parent_count)
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine sorted_claim_slices_equal(
+    expected_claims: @[u64],
+    actual_claims: @[u64],
+    claim_index: u64,
+    claim_count: u64
+) -> bool
+    requires claim_index <= claim_count
+    terminates by claim_count - claim_index
+{
+    match claim_index == claim_count {
+        true -> true,
+        false ->
+            match claim_index >= expected_claims.length || claim_index >= actual_claims.length {
+                true -> false,
+                false ->
+                    match expected_claims[claim_index] != actual_claims[claim_index] {
+                        true -> false,
+                        false -> sorted_claim_slices_equal(expected_claims, actual_claims, claim_index + 1u64, claim_count)
+                    }
+            }
+    }
+}
+
+public machine validate_content_transformation_parent_claims(
+    parents: @[ContentParentCheck],
+    parent_count: u64,
+    derivation_count: u64,
+    expected_claims: @[u64],
+    expected_claim_count: u64,
+    actual_claims: @[u64],
+    actual_claim_count: u64
+) -> u32 {
+    match parent_count == 0u64 && derivation_count == 0u64 {
+        true -> STARTUP_OK,
+        false ->
+            match parent_count == 0u64 || derivation_count == 0u64 || parent_count > parents.length || expected_claim_count > expected_claims.length
+                    || actual_claim_count > actual_claims.length {
+                true -> STARTUP_ERR_CLAIM_TRANSFER_MISMATCH,
+                false -> {
+                    let parent_status: u32 = scan_content_parents(parents, 0u64, parent_count);
+                    match parent_status != STARTUP_OK {
+                        true -> parent_status,
+                        false ->
+                            match expected_claim_count != actual_claim_count || !sorted_claim_slices_equal(
+                                    expected_claims,
+                                    actual_claims,
+                                    0u64,
+                                    expected_claim_count
+                                ) {
+                                true -> STARTUP_ERR_CLAIM_TRANSFER_MISMATCH,
+                                false -> STARTUP_OK
+                            }
+                    }
+                }
+            }
+    }
+}
