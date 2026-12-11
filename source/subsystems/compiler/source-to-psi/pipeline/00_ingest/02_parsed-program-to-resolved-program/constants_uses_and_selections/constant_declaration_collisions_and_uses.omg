@@ -1,0 +1,226 @@
+// Stage 02 constant declaration collision validation and constant use custody checks.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/constants/uses.rs.
+
+public const CONSTANT_USE_OK: u32 = 0u32;
+public const CONSTANT_USE_MISSING_DECLARATION: u32 = 1u32;
+public const CONSTANT_USE_PRIVATE_ACCESS: u32 = 2u32;
+public const CONSTANT_USE_CUSTODY_MISMATCH: u32 = 3u32;
+
+public const COLLISION_NONE: u32 = 0u32;
+public const COLLISION_DUPLICATE_CONST: u32 = 1u32;
+public const COLLISION_NAMESPACE_TARGET: u32 = 2u32;
+
+public const RESOLUTION_MODE_COMPLETE: u32 = 0u32;
+public const RESOLUTION_MODE_ARGUMENT_SELECTION: u32 = 1u32;
+
+// Sorted ascending by `name_hash` (and then `declaration_ordinal`).
+public data SortedConstantDeclarationRow [copy] {
+    name_hash: u64;
+    declaration_ordinal: u32;
+    package_identifier: u32;
+    scope_identifier: u32;
+    is_type_scoped: bool;
+}
+
+// Sorted ascending by `name_hash` for data definitions and machines in scope.
+public data SortedNamespaceTargetRow [copy] {
+    name_hash: u64;
+    package_identifier: u32;
+    scope_identifier: u32;
+}
+
+public data ConstantUseCheckInput [copy] {
+    has_retained_declaration: bool;
+    declaration_is_public: bool;
+    same_source_package: bool;
+    resolution_mode: u32;
+    has_evaluated_value: bool;
+    initializer_expression_valid: bool;
+    initializer_span_matches: bool;
+}
+
+machine find_first_constant_name(
+    rows: @[SortedConstantDeclarationRow],
+    target_name_hash: u64,
+    low: u64,
+    high: u64
+) -> u64
+    terminates?
+{
+    transition low >= high {
+        true -> low,
+        false -> {
+            let middle: u64 = low +% ((high - low) >> 1u64);
+            transition middle >= rows.length {
+                true -> rows.length,
+                false ->
+                    match rows[middle].name_hash < target_name_hash {
+                        true -> find_first_constant_name(rows, target_name_hash, middle +% 1u64, high),
+                        false -> find_first_constant_name(rows, target_name_hash, low, middle)
+                    }
+            }
+        }
+    }
+}
+
+machine find_first_namespace_target(
+    rows: @[SortedNamespaceTargetRow],
+    target_name_hash: u64,
+    low: u64,
+    high: u64
+) -> u64
+    terminates?
+{
+    transition low >= high {
+        true -> low,
+        false -> {
+            let middle: u64 = low +% ((high - low) >> 1u64);
+            transition middle >= rows.length {
+                true -> rows.length,
+                false ->
+                    match rows[middle].name_hash < target_name_hash {
+                        true -> find_first_namespace_target(rows, target_name_hash, middle +% 1u64, high),
+                        false -> find_first_namespace_target(rows, target_name_hash, low, middle)
+                    }
+            }
+        }
+    }
+}
+
+machine has_earlier_duplicate_in_name_run(
+    sorted_constants: @[SortedConstantDeclarationRow],
+    candidate_index: u64,
+    target_name_hash: u64,
+    declaration_ordinal: u32,
+    package_identifier: u32,
+    scope_identifier: u32
+) -> bool
+    terminates?
+{
+    transition candidate_index >= sorted_constants.length {
+        true -> false,
+        false -> {
+            let row: SortedConstantDeclarationRow = sorted_constants[candidate_index];
+            match row.name_hash == target_name_hash {
+                false -> false,
+                true -> {
+                    let collides: bool = row.declaration_ordinal < declaration_ordinal && row.package_identifier == package_identifier && row.scope_identifier == scope_identifier;
+                    match collides {
+                        true -> true,
+                        false ->
+                            has_earlier_duplicate_in_name_run(
+                                sorted_constants,
+                                candidate_index +% 1u64,
+                                target_name_hash,
+                                declaration_ordinal,
+                                package_identifier,
+                                scope_identifier
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_colliding_namespace_target_in_run(
+    sorted_targets: @[SortedNamespaceTargetRow],
+    candidate_index: u64,
+    target_name_hash: u64,
+    package_identifier: u32,
+    scope_identifier: u32
+) -> bool
+    terminates?
+{
+    transition candidate_index >= sorted_targets.length {
+        true -> false,
+        false -> {
+            let row: SortedNamespaceTargetRow = sorted_targets[candidate_index];
+            match row.name_hash == target_name_hash {
+                false -> false,
+                true -> {
+                    let collides: bool = row.package_identifier == package_identifier && row.scope_identifier == scope_identifier;
+                    match collides {
+                        true -> true,
+                        false ->
+                            has_colliding_namespace_target_in_run(
+                                sorted_targets,
+                                candidate_index +% 1u64,
+                                target_name_hash,
+                                package_identifier,
+                                scope_identifier
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validate a single constant declaration against sorted constant and namespace-target
+// tables in O(log N + k), preserving exact duplicate-before-namespace refusal precedence.
+public machine classify_constant_declaration_collision(
+    declaration: SortedConstantDeclarationRow,
+    sorted_constants: @[SortedConstantDeclarationRow],
+    sorted_namespace_targets: @[SortedNamespaceTargetRow]
+) -> u32
+    terminates?
+{
+    let constant_run_start: u64 = find_first_constant_name(sorted_constants, declaration.name_hash, 0u64, sorted_constants.length);
+    let duplicate_found: bool = has_earlier_duplicate_in_name_run(
+        sorted_constants,
+        constant_run_start,
+        declaration.name_hash,
+        declaration.declaration_ordinal,
+        declaration.package_identifier,
+        declaration.scope_identifier
+    );
+    match duplicate_found {
+        true -> COLLISION_DUPLICATE_CONST,
+        false ->
+            match declaration.is_type_scoped {
+                true -> COLLISION_NONE,
+                false -> {
+                    let target_run_start: u64 = find_first_namespace_target(
+                        sorted_namespace_targets,
+                        declaration.name_hash,
+                        0u64,
+                        sorted_namespace_targets.length
+                    );
+                    match has_colliding_namespace_target_in_run(
+                            sorted_namespace_targets,
+                            target_run_start,
+                            declaration.name_hash,
+                            declaration.package_identifier,
+                            declaration.scope_identifier
+                        ) {
+                        true -> COLLISION_NAMESPACE_TARGET,
+                        false -> COLLISION_NONE
+                    }
+                }
+            }
+    }
+}
+
+// Validate visibility and retained initializer custody for a resolved constant use site.
+public machine validate_constant_use_custody(
+    input: ConstantUseCheckInput
+) -> u32 {
+    match input.has_retained_declaration {
+        false -> CONSTANT_USE_MISSING_DECLARATION,
+        true -> {
+            let private_cross_package: bool = (input.declaration_is_public == false) && (input.same_source_package == false);
+            match private_cross_package {
+                true -> CONSTANT_USE_PRIVATE_ACCESS,
+                false -> {
+                    let requires_custody_check: bool = input.resolution_mode != RESOLUTION_MODE_ARGUMENT_SELECTION && input.has_evaluated_value;
+                    let custody_broken: bool = requires_custody_check && ((input.initializer_expression_valid == false) || (input.initializer_span_matches == false));
+                    match custody_broken {
+                        true -> CONSTANT_USE_CUSTODY_MISMATCH,
+                        false -> CONSTANT_USE_OK
+                    }
+                }
+            }
+        }
+    }
+}

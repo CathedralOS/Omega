@@ -114,13 +114,15 @@ pub(crate) fn finalize_const_declarations(
             .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCarrierMismatch));
             }
         };
-        if !program.data_definitions.iter().any(|definition| {
-            definition.symbol == carrier
-                && (definition.is_public
+        if !program
+            .data_definition_by_symbol(carrier)
+            .is_some_and(|definition| {
+                definition.is_public
                     || program
                         .symbols
-                        .same_symbol_source_package(carrier, constant_symbol))
-        }) {
+                        .same_symbol_source_package(carrier, constant_symbol)
+            })
+        {
             return Err(Diagnostic::error(
             "module type-scoped constants require an exact accessible data carrier selected in their declaring source",
         )
@@ -184,29 +186,21 @@ pub(crate) fn finalize_const_argument_selections(
         .with_source_span(origin.reference)
         .with_refusal_kind(diagnostics::ResolutionRefusalKind::ConstantCustodyInvalid));
         }
+        let (encoding_nominal, encoding_structured) = if selection.is_argument_value {
+            origin
+                .evaluated_value
+                .encoding()
+                .map_or((false, false), carrier::classify_encoding)
+        } else {
+            (false, false)
+        };
         let requires_nominal_slot = selection.is_argument_value
             && (declaration
                 .declared_type
                 .as_ref()
                 .is_some_and(|declared_type| carrier::has_nominal_carrier(program, declared_type))
-                || origin
-                    .evaluated_value
-                    .encoding()
-                    .is_some_and(carrier::encoding_has_nominal_carrier));
-        let structured_argument = selection.is_argument_value
-            && origin.evaluated_value.encoding().is_some_and(|encoding| {
-                use application_identity::const_value::{
-                    CanonicalConstValue, DecodedCanonicalConstValue,
-                };
-                matches!(
-                    CanonicalConstValue::new("", encoding, "").decode_encoding(),
-                    Some(
-                        DecodedCanonicalConstValue::Array { .. }
-                            | DecodedCanonicalConstValue::Record { .. }
-                            | DecodedCanonicalConstValue::Variant { .. }
-                    )
-                )
-            });
+                || encoding_nominal);
+        let structured_argument = selection.is_argument_value && encoding_structured;
         let mut matched = false;
         for slot in &inputs.slots[inputs.slot_runs[selection_ordinal].clone()] {
             #[cfg(test)]

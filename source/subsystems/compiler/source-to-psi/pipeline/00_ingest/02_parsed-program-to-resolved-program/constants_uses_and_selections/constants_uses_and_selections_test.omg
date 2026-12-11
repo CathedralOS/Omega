@@ -1,0 +1,282 @@
+use constant_carriers_and_selections.omg;
+use constant_declaration_collisions_and_uses.omg;
+
+public trait Stage02ConstantsUsesAndSelectionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Sorted binary-search duplicate constant and free-floating namespace collision checks.
+public machine test_sorted_constant_and_namespace_collision_detection()
+    satisfies Stage02ConstantsUsesAndSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable sorted_constants: [|constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow; 3];
+    sorted_constants[0u64] = |constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow {
+        name_hash: 100u64,
+        declaration_ordinal: 0u32,
+        package_identifier: 1u32,
+        scope_identifier: 10u32,
+        is_type_scoped: false
+    };
+    sorted_constants[1u64] = |constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow {
+        name_hash: 100u64,
+        declaration_ordinal: 2u32,
+        package_identifier: 1u32,
+        scope_identifier: 10u32,
+        is_type_scoped: false
+    };
+    sorted_constants[2u64] = |constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow {
+        name_hash: 200u64,
+        declaration_ordinal: 1u32,
+        package_identifier: 1u32,
+        scope_identifier: 10u32,
+        is_type_scoped: false
+    };
+
+    mutable sorted_targets: [|constant_declaration_collisions_and_uses|::SortedNamespaceTargetRow; 2];
+    sorted_targets[0u64] = |constant_declaration_collisions_and_uses|::SortedNamespaceTargetRow {
+        name_hash: 200u64,
+        package_identifier: 1u32,
+        scope_identifier: 10u32
+    };
+    sorted_targets[1u64] = |constant_declaration_collisions_and_uses|::SortedNamespaceTargetRow {
+        name_hash: 200u64,
+        package_identifier: 1u32,
+        scope_identifier: 20u32
+    };
+
+    // First declaration of hash 100 is clean; second declaration at ordinal 2 collides as duplicate.
+    assert_equal_u32(
+        |constant_declaration_collisions_and_uses|::classify_constant_declaration_collision(sorted_constants[0u64], @sorted_constants[..], @sorted_targets[..]),
+        |constant_declaration_collisions_and_uses|::COLLISION_NONE
+    );
+    assert_equal_u32(
+        |constant_declaration_collisions_and_uses|::classify_constant_declaration_collision(sorted_constants[1u64], @sorted_constants[..], @sorted_targets[..]),
+        |constant_declaration_collisions_and_uses|::COLLISION_DUPLICATE_CONST
+    );
+
+    // Free-floating constant of hash 200 collides with namespace target; type-scoped constant in separate scope does not.
+    assert_equal_u32(
+        |constant_declaration_collisions_and_uses|::classify_constant_declaration_collision(sorted_constants[2u64], @sorted_constants[..], @sorted_targets[..]),
+        |constant_declaration_collisions_and_uses|::COLLISION_NAMESPACE_TARGET
+    );
+    let scoped_row: |constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow = |constant_declaration_collisions_and_uses|::SortedConstantDeclarationRow {
+        name_hash: 200u64,
+        declaration_ordinal: 3u32,
+        package_identifier: 1u32,
+        scope_identifier: 20u32,
+        is_type_scoped: true
+    };
+    assert_equal_u32(
+        |constant_declaration_collisions_and_uses|::classify_constant_declaration_collision(scoped_row, @sorted_constants[..], @sorted_targets[..]),
+        |constant_declaration_collisions_and_uses|::COLLISION_NONE
+    );
+}
+
+// 2. Constant use visibility and initializer custody checks across resolution modes.
+public machine test_constant_use_visibility_and_custody_validation()
+    satisfies Stage02ConstantsUsesAndSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let private_cross_package: |constant_declaration_collisions_and_uses|::ConstantUseCheckInput = |constant_declaration_collisions_and_uses|::ConstantUseCheckInput {
+        has_retained_declaration: true,
+        declaration_is_public: false,
+        same_source_package: false,
+        resolution_mode: |constant_declaration_collisions_and_uses|::RESOLUTION_MODE_COMPLETE,
+        has_evaluated_value: true,
+        initializer_expression_valid: true,
+        initializer_span_matches: true
+    };
+    assert_equal_u32(
+        |constant_declaration_collisions_and_uses|::validate_constant_use_custody(private_cross_package),
+        |constant_declaration_collisions_and_uses|::CONSTANT_USE_PRIVATE_ACCESS
+    );
+
+    let mismatched_complete: |constant_declaration_collisions_and_uses|::ConstantUseCheckInput = |constant_declaration_collisions_and_uses|::ConstantUseCheckInput {
+        has_retained_declaration: true,
+        declaration_is_public: true,
+        same_source_package: true,
+        resolution_mode: |constant_declaration_collisions_and_uses|::RESOLUTION_MODE_COMPLETE,
+        has_evaluated_value: true,
+        initializer_expression_valid: true,
+        initializer_span_matches: false
+    };
+    assert_equal_u32(
+        |constant_declaration_collisions_and_uses|::validate_constant_use_custody(mismatched_complete),
+        |constant_declaration_collisions_and_uses|::CONSTANT_USE_CUSTODY_MISMATCH
+    );
+
+    let argument_selection_mode: |constant_declaration_collisions_and_uses|::ConstantUseCheckInput = |constant_declaration_collisions_and_uses|::ConstantUseCheckInput {
+        has_retained_declaration: true,
+        declaration_is_public: true,
+        same_source_package: true,
+        resolution_mode: |constant_declaration_collisions_and_uses|::RESOLUTION_MODE_ARGUMENT_SELECTION,
+        has_evaluated_value: true,
+        initializer_expression_valid: false,
+        initializer_span_matches: false
+    };
+    assert_equal_u32(
+        |constant_declaration_collisions_and_uses|::validate_constant_use_custody(argument_selection_mode),
+        |constant_declaration_collisions_and_uses|::CONSTANT_USE_OK
+    );
+}
+
+// 3. Carrier nominal detection, structural geometry equality, and single-pass encoding classification.
+public machine test_carrier_geometry_and_single_pass_encoding_classification()
+    satisfies Stage02ConstantsUsesAndSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Node 0: [Data(55); 4] -> Node 1: Constrained -> Node 2: Named Data(55)
+    // Node 3: [Data(55); 4] -> Node 2: Named Data(55)
+    // Node 4: [Data(55); 8] -> Node 2: Named Data(55)
+    mutable type_nodes: [|constant_carriers_and_selections|::ResolvedTypeNode; 5];
+    type_nodes[0u64] = |constant_carriers_and_selections|::ResolvedTypeNode {
+        node_kind: |constant_carriers_and_selections|::RESOLVED_TYPE_FIXED_ARRAY,
+        symbol_handle: |constant_carriers_and_selections|::CARRIER_ABSENT,
+        symbol_is_data: false,
+        array_length: 4u64,
+        inner_type_node: 1u32
+    };
+    type_nodes[1u64] = |constant_carriers_and_selections|::ResolvedTypeNode {
+        node_kind: |constant_carriers_and_selections|::RESOLVED_TYPE_CONSTRAINED,
+        symbol_handle: |constant_carriers_and_selections|::CARRIER_ABSENT,
+        symbol_is_data: false,
+        array_length: 0u64,
+        inner_type_node: 2u32
+    };
+    type_nodes[2u64] = |constant_carriers_and_selections|::ResolvedTypeNode {
+        node_kind: |constant_carriers_and_selections|::RESOLVED_TYPE_NAMED,
+        symbol_handle: 55u32,
+        symbol_is_data: true,
+        array_length: 0u64,
+        inner_type_node: |constant_carriers_and_selections|::CARRIER_ABSENT
+    };
+    type_nodes[3u64] = |constant_carriers_and_selections|::ResolvedTypeNode {
+        node_kind: |constant_carriers_and_selections|::RESOLVED_TYPE_FIXED_ARRAY,
+        symbol_handle: |constant_carriers_and_selections|::CARRIER_ABSENT,
+        symbol_is_data: false,
+        array_length: 4u64,
+        inner_type_node: 2u32
+    };
+    type_nodes[4u64] = |constant_carriers_and_selections|::ResolvedTypeNode {
+        node_kind: |constant_carriers_and_selections|::RESOLVED_TYPE_FIXED_ARRAY,
+        symbol_handle: |constant_carriers_and_selections|::CARRIER_ABSENT,
+        symbol_is_data: false,
+        array_length: 8u64,
+        inner_type_node: 2u32
+    };
+
+    assert_equal_bool(|constant_carriers_and_selections|::has_nominal_carrier(@type_nodes[..], 0u32, 8u32), true);
+    assert_equal_bool(|constant_carriers_and_selections|::same_resolved_carrier(@type_nodes[..], 3u32, 3u32, 8u32), true);
+    assert_equal_bool(|constant_carriers_and_selections|::same_resolved_carrier(@type_nodes[..], 3u32, 4u32, 8u32), false);
+
+    // Array containing a scalar and a variant -> both structured and nominal in a single pass.
+    mutable value_nodes: [|constant_carriers_and_selections|::DecodedConstValueNode; 3];
+    value_nodes[0u64] = |constant_carriers_and_selections|::DecodedConstValueNode {
+        value_kind: |constant_carriers_and_selections|::DECODED_VALUE_ARRAY,
+        child_start: 0u32,
+        child_count: 2u32
+    };
+    value_nodes[1u64] = |constant_carriers_and_selections|::DecodedConstValueNode {
+        value_kind: |constant_carriers_and_selections|::DECODED_VALUE_SCALAR,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    value_nodes[2u64] = |constant_carriers_and_selections|::DecodedConstValueNode {
+        value_kind: |constant_carriers_and_selections|::DECODED_VALUE_VARIANT,
+        child_start: 0u32,
+        child_count: 0u32
+    };
+    mutable child_indices: [u32; 2];
+    child_indices[0u64] = 1u32;
+    child_indices[1u64] = 2u32;
+    mutable work_stack: [u32; 8];
+
+    let classified: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding(
+        @value_nodes[..],
+        @child_indices[..],
+        0u32,
+        @mutable work_stack[..]
+    );
+    assert_equal_bool(classified.is_structured, true);
+    assert_equal_bool(classified.has_nominal_carrier, true);
+
+    // Replacing child 1 with a scalar -> structured array with no nominal carrier.
+    child_indices[1u64] = 1u32;
+    let scalar_array: |constant_carriers_and_selections|::EncodingClassification = |constant_carriers_and_selections|::classify_canonical_encoding(
+        @value_nodes[..],
+        @child_indices[..],
+        0u32,
+        @mutable work_stack[..]
+    );
+    assert_equal_bool(scalar_array.is_structured, true);
+    assert_equal_bool(scalar_array.has_nominal_carrier, false);
+}
+
+// 4. Scalar numeric landing preservation, integer-to-float promotion, and carrier accessibility.
+public machine test_scalar_numeric_landing_and_carrier_accessibility()
+    satisfies Stage02ConstantsUsesAndSelectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let promoted: |constant_carriers_and_selections|::ScalarLandingResult = |constant_carriers_and_selections|::retain_scalar_numeric_landing(
+        |constant_carriers_and_selections|::LITERAL_KIND_INTEGER,
+        |constant_carriers_and_selections|::LANDING_NONE,
+        |constant_carriers_and_selections|::LANDING_FLOAT_F64
+    );
+    assert_equal_bool(promoted.is_valid, true);
+    assert_equal_u32(promoted.resulting_literal_kind, |constant_carriers_and_selections|::LITERAL_KIND_FLOAT);
+    assert_equal_u32(promoted.resulting_landing, |constant_carriers_and_selections|::LANDING_FLOAT_F64);
+
+    let float_in_int: |constant_carriers_and_selections|::ScalarLandingResult = |constant_carriers_and_selections|::retain_scalar_numeric_landing(
+        |constant_carriers_and_selections|::LITERAL_KIND_FLOAT,
+        |constant_carriers_and_selections|::LANDING_NONE,
+        |constant_carriers_and_selections|::LANDING_INTEGER_U64
+    );
+    assert_equal_bool(float_in_int.is_valid, false);
+
+    let mismatched_int: |constant_carriers_and_selections|::ScalarLandingResult = |constant_carriers_and_selections|::retain_scalar_numeric_landing(
+        |constant_carriers_and_selections|::LITERAL_KIND_INTEGER,
+        |constant_carriers_and_selections|::LANDING_INTEGER_U32,
+        |constant_carriers_and_selections|::LANDING_INTEGER_U64
+    );
+    assert_equal_bool(mismatched_int.is_valid, false);
+
+    assert_equal_bool(|constant_carriers_and_selections|::module_type_scoped_carrier_accessible(true, false, false), false);
+    assert_equal_bool(|constant_carriers_and_selections|::module_type_scoped_carrier_accessible(true, false, true), true);
+}
