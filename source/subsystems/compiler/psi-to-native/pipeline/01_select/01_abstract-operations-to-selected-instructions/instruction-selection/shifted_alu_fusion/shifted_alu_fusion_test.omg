@@ -1,0 +1,291 @@
+use shifted_alu_fusion.omg as saf;
+
+public trait ShiftedAluFusionTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine make_shift(
+    kind: u64,
+    amount: u64,
+    src: u64,
+    dst: u64,
+    has_work: bool
+) -> |saf|::SelectedInstRow {
+    |saf|::SelectedInstRow {
+        kind: kind,
+        alu_op: |saf|::ALU_NONE,
+        shift_dir: |saf|::SHIFT_NONE,
+        shift_amount: amount,
+        op0: src,
+        op1: 0u64,
+        dst: dst,
+        has_op0: true,
+        has_op1: false,
+        has_dst: true,
+        has_implicit_or_fixed: false,
+        is_mem_access: false,
+        has_edges: false,
+        has_work_or_obl: has_work,
+        expected_class: true
+    }
+}
+
+machine make_alu(
+    kind: u64,
+    op0: u64,
+    op1: u64,
+    dst: u64
+) -> |saf|::SelectedInstRow {
+    |saf|::SelectedInstRow {
+        kind: kind,
+        alu_op: |saf|::ALU_NONE,
+        shift_dir: |saf|::SHIFT_NONE,
+        shift_amount: 0u64,
+        op0: op0,
+        op1: op1,
+        dst: dst,
+        has_op0: true,
+        has_op1: true,
+        has_dst: true,
+        has_implicit_or_fixed: false,
+        is_mem_access: false,
+        has_edges: false,
+        has_work_or_obl: false,
+        expected_class: true
+    }
+}
+
+machine make_barrier(
+) -> |saf|::SelectedInstRow {
+    |saf|::SelectedInstRow {
+        kind: |saf|::INST_CALL_BARRIER,
+        alu_op: |saf|::ALU_NONE,
+        shift_dir: |saf|::SHIFT_NONE,
+        shift_amount: 0u64,
+        op0: 0u64,
+        op1: 0u64,
+        dst: 0u64,
+        has_op0: false,
+        has_op1: false,
+        has_dst: false,
+        has_implicit_or_fixed: false,
+        is_mem_access: false,
+        has_edges: false,
+        has_work_or_obl: false,
+        expected_class: true
+    }
+}
+
+public machine test_aarch64_commutative_lhs_and_sub_rhs_fusion()
+    satisfies ShiftedAluFusionTests::run
+    crashes? Trap
+{
+    mutable defs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable uses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pinned: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable sh_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable last_wr: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable deleted: [bool; 4] = [false, false, false, false];
+    mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let no_extra: [u64; 1] = [7u64];
+
+    // Positive 1: commutative LHS shift (lsr #29) + xor -> ShiftedAlu(Xor, RightUnsigned, 29).
+    mutable insts1: [|saf|::SelectedInstRow; 2] = [
+        make_shift(|saf|::INST_SHIFT_RIGHT_U64_IMM, 29u64, 1u64, 2u64, false),
+        make_alu(|saf|::INST_BITWISE_XOR_I64, 2u64, 0u64, 3u64)
+    ];
+    let s1: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
+        true,
+        @mutable insts1[..],
+        2u64,
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(s1.fused_count == 1u64 && s1.new_len == 1u64);
+    assert_true(insts1[0u64].kind == |saf|::INST_SHIFTED_ALU_I64);
+    assert_true(insts1[0u64].alu_op == |saf|::ALU_BITWISE_XOR);
+    assert_true(insts1[0u64].shift_dir == |saf|::SHIFT_RIGHT_UNSIGNED && insts1[0u64].shift_amount == 29u64);
+    assert_true(insts1[0u64].op0 == 0u64 && insts1[0u64].op1 == 1u64 && insts1[0u64].dst == 3u64);
+    // Settlement remap: index 0 -> 0, index 1 -> 0, index 2 -> 1.
+    assert_true(prefix[0u64] == 0u64 && prefix[1u64] == 0u64 && prefix[2u64] == 1u64);
+
+    // Positive 2: RHS shift (asr #7) + sub -> ShiftedAlu(Subtract, RightSigned, 7).
+    mutable insts2: [|saf|::SelectedInstRow; 2] = [
+        make_shift(|saf|::INST_SHIFT_RIGHT_I64_IMM, 7u64, 1u64, 2u64, false),
+        make_alu(|saf|::INST_WRAPPING_SUB_I64, 0u64, 2u64, 3u64)
+    ];
+    let s2: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
+        true,
+        @mutable insts2[..],
+        2u64,
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(s2.fused_count == 1u64 && s2.new_len == 1u64);
+    assert_true(insts2[0u64].alu_op == |saf|::ALU_SUBTRACT && insts2[0u64].shift_dir == |saf|::SHIFT_RIGHT_SIGNED && insts2[0u64].shift_amount == 7u64);
+}
+
+public machine test_negative_guards_and_barriers()
+    satisfies ShiftedAluFusionTests::run
+    crashes? Trap
+{
+    mutable defs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable uses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable pinned: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable sh_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable last_wr: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable deleted: [bool; 4] = [false, false, false, false];
+    mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
+    let no_extra: [u64; 1] = [7u64];
+
+    // Negative 1: non-commutative LHS shift into Subtract must NOT fuse.
+    mutable sub_lhs: [|saf|::SelectedInstRow; 2] = [
+        make_shift(|saf|::INST_SHIFT_LEFT_I64_IMM, 3u64, 1u64, 2u64, false),
+        make_alu(|saf|::INST_WRAPPING_SUB_I64, 2u64, 0u64, 3u64)
+    ];
+    let r1: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
+        true,
+        @mutable sub_lhs[..],
+        2u64,
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(r1.fused_count == 0u64 && r1.new_len == 2u64);
+
+    // Negative 2: multi-use shift (extra use on v2) must NOT fuse.
+    let extra_v2: [u64; 1] = [2u64];
+    mutable multi: [|saf|::SelectedInstRow; 2] = [
+        make_shift(|saf|::INST_SHIFT_LEFT_I64_IMM, 8u64, 1u64, 2u64, false),
+        make_alu(|saf|::INST_BITWISE_OR_I64, 0u64, 2u64, 3u64)
+    ];
+    let r2: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
+        true,
+        @mutable multi[..],
+        2u64,
+        @extra_v2[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(r2.fused_count == 0u64 && r2.new_len == 2u64);
+
+    // Negative 3: x86-64 (has_multiply_add_i64 == false) must NOT fuse.
+    mutable x64: [|saf|::SelectedInstRow; 2] = [
+        make_shift(|saf|::INST_SHIFT_RIGHT_U64_IMM, 29u64, 1u64, 2u64, false),
+        make_alu(|saf|::INST_BITWISE_XOR_I64, 0u64, 2u64, 3u64)
+    ];
+    let r3: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
+        false,
+        @mutable x64[..],
+        2u64,
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(r3.fused_count == 0u64 && r3.new_len == 2u64);
+
+    // Negative 4: intervening write to src_reg (v1) blocks fusion.
+    mutable clob: [|saf|::SelectedInstRow; 3] = [
+        make_shift(|saf|::INST_SHIFT_LEFT_I64_IMM, 4u64, 1u64, 2u64, false),
+        make_alu(|saf|::INST_WRAPPING_ADD_I64, 0u64, 0u64, 1u64),
+        make_alu(|saf|::INST_WRAPPING_ADD_I64, 0u64, 2u64, 3u64)
+    ];
+    let r4: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
+        true,
+        @mutable clob[..],
+        3u64,
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(r4.fused_count == 0u64 && r4.new_len == 3u64);
+
+    // Negative 5: call barrier blocks fusion when shift carries work/obligations.
+    mutable bar_work: [|saf|::SelectedInstRow; 3] = [
+        make_shift(|saf|::INST_SHIFT_LEFT_I64_IMM, 4u64, 1u64, 2u64, true),
+        make_barrier(),
+        make_alu(|saf|::INST_WRAPPING_ADD_I64, 0u64, 2u64, 3u64)
+    ];
+    let r5: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
+        true,
+        @mutable bar_work[..],
+        3u64,
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(r5.fused_count == 0u64 && r5.new_len == 3u64);
+
+    // Positive 3: pure shift (no work/obligations) fuses across call barrier.
+    mutable bar_pure: [|saf|::SelectedInstRow; 3] = [
+        make_shift(|saf|::INST_SHIFT_LEFT_I64_IMM, 4u64, 1u64, 2u64, false),
+        make_barrier(),
+        make_alu(|saf|::INST_WRAPPING_ADD_I64, 0u64, 2u64, 3u64)
+    ];
+    let r6: |saf|::FusionSummary = |saf|::fuse_shifted_alu_block(
+        true,
+        @mutable bar_pure[..],
+        3u64,
+        @no_extra[..],
+        @mutable defs[..],
+        @mutable uses[..],
+        @mutable pinned[..],
+        @mutable sh_pos[..],
+        @mutable last_wr[..],
+        @mutable deleted[..],
+        @mutable prefix[..]
+    );
+    assert_true(r6.fused_count == 1u64 && r6.new_len == 2u64);
+}
