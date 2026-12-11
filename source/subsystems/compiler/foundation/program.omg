@@ -532,6 +532,7 @@ machine reset_program_ex(
     prog.contract_count = 0;
     prog.lifetime_count = 0;
     prog.gparam_count = 0;
+    prog.static_aggregate_count = 0;
     prog.trait_op_count = 0;
     prog.trait_parent_count = 0;
     prog.sat_row_count = 0;

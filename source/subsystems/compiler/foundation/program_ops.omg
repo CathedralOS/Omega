@@ -21,7 +21,18 @@ public machine foreign_binding_requirement(
     }
 }
 
+// A closed static aggregate is identified by its carrier and every scalar
+// component, in declaration order. Slot zero denotes an unresolved argument.
+public data StaticAggregate [copy] {
+    carrier: u16;
+    element: u16;
+    count: u64;
+    values: [u64; 16];
+}
+
 public data ProgramArena {
+    static_aggregates: [StaticAggregate; 128];
+    static_aggregate_count: u64;
     has_atomic_types: bool;
     private_progress_checked: bool;
     index_expansion_terms: u64;

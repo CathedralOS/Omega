@@ -4973,6 +4973,127 @@ public machine lower_rec_field_match(
 
 // Lower inline slice literal `[]` or `[e0, e1, ...]` into temporary array + `OP_MAKE_SLICE`.
 
+// A provider with fewer crash effects does not erase the selected trait's
+// contract. Prove the complement of each route on the evaluated arguments.
+machine prove_selected_routes(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    callee: u64,
+    selected: @|mcor|::TypeSubst,
+    first_argument: u64,
+    position: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    let origin: u64 = match callee > 0 && callee < |arena|::MAX_DECLS {
+        true -> prog.decls[callee].mono_origin_decl,
+        _ -> 0
+    };
+    let operation: u64 = |mcor|::forwarded_crash_requirement(src, prog, origin);
+    transition {
+        operation == 0 -> true,
+        operation < |arena|::MAX_DECLS && selected.template_decl == origin && selected.arg_count == 1 && selected.arg_kinds[0] == |arena|::GPARAM_CONST -> {
+            let causes: u8 = prog.effects.decl_crashes[operation];
+            let guards: |ptab|::CrashGuardSpans = prog.effects.crash_guards[operation];
+            let requirement: u64 = prog.decls[operation].parent_decl;
+            let saved: u8 = ir.erased_mode;
+            ir.erased_mode = 1;
+            let proved: bool = (causes & ~(|arena|::CRASH_TRAP | |arena|::CRASH_ABORT)) == 0 && ((causes & |arena|::CRASH_TRAP) == 0 || exclude_route(
+                src,
+                prog,
+                operation,
+                requirement,
+                guards.trap,
+                selected.arg_consts[0],
+                first_argument,
+                position,
+                ir
+            )) && ((causes & |arena|::CRASH_ABORT) == 0 || exclude_route(
+                src,
+                prog,
+                operation,
+                requirement,
+                guards.abort,
+                selected.arg_consts[0],
+                first_argument,
+                position,
+                ir
+            ));
+            ir.erased_mode = saved;
+            proved
+        },
+        _ -> false
+    }
+    machine exclude_route(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        operation: u64,
+        requirement: u64,
+        guard: |ptab|::CrashGuardSpan,
+        bound: u64,
+        first_argument: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> bool
+        terminates?
+    {
+        let start: u64 = guard.start;
+        mutable tokens: |lex|::SmallTokenStream;
+        transition guard.len > 0 && start <= src.length && guard.len <= src.length - start && |lex|::lex_slice_small(
+                @src[start..start + guard.len],
+                @mutable tokens
+            ) && tokens.count == 3 && |lcor|::ctok_kind(@tokens, 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(@tokens, 3) == |lex|::TOK_IDENT {
+            true -> {
+                let actual: u64 = |lcor|::lookup_callee_param_arg(
+                    src,
+                    prog,
+                    ir,
+                    operation,
+                    first_argument,
+                    |lcor|::ctok_abs_start(@tokens, 1, start),
+                    |lcor|::ctok_len(@tokens, 1)
+                );
+                let formal: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, requirement, 0);
+                let operator: u16 = |lcor|::ctok_kind(@tokens, 2);
+                let comparison: u8 = match operator {
+                    |lex|::TOK_LT -> |psi|::OP_CMP_LE,
+                    |lex|::TOK_LE -> |psi|::OP_CMP_LT,
+                    |lex|::TOK_GT -> |psi|::OP_CMP_LE,
+                    |lex|::TOK_GE -> |psi|::OP_CMP_LT,
+                    |lex|::TOK_EQ2 -> |psi|::OP_CMP_NEQ,
+                    |lex|::TOK_NEQ -> |psi|::OP_CMP_EQ,
+                    _ -> 0
+                };
+                let reverse: bool = operator == |lex|::TOK_LT || operator == |lex|::TOK_LE;
+                let limit: u64 = match actual > 0 && actual < |psi|::MAX_VALS && ir.vals[actual].type_id == formal.const_ty_id && comparison != 0
+                        && |lcor|::spans_equal(src, |lcor|::ctok_abs_start(@tokens, 3, start), |lcor|::ctok_len(@tokens, 3), formal.name_start, formal.name_len) {
+                    true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, formal.const_ty_id, 0, 0, bound, position, ir),
+                    _ -> 0
+                };
+                let valid: u64 = match {
+                    limit == 0 -> 0,
+                    reverse -> |lcor|::emit_val_inst_local(comparison, |psi|::TY_BOOL, limit, actual, 0, position, ir),
+                    _ -> |lcor|::emit_val_inst_local(comparison, |psi|::TY_BOOL, actual, limit, 0, position, ir)
+                };
+                valid > 0 && |psi|::push_inst(
+                    ir,
+                    |psi|::Inst {
+                        op: |psi|::OP_ASSERT_REQ,
+                        type_id: |psi|::TY_BOOL,
+                        arg0: valid,
+                        imm: |psi|::ASSERT_REQ_FATAL,
+                        src_tok: position,
+                        ..
+                    },
+                    position
+                ) > 0
+            },
+            _ -> false
+        }
+    }
+}
+
 machine emit_call_after_args_mode(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -4999,7 +5120,7 @@ machine emit_call_after_args_mode(
         true -> contract_id,
         _ -> callee_id
     };
-    let req_ok: bool = first_ca > 0 && |lcon|::emit_decl_contracts_imm_sub(
+    let req_ok: bool = first_ca > 0 && prove_selected_routes(src, prog, callee_id, contract_substitution, first_ca, pos, ir) && |lcon|::emit_decl_contracts_imm_sub(
         src,
         prog,
         eff_c,

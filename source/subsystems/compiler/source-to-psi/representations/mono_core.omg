@@ -2593,6 +2593,7 @@ public machine check_gparam_bounds(
             _ -> true
         };
         let kind_ok: bool = gp.kind == sk || (gp.kind == |arena|::GPARAM_CONST && sk == ARG_RECORD_CONST && record_carrier(prog, gp.const_ty_id))
+            || (gp.kind == |arena|::GPARAM_CONST && sk == ARG_STATIC_AGGREGATE && (gp.const_ty_id == |psi|::TY_ARRAY || record_carrier(prog, gp.const_ty_id)))
             || (gp.kind == |arena|::GPARAM_TRAIT_IMPL && sk == |arena|::GPARAM_BOUNDARY) || (gp.kind == |arena|::GPARAM_CONST && sk == |arena|::GPARAM_RUNTIME_VAL)
             || (gp.kind == |arena|::GPARAM_RUNTIME_VAL && sk == |arena|::GPARAM_CONST);
         transition {
@@ -5028,6 +5029,12 @@ public machine fill_sat_impl_subst(
     {
         let gp: |ptab|::GenericParam = get_non_lt_gparam(prog, sat_did, nl_k);
         match {
+            gp.kind == |arena|::GPARAM_CONST && (gp.const_ty_id == |psi|::TY_ARRAY || record_carrier(prog, gp.const_ty_id)) -> {
+                let aggregate: u64 = aggregate_argument(src, prog, gp, s, al, cur_subst);
+                out.arg_kinds[nl_k] = ARG_STATIC_AGGREGATE;
+                out.arg_consts[nl_k] = aggregate;
+                out.arg_count = (nl_k + 1) as u8;
+            },
             gp.kind == |arena|::GPARAM_CONST || gp.kind == |arena|::GPARAM_RUNTIME_VAL -> {
                 let cv: ConstEvalRes = eval_const_garg(src, prog, s, al, cur_subst);
                 out.arg_kinds[nl_k] = |arena|::GPARAM_CONST;
@@ -5291,6 +5298,14 @@ public machine eval_sat_impl_args_tag(
     {
         let gp: |ptab|::GenericParam = get_non_lt_gparam(prog, sat_did, nl_k);
         transition {
+            gp.kind == |arena|::GPARAM_CONST && (gp.const_ty_id == |psi|::TY_ARRAY || record_carrier(prog, gp.const_ty_id)) -> {
+                let aggregate: u64 = aggregate_argument(src, prog, gp, s, al, cur_subst);
+                let key: u64 = |arena|::fnv1a_mix_u64(|arena|::fnv1a_mix_u64(h, 5u64), aggregate);
+                match aggregate > 0 {
+                    true -> walk(src, prog, sat_did, next_c, end, cur_subst, lt_k, nl_k + 1, want_lt, want_nl, key),
+                    _ -> SatArgsTagRes { ok: false, tag: 0 }
+                }
+            },
             gp.kind == |arena|::GPARAM_CONST || gp.kind == |arena|::GPARAM_RUNTIME_VAL -> {
                 let cv: ConstEvalRes = eval_const_garg(src, prog, s, al, cur_subst);
                 let ok_rt: bool = !cv.ok && is_runtime_val_gparam(src, gp) && is_runtime_val_arg_ident(src, s, al);
@@ -5534,10 +5549,13 @@ public machine compare_one_trait_arg_tws(
     ) -> bool
         terminates?
     {
+        let expected: u64 = aggregate_binding(src, prog, esub, es, el);
+        let actual: u64 = aggregate_binding(src, prog, asub, a_s, al);
         let ec: ConstEvalRes = eval_const_u64(src, prog, es, el, esub);
         let ac: ConstEvalRes = eval_const_u64(src, prog, a_s, al, asub);
-        transition ec.ok && ac.ok {
-            true -> (ec.val == ac.val),
+        transition {
+            expected != 0 || actual != 0 -> (expected == actual),
+            ec.ok && ac.ok -> (ec.val == ac.val),
             _ -> cmp_impl(src, prog, es, el, esub, a_s, al, asub)
         }
     }
@@ -6053,6 +6071,227 @@ machine bind_type_slot(
         out_subst.arg_types[k] = actual_ty;
         ust.bound_mask = ust.bound_mask | bit;
         true
+    }
+}
+
+public const ARG_STATIC_AGGREGATE: u8 = 10;
+
+public machine aggregate_binding(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    bindings: @TypeSubst,
+    start: u64,
+    length: u64
+) -> u64
+    terminates?
+{
+    let slot: u64 = find_non_lt_gparam(src, prog, bindings.template_decl, |arena|::GPARAM_CONST, start, length);
+    match slot > 0 && slot <= 16 && slot <= (bindings.arg_count as u64) && bindings.arg_kinds[slot - 1] == ARG_STATIC_AGGREGATE {
+        true -> bindings.arg_consts[slot - 1],
+        _ -> 0
+    }
+}
+
+public machine aggregate_shape(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    parameter: |ptab|::GenericParam
+) -> |pops|::StaticAggregate
+    terminates?
+{
+    let carrier: u16 = parameter.const_ty_id;
+    let owner: u64 = |psi|::data_decl_id(carrier);
+    let start: u64 = parameter.trait_args_start;
+    let length: u64 = parameter.trait_args_len;
+    transition {
+        record_carrier(prog, carrier) && owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].copy_kind == |arena|::COPY_COPY && prog.decls[owner].contract_count == 0 ->
+            |pops|::StaticAggregate { carrier: carrier, count: prog.decls[owner].member_count, .. },
+        carrier == |psi|::TY_ARRAY && length >= 5 && start < src.length && length <= src.length - start && src[start] == 91 && src[start + length - 1] == 93 -> {
+            let end: u64 = start + length - 1;
+            let split: u64 = find_top_byte(src, start + 1, end, 59);
+            let first: u64 = trim_start(src, start + 1, split);
+            let last: u64 = trim_end(src, first, split);
+            transition split < end && last > first {
+                true -> {
+                    let empty: TypeSubst = empty_subst();
+                    let extent: ConstEvalRes = eval_const_u64(src, prog, split + 1, end - (split + 1), @empty);
+                    let element: u16 = resolve_fast_builtin(src, first, last - first);
+                    match extent.ok && |psi|::int_bit_width(element) > 0 {
+                        true -> |pops|::StaticAggregate { carrier: carrier, element: element, count: extent.val, .. },
+                        _ -> |pops|::StaticAggregate { .. }
+                    }
+                },
+                _ -> |pops|::StaticAggregate { .. }
+            }
+        },
+        _ -> |pops|::StaticAggregate { .. }
+    }
+}
+
+public machine same_aggregate_shape(
+    left: @|pops|::StaticAggregate,
+    right: @|pops|::StaticAggregate
+) -> bool
+    terminates?
+{
+    left.count > 0 && left.count <= 16 && left.count == right.count && left.carrier == right.carrier && left.element == right.element
+}
+
+// Evaluate under the enclosing application exactly once. Intern the full
+// value so equality never depends on a source span or a folded hash.
+public machine aggregate_argument(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    parameter: |ptab|::GenericParam,
+    start: u64,
+    length: u64,
+    enclosing: @TypeSubst
+) -> u64
+    terminates?
+{
+    mutable value: |pops|::StaticAggregate = aggregate_shape(src, prog, parameter);
+    let forwarded: u64 = aggregate_binding(src, prog, enclosing, start, length);
+    transition {
+        value.count == 0 || value.count > 16 -> 0,
+        forwarded > 0 && forwarded <= prog.static_aggregate_count && forwarded < 128 && same_aggregate_shape(@value, @prog.static_aggregates[forwarded]) ->
+            forwarded,
+        length > 2 && start < src.length && length <= src.length - start -> {
+            let grouped: bool = src[start] == 40 && src[start + length - 1] == 41;
+            let first: u64 = match grouped {
+                true -> trim_start(src, start + 1, start + length - 1),
+                _ -> start
+            };
+            let end: u64 = match grouped {
+                true -> trim_end(src, first, start + length - 1),
+                _ -> start + length
+            };
+            transition first < end && end <= src.length && read_literal(src, prog, first, end, enclosing, @mutable value) {
+                true -> intern(prog, @value, 1),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+
+    machine read_literal(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        first: u64,
+        end: u64,
+        enclosing: @TypeSubst,
+        value: @mutable |pops|::StaticAggregate
+    ) -> bool
+        requires first < end, end <= src.length
+        terminates?
+    {
+        let array: bool = value.carrier == |psi|::TY_ARRAY;
+        let open: u64 = match array {
+            true -> first,
+            _ -> find_top_byte(src, first, end, 123)
+        };
+        let name_end: u64 = trim_end(src, first, open);
+        let owner: u64 = |psi|::data_decl_id(value.carrier);
+        let valid: bool = match array {
+            true -> src[first] == 91 && src[end - 1] == 93,
+            _ ->
+                owner > 0 && name_end > first && src[end - 1] == 125 && |arena|::lookup_decl_scoped(
+                    src,
+                    prog,
+                    0,
+                    prog.mods.active_fid,
+                    |arena|::DECL_DATA,
+                    false,
+                    first,
+                    name_end - first
+                ) == owner
+        };
+        valid && open < end - 1 && components(src, prog, open + 1, end - 1, enclosing, value, 0)
+    }
+
+    machine components(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        cursor: u64,
+        end: u64,
+        enclosing: @TypeSubst,
+        value: @mutable |pops|::StaticAggregate,
+        index: u64
+    ) -> bool
+        requires end <= src.length
+        terminates?
+    {
+        let first: u64 = trim_start(src, cursor, end);
+        transition {
+            index == value.count -> (first == end),
+            first < end && index < 16 -> {
+                let comma: u64 = find_top_byte(src, first, end, 44);
+                let finish: u64 = trim_end(src, first, comma);
+                let owner: u64 = |psi|::data_decl_id(value.carrier);
+                let member: u64 = match owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].first_member < |arena|::MAX_MEMBERS {
+                    true -> prog.decls[owner].first_member + index,
+                    _ -> 0
+                };
+                let array: bool = value.carrier == |psi|::TY_ARRAY;
+                let colon: u64 = find_top_byte(src, first, finish, 58);
+                let name_end: u64 = trim_end(src, first, colon);
+                let element: u16 = match {
+                    array -> value.element,
+                    member > 0 && member < |arena|::MAX_MEMBERS && prog.member_flags[member] == 0 && name_end > first && colon < finish && spans_eq(src, first, name_end - first, prog.members[member].name_start, prog.members[member].name_len) ->
+                        resolve_fast_builtin(src, prog.members[member].type_start, prog.members[member].type_len),
+                    _ -> 0
+                };
+                let start: u64 = match !array && colon < finish {
+                    true -> colon + 1,
+                    _ -> first
+                };
+                let scalar: ConstEvalRes = match start < finish && |psi|::int_bit_width(element) > 0 {
+                    true -> eval_scalar_const(src, prog, start, finish - start, enclosing, element),
+                    _ -> ConstEvalRes { ok: false, val: 0 }
+                };
+                let next: u64 = match comma < end {
+                    true -> comma + 1,
+                    _ -> end
+                };
+                value.values[index] = scalar.val;
+                transition scalar.ok {
+                    true -> components(src, prog, next, end, enclosing, value, index + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine intern(
+        prog: @mutable |pops|::ProgramArena,
+        value: @|pops|::StaticAggregate,
+        slot: u64
+    ) -> u64
+        terminates?
+    {
+        transition {
+            slot >= 128 -> 0,
+            slot < 128 && slot > prog.static_aggregate_count -> {
+                prog.static_aggregates[slot] = $value;
+                prog.static_aggregate_count = slot;
+                slot
+            },
+            slot < 128 && same_aggregate_shape(value, @prog.static_aggregates[slot]) && equal_components(value, @prog.static_aggregates[slot], 0) -> slot,
+            slot < 128 -> intern(prog, value, slot + 1),
+            _ -> 0
+        }
+    }
+    machine equal_components(
+        left: @|pops|::StaticAggregate,
+        right: @|pops|::StaticAggregate,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            index == left.count -> true,
+            index < 16 && left.values[index] == right.values[index] -> equal_components(left, right, index + 1),
+            _ -> false
+        }
     }
 }
 
@@ -6668,9 +6907,58 @@ public machine sat_row_drops_crash(
     }
 }
 
-// Refuses trait-impl satisfaction when a trait operation declares a crash contract (`crashes?`)
-// whose implementing machine declares no crash effect (`decl_crashes == 0`), since lowering
-// dispatches directly to the implementing machine without checking conditional trait crash guards.
+// A selected const application can replay a requirement's guards at the call.
+// Other dispatch forms still need the provider to carry the crash contract.
+public machine forwarded_crash_requirement(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    implementation: u64
+) -> u64
+    terminates?
+{
+    transition implementation > 0 && implementation < |arena|::MAX_DECLS && prog.effects.decl_crashes[implementation] == 0 {
+        true -> {
+            let method: |ptab|::Decl = prog.decls[implementation];
+            let owner: u64 = method.parent_decl;
+            transition owner > 0 && owner < |arena|::MAX_DECLS && prog.decls[owner].kind == |arena|::DECL_SATISFIES {
+                true -> resolve(src, prog, prog.decls[owner], owner, method),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+    machine resolve(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        provider: |ptab|::Decl,
+        owner: u64,
+        method: |ptab|::Decl
+    ) -> u64
+        terminates?
+    {
+        let requirement: u64 = provider.const_val;
+        let parameter: |ptab|::GenericParam = get_non_lt_gparam(prog, owner, 0);
+        let start: u64 = provider.alias_type_start;
+        let extent: u64 = provider.alias_type_len;
+        transition requirement > 0 && requirement < |arena|::MAX_DECLS && parameter.kind == |arena|::GPARAM_CONST && count_non_lt_gparams(prog, owner) == 1
+                && count_non_lt_gparams(prog, requirement) == 1 && start <= src.length && extent <= src.length - start {
+            true -> {
+                let first: u64 = trim_start(src, start, start + extent);
+                let finish: u64 = trim_end(src, first, start + extent);
+                let formal: |ptab|::GenericParam = get_non_lt_gparam(prog, requirement, 0);
+                let operation: u64 = |arena|::lookup_decl_scoped(src, prog, requirement, 0, |arena|::DECL_MACHINE, false, method.name_start, method.name_len);
+                match formal.kind == parameter.kind && formal.const_ty_id == parameter.const_ty_id && |psi|::int_bit_width(formal.const_ty_id) > 0
+                        && finish > first && spans_eq(src, first, finish - first, parameter.name_start, parameter.name_len) && operation > 0 && operation < |arena|::MAX_DECLS
+                        && prog.decls[operation].parent_decl == requirement && prog.decls[operation].param_count == method.param_count && prog.effects.decl_crashes[operation] != 0 {
+                    true -> operation,
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
 public machine sat_drops_trait_crash(
     src: @[u8],
     prog: @|pops|::ProgramArena,
@@ -6710,7 +6998,8 @@ machine step_sdtc(
 {
     let r: |ptab|::SatisfiesRow = prog.sat_rows[i];
     let hit: bool = r.sat_decl == sat_did && r.impl_decl > 0 && r.impl_decl < |arena|::MAX_DECLS && prog.effects.decl_crashes[r.impl_decl] == 0
-        && row_trait_op_crashes(src, prog, trait_did, r.trait_op_decl, r.op_name_start, r.op_name_len);
+        && row_trait_op_crashes(src, prog, trait_did, r.trait_op_decl, r.op_name_start, r.op_name_len) && (r.row_kind != |arena|::SAT_ROW_INLINE
+        || forwarded_crash_requirement(src, prog, r.impl_decl) == 0);
     transition hit {
         true -> true,
         _ -> walk_sdtc(src, prog, sat_did, trait_did, i + 1)

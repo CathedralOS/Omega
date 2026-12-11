@@ -179,7 +179,7 @@ machine tws_step_app_args(
 
     machine do_const_arg(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         stk: @mutable |mcor|::TypeWorkStack,
         top: u64,
@@ -2270,10 +2270,13 @@ machine compare_one_trait_arg(
     ) -> bool
         terminates?
     {
+        let expected: u64 = |mcor|::aggregate_binding(src, prog, esub, es, el);
+        let actual: u64 = |mcor|::aggregate_binding(src, prog, asub, a_s, al);
         let ec: |mcor|::ConstEvalRes = |mcor|::eval_const_u64(src, prog, es, el, esub);
         let ac: |mcor|::ConstEvalRes = |mcor|::eval_const_u64(src, prog, a_s, al, asub);
-        transition ec.ok && ac.ok {
-            true -> (ec.val == ac.val),
+        transition {
+            expected != 0 || actual != 0 -> (expected == actual),
+            ec.ok && ac.ok -> (ec.val == ac.val),
             _ -> cmp_impl(src, prog, es, el, esub, a_s, al, asub)
         }
     }
@@ -4010,7 +4013,7 @@ machine parse_one_explicit_garg(
     }
     machine do_const(
         src: @[u8],
-        prog: @|pops|::ProgramArena,
+        prog: @mutable |pops|::ProgramArena,
         mono: @mutable |mcor|::MonoTable,
         gp: |ptab|::GenericParam,
         a_s: u64,
@@ -6462,7 +6465,7 @@ data ValueArgument [copy] {
 
 machine resolve_value_argument(
     src: @[u8],
-    prog: @|pops|::ProgramArena,
+    prog: @mutable |pops|::ProgramArena,
     parameter: |ptab|::GenericParam,
     start: u64,
     length: u64,
@@ -6471,8 +6474,14 @@ machine resolve_value_argument(
     terminates?
 {
     let carrier: u16 = parameter.const_ty_id;
-    transition |mcor|::record_carrier(prog, carrier) {
-        true -> {
+    let aggregate: u64 = match carrier == |psi|::TY_ARRAY || |mcor|::record_carrier(prog, carrier) {
+        true -> |mcor|::aggregate_argument(src, prog, parameter, start, length, enclosing),
+        _ -> 0
+    };
+    transition {
+        aggregate > 0 -> ValueArgument { kind: |mcor|::ARG_STATIC_AGGREGATE, value: aggregate },
+        carrier == |psi|::TY_ARRAY -> ValueArgument { kind: 0, value: 0 },
+        |mcor|::record_carrier(prog, carrier) -> {
             let declaration: u64 = |mcor|::record_argument(src, prog, carrier, start, length, enclosing);
             match declaration > 0 {
                 true -> ValueArgument { kind: |mcor|::ARG_RECORD_CONST, value: declaration },
@@ -7682,6 +7691,7 @@ public machine instantiate_sat_op(
         sub.arg_kinds[k] = gp.kind;
         match matched {
             true -> {
+                sub.arg_kinds[k] = slot_subst.arg_kinds[slot_idx - 1];
                 sub.arg_types[k] = slot_subst.arg_types[slot_idx - 1];
                 sub.arg_consts[k] = slot_subst.arg_consts[slot_idx - 1];
             },

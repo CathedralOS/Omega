@@ -3986,6 +3986,13 @@ public machine lower_contract_leaf_sub(
     let kw_old: [u8; 3] = "old";
     let domain_owner: bool = subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind == |arena|::DECL_DOMAIN;
     let scope_file: u64 = contract_file(prog, subst_did, ir.decl_id);
+    let aggregate: u64 = match !domain_owner && k == |lex|::TOK_IDENT && i < 4093 && (|lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_DOT || |lcor|::ctok_kind(
+            ts,
+            i + 1
+        ) == |lex|::TOK_LBRACKET) {
+        true -> |mcor|::aggregate_binding(src, prog, rval_sub, pos, len),
+        _ -> 0
+    };
     let is_q_hdr: bool = !domain_owner && k == |lex|::TOK_PIPE && i < 4088 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 2) == |lex|::TOK_PIPE
         && |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, i + 4) == |lex|::TOK_IDENT;
     let qc_lp: u64 = match {
@@ -4001,6 +4008,7 @@ public machine lower_contract_leaf_sub(
         @kw_old[..]
     );
     transition {
+        aggregate > 0 -> |llfp|::aggregate_projection(src, prog, @ts.tokens[..], ts.count, i, base, aggregate, expected_ty, ir),
         qc_lp > 0 && qc_lp < 4094 && i < 4088 ->
             try_qual_call(src, prog, ts, i, qc_lp + 1, expected_ty, pos, base, scope_file, subst_did, subst_ca, res_vid, rval_sub, ir),
         is_uc -> try_unqual_call(src, prog, ts, i, expected_ty, pos, base, subst_did, subst_ca, res_vid, rval_sub, 0, ir),
