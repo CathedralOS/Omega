@@ -35,13 +35,11 @@ use domains::{
     Domain, declared_scalar_domains, domain_supplies, introduce, observe, required_domains,
 };
 use promises::{ReturnPromise, bind_return_fact, prepare_promises};
-use state::{Dependencies, Dependency, Fact, Facts, Judged, Subject, unavailable};
+use state::{Dependencies, Dependency, DependencySet, Fact, Facts, Judged, Subject, unavailable};
 use validation::{
     boundary_binding, seed_entry, transport_scalar_bindings, validate_headers, validate_predicates,
     validate_roster,
 };
-
-use std::collections::{BTreeMap, BTreeSet};
 
 use semantic_vocabulary::{
     ContentPlaceVersion, EdgeId, MachineId, PlaceId, ScalarDomainId, ScalarTerm, ScalarType,

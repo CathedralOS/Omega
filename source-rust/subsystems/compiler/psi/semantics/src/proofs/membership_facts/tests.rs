@@ -27,19 +27,25 @@ fn a_meet_reports_removed_facts_and_new_or_unknown_dependencies() {
     let image = Dependency::ValueImage(location(1, &[]));
     let referent = Dependency::Referent(location(3, &[]));
     let mut state = Facts::default();
-    state.insert(shared.clone(), Some(BTreeSet::from([image.clone()])));
+    state.insert(shared.clone(), Some(DependencySet::from([image.clone()])));
     state.insert(removed, None);
     let mut incoming = Facts::default();
-    incoming.insert(shared.clone(), Some(BTreeSet::from([image.clone()])));
+    incoming.insert(shared.clone(), Some(DependencySet::from([image.clone()])));
     assert!(state.intersect(&incoming));
     assert_eq!(state, incoming);
-    incoming.insert(shared.clone(), Some(BTreeSet::from([referent.clone()])));
+    incoming.insert(
+        shared.clone(),
+        Some(DependencySet::from([referent.clone()])),
+    );
     assert!(state.intersect(&incoming));
-    assert_eq!(state.0[&shared], Some(BTreeSet::from([image, referent])));
+    assert_eq!(
+        state.get(&shared),
+        Some(&Some(DependencySet::from([image, referent])))
+    );
     assert!(!state.intersect(&incoming));
     incoming.insert(shared.clone(), None);
     assert!(state.intersect(&incoming));
-    assert_eq!(state.0[&shared], None);
+    assert_eq!(state.get(&shared), Some(&None));
     assert!(!state.intersect(&incoming));
 }
 
@@ -125,7 +131,7 @@ fn copying_a_value_keeps_its_actual_referent_dependency() {
     let mut original = Facts::default();
     original.insert(
         fact(source.clone()),
-        Some(BTreeSet::from([
+        Some(DependencySet::from([
             Dependency::ValueImage(source.clone()),
             Dependency::Referent(backing.clone()),
         ])),
@@ -136,12 +142,12 @@ fn copying_a_value_keeps_its_actual_referent_dependency() {
     }
     copied.invalidate(&[source]);
     assert!(
-        copied.0.contains_key(&fact(destination.clone())),
+        copied.contains_key(&fact(destination.clone())),
         "the new value owns its image independently"
     );
     copied.invalidate(&[location(3, &[2])]);
     assert!(
-        copied.0.contains_key(&fact(destination.clone())),
+        copied.contains_key(&fact(destination.clone())),
         "a disjoint sibling is unchanged"
     );
     copied.invalidate(&[backing]);
@@ -159,7 +165,7 @@ fn a_copy_cannot_restore_a_fact_after_a_simultaneous_referent_write() {
     let mut original = Facts::default();
     original.insert(
         fact(source.clone()),
-        Some(BTreeSet::from([
+        Some(DependencySet::from([
             Dependency::ValueImage(source.clone()),
             Dependency::Referent(backing.clone()),
         ])),
@@ -178,7 +184,7 @@ fn a_copy_cannot_restore_a_fact_after_a_simultaneous_referent_write() {
     );
     copied.accept_transfers(transfers, Some(std::slice::from_ref(&destination)));
     assert!(
-        copied.0.contains_key(&fact(destination)),
+        copied.contains_key(&fact(destination)),
         "the copy creates its own destination image"
     );
 }
@@ -190,11 +196,16 @@ fn copying_a_field_does_not_qualify_the_enclosing_record() {
     let mut original = Facts::default();
     original.insert(
         fact(location(1, &[])),
-        Some(BTreeSet::from([Dependency::ValueImage(location(1, &[]))])),
+        Some(DependencySet::from([Dependency::ValueImage(location(
+            1,
+            &[],
+        ))])),
     );
     original.insert(
         fact(source.clone()),
-        Some(BTreeSet::from([Dependency::ValueImage(source.clone())])),
+        Some(DependencySet::from([Dependency::ValueImage(
+            source.clone(),
+        )])),
     );
     let copied = original.transferred(&[(source, destination.clone())]);
     assert_eq!(copied.len(), 1);
@@ -216,13 +227,13 @@ fn scalar_reads_capture_the_proven_value_and_stores_name_only_the_written_field(
             },
             domain,
         },
-        Some(BTreeSet::from([Dependency::ValueImage(field.clone())])),
+        Some(DependencySet::from([Dependency::ValueImage(field.clone())])),
     );
     for (fact, dependencies) in facts.scalar_read(&field, scalar) {
         facts.insert(fact, dependencies);
     }
     facts.invalidate(&[field]);
-    assert!(facts.0.contains_key(&Fact {
+    assert!(facts.contains_key(&Fact {
         subject: Subject::Value(scalar),
         domain
     }));
@@ -556,7 +567,7 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
             subject: Subject::Value(ValueId::new(9).unwrap()),
             domain: Domain::Scalar(ScalarDomainId::new(2).unwrap()),
         },
-        Some(BTreeSet::new()),
+        Some(DependencySet::new()),
     );
     assert!(
         !facts.proves(
@@ -576,17 +587,17 @@ fn refinement_uses_exact_result_membership_and_its_declared_closure() {
             subject: Subject::Value(ValueId::new(9).unwrap()),
             domain: Domain::Scalar(ScalarDomainId::new(2).unwrap()),
         },
-        Some(BTreeSet::new()),
+        Some(DependencySet::new()),
     );
     let mut right = Facts::default();
     let shared = Fact {
         subject: Subject::Value(ValueId::new(9).unwrap()),
         domain: Domain::Scalar(ScalarDomainId::new(1).unwrap()),
     };
-    right.insert_with_requirements(&module, shared.clone(), Some(BTreeSet::new()));
+    right.insert_with_requirements(&module, shared.clone(), Some(DependencySet::new()));
     left.intersect(&right);
     assert!(
-        left.0.contains_key(&shared),
+        left.contains_key(&shared),
         "both predecessors justify the weaker domain on this value"
     );
     assert!(!left.proves(
@@ -821,11 +832,11 @@ fn return_capture_freezes_the_image_but_keeps_live_referent_dependencies() {
     let mut state = Facts::default();
     state.insert(
         plain.clone(),
-        Some(BTreeSet::from([Dependency::ValueImage(image.clone())])),
+        Some(DependencySet::from([Dependency::ValueImage(image.clone())])),
     );
     state.insert(
         borrowed.clone(),
-        Some(BTreeSet::from([
+        Some(DependencySet::from([
             Dependency::ValueImage(image.clone()),
             Dependency::Referent(backing),
         ])),
@@ -839,8 +850,8 @@ fn return_capture_freezes_the_image_but_keeps_live_referent_dependencies() {
         },
     );
     state.invalidate_unknown_writes(|_| false);
-    assert!(state.0.contains_key(&plain));
-    assert!(!state.0.contains_key(&borrowed));
+    assert!(state.contains_key(&plain));
+    assert!(!state.contains_key(&borrowed));
 }
 
 #[test]
@@ -860,9 +871,9 @@ fn an_opaque_call_preserves_only_facts_wholly_owned_by_private_images() {
     let image = Dependency::ValueImage(private.clone());
     let mut facts = Facts::default();
     let dependencies = [
-        Some(BTreeSet::from([image.clone()])),
-        Some(BTreeSet::from([Dependency::ValueImage(exposed)])),
-        Some(BTreeSet::from([
+        Some(DependencySet::from([image.clone()])),
+        Some(DependencySet::from([Dependency::ValueImage(exposed)])),
+        Some(DependencySet::from([
             image,
             Dependency::Referent(private.clone()),
         ])),
@@ -872,7 +883,10 @@ fn an_opaque_call_preserves_only_facts_wholly_owned_by_private_images() {
         facts.insert(fact(location(index as u64 + 1, &[])), deps);
     }
     facts.invalidate_unknown_writes(|location| location == &private);
-    assert_eq!(facts.0.keys().collect::<Vec<_>>(), [&fact(private.clone())]);
+    assert_eq!(
+        facts.0.iter().map(|(fact, _)| fact).collect::<Vec<_>>(),
+        [&fact(private.clone())]
+    );
     facts.invalidate(&[private]);
     assert!(facts.0.is_empty());
 }

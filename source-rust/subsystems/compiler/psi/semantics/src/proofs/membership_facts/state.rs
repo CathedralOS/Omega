@@ -97,21 +97,75 @@ fn rewrites_only_own_carrier(
         && referent.path.starts_with(&written.path)
 }
 
-pub(super) type Dependencies = Option<BTreeSet<Dependency>>;
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct DependencySet(Vec<Dependency>);
+
+impl DependencySet {
+    pub(super) fn new() -> Self {
+        Self(Vec::new())
+    }
+
+    pub(super) fn insert(&mut self, dependency: Dependency) -> bool {
+        match self.0.binary_search(&dependency) {
+            Ok(_) => false,
+            Err(pos) => {
+                self.0.insert(pos, dependency);
+                true
+            }
+        }
+    }
+
+    pub(super) fn retain(&mut self, keep: impl FnMut(&Dependency) -> bool) {
+        self.0.retain(keep);
+    }
+
+    pub(super) fn iter(&self) -> std::slice::Iter<'_, Dependency> {
+        self.0.iter()
+    }
+}
+
+impl<const N: usize> From<[Dependency; N]> for DependencySet {
+    fn from(items: [Dependency; N]) -> Self {
+        let mut entries = items.into_iter().collect::<Vec<_>>();
+        entries.sort();
+        entries.dedup();
+        Self(entries)
+    }
+}
+
+impl FromIterator<Dependency> for DependencySet {
+    fn from_iter<I: IntoIterator<Item = Dependency>>(iter: I) -> Self {
+        let mut entries = iter.into_iter().collect::<Vec<_>>();
+        entries.sort();
+        entries.dedup();
+        Self(entries)
+    }
+}
+
+impl<'a> IntoIterator for &'a DependencySet {
+    type Item = &'a Dependency;
+    type IntoIter = std::slice::Iter<'a, Dependency>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.iter()
+    }
+}
+
+pub(super) type Dependencies = Option<DependencySet>;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct Facts(pub(super) BTreeMap<Fact, Dependencies>);
+pub(super) struct Facts(pub(super) Vec<(Fact, Dependencies)>);
 
 pub(super) fn combine_dependencies(left: &mut Dependencies, right: &Dependencies) -> bool {
     match (left, right) {
         (Some(left), Some(right)) => {
-            let previous_len = left.len();
+            let mut changed = false;
             for dependency in right {
-                if !left.contains(dependency) {
-                    left.insert(dependency.clone());
+                if left.0.binary_search(dependency).is_err() {
+                    changed |= left.insert(dependency.clone());
                 }
             }
-            left.len() != previous_len
+            changed
         }
         (left, None) => left.take().is_some(),
         (None, Some(_)) => false,
@@ -119,6 +173,30 @@ pub(super) fn combine_dependencies(left: &mut Dependencies, right: &Dependencies
 }
 
 impl Facts {
+    #[cfg(test)]
+    pub(super) fn get(&self, fact: &Fact) -> Option<&Dependencies> {
+        self.0
+            .binary_search_by(|(existing, _)| existing.cmp(fact))
+            .ok()
+            .map(|pos| &self.0[pos].1)
+    }
+
+    pub(super) fn contains_key(&self, fact: &Fact) -> bool {
+        self.0
+            .binary_search_by(|(existing, _)| existing.cmp(fact))
+            .is_ok()
+    }
+
+    pub(super) fn range_from(&self, first: &Fact) -> &[(Fact, Dependencies)] {
+        let start = self.0.partition_point(|(fact, _)| fact < first);
+        &self.0[start..]
+    }
+
+    pub(super) fn range_from_mut(&mut self, first: &Fact) -> &mut [(Fact, Dependencies)] {
+        let start = self.0.partition_point(|(fact, _)| fact < first);
+        &mut self.0[start..]
+    }
+
     /// Keep implied memberships on the same value before predecessor states
     /// meet, so a stronger domain on one path does not hide a shared fact.
     pub(super) fn insert_with_requirements(
@@ -142,12 +220,12 @@ impl Facts {
     }
 
     pub(super) fn insert(&mut self, fact: Fact, dependencies: Dependencies) {
-        match self.0.entry(fact) {
-            std::collections::btree_map::Entry::Vacant(entry) => {
-                entry.insert(dependencies);
+        match self.0.binary_search_by(|(existing, _)| existing.cmp(&fact)) {
+            Ok(pos) => {
+                combine_dependencies(&mut self.0[pos].1, &dependencies);
             }
-            std::collections::btree_map::Entry::Occupied(mut entry) => {
-                combine_dependencies(entry.get_mut(), &dependencies);
+            Err(pos) => {
+                self.0.insert(pos, (fact, dependencies));
             }
         }
     }
@@ -168,7 +246,7 @@ impl Facts {
                 },
                 domain: min_domain,
             };
-            for (fact, dependencies) in self.0.range(first..).take_while(|(fact, _)| {
+            for (fact, dependencies) in self.range_from(&first).iter().take_while(|(fact, _)| {
                 matches!(
                     &fact.subject,
                     Subject::Storage {
@@ -252,8 +330,8 @@ impl Facts {
             },
             domain: Domain::Scalar(ScalarDomainId::new(1).expect("domain IDs start at one")),
         };
-        self.0
-            .range(first..)
+        self.range_from(&first)
+            .iter()
             .take_while(|(fact, _)| {
                 matches!(
                     (&fact.subject, fact.domain),
@@ -275,7 +353,7 @@ impl Facts {
                         subject: Subject::Value(destination),
                         domain: Domain::Scalar(domain),
                     },
-                    Some(BTreeSet::new()),
+                    Some(DependencySet::new()),
                 )
             })
             .collect()
@@ -290,8 +368,8 @@ impl Facts {
             subject: Subject::Value(source),
             domain: Domain::Scalar(ScalarDomainId::new(1).expect("domain IDs start at one")),
         };
-        self.0
-            .range(first..)
+        self.range_from(&first)
+            .iter()
             .take_while(|(fact, _)| {
                 matches!(
                     (&fact.subject, fact.domain),
@@ -310,7 +388,7 @@ impl Facts {
                         },
                         domain: Domain::Scalar(domain),
                     },
-                    Some(BTreeSet::from([Dependency::ValueImage(
+                    Some(DependencySet::from([Dependency::ValueImage(
                         destination.clone(),
                     )])),
                 )
@@ -319,7 +397,7 @@ impl Facts {
     }
 
     pub(super) fn proves(&self, module: &TerminalModule, query: &Fact) -> bool {
-        if self.0.contains_key(query) {
+        if self.contains_key(query) {
             return true;
         }
         let is_scalar = matches!(query.domain, Domain::Scalar(_));
@@ -335,8 +413,8 @@ impl Facts {
             subject: query.subject.clone(),
             domain: first,
         };
-        self.0
-            .range(first..)
+        self.range_from(&first)
+            .iter()
             .take_while(|(fact, _)| {
                 fact.subject == query.subject
                     && matches!(fact.domain, Domain::Scalar(_)) == is_scalar
@@ -345,7 +423,7 @@ impl Facts {
     }
 
     fn retain_current_if(&mut self, keep: impl Fn(&Dependencies) -> bool) {
-        self.0.retain(|fact, dependencies| match fact.subject {
+        self.0.retain(|(fact, dependencies)| match fact.subject {
             Subject::Storage {
                 version: ContentPlaceVersion::Current,
                 ..
@@ -387,13 +465,20 @@ impl Facts {
 
     pub(super) fn intersect(&mut self, incoming: &Self) -> bool {
         let mut changed = false;
-        self.0.retain(|fact, dependencies| {
-            let Some(incoming) = incoming.0.get(fact) else {
+        let mut right_idx = 0usize;
+        let right = &incoming.0;
+        self.0.retain_mut(|(fact, dependencies)| {
+            while right_idx < right.len() && &right[right_idx].0 < fact {
+                right_idx += 1;
+            }
+            if right_idx < right.len() && &right[right_idx].0 == fact {
+                changed |= combine_dependencies(dependencies, &right[right_idx].1);
+                right_idx += 1;
+                true
+            } else {
                 changed = true;
-                return false;
-            };
-            changed |= combine_dependencies(dependencies, incoming);
-            true
+                false
+            }
         });
         changed
     }

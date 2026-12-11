@@ -70,7 +70,7 @@ pub(super) fn observe(
         location,
     } = &mut fact.subject
     else {
-        return Some((fact, Some(BTreeSet::new())));
+        return Some((fact, Some(DependencySet::new())));
     };
     *location = storage.location(machine.id, position, location)?;
     for (ordinal, step) in location.path.iter().enumerate() {
@@ -104,7 +104,7 @@ pub(super) fn observe(
     {
         return Some((fact, None));
     }
-    let mut dependencies = BTreeSet::from([Dependency::ValueImage(location.clone())]);
+    let mut dependencies = DependencySet::from([Dependency::ValueImage(location.clone())]);
     for mut slot in inventory
         .slots
         .into_iter()
