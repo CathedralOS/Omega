@@ -40,9 +40,18 @@ fn derive_storage_function(
     source: &FunctionAllocatedCalleeSavedRequirements,
     catalog: &ValidatedPreservationStorageCatalog,
 ) -> Result<FunctionNonAuthoritativeCalleeSaveStorage, NonAuthoritativeCalleeSaveStorageError> {
+    if source.modified_units.is_empty() {
+        return Ok(FunctionNonAuthoritativeCalleeSaveStorage {
+            machine: source.machine,
+            abstract_area_bytes: 0,
+            abstract_area_alignment: 1,
+            slots: Vec::new(),
+        });
+    }
     let mut slots = Vec::new();
     let mut extent = 0_u64;
     let mut max_alignment = 1_u64;
+    let mut matched_count = 0_usize;
     for group in &catalog.catalog().groups {
         let modified_units = source
             .modified_units
@@ -53,6 +62,7 @@ fn derive_storage_function(
         if modified_units.is_empty() {
             continue;
         }
+        matched_count += modified_units.len();
         let alignment = group.alignment_bytes;
         let offset = align_up_storage(extent, alignment)?;
         extent = offset
@@ -73,12 +83,7 @@ fn derive_storage_function(
             alignment_bytes: group.alignment_bytes,
         });
     }
-    if slots
-        .iter()
-        .map(|slot| slot.modified_units.len())
-        .sum::<usize>()
-        != source.modified_units.len()
-    {
+    if matched_count != source.modified_units.len() {
         let missing = source
             .modified_units
             .iter()
