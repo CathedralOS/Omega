@@ -1,0 +1,190 @@
+use product_queries.omg;
+use group_providers.omg;
+
+public trait BuildEvaluationHostProductQueriesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_product_query_roles_and_record_field_validation()
+    satisfies BuildEvaluationHostProductQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|product_queries|::answer_role_matches(|product_queries|::QUERY_OPERATION_SCHEMA, |product_queries|::DESCRIPTION_ROLE_SCHEMA));
+    require_true(!|product_queries|::answer_role_matches(|product_queries|::QUERY_OPERATION_SCHEMA, |product_queries|::DESCRIPTION_ROLE_PROVIDER));
+    require_true(|product_queries|::value_query_expected_arity(|product_queries|::QUERY_OPERATION_ENTRY) == 3u64);
+    require_true(|product_queries|::value_query_expected_arity(|product_queries|::QUERY_OPERATION_PROVIDER) == 2u64);
+    require_true(|product_queries|::description_inspection_matches_role(
+        |product_queries|::QUERY_OPERATION_SCHEMA_PATH,
+        |product_queries|::DESCRIPTION_ROLE_SCHEMA
+    ));
+    require_true(!|product_queries|::description_inspection_matches_role(
+        |product_queries|::QUERY_OPERATION_SCHEMA_PATH,
+        |product_queries|::DESCRIPTION_ROLE_PROVIDER
+    ));
+
+    let parameter_fields: [|product_queries|::RecordFieldExpectation; 6] = [
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 0u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 1u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 2u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 3u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 4u8,
+            field_shape: |product_queries|::VALUE_SHAPE_WORD
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 5u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        }
+    ];
+    require_true(|product_queries|::validate_record_description_fields(|product_queries|::DESCRIPTION_ROLE_PARAMETER, @parameter_fields[..], 6u64) == |product_queries|::RECORD_CONTENT_OK);
+
+    let duplicate_fields: [|product_queries|::RecordFieldExpectation; 6] = [
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 0u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 0u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 2u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 3u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 4u8,
+            field_shape: |product_queries|::VALUE_SHAPE_WORD
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 5u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        }
+    ];
+    require_true(|product_queries|::validate_record_description_fields(|product_queries|::DESCRIPTION_ROLE_PARAMETER, @duplicate_fields[..], 6u64) == |product_queries|::RECORD_CONTENT_DUPLICATE_FIELD);
+
+    let wrong_type_fields: [|product_queries|::RecordFieldExpectation; 6] = [
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 0u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 1u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 2u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 3u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 4u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BOOLEAN
+        },
+        |product_queries|::RecordFieldExpectation {
+            field_slot_index: 5u8,
+            field_shape: |product_queries|::VALUE_SHAPE_BYTES
+        }
+    ];
+    require_true(|product_queries|::validate_record_description_fields(|product_queries|::DESCRIPTION_ROLE_PARAMETER, @wrong_type_fields[..], 6u64) == |product_queries|::RECORD_CONTENT_TYPE_MISMATCH);
+}
+
+public machine test_original_test_group_loan_authentication()
+    satisfies BuildEvaluationHostProductQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    let sorted_keys: [u64; 3] = [10u64, 20u64, 30u64];
+    let ok: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
+        true,
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        @sorted_keys[..],
+        3u64,
+        20u64
+    );
+    require_true(ok.status == |group_providers|::GROUP_LOAN_OK && ok.disabled_field_index == 1u64);
+
+    let missing_shape: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
+        false,
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        @sorted_keys[..],
+        3u64,
+        20u64
+    );
+    require_true(missing_shape.status == |group_providers|::GROUP_LOAN_INVALID_HEADER);
+
+    let unsorted_keys: [u64; 3] = [10u64, 30u64, 20u64];
+    let unsorted: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
+        true,
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        @unsorted_keys[..],
+        3u64,
+        20u64
+    );
+    require_true(unsorted.status == |group_providers|::GROUP_LOAN_UNSORTED_FIELDS);
+
+    let missing_disabled: |group_providers|::OriginalGroupLoanValidation = |group_providers|::validate_original_test_group_loan(
+        true,
+        true,
+        0u64,
+        true,
+        true,
+        true,
+        true,
+        @sorted_keys[..],
+        3u64,
+        99u64
+    );
+    require_true(missing_disabled.status == |group_providers|::GROUP_LOAN_MISSING_DISABLED_FIELD);
+}
