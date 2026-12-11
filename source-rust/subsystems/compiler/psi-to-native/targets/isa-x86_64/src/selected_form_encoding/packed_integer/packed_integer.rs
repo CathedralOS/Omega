@@ -112,7 +112,12 @@ fn signed_word_distance(left: u8, right: u8, result: u8, scratch: u8) -> [Insn; 
 
 // Widen before multiplying so the unsigned products never saturate at i16::MAX.
 // Each multiply-add forms two-byte sums. Horizontal add groups adjacent pairs.
-fn unsigned_dot(left: u8, right: u8, result: u8, [lo, tmp, hi]: [u8; 3]) -> [Insn; 9] {
+fn unsigned_dot(
+    left: u8,
+    right: u8,
+    result: u8,
+    [lower_half_xmm, right_scratch_xmm, upper_half_xmm]: [u8; 3],
+) -> [Insn; 9] {
     let widen = |dst, src| Insn::Vpmovzxbw {
         destination_xmm: dst,
         source_xmm: src,
@@ -128,18 +133,18 @@ fn unsigned_dot(left: u8, right: u8, result: u8, [lo, tmp, hi]: [u8; 3]) -> [Ins
         right_xmm: r,
     };
     [
-        widen(lo, left),
-        widen(tmp, right),
-        pairs(lo, lo, tmp),
-        upper(hi, left),
-        upper(tmp, right),
-        widen(hi, hi),
-        widen(tmp, tmp),
-        pairs(hi, hi, tmp),
+        widen(lower_half_xmm, left),
+        widen(right_scratch_xmm, right),
+        pairs(lower_half_xmm, lower_half_xmm, right_scratch_xmm),
+        upper(upper_half_xmm, left),
+        upper(right_scratch_xmm, right),
+        widen(upper_half_xmm, upper_half_xmm),
+        widen(right_scratch_xmm, right_scratch_xmm),
+        pairs(upper_half_xmm, upper_half_xmm, right_scratch_xmm),
         Insn::Vphaddd {
             destination_xmm: result,
-            left_xmm: lo,
-            right_xmm: hi,
+            left_xmm: lower_half_xmm,
+            right_xmm: upper_half_xmm,
         },
     ]
 }
