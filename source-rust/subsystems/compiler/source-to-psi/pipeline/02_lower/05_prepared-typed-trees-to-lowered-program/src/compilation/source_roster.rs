@@ -81,6 +81,7 @@ pub(super) fn lower_roster_closure_demanded(
             terminal_codec::TerminalPublication::Portable,
             address_type,
             demanded,
+            roster.deferred_subject_machines.as_deref(),
         )?
     };
     Ok(LoweredRosterClosure {

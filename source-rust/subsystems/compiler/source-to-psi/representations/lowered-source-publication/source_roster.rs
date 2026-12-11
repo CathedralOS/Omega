@@ -110,6 +110,10 @@ pub struct SourceCompilationRoster {
     pub inspection_root: Option<symbols::SymbolHandle>,
     /// Package owning the checked declarations, or `None` outside a package.
     pub subject: Option<semantic_vocabulary::PackageKeyIdentity>,
+    /// Test closures enter through explicit roots or ordinary references, so
+    /// the subject inventory does not independently claim their machines.
+    pub deferred_subject_machines:
+        Option<Arc<crate::source_state::references::DeclarationSelection>>,
     /// Layout entries, native bindings, and opaque representations named by Build.
     pub selected: Vec<symbols::SymbolHandle>,
     /// Callable-shape checks required for executed Build bindings.

@@ -77,6 +77,7 @@ pub(crate) fn elaborate_source_with_address_type_for<'source>(
         domain_schemas,
         address_type,
         None,
+        None,
     )
 }
 
@@ -88,6 +89,7 @@ pub(crate) fn elaborate_source_with_address_type_and_demand_for<'source>(
     domain_schemas: &[prepared_source::DomainSchema],
     address_type: semantic_vocabulary::IntegerType,
     demanded: Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
+    deferred_subject_machines: Option<&crate::source_state::references::DeclarationSelection>,
 ) -> Result<PreparedProgram<'source>, Vec<Refusal>> {
     let shared_for_warm = captures.clone();
     let mut program = read::Program::with_captures(typed, false, compilation.purpose, captures);
@@ -147,6 +149,7 @@ pub(crate) fn elaborate_source_with_address_type_and_demand_for<'source>(
                 compilation.subjects,
                 compilation.purpose,
                 domain_schemas,
+                deferred_subject_machines,
             )
             .map_err(alone)?;
         let bodies = read_bodies(&mut program, first).map_err(alone)?;

@@ -6,6 +6,13 @@ semantic dependency closure those declarations require, either freshly or by
 outside that set is not covered. A passing check therefore guarantees that every
 subject declaration and every declaration it depends on is valid.
 
+Ordinary Product builds and checks defer [registered test](testing.md) bodies,
+their adapters, and their private machine dependencies. When the request
+checks the Product, those bodies enter its closure through ordinary
+dependencies or explicit Product roots. When the request also runs selected
+tests, those tests get their own root checks. Full-package admission, update,
+and audit still check the entire subject.
+
 ## Subjects
 
 The request decides the subject set, not where source lives:

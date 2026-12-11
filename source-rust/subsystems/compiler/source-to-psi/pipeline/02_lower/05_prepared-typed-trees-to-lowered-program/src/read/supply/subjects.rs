@@ -549,6 +549,7 @@ impl Program<'_> {
         subjects: &[Option<PackageKeyIdentity>],
         purpose: DependencyScope,
         domain_schemas: &[prepared_source::DomainSchema],
+        deferred_subject_machines: Option<&crate::source_state::references::DeclarationSelection>,
     ) -> Checked<()> {
         // Concrete evaluations only check their entry closure, not every file
         // loaded for name resolution.
@@ -559,6 +560,9 @@ impl Program<'_> {
         // Read each declaration independently; when collecting errors
         // (`collected`), `keep` records refusals and continues.
         for machine in typed.machines() {
+            if deferred_subject_machines.is_some_and(|machines| machines.contains(machine.symbol)) {
+                continue;
+            }
             let read = (|| -> Checked<()> {
                 // Skip specializations and active-case visitors: those are
                 // demand-driven (rooting a case helper here would bypass its

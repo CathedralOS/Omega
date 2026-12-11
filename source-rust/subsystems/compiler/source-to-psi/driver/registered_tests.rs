@@ -239,6 +239,47 @@ pub(crate) fn satisfiers<'a>(
     })
 }
 
+pub(crate) fn deferred_subject_machines(
+    typed: &TypedTrees,
+    registrations: &[TestGroupRegistration],
+) -> Result<
+    Option<std::sync::Arc<crate::source_state::references::DeclarationSelection>>,
+    Vec<Diagnostic>,
+> {
+    use crate::source_state::references::{ComputationDependencyRows, DeclarationSelection};
+
+    let roots: Vec<_> = registrations
+        .iter()
+        .flat_map(|group| {
+            group
+                .adapter
+                .into_iter()
+                .chain(satisfiers(typed, group).map(|machine| machine.symbol))
+        })
+        .collect();
+    if roots.is_empty() {
+        return Ok(None);
+    }
+    let test_roots = DeclarationSelection::from_symbols(roots.iter().copied());
+    let dependencies = ComputationDependencyRows::of(typed);
+    let closure = DeclarationSelection::from_computation_roots(typed, &dependencies, roots)
+        .map_err(|reason| {
+            vec![
+                Diagnostic::error(reason)
+                    .with_refusal_kind(DriverRefusalKind::RegisteredTestInvalid),
+            ]
+        })?;
+    let machines = typed
+        .machines()
+        .into_iter()
+        .filter(|machine| !machine.is_public || test_roots.contains(machine.symbol))
+        .map(|machine| machine.symbol)
+        .filter(|&symbol| closure.contains(symbol));
+    Ok(Some(std::sync::Arc::new(
+        DeclarationSelection::from_symbols(machines),
+    )))
+}
+
 fn display_group_argument(
     typed: &TypedTrees,
     reference: crate::source_state::types::TypeReferenceHandle,

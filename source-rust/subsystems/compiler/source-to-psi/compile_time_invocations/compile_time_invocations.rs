@@ -211,13 +211,19 @@ pub(crate) fn evaluate_specialized_const_arguments(
 ) -> Result<Vec<prepared_source::ValueInputs>, Vec<Diagnostic>> {
     let scopes = specialized_scopes(program, demand, entries)?;
     let dependencies = ComputationDependencyRows::of(program);
-    let demanded = demanded_declarations(program, demand.compilation, &scopes, &dependencies)
-        .map_err(|reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
-            ]
-        })?;
+    let demanded = demanded_declarations(
+        program,
+        demand.compilation,
+        &scopes,
+        &dependencies,
+        demand.deferred_subject_machines,
+    )
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason)
+                .with_refusal_kind(DriverRefusalKind::CompileTimeInvocationFailed),
+        ]
+    })?;
     let mut arguments =
         constants::Arguments::demanded(program, &demanded, demand.constant_providers);
     if arguments.len() == 0 {
@@ -251,13 +257,18 @@ pub(crate) fn evaluate_specialized_layouts(
         return Ok(None);
     }
     let dependencies = ComputationDependencyRows::of(program);
-    let checked = demanded_declarations(program, demand.compilation, &scopes, &dependencies)
-        .map_err(|reason| {
-            vec![
-                Diagnostic::error(reason)
-                    .with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
-            ]
-        })?;
+    let checked = demanded_declarations(
+        program,
+        demand.compilation,
+        &scopes,
+        &dependencies,
+        demand.deferred_subject_machines,
+    )
+    .map_err(|reason| {
+        vec![
+            Diagnostic::error(reason).with_refusal_kind(DriverRefusalKind::FixedLayoutScopeInvalid),
+        ]
+    })?;
     let mut layouts = fixed_layouts::Layouts::inventory(program, &scopes, &checked, &dependencies)?;
     layouts.retain_missing_targets(program);
     if layouts.len() == 0 {
@@ -298,6 +309,7 @@ pub(crate) fn evaluate_demanded_values_with_timings(
         demand.compilation,
         demand.layout_scopes,
         &dependencies,
+        demand.deferred_subject_machines,
     )
     .map_err(|reason| {
         vec![

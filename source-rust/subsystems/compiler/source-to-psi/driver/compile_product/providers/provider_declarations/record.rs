@@ -43,6 +43,7 @@ pub(crate) fn evaluate_computed_provider_constants(
         crate::compile_time_invocations::evaluate_demanded_values_with_timings(
             typed,
             &crate::compile_time_invocations::ValueDemand {
+                deferred_subject_machines: None,
                 compilation: lowered_source_publication::Compilation {
                     declaration_metadata: &[],
                     entries: &[],
