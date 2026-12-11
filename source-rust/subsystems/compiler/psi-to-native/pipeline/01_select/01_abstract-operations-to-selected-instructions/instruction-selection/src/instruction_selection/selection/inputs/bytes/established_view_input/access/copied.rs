@@ -114,22 +114,21 @@ pub(crate) fn projected_view(
         return None;
     }
     (matching_field
-        || types.iter().any(|declaration| {
-            declaration.id == selected
-                && matches!(
-                    declaration.shape,
-                    StructuralTypeShape::ByteSequence(
-                        terminal_psi::ByteSequenceCarrier::BorrowedView {
-                            access: Some(declared)
-                        } | terminal_psi::ByteSequenceCarrier::BoundedView {
-                            access: Some(declared),
-                            ..
-                        }
-                    ) | StructuralTypeShape::ElementView {
+        || types.declaration(selected).ok().is_some_and(|declaration| {
+            matches!(
+                declaration.shape,
+                StructuralTypeShape::ByteSequence(
+                    terminal_psi::ByteSequenceCarrier::BorrowedView {
+                        access: Some(declared)
+                    } | terminal_psi::ByteSequenceCarrier::BoundedView {
                         access: Some(declared),
                         ..
-                    } if declared == access
-                )
+                    }
+                ) | StructuralTypeShape::ElementView {
+                    access: Some(declared),
+                    ..
+                } if declared == access
+            )
         }))
     .then_some(())
 }

@@ -1,0 +1,8 @@
+use storage_and_arrival_inputs_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "storage_and_arrival_inputs" };
+    _ = builder.tests.group::<|tests|::StorageAndArrivalInputsTests::run>();
+}

@@ -1,0 +1,139 @@
+use storage_and_arrival_inputs.omg as sa;
+
+public trait StorageAndArrivalInputsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_activation_footprint_and_native_code_layout()
+    satisfies StorageAndArrivalInputsTests::run
+    crashes? Trap
+{
+    // Ordinary 13B align 4 + bound 64 => align up to 16 + 8 + 64 = 88B, align 8.
+    let fp: |sa|::ActivationFootprint = |sa|::activation_claim_footprint(13u64, 4u64, 64u64);
+    assert_true(fp.valid);
+    assert_true(fp.byte_size == 88u64);
+    assert_true(fp.alignment == 8u64);
+
+    // Ordinary align 16 preserved.
+    let fp16: |sa|::ActivationFootprint = |sa|::activation_claim_footprint(16u64, 16u64, 32u64);
+    assert_true(fp16.valid && fp16.byte_size == 56u64 && fp16.alignment == 16u64);
+
+    assert_true(|sa|::validate_activation_backing(false, false, true, true, 64u64, 64u64));
+    assert_true(!|sa|::validate_activation_backing(true, false, true, true, 64u64, 64u64));
+    assert_true(!|sa|::validate_activation_backing(false, false, true, true, 32u64, 64u64));
+
+    let layout_ok: |sa|::NativeCodeLayoutSpec = |sa|::NativeCodeLayoutSpec {
+        is_packed_two_field_record: true,
+        has_erased_or_storage_fields: false,
+        descriptor_bytes: 24u64,
+        descriptor_align: 8u64,
+        addr_field_offset: 0u64,
+        addr_field_size: 8u64,
+        addr_is_address64: true,
+        view_is_shared_or_unqualified: true,
+        view_bytes: 16u64,
+        view_align: 8u64,
+        region_is_packed_two_field_record: true,
+        region_has_erased_or_storage_fields: false,
+        region_bytes: 16u64,
+        region_align: 8u64,
+        region_base_matches_addr: true,
+        region_len_is_u64: true,
+        region_base_offset: 0u64,
+        region_base_size: 8u64,
+        region_len_offset: 8u64,
+        region_len_size: 8u64
+    };
+    assert_true(|sa|::validate_native_code_layout(layout_ok));
+
+    let layout_bad_align: |sa|::NativeCodeLayoutSpec = |sa|::NativeCodeLayoutSpec {
+        is_packed_two_field_record: true,
+        has_erased_or_storage_fields: false,
+        descriptor_bytes: 24u64,
+        descriptor_align: 8u64,
+        addr_field_offset: 0u64,
+        addr_field_size: 8u64,
+        addr_is_address64: true,
+        view_is_shared_or_unqualified: true,
+        view_bytes: 16u64,
+        view_align: 16u64,
+        region_is_packed_two_field_record: true,
+        region_has_erased_or_storage_fields: false,
+        region_bytes: 16u64,
+        region_align: 8u64,
+        region_base_matches_addr: true,
+        region_len_is_u64: true,
+        region_base_offset: 0u64,
+        region_base_size: 8u64,
+        region_len_offset: 8u64,
+        region_len_size: 8u64
+    };
+    assert_true(!|sa|::validate_native_code_layout(layout_bad_align));
+}
+
+public machine test_arrival_store_structural_local_and_copied_view()
+    satisfies StorageAndArrivalInputsTests::run
+    crashes? Trap
+{
+    assert_true(|sa|::validate_owned_block_home_store(false, true, false, true, true));
+    assert_true(!|sa|::validate_owned_block_home_store(true, true, false, true, true));
+
+    // Arrival store destination: SharedBorrow rejected; Owned block param requires owned_block_home_ok.
+    assert_true(!|sa|::validate_arrival_store_destination(|sa|::ACCESS_SHARED_BORROW, true, false, true));
+    assert_true(|sa|::validate_arrival_store_destination(|sa|::ACCESS_MUTABLE_BORROW, true, true, false));
+    assert_true(|sa|::validate_arrival_store_destination(|sa|::ACCESS_OWNED, true, true, true));
+    assert_true(!|sa|::validate_arrival_store_destination(|sa|::ACCESS_OWNED, true, true, false));
+
+    assert_true(|sa|::validate_structural_local_storage(true, true, false, true));
+    assert_true(!|sa|::validate_structural_local_storage(true, true, true, true));
+
+    // Copied projected view: MutableBorrow requires Affine result & Owned non-linear param.
+    let mut_ok: |sa|::CopiedProjectedViewSpec = |sa|::CopiedProjectedViewSpec {
+        access: |sa|::ACCESS_MUTABLE_BORROW,
+        result_multiplicity: |sa|::MULT_AFFINE,
+        source_is_param: true,
+        param_access: |sa|::ACCESS_OWNED,
+        param_multiplicity: |sa|::MULT_UNRESTRICTED,
+        has_home: false,
+        readable: true,
+        selected_matches: true,
+        offset_matches: true,
+        shape_matches: true,
+        indices_match: true,
+        matching_field: false,
+        selected_view_matches_access: true
+    };
+    assert_true(|sa|::validate_copied_projected_view(mut_ok));
+
+    let mut_non_affine: |sa|::CopiedProjectedViewSpec = |sa|::CopiedProjectedViewSpec {
+        access: |sa|::ACCESS_MUTABLE_BORROW,
+        result_multiplicity: |sa|::MULT_UNRESTRICTED,
+        source_is_param: true,
+        param_access: |sa|::ACCESS_OWNED,
+        param_multiplicity: |sa|::MULT_UNRESTRICTED,
+        has_home: false,
+        readable: true,
+        selected_matches: true,
+        offset_matches: true,
+        shape_matches: true,
+        indices_match: true,
+        matching_field: true,
+        selected_view_matches_access: false
+    };
+    assert_true(!|sa|::validate_copied_projected_view(mut_non_affine));
+}

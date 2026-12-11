@@ -8,6 +8,9 @@ pub(crate) fn store_destination(
     block: BlockId,
     expected: &StructuralParameterDeclaration,
 ) -> bool {
+    if block == source.entry_block {
+        return false;
+    }
     let Some(signature) = source.structural.as_ref() else {
         return false;
     };
@@ -20,7 +23,6 @@ pub(crate) fn store_destination(
     });
     matching.next() == Some((block, expected))
         && matching.next().is_none()
-        && block != source.entry_block
         && crate::instruction_selection::selection::address_join_input::join(source, expected.place)
             .is_none()
         && crate::instruction_selection::selection::aggregate_result_input::block_parameter_shape(
