@@ -80,12 +80,12 @@ pub enum X86DeploymentClaim {
     Baseline,
     AvxFma3,
     AvxVnni,
-    Avx512Vnni,
     AvxFma3AvxVnni,
     AesNi,
     ShaNi,
     AesNiShaNi,
     CompareExchange16Bytes,
+    Avx512Vnni,
 }
 
 impl X86DeploymentClaim {

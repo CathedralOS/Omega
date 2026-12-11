@@ -8452,18 +8452,26 @@ fn avx512_vnni_tensor_dot_matches_psi_and_emits_evex_instructions() {
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 fn check_vnni_tensor_dot(deployment: &str, prefix: u8, available: bool) {
     let source = include_str!("../../fixtures/simd/positive/ml_tensor/main.omg");
-    let deployed_project = |selections: &[&str]| {
+    let deployed_project = |selections: &[&str], register_tests: bool| {
         let scratch = selected_project_source(source, selections);
         let build_path = scratch.path().join("build.omg");
+        let registration = if register_tests {
+            "    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n"
+        } else {
+            ""
+        };
+        let configuration = format!(
+            "    builder.x86_deployment_features = X86DeploymentFeatures::{deployment};\n{registration}    Build::bind("
+        );
         let build = fs::read_to_string(&build_path).unwrap().replacen(
-        "    Build::bind(",
-        &format!("    builder.x86_deployment_features = X86DeploymentFeatures::{deployment};\n    _ = builder.tests.group::<|app|::SimdChecks::compare>();\n    Build::bind("),
-        1,
-    );
+            "    Build::bind(",
+            &configuration,
+            1,
+        );
         fs::write(&build_path, build).unwrap();
         scratch
     };
-    let scratch = deployed_project(&[]);
+    let scratch = deployed_project(&[], false);
     let (output, report) = observations::run(
         &scratch,
         &["build", "--target", "linux_x86_64"],
@@ -8493,7 +8501,7 @@ fn check_vnni_tensor_dot(deployment: &str, prefix: u8, available: bool) {
     assert!(
         register_bodies
             .iter()
-            .any(|body| { dot_count(body) == 1 && !body.contains("vpmaddubsw") }),
+            .any(|body| dot_count(body) == 1 && !body.contains("vpmaddubsw")),
         "missing single-instruction mixed dot:\n{disassembly}"
     );
     assert!(
@@ -8511,7 +8519,7 @@ fn check_vnni_tensor_dot(deployment: &str, prefix: u8, available: bool) {
 
     if available {
         for selections in SELECTIONS {
-            let comparison = deployed_project(selections);
+            let comparison = deployed_project(selections, true);
             let (output, report) = observations::run(
                 &comparison,
                 &["build", "--target", "linux_x86_64", "--compare-tests"],
