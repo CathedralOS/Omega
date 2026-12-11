@@ -71,15 +71,12 @@ pub(super) fn multiplicity_retained(
         };
         // The descriptor itself carries the reference's ownership. The
         // referent's nominal declaration can have a different multiplicity.
-        let expected = match authored {
-            language_core::ReferenceAccess::Shared => StructuralMultiplicity::Unrestricted,
-            language_core::ReferenceAccess::Mutable | language_core::ReferenceAccess::WriteOnly => {
-                StructuralMultiplicity::Affine
-            }
-        };
-        return super::reference_outputs::structural_access(*authored) == access
-            && declaration.multiplicity == multiplicity
-            && multiplicity == expected;
+        return reference_result_multiplicity_matches(
+            *authored,
+            access,
+            declaration.multiplicity,
+            multiplicity,
+        );
     }
     let Some(data) = declared_data(accepted, structural_type, reference) else {
         return false;
@@ -278,6 +275,9 @@ pub(super) fn result_domains_retained(
             }
         }
         current = *base_type;
+    }
+    if roots.is_empty() {
+        return false;
     }
     let mut declared = Vec::new();
     if !expand_declared_domains(source, roots, private_owner, &mut declared) {

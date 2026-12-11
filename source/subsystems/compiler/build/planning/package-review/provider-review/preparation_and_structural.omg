@@ -1,0 +1,159 @@
+// Provider preparation checks and structural data multiplicity/domain retention.
+// Mirrors `source-rust/subsystems/compiler/build/planning/package_review/provider_review/providers/{preparation.rs, structural_data.rs}` 1:1.
+
+public const REFERENCE_ACCESS_SHARED: u8 = 0u8;
+public const REFERENCE_ACCESS_MUTABLE: u8 = 1u8;
+public const REFERENCE_ACCESS_WRITE_ONLY: u8 = 2u8;
+
+public const STRUCTURAL_ACCESS_OWNED: u8 = 0u8;
+public const STRUCTURAL_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const STRUCTURAL_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const STRUCTURAL_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const MULTIPLICITY_AFFINE: u8 = 1u8;
+public const MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const SUPPLY_MODE_CHECKED_SHAPE: u8 = 0u8;
+public const SUPPLY_MODE_BOUNDARY_OPAQUE: u8 = 1u8;
+public const SUPPLY_MODE_OTHER: u8 = 2u8;
+
+public machine may_omit_unreached_generic_method(
+    canonical_contains_template_marker: bool,
+    has_type_parameters: bool,
+    has_required_instance: bool,
+    has_candidate: bool
+) -> bool {
+    canonical_contains_template_marker && has_type_parameters && !has_required_instance && !has_candidate
+}
+
+public machine provider_effects_within_boundary_ceiling(
+    outside_service_reach: bool,
+    outside_synchronous_invocations: bool,
+    body_may_suspend: bool,
+    body_published_may_suspend: bool,
+    ceiling_may_suspend: bool,
+    body_may_block: bool,
+    body_published_may_block: bool,
+    ceiling_may_block: bool,
+    crash_routes_accepted: bool
+) -> bool {
+    let suspend_allowed: bool = !(body_may_suspend || body_published_may_suspend) || ceiling_may_suspend;
+    let block_allowed: bool = !(body_may_block || body_published_may_block) || ceiling_may_block;
+    !outside_service_reach && !outside_synchronous_invocations && suspend_allowed && block_allowed && crash_routes_accepted
+}
+
+public machine expected_structural_access_for_reference(
+    declared_access: u8
+) -> u8 {
+    match declared_access == REFERENCE_ACCESS_SHARED {
+        true -> STRUCTURAL_ACCESS_SHARED_BORROW,
+        false ->
+            match declared_access == REFERENCE_ACCESS_MUTABLE {
+                true -> STRUCTURAL_ACCESS_MUTABLE_BORROW,
+                false -> STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
+            }
+    }
+}
+
+public machine reference_result_multiplicity_matches(
+    declared_access: u8,
+    actual_access: u8,
+    declaration_multiplicity: u8,
+    result_multiplicity: u8
+) -> bool {
+    let expected_access: u8 = expected_structural_access_for_reference(declared_access);
+    let multiplicity_allowed: bool = match actual_access == STRUCTURAL_ACCESS_MUTABLE_BORROW || actual_access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW {
+        true -> result_multiplicity == MULTIPLICITY_AFFINE,
+        false ->
+            match actual_access == STRUCTURAL_ACCESS_SHARED_BORROW {
+                true -> result_multiplicity == MULTIPLICITY_UNRESTRICTED,
+                false -> false
+            }
+    };
+    actual_access == expected_access && declaration_multiplicity == result_multiplicity && multiplicity_allowed
+}
+
+public machine data_multiplicity_retained(
+    result_multiplicity: u8,
+    data_is_public: bool,
+    has_private_owner: bool,
+    data_owner_matches_private_owner: bool,
+    data_supply_mode: u8,
+    declaration_multiplicity: u8,
+    data_declared_multiplicity: u8
+) -> bool {
+    match result_multiplicity == MULTIPLICITY_UNRESTRICTED {
+        true -> true,
+        false -> {
+            let readable: bool = data_is_public || (has_private_owner && data_owner_matches_private_owner);
+            let supply_allowed: bool = data_supply_mode == SUPPLY_MODE_CHECKED_SHAPE || data_supply_mode == SUPPLY_MODE_BOUNDARY_OPAQUE;
+            let exact_multiplicity: bool = (data_declared_multiplicity == MULTIPLICITY_AFFINE && result_multiplicity == MULTIPLICITY_AFFINE) || (data_declared_multiplicity == MULTIPLICITY_LINEAR
+                && result_multiplicity == MULTIPLICITY_LINEAR);
+            readable && supply_allowed && declaration_multiplicity == result_multiplicity && exact_multiplicity
+        }
+    }
+}
+
+machine sorted_strictly_increasing_u64(
+    values: @[u64],
+    count: u64,
+    value_index: u64
+) -> bool
+    requires count <= values.length
+    requires value_index <= count
+    terminates by count - value_index
+{
+    match count > 1u64 && value_index < count - 1u64 {
+        true ->
+            match values[value_index] < values[value_index + 1u64] {
+                true -> sorted_strictly_increasing_u64(values, count, value_index + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine arrays_equal_u64(
+    left: @[u64],
+    right: @[u64],
+    count: u64,
+    element_index: u64
+) -> bool
+    requires count <= left.length
+    requires count <= right.length
+    requires element_index <= count
+    terminates by count - element_index
+{
+    match element_index < count {
+        true ->
+            match left[element_index] == right[element_index] {
+                true -> arrays_equal_u64(left, right, count, element_index + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+public machine published_domains_match_declared(
+    declared_sorted_unique: @[u64],
+    declared_count: u64,
+    published_sorted: @[u64],
+    published_count: u64
+) -> bool
+    requires declared_count <= declared_sorted_unique.length
+    requires published_count <= published_sorted.length
+{
+    match published_count == 0u64 {
+        true -> true,
+        false ->
+            match declared_count == 0u64 || published_count != declared_count {
+                true -> false,
+                false ->
+                    match sorted_strictly_increasing_u64(published_sorted, published_count, 0u64) {
+                        false -> false,
+                        true -> arrays_equal_u64(declared_sorted_unique, published_sorted, published_count, 0u64)
+                    }
+            }
+    }
+}
