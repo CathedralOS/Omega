@@ -99,18 +99,27 @@ pub fn validate_register_reservation_profile(
     {
         return Err(RegisterReservationProfileValidationError::NonCanonicalOverlayNames);
     }
-    let reservations = &model.model().reservations;
-    let mut reserved_units = Vec::new();
-    for name in &profile.active_overlays {
-        let Some(overlay) = reservations.iter().find(|overlay| overlay.name == *name) else {
-            return Err(RegisterReservationProfileValidationError::UnknownOverlay(
-                name.clone(),
-            ));
-        };
-        reserved_units.extend_from_slice(&overlay.units);
-    }
-    reserved_units.sort_unstable();
-    reserved_units.dedup();
+    let reserved_units = if profile.active_overlays.is_empty() {
+        Vec::new()
+    } else {
+        let reservations = &model.model().reservations;
+        let mut reserved_units = Vec::new();
+        for name in &profile.active_overlays {
+            let Some(overlay) = reservations.iter().find(|overlay| overlay.name == *name) else {
+                return Err(RegisterReservationProfileValidationError::UnknownOverlay(
+                    name.clone(),
+                ));
+            };
+            reserved_units.extend_from_slice(&overlay.units);
+        }
+        if reserved_units.len() > 1 {
+            if !reserved_units.is_sorted() {
+                reserved_units.sort_unstable();
+            }
+            reserved_units.dedup();
+        }
+        reserved_units
+    };
     let identity = identities::register_reservation_profile_identity(
         target,
         model.identity(),
@@ -128,8 +137,12 @@ pub fn validate_register_reservation_profile(
 
 pub fn sorted_units(units: impl IntoIterator<Item = RegisterUnitId>) -> Vec<RegisterUnitId> {
     let mut units = units.into_iter().collect::<Vec<_>>();
-    units.sort_unstable();
-    units.dedup();
+    if units.len() > 1 {
+        if !units.is_sorted() {
+            units.sort_unstable();
+        }
+        units.dedup();
+    }
     units
 }
 

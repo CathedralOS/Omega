@@ -56,38 +56,58 @@ pub fn append_system_call_constraints(
     model: &ValidatedPhysicalRegisterModel,
     roster: &SystemCallRoster,
 ) {
+    if roster.keys.is_empty() {
+        return;
+    }
     let physical = model.model();
     let view = |name| {
         physical
             .view_named(name)
             .expect("canonical kernel register")
     };
+    let arg_views = roster.arguments.map(view);
     let result = view(roster.result);
-    let clobbers = roster
+    let mut clobbers_all = roster
         .clobbers
         .iter()
         .flat_map(|name| view(name).units.iter().copied())
         .collect::<Vec<_>>();
+    if clobbers_all.len() > 1 {
+        if !clobbers_all.is_sorted() {
+            clobbers_all.sort_unstable();
+        }
+        clobbers_all.dedup();
+    }
+    let clobbers_without_result = clobbers_all
+        .iter()
+        .copied()
+        .filter(|unit| !result.units.contains(unit))
+        .collect::<Vec<_>>();
     let instruction_pointer = &view(roster.instruction_pointer).units;
+    constraints.reserve(roster.keys.len());
     for (position, key) in roster.keys.iter().copied().enumerate() {
         let argument_count = position / 2;
         let returns_value = position % 2 != 0;
-        let operands = roster.arguments[..argument_count]
-            .iter()
-            .map(|name| (view(name), RegisterOperandAccess::Use))
-            .chain(returns_value.then_some((result, RegisterOperandAccess::Def)))
-            .enumerate()
-            .map(|(operand, (register, access))| {
-                RegisterOperandConstraint::fixed(operand as u16, access, register)
-            })
-            .collect();
-        let mut clobbers = clobbers
-            .iter()
-            .copied()
-            .filter(|unit| !returns_value || !result.units.contains(unit))
-            .collect::<Vec<_>>();
-        clobbers.sort_unstable();
-        clobbers.dedup();
+        let mut operands = Vec::with_capacity(argument_count + usize::from(returns_value));
+        for (operand, register) in arg_views[..argument_count].iter().copied().enumerate() {
+            operands.push(RegisterOperandConstraint::fixed(
+                operand as u16,
+                RegisterOperandAccess::Use,
+                register,
+            ));
+        }
+        if returns_value {
+            operands.push(RegisterOperandConstraint::fixed(
+                argument_count as u16,
+                RegisterOperandAccess::Def,
+                result,
+            ));
+        }
+        let clobbers = if returns_value {
+            clobbers_without_result.clone()
+        } else {
+            clobbers_all.clone()
+        };
         constraints.push(RegisterInstructionConstraint {
             id: RegisterConstraintId(0),
             key,
@@ -119,20 +139,56 @@ pub fn append_float_scalar_call_constraints(
     [float_result, integer_result]: [&str; 2],
     rosters: &[FloatScalarCallRoster],
 ) {
-    let Some(float_home) = model.model().view_named(float_result) else {
+    if rosters.is_empty() {
+        return;
+    }
+    let physical = model.model();
+    let Some(float_home) = physical.view_named(float_result) else {
         return;
     };
+    let integer_home = physical.view_named(integer_result);
+    let base_len = constraints.len();
+    let mut base_index: Vec<(RegisterConstraintKey, usize)> = constraints
+        .iter()
+        .enumerate()
+        .map(|(position, row)| (row.key, position))
+        .collect();
+    if base_index.len() > 1 && !base_index.is_sorted_by_key(|(key, _)| *key) {
+        base_index.sort_by_key(|(key, _)| *key);
+    }
+    let find_base_row = |constraints: &[RegisterInstructionConstraint],
+                         key: RegisterConstraintKey|
+     -> Option<RegisterInstructionConstraint> {
+        let pos = base_index.partition_point(|(candidate, _)| *candidate < key);
+        if let Some(&(matched, idx)) = base_index.get(pos)
+            && matched == key
+        {
+            return Some(constraints[idx].clone());
+        }
+        find_register_constraint(&constraints[base_len..], key).cloned()
+    };
+    let expected_rows: usize = rosters
+        .iter()
+        .map(|roster| {
+            roster
+                .keys
+                .len()
+                .min(roster.inputs.len() + roster.mixed.len())
+                + 1
+        })
+        .sum();
+    constraints.reserve(expected_rows);
     for roster in rosters {
         let inputs = roster
             .inputs
             .iter()
-            .map(|key| (*key, float_result))
-            .chain(roster.mixed.iter().map(|key| (*key, integer_result)));
-        for ((input, result_name), key) in inputs.zip(roster.keys.iter().copied()) {
-            let Some(result) = model.model().view_named(result_name) else {
+            .map(|key| (*key, Some(float_home)))
+            .chain(roster.mixed.iter().map(|key| (*key, integer_home)));
+        for ((input, result), key) in inputs.zip(roster.keys.iter().copied()) {
+            let Some(result) = result else {
                 return;
             };
-            let Some(mut row) = find_register_constraint(constraints, input).cloned() else {
+            let Some(mut row) = find_base_row(constraints, input) else {
                 return;
             };
             row.key = key;
@@ -145,8 +201,7 @@ pub fn append_float_scalar_call_constraints(
                 .retain(|unit| !result.write_units.contains(unit));
             constraints.push(row);
         }
-        let Some(mut row) = find_register_constraint(constraints, roster.return_base).cloned()
-        else {
+        let Some(mut row) = find_base_row(constraints, roster.return_base) else {
             return;
         };
         row.key = roster.return_key;
@@ -166,15 +221,53 @@ pub fn canonical_row_mismatch(
     canonical: &RegisterConstraintCatalog,
 ) -> Option<RegisterConstraintKey> {
     let actual_rows = &actual.constraints;
+    let canonical_rows = &canonical.constraints;
+    if canonical.required.is_sorted()
+        && actual_rows.is_sorted_by_key(|row| row.key)
+        && canonical_rows.is_sorted_by_key(|row| row.key)
+    {
+        let mut actual_cursor = 0usize;
+        let mut canonical_cursor = 0usize;
+        for key in canonical.required.iter().copied() {
+            while actual_cursor < actual_rows.len() && actual_rows[actual_cursor].key < key {
+                actual_cursor += 1;
+            }
+            if actual_cursor >= actual_rows.len() || actual_rows[actual_cursor].key != key {
+                return Some(key);
+            }
+            while canonical_cursor < canonical_rows.len()
+                && canonical_rows[canonical_cursor].key < key
+            {
+                canonical_cursor += 1;
+            }
+            let expected = canonical_rows
+                .get(canonical_cursor)
+                .filter(|row| row.key == key)
+                .expect("target-owned inventory and rows are closed together");
+            if actual_rows[actual_cursor] != *expected {
+                return Some(key);
+            }
+        }
+        let mut req_cursor = 0usize;
+        for row in actual_rows {
+            while req_cursor < canonical.required.len() && canonical.required[req_cursor] < row.key
+            {
+                req_cursor += 1;
+            }
+            if req_cursor >= canonical.required.len() || canonical.required[req_cursor] != row.key {
+                return Some(row.key);
+            }
+        }
+        return None;
+    }
     for key in canonical.required.iter().copied() {
         let Ok(actual_position) = actual_rows.binary_search_by_key(&key, |row| row.key) else {
             return Some(key);
         };
-        let expected_position = canonical
-            .constraints
+        let expected_position = canonical_rows
             .binary_search_by_key(&key, |row| row.key)
             .expect("target-owned inventory and rows are closed together");
-        if actual_rows[actual_position] != canonical.constraints[expected_position] {
+        if actual_rows[actual_position] != canonical_rows[expected_position] {
             return Some(key);
         }
     }
