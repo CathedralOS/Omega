@@ -504,7 +504,11 @@ machine write_stream_failure_message(
     transition {
         stage == |loader|::STREAM_FAIL_LOWER_DETAIL -> |stderr_svc|::ErrorConsole::write_line(lowering_detail(code)),
         code != 0 -> {
-            write_check_message(code, carrier);
+            let checked_carrier: u16 = match stage == |loader|::STREAM_FAIL_CHECK {
+                true -> carrier,
+                _ -> |psi|::TY_NONE
+            };
+            write_check_message(code, checked_carrier);
             |stderr_svc|::ErrorConsole::write_line("")
         },
         _ -> |stderr_svc|::ErrorConsole::write_line("failed")

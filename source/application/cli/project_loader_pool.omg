@@ -3289,6 +3289,7 @@ public machine reset_stream_pass_stats(
     {
         stats.file_fail_stage[i] = 0;
         stats.file_fail_err[i] = 0;
+        stats.file_fail_carrier[i] = 0;
         stats.file_fail_pos[i] = 0;
         stats.file_fail_cnt[i] = 0;
         stats.file_pass_cnt[i] = 0;
