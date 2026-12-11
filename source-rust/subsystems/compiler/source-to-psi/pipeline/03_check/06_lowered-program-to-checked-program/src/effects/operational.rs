@@ -44,25 +44,70 @@ fn inferred_flag_hint(machine: &TerminalMachine, axis: usize) -> bool {
     published(machine)[axis]
 }
 
+enum BlockIndex {
+    Linear,
+    Dense,
+    Sorted(Vec<(semantic_vocabulary::BlockId, usize)>),
+}
+
+impl BlockIndex {
+    fn new(blocks: &[terminal_psi::Block]) -> Self {
+        if blocks.len() <= 8 {
+            return Self::Linear;
+        }
+        if blocks
+            .iter()
+            .enumerate()
+            .all(|(i, b)| b.id.get() == (i as u64) + 1)
+        {
+            return Self::Dense;
+        }
+        let mut entries: Vec<_> = blocks.iter().enumerate().map(|(i, b)| (b.id, i)).collect();
+        // Stable sort preserves first-match semantics of `Iterator::position`.
+        entries.sort_by_key(|&(id, _)| id);
+        Self::Sorted(entries)
+    }
+
+    #[inline]
+    fn get(
+        &self,
+        blocks: &[terminal_psi::Block],
+        id: semantic_vocabulary::BlockId,
+    ) -> Option<usize> {
+        match self {
+            Self::Linear => blocks.iter().position(|b| b.id == id),
+            Self::Dense => {
+                let slot = usize::try_from(id.get()).ok()?.checked_sub(1)?;
+                (slot < blocks.len()).then_some(slot)
+            }
+            Self::Sorted(entries) => {
+                let pos = entries.partition_point(|&(bid, _)| bid < id);
+                entries
+                    .get(pos)
+                    .filter(|&&(bid, _)| bid == id)
+                    .map(|&(_, idx)| idx)
+            }
+        }
+    }
+}
+
 fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
-    let Some(entry_idx) = machine
-        .blocks
-        .iter()
-        .position(|block| block.id == machine.entry)
-    else {
+    let blocks = &machine.blocks;
+    let block_index = BlockIndex::new(blocks);
+    let Some(entry_idx) = block_index.get(blocks, machine.entry) else {
         return false;
     };
-    let mut reachable = vec![false; machine.blocks.len()];
+    let mut reachable = vec![false; blocks.len()];
     let mut stack = vec![entry_idx];
     reachable[entry_idx] = true;
     while let Some(idx) = stack.pop() {
-        let block = &machine.blocks[idx];
+        let block = &blocks[idx];
         match &block.terminator {
             Terminator::Return { .. }
             | Terminator::ReturnUnit { .. }
             | Terminator::ReturnStructural { .. } => return true,
             Terminator::Jump { target, .. } => {
-                if let Some(next) = machine.blocks.iter().position(|b| b.id == *target)
+                if let Some(next) = block_index.get(blocks, *target)
                     && !reachable[next]
                 {
                     reachable[next] = true;
@@ -75,7 +120,7 @@ fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
                 ..
             } => {
                 for target in [when_true.target, when_false.target] {
-                    if let Some(next) = machine.blocks.iter().position(|b| b.id == target)
+                    if let Some(next) = block_index.get(blocks, target)
                         && !reachable[next]
                     {
                         reachable[next] = true;
@@ -85,7 +130,7 @@ fn has_reachable_normal_return(machine: &TerminalMachine) -> bool {
             }
             Terminator::StructuralCase { cases, .. } => {
                 for case in cases {
-                    if let Some(next) = machine.blocks.iter().position(|b| b.id == case.target)
+                    if let Some(next) = block_index.get(blocks, case.target)
                         && !reachable[next]
                     {
                         reachable[next] = true;
@@ -108,60 +153,68 @@ fn compute_machine_must(
     calls: &[Call],
     call_must: impl Fn(&Call) -> [bool; 2],
 ) -> [bool; 2] {
-    let block_count = machine.blocks.len();
-    let Some(entry_idx) = machine
-        .blocks
-        .iter()
-        .position(|block| block.id == machine.entry)
-    else {
+    const UNREACHED: u8 = u8::MAX;
+    let blocks = &machine.blocks;
+    let block_count = blocks.len();
+    let block_index = BlockIndex::new(blocks);
+    let Some(entry_idx) = block_index.get(blocks, machine.entry) else {
         return [false, false];
     };
-    let call_by_site = |site: CallSite| -> [bool; 2] {
+    let call_mask = |site: CallSite| -> u8 {
         calls
             .binary_search_by_key(&site, |call| call.site)
             .ok()
-            .map_or([false, false], |idx| call_must(&calls[idx]))
+            .map_or(0u8, |idx| {
+                let m = call_must(&calls[idx]);
+                u8::from(m[0]) | (u8::from(m[1]) << 1)
+            })
     };
-    let mut reachable = vec![false; block_count];
-    reachable[entry_idx] = true;
-    let mut in_must = vec![[true, true]; block_count];
-    in_must[entry_idx] = [false, false];
+    // Precompute per-block body and terminator-edge 2-bit must-effect masks once
+    // rather than repeating `calls.binary_search_by_key` on every fixpoint round.
+    let mut body_gen = vec![0u8; block_count];
+    let mut total_gen = vec![0u8; block_count];
+    for (idx, block) in blocks.iter().enumerate() {
+        let mut mask = 0u8;
+        for operation in &block.operations {
+            mask |= call_mask(CallSite::Operation(operation.id));
+            if mask == 3u8 {
+                break;
+            }
+        }
+        body_gen[idx] = mask;
+        if mask != 3u8
+            && let Some(edge) = match &block.terminator {
+                Terminator::Jump { edge, .. } | Terminator::InvokeNoNormal { edge, .. } => {
+                    Some(*edge)
+                }
+                _ => None,
+            }
+        {
+            mask |= call_mask(CallSite::Edge(edge));
+        }
+        total_gen[idx] = mask;
+    }
 
-    let block_index = |id| machine.blocks.iter().position(|block| block.id == id);
+    let mut in_must = vec![UNREACHED; block_count];
+    in_must[entry_idx] = 0u8;
 
     loop {
         let mut changed = false;
-        for (idx, block) in machine.blocks.iter().enumerate() {
-            if !reachable[idx] {
+        for (idx, block) in blocks.iter().enumerate() {
+            let entry_mask = in_must[idx];
+            if entry_mask == UNREACHED {
                 continue;
             }
-            let mut cur = in_must[idx];
-            for operation in &block.operations {
-                let m = call_by_site(CallSite::Operation(operation.id));
-                cur[0] |= m[0];
-                cur[1] |= m[1];
-            }
-            if let Some(edge) = match &block.terminator {
-                Terminator::Jump { edge, .. } => Some(*edge),
-                Terminator::InvokeNoNormal { edge, .. } => Some(*edge),
-                _ => None,
-            } {
-                let m = call_by_site(CallSite::Edge(edge));
-                cur[0] |= m[0];
-                cur[1] |= m[1];
-            }
+            let cur = entry_mask | total_gen[idx];
             let mut visit_successor = |target| {
-                if let Some(target_idx) = block_index(target) {
-                    if !reachable[target_idx] {
-                        reachable[target_idx] = true;
+                if let Some(target_idx) = block_index.get(blocks, target) {
+                    let prev = in_must[target_idx];
+                    if prev == UNREACHED {
                         in_must[target_idx] = cur;
                         changed = true;
                     } else {
-                        let next = [
-                            in_must[target_idx][0] & cur[0],
-                            in_must[target_idx][1] & cur[1],
-                        ];
-                        if in_must[target_idx] != next {
+                        let next = prev & cur;
+                        if next != prev {
                             in_must[target_idx] = next;
                             changed = true;
                         }
@@ -199,9 +252,10 @@ fn compute_machine_must(
     }
 
     let mut saw_return = false;
-    let mut ret_must = [true, true];
-    for (idx, block) in machine.blocks.iter().enumerate() {
-        if !reachable[idx] {
+    let mut ret_must = 3u8;
+    for (idx, block) in blocks.iter().enumerate() {
+        let entry_mask = in_must[idx];
+        if entry_mask == UNREACHED {
             continue;
         }
         if matches!(
@@ -210,18 +264,15 @@ fn compute_machine_must(
                 | Terminator::ReturnUnit { .. }
                 | Terminator::ReturnStructural { .. }
         ) {
-            let mut cur = in_must[idx];
-            for operation in &block.operations {
-                let m = call_by_site(CallSite::Operation(operation.id));
-                cur[0] |= m[0];
-                cur[1] |= m[1];
-            }
             saw_return = true;
-            ret_must[0] &= cur[0];
-            ret_must[1] &= cur[1];
+            ret_must &= entry_mask | body_gen[idx];
         }
     }
-    if saw_return { ret_must } else { [false, false] }
+    if saw_return {
+        [(ret_must & 1u8) != 0, (ret_must & 2u8) != 0]
+    } else {
+        [false, false]
+    }
 }
 
 fn declared(machine: &TerminalMachine) -> [Option<bool>; 2] {
