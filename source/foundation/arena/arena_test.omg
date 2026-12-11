@@ -430,6 +430,23 @@ public machine test_ordered_root_arena(
     // Duplicate root must fail validation.
     bufs.ordered.roots[1] = r0.handle;
     require_true(!|ord|::ordered_roots_validate(@bufs.ordered, @mutable bufs.hset_a));
+
+    // Prefix-truncation fast path (0 moved handles) and first/last endpoints.
+    |ord|::ordered_roots_init(@mutable bufs.ordered);
+    let p0: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    let p1: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    let p2: |h|::OptHandle = |ord|::ordered_roots_push(@mutable bufs.ordered);
+    require_true(p0.some && p1.some && p2.some);
+    let first_h: |h|::OptHandle = |ord|::ordered_roots_first(@bufs.ordered);
+    let last_h: |h|::OptHandle = |ord|::ordered_roots_last(@bufs.ordered);
+    require_true(first_h.some && |h|::handle_eq(first_h.handle, p0.handle));
+    require_true(last_h.some && |h|::handle_eq(last_h.handle, p2.handle));
+
+    let keep_prefix: [bool; 3] = [true, false, false];
+    let stat_prefix: |ord|::RetainOutcome = |ord|::ordered_roots_retain_with_stats(@mutable bufs.ordered, @keep_prefix[..]);
+    require_true(stat_prefix.kept_count == 1u64 && stat_prefix.moved_handles == 0u64 && stat_prefix.prefix_truncated);
+    let last_after: |h|::OptHandle = |ord|::ordered_roots_last(@bufs.ordered);
+    require_true(last_after.some && |h|::handle_eq(last_after.handle, p0.handle));
 }
 
 public machine test_retained_arena_and_rows(

@@ -69,9 +69,23 @@ impl<T: Default> OrderedRootArena<T> {
         else {
             return;
         };
-        let mut retained = Vec::with_capacity(handles.len() - 1);
+        let tail = &handles[first_drop + 1..];
+        let Some(next_keep_offset) = tail
+            .iter()
+            .position(|handle| keep(self.storage.get(*handle)))
+        else {
+            self.revision.invalidate();
+            self.roots = if first_drop == 0 {
+                HandleSpan::empty()
+            } else {
+                HandleSpan::from_parts(self.roots.start(), first_drop as u32)
+            };
+            return;
+        };
+        let mut retained = Vec::with_capacity(handles.len() - 1 - next_keep_offset);
         retained.extend_from_slice(&handles[..first_drop]);
-        for &handle in &handles[first_drop + 1..] {
+        retained.push(tail[next_keep_offset]);
+        for &handle in &tail[next_keep_offset + 1..] {
             if keep(self.storage.get(handle)) {
                 retained.push(handle);
             }
@@ -165,12 +179,43 @@ pub struct OrderedRootArenaIter<'arena, T: Default> {
 impl<'arena, T: Default> Iterator for OrderedRootArenaIter<'arena, T> {
     type Item = &'arena T;
 
+    #[inline]
     fn next(&mut self) -> Option<Self::Item> {
         let handle = self.handles.next()?;
 
         Some(self.storage.get(*handle))
     }
+
+    #[inline]
+    fn nth(&mut self, skip_count: usize) -> Option<Self::Item> {
+        let handle = self.handles.nth(skip_count)?;
+
+        Some(self.storage.get(*handle))
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.handles.size_hint()
+    }
 }
+
+impl<T: Default> DoubleEndedIterator for OrderedRootArenaIter<'_, T> {
+    #[inline]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let handle = self.handles.next_back()?;
+
+        Some(self.storage.get(*handle))
+    }
+}
+
+impl<T: Default> ExactSizeIterator for OrderedRootArenaIter<'_, T> {
+    #[inline]
+    fn len(&self) -> usize {
+        self.handles.len()
+    }
+}
+
+impl<T: Default> std::iter::FusedIterator for OrderedRootArenaIter<'_, T> {}
 
 impl<T: Default + record_storage::Record + 'static> record_storage::Record for OrderedRootArena<T> {
     fn write(
@@ -197,16 +242,71 @@ impl<T: Default + record_storage::Record + 'static> record_storage::Record for O
                 .handles
                 .span(result.roots)
                 .ok_or_else(|| input.error("ordered roots have no live roster"))?;
-            if roots.iter().any(|handle| !result.storage.is_valid(*handle)) {
-                return Err(input.error("ordered root does not name live declaration storage"));
-            }
-            let mut seen = crate::HandleSet::new();
+            let mut seen = crate::HandleSet::with_capacity(roots.len());
             for &root in roots {
+                if !result.storage.is_valid(root) {
+                    return Err(input.error("ordered root does not name live declaration storage"));
+                }
                 if !seen.insert(root) {
                     return Err(input.error("ordered roots repeat a declaration"));
                 }
             }
             Ok(result)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retain_prefix_truncates_in_place_preserving_forks_and_iter_traits() {
+        let mut arena = OrderedRootArena::<u32>::new();
+        for value in 0..24u32 {
+            arena.push(value);
+        }
+        let fork = arena.clone();
+
+        // ExactSizeIterator + DoubleEndedIterator + nth
+        let mut iter = arena.iter();
+        assert_eq!(iter.len(), 24);
+        assert_eq!(iter.next_back(), Some(&23));
+        assert_eq!(iter.nth(2), Some(&2));
+        assert_eq!(iter.len(), 20);
+
+        // Tail-only drop takes prefix fast path without disturbing fork.
+        let mut visited = 0usize;
+        arena.retain(|&value| {
+            visited += 1;
+            value < 5
+        });
+        assert_eq!(visited, 24);
+        assert_eq!(
+            arena.iter().copied().collect::<Vec<_>>(),
+            vec![0, 1, 2, 3, 4]
+        );
+        assert_eq!(fork.len(), 24);
+        assert_eq!(fork[23], 23);
+
+        // Subsequent push after prefix truncation copies only the live prefix cleanly.
+        arena.push(99);
+        assert_eq!(
+            arena.iter().copied().collect::<Vec<_>>(),
+            vec![0, 1, 2, 3, 4, 99]
+        );
+        assert_eq!(fork[5], 5);
+
+        // Record round-trip over >16 roots exercises pre-sized single-pass validation.
+        let limits = record_storage::RecordLimits::default();
+        let bytes = record_storage::encode(&fork, limits).unwrap();
+        let decoded: OrderedRootArena<u32> = record_storage::decode(&bytes, limits).unwrap();
+        assert_eq!(decoded.len(), 24);
+        assert_eq!(decoded.iter().rev().copied().next(), Some(23));
+
+        // Dropping every root empties cleanly without allocating a handle span.
+        arena.retain(|_| false);
+        assert!(arena.is_empty());
+        assert_eq!(arena.iter().len(), 0);
     }
 }
