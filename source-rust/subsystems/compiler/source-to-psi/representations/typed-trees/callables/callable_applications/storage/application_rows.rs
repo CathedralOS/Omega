@@ -170,6 +170,12 @@ impl AssociationLayout {
 
 impl AppliedCallableTable {
     fn recover(arena: RootedArena<AppliedCallableSignature>, layout: AssociationLayout) -> Self {
+        if layout.associated_rows == 0 && layout.requirement_instance_rows == 0 {
+            return Self {
+                arena,
+                ..Default::default()
+            };
+        }
         let mut rows =
             Vec::with_capacity(layout.associated_rows + layout.requirement_instance_rows);
         for (handle, row) in arena.iter() {
@@ -204,6 +210,14 @@ impl AppliedCallableTable {
     ) -> Result<(), &'static str> {
         if !self.arena.is_valid(handle) {
             return Err("applied callable replacement names a retired row");
+        }
+        let old = self.arena.get(handle);
+        let same_keys = old.requirement_instance_symbol() == row.requirement_instance_symbol()
+            && old.requirement_instance_template() == row.requirement_instance_template()
+            && invocation_owner(old) == invocation_owner(&row);
+        if same_keys {
+            self.arena.set(handle, row);
+            return Ok(());
         }
         self.remove_row(handle);
         self.arena.set(handle, row);
@@ -249,6 +263,7 @@ impl AppliedCallableTable {
         let entry = self.arena.get(row);
         let instance_symbol = entry.requirement_instance_symbol();
         let template_symbol = entry.requirement_instance_template();
+        let owner = invocation_owner(entry);
         if let Some(symbol) = instance_symbol {
             self.requirement_instances.insert_ordered(symbol, row);
         }
@@ -256,7 +271,7 @@ impl AppliedCallableTable {
             self.requirement_instances_by_template
                 .insert_ordered(template, row);
         }
-        let Some((invocation, purpose)) = invocation_owner(self.arena.get(row)) else {
+        let Some((invocation, purpose)) = owner else {
             return;
         };
         let mut group = self.group(invocation, purpose);
@@ -307,6 +322,7 @@ impl AppliedCallableTable {
         let entry = self.arena.get(row);
         let instance_symbol = entry.requirement_instance_symbol();
         let template_symbol = entry.requirement_instance_template();
+        let owner = invocation_owner(entry);
         if let Some(symbol) = instance_symbol {
             self.requirement_instances.remove(&symbol, row);
         }
@@ -314,7 +330,7 @@ impl AppliedCallableTable {
             self.requirement_instances_by_template
                 .remove(&template, row);
         }
-        let Some((invocation, purpose)) = invocation_owner(self.arena.get(row)) else {
+        let Some((invocation, purpose)) = owner else {
             return;
         };
         let group = self.group(invocation, purpose);

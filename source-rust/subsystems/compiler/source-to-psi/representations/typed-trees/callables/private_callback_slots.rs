@@ -277,9 +277,17 @@ impl TypedTrees {
                             .into(),
                     );
                 };
-                let query = self
-                    .machine_by_symbol(call.target_symbol)
-                    .or_else(|| self.machine_holding_state(call.target_symbol));
+                let query = if call.target_symbol.is_valid() {
+                    match self.symbols.get(call.target_symbol).kind {
+                        symbols::SymbolKind::Machine => self.machine_by_symbol(call.target_symbol),
+                        symbols::SymbolKind::State => {
+                            self.machine_holding_state(call.target_symbol)
+                        }
+                        _ => None,
+                    }
+                } else {
+                    None
+                };
                 if !query.is_some_and(|query| {
                     self.core_vocabulary(query.symbol)
                         == Some(CoreVocabulary::Reflection(ReflectionDeclaration::Callable))

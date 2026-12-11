@@ -1,0 +1,8 @@
+use application_rows_and_callback_slots_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_application_rows_and_callback_slots" };
+    _ = builder.tests.group::<|tests|::ApplicationRowsAndCallbackSlotsTests::run>();
+}
