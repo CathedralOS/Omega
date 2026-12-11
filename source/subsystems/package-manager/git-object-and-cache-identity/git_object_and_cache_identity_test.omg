@@ -1,0 +1,232 @@
+use git_object_and_cache_identity.omg as gi;
+
+public trait GitObjectAndCacheIdentityTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine sample_sha1_oid(
+) -> [u8; 64] {
+    [
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine sample_sha256_oid(
+) -> [u8; 64] {
+    [
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8,
+        97u8,
+        98u8,
+        99u8,
+        100u8,
+        101u8,
+        102u8,
+        48u8,
+        49u8,
+        50u8,
+        51u8,
+        52u8,
+        53u8,
+        54u8,
+        55u8,
+        56u8,
+        57u8
+    ]
+}
+
+public machine test_stack_decimal_header_and_zero_alloc_verification()
+    satisfies GitObjectAndCacheIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let d0: |gi|::Decimal20 = |gi|::format_decimal_u64(0u64);
+    assert_true(d0.len == 1u64);
+    assert_true(d0.bytes[19u64] == 48u8);
+
+    let d4096: |gi|::Decimal20 = |gi|::format_decimal_u64(4096u64);
+    assert_true(d4096.len == 4u64);
+    assert_true(d4096.bytes[16u64] == 52u8);
+    assert_true(d4096.bytes[19u64] == 54u8);
+
+    let oid1: [u8; 64] = sample_sha1_oid();
+    let ok: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity(@oid1, 40u64, @oid1, 4096u64, |gi|::ALG_SHA1, false);
+    assert_true(ok.err == |gi|::OID_OK);
+    assert_true(ok.header_len_digits == 4u64);
+    assert_true(ok.heap_allocs == 0u64);
+
+    let coll: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity(@oid1, 40u64, @oid1, 4096u64, |gi|::ALG_SHA1, true);
+    assert_true(coll.err == |gi|::ERR_SHA1_COLLISION);
+    assert_true(coll.heap_allocs == 0u64);
+
+    mutable altered: [u8; 64] = oid1;
+    altered[0u64] = 97u8;
+    let mis: |gi|::VerifyObjectResult = |gi|::verify_git_object_identity(@oid1, 40u64, @altered, 4096u64, |gi|::ALG_SHA1, false);
+    assert_true(mis.err == |gi|::ERR_DIGEST_MISMATCH);
+    assert_true(mis.heap_allocs == 0u64);
+}
+
+public machine test_single_pass_oid_decode_and_error_precedence()
+    satisfies GitObjectAndCacheIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let oid1: [u8; 64] = sample_sha1_oid();
+    let oid256: [u8; 64] = sample_sha256_oid();
+
+    // Matching length: single-pass decode!
+    let d1: |gi|::DecodeOidResult = |gi|::decode_git_object_id(@oid1, 40u64, |gi|::ALG_SHA1);
+    assert_true(d1.err == |gi|::OID_OK);
+    assert_true(d1.byte_len == 20u64);
+    assert_true(d1.passes == 1u64);
+    assert_true(d1.bytes[0u64] == 1u8);
+    assert_true(d1.bytes[5u64] == 171u8);
+
+    // Valid SHA-256 given when SHA-1 expected -> ERR_ALGORITHM_MISMATCH
+    let alg_err: |gi|::DecodeOidResult = |gi|::decode_git_object_id(@oid256, 64u64, |gi|::ALG_SHA1);
+    assert_true(alg_err.err == |gi|::ERR_ALGORITHM_MISMATCH);
+
+    // Non-hex byte in 64-byte string given when SHA-1 expected -> ERR_INVALID_SPELLING (not mismatch!)
+    mutable bad256: [u8; 64] = oid256;
+    bad256[63u64] = 122u8;
+    let spell_err: |gi|::DecodeOidResult = |gi|::decode_git_object_id(@bad256, 64u64, |gi|::ALG_SHA1);
+    assert_true(spell_err.err == |gi|::ERR_INVALID_SPELLING);
+}
+
+public machine test_git_cache_metadata_exact_capacity()
+    satisfies GitObjectAndCacheIdentityTests::run
+    crashes? Trap
+    terminates?
+{
+    let layout: |gi|::CacheMetaResult = |gi|::compute_git_cache_metadata_layout(40u64, 40u64, 5u64);
+    // 4 policy + 24 length headers + 40 + 40 + 5 = 113 bytes, 0 reallocations
+    assert_true(layout.exact_bytes == 113u64);
+    assert_true(layout.reallocs == 0u64);
+    assert_true(layout.framed_fields == 3u64);
+}

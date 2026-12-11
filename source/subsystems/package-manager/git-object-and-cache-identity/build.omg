@@ -1,0 +1,8 @@
+use git_object_and_cache_identity_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_git_object_and_cache_identity" };
+    _ = builder.tests.group::<|tests|::GitObjectAndCacheIdentityTests::run>();
+}

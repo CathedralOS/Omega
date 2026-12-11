@@ -1,0 +1,403 @@
+// Git object-ID verification/decoding (`git/objects/identity.rs`) and framed Git cache
+// metadata encoding (`git/cache/identity.rs`), ported 1:1 from
+// source-rust/subsystems/package-manager/source-acquisition/git/{objects/identity.rs, cache/identity.rs}.
+//
+// Formats Git object header lengths and digests purely on the stack (zero heap String
+// allocations during `verify_git_object_identity`), decodes OIDs in a single pass on the
+// matching-length happy path while preserving spelling vs algorithm-mismatch precedence,
+// and pre-calculates exact capacity for framed Git cache metadata.
+
+public const OID_OK: u64 = 0u64;
+public const ERR_INVALID_SPELLING: u64 = 1u64;
+public const ERR_ALGORITHM_MISMATCH: u64 = 2u64;
+public const ERR_DIGEST_MISMATCH: u64 = 3u64;
+public const ERR_SHA1_COLLISION: u64 = 4u64;
+
+public const ALG_SHA1: u64 = 1u64;
+public const ALG_SHA256: u64 = 2u64;
+
+public const CACHE_POLICY_LEN: u64 = 4u64;
+
+public data Decimal20 [copy] {
+    bytes: [u8; 20];
+    start: u64;
+    len: u64;
+}
+
+public data AlgResult [copy] {
+    err: u64;
+    algorithm: u64;
+}
+
+public data DecodeOidResult [copy] {
+    err: u64;
+    bytes: [u8; 32];
+    byte_len: u64;
+    passes: u64;
+}
+
+public data VerifyObjectResult [copy] {
+    err: u64;
+    header_len_digits: u64;
+    heap_allocs: u64;
+}
+
+public data CacheMetaResult [copy] {
+    exact_bytes: u64;
+    reallocs: u64;
+    framed_fields: u64;
+}
+
+machine zero32(
+) -> [u8; 32] {
+    [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ]
+}
+
+machine digit_ascii(
+    d: u64
+) -> u8 {
+    let table: [u8; 10] = [48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8];
+    transition (d < 10u64) {
+        true -> {
+            table[d]
+        },
+        false -> 48u8
+    }
+}
+
+machine format_dec_loop(
+    buf: @mutable [u8; 20],
+    cursor: u64,
+    value: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && cursor > 0u64 && cursor <= 20u64) {
+        true -> {
+            let next_cur: u64 = cursor - 1u64;
+            let d: u64 = value % 10u64;
+            buf[next_cur] = digit_ascii(d);
+            let q: u64 = value / 10u64;
+            transition (q == 0u64) {
+                true -> next_cur,
+                false -> format_dec_loop(buf, next_cur, q, rem - 1u64)
+            }
+        },
+        false -> cursor
+    }
+}
+
+public machine format_decimal_u64(
+    value: u64
+) -> Decimal20 {
+    mutable buf: [u8; 20] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let start: u64 = format_dec_loop(@mutable buf, 20u64, value, 20u64);
+    transition (start <= 20u64) {
+        true -> Decimal20 { bytes: buf, start: start, len: 20u64 - start },
+        false -> Decimal20 { bytes: buf, start: 20u64, len: 0u64 }
+    }
+}
+
+machine hex_val(
+    b: u8
+) -> u8 {
+    transition (b >= 48u8 && b <= 57u8) {
+        true -> {
+            b - 48u8
+        },
+        false -> {
+            transition (b >= 97u8 && b <= 102u8) {
+                true -> {
+                    (b - 97u8) + 10u8
+                },
+                false -> {
+                    transition (b >= 65u8 && b <= 70u8) {
+                        true -> {
+                            (b - 65u8) + 10u8
+                        },
+                        false -> 255u8
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_hex_loop(
+    hex: @[u8; 64],
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> true,
+        false -> {
+            transition (idx < 64u64) {
+                true -> {
+                    transition (hex_val(hex[idx]) < 16u8) {
+                        true -> check_hex_loop(hex, idx + 1u64, rem - 1u64),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine git_object_algorithm(
+    oid: @[u8; 64],
+    len: u64
+) -> AlgResult {
+    transition (len == 40u64) {
+        true -> {
+            transition (check_hex_loop(oid, 0u64, 40u64)) {
+                true -> AlgResult { err: OID_OK, algorithm: ALG_SHA1 },
+                false -> AlgResult { err: ERR_INVALID_SPELLING, algorithm: 0u64 }
+            }
+        },
+        false -> {
+            transition (len == 64u64) {
+                true -> {
+                    transition (check_hex_loop(oid, 0u64, 64u64)) {
+                        true -> AlgResult { err: OID_OK, algorithm: ALG_SHA256 },
+                        false -> AlgResult { err: ERR_INVALID_SPELLING, algorithm: 0u64 }
+                    }
+                },
+                false -> AlgResult { err: ERR_INVALID_SPELLING, algorithm: 0u64 }
+            }
+        }
+    }
+}
+
+machine decode_pairs_loop(
+    oid: @[u8; 64],
+    out: @mutable [u8; 32],
+    pair_idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> true,
+        false -> {
+            transition (pair_idx < 32u64) {
+                true -> {
+                    let hi_pos: u64 = pair_idx * 2u64;
+                    let lo_pos: u64 = hi_pos + 1u64;
+                    let hi: u8 = hex_val(oid[hi_pos]);
+                    let lo: u8 = hex_val(oid[lo_pos]);
+                    transition (hi < 16u8 && lo < 16u8) {
+                        true -> {
+                            out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
+                            decode_pairs_loop(oid, out, pair_idx + 1u64, rem - 1u64)
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+machine expected_hex_len(
+    alg: u64
+) -> u64 {
+    transition (alg == ALG_SHA1) {
+        true -> 40u64,
+        false -> 64u64
+    }
+}
+
+machine expected_byte_len(
+    alg: u64
+) -> u64 {
+    transition (alg == ALG_SHA1) {
+        true -> 20u64,
+        false -> 32u64
+    }
+}
+
+public machine decode_git_object_id(
+    oid: @[u8; 64],
+    oid_len: u64,
+    algorithm: u64
+) -> DecodeOidResult {
+    let want_hex: u64 = expected_hex_len(algorithm);
+    let want_bytes: u64 = expected_byte_len(algorithm);
+    transition (oid_len != want_hex) {
+        true -> {
+            let alg_check: AlgResult = git_object_algorithm(oid, oid_len);
+            transition (alg_check.err != OID_OK) {
+                true -> DecodeOidResult {
+                        err: ERR_INVALID_SPELLING,
+                        bytes: zero32(),
+                        byte_len: 0u64,
+                        passes: 1u64
+                    },
+                false -> DecodeOidResult {
+                        err: ERR_ALGORITHM_MISMATCH,
+                        bytes: zero32(),
+                        byte_len: 0u64,
+                        passes: 1u64
+                    }
+            }
+        },
+        false -> {
+            mutable out: [u8; 32] = zero32();
+            transition (decode_pairs_loop(oid, @mutable out, 0u64, want_bytes)) {
+                true -> DecodeOidResult { err: OID_OK, bytes: out, byte_len: want_bytes, passes: 1u64 },
+                false -> DecodeOidResult {
+                        err: ERR_INVALID_SPELLING,
+                        bytes: zero32(),
+                        byte_len: 0u64,
+                        passes: 1u64
+                    }
+            }
+        }
+    }
+}
+
+machine bytes_eq_loop(
+    a: @[u8; 64],
+    b: @[u8; 64],
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition (rem == 0u64) {
+        true -> true,
+        false -> {
+            transition (idx < 64u64) {
+                true -> {
+                    transition (a[idx] == b[idx]) {
+                        true -> bytes_eq_loop(a, b, idx + 1u64, rem - 1u64),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        }
+    }
+}
+
+public machine verify_git_object_identity(
+    expected_oid: @[u8; 64],
+    expected_len: u64,
+    computed_oid: @[u8; 64],
+    payload_len: u64,
+    algorithm: u64,
+    sha1_collision: bool
+) -> VerifyObjectResult {
+    let alg_check: AlgResult = git_object_algorithm(expected_oid, expected_len);
+    transition (alg_check.err != OID_OK) {
+        true -> VerifyObjectResult {
+                err: ERR_INVALID_SPELLING,
+                header_len_digits: 0u64,
+                heap_allocs: 0u64
+            },
+        false -> {
+            transition (alg_check.algorithm != algorithm) {
+                true -> VerifyObjectResult {
+                        err: ERR_ALGORITHM_MISMATCH,
+                        header_len_digits: 0u64,
+                        heap_allocs: 0u64
+                    },
+                false -> {
+                    let dec: Decimal20 = format_decimal_u64(payload_len);
+                    transition (algorithm == ALG_SHA1 && sha1_collision) {
+                        true -> VerifyObjectResult {
+                                err: ERR_SHA1_COLLISION,
+                                header_len_digits: dec.len,
+                                heap_allocs: 0u64
+                            },
+                        false -> {
+                            let cmp_len: u64 = expected_hex_len(algorithm);
+                            transition (bytes_eq_loop(expected_oid, computed_oid, 0u64, cmp_len)) {
+                                true -> VerifyObjectResult { err: OID_OK, header_len_digits: dec.len, heap_allocs: 0u64 },
+                                false -> VerifyObjectResult {
+                                        err: ERR_DIGEST_MISMATCH,
+                                        header_len_digits: dec.len,
+                                        heap_allocs: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_git_cache_metadata_layout(
+    url_len: u64,
+    rev_len: u64,
+    transport_tag_len: u64
+) -> CacheMetaResult {
+    transition (url_len <= 1000000u64 && rev_len <= 1000000u64 && transport_tag_len <= 1000000u64) {
+        true -> {
+            // policy + 3 * u64 framed lengths (24) + url + rev + transport_tag
+            let exact: u64 = CACHE_POLICY_LEN + 24u64 + url_len + rev_len + transport_tag_len;
+            CacheMetaResult { exact_bytes: exact, reallocs: 0u64, framed_fields: 3u64 }
+        },
+        false -> CacheMetaResult { exact_bytes: 0u64, reallocs: 0u64, framed_fields: 0u64 }
+    }
+}

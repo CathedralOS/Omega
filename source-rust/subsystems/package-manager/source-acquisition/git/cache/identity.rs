@@ -24,10 +24,13 @@ pub(crate) fn git_cache_metadata(
     requested_rev: &str,
     execution_transport: GitExecutionTransport,
 ) -> Vec<u8> {
-    let mut metadata = Vec::new();
+    let tag = execution_transport.cache_tag();
+    let mut metadata = Vec::with_capacity(
+        GIT_CACHE_POLICY.len() + 24 + url.len() + requested_rev.len() + tag.len(),
+    );
     metadata.extend_from_slice(GIT_CACHE_POLICY);
     append_framed_bytes(&mut metadata, url.as_bytes());
     append_framed_bytes(&mut metadata, requested_rev.as_bytes());
-    append_framed_bytes(&mut metadata, execution_transport.cache_tag());
+    append_framed_bytes(&mut metadata, tag);
     metadata
 }
