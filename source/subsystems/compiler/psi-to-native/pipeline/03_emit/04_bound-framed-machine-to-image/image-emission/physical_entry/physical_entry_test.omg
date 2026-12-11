@@ -1,0 +1,148 @@
+use physical_entry.omg as pe;
+
+public trait PhysicalEntryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_partitions_and_rel32_fixups()
+    satisfies PhysicalEntryTests::run
+    crashes? Trap
+{
+    // Existing BSS = 5 bytes, alignment = 16:
+    // saved_state_offset = align(5, 16) = 16
+    // stack_offset = align(16 + 24, 16) = align(40, 16) = 48
+    // stack_demand = 64 + 16 + 8 + 32 + 128 + 256 = 504 -> max(504, 1024) = 1024 -> aligned 1024
+    // end_offset = 48 + 1024 = 1072
+    let input: |pe|::PhysicalStackDemandInput = |pe|::PhysicalStackDemandInput {
+        ceiling_bytes: 64u64,
+        bridge_frame_bytes: 16u64,
+        call_stack_bias: 8u64,
+        stack_switch_overhead_bytes: 32u64,
+        admission_reserve_bytes: 128u64,
+        installed_reserve_bytes: 256u64,
+        stack_alignment: 16u64,
+        minimum_stack_bytes: 1024u64
+    };
+    let res: |pe|::PartitionsResult = |pe|::compute_physical_entry_partitions(5u64, input);
+    assert_true(res.status == |pe|::STATUS_OK);
+    assert_true(res.partitions.retained_start_offset == 5u64);
+    assert_true(res.partitions.saved_state_offset == 16u64);
+    assert_true(res.partitions.stack_offset == 48u64);
+    assert_true(res.partitions.stack_byte_count == 1024u64);
+    assert_true(res.partitions.end_offset == 1072u64);
+
+    // Alignment check against mapped BSS base 0x40000 (16-byte aligned).
+    assert_true(|pe|::validate_bss_alignment(0x40000u64, 16u64, res.partitions, 1072u64));
+    assert_true(!|pe|::validate_bss_alignment(0x40008u64, 16u64, res.partitions, 1072u64));
+    assert_true(!|pe|::validate_bss_alignment(0x40000u64, 16u64, res.partitions, 1088u64));
+
+    // Non-power-of-two alignment rejects.
+    let bad_align: |pe|::PartitionsResult = |pe|::derive_physical_entry_partitions(0u64, 12u64, 64u64, 64u64);
+    assert_true(bad_align.status == |pe|::ERR_INVALID_ALIGNMENT);
+
+    // Forward fixup to SavedAccumulator: dest = 0x40000 + 16 + 8 = 0x40018.
+    // origin = text_address (0x10000) + shim_offset (0x100) + field (3) + 4 = 0x10107.
+    // delta = 0x40018 - 0x10107 = 0x2ff11.
+    let r_acc: |pe|::Rel32Result = |pe|::resolve_fixup_rel32(|pe|::DEST_SAVED_ACCUMULATOR, 0x40000u64, 0x10000u64, 0x40u64, 0x100u64, 3u64, res.partitions);
+    assert_true(r_acc.status == |pe|::STATUS_OK && r_acc.rel32_bits == 0x2ff11u32);
+
+    // Backward fixup to Body: dest = 0x10040, origin = 0x10114 -> delta = -0xd4 = 0xffffff2c.
+    let r_body: |pe|::Rel32Result = |pe|::resolve_fixup_rel32(|pe|::DEST_BODY, 0x40000u64, 0x10000u64, 0x40u64, 0x100u64, 16u64, res.partitions);
+    assert_true(r_body.status == |pe|::STATUS_OK && r_body.rel32_bits == 0xffffff2cu32);
+
+    // Out of rel32 range (> 2 GiB) rejects.
+    let r_far: |pe|::Rel32Result = |pe|::resolve_fixup_rel32(|pe|::DEST_STACK_TOP, 0x200000000u64, 0x10000u64, 0x40u64, 0x100u64, 3u64, res.partitions);
+    assert_true(r_far.status == |pe|::ERR_OUT_OF_REL32_RANGE);
+}
+
+public machine test_installed_cpu_scope_coverage()
+    satisfies PhysicalEntryTests::run
+    crashes? Trap
+{
+    let scopes: [|pe|::ScopePair; 2] = [
+        |pe|::ScopePair { machine_id: 1u64, operation_id: 10u64 },
+        |pe|::ScopePair { machine_id: 3u64, operation_id: 2u64 }
+    ];
+    let entries_ok: [|pe|::InstalledInterruptEntry; 3] = [
+        |pe|::InstalledInterruptEntry {
+            has_interrupt_bridge: false,
+            has_admitted_parent: false,
+            scope: |pe|::ScopePair { machine_id: 0u64, operation_id: 0u64 },
+            owner_and_protocol_valid: false
+        },
+        |pe|::InstalledInterruptEntry {
+            has_interrupt_bridge: true,
+            has_admitted_parent: true,
+            scope: |pe|::ScopePair { machine_id: 3u64, operation_id: 2u64 },
+            owner_and_protocol_valid: true
+        },
+        |pe|::InstalledInterruptEntry {
+            has_interrupt_bridge: true,
+            has_admitted_parent: true,
+            scope: |pe|::ScopePair { machine_id: 1u64, operation_id: 10u64 },
+            owner_and_protocol_valid: true
+        }
+    ];
+    let ok_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_ok[..]);
+    assert_true(ok_res.status == |pe|::STATUS_OK && ok_res.requirement == |pe|::CPU_X86_LONG_MODE_CPL0_WITHOUT_CET);
+
+    // Empty scopes require no CPU requirement even on non-x86_64.
+    let empty_scopes: [|pe|::ScopePair; 0] = [];
+    let empty_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(false, @empty_scopes[..], @entries_ok[..]);
+    assert_true(empty_res.status == |pe|::STATUS_OK && empty_res.requirement == |pe|::CPU_NONE);
+
+    // Non-x86_64 with non-empty scopes rejects.
+    let non_x86: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(false, @scopes[..], @entries_ok[..]);
+    assert_true(non_x86.status == |pe|::ERR_UNSUPPORTED_ARCH);
+
+    // Duplicate scope coverage still misses the second scope.
+    let entries_missing: [|pe|::InstalledInterruptEntry; 2] = [
+        |pe|::InstalledInterruptEntry {
+            has_interrupt_bridge: true,
+            has_admitted_parent: true,
+            scope: |pe|::ScopePair { machine_id: 1u64, operation_id: 10u64 },
+            owner_and_protocol_valid: true
+        },
+        |pe|::InstalledInterruptEntry {
+            has_interrupt_bridge: true,
+            has_admitted_parent: true,
+            scope: |pe|::ScopePair { machine_id: 1u64, operation_id: 10u64 },
+            owner_and_protocol_valid: true
+        }
+    ];
+    let miss_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_missing[..]);
+    assert_true(miss_res.status == |pe|::ERR_MISSING_TRANSITION);
+
+    // Invalid protocol on a matched scope rejects even if another entry matched earlier.
+    let entries_bad_proto: [|pe|::InstalledInterruptEntry; 2] = [
+        |pe|::InstalledInterruptEntry {
+            has_interrupt_bridge: true,
+            has_admitted_parent: true,
+            scope: |pe|::ScopePair { machine_id: 1u64, operation_id: 10u64 },
+            owner_and_protocol_valid: true
+        },
+        |pe|::InstalledInterruptEntry {
+            has_interrupt_bridge: true,
+            has_admitted_parent: true,
+            scope: |pe|::ScopePair { machine_id: 3u64, operation_id: 2u64 },
+            owner_and_protocol_valid: false
+        }
+    ];
+    let proto_res: |pe|::CpuRequirementResult = |pe|::verify_installed_cpu_requirements(true, @scopes[..], @entries_bad_proto[..]);
+    assert_true(proto_res.status == |pe|::ERR_INVALID_TRANSITION_PROTOCOL);
+}

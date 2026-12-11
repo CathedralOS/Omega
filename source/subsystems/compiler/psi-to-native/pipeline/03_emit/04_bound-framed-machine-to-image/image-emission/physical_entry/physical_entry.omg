@@ -1,0 +1,492 @@
+// Physical image entry partition layout, fixup rel32 verification, and installed CPU scope coverage.
+// 1:1 port of image-emission/src/entries/physical_entry/{physical_entry,requirements/{requirements,cpu}}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public const STATUS_OK: u64 = 0u64;
+public const ERR_INVALID_ALIGNMENT: u64 = 1u64;
+public const ERR_OVERFLOW: u64 = 2u64;
+public const ERR_OUT_OF_REL32_RANGE: u64 = 3u64;
+public const ERR_UNSUPPORTED_ARCH: u64 = 4u64;
+public const ERR_MISSING_PARENT_EXECUTION: u64 = 5u64;
+public const ERR_INVALID_TRANSITION_PROTOCOL: u64 = 6u64;
+public const ERR_MISSING_TRANSITION: u64 = 7u64;
+
+public const DEST_SAVED_STACK: u64 = 0u64;
+public const DEST_SAVED_ACCUMULATOR: u64 = 1u64;
+public const DEST_SAVED_SCRATCH: u64 = 2u64;
+public const DEST_STACK_TOP: u64 = 3u64;
+public const DEST_BODY: u64 = 4u64;
+
+public const CPU_NONE: u64 = 0u64;
+public const CPU_X86_LONG_MODE_CPL0_WITHOUT_CET: u64 = 1u64;
+
+public data PhysicalEntryPartitions [copy] {
+    retained_start_offset: u64;
+    saved_state_offset: u64;
+    stack_offset: u64;
+    stack_byte_count: u64;
+    end_offset: u64;
+}
+
+public data PartitionsResult [copy] {
+    status: u64;
+    partitions: PhysicalEntryPartitions;
+}
+
+public data PhysicalStackDemandInput [copy] {
+    ceiling_bytes: u64;
+    bridge_frame_bytes: u64;
+    call_stack_bias: u64;
+    stack_switch_overhead_bytes: u64;
+    admission_reserve_bytes: u64;
+    installed_reserve_bytes: u64;
+    stack_alignment: u64;
+    minimum_stack_bytes: u64;
+}
+
+public data Rel32Result [copy] {
+    status: u64;
+    rel32_bits: u32;
+}
+
+public data ScopePair [copy] {
+    machine_id: u64;
+    operation_id: u64;
+}
+
+public data InstalledInterruptEntry [copy] {
+    has_interrupt_bridge: bool;
+    has_admitted_parent: bool;
+    scope: ScopePair;
+    owner_and_protocol_valid: bool;
+}
+
+public data CpuRequirementResult [copy] {
+    status: u64;
+    requirement: u64;
+}
+
+public data U64Result [copy] {
+    ok: bool;
+    value: u64;
+}
+
+data SearchResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+data CpuScanState [copy] {
+    status: u64;
+    observed_mask: u64;
+    remaining: u64;
+}
+
+machine empty_partitions(
+) -> PhysicalEntryPartitions {
+    PhysicalEntryPartitions {
+        retained_start_offset: 0u64,
+        saved_state_offset: 0u64,
+        stack_offset: 0u64,
+        stack_byte_count: 0u64,
+        end_offset: 0u64
+    }
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> U64Result {
+    match b <= MAX_U64 - a {
+        true -> U64Result { ok: true, value: a + b },
+        false -> U64Result { ok: false, value: 0u64 }
+    }
+}
+
+public machine align_pow2(
+    bytes: u64,
+    alignment: u64
+) -> U64Result {
+    match alignment == 0u64 {
+        true -> U64Result { ok: false, value: 0u64 },
+        false -> {
+            let mask: u64 = alignment - 1u64;
+            match (alignment & mask) != 0u64 {
+                true -> U64Result { ok: false, value: 0u64 },
+                false ->
+                    match mask <= MAX_U64 - bytes {
+                        false -> U64Result { ok: false, value: 0u64 },
+                        true -> U64Result { ok: true, value: (bytes + mask) & (MAX_U64 ^ mask) }
+                    }
+            }
+        }
+    }
+}
+
+public machine derive_physical_entry_partitions(
+    existing_bss_bytes: u64,
+    alignment: u64,
+    stack_demand: u64,
+    minimum_stack_bytes: u64
+) -> PartitionsResult {
+    match alignment == 0u64 {
+        true -> PartitionsResult {
+                status: ERR_INVALID_ALIGNMENT,
+                partitions: empty_partitions()
+            },
+        false -> {
+            let mask: u64 = alignment - 1u64;
+            match (alignment & mask) != 0u64 {
+                true -> PartitionsResult {
+                        status: ERR_INVALID_ALIGNMENT,
+                        partitions: empty_partitions()
+                    },
+                false -> {
+                    let saved_res: U64Result = align_pow2(existing_bss_bytes, alignment);
+                    match !saved_res.ok {
+                        true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
+                        false -> {
+                            let saved_end: U64Result = checked_add_u64(saved_res.value, 24u64);
+                            match !saved_end.ok {
+                                true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
+                                false -> {
+                                    let stack_off_res: U64Result = align_pow2(saved_end.value, alignment);
+                                    let min_stack: u64 = match stack_demand >= minimum_stack_bytes {
+                                        true -> stack_demand,
+                                        false -> minimum_stack_bytes
+                                    };
+                                    let stack_bytes_res: U64Result = align_pow2(min_stack, alignment);
+                                    match !stack_off_res.ok || !stack_bytes_res.ok {
+                                        true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
+                                        false -> {
+                                            let end_res: U64Result = checked_add_u64(stack_off_res.value, stack_bytes_res.value);
+                                            match !end_res.ok {
+                                                true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
+                                                false ->
+                                                    PartitionsResult {
+                                                        status: STATUS_OK,
+                                                        partitions: PhysicalEntryPartitions {
+                                                            retained_start_offset: existing_bss_bytes,
+                                                            saved_state_offset: saved_res.value,
+                                                            stack_offset: stack_off_res.value,
+                                                            stack_byte_count: stack_bytes_res.value,
+                                                            end_offset: end_res.value
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine compute_physical_entry_partitions(
+    existing_bss_bytes: u64,
+    input: PhysicalStackDemandInput
+) -> PartitionsResult {
+    let s1: U64Result = checked_add_u64(input.ceiling_bytes, input.bridge_frame_bytes);
+    match !s1.ok {
+        true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
+        false -> {
+            let s2: U64Result = checked_add_u64(s1.value, input.call_stack_bias);
+            match !s2.ok {
+                true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
+                false -> {
+                    let s3: U64Result = checked_add_u64(s2.value, input.stack_switch_overhead_bytes);
+                    match !s3.ok {
+                        true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
+                        false -> {
+                            let s4: U64Result = checked_add_u64(s3.value, input.admission_reserve_bytes);
+                            match !s4.ok {
+                                true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
+                                false -> {
+                                    let s5: U64Result = checked_add_u64(s4.value, input.installed_reserve_bytes);
+                                    match !s5.ok {
+                                        true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
+                                        false ->
+                                            derive_physical_entry_partitions(existing_bss_bytes, input.stack_alignment, s5.value, input.minimum_stack_bytes)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_aligned_offset(
+    bss_address: u64,
+    offset: u64,
+    alignment: u64
+) -> bool {
+    match alignment == 0u64 {
+        true -> false,
+        false -> {
+            let addr: U64Result = checked_add_u64(bss_address, offset);
+            match !addr.ok {
+                true -> false,
+                false -> (addr.value % alignment) == 0u64
+            }
+        }
+    }
+}
+
+public machine validate_bss_alignment(
+    bss_address: u64,
+    alignment: u64,
+    partitions: PhysicalEntryPartitions,
+    emitted_bss_bytes: u64
+) -> bool {
+    partitions.end_offset == emitted_bss_bytes && is_aligned_offset(bss_address, partitions.saved_state_offset, alignment) && is_aligned_offset(
+        bss_address,
+        partitions.stack_offset,
+        alignment
+    ) && is_aligned_offset(bss_address, partitions.end_offset, alignment)
+}
+
+public machine resolve_fixup_rel32(
+    destination_kind: u64,
+    bss_address: u64,
+    text_address: u64,
+    entry_text_offset: u64,
+    shim_offset: u64,
+    fixup_field: u64,
+    partitions: PhysicalEntryPartitions
+) -> Rel32Result {
+    let dest_res: U64Result = match destination_kind == DEST_SAVED_STACK {
+        true -> checked_add_u64(bss_address, partitions.saved_state_offset),
+        false ->
+            match destination_kind == DEST_SAVED_ACCUMULATOR {
+                true -> {
+                    let off: U64Result = checked_add_u64(partitions.saved_state_offset, 8u64);
+                    match !off.ok {
+                        true -> U64Result { ok: false, value: 0u64 },
+                        false -> checked_add_u64(bss_address, off.value)
+                    }
+                },
+                false ->
+                    match destination_kind == DEST_SAVED_SCRATCH {
+                        true -> {
+                            let off: U64Result = checked_add_u64(partitions.saved_state_offset, 16u64);
+                            match !off.ok {
+                                true -> U64Result { ok: false, value: 0u64 },
+                                false -> checked_add_u64(bss_address, off.value)
+                            }
+                        },
+                        false ->
+                            match destination_kind == DEST_STACK_TOP {
+                                true -> checked_add_u64(bss_address, partitions.end_offset),
+                                false ->
+                                    match destination_kind == DEST_BODY {
+                                        true -> checked_add_u64(text_address, entry_text_offset),
+                                        false -> U64Result { ok: false, value: 0u64 }
+                                    }
+                            }
+                    }
+            }
+    };
+    let field_end: U64Result = checked_add_u64(fixup_field, 4u64);
+    let shim_addr: U64Result = checked_add_u64(text_address, shim_offset);
+    match !dest_res.ok || !field_end.ok || !shim_addr.ok {
+        true -> Rel32Result { status: ERR_OVERFLOW, rel32_bits: 0u32 },
+        false -> {
+            let origin_res: U64Result = checked_add_u64(shim_addr.value, field_end.value);
+            match !origin_res.ok {
+                true -> Rel32Result { status: ERR_OVERFLOW, rel32_bits: 0u32 },
+                false -> {
+                    let destination: u64 = dest_res.value;
+                    let origin: u64 = origin_res.value;
+                    match destination >= origin {
+                        true -> {
+                            let delta: u64 = destination - origin;
+                            match delta <= 0x7fffffffu64 {
+                                false -> Rel32Result { status: ERR_OUT_OF_REL32_RANGE, rel32_bits: 0u32 },
+                                true -> Rel32Result { status: STATUS_OK, rel32_bits: delta as u32 }
+                            }
+                        },
+                        false -> {
+                            let mag: u64 = origin - destination;
+                            match mag <= 0x80000000u64 {
+                                false -> Rel32Result { status: ERR_OUT_OF_REL32_RANGE, rel32_bits: 0u32 },
+                                true -> {
+                                    let bits64: u64 = 0x100000000u64 - mag;
+                                    match bits64 <= 0xffffffffu64 {
+                                        false -> Rel32Result { status: ERR_OUT_OF_REL32_RANGE, rel32_bits: 0u32 },
+                                        true -> Rel32Result { status: STATUS_OK, rel32_bits: bits64 as u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scope_less(
+    a: ScopePair,
+    b: ScopePair
+) -> bool {
+    a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
+}
+
+machine scope_equal(
+    a: ScopePair,
+    b: ScopePair
+) -> bool {
+    a.machine_id == b.machine_id && a.operation_id == b.operation_id
+}
+
+machine binary_search_scope_loop(
+    scopes: @[ScopePair],
+    target: ScopePair,
+    lo: u64,
+    hi: u64
+) -> SearchResult
+    requires lo <= hi
+    requires hi <= scopes.length
+    terminates by hi - lo
+{
+    match lo >= hi {
+        true -> SearchResult { found: false, index: 0u64 },
+        false -> {
+            let half: u64 = (hi - lo) / 2u64;
+            let mid: u64 = lo + half;
+            let cur: ScopePair = scopes[mid];
+            match scope_equal(cur, target) {
+                true -> SearchResult { found: true, index: mid },
+                false ->
+                    match scope_less(cur, target) {
+                        true ->
+                            match hi - (mid + 1u64) < hi - lo {
+                                true -> binary_search_scope_loop(scopes, target, mid + 1u64, hi),
+                                false -> SearchResult { found: false, index: 0u64 }
+                            },
+                        false ->
+                            match mid - lo < hi - lo {
+                                true -> binary_search_scope_loop(scopes, target, lo, mid),
+                                false -> SearchResult { found: false, index: 0u64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine verify_cpu_entries_loop(
+    scopes: @[ScopePair],
+    entries: @[InstalledInterruptEntry],
+    index: u64,
+    state: CpuScanState
+) -> CpuScanState
+    requires index <= entries.length
+    terminates by entries.length - index
+{
+    match state.status != STATUS_OK || index >= entries.length {
+        true -> state,
+        false -> {
+            let entry: InstalledInterruptEntry = entries[index];
+            match !entry.has_interrupt_bridge {
+                true -> verify_cpu_entries_loop(scopes, entries, index + 1u64, state),
+                false ->
+                    match !entry.has_admitted_parent {
+                        true -> CpuScanState {
+                                status: ERR_MISSING_PARENT_EXECUTION,
+                                observed_mask: state.observed_mask,
+                                remaining: state.remaining
+                            },
+                        false -> {
+                            let found: SearchResult = binary_search_scope_loop(scopes, entry.scope, 0u64, scopes.length);
+                            match !found.found {
+                                true -> verify_cpu_entries_loop(scopes, entries, index + 1u64, state),
+                                false ->
+                                    match !entry.owner_and_protocol_valid {
+                                        true ->
+                                            CpuScanState {
+                                                status: ERR_INVALID_TRANSITION_PROTOCOL,
+                                                observed_mask: state.observed_mask,
+                                                remaining: state.remaining
+                                            },
+                                        false ->
+                                            match found.index >= 64u64 {
+                                                true -> CpuScanState {
+                                                        status: ERR_OVERFLOW,
+                                                        observed_mask: state.observed_mask,
+                                                        remaining: state.remaining
+                                                    },
+                                                false -> {
+                                                    let bit: u64 = 1u64 << found.index;
+                                                    let already: bool = (state.observed_mask & bit) != 0u64;
+                                                    let next_mask: u64 = state.observed_mask | bit;
+                                                    let next_rem: u64 = match !already &&
+                                                    state.remaining > 0u64 {
+                                                        true -> state.remaining - 1u64, false -> state.remaining
+                                                    }
+                                                    ;
+                                                    verify_cpu_entries_loop(
+                                                        scopes,
+                                                        entries,
+                                                        index + 1u64,
+                                                        CpuScanState {
+                                                            status: STATUS_OK,
+                                                            observed_mask: next_mask,
+                                                            remaining: next_rem
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine verify_installed_cpu_requirements(
+    is_x86_64: bool,
+    scopes: @[ScopePair],
+    entries: @[InstalledInterruptEntry]
+) -> CpuRequirementResult {
+    match scopes.length == 0u64 {
+        true -> CpuRequirementResult { status: STATUS_OK, requirement: CPU_NONE },
+        false ->
+            match !is_x86_64 {
+                true -> CpuRequirementResult { status: ERR_UNSUPPORTED_ARCH, requirement: CPU_NONE },
+                false -> {
+                    let final_state: CpuScanState = verify_cpu_entries_loop(
+                        scopes,
+                        entries,
+                        0u64,
+                        CpuScanState {
+                            status: STATUS_OK,
+                            observed_mask: 0u64,
+                            remaining: scopes.length
+                        }
+                    );
+                    match final_state.status != STATUS_OK {
+                        true -> CpuRequirementResult { status: final_state.status, requirement: CPU_NONE },
+                        false ->
+                            match final_state.remaining != 0u64 {
+                                true -> CpuRequirementResult { status: ERR_MISSING_TRANSITION, requirement: CPU_NONE },
+                                false -> CpuRequirementResult {
+                                        status: STATUS_OK,
+                                        requirement: CPU_X86_LONG_MODE_CPL0_WITHOUT_CET
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
