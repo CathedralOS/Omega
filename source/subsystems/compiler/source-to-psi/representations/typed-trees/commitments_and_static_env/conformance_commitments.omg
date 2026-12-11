@@ -1,0 +1,124 @@
+public data ConformanceAppMeta [copy] {
+    report_fingerprint: u64;
+    declaration: u64;
+    trait_definition: u64;
+    commitment_lo: u64;
+    commitment_hi: u64;
+    arg_count: u64;
+    encoding_len: u64;
+}
+
+public data CapturedDeclRow [copy] {
+    template_id: u64;
+    body_id: u64;
+}
+
+public data CapturedDeclLookup [copy] {
+    found: bool;
+    duplicate: bool;
+    body_id: u64;
+}
+
+public data CapturedMemberClosure [copy] {
+    application_id: u64;
+    instance_id: u64;
+    closed_id: u64;
+}
+
+public data ClosedMemberLookup [copy] {
+    found: bool;
+    closed_id: u64;
+}
+
+public machine same_conformance_metadata(
+    a: ConformanceAppMeta,
+    b: ConformanceAppMeta,
+    enc_a: @[u8],
+    enc_b: @[u8]
+) -> bool {
+    match a.report_fingerprint != b.report_fingerprint || a.declaration != b.declaration || a.trait_definition != b.trait_definition || a.commitment_lo != b.commitment_lo
+            || a.commitment_hi != b.commitment_hi || a.arg_count != b.arg_count || a.encoding_len != b.encoding_len || enc_a.length != enc_b.length {
+        true -> false,
+        false -> bytes_equal(enc_a, enc_b, 0u64)
+    }
+}
+
+machine bytes_equal(
+    a: @[u8],
+    b: @[u8],
+    index: u64
+) -> bool
+    requires index <= a.length && a.length == b.length
+    terminates by a.length - index
+{
+    match index == a.length {
+        true -> true,
+        false ->
+            match a[index] != b[index] {
+                true -> false,
+                false -> bytes_equal(a, b, index + 1u64)
+            }
+    }
+}
+
+machine lookup_captured_decl_step(
+    rows: @[CapturedDeclRow],
+    template_id: u64,
+    index: u64,
+    found: bool,
+    body_id: u64
+) -> CapturedDeclLookup
+    requires index <= rows.length
+    terminates by rows.length - index
+{
+    match index == rows.length {
+        true -> CapturedDeclLookup { found: found, duplicate: false, body_id: body_id },
+        false -> {
+            let r: CapturedDeclRow = rows[index];
+            match r.template_id == template_id {
+                true ->
+                    match found {
+                        true -> CapturedDeclLookup { found: false, duplicate: true, body_id: 0u64 },
+                        false -> lookup_captured_decl_step(rows, template_id, index + 1u64, true, r.body_id)
+                    },
+                false -> lookup_captured_decl_step(rows, template_id, index + 1u64, found, body_id)
+            }
+        }
+    }
+}
+
+public machine lookup_captured_declaration(
+    rows: @[CapturedDeclRow],
+    template_id: u64
+) -> CapturedDeclLookup {
+    lookup_captured_decl_step(rows, template_id, 0u64, false, 0u64)
+}
+
+machine lookup_closed_member_step(
+    closures: @[CapturedMemberClosure],
+    application_id: u64,
+    instance_id: u64,
+    index: u64
+) -> ClosedMemberLookup
+    requires index <= closures.length
+    terminates by closures.length - index
+{
+    match index == closures.length {
+        true -> ClosedMemberLookup { found: false, closed_id: 0u64 },
+        false -> {
+            let c: CapturedMemberClosure = closures[index];
+            match c.application_id == application_id && c.instance_id == instance_id {
+                true -> ClosedMemberLookup { found: true, closed_id: c.closed_id },
+                false -> lookup_closed_member_step(closures, application_id, instance_id, index + 1u64)
+            }
+        }
+    }
+}
+
+public machine lookup_closed_member(
+    closures: @[CapturedMemberClosure],
+    application_id: u64,
+    instance_id: u64
+) -> ClosedMemberLookup {
+    lookup_closed_member_step(closures, application_id, instance_id, 0u64)
+}

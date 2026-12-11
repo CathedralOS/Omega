@@ -71,24 +71,27 @@ impl ClosedConformanceApplication {
     }
 
     pub(crate) fn same_selection_metadata(&self, other: &Self) -> bool {
-        self.declaration == other.declaration
+        self.report_fingerprint == other.report_fingerprint
+            && self.declaration == other.declaration
+            && self.trait_definition == other.trait_definition
+            && self.commitment == other.commitment
+            && self.identity_encoding == other.identity_encoding
             && self.lifetime_arguments == other.lifetime_arguments
             && self.type_arguments == other.type_arguments
             && self.const_arguments == other.const_arguments
             && self.machine_arguments == other.machine_arguments
-            && self.trait_definition == other.trait_definition
             && self.trait_lifetime_arguments == other.trait_lifetime_arguments
             && self.trait_arguments == other.trait_arguments
             && self.rows == other.rows
-            && self.report_fingerprint == other.report_fingerprint
-            && self.commitment == other.commitment
-            && self.identity_encoding == other.identity_encoding
     }
 }
 
 impl PartialEq for ClosedConformanceApplication {
     fn eq(&self, other: &Self) -> bool {
-        self.arguments == other.arguments && self.same_selection_metadata(other)
+        self.report_fingerprint == other.report_fingerprint
+            && self.arguments.len() == other.arguments.len()
+            && self.same_selection_metadata(other)
+            && self.arguments == other.arguments
     }
 }
 

@@ -1,0 +1,8 @@
+use commitments_and_static_env_test.omg as csetest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_commitments_and_static_env" };
+    _ = builder.tests.group::<|csetest|::CommitmentsAndStaticEnvTests::run>();
+}
