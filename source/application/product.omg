@@ -22,9 +22,11 @@ use {omega}/build/dependency.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as fsauth;
 use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
-use {system}/time_host.omg as time_host;
+use {system}/time_host.omg;
 
-machine build(builder: @mutable BuildPlan) {
+machine build(
+    builder: @mutable BuildPlan
+) {
     builder.product = BuildProduct::Application { name: "omega" };
     Optimizations::enable(@mutable builder.optimizations, Optimization::ControlFlowCleanup);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SparseConditionalConstantPropagation);
@@ -36,30 +38,26 @@ machine build(builder: @mutable BuildPlan) {
     Optimizations::enable(@mutable builder.optimizations, Optimization::UnsignedPowerOfTwoRemainderMask);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedAcyclicCallInlining);
     Optimizations::enable(@mutable builder.optimizations, Optimization::SelectedPackedVectorPromotion);
-    let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../subsystems/source"
-    }));
-    let foundation: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../subsystems/compiler/foundation"
-    }));
-    let source_to_psi: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../subsystems/compiler/source-to-psi"
-    }));
-    let psi_to_native: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../subsystems/compiler/psi-to-native"
-    }));
-    let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../subsystems/interpreter"
-    }));
-    let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../subsystems/package-manager"
-    }));
-    let math_kernel: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../subsystems/compiler/math-kernel"
-    }));
-    let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path {
-        location: "../foundation/bignum"
-    }));
+    let source_pkg: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/source" }));
+    let foundation: DependencyRegistration = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/foundation" })
+    );
+    let source_to_psi: DependencyRegistration = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/source-to-psi" })
+    );
+    let psi_to_native: DependencyRegistration = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/psi-to-native" })
+    );
+    let interpreter: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/interpreter" }));
+    let pkg_mgr: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../subsystems/package-manager" }));
+    let math_kernel: DependencyRegistration = Build::dependency(
+        builder,
+        |dependency|::from_source(Source::Path { location: "../subsystems/compiler/math-kernel" })
+    );
+    let bignum: DependencyRegistration = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../foundation/bignum" }));
     let system: DependencyDescription = |dependency|::from_source(Source::Bundled { name: "system" });
     let system_reach: [BoundaryServiceReference; 12] = [
         Build::service::<|process_authority|::StandardInput>(builder),

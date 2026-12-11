@@ -7,23 +7,13 @@ use {omega}/language/core/authority/process_authority.omg;
 use {omega}/language/core/process/process_exit.omg;
 use {system}/console.omg;
 use {system}/stderr.omg as stderr_svc;
-use {system}/time_host.omg as time_host;
+use {system}/time_host.omg;
 
 machine entry_start()
-blocks?
-terminates?
-reaches |process_exit|::ProcessExit
-      + |process_authority|::StandardInput
-      + |process_authority|::StandardOutput
-      + |process_authority|::StandardError
-      + |process_authority|::ProcessArguments
-      + |fsauth|::FilesystemContentRead
-      + |fsauth|::FilesystemContentWrite
-      + |fsauth|::FilesystemMetadataQuery
-      + |fsauth|::FilesystemMetadataMutation
-      + |fsauth|::FilesystemNamespaceMutation
-      + |fsauth|::DirectoryEnumeration
-      + |time_host|::TimeHost {
+    blocks?
+    terminates?
+    reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |process_authority|::ProcessArguments + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration + |time_host|::TimeHost
+{
     mutable av: |cli_spec|::CliArgv;
     let arguments_read: bool = |cli_live|::read_os_argv(@mutable av);
     transition {
@@ -33,30 +23,26 @@ reaches |process_exit|::ProcessExit
     }
 
     machine invalid_arguments()
-    reaches |process_authority|::StandardError + |process_exit|::ProcessExit terminates? {
+        reaches |process_authority|::StandardError + |process_exit|::ProcessExit
+        terminates?
+    {
         |stderr_svc|::ErrorConsole::write_line("error: cannot read complete process arguments");
         |process_exit|::ProcessExit::exit_process(64);
     }
 
     machine usage_error()
-    reaches |process_authority|::StandardError + |process_exit|::ProcessExit terminates? {
+        reaches |process_authority|::StandardError + |process_exit|::ProcessExit
+        terminates?
+    {
         |stderr_svc|::ErrorConsole::write_line("error: no command or standard input provided; run `omega --help` for usage");
         |process_exit|::ProcessExit::exit_process(64);
     }
 
     machine read_stdin()
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardInput
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration {
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    {
         mutable line_buf: [u8; 512];
         let first: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable line_buf[..]);
         transition first {
@@ -67,38 +53,33 @@ reaches |process_exit|::ProcessExit
         }
     }
 
-    machine handle_first_eof(line: @[u8], count: u64)
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardInput
-          + |process_authority|::StandardOutput
-          + |process_authority|::StandardError
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration {
+    machine handle_first_eof(
+        line: @[u8],
+        count: u64
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_authority|::StandardError + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    {
         transition count == 0 {
             true -> usage_error(),
             _ -> blocks? enter_cli(line, count, true)
         }
     }
 
-    machine enter_cli(line: @[u8], count: u64, is_eof: bool)
-    blocks?
-    terminates?
-    reaches |process_exit|::ProcessExit
-          + |process_authority|::StandardInput
-          + |process_authority|::StandardOutput
-          + |fsauth|::FilesystemContentRead
-          + |fsauth|::FilesystemContentWrite
-          + |fsauth|::FilesystemMetadataQuery
-          + |fsauth|::FilesystemMetadataMutation
-          + |fsauth|::FilesystemNamespaceMutation
-          + |fsauth|::DirectoryEnumeration {
-        let len: u64 = match count <= line.length { true -> count, _ -> line.length };
+    machine enter_cli(
+        line: @[u8],
+        count: u64,
+        is_eof: bool
+    )
+        blocks?
+        terminates?
+        reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput + |fsauth|::FilesystemContentRead + |fsauth|::FilesystemContentWrite + |fsauth|::FilesystemMetadataQuery + |fsauth|::FilesystemMetadataMutation + |fsauth|::FilesystemNamespaceMutation + |fsauth|::DirectoryEnumeration
+    {
+        let len: u64 = match count <= line.length {
+            true -> count,
+            _ -> line.length
+        };
         blocks? |cli_live|::run_cli_loop(line, len, is_eof);
     }
 }
