@@ -12,7 +12,10 @@ use std::sync::Arc;
 struct ReselectedSources {
     storage: SourceStorage,
     imports: ImportQueue,
-    generated: Vec<(source_text::SourceId, build_consent::build_output::PackageGeneratedSource)>,
+    generated: Vec<(
+        source_text::SourceId,
+        build_consent::build_output::PackageGeneratedSource,
+    )>,
     build_source: Option<BuildSourceSelection>,
 }
 
@@ -197,12 +200,13 @@ impl DeferredProductSources {
             Some(inputs),
         )?);
         let root_sources = storage.root_sources();
-        let build_scope_sources = storage
-            .sources
-            .selected_files()
-            .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
-            .map(|file| file.source_id)
-            .collect();
+        let build_scope_sources = super::collect_sorted_source_ids(
+            storage
+                .sources
+                .selected_files()
+                .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
+                .map(|file| file.source_id),
+        );
         storage.syntax_trees.share_pages();
         let entry = build_source.ok_or_else(|| {
             vec![
@@ -339,12 +343,13 @@ impl super::ImmutableSourceParseCheckpoint {
         let root_sources = storage.root_sources();
         let source_file_count = storage.file_count();
         let pending_build_imports = crate::source::source_imports::pending_build_imports(&storage);
-        let build_scope_sources = storage
-            .sources
-            .selected_files()
-            .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
-            .map(|file| file.source_id)
-            .collect();
+        let build_scope_sources = super::collect_sorted_source_ids(
+            storage
+                .sources
+                .selected_files()
+                .filter(|file| file.dependency_scope == source_provenance::DependencyScope::Build)
+                .map(|file| file.source_id),
+        );
         let acquisition = storage.unbound_acquisition.clone();
         let capture = storage.retain_anonymous_owner(&generated_source_custody)?;
         let (sources, anonymous_owner) = match capture {
