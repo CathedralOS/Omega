@@ -1,0 +1,730 @@
+// Native Stage 03 internal call plan custody validation:
+// source uniqueness lookups, structural scalar call results, and established view custody.
+//
+// 1:1 Omega port of:
+// - frame_planning/internal_call_plans/source.rs
+// - frame_planning/internal_call_plans/scalar_result.rs
+// - frame_planning/internal_call_plans/established_views.rs
+
+public const IC_OK: u64 = 0u64;
+public const IC_ERR_NO_UNIQUE_MACHINE: u64 = 1u64;
+public const IC_ERR_SCALAR_RESULT_MISMATCH: u64 = 2u64;
+public const IC_ERR_VIEW_PRODUCER_MISMATCH: u64 = 3u64;
+public const IC_ERR_BLOCK_VIEW_MISMATCH: u64 = 4u64;
+public const IC_ERR_LOCAL_VIEW_CARRIER: u64 = 5u64;
+public const IC_ERR_LOCAL_VIEW_FRAME: u64 = 6u64;
+public const IC_ERR_LOCAL_VIEW_ACCESS: u64 = 7u64;
+public const IC_ERR_LOCAL_VIEW_INST: u64 = 8u64;
+
+public const CALL_ORIGIN_AUTHORED: u64 = 0u64;
+public const CALL_ORIGIN_BOUNDARY: u64 = 1u64;
+
+public const CALL_INST_OTHER: u64 = 0u64;
+public const CALL_INST_TAIL_CALL: u64 = 1u64;
+public const CALL_INST_CALL_SCALAR: u64 = 2u64;
+
+public const DESC_OTHER: u64 = 0u64;
+public const DESC_BYTE_SUBSLICE: u64 = 1u64;
+public const DESC_ELEMENT_VIEW: u64 = 2u64;
+public const DESC_BYTE_LITERAL: u64 = 3u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+
+public const CARRIER_OTHER: u64 = 0u64;
+public const CARRIER_BORROWED_VIEW: u64 = 1u64;
+public const CARRIER_ELEMENT_VIEW: u64 = 2u64;
+public const CARRIER_BOUNDED_VIEW: u64 = 3u64;
+
+public const ORIGIN_OPERATION: u64 = 0u64;
+public const ORIGIN_BLOCK: u64 = 1u64;
+
+// ---------------------------------------------------------------------------
+// Source lookups (internal_call_plans/source.rs)
+// ---------------------------------------------------------------------------
+
+public data MachineIndexRow [copy] {
+    machine_id: u64;
+    payload_index: u64;
+}
+
+public data UniqueMachineHit [copy] {
+    found_unique: bool;
+    payload_index: u64;
+}
+
+machine find_unique_machine_step(
+    rows: @[MachineIndexRow],
+    count: u64,
+    idx: u64,
+    target_machine: u64,
+    found_count: u64,
+    found_payload: u64
+) -> UniqueMachineHit
+    requires count <= rows.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        false -> UniqueMachineHit {
+                found_unique: found_count == 1u64,
+                payload_index: found_payload
+            },
+        true -> {
+            let row: MachineIndexRow = rows[idx];
+            match row.machine_id == target_machine {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_machine_step(rows, count, idx + 1u64, target_machine, 1u64, row.payload_index),
+                        false -> UniqueMachineHit { found_unique: false, payload_index: 0u64 }
+                    },
+                false -> find_unique_machine_step(rows, count, idx + 1u64, target_machine, found_count, found_payload)
+            }
+        }
+    }
+}
+
+public machine find_unique_machine(
+    rows: @[MachineIndexRow],
+    count: u64,
+    target_machine: u64
+) -> UniqueMachineHit
+    requires count <= rows.length
+    terminates?
+{
+    find_unique_machine_step(rows, count, 0u64, target_machine, 0u64, 0u64)
+}
+
+// ---------------------------------------------------------------------------
+// Structural scalar call result validation (internal_call_plans/scalar_result.rs)
+// ---------------------------------------------------------------------------
+
+public data AbstractScalarCallRow [copy] {
+    operation: u64;
+    origin_kind: u64;
+    authored_callee: u64;
+    boundary_id: u64;
+    result_scalar_type: u64;
+    result_value: u64;
+}
+
+public data CallContractSpec [copy] {
+    has_callee_machine: bool;
+    callee_machine: u64;
+    has_result_placement: bool;
+    result_placement_tag: u64;
+    call_plan_tag: u64;
+    owner_is_operation: bool;
+    owner_operation: u64;
+    is_installed_boundary: bool;
+    boundary_id: u64;
+    instruction_id: u64;
+}
+
+public data CalleeScalarAbiSpec [copy] {
+    callee_result_is_scalar: bool;
+    callee_result_scalar_type: u64;
+    has_mixed_structural_scalar: bool;
+    abi_result_scalar_type: u64;
+    abi_result_placement_tag: u64;
+    abi_call_plan_tag: u64;
+}
+
+public data SelectedCallInstMeta [copy] {
+    id: u64;
+    kind: u64;
+    target_machine: u64;
+    has_output_vreg: bool;
+    output_vreg_scalar_type: u64;
+    output_vreg_is_inst_result: bool;
+    output_vreg_defining_inst: u64;
+    output_vreg_source_value: u64;
+}
+
+public data ScalarCallResultCheck [copy] {
+    error_code: u64;
+    has_result: bool;
+    result_scalar_type: u64;
+    result_value: u64;
+}
+
+data ScalarRowHit [copy] {
+    found_count: u64;
+    index: u64;
+}
+
+machine find_matching_scalar_call_row(
+    rows: @[AbstractScalarCallRow],
+    count: u64,
+    idx: u64,
+    contract: CallContractSpec,
+    found_count: u64,
+    found_idx: u64
+) -> ScalarRowHit
+    requires count <= rows.length
+    requires idx <= count
+    requires found_count == 0u64 || found_idx < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates?
+{
+    match idx < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+        true -> {
+            let row: AbstractScalarCallRow = rows[idx];
+            let owner_ok: bool = contract.owner_is_operation && row.operation == contract.owner_operation;
+            let target_ok: bool = match row.origin_kind == CALL_ORIGIN_AUTHORED {
+                true -> !contract.is_installed_boundary && row.authored_callee == contract.callee_machine,
+                false -> row.origin_kind == CALL_ORIGIN_BOUNDARY && contract.is_installed_boundary && row.boundary_id == contract.boundary_id
+            };
+            match owner_ok && target_ok {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_matching_scalar_call_row(rows, count, idx + 1u64, contract, 1u64, idx),
+                        false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_matching_scalar_call_row(rows, count, idx + 1u64, contract, found_count, found_idx)
+            }
+        }
+    }
+}
+
+machine find_unique_call_inst(
+    insts: @[SelectedCallInstMeta],
+    count: u64,
+    idx: u64,
+    target_id: u64,
+    found_count: u64,
+    found_idx: u64
+) -> ScalarRowHit
+    requires count <= insts.length
+    requires idx <= count
+    requires found_count == 0u64 || found_idx < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates?
+{
+    match idx < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+        true -> {
+            let inst: SelectedCallInstMeta = insts[idx];
+            match inst.id == target_id {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_call_inst(insts, count, idx + 1u64, target_id, 1u64, idx),
+                        false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_call_inst(insts, count, idx + 1u64, target_id, found_count, found_idx)
+            }
+        }
+    }
+}
+
+public machine validate_scalar_call_result(
+    contract: CallContractSpec,
+    abstract_rows: @[AbstractScalarCallRow],
+    abstract_count: u64,
+    callee_abi: CalleeScalarAbiSpec,
+    selected_insts: @[SelectedCallInstMeta],
+    selected_count: u64
+) -> ScalarCallResultCheck
+    requires abstract_count <= abstract_rows.length
+    requires selected_count <= selected_insts.length
+    terminates?
+{
+    match !contract.has_callee_machine || !contract.has_result_placement {
+        true -> ScalarCallResultCheck {
+                error_code: IC_OK,
+                has_result: false,
+                result_scalar_type: 0u64,
+                result_value: 0u64
+            },
+        false -> {
+            let row_hit: ScalarRowHit = find_matching_scalar_call_row(abstract_rows, abstract_count, 0u64, contract, 0u64, 0u64);
+            match row_hit.found_count == 1u64 {
+                false -> ScalarCallResultCheck {
+                        error_code: IC_ERR_SCALAR_RESULT_MISMATCH,
+                        has_result: false,
+                        result_scalar_type: 0u64,
+                        result_value: 0u64
+                    },
+                true -> {
+                    let row: AbstractScalarCallRow = abstract_rows[row_hit.index];
+                    let abi_ok: bool = callee_abi.has_mixed_structural_scalar && callee_abi.callee_result_is_scalar && callee_abi.callee_result_scalar_type == row.result_scalar_type
+                        && callee_abi.abi_result_scalar_type == row.result_scalar_type && callee_abi.abi_result_placement_tag == contract.result_placement_tag
+                        && callee_abi.abi_call_plan_tag == contract.call_plan_tag;
+                    match abi_ok {
+                        false ->
+                            ScalarCallResultCheck {
+                                error_code: IC_ERR_SCALAR_RESULT_MISMATCH,
+                                has_result: false,
+                                result_scalar_type: 0u64,
+                                result_value: 0u64
+                            },
+                        true -> {
+                            let inst_hit: ScalarRowHit = find_unique_call_inst(selected_insts, selected_count, 0u64, contract.instruction_id, 0u64, 0u64);
+                            match inst_hit.found_count == 1u64 {
+                                false ->
+                                    ScalarCallResultCheck {
+                                        error_code: IC_ERR_SCALAR_RESULT_MISMATCH,
+                                        has_result: false,
+                                        result_scalar_type: 0u64,
+                                        result_value: 0u64
+                                    },
+                                true -> {
+                                    let inst: SelectedCallInstMeta = selected_insts[inst_hit.index];
+                                    match inst.kind == CALL_INST_TAIL_CALL && inst.target_machine == contract.callee_machine {
+                                        true ->
+                                            ScalarCallResultCheck {
+                                                error_code: IC_OK,
+                                                has_result: true,
+                                                result_scalar_type: row.result_scalar_type,
+                                                result_value: row.result_value
+                                            },
+                                        false -> {
+                                            let call_ok: bool = inst.kind == CALL_INST_CALL_SCALAR && inst.target_machine == contract.callee_machine
+                                                && inst.has_output_vreg && inst.output_vreg_scalar_type == row.result_scalar_type && inst.output_vreg_is_inst_result
+                                                && inst.output_vreg_defining_inst == contract.instruction_id && inst.output_vreg_source_value == row.result_value;
+                                            match call_ok {
+                                                true ->
+                                                    ScalarCallResultCheck {
+                                                        error_code: IC_OK,
+                                                        has_result: true,
+                                                        result_scalar_type: row.result_scalar_type,
+                                                        result_value: row.result_value
+                                                    },
+                                                false ->
+                                                    ScalarCallResultCheck {
+                                                        error_code: IC_ERR_SCALAR_RESULT_MISMATCH,
+                                                        has_result: false,
+                                                        result_scalar_type: 0u64,
+                                                        result_value: 0u64
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Established view custody (internal_call_plans/established_views.rs)
+// ---------------------------------------------------------------------------
+
+public data DescriptorProducerRow [copy] {
+    operation: u64;
+    kind: u64;
+    place: u64;
+    structural_type: u64;
+    is_nonlinear_multiplicity: bool;
+    qualifications_empty: bool;
+    projected_qualifications_empty: bool;
+    projected_qualifications_valid: bool;
+    claims_empty: bool;
+}
+
+public data ViewArgumentSpec [copy] {
+    place: u64;
+    root_structural_type: u64;
+    structural_type: u64;
+    access: u64;
+    carrier_kind: u64;
+    has_path: bool;
+    path_segments_valid: bool;
+    shape_byte_size: u64;
+    shape_alignment: u64;
+    source_byte_offset: u64;
+    has_fixed_array_length: bool;
+    has_element_stride: bool;
+    referent_unchanged: bool;
+}
+
+public data LocalViewSlotMeta [copy] {
+    slot_id: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data LocalViewFrameSlot [copy] {
+    slot_id: u64;
+    size_bytes: u64;
+    alignment_bytes: u64;
+    frame_offset_bytes: u64;
+}
+
+public data ViewMemoryAccessMeta [copy] {
+    origin_kind: u64;
+    origin_id: u64;
+    place: u64;
+    is_address_local: bool;
+    slot_id: u64;
+    byte_offset: u64;
+    byte_count: u64;
+    instruction_id: u64;
+}
+
+public data ViewFrameAddrInst [copy] {
+    id: u64;
+    is_local_frame_address: bool;
+    slot_id: u64;
+    byte_offset: u64;
+    last_prov_op_matches: bool;
+    prov_is_empty: bool;
+    belongs_to_owner_block: bool;
+}
+
+public data BlockParamViewSpec [copy] {
+    place: u64;
+    structural_type: u64;
+    param_access: u64;
+    descriptor_access: u64;
+    owned_transfer_matches: bool;
+    qualifications_empty: bool;
+}
+
+public data ViewLocationResult [copy] {
+    error_code: u64;
+    slot_id: u64;
+    frame_offset_bytes: u64;
+    byte_size: u64;
+}
+
+machine find_unique_producer(
+    rows: @[DescriptorProducerRow],
+    count: u64,
+    idx: u64,
+    producer_op: u64,
+    found_count: u64,
+    found_idx: u64
+) -> ScalarRowHit
+    requires count <= rows.length
+    requires idx <= count
+    requires found_count == 0u64 || found_idx < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates?
+{
+    match idx < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+        true -> {
+            let row: DescriptorProducerRow = rows[idx];
+            match row.operation == producer_op {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_producer(rows, count, idx + 1u64, producer_op, 1u64, idx),
+                        false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_producer(rows, count, idx + 1u64, producer_op, found_count, found_idx)
+            }
+        }
+    }
+}
+
+machine find_unique_local_view_slot(
+    slots: @[LocalViewSlotMeta],
+    count: u64,
+    idx: u64,
+    slot_id: u64,
+    found_count: u64,
+    found_idx: u64
+) -> ScalarRowHit
+    requires count <= slots.length
+    requires idx <= count
+    requires found_count == 0u64 || found_idx < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates?
+{
+    match idx < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+        true -> {
+            let s: LocalViewSlotMeta = slots[idx];
+            match s.slot_id == slot_id {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_local_view_slot(slots, count, idx + 1u64, slot_id, 1u64, idx),
+                        false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_local_view_slot(slots, count, idx + 1u64, slot_id, found_count, found_idx)
+            }
+        }
+    }
+}
+
+machine find_unique_frame_view_slot(
+    slots: @[LocalViewFrameSlot],
+    count: u64,
+    idx: u64,
+    slot_id: u64,
+    found_count: u64,
+    found_idx: u64
+) -> ScalarRowHit
+    requires count <= slots.length
+    requires idx <= count
+    requires found_count == 0u64 || found_idx < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates?
+{
+    match idx < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+        true -> {
+            let s: LocalViewFrameSlot = slots[idx];
+            match s.slot_id == slot_id {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_frame_view_slot(slots, count, idx + 1u64, slot_id, 1u64, idx),
+                        false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_frame_view_slot(slots, count, idx + 1u64, slot_id, found_count, found_idx)
+            }
+        }
+    }
+}
+
+machine find_unique_view_access(
+    accesses: @[ViewMemoryAccessMeta],
+    count: u64,
+    idx: u64,
+    origin_kind: u64,
+    origin_id: u64,
+    place: u64,
+    slot_id: u64,
+    found_count: u64,
+    found_idx: u64
+) -> ScalarRowHit
+    requires count <= accesses.length
+    requires idx <= count
+    requires found_count == 0u64 || found_idx < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates?
+{
+    match idx < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+        true -> {
+            let a: ViewMemoryAccessMeta = accesses[idx];
+            let ok: bool = a.origin_kind == origin_kind && a.origin_id == origin_id && a.place == place && a.is_address_local && a.slot_id == slot_id
+                && a.byte_offset == 0u64;
+            match ok {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_view_access(accesses, count, idx + 1u64, origin_kind, origin_id, place, slot_id, 1u64, idx),
+                        false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_view_access(accesses, count, idx + 1u64, origin_kind, origin_id, place, slot_id, found_count, found_idx)
+            }
+        }
+    }
+}
+
+machine find_unique_frame_addr_inst(
+    insts: @[ViewFrameAddrInst],
+    count: u64,
+    idx: u64,
+    target_id: u64,
+    found_count: u64,
+    found_idx: u64
+) -> ScalarRowHit
+    requires count <= insts.length
+    requires idx <= count
+    requires found_count == 0u64 || found_idx < count
+    ensures result.found_count != 1u64 || result.index < count
+    terminates?
+{
+    match idx < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+        true -> {
+            let inst: ViewFrameAddrInst = insts[idx];
+            match inst.id == target_id {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_frame_addr_inst(insts, count, idx + 1u64, target_id, 1u64, idx),
+                        false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
+                    },
+                false -> find_unique_frame_addr_inst(insts, count, idx + 1u64, target_id, found_count, found_idx)
+            }
+        }
+    }
+}
+
+machine err_view(
+    code: u64
+) -> ViewLocationResult {
+    ViewLocationResult {
+        error_code: code,
+        slot_id: 0u64,
+        frame_offset_bytes: 0u64,
+        byte_size: 0u64
+    }
+}
+
+public machine validate_local_view_location(
+    arg: ViewArgumentSpec,
+    slot_id: u64,
+    origin_kind: u64,
+    origin_id: u64,
+    frame_size_bytes: u64,
+    red_zone_resident_bytes: u64,
+    local_slots: @[LocalViewSlotMeta],
+    local_slot_count: u64,
+    frame_slots: @[LocalViewFrameSlot],
+    frame_slot_count: u64,
+    accesses: @[ViewMemoryAccessMeta],
+    access_count: u64,
+    insts: @[ViewFrameAddrInst],
+    inst_count: u64
+) -> ViewLocationResult
+    requires local_slot_count <= local_slots.length
+    requires frame_slot_count <= frame_slots.length
+    requires access_count <= accesses.length
+    requires inst_count <= insts.length
+    terminates?
+{
+    let byte_size: u64 = match arg.carrier_kind == CARRIER_BORROWED_VIEW || arg.carrier_kind == CARRIER_ELEMENT_VIEW {
+        true -> 16u64,
+        false ->
+            match arg.carrier_kind == CARRIER_BOUNDED_VIEW {
+                true -> 8u64,
+                false -> 0u64
+            }
+    };
+    match byte_size == 0u64 {
+        true -> err_view(IC_ERR_LOCAL_VIEW_CARRIER),
+        false -> {
+            let arg_ok: bool = match arg.has_path {
+                true ->
+                    arg.access != ACCESS_OWNED && arg.path_segments_valid && arg.shape_alignment > 0u64 && !arg.has_fixed_array_length && !arg.has_element_stride,
+                false ->
+                    (arg.access == ACCESS_SHARED_BORROW || arg.access == ACCESS_MUTABLE_BORROW) && arg.referent_unchanged && arg.shape_byte_size == byte_size
+                        && arg.shape_alignment == 8u64 && arg.source_byte_offset == 0u64 && !arg.has_fixed_array_length && !arg.has_element_stride
+            };
+            match arg_ok {
+                false -> err_view(IC_ERR_LOCAL_VIEW_CARRIER),
+                true -> {
+                    let sel_hit: ScalarRowHit = find_unique_local_view_slot(local_slots, local_slot_count, 0u64, slot_id, 0u64, 0u64);
+                    match sel_hit.found_count == 1u64 {
+                        false -> err_view(IC_ERR_LOCAL_VIEW_FRAME),
+                        true -> {
+                            let sel_slot: LocalViewSlotMeta = local_slots[sel_hit.index];
+                            let frm_hit: ScalarRowHit = find_unique_frame_view_slot(frame_slots, frame_slot_count, 0u64, slot_id, 0u64, 0u64);
+                            match frm_hit.found_count == 1u64 {
+                                false -> err_view(IC_ERR_LOCAL_VIEW_FRAME),
+                                true -> {
+                                    let frm_slot: LocalViewFrameSlot = frame_slots[frm_hit.index];
+                                    let frame_ok: bool = sel_slot.byte_size == byte_size && sel_slot.alignment == 8u64 && red_zone_resident_bytes == 0u64
+                                        && frm_slot.size_bytes == byte_size && frm_slot.alignment_bytes == 8u64 && frm_slot.frame_offset_bytes % 8u64 == 0u64
+                                        && frm_slot.frame_offset_bytes <= frame_size_bytes && byte_size <= frame_size_bytes - frm_slot.frame_offset_bytes;
+                                    match frame_ok {
+                                        false -> err_view(IC_ERR_LOCAL_VIEW_FRAME),
+                                        true -> {
+                                            let acc_hit: ScalarRowHit = find_unique_view_access(
+                                                accesses,
+                                                access_count,
+                                                0u64,
+                                                origin_kind,
+                                                origin_id,
+                                                arg.place,
+                                                slot_id,
+                                                0u64,
+                                                0u64
+                                            );
+                                            match acc_hit.found_count == 1u64 {
+                                                false -> err_view(IC_ERR_LOCAL_VIEW_ACCESS),
+                                                true -> {
+                                                    let acc: ViewMemoryAccessMeta = accesses[acc_hit.index];
+                                                    match acc.byte_offset == 0u64 && acc.byte_count == byte_size {
+                                                        false -> err_view(IC_ERR_LOCAL_VIEW_ACCESS),
+                                                        true -> {
+                                                            let inst_hit: ScalarRowHit = find_unique_frame_addr_inst(
+                                                                insts,
+                                                                inst_count,
+                                                                0u64,
+                                                                acc.instruction_id,
+                                                                0u64,
+                                                                0u64
+                                                            );
+                                                            match inst_hit.found_count == 1u64 {
+                                                                false -> err_view(IC_ERR_LOCAL_VIEW_INST),
+                                                                true -> {
+                                                                    let inst: ViewFrameAddrInst = insts[inst_hit.index];
+                                                                    let prov_ok: bool = match origin_kind == ORIGIN_OPERATION {
+                                                                        true -> inst.last_prov_op_matches,
+                                                                        false -> inst.prov_is_empty && inst.belongs_to_owner_block
+                                                                    };
+                                                                    let inst_ok: bool = inst.is_local_frame_address && inst.slot_id == slot_id
+                                                                        && inst.byte_offset == 0u64 && prov_ok;
+                                                                    match inst_ok {
+                                                                        false -> err_view(IC_ERR_LOCAL_VIEW_INST),
+                                                                        true ->
+                                                                            ViewLocationResult {
+                                                                                error_code: IC_OK,
+                                                                                slot_id: slot_id,
+                                                                                frame_offset_bytes: frm_slot.frame_offset_bytes,
+                                                                                byte_size: byte_size
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_established_view_producer(
+    producers: @[DescriptorProducerRow],
+    producer_count: u64,
+    producer_op: u64,
+    arg: ViewArgumentSpec
+) -> u64
+    requires producer_count <= producers.length
+    terminates?
+{
+    let hit: ScalarRowHit = find_unique_producer(producers, producer_count, 0u64, producer_op, 0u64, 0u64);
+    match hit.found_count == 1u64 {
+        false -> IC_ERR_VIEW_PRODUCER_MISMATCH,
+        true -> {
+            let p: DescriptorProducerRow = producers[hit.index];
+            let shape_ok: bool = p.place == arg.place && p.structural_type == arg.root_structural_type;
+            let valid: bool = match p.kind == DESC_BYTE_SUBSLICE {
+                true -> shape_ok && p.is_nonlinear_multiplicity && p.qualifications_empty && p.projected_qualifications_empty && p.claims_empty,
+                false ->
+                    match p.kind == DESC_ELEMENT_VIEW {
+                        true -> shape_ok && p.is_nonlinear_multiplicity && p.qualifications_empty && p.projected_qualifications_valid && p.claims_empty,
+                        false -> p.kind == DESC_BYTE_LITERAL && shape_ok
+                    }
+            };
+            match valid {
+                true -> IC_OK,
+                false -> IC_ERR_VIEW_PRODUCER_MISMATCH
+            }
+        }
+    }
+}
+
+public machine validate_block_view_parameter(
+    param: BlockParamViewSpec,
+    arg: ViewArgumentSpec
+) -> u64 {
+    let owned_transfer: bool = arg.access == ACCESS_OWNED && param.param_access == ACCESS_OWNED && param.owned_transfer_matches;
+    let borrow_transfer: bool = (param.descriptor_access == ACCESS_SHARED_BORROW && arg.access == ACCESS_SHARED_BORROW) || (param.descriptor_access == ACCESS_MUTABLE_BORROW
+        && (arg.access == ACCESS_SHARED_BORROW || arg.access == ACCESS_MUTABLE_BORROW));
+    let qual_ok: bool = param.qualifications_empty || param.descriptor_access == ACCESS_SHARED_BORROW;
+    let ok: bool = param.place == arg.place && param.structural_type == arg.root_structural_type && (owned_transfer || borrow_transfer) && qual_ok;
+    match ok {
+        true -> IC_OK,
+        false -> IC_ERR_BLOCK_VIEW_MISMATCH
+    }
+}
