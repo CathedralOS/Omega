@@ -188,7 +188,7 @@ impl<'artifact> TerminalExecution<'artifact> {
             next_scalar_collection_identity: 1024,
             retired_descriptor_homes: Vec::new(),
             retired_storage_dirty: false,
-            retired_on_block_entry: BTreeMap::new(),
+            retired_on_block_entry: crate::SortedIdMap::new(),
             retired_structural_homes: Vec::new(),
             structural_scalar_fields: ScalarStorageRows::new(account.as_ref()),
             private_entry_ram: Vec::new(),

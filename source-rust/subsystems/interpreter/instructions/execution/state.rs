@@ -49,7 +49,8 @@ pub struct TerminalExecution<'artifact> {
     pub(crate) reference_referents: RuntimeRows<StructuralRuntimePlace, ReferenceReferent>,
     pub(crate) retired_descriptor_homes: Vec<StructuralRuntimePlace>,
     pub(crate) retired_storage_dirty: bool,
-    pub(crate) retired_on_block_entry: BTreeMap<(MachineId, BlockId), std::sync::Arc<[PlaceId]>>,
+    pub(crate) retired_on_block_entry:
+        crate::SortedIdMap<(MachineId, BlockId), std::sync::Arc<[PlaceId]>>,
     pub(crate) retired_structural_homes: Vec<(
         PlaceId,
         TerminalStructuralValue,

@@ -704,45 +704,52 @@ impl TerminalExecution<'_> {
         target: semantic_vocabulary::BlockId,
     ) -> Result<(), TerminalInterpretError> {
         let machine_id = self.current_machine;
-        let places = if let Some(cached) = self.retired_on_block_entry.get(&(machine_id, target)) {
-            std::sync::Arc::clone(cached)
-        } else {
-            let machine = self.program.verified_machine(machine_id)?;
-            machine
-                .block(&target)
-                .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
-            let dominators = terminal_semantics::control_graph::dominators(machine);
-            let mut retired_places = Vec::new();
-            for block in &machine.blocks {
-                if block.id == target {
-                    retired_places.extend(
-                        block
-                            .operations
-                            .iter()
-                            .filter_map(|operation| operation.result.structural())
-                            .map(|result| result.place),
-                    );
-                } else if !dominators.dominates(block.id, target) {
-                    retired_places.extend(
-                        block
-                            .structural_parameters
-                            .iter()
-                            .map(|parameter| parameter.place),
-                    );
-                    retired_places.extend(
-                        block
-                            .operations
-                            .iter()
-                            .filter_map(|operation| operation.result.structural())
-                            .map(|result| result.place),
-                    );
+        let places =
+            if let Some(entry_places) = self.retired_on_block_entry.get(&(machine_id, target)) {
+                if entry_places.is_empty() {
+                    return Ok(());
                 }
-            }
-            let cached: std::sync::Arc<[PlaceId]> = retired_places.into();
-            self.retired_on_block_entry
-                .insert((machine_id, target), std::sync::Arc::clone(&cached));
-            cached
-        };
+                std::sync::Arc::clone(entry_places)
+            } else {
+                let machine = self.program.verified_machine(machine_id)?;
+                machine
+                    .block(&target)
+                    .ok_or(TerminalInterpretError::VerifiedBlockMissing)?;
+                let dominators = terminal_semantics::control_graph::dominators(machine);
+                let mut retired_places = Vec::new();
+                for block in &machine.blocks {
+                    if block.id == target {
+                        retired_places.extend(
+                            block
+                                .operations
+                                .iter()
+                                .filter_map(|operation| operation.result.structural())
+                                .map(|result| result.place),
+                        );
+                    } else if !dominators.dominates(block.id, target) {
+                        retired_places.extend(
+                            block
+                                .structural_parameters
+                                .iter()
+                                .map(|parameter| parameter.place),
+                        );
+                        retired_places.extend(
+                            block
+                                .operations
+                                .iter()
+                                .filter_map(|operation| operation.result.structural())
+                                .map(|result| result.place),
+                        );
+                    }
+                }
+                let entry_places: std::sync::Arc<[PlaceId]> = retired_places.into();
+                self.retired_on_block_entry
+                    .insert((machine_id, target), std::sync::Arc::clone(&entry_places));
+                if entry_places.is_empty() {
+                    return Ok(());
+                }
+                entry_places
+            };
         let machine = self.program.verified_machine(machine_id)?;
         let mut retired = Vec::new();
         for &place in places.iter() {
