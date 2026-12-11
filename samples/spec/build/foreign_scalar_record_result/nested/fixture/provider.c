@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(NESTED_DIVISION_FIXTURE_TEST)
 #define NESTED_DIVISION_EXPORT __declspec(dllexport)
 #else
 #define NESTED_DIVISION_EXPORT

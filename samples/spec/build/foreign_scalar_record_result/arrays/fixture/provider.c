@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-#if defined(_WIN32)
+#if defined(_WIN32) && !defined(ARRAY_DIVISION_FIXTURE_TEST)
 #define ARRAY_DIVISION_EXPORT __declspec(dllexport)
 #else
 #define ARRAY_DIVISION_EXPORT
