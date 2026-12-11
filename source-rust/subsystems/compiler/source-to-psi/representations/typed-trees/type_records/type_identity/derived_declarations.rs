@@ -14,22 +14,28 @@ pub(crate) fn nominal_name(
     context: &TypeIdentityContext<'_>,
     hermetic: bool,
 ) -> Result<Option<String>, &'static str> {
+    if program.access_view_plans.is_empty() {
+        return Ok(None);
+    }
     let qualified = TypeIdentityContext {
         storage_value_indices: false,
         qualification: TypeIdentityQualification::PackageQualified,
         ..*context
     };
     for view in &program.access_view_plans {
-        let field = view.fields.iter().find(|field| {
-            field.accessor_data_symbol == symbol
-                || field
-                    .accessor_targets
-                    .iter()
-                    .any(|target| target.machine_symbol == symbol || target.state_symbol == symbol)
-        });
-        if view.data_symbol != symbol && field.is_none() {
-            continue;
-        }
+        let field = if view.data_symbol == symbol {
+            None
+        } else {
+            let Some(field) = view.fields.iter().find(|field| {
+                field.accessor_data_symbol == symbol
+                    || field.accessor_targets.iter().any(|target| {
+                        target.machine_symbol == symbol || target.state_symbol == symbol
+                    })
+            }) else {
+                continue;
+            };
+            Some(field)
+        };
         let origin = program
             .data_definition_by_symbol(view.data_symbol)
             .and_then(|definition| definition.generic_instance)

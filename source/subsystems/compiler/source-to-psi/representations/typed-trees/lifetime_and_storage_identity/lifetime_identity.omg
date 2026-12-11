@@ -1,0 +1,415 @@
+public data LifetimeParamId [copy] {
+    found: bool;
+    declaration: u32;
+    ordinal: u64;
+}
+
+public data AppliedLifetimeResult [copy] {
+    found: bool;
+    declaration: u32;
+    ordinal: u64;
+    supplied: bool;
+}
+
+public data DeclScopeNode [copy] {
+    symbol: u32;
+    owner: u32;
+    parent: u32;
+    params_start: u64;
+    params_len: u64;
+}
+
+public data AppliedScopeFrame [copy] {
+    declaration: u32;
+    declaration_owner: u32;
+    argument_owner: u32;
+    bindings_start: u64;
+    bindings_len: u64;
+}
+
+public data LifetimeBinding [copy] {
+    param_name: u32;
+    arg_name: u32;
+}
+
+machine find_decl_node(
+    decls: @[DeclScopeNode],
+    symbol: u32,
+    idx: u64
+) -> u64
+    requires idx <= decls.length
+    ensures result <= decls.length
+    terminates by decls.length - idx
+{
+    match idx == decls.length {
+        true -> decls.length,
+        false ->
+            match decls[idx].symbol == symbol {
+                true -> idx,
+                false -> find_decl_node(decls, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine find_name_in_range(
+    names: @[u32],
+    start: u64,
+    count: u64,
+    offset: u64,
+    target: u32
+) -> u64
+    requires offset <= count
+    ensures result <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> count,
+        false ->
+            match start <= 4294967295u64 && offset <= 4294967295u64 {
+                true -> {
+                    let pos: u64 = start + offset;
+                    match pos < names.length {
+                        true ->
+                            match names[pos] == target {
+                                true -> offset,
+                                false -> find_name_in_range(names, start, count, offset + 1u64, target)
+                            },
+                        false -> count
+                    }
+                },
+                false -> count
+            }
+    }
+}
+
+machine walk_lifetime_owners(
+    decls: @[DeclScopeNode],
+    param_names: @[u32],
+    cur_owner: u32,
+    name: u32,
+    fuel: u64
+) -> LifetimeParamId
+    terminates by fuel
+{
+    match fuel == 0u64 || cur_owner == 0u32 {
+        true -> LifetimeParamId { found: false, declaration: 0u32, ordinal: 0u64 },
+        false -> {
+            let d_idx: u64 = find_decl_node(decls, cur_owner, 0u64);
+            match d_idx == decls.length {
+                true -> LifetimeParamId { found: false, declaration: 0u32, ordinal: 0u64 },
+                false -> {
+                    let node: DeclScopeNode = decls[d_idx];
+                    let pos: u64 = find_name_in_range(param_names, node.params_start, node.params_len, 0u64, name);
+                    match pos < node.params_len {
+                        true -> LifetimeParamId { found: true, declaration: cur_owner, ordinal: pos },
+                        false -> walk_lifetime_owners(decls, param_names, node.parent, name, fuel - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_lifetime_parameter(
+    decls: @[DeclScopeNode],
+    param_names: @[u32],
+    lexical_owner: u32,
+    name: u32
+) -> LifetimeParamId {
+    let lex_idx: u64 = find_decl_node(decls, lexical_owner, 0u64);
+    match lex_idx == decls.length {
+        true -> LifetimeParamId { found: false, declaration: 0u32, ordinal: 0u64 },
+        false -> {
+            let lex: DeclScopeNode = decls[lex_idx];
+            let owner: u32 = lex.owner;
+            match lexical_owner != owner {
+                true -> {
+                    let owner_idx: u64 = find_decl_node(decls, owner, 0u64);
+                    let declared_len: u64 = match owner_idx < decls.length {
+                        true -> decls[owner_idx].params_len,
+                        false -> 0u64
+                    };
+                    match declared_len < lex.params_len {
+                        true -> {
+                            let extra_pos: u64 = find_name_in_range(param_names, lex.params_start, lex.params_len, declared_len, name);
+                            match extra_pos < lex.params_len {
+                                true -> LifetimeParamId { found: true, declaration: lexical_owner, ordinal: extra_pos },
+                                false -> walk_lifetime_owners(decls, param_names, owner, name, 32u64)
+                            }
+                        },
+                        false -> walk_lifetime_owners(decls, param_names, owner, name, 32u64)
+                    }
+                },
+                false -> walk_lifetime_owners(decls, param_names, owner, name, 32u64)
+            }
+        }
+    }
+}
+
+machine find_binding_in_frame(
+    bindings: @[LifetimeBinding],
+    start: u64,
+    count: u64,
+    offset: u64,
+    param_name: u32
+) -> u64
+    requires offset <= count
+    ensures result <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> count,
+        false ->
+            match start <= 4294967295u64 && offset <= 4294967295u64 {
+                true -> {
+                    let pos: u64 = start + offset;
+                    match pos < bindings.length {
+                        true ->
+                            match bindings[pos].param_name == param_name {
+                                true -> offset,
+                                false -> find_binding_in_frame(bindings, start, count, offset + 1u64, param_name)
+                            },
+                        false -> count
+                    }
+                },
+                false -> count
+            }
+    }
+}
+
+machine scopes_mention_owner(
+    scopes: @[AppliedScopeFrame],
+    count: u64,
+    idx: u64,
+    owner: u32
+) -> bool
+    requires idx <= count && count <= scopes.length
+    terminates by count - idx
+{
+    match idx == count {
+        true -> false,
+        false ->
+            match scopes[idx].declaration_owner == owner {
+                true -> true,
+                false -> scopes_mention_owner(scopes, count, idx + 1u64, owner)
+            }
+    }
+}
+
+machine lifetime_param_name_at(
+    decls: @[DeclScopeNode],
+    param_names: @[u32],
+    declaration: u32,
+    ordinal: u64
+) -> u32 {
+    let idx: u64 = find_decl_node(decls, declaration, 0u64);
+    match idx < decls.length {
+        false -> 0u32,
+        true -> {
+            let d: DeclScopeNode = decls[idx];
+            match ordinal < d.params_len && d.params_start <= 4294967295u64 && ordinal <= 4294967295u64 {
+                true -> {
+                    let pos: u64 = d.params_start + ordinal;
+                    match pos < param_names.length {
+                        true -> param_names[pos],
+                        false -> 0u32
+                    }
+                },
+                false -> 0u32
+            }
+        }
+    }
+}
+
+machine apply_resolved_step(
+    decls: @[DeclScopeNode],
+    param_names: @[u32],
+    scopes: @[AppliedScopeFrame],
+    bindings: @[LifetimeBinding],
+    region_decl: u32,
+    region_ord: u64,
+    scope_count: u64,
+    supplied_so_far: bool,
+    fuel: u64
+) -> AppliedLifetimeResult
+    requires scope_count <= scopes.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> AppliedLifetimeResult {
+                found: true,
+                declaration: region_decl,
+                ordinal: region_ord,
+                supplied: supplied_so_far
+            },
+        false -> {
+            let pname: u32 = lifetime_param_name_at(decls, param_names, region_decl, region_ord);
+            match pname == 0u32 {
+                true -> AppliedLifetimeResult {
+                        found: false,
+                        declaration: 0u32,
+                        ordinal: 0u64,
+                        supplied: false
+                    },
+                false ->
+                    match scope_count == 0u64 {
+                        true -> AppliedLifetimeResult {
+                                found: true,
+                                declaration: region_decl,
+                                ordinal: region_ord,
+                                supplied: supplied_so_far
+                            },
+                        false -> {
+                            let idx: u64 = scope_count - 1u64;
+                            let sc: AppliedScopeFrame = scopes[idx];
+                            match sc.declaration_owner != region_decl {
+                                true -> apply_resolved_step(decls, param_names, scopes, bindings, region_decl, region_ord, idx, supplied_so_far, fuel - 1u64),
+                                false -> {
+                                    let bpos: u64 = find_binding_in_frame(bindings, sc.bindings_start, sc.bindings_len, 0u64, pname);
+                                    match bpos < sc.bindings_len && sc.bindings_start <= 4294967295u64 && bpos <= 4294967295u64 {
+                                        true -> {
+                                            let bidx: u64 = sc.bindings_start + bpos;
+                                            match bidx < bindings.length {
+                                                true -> {
+                                                    let arg_name: u32 = bindings[bidx].arg_name;
+                                                    let actual: LifetimeParamId = resolve_lifetime_parameter(decls, param_names, sc.argument_owner, arg_name);
+                                                    match actual.found {
+                                                        true ->
+                                                            apply_resolved_step(
+                                                                decls,
+                                                                param_names,
+                                                                scopes,
+                                                                bindings,
+                                                                actual.declaration,
+                                                                actual.ordinal,
+                                                                idx,
+                                                                true,
+                                                                fuel - 1u64
+                                                            ),
+                                                        false -> AppliedLifetimeResult {
+                                                                found: false,
+                                                                declaration: 0u32,
+                                                                ordinal: 0u64,
+                                                                supplied: false
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    AppliedLifetimeResult {
+                                                        found: true,
+                                                        declaration: region_decl,
+                                                        ordinal: region_ord,
+                                                        supplied: supplied_so_far
+                                                    }
+                                            }
+                                        },
+                                        false -> AppliedLifetimeResult {
+                                                found: true,
+                                                declaration: region_decl,
+                                                ordinal: region_ord,
+                                                supplied: supplied_so_far
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_applied_scopes_rev(
+    decls: @[DeclScopeNode],
+    param_names: @[u32],
+    scopes: @[AppliedScopeFrame],
+    bindings: @[LifetimeBinding],
+    name: u32,
+    scope_count: u64,
+    lexical_region: LifetimeParamId
+) -> AppliedLifetimeResult
+    requires scope_count <= scopes.length
+    terminates by scope_count
+{
+    match scope_count == 0u64 {
+        true -> AppliedLifetimeResult {
+                found: lexical_region.found,
+                declaration: lexical_region.declaration,
+                ordinal: lexical_region.ordinal,
+                supplied: false
+            },
+        false -> {
+            let idx: u64 = scope_count - 1u64;
+            let sc: AppliedScopeFrame = scopes[idx];
+            let bpos: u64 = find_binding_in_frame(bindings, sc.bindings_start, sc.bindings_len, 0u64, name);
+            match bpos < sc.bindings_len && sc.bindings_start <= 4294967295u64 && bpos <= 4294967295u64 {
+                true -> {
+                    let bidx: u64 = sc.bindings_start + bpos;
+                    match bidx < bindings.length {
+                        true -> {
+                            let arg_name: u32 = bindings[bidx].arg_name;
+                            let actual: LifetimeParamId = resolve_lifetime_parameter(decls, param_names, sc.argument_owner, arg_name);
+                            match actual.found {
+                                true -> apply_resolved_step(decls, param_names, scopes, bindings, actual.declaration, actual.ordinal, idx, true, 32u64),
+                                false -> AppliedLifetimeResult {
+                                        found: false,
+                                        declaration: 0u32,
+                                        ordinal: 0u64,
+                                        supplied: false
+                                    }
+                            }
+                        },
+                        false -> scan_applied_scopes_rev(decls, param_names, scopes, bindings, name, idx, lexical_region)
+                    }
+                },
+                false -> {
+                    let sc_reg: LifetimeParamId = resolve_lifetime_parameter(decls, param_names, sc.declaration, name);
+                    match sc_reg.found && sc_reg.declaration == sc.declaration_owner {
+                        true -> AppliedLifetimeResult {
+                                found: true,
+                                declaration: sc_reg.declaration,
+                                ordinal: sc_reg.ordinal,
+                                supplied: false
+                            },
+                        false -> scan_applied_scopes_rev(decls, param_names, scopes, bindings, name, idx, lexical_region)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_applied_lifetime(
+    decls: @[DeclScopeNode],
+    param_names: @[u32],
+    scopes: @[AppliedScopeFrame],
+    bindings: @[LifetimeBinding],
+    lexical_owner: u32,
+    name: u32
+) -> AppliedLifetimeResult {
+    let lex_region: LifetimeParamId = resolve_lifetime_parameter(decls, param_names, lexical_owner, name);
+    match scopes.length == 0u64 {
+        true -> AppliedLifetimeResult {
+                found: lex_region.found,
+                declaration: lex_region.declaration,
+                ordinal: lex_region.ordinal,
+                supplied: false
+            },
+        false -> {
+            let lex_idx: u64 = find_decl_node(decls, lexical_owner, 0u64);
+            let lex_decl: u32 = match lex_idx < decls.length {
+                true -> decls[lex_idx].owner,
+                false -> 0u32
+            };
+            match lex_region.found && lex_region.declaration == lex_decl && !scopes_mention_owner(scopes, scopes.length, 0u64, lex_decl) {
+                true -> AppliedLifetimeResult {
+                        found: true,
+                        declaration: lex_region.declaration,
+                        ordinal: lex_region.ordinal,
+                        supplied: false
+                    },
+                false -> scan_applied_scopes_rev(decls, param_names, scopes, bindings, name, scopes.length, lex_region)
+            }
+        }
+    }
+}

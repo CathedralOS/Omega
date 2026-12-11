@@ -1,0 +1,8 @@
+use lifetime_and_storage_identity_test.omg as lsit;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_lifetime_and_storage_identity" };
+    _ = builder.tests.group::<|lsit|::LifetimeAndStorageIdentityTests::run>();
+}
