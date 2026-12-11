@@ -99,7 +99,7 @@ machine verify_public_intervals_loop(
 ) -> u8
     requires interval_count <= intervals.length
     requires interval_index <= interval_count
-    terminates?
+    terminates by interval_count - interval_index
 {
     match interval_index == interval_count {
         true -> RECORD_INTERVAL_OK,
@@ -142,9 +142,7 @@ public machine verify_public_record_child_intervals(
     intervals: @[PublicChildInterval],
     interval_count: u64,
     record_byte_size: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match interval_count > intervals.length {
         true -> RECORD_INTERVAL_EXCEEDS_EXTENT,
         false -> verify_public_intervals_loop(intervals, 0u64, interval_count, record_byte_size, false, 0u64)
@@ -155,12 +153,14 @@ machine find_completed_schema_loop(
     entries: @[CompletedSchemaEntry],
     low_index: u64,
     high_index: u64,
+    remaining: u64,
     structural_type_id: u64,
     public_shape_id: u16
 ) -> u64
     requires high_index <= entries.length
     requires low_index <= high_index
-    terminates?
+    requires remaining == high_index - low_index
+    terminates by remaining
 {
     match low_index == high_index {
         true -> SCHEMA_NODE_NOT_FOUND,
@@ -173,8 +173,21 @@ machine find_completed_schema_loop(
                 false -> {
                     let is_less: bool = (entry.structural_type_id < structural_type_id) || (entry.structural_type_id == structural_type_id && entry.public_shape_id < public_shape_id);
                     match is_less {
-                        true -> find_completed_schema_loop(entries, mid_index + 1u64, high_index, structural_type_id, public_shape_id),
-                        false -> find_completed_schema_loop(entries, low_index, mid_index, structural_type_id, public_shape_id)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_rem: u64 = high_index - next_low;
+                            match next_rem < remaining {
+                                true -> find_completed_schema_loop(entries, next_low, high_index, next_rem, structural_type_id, public_shape_id),
+                                false -> SCHEMA_NODE_NOT_FOUND
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = mid_index - low_index;
+                            match next_rem < remaining {
+                                true -> find_completed_schema_loop(entries, low_index, mid_index, next_rem, structural_type_id, public_shape_id),
+                                false -> SCHEMA_NODE_NOT_FOUND
+                            }
+                        }
                     }
                 }
             }
@@ -187,12 +200,10 @@ public machine find_completed_schema_node(
     entry_count: u64,
     structural_type_id: u64,
     public_shape_id: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     match entry_count > entries.length {
         true -> SCHEMA_NODE_NOT_FOUND,
-        false -> find_completed_schema_loop(entries, 0u64, entry_count, structural_type_id, public_shape_id)
+        false -> find_completed_schema_loop(entries, 0u64, entry_count, entry_count, structural_type_id, public_shape_id)
     }
 }
 
@@ -200,11 +211,13 @@ machine find_field_index_by_offset_loop(
     fields_by_offset: @[OffsetFieldEntry],
     low_index: u64,
     high_index: u64,
+    remaining: u64,
     target_offset: u64
 ) -> u64
     requires high_index <= fields_by_offset.length
     requires low_index <= high_index
-    terminates?
+    requires remaining == high_index - low_index
+    terminates by remaining
 {
     match low_index == high_index {
         true -> SCHEMA_NODE_NOT_FOUND,
@@ -216,8 +229,21 @@ machine find_field_index_by_offset_loop(
                 true -> mid_index,
                 false ->
                     match entry.byte_offset < target_offset {
-                        true -> find_field_index_by_offset_loop(fields_by_offset, mid_index + 1u64, high_index, target_offset),
-                        false -> find_field_index_by_offset_loop(fields_by_offset, low_index, mid_index, target_offset)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_rem: u64 = high_index - next_low;
+                            match next_rem < remaining {
+                                true -> find_field_index_by_offset_loop(fields_by_offset, next_low, high_index, next_rem, target_offset),
+                                false -> SCHEMA_NODE_NOT_FOUND
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = mid_index - low_index;
+                            match next_rem < remaining {
+                                true -> find_field_index_by_offset_loop(fields_by_offset, low_index, mid_index, next_rem, target_offset),
+                                false -> SCHEMA_NODE_NOT_FOUND
+                            }
+                        }
                     }
             }
         }
@@ -228,11 +254,13 @@ machine find_reference_index_by_offset_loop(
     references_by_offset: @[OffsetReferenceEntry],
     low_index: u64,
     high_index: u64,
+    remaining: u64,
     target_offset: u64
 ) -> u64
     requires high_index <= references_by_offset.length
     requires low_index <= high_index
-    terminates?
+    requires remaining == high_index - low_index
+    terminates by remaining
 {
     match low_index == high_index {
         true -> SCHEMA_NODE_NOT_FOUND,
@@ -244,8 +272,21 @@ machine find_reference_index_by_offset_loop(
                 true -> mid_index,
                 false ->
                     match entry.byte_offset < target_offset {
-                        true -> find_reference_index_by_offset_loop(references_by_offset, mid_index + 1u64, high_index, target_offset),
-                        false -> find_reference_index_by_offset_loop(references_by_offset, low_index, mid_index, target_offset)
+                        true -> {
+                            let next_low: u64 = mid_index + 1u64;
+                            let next_rem: u64 = high_index - next_low;
+                            match next_rem < remaining {
+                                true -> find_reference_index_by_offset_loop(references_by_offset, next_low, high_index, next_rem, target_offset),
+                                false -> SCHEMA_NODE_NOT_FOUND
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = mid_index - low_index;
+                            match next_rem < remaining {
+                                true -> find_reference_index_by_offset_loop(references_by_offset, low_index, mid_index, next_rem, target_offset),
+                                false -> SCHEMA_NODE_NOT_FOUND
+                            }
+                        }
                     }
             }
         }
@@ -267,12 +308,18 @@ machine match_array_elements_loop(
     requires field_count <= fields_by_offset.length
     requires element_index <= element_count
     requires start_field_index <= field_count
-    terminates?
+    terminates by element_count - element_index
 {
     match element_index == element_count {
         true -> true,
         false -> {
-            let slot_index: u64 = find_field_index_by_offset_loop(fields_by_offset, start_field_index, field_count, current_offset);
+            let slot_index: u64 = find_field_index_by_offset_loop(
+                fields_by_offset,
+                start_field_index,
+                field_count,
+                field_count - start_field_index,
+                current_offset
+            );
             match slot_index == SCHEMA_NODE_NOT_FOUND || slot_index >= field_count {
                 true -> false,
                 false -> {
@@ -308,9 +355,7 @@ machine match_array_elements_loop(
 machine checked_align_up(
     value: u64,
     alignment: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match alignment == 0u64 {
         true -> SCHEMA_NODE_NOT_FOUND,
         false -> {
@@ -334,7 +379,7 @@ machine checked_mul_u64_loop(
     right: u64,
     accumulator: u64
 ) -> u64
-    terminates?
+    terminates by right
 {
     match right == 0u64 {
         true -> accumulator,
@@ -382,7 +427,7 @@ machine match_integer_record_loop(
     requires contract_index <= contract_count
     requires field_count <= fields_by_offset.length
     requires reference_count <= references_by_offset.length
-    terminates?
+    terminates by contract_count - contract_index
 {
     match contract_index == contract_count {
         true -> {
@@ -396,7 +441,7 @@ machine match_integer_record_loop(
             let contract: IntegerRecordContract = contracts[contract_index];
             match contract.contract_kind == CONTRACT_KIND_REFERENCE {
                 true -> {
-                    let ref_slot: u64 = find_reference_index_by_offset_loop(references_by_offset, 0u64, reference_count, current_offset);
+                    let ref_slot: u64 = find_reference_index_by_offset_loop(references_by_offset, 0u64, reference_count, reference_count, current_offset);
                     let valid_ref: bool = (ref_slot != SCHEMA_NODE_NOT_FOUND) && ((current_offset % 8u64) == 0u64) && (codec_alignment >= 8u64)
                         && (current_offset <= (18446744073709551615u64 - 8u64)) && (matched_references < 18446744073709551615u64);
                     match valid_ref {
@@ -440,7 +485,7 @@ machine match_integer_record_loop(
                             match codec_alignment < element_bytes {
                                 true -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
                                 false -> {
-                                    let first_slot: u64 = find_field_index_by_offset_loop(fields_by_offset, 0u64, field_count, current_offset);
+                                    let first_slot: u64 = find_field_index_by_offset_loop(fields_by_offset, 0u64, field_count, field_count, current_offset);
                                     match first_slot == SCHEMA_NODE_NOT_FOUND || first_slot >= field_count {
                                         true -> INTEGER_RECORD_MATCH_MISSING_OR_MISMATCHED_SLOT,
                                         false -> {
@@ -505,9 +550,7 @@ public machine match_integer_record_layout(
     reference_count: u64,
     codec_extent: u64,
     codec_alignment: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match contract_count > contracts.length || field_count > fields_by_offset.length || reference_count > references_by_offset.length {
         true -> INTEGER_RECORD_MATCH_INVALID_CONTRACT,
         false ->
@@ -531,9 +574,7 @@ public machine match_integer_record_layout(
 
 public machine retain_provider_lease(
     ledger: @mutable ProviderLeaseLedger
-) -> u8
-    terminates?
-{
+) -> u8 {
     match ledger.active_lease_count == 18446744073709551615u64 {
         true -> LEASE_STATUS_OVERFLOW,
         false -> {
@@ -545,9 +586,7 @@ public machine retain_provider_lease(
 
 public machine drop_provider_lease(
     ledger: @mutable ProviderLeaseLedger
-) -> u8
-    terminates?
-{
+) -> u8 {
     match ledger.active_lease_count == 0u64 {
         true -> LEASE_STATUS_UNDERFLOW,
         false -> {
@@ -565,9 +604,7 @@ public machine drop_provider_lease(
 
 public machine finish_provider_sponsor(
     ledger: @mutable ProviderLeaseLedger
-) -> u8
-    terminates?
-{
+) -> u8 {
     match ledger.active_lease_count != 0u64 {
         true -> LEASE_STATUS_LIVE_REFERENCES_REMAIN,
         false -> {
@@ -587,7 +624,7 @@ machine find_dimension_for_position(
 ) -> u64
     requires dimension_count <= dimensions.length
     requires dimension_index <= dimension_count
-    terminates?
+    terminates by dimension_count - dimension_index
 {
     match dimension_index == dimension_count {
         true -> SCHEMA_NODE_NOT_FOUND,
@@ -614,7 +651,7 @@ machine resolve_scalar_repetition_loop(
     requires segment_count <= actual_segments.length
     requires segment_index <= segment_count
     requires dimension_count <= dimensions.length
-    terminates?
+    terminates by segment_count - segment_index
 {
     match segment_index == segment_count {
         true -> {
@@ -683,9 +720,7 @@ public machine resolve_scalar_repetition_offset(
     segment_count: u64,
     dimensions: @[RepetitionDimension],
     dimension_count: u64
-) -> ScalarOffsetResult
-    terminates?
-{
+) -> ScalarOffsetResult {
     match segment_count > expected_segments.length || segment_count > actual_segments.length || dimension_count > dimensions.length {
         true -> ScalarOffsetResult { status: SCALAR_OFFSET_MISMATCH, byte_offset: 0u64 },
         false ->
@@ -709,9 +744,7 @@ public machine verify_original_loan_geometry(
     view_alignment: u64,
     home_extent: u64,
     home_alignment: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match view_alignment == 0u64 {
         true -> false,
         false ->
@@ -722,9 +755,7 @@ public machine verify_original_loan_geometry(
 public machine access_admits_referent(
     required_access: u8,
     available_access: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     match required_access == ACCESS_SHARED {
         true -> (available_access == ACCESS_SHARED) || (available_access == ACCESS_MUTABLE),
         false -> (required_access == ACCESS_MUTABLE) && (available_access == ACCESS_MUTABLE)
@@ -737,9 +768,7 @@ public machine capture_satisfies_reference_dependency(
     capture_argument_index: u64,
     has_referent_segment: bool,
     last_referent_position: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let header_matches: bool = (dependency.argument_index == capture_argument_index) && access_admits_referent(output_access, dependency.dependency_access);
     match header_matches {
         false -> false,

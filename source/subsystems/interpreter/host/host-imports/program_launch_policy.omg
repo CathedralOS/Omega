@@ -40,9 +40,7 @@ public data TimeoutValidationResult [copy] {
 machine u16_from_le_bytes(
     b0: u8,
     b1: u8
-) -> u16
-    terminates?
-{
+) -> u16 {
     (b0 as u16) | ((b1 as u16) << 8u16)
 }
 
@@ -51,18 +49,14 @@ machine u32_from_le_bytes(
     b1: u8,
     b2: u8,
     b3: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     (b0 as u32) | ((b1 as u32) << 8u32) | ((b2 as u32) << 16u32) | ((b3 as u32) << 24u32)
 }
 
 machine verify_pe_coff_header(
     pe_header: @[u8],
     expected_machine: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     match pe_header.length < 24u64 {
         true -> false,
         false -> {
@@ -79,9 +73,7 @@ machine verify_pe_coff_header(
 public machine verify_executable_image_header(
     image_format: u8,
     header: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match image_format == IMAGE_FORMAT_ELF {
         true ->
             match header.length < 4u64 {
@@ -141,7 +133,7 @@ machine validate_segments_loop(
 ) -> bool
     requires byte_count <= path.length
     requires byte_index <= byte_count
-    terminates?
+    terminates by byte_count - byte_index
 {
     match byte_index == byte_count {
         true -> (segment_length > 0u64) && !(all_dots_in_segment && segment_length <= 2u64),
@@ -173,9 +165,7 @@ machine validate_segments_loop(
 public machine validate_logical_program_path(
     path: @[u8],
     reject_colon: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     match path.length < 2u64 {
         true -> false,
         false ->
@@ -189,9 +179,7 @@ public machine validate_logical_program_path(
 public machine validate_relative_resource_path(
     path: @[u8],
     reject_colon: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     match path.length == 0u64 {
         true -> false,
         false ->
@@ -205,9 +193,7 @@ public machine validate_relative_resource_path(
 public machine validate_grant_timeout_ms(
     has_timeout: bool,
     requested_timeout_ms: u64
-) -> TimeoutValidationResult
-    terminates?
-{
+) -> TimeoutValidationResult {
     let candidate_ms: u64 = match has_timeout {
         true -> requested_timeout_ms,
         false -> DEFAULT_RUNTIME_PROGRAM_TIMEOUT_MS
@@ -221,9 +207,7 @@ public machine validate_grant_timeout_ms(
 public machine effective_launch_timeout_ms(
     grant_timeout_ms: u64,
     call_timeout_ms: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match call_timeout_ms == 0u64 || call_timeout_ms > grant_timeout_ms {
         true -> grant_timeout_ms,
         false -> call_timeout_ms
@@ -232,9 +216,7 @@ public machine effective_launch_timeout_ms(
 
 public machine compute_process_cpu_seconds(
     timeout_seconds: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let clamped: u64 = match timeout_seconds < 1u64 {
         true -> 1u64,
         false ->
@@ -254,9 +236,7 @@ public machine charge_staging_file(
     budget: @mutable StagingBudget,
     directory_depth: u64,
     file_byte_length: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match directory_depth > MAX_STAGED_DEPTH {
         true -> STAGE_BUDGET_DEPTH_EXCEEDED,
         false ->
@@ -278,8 +258,6 @@ public machine charge_staging_file(
 public machine check_argument_limits(
     argument_count: u64,
     total_argument_bytes: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     (argument_count <= MAX_ARGUMENTS) && (total_argument_bytes <= MAX_ARGUMENT_BYTES)
 }

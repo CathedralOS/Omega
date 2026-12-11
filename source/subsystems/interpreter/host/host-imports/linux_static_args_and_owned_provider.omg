@@ -53,7 +53,6 @@ machine read_u64_le_window(
     window: @[u8]
 ) -> u64
     requires window.length == 8u64
-    terminates?
 {
     let b0: u64 = window[0u64] as u64;
     let b1: u64 = window[1u64] as u64;
@@ -72,7 +71,6 @@ machine read_u64_le_at(
 ) -> u64
     requires bytes.length >= 8u64
     requires offset <= bytes.length - 8u64
-    terminates?
 {
     read_u64_le_window(@bytes[offset..offset + 8u64])
 }
@@ -82,7 +80,6 @@ machine write_u64_le_window(
     value: u64
 )
     requires window.length == 8u64
-    terminates?
 {
     window[0u64] = (value & 255u64) as u8;
     window[1u64] = ((value >> 8u64) & 255u64) as u8;
@@ -101,7 +98,6 @@ machine write_u64_le_at(
 )
     requires bytes.length >= 8u64
     requires offset <= bytes.length - 8u64
-    terminates?
 {
     write_u64_le_window(@mutable bytes[offset..offset + 8u64], value);
 }
@@ -112,7 +108,7 @@ machine find_nul_from_offset(
 ) -> u64
     requires scan_index <= stack_bytes.length
     ensures result <= stack_bytes.length
-    terminates?
+    terminates by stack_bytes.length - scan_index
 {
     match scan_index < stack_bytes.length {
         true ->
@@ -135,7 +131,7 @@ machine parse_argv_slots_loop(
     requires argument_index <= argument_count
     requires argument_count <= out_ranges.length
     requires slot_offset <= stack_bytes.length
-    terminates?
+    terminates by argument_count - argument_index
 {
     match argument_index < argument_count {
         true ->
@@ -182,9 +178,7 @@ public machine validate_static_elf_initial_stack(
     initial_rsp: u64,
     stack_bytes: @[u8],
     out_ranges: @mutable [StaticArgumentRange]
-) -> StaticStackParseResult
-    terminates?
-{
+) -> StaticStackParseResult {
     match (initial_rsp & 15u64) != 0u64 {
         true -> StaticStackParseResult { status: STATIC_STACK_UNALIGNED_RSP, argument_count: 0u64 },
         false ->
@@ -229,7 +223,7 @@ machine write_header_pointers_loop(
 ) -> StaticStackHeaderResult
     requires argument_index <= argument_lengths.length
     requires slot_offset <= out_header_bytes.length
-    terminates?
+    terminates by argument_lengths.length - argument_index
 {
     match argument_index < argument_lengths.length {
         true ->
@@ -293,9 +287,7 @@ public machine encode_static_elf_stack_header(
     initial_rsp: u64,
     argument_lengths: @[u64],
     out_header_bytes: @mutable [u8]
-) -> StaticStackHeaderResult
-    terminates?
-{
+) -> StaticStackHeaderResult {
     match (initial_rsp & 15u64) != 0u64 {
         true -> StaticStackHeaderResult {
                 status: STATIC_STACK_UNALIGNED_RSP,
@@ -332,9 +324,7 @@ public machine validate_owned_provider_zero_obligations(
     obligation_count: u64,
     custody_count: u64,
     outgoing_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     import_count == 0u64 && obligation_count == 0u64 && custody_count == 0u64 && outgoing_count == 0u64
 }
 
@@ -345,9 +335,7 @@ public machine validate_owned_provider_replacement(
     candidate_receiver_id: u64,
     candidate_schema_declaration: u64,
     candidate_schema_application: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match candidate_receiver_id != installed_receiver_id {
         true -> REPLACEMENT_RECEIVER_MISMATCH,
         false ->
@@ -362,20 +350,35 @@ machine lower_bound_identity_loop(
     entries: @[SortedBoundaryEntry],
     target_identity_hash: u64,
     low: u64,
-    high: u64
+    high: u64,
+    remaining: u64
 ) -> u64
     requires low <= high
     requires high <= entries.length
+    requires remaining == high - low
     ensures result <= entries.length
-    terminates?
+    terminates by remaining
 {
     match low < high {
         true -> {
             let half: u64 = (high - low) / 2u64;
             let middle: u64 = low + half;
             match entries[middle].identity_hash < target_identity_hash {
-                true -> lower_bound_identity_loop(entries, target_identity_hash, middle + 1u64, high),
-                false -> lower_bound_identity_loop(entries, target_identity_hash, low, middle)
+                true -> {
+                    let next_low: u64 = middle + 1u64;
+                    let next_rem: u64 = high - next_low;
+                    match next_rem < remaining {
+                        true -> lower_bound_identity_loop(entries, target_identity_hash, next_low, high, next_rem),
+                        false -> low
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = middle - low;
+                    match next_rem < remaining {
+                        true -> lower_bound_identity_loop(entries, target_identity_hash, low, middle, next_rem),
+                        false -> low
+                    }
+                }
             }
         },
         false -> low
@@ -391,7 +394,7 @@ machine scan_matching_identity_bucket(
     matched_boundary_id: u64
 ) -> BoundaryLookupResult
     requires scan_index <= entries.length
-    terminates?
+    terminates by entries.length - scan_index
 {
     match scan_index < entries.length {
         true -> {
@@ -433,9 +436,7 @@ public machine lookup_unique_boundary_by_identity_sorted(
     entries: @[SortedBoundaryEntry],
     target_identity_hash: u64,
     target_owner_hash: u64
-) -> BoundaryLookupResult
-    terminates?
-{
-    let start_index: u64 = lower_bound_identity_loop(entries, target_identity_hash, 0u64, entries.length);
+) -> BoundaryLookupResult {
+    let start_index: u64 = lower_bound_identity_loop(entries, target_identity_hash, 0u64, entries.length, entries.length);
     scan_matching_identity_bucket(entries, target_identity_hash, target_owner_hash, start_index, 0u64, 0u64)
 }

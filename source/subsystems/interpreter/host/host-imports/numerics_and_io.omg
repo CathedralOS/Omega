@@ -70,7 +70,7 @@ machine unwrap_native_word_envelope_loop(
     expected_alignment: u16,
     contains_record: bool
 ) -> NativeWordEnvelopeResult
-    terminates?
+    terminates by remaining_steps
 {
     match remaining_steps == 0u64 {
         true -> NativeWordEnvelopeResult {
@@ -159,9 +159,7 @@ public machine validate_native_word_envelope(
     shapes: @[BoundaryShapeNode],
     fields: @[BoundaryFieldNode],
     root_shape_index: u64
-) -> NativeWordEnvelopeResult
-    terminates?
-{
+) -> NativeWordEnvelopeResult {
     match root_shape_index < shapes.length {
         false -> NativeWordEnvelopeResult {
                 status: ENVELOPE_STATUS_MISSING_TYPE,
@@ -254,7 +252,7 @@ machine measure_terminated_c_string_loop(
     requires cell_count <= sorted_cells.length
     requires cell_index <= cell_count
     requires scanned_offset <= cell_index
-    terminates?
+    terminates by cell_count - cell_index
 {
     match cell_index < cell_count {
         false -> CStringLengthResult { status: CSTR_STATUS_MISSING_NUL, length: 0u64 },
@@ -289,7 +287,6 @@ public machine measure_terminated_c_string_length(
     start_element_index: u64
 ) -> CStringLengthResult
     requires cell_count <= sorted_cells.length
-    terminates?
 {
     measure_terminated_c_string_loop(sorted_cells, cell_count, 0u64, start_element_index, 0u64)
 }
