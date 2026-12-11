@@ -6593,9 +6593,9 @@ machine proves_float_bits_round_trip(
                     true -> {
                         let recast_src: u64 = ir.insts[recast_def].arg0;
                         let borrow_def: u64 = |psi|::defining_inst(ir, recast_src, recast_def);
-                        let direct_match: bool = same_place_bits(ir, cs, recast_src, carrier, expected, before);
+                        let direct_match: bool = same_place_bits(ir, cs, recast_src, carrier, expected, |psi|::MAX_INSTS);
                         let borrow_match: bool = borrow_def > 0 && borrow_def < |psi|::MAX_INSTS && ir.insts[borrow_def].op == |psi|::OP_BORROW
-                            && same_place_bits(ir, cs, ir.insts[borrow_def].arg0, carrier, expected, before);
+                            && same_place_bits(ir, cs, ir.insts[borrow_def].arg0, carrier, expected, |psi|::MAX_INSTS);
                         direct_match || borrow_match
                     },
                     _ -> false
