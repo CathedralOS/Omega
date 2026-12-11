@@ -1,0 +1,148 @@
+use structural_scalars_and_bitfields.omg as sc;
+
+public trait StructuralScalarsAndBitfieldsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_bitfield_masks_and_fragment_packing()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap
+{
+    assert_true(|sc|::low_bit_mask_u64(1u64) == 1u64);
+    assert_true(|sc|::low_bit_mask_u64(8u64) == 255u64);
+    assert_true(|sc|::low_bit_mask_u64(12u64) == 4095u64);
+    assert_true(|sc|::low_bit_mask_u64(64u64) == 18446744073709551615u64);
+    assert_true(|sc|::low_bit_mask_u64(0u64) == 0u64);
+
+    let m64: |sc|::LowBitMaskStrategy = |sc|::classify_low_bit_mask(|sc|::TargetArchKind::X86_64, 64u64);
+    match m64 {
+        |sc|::LowBitMaskStrategy::Identity64 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let m16: |sc|::LowBitMaskStrategy = |sc|::classify_low_bit_mask(|sc|::TargetArchKind::Aarch64, 16u64);
+    match m16 {
+        |sc|::LowBitMaskStrategy::ZeroExtendU16 -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let m40_arm: |sc|::LowBitMaskStrategy = |sc|::classify_low_bit_mask(|sc|::TargetArchKind::Aarch64, 40u64);
+    match m40_arm {
+        |sc|::LowBitMaskStrategy::ImmediateMask -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let m40_x86: |sc|::LowBitMaskStrategy = |sc|::classify_low_bit_mask(|sc|::TargetArchKind::X86_64, 40u64);
+    match m40_x86 {
+        |sc|::LowBitMaskStrategy::MaterializeAndMask -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let m12_x86: |sc|::LowBitMaskStrategy = |sc|::classify_low_bit_mask(|sc|::TargetArchKind::X86_64, 12u64);
+    match m12_x86 {
+        |sc|::LowBitMaskStrategy::ImmediateMask -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let m12_wasm: |sc|::LowBitMaskStrategy = |sc|::classify_low_bit_mask(|sc|::TargetArchKind::Wasm32, 12u64);
+    match m12_wasm {
+        |sc|::LowBitMaskStrategy::MaterializeAndMask -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    let v_ok: |sc|::ContainerValidation = |sc|::validate_bit_fragment(32u64, 8u64, 4u64, 12u64);
+    assert_true(v_ok.valid && v_ok.width_bytes == 4u64);
+    let v_bad_align: |sc|::ContainerValidation = |sc|::validate_bit_fragment(20u64, 0u64, 0u64, 4u64);
+    assert_true(!v_bad_align.valid);
+    let v_bad_range: |sc|::ContainerValidation = |sc|::validate_bit_fragment(16u64, 12u64, 0u64, 8u64);
+    assert_true(!v_bad_range.valid);
+
+    // Pack two fragments into a 32-bit container and extract them back cleanly.
+    let container0: u64 = 0u64;
+    let container1: u64 = |sc|::insert_fragment_bits(container0, 2748u64, 4u64, 0u64, 12u64);
+    let container2: u64 = |sc|::insert_fragment_bits(container1, 42u64, 20u64, 0u64, 8u64);
+    let out_low: u64 = |sc|::extract_fragment_bits(container2, 4u64, 0u64, 12u64);
+    let out_high: u64 = |sc|::extract_fragment_bits(container2, 20u64, 0u64, 8u64);
+    assert_true(out_low == 2748u64);
+    assert_true(out_high == 42u64);
+}
+
+public machine test_encoded_scalar_atomic_outcome_and_float_classify()
+    satisfies StructuralScalarsAndBitfieldsTests::run
+    crashes? Trap
+{
+    let direct: |sc|::ScalarAccessRoute = |sc|::classify_scalar_access_route(8u64, 8u64, true);
+    match direct {
+        |sc|::ScalarAccessRoute::DirectMemory -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let odd3: |sc|::ScalarAccessRoute = |sc|::classify_scalar_access_route(3u64, 3u64, true);
+    match odd3 {
+        |sc|::ScalarAccessRoute::EncodedCodec -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let noncanon: |sc|::ScalarAccessRoute = |sc|::classify_scalar_access_route(4u64, 4u64, false);
+    match noncanon {
+        |sc|::ScalarAccessRoute::EncodedCodec -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let mismatch: |sc|::ScalarAccessRoute = |sc|::classify_scalar_access_route(4u64, 8u64, true);
+    match mismatch {
+        |sc|::ScalarAccessRoute::Invalid -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_true(|sc|::scalar_store_types_compatible(7u64, 7u64, false, false));
+    assert_true(|sc|::scalar_store_types_compatible(1u64, 2u64, true, true));
+    assert_true(!|sc|::scalar_store_types_compatible(1u64, 2u64, true, false));
+
+    // Observing always returns prior; NonObserving returns prior when tag == 1 (committed), proposed otherwise.
+    assert_true(|sc|::select_atomic_outcome_value(|sc|::AtomicObservationKind::Observing, 111u64, 222u64, 0u64) == 111u64);
+    assert_true(|sc|::select_atomic_outcome_value(|sc|::AtomicObservationKind::NonObserving, 111u64, 222u64, 1u64) == 111u64);
+    assert_true(|sc|::select_atomic_outcome_value(|sc|::AtomicObservationKind::NonObserving, 111u64, 222u64, 0u64) == 222u64);
+    assert_true(|sc|::select_atomic_outcome_value(|sc|::AtomicObservationKind::NonObserving, 111u64, 222u64, 2u64) == 222u64);
+
+    assert_true(|sc|::validate_float_classify_result(true, 0u64, true, true, false));
+    assert_true(!|sc|::validate_float_classify_result(true, 1u64, true, true, false));
+    assert_true(!|sc|::validate_float_classify_result(true, 0u64, true, true, true));
+}

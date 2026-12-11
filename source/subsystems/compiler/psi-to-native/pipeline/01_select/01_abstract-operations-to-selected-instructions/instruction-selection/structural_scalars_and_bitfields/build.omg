@@ -1,0 +1,8 @@
+use structural_scalars_and_bitfields_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "structural_scalars_and_bitfields" };
+    _ = builder.tests.group::<|tests|::StructuralScalarsAndBitfieldsTests::run>();
+}

@@ -68,7 +68,7 @@ pub(crate) fn emit(
                 return Err(invalid());
             }
             (
-                destination.clone(),
+                destination,
                 value,
                 *storage_scalar,
                 *byte_offset,
@@ -95,7 +95,7 @@ pub(crate) fn emit(
                 return Err(invalid());
             }
             (
-                destination.clone(),
+                destination,
                 value,
                 value.scalar_type,
                 *byte_offset,
@@ -107,7 +107,7 @@ pub(crate) fn emit(
         }
         _ => return Err(invalid()),
     };
-    let declared = match &destination {
+    let declared = match destination {
         operation_operands::structural_stores::StructuralScalarStoreDestination::Parameter(parameter) => {
             crate::instruction_selection::selection::arrival_parameter_input::store_destination(source, parameter)
         }
@@ -161,19 +161,15 @@ pub(crate) fn emit(
             destination.place(),
             pointer,
         )?;
+        let mut values = Vec::with_capacity(indices.len() + 1);
+        values.extend(indices.iter().map(|index| index.operand.value));
+        values.push(value.value);
         return builder.emit_store(
             0,
             codec.byte_size(),
             address,
             register,
-            operation_provenance(
-                row,
-                indices
-                    .iter()
-                    .map(|index| index.operand.value)
-                    .chain([value.value])
-                    .collect(),
-            ),
+            operation_provenance(row, values),
         );
     }
     if let Some((address, codec)) = super::super::runtime_address::scalar_reference(
@@ -255,7 +251,7 @@ pub(crate) fn emit(
         && let Some(fragments) =
             scalar_field_fragments(destination.structural_type(), path, *field, declarations)
     {
-        if matches!(&destination,
+        if matches!(destination,
                 operation_operands::structural_stores::StructuralScalarStoreDestination::Parameter(parameter)
                     if parameter.access == terminal_psi::StructuralAccess::WriteOnlyBorrow)
             || reference_destination
@@ -333,19 +329,15 @@ pub(crate) fn emit(
         leaf_indices,
         super::super::runtime_address::Written::Scalar(value.value),
     )?;
+    let mut values = Vec::with_capacity(indices.len() + 1);
+    values.extend(indices.iter().map(|index| index.operand.value));
+    values.push(value.value);
     builder.emit_store(
         displacement,
         u8::try_from(byte_size).map_err(|_| invalid())?,
         address,
         register,
-        operation_provenance(
-            row,
-            indices
-                .iter()
-                .map(|index| index.operand.value)
-                .chain([value.value])
-                .collect(),
-        ),
+        operation_provenance(row, values),
     )?;
     Ok(())
 }

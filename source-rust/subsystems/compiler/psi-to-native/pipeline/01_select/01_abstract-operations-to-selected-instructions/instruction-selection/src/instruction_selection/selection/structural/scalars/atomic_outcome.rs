@@ -32,16 +32,11 @@ pub(crate) fn establish(
         }
         _ => return Err(invalid()),
     };
+    source.structural.as_ref().ok_or_else(invalid)?;
     let declaration = source
-        .structural
-        .as_ref()
-        .and_then(|signature| {
-            signature
-                .structural_types
-                .iter()
-                .find(|row| row.id == result.structural_type)
-        })
-        .ok_or_else(invalid)?;
+        .geometry()
+        .declaration(result.structural_type)
+        .map_err(|_| invalid())?;
     if target_vocabulary::conventional_atomic_once_layout_closed(declaration, integer, custody)
         .as_ref()
         != Some(layout)
