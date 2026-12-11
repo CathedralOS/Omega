@@ -1023,6 +1023,137 @@ fn rejects_duplicate_child_ranges() {
     assert!(panic.is_err());
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct WireHierarchyNode {
+    parent: Handle<WireHierarchyNode>,
+    children: HandleSpan<WireHierarchyNode>,
+    tag: u32,
+}
+
+impl HierarchyNode for WireHierarchyNode {
+    fn parent(&self) -> Handle<Self> {
+        self.parent
+    }
+    fn set_parent(&mut self, parent: Handle<Self>) {
+        self.parent = parent;
+    }
+    fn children(&self) -> HandleSpan<Self> {
+        self.children
+    }
+    fn set_children(&mut self, children: HandleSpan<Self>) {
+        self.children = children;
+    }
+}
+
+impl record_storage::Record for WireHierarchyNode {
+    fn write(
+        &self,
+        output: &mut record_storage::RecordWriter,
+    ) -> Result<(), record_storage::RecordError> {
+        output.record(|output| {
+            self.parent.write(output)?;
+            self.children.write(output)?;
+            self.tag.write(output)
+        })
+    }
+    fn read<Context>(
+        input: &mut record_storage::RecordReader<'_, Context>,
+    ) -> Result<Self, record_storage::RecordError> {
+        input.record(|input| {
+            Ok(Self {
+                parent: Handle::read(input)?,
+                children: HandleSpan::read(input)?,
+                tag: u32::read(input)?,
+            })
+        })
+    }
+}
+
+#[test]
+fn hierarchy_record_roundtrip_handles_empty_top_down_out_of_order_and_cycles() {
+    let limits = record_storage::RecordLimits::default();
+
+    // Empty hierarchy decodes without allocating cycle-check scratch.
+    let empty = HierarchyArena::<WireHierarchyNode>::new();
+    let empty_bytes = record_storage::encode(&empty, limits).unwrap();
+    let decoded_empty: HierarchyArena<WireHierarchyNode> =
+        record_storage::decode(&empty_bytes, limits).unwrap();
+    assert!(decoded_empty.is_empty());
+
+    // Top-down hierarchy resolves every node on the zero-chain fast path.
+    let mut tree = HierarchyArena::<WireHierarchyNode>::new();
+    let root = tree.insert_root(WireHierarchyNode {
+        tag: 1,
+        ..Default::default()
+    });
+    let kids = tree.insert_children(
+        root,
+        [
+            WireHierarchyNode {
+                tag: 2,
+                ..Default::default()
+            },
+            WireHierarchyNode {
+                tag: 3,
+                ..Default::default()
+            },
+        ],
+    );
+    let grandkids = tree.insert_children(
+        kids.handle_at(0),
+        (10..30u32).map(|tag| WireHierarchyNode {
+            tag,
+            ..Default::default()
+        }),
+    );
+    assert_eq!(grandkids.count(), 20);
+    let tree_bytes = record_storage::encode(&tree, limits).unwrap();
+    let decoded_tree: HierarchyArena<WireHierarchyNode> =
+        record_storage::decode(&tree_bytes, limits).unwrap();
+    assert_eq!(decoded_tree, tree);
+
+    // Out-of-order parent links (child at lower index than parent) exercise lazy chain growth.
+    let mut out_of_order = Arena::<WireHierarchyNode>::new();
+    let handles: Vec<_> = (0..20u32)
+        .map(|tag| {
+            out_of_order.append(WireHierarchyNode {
+                tag,
+                ..Default::default()
+            })
+        })
+        .collect();
+    for index in 0..19 {
+        out_of_order.get_mut(handles[index]).parent = handles[index + 1];
+    }
+    let ooo_bytes = record_storage::encode(&out_of_order, limits).unwrap();
+    let decoded_ooo: HierarchyArena<WireHierarchyNode> =
+        record_storage::decode(&ooo_bytes, limits).unwrap();
+    assert_eq!(decoded_ooo.len(), 20);
+    assert_eq!(decoded_ooo.get(handles[0]).parent(), handles[1]);
+
+    // Self-cycle is rejected immediately.
+    let mut self_cycle = Arena::<WireHierarchyNode>::new();
+    let self_h = self_cycle.append(WireHierarchyNode::default());
+    self_cycle.get_mut(self_h).parent = self_h;
+    let self_bytes = record_storage::encode(&self_cycle, limits).unwrap();
+    assert!(
+        record_storage::decode::<HierarchyArena<WireHierarchyNode>>(&self_bytes, limits).is_err()
+    );
+
+    // Multi-hop cycle is rejected by the lazy chain walk.
+    let mut cycle = Arena::<WireHierarchyNode>::new();
+    let a = cycle.append(WireHierarchyNode::default());
+    let b = cycle.append(WireHierarchyNode::default());
+    let c = cycle.append(WireHierarchyNode::default());
+    cycle.get_mut(a).parent = b;
+    cycle.get_mut(b).parent = c;
+    cycle.get_mut(c).parent = a;
+    let cycle_bytes = record_storage::encode(&cycle, limits).unwrap();
+    assert!(
+        record_storage::decode::<HierarchyArena<WireHierarchyNode>>(&cycle_bytes, limits).is_err()
+    );
+}
+
 #[test]
 fn selecting_roots_preserves_retained_identity_and_changes_revision() {
     let mut roots = OrderedRootArena::<u64>::new();
