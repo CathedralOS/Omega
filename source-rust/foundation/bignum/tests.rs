@@ -125,16 +125,16 @@ fn ring_ops_match_i128_on_a_grid() {
             );
         }
     }
-    let wide = big(1).shl_bits(257).add(&big(17));
-    assert_eq!(wide.shr_bits(257), big(1));
-    assert_eq!(wide.negate().shr_bits(257), big(-2));
+    let wide_integer = big(1).shl_bits(257).add(&big(17));
+    assert_eq!(wide_integer.shr_bits(257), big(1));
+    assert_eq!(wide_integer.negate().shr_bits(257), big(-2));
     assert_eq!(
-        wide.bitwise(&big(-1), super::IntegerBitwiseOperation::And),
-        wide
+        wide_integer.bitwise(&big(-1), super::IntegerBitwiseOperation::And),
+        wide_integer
     );
     assert_eq!(big(i128::MIN).to_i128(), Some(i128::MIN));
     assert_eq!(big(i128::MAX).to_i128(), Some(i128::MAX));
-    assert_eq!(wide.to_i128(), None);
+    assert_eq!(wide_integer.to_i128(), None);
 }
 
 #[test]
