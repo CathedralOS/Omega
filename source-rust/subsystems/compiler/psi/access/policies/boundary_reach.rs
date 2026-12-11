@@ -53,8 +53,10 @@ impl record_storage::Record for BoundaryReach {
 impl BoundaryReach {
     pub fn from_services(services: impl IntoIterator<Item = BoundaryServiceReachId>) -> Self {
         let mut services: Vec<_> = services.into_iter().collect();
-        services.sort_unstable();
-        services.dedup();
+        if services.windows(2).any(|pair| pair[0] >= pair[1]) {
+            services.sort_unstable();
+            services.dedup();
+        }
         Self { services }
     }
 

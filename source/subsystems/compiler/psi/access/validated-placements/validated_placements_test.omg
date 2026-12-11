@@ -9,8 +9,7 @@ use validated_placements.omg as vp;
 
 public trait PsiValidatedPlacementsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -117,7 +116,6 @@ machine make_stable_region(
 machine test_bit_positions_and_region_projection_edge()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
-    terminates?
 {
     let last_byte: u64 = |af|::MAX_LAYOUT_BYTE_FOR_BITS;
 
@@ -161,7 +159,6 @@ machine test_bit_positions_and_region_projection_edge()
 machine test_policy_and_unit_overlap_rules()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
-    terminates?
 {
     // External swap on a region must be refused.
     let ext_swap_region: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
@@ -314,7 +311,6 @@ machine test_policy_and_unit_overlap_rules()
 machine test_canonical_encoding_and_fingerprints()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
-    terminates?
 {
     let inac: |af|::FieldAccessSpec = |af|::FieldAccessSpec {
         kind: |af|::FIELD_ACCESS_INACCESSIBLE,
@@ -386,7 +382,6 @@ machine test_canonical_encoding_and_fingerprints()
 machine test_base_congruence_and_effective_supply()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
-    terminates?
 {
     let c0: |res|::BaseCongruence = |res|::base_congruence_unconstrained();
     // Offset 2 with alignment 4 requires base mod 4 == 2.
@@ -453,7 +448,6 @@ machine test_base_congruence_and_effective_supply()
 machine test_resource_profile_coalescing_and_restrict()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
-    terminates?
 {
     mutable raw: [|res|::ResourceRegionSpec; 3];
     raw[0] = make_stable_region(0u64, 8u64, |res|::STABLE_READ_WRITE, 3u64);
@@ -490,7 +484,6 @@ machine test_resource_profile_coalescing_and_restrict()
 machine test_run_relocation_validation()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
-    terminates?
 {
     mutable src_regs: [|res|::ResourceRegionSpec; 1];
     src_regs[0] = make_stable_region(0u64, 24u64, |res|::STABLE_READ, 1u64);
@@ -517,7 +510,6 @@ machine test_run_relocation_validation()
 machine test_access_plan_normalization_and_placement_admission()
     satisfies PsiValidatedPlacementsTests::run
     crashes? Trap
-    terminates?
 {
     let fields: [|pl|::GovernedFieldRef; 3] = [
         |pl|::GovernedFieldRef { handle: 10u32, erased: false },

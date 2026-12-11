@@ -578,7 +578,10 @@ pub(crate) mod resource_profile_validation {
         mut profile: ResourceProfile,
         length: u64,
     ) -> Result<ValidatedResourceProfile, AccessPlanDiagnostic> {
-        if profile.regions.len() > 1 {
+        if !profile
+            .regions
+            .is_sorted_by_key(|region| (region.offset, region.length))
+        {
             profile
                 .regions
                 .sort_by_key(|region| (region.offset, region.length));
@@ -673,7 +676,7 @@ pub(crate) mod resource_profile_validation {
         let AtomicCapability::Access { transfers } = capability else {
             return Ok(());
         };
-        if transfers.len() > 1 {
+        if !transfers.is_sorted_by_key(|rule| rule.transfer.width_bits) {
             transfers.sort_by_key(|rule| rule.transfer.width_bits);
         }
         let mut prior_width = None;
@@ -701,7 +704,7 @@ pub(crate) mod resource_profile_validation {
     fn normalize_transfer_rules(
         transfers: &mut [TransferRule],
     ) -> Result<(), AccessPlanDiagnostic> {
-        if transfers.len() > 1 {
+        if !transfers.is_sorted_by_key(|rule| rule.width_bits) {
             transfers.sort_by_key(|rule| rule.width_bits);
         }
         let mut prior_width = None;
@@ -809,7 +812,7 @@ pub(crate) mod run_relocation {
         } else {
             cells.truncate(1);
         }
-        if cells.len() > 1 {
+        if cells.windows(2).any(|pair| pair[0] >= pair[1]) {
             cells.sort_unstable();
             cells.dedup();
         }

@@ -5,8 +5,7 @@ use cleanup.omg;
 
 public trait PsiAccessCapabilitiesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -88,7 +87,7 @@ machine check_matrix_inner(
 ) -> bool
     requires avail < 4u64
     requires req <= 4u64
-    terminates?
+    terminates by 4u64 - req
 {
     transition req == 4u64 {
         true -> true,
@@ -110,7 +109,7 @@ machine check_matrix_outer(
     avail: u64
 ) -> bool
     requires avail <= 4u64
-    terminates?
+    terminates by 4u64 - avail
 {
     transition avail == 4u64 {
         true -> true,
@@ -126,7 +125,6 @@ machine check_matrix_outer(
 machine access_matrix_and_predicates_test()
     satisfies PsiAccessCapabilitiesTests::run
     crashes? Trap
-    terminates?
 {
     let matrix_ok: bool = check_matrix_outer(0u64);
     let pred_ok: bool = !|caps|::is_reading_borrow(|caps|::StructuralAccess::Owned) && |caps|::is_reading_borrow(|caps|::StructuralAccess::SharedBorrow)
@@ -143,7 +141,6 @@ machine access_matrix_and_predicates_test()
 machine cleanup_actions_test()
     satisfies PsiAccessCapabilitiesTests::run
     crashes? Trap
-    terminates?
 {
     let discard_root: |cleanup|::TerminalAffineCleanupAction = |cleanup|::TerminalAffineCleanupAction::DiscardRoot { place: 11u64 };
     let retire_home: |cleanup|::TerminalAffineCleanupAction = |cleanup|::TerminalAffineCleanupAction::RetireHome { place: 22u64 };
@@ -191,7 +188,6 @@ machine cleanup_actions_test()
 machine borrows_and_claims_test()
     satisfies PsiAccessCapabilitiesTests::run
     crashes? Trap
-    terminates?
 {
     let b_stmt: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Statement { statement_index: 4u64 };
     let b_call: |borrows|::TerminalBorrowBoundarySource = |borrows|::TerminalBorrowBoundarySource::Call {

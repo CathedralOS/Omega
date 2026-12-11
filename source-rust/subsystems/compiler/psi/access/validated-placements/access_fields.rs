@@ -86,6 +86,7 @@ impl AccessFields {
         let mut canonical_fields: Vec<(CanonicalFieldIdentity<'_>, &str)> =
             Vec::with_capacity(layout.entries.len());
         let mut has_numbered = false;
+        let mut strictly_sorted = true;
         for entry in &layout.entries {
             reject_when! { entry.field.is_empty() => "layout field name cannot be empty" }
             let field_name = entry.field.as_str();
@@ -96,13 +97,21 @@ impl AccessFields {
                 }
                 None => CanonicalFieldIdentity::Positional(field_name),
             };
+            if strictly_sorted
+                && let Some((prior_identity, _)) = canonical_fields.last()
+                && *prior_identity >= identity
+            {
+                strictly_sorted = false;
+            }
             canonical_fields.push((identity, field_name));
         }
-        if canonical_fields.len() > 1 {
-            canonical_fields.sort_by(|left, right| left.0.cmp(&right.0));
+        if !strictly_sorted && canonical_fields.len() > 1 {
+            if !canonical_fields.is_sorted_by(|left, right| left.0 <= right.0) {
+                canonical_fields.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            }
             let mut unique_len = 0usize;
-            for idx in 0..canonical_fields.len() {
-                let (identity, field_name) = canonical_fields[idx];
+            for entry_index in 0..canonical_fields.len() {
+                let (identity, field_name) = canonical_fields[entry_index];
                 if unique_len > 0 && canonical_fields[unique_len - 1].0 == identity {
                     let prior = canonical_fields[unique_len - 1].1;
                     if prior != field_name {
@@ -120,20 +129,18 @@ impl AccessFields {
 
         // Positional entries always map a field name to `Positional(name)`, so a
         // name-to-identity conflict is only possible when numbered identities exist.
-        if has_numbered && layout.entries.len() > 1 {
-            let mut presentation_identities: Vec<(&str, CanonicalFieldIdentity<'_>)> = layout
-                .entries
-                .iter()
-                .map(|entry| {
-                    let field_name = entry.field.as_str();
-                    let identity = match entry.member_identity {
-                        Some(identity) => CanonicalFieldIdentity::Numbered(identity),
-                        None => CanonicalFieldIdentity::Positional(field_name),
-                    };
-                    (field_name, identity)
-                })
-                .collect();
-            presentation_identities.sort_by(|left, right| left.0.cmp(right.0));
+        // Duplicate fragments with identical identities were already verified and
+        // compacted into `canonical_fields`, so checking conflicts over the
+        // deduplicated slice covers every distinct `(field_name, identity)` pair.
+        if has_numbered && canonical_fields.len() > 1 {
+            let mut presentation_identities: Vec<(&str, CanonicalFieldIdentity<'_>)> =
+                canonical_fields
+                    .iter()
+                    .map(|&(identity, field_name)| (field_name, identity))
+                    .collect();
+            if !presentation_identities.is_sorted_by(|left, right| left.0 <= right.0) {
+                presentation_identities.sort_unstable_by(|left, right| left.0.cmp(right.0));
+            }
             for pair in presentation_identities.windows(2) {
                 let (prior_name, prior_id) = pair[0];
                 let (next_name, next_id) = pair[1];

@@ -21,15 +21,13 @@ public trait PsiAccessExtentsTests {
     machine run(
         bufs: @mutable ExtentsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ExtentsTestFn = machine(bufs: @mutable ExtentsTestBufs) crashes? Trap terminates?;
+public data ExtentsTestFn = machine(bufs: @mutable ExtentsTestBufs) crashes? Trap;
 
 public machine with_extents_bufs<const Test: ExtentsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ExtentsTestBufs;
     Test(@mutable bufs);
@@ -97,7 +95,6 @@ public machine test_normalized_identities_and_interpretation_wire(
 )
     satisfies PsiAccessExtentsTests::run
     crashes? Trap
-    terminates?
 {
     // Reserved zero identity and out-of-range tags are refused.
     require_true(|ex|::extent_identity_new(|ex|::EXT_ID_ADDRESS_SPACE, 0u64).err == |ex|::EXT_ERR_ZERO_IDENTITY);
@@ -153,7 +150,6 @@ public machine test_extent_rights_sorted_set_operations(
 )
     satisfies PsiAccessExtentsTests::run
     crashes? Trap
-    terminates?
 {
     |ex|::extent_rights_init(@mutable bufs.rights_a);
     |ex|::extent_rights_init(@mutable bufs.rights_b);

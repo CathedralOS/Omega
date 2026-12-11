@@ -8,8 +8,7 @@ use resources.omg as res;
 
 public trait PsiAccessPoliciesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -30,7 +29,6 @@ machine require_true(
 machine test_access_operations_and_polarities()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap
-    terminates?
 {
     let rd: |ao|::AccessOperation = |ao|::access_op_simple(|ao|::ACCESS_OP_READ);
     let wr: |ao|::AccessOperation = |ao|::access_op_simple(|ao|::ACCESS_OP_WRITE);
@@ -65,7 +63,6 @@ machine test_access_operations_and_polarities()
 machine test_field_permissions_bitmask_and_stored_flags()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap
-    terminates?
 {
     let empty_ap: |fld|::AtomicPermissions = |fld|::atomic_perms_empty();
     let granted_ap: |fld|::AtomicPermissions = |fld|::atomic_perms_from_mask(|fld|::AP_BIT_LOAD | |fld|::AP_BIT_STORE | |fld|::AP_BIT_SWAP);
@@ -90,7 +87,6 @@ machine test_field_permissions_bitmask_and_stored_flags()
 machine test_observation_demand_codec_and_canonical_order()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap
-    terminates?
 {
     let ext_take_wr: |obs|::ObservationDemand = |obs|::demand_external(|fld|::EXT_READ_TAKE, true);
     let stored: |obs|::StoredObservationPermissions = |obs|::demand_stored_permissions(ext_take_wr);
@@ -146,7 +142,6 @@ machine test_observation_demand_codec_and_canonical_order()
 machine test_boundary_reach_and_resource_capabilities()
     satisfies PsiAccessPoliciesTests::run
     crashes? Trap
-    terminates?
 {
     mutable a: [u64; 3];
     a[0] = 2u64;

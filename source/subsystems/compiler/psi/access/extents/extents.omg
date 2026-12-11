@@ -113,9 +113,7 @@ public machine extent_identity_write(
     id: NormalizedExtentIdentity,
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match extent_identity_tag_valid(id.tag) && id.identity != 0u64 {
         true -> {
             let st: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, id.identity);
@@ -132,9 +130,7 @@ public machine extent_identity_read(
     tag: u8,
     r: @mutable |rr|::RecordReader,
     bytes: @[u8]
-) -> ExtentIdentityResult
-    terminates?
-{
+) -> ExtentIdentityResult {
     let zero_val: NormalizedExtentIdentity = NormalizedExtentIdentity { tag: 0u8, identity: 0u64 };
     match extent_identity_tag_valid(tag) {
         true -> {
@@ -215,9 +211,7 @@ public machine extent_interpretation_write(
     interp: @ExtentContentInterpretation,
     w: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match interp.compatibility_fingerprint != 0u64 {
         true -> {
             let s0: |lim|::RecordStatus = |rw|::rw_write_u64(w, out, interp.compatibility_fingerprint);
@@ -239,9 +233,7 @@ public machine extent_interpretation_write(
 public machine extent_interpretation_read(
     r: @mutable |rr|::RecordReader,
     bytes: @[u8]
-) -> ExtentInterpretationResult
-    terminates?
-{
+) -> ExtentInterpretationResult {
     let zero_val: ExtentContentInterpretation = ExtentContentInterpretation {
         compatibility_fingerprint: 0u64,
         commitment: zero_commitment()
@@ -271,18 +263,18 @@ public machine extent_interpretation_read(
         reader: @mutable |rr|::RecordReader,
         src: @[u8],
         dst: @mutable [u8; 32],
-        i: u64
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
                 let b: |rr|::ReadU8Res = |rr|::rr_read_u8(reader, src);
                 match b.status.code == |lim|::REC_OK {
                     true -> {
-                        dst[i] = b.value;
-                        read_bytes32(reader, src, dst, i + 1u64)
+                        dst[byte_index] = b.value;
+                        read_bytes32(reader, src, dst, byte_index + 1u64)
                     },
                     _ -> false
                 }
