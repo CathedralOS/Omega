@@ -1,0 +1,125 @@
+use test_fixtures.omg;
+use test_groups.omg;
+
+public trait BuildEvaluationHostTestGroupsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fixture_validation_and_sorted_upsert()
+    satisfies BuildEvaluationHostTestGroupsTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|test_fixtures|::validate_fixture_request(0u64, 0u64, false, 0u64, 12u64) == |test_fixtures|::FIXTURE_STATUS_OK);
+    require_true(|test_fixtures|::validate_fixture_request(1u64, 4u64, true, 4u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_STREAM_CANNOT_NAME_FILE);
+    require_true(|test_fixtures|::validate_fixture_request(3u64, 12u64, true, 8u64, 20u64) == |test_fixtures|::FIXTURE_STATUS_OK);
+    require_true(|test_fixtures|::validate_fixture_request(3u64, 4096u64, true, 8u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_INVALID_PATH);
+    require_true(|test_fixtures|::validate_fixture_request(4u64, 12u64, true, 8u64, 1u64) == |test_fixtures|::FIXTURE_STATUS_UNEXPECTED_CONTENTS);
+    require_true(|test_fixtures|::validate_fixture_request(7u64, 0u64, false, 0u64, 0u64) == |test_fixtures|::FIXTURE_STATUS_UNKNOWN_SETTING);
+
+    mutable entries: [|test_fixtures|::SortedFixtureEntry; 4] = [
+        |test_fixtures|::SortedFixtureEntry { path_key: 0u64, expectation_kind: 0u8, payload_digest: 0u64 },
+        |test_fixtures|::SortedFixtureEntry { path_key: 0u64, expectation_kind: 0u8, payload_digest: 0u64 },
+        |test_fixtures|::SortedFixtureEntry { path_key: 0u64, expectation_kind: 0u8, payload_digest: 0u64 },
+        |test_fixtures|::SortedFixtureEntry { path_key: 0u64, expectation_kind: 0u8, payload_digest: 0u64 }
+    ];
+    let first: |test_fixtures|::UpsertFixtureResult = |test_fixtures|::upsert_sorted_fixture_entry(
+        @mutable entries[..],
+        0u64,
+        |test_fixtures|::SortedFixtureEntry {
+            path_key: 30u64,
+            expectation_kind: 6u8,
+            payload_digest: 300u64
+        }
+    );
+    require_true(first.updated_count == 1u64 && first.inserted_new);
+
+    let second: |test_fixtures|::UpsertFixtureResult = |test_fixtures|::upsert_sorted_fixture_entry(
+        @mutable entries[..],
+        1u64,
+        |test_fixtures|::SortedFixtureEntry { path_key: 10u64, expectation_kind: 4u8, payload_digest: 0u64 }
+    );
+    require_true(second.updated_count == 2u64 && second.inserted_new);
+
+    let updated: |test_fixtures|::UpsertFixtureResult = |test_fixtures|::upsert_sorted_fixture_entry(
+        @mutable entries[..],
+        2u64,
+        |test_fixtures|::SortedFixtureEntry {
+            path_key: 30u64,
+            expectation_kind: 5u8,
+            payload_digest: 999u64
+        }
+    );
+    require_true(updated.updated_count == 2u64 && !updated.inserted_new);
+    require_true(entries[0u64].path_key == 10u64 && entries[1u64].path_key == 30u64 && entries[1u64].payload_digest == 999u64);
+}
+
+public machine test_engine_config_decoding_and_sorted_upsert()
+    satisfies BuildEvaluationHostTestGroupsTests::run
+    crashes? Trap
+    terminates?
+{
+    let decoded_psi: |test_groups|::DecodedEngineConfig = |test_groups|::decode_test_engine_config(2u64, true, 0u64, 1u64);
+    require_true(decoded_psi.status == |test_groups|::ENGINE_CONFIG_OK && !decoded_psi.is_native && decoded_psi.policy == |test_groups|::ENGINE_POLICY_REQUIRED);
+
+    let bad_target: |test_groups|::DecodedEngineConfig = |test_groups|::decode_test_engine_config(99u64, false, 0u64, 0u64);
+    require_true(bad_target.status == |test_groups|::ENGINE_CONFIG_UNKNOWN_TARGET);
+
+    let bad_policy: |test_groups|::DecodedEngineConfig = |test_groups|::decode_test_engine_config(2u64, true, 0u64, 5u64);
+    require_true(bad_policy.status == |test_groups|::ENGINE_CONFIG_UNKNOWN_POLICY);
+
+    let bad_engine: |test_groups|::DecodedEngineConfig = |test_groups|::decode_test_engine_config(2u64, true, 2u64, 1u64);
+    require_true(bad_engine.status == |test_groups|::ENGINE_CONFIG_UNKNOWN_ENGINE);
+
+    mutable rows: [|test_groups|::TestTargetEngineRow; 4] = [
+        |test_groups|::TestTargetEngineRow { target_code: 0u64, psi_policy: 0u8, native_policy: 0u8 },
+        |test_groups|::TestTargetEngineRow { target_code: 0u64, psi_policy: 0u8, native_policy: 0u8 },
+        |test_groups|::TestTargetEngineRow { target_code: 0u64, psi_policy: 0u8, native_policy: 0u8 },
+        |test_groups|::TestTargetEngineRow { target_code: 0u64, psi_policy: 0u8, native_policy: 0u8 }
+    ];
+    let r1: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(
+        @mutable rows[..],
+        0u64,
+        5u64,
+        true,
+        |test_groups|::ENGINE_POLICY_REQUIRED
+    );
+    require_true(r1.updated_count == 1u64 && r1.inserted_new);
+
+    let r2: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(
+        @mutable rows[..],
+        1u64,
+        2u64,
+        false,
+        |test_groups|::ENGINE_POLICY_DISABLED
+    );
+    require_true(r2.updated_count == 2u64 && r2.inserted_new);
+
+    let r3: |test_groups|::UpsertEngineResult = |test_groups|::upsert_test_target_engine(
+        @mutable rows[..],
+        2u64,
+        5u64,
+        false,
+        |test_groups|::ENGINE_POLICY_DISABLED
+    );
+    require_true(r3.updated_count == 2u64 && !r3.inserted_new);
+    require_true(rows[0u64].target_code == 2u64 && rows[0u64].psi_policy == |test_groups|::ENGINE_POLICY_DISABLED);
+    require_true(rows[1u64].target_code == 5u64 && rows[1u64].psi_policy == |test_groups|::ENGINE_POLICY_DISABLED && rows[1u64].native_policy == |test_groups|::ENGINE_POLICY_REQUIRED);
+}

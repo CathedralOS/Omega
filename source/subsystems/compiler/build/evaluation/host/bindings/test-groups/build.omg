@@ -1,0 +1,8 @@
+use test_groups_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_evaluation_host_test_groups" };
+    _ = builder.tests.group::<|test|::BuildEvaluationHostTestGroupsTests::run>();
+}
