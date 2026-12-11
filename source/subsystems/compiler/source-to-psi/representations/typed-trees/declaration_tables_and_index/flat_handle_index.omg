@@ -1,0 +1,1033 @@
+/*
+    1:1 Omega port of `storage/declaration_tables_and_index/flat_handle_index.rs`:
+    open-addressed flat multi-index with inline-first single-handle storage,
+    contiguous ordered overflow slices, backward-shift deletion, and roster-offset
+    lookup.
+*/
+
+public const EMPTY_BUCKET: u32 = 4294967295u32;
+public const MAX_INDEX_CAPACITY: u64 = 4294967294u64;
+
+public data ArenaHandle [copy] {
+    arena_index: u32;
+    generation: u32;
+}
+
+public data HandleSpanWindow [copy] {
+    start_arena_index: u32;
+    generation: u32;
+    live_length: u32;
+}
+
+public data RosterOffsetMatch [copy] {
+    found: bool;
+    roster_offset: u32;
+}
+
+public data HandleIndexEntry [copy] {
+    key_index: u32;
+    key_generation: u32;
+    primary_handle: ArenaHandle;
+    overflow_start: u32;
+    overflow_count: u32;
+}
+
+public data BucketLookupMatch [copy] {
+    found: bool;
+    slot_index: u64;
+    entry_index: u32;
+}
+
+public data IndexInsertOutcome [copy] {
+    inserted: bool;
+    entry_count: u64;
+    overflow_used: u64;
+}
+
+public data IndexRemoveOutcome [copy] {
+    removed: bool;
+    entry_count: u64;
+}
+
+public machine invalid_handle(
+) -> ArenaHandle {
+    ArenaHandle { arena_index: 0u32, generation: 0u32 }
+}
+
+public machine empty_index_entry(
+) -> HandleIndexEntry {
+    HandleIndexEntry {
+        key_index: 0u32,
+        key_generation: 0u32,
+        primary_handle: invalid_handle(),
+        overflow_start: 0u32,
+        overflow_count: 0u32
+    }
+}
+
+public machine is_valid_handle(
+    handle: ArenaHandle
+) -> bool {
+    handle.arena_index != 0u32
+}
+
+public machine handles_equal(
+    first_handle: ArenaHandle,
+    second_handle: ArenaHandle
+) -> bool {
+    first_handle.arena_index == second_handle.arena_index && first_handle.generation == second_handle.generation
+}
+
+public machine roster_offset_for_handle(
+    roster: HandleSpanWindow,
+    handle: ArenaHandle
+) -> RosterOffsetMatch {
+    match roster.live_length == 0u32 || handle.generation != roster.generation || handle.arena_index < roster.start_arena_index {
+        true -> RosterOffsetMatch { found: false, roster_offset: 0u32 },
+        false -> {
+            let offset: u32 = handle.arena_index - roster.start_arena_index;
+            match offset < roster.live_length {
+                true -> RosterOffsetMatch { found: true, roster_offset: offset },
+                false -> RosterOffsetMatch { found: false, roster_offset: 0u32 }
+            }
+        }
+    }
+}
+
+public machine hash_key_to_bucket(
+    key_index: u32,
+    key_generation: u32,
+    bucket_mask: u64
+) -> u64 {
+    let first_mix: u64 = (key_index as u64) * 2654435761u64;
+    let second_mix: u64 = (key_generation as u64) * 2246822519u64;
+    let combined: u64 = first_mix ^ second_mix;
+    (combined ^ (combined >> 16u64)) & bucket_mask
+}
+
+machine initialize_buckets_loop(
+    buckets: @mutable [u32],
+    slot_index: u64
+)
+    requires slot_index <= buckets.length
+    terminates by buckets.length - slot_index
+{
+    match slot_index == buckets.length {
+        true -> {
+        },
+        false -> {
+            buckets[slot_index] = EMPTY_BUCKET;
+            initialize_buckets_loop(buckets, slot_index + 1u64)
+        }
+    }
+}
+
+public machine clear_buckets(
+    buckets: @mutable [u32]
+) {
+    initialize_buckets_loop(buckets, 0u64);
+}
+
+machine find_bucket_slot_loop(
+    entries: @[HandleIndexEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    key_index: u32,
+    key_generation: u32,
+    bucket_mask: u64,
+    slot_index: u64,
+    probe_step: u64
+) -> BucketLookupMatch
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    requires probe_step <= buckets.length
+    terminates by buckets.length - probe_step
+{
+    match probe_step == buckets.length {
+        true -> BucketLookupMatch {
+                found: false,
+                slot_index: slot_index,
+                entry_index: EMPTY_BUCKET
+            },
+        false -> {
+            let candidate_entry: u32 = buckets[slot_index];
+            match candidate_entry == EMPTY_BUCKET {
+                true -> BucketLookupMatch {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: EMPTY_BUCKET
+                    },
+                false -> {
+                    let candidate_index: u64 = candidate_entry as u64;
+                    match candidate_index < entry_count && candidate_index < entries.length {
+                        false -> BucketLookupMatch {
+                                found: false,
+                                slot_index: slot_index,
+                                entry_index: EMPTY_BUCKET
+                            },
+                        true ->
+                            match entries[candidate_index].key_index == key_index && entries[candidate_index].key_generation == key_generation {
+                                true -> BucketLookupMatch {
+                                        found: true,
+                                        slot_index: slot_index,
+                                        entry_index: candidate_entry
+                                    },
+                                false -> {
+                                    let next_slot: u64 = (slot_index + 1u64) & bucket_mask;
+                                    match next_slot < buckets.length {
+                                        true ->
+                                            find_bucket_slot_loop(
+                                                entries,
+                                                buckets,
+                                                entry_count,
+                                                key_index,
+                                                key_generation,
+                                                bucket_mask,
+                                                next_slot,
+                                                probe_step + 1u64
+                                            ),
+                                        false -> BucketLookupMatch {
+                                                found: false,
+                                                slot_index: slot_index,
+                                                entry_index: EMPTY_BUCKET
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_bucket_slot(
+    entries: @[HandleIndexEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    key_index: u32,
+    key_generation: u32
+) -> BucketLookupMatch {
+    match buckets.length > 0u64 && (buckets.length & (buckets.length - 1u64)) == 0u64 && entry_count <= entries.length {
+        false -> BucketLookupMatch { found: false, slot_index: 0u64, entry_index: EMPTY_BUCKET },
+        true -> {
+            let bucket_mask: u64 = buckets.length - 1u64;
+            let start_slot: u64 = hash_key_to_bucket(key_index, key_generation, bucket_mask);
+            match start_slot < buckets.length {
+                true -> find_bucket_slot_loop(entries, buckets, entry_count, key_index, key_generation, bucket_mask, start_slot, 0u64),
+                false -> BucketLookupMatch { found: false, slot_index: 0u64, entry_index: EMPTY_BUCKET }
+            }
+        }
+    }
+}
+
+machine find_bucket_slot_mut_loop(
+    entries: @mutable [HandleIndexEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    key_index: u32,
+    key_generation: u32,
+    bucket_mask: u64,
+    slot_index: u64,
+    probe_step: u64
+) -> BucketLookupMatch
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    requires probe_step <= buckets.length
+    terminates by buckets.length - probe_step
+{
+    match probe_step == buckets.length {
+        true -> BucketLookupMatch {
+                found: false,
+                slot_index: slot_index,
+                entry_index: EMPTY_BUCKET
+            },
+        false -> {
+            let candidate_entry: u32 = buckets[slot_index];
+            match candidate_entry == EMPTY_BUCKET {
+                true -> BucketLookupMatch {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: EMPTY_BUCKET
+                    },
+                false -> {
+                    let candidate_index: u64 = candidate_entry as u64;
+                    match candidate_index < entry_count && candidate_index < entries.length {
+                        false -> BucketLookupMatch {
+                                found: false,
+                                slot_index: slot_index,
+                                entry_index: EMPTY_BUCKET
+                            },
+                        true ->
+                            match entries[candidate_index].key_index == key_index && entries[candidate_index].key_generation == key_generation {
+                                true -> BucketLookupMatch {
+                                        found: true,
+                                        slot_index: slot_index,
+                                        entry_index: candidate_entry
+                                    },
+                                false -> {
+                                    let next_slot: u64 = (slot_index + 1u64) & bucket_mask;
+                                    match next_slot < buckets.length {
+                                        true ->
+                                            find_bucket_slot_mut_loop(
+                                                entries,
+                                                buckets,
+                                                entry_count,
+                                                key_index,
+                                                key_generation,
+                                                bucket_mask,
+                                                next_slot,
+                                                probe_step + 1u64
+                                            ),
+                                        false -> BucketLookupMatch {
+                                                found: false,
+                                                slot_index: slot_index,
+                                                entry_index: EMPTY_BUCKET
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_bucket_for_entry_index_loop(
+    buckets: @mutable [u32],
+    target_entry_index: u32,
+    bucket_mask: u64,
+    slot_index: u64,
+    probe_step: u64
+) -> BucketLookupMatch
+    requires buckets.length > 0u64
+    requires slot_index < buckets.length
+    requires probe_step <= buckets.length
+    terminates by buckets.length - probe_step
+{
+    match probe_step == buckets.length {
+        true -> BucketLookupMatch {
+                found: false,
+                slot_index: slot_index,
+                entry_index: EMPTY_BUCKET
+            },
+        false -> {
+            let candidate_entry: u32 = buckets[slot_index];
+            match candidate_entry == EMPTY_BUCKET {
+                true -> BucketLookupMatch {
+                        found: false,
+                        slot_index: slot_index,
+                        entry_index: EMPTY_BUCKET
+                    },
+                false ->
+                    match candidate_entry == target_entry_index {
+                        true -> BucketLookupMatch {
+                                found: true,
+                                slot_index: slot_index,
+                                entry_index: candidate_entry
+                            },
+                        false -> {
+                            let next_slot: u64 = (slot_index + 1u64) & bucket_mask;
+                            match next_slot < buckets.length {
+                                true -> find_bucket_for_entry_index_loop(buckets, target_entry_index, bucket_mask, next_slot, probe_step + 1u64),
+                                false -> BucketLookupMatch {
+                                        found: false,
+                                        slot_index: slot_index,
+                                        entry_index: EMPTY_BUCKET
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine overflow_contains_handle_loop(
+    overflow_handles: @mutable [ArenaHandle],
+    read_position: u64,
+    slice_end: u64,
+    target_handle: ArenaHandle
+) -> bool
+    requires read_position <= slice_end
+    requires slice_end <= overflow_handles.length
+    terminates by slice_end - read_position
+{
+    match read_position == slice_end {
+        true -> false,
+        false ->
+            match handles_equal(overflow_handles[read_position], target_handle) {
+                true -> true,
+                false -> overflow_contains_handle_loop(overflow_handles, read_position + 1u64, slice_end, target_handle)
+            }
+    }
+}
+
+machine copy_overflow_with_insert_loop(
+    overflow_handles: @mutable [ArenaHandle],
+    read_position: u64,
+    old_end: u64,
+    write_position: u64,
+    new_end: u64,
+    pending_insert: bool,
+    new_handle: ArenaHandle
+)
+    requires read_position <= old_end
+    requires old_end <= overflow_handles.length
+    requires write_position <= new_end
+    requires new_end <= overflow_handles.length
+    terminates by new_end - write_position
+{
+    match write_position == new_end {
+        true -> {
+        },
+        false ->
+            match read_position == old_end {
+                true ->
+                    match pending_insert {
+                        true -> {
+                            overflow_handles[write_position] = new_handle;
+                            copy_overflow_with_insert_loop(overflow_handles, read_position, old_end, write_position + 1u64, new_end, false, new_handle)
+                        },
+                        false -> {
+                        }
+                    },
+                false -> {
+                    let existing: ArenaHandle = overflow_handles[read_position];
+                    match pending_insert && new_handle.arena_index < existing.arena_index {
+                        true -> {
+                            overflow_handles[write_position] = new_handle;
+                            copy_overflow_with_insert_loop(overflow_handles, read_position, old_end, write_position + 1u64, new_end, false, new_handle)
+                        },
+                        false -> {
+                            overflow_handles[write_position] = existing;
+                            copy_overflow_with_insert_loop(
+                                overflow_handles,
+                                read_position + 1u64,
+                                old_end,
+                                write_position + 1u64,
+                                new_end,
+                                pending_insert,
+                                new_handle
+                            )
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine insert_ordered_handle_into_index(
+    entries: @mutable [HandleIndexEntry],
+    buckets: @mutable [u32],
+    overflow_handles: @mutable [ArenaHandle],
+    entry_count: u64,
+    overflow_used: u64,
+    key_index: u32,
+    key_generation: u32,
+    declaration_handle: ArenaHandle
+) -> IndexInsertOutcome
+    requires entry_count <= entries.length
+    requires overflow_used <= overflow_handles.length
+    ensures result.entry_count <= entries.length
+    ensures result.overflow_used <= overflow_handles.length
+{
+    match buckets.length > 0u64 && (buckets.length & (buckets.length - 1u64)) == 0u64 {
+        false -> IndexInsertOutcome {
+                inserted: false,
+                entry_count: entry_count,
+                overflow_used: overflow_used
+            },
+        true -> {
+            let bucket_mask: u64 = buckets.length - 1u64;
+            let start_slot: u64 = hash_key_to_bucket(key_index, key_generation, bucket_mask);
+            match start_slot < buckets.length {
+                false -> IndexInsertOutcome {
+                        inserted: false,
+                        entry_count: entry_count,
+                        overflow_used: overflow_used
+                    },
+                true -> {
+                    let lookup: BucketLookupMatch = find_bucket_slot_mut_loop(
+                        entries,
+                        buckets,
+                        entry_count,
+                        key_index,
+                        key_generation,
+                        bucket_mask,
+                        start_slot,
+                        0u64
+                    );
+                    match lookup.found {
+                        false ->
+                            match lookup.slot_index < buckets.length && buckets[lookup.slot_index] == EMPTY_BUCKET && entry_count < entries.length
+                                    && entry_count < MAX_INDEX_CAPACITY && entry_count + 1u64 < buckets.length {
+                                false -> IndexInsertOutcome {
+                                        inserted: false,
+                                        entry_count: entry_count,
+                                        overflow_used: overflow_used
+                                    },
+                                true -> {
+                                    entries[entry_count] = HandleIndexEntry {
+                                        key_index: key_index,
+                                        key_generation: key_generation,
+                                        primary_handle: declaration_handle,
+                                        overflow_start: 0u32,
+                                        overflow_count: 0u32
+                                    };
+                                    buckets[lookup.slot_index] = entry_count as u32;
+                                    IndexInsertOutcome {
+                                        inserted: true,
+                                        entry_count: entry_count + 1u64,
+                                        overflow_used: overflow_used
+                                    }
+                                }
+                            },
+                        true -> {
+                            let existing_index: u64 = lookup.entry_index as u64;
+                            match existing_index < entry_count && existing_index < entries.length {
+                                false -> IndexInsertOutcome {
+                                        inserted: false,
+                                        entry_count: entry_count,
+                                        overflow_used: overflow_used
+                                    },
+                                true -> {
+                                    let entry: HandleIndexEntry = entries[existing_index];
+                                    match entry.overflow_count == 0u32 {
+                                        true ->
+                                            match handles_equal(entry.primary_handle, declaration_handle) {
+                                                true -> IndexInsertOutcome {
+                                                        inserted: true,
+                                                        entry_count: entry_count,
+                                                        overflow_used: overflow_used
+                                                    },
+                                                false ->
+                                                    match overflow_handles.length - overflow_used >= 2u64 && overflow_used < overflow_handles.length
+                                                            && overflow_used <= MAX_INDEX_CAPACITY {
+                                                        false -> IndexInsertOutcome {
+                                                                inserted: false,
+                                                                entry_count: entry_count,
+                                                                overflow_used: overflow_used
+                                                            },
+                                                        true -> {
+                                                            let second_slot: u64 = overflow_used + 1u64;
+                                                            match second_slot < overflow_handles.length {
+                                                                false ->
+                                                                    IndexInsertOutcome {
+                                                                        inserted: false,
+                                                                        entry_count: entry_count,
+                                                                        overflow_used: overflow_used
+                                                                    },
+                                                                true -> {
+                                                                    let first_handle: ArenaHandle = match entry.primary_handle.arena_index < declaration_handle.arena_index {
+                                                                        true -> entry.primary_handle,
+                                                                        false -> declaration_handle
+                                                                    };
+                                                                    let second_handle: ArenaHandle = match entry.primary_handle.arena_index < declaration_handle.arena_index {
+                                                                        true -> declaration_handle,
+                                                                        false -> entry.primary_handle
+                                                                    };
+                                                                    overflow_handles[overflow_used] = first_handle;
+                                                                    overflow_handles[second_slot] = second_handle;
+                                                                    entries[existing_index] = HandleIndexEntry {
+                                                                        key_index: entry.key_index,
+                                                                        key_generation: entry.key_generation,
+                                                                        primary_handle: first_handle,
+                                                                        overflow_start: overflow_used as u32,
+                                                                        overflow_count: 2u32
+                                                                    };
+                                                                    IndexInsertOutcome {
+                                                                        inserted: true,
+                                                                        entry_count: entry_count,
+                                                                        overflow_used: overflow_used + 2u64
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            },
+                                        false -> {
+                                            let old_start: u64 = entry.overflow_start as u64;
+                                            let old_count: u64 = entry.overflow_count as u64;
+                                            match old_start <= overflow_handles.length && old_count <= overflow_handles.length - old_start {
+                                                false -> IndexInsertOutcome {
+                                                        inserted: false,
+                                                        entry_count: entry_count,
+                                                        overflow_used: overflow_used
+                                                    },
+                                                true -> {
+                                                    let old_end: u64 = old_start + old_count;
+                                                    match overflow_contains_handle_loop(overflow_handles, old_start, old_end, declaration_handle) {
+                                                        true -> IndexInsertOutcome {
+                                                                inserted: true,
+                                                                entry_count: entry_count,
+                                                                overflow_used: overflow_used
+                                                            },
+                                                        false ->
+                                                            match old_count < MAX_INDEX_CAPACITY && overflow_used <= MAX_INDEX_CAPACITY && old_count < overflow_handles.length - overflow_used {
+                                                                false ->
+                                                                    IndexInsertOutcome {
+                                                                        inserted: false,
+                                                                        entry_count: entry_count,
+                                                                        overflow_used: overflow_used
+                                                                    },
+                                                                true -> {
+                                                                    let new_count: u64 = old_count + 1u64;
+                                                                    let new_end: u64 = overflow_used + new_count;
+                                                                    match overflow_used < overflow_handles.length && new_end <= overflow_handles.length {
+                                                                        false ->
+                                                                            IndexInsertOutcome {
+                                                                                inserted: false,
+                                                                                entry_count: entry_count,
+                                                                                overflow_used: overflow_used
+                                                                            },
+                                                                        true -> {
+                                                                            copy_overflow_with_insert_loop(
+                                                                                overflow_handles,
+                                                                                old_start,
+                                                                                old_end,
+                                                                                overflow_used,
+                                                                                new_end,
+                                                                                true,
+                                                                                declaration_handle
+                                                                            );
+                                                                            entries[existing_index] = HandleIndexEntry {
+                                                                                key_index: entry.key_index,
+                                                                                key_generation: entry.key_generation,
+                                                                                primary_handle: overflow_handles[overflow_used],
+                                                                                overflow_start: overflow_used as u32,
+                                                                                overflow_count: new_count as u32
+                                                                            };
+                                                                            IndexInsertOutcome {
+                                                                                inserted: true,
+                                                                                entry_count: entry_count,
+                                                                                overflow_used: new_end
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine compact_overflow_after_remove_loop(
+    overflow_handles: @mutable [ArenaHandle],
+    read_position: u64,
+    write_position: u64,
+    slice_end: u64,
+    target_handle: ArenaHandle
+) -> u64
+    requires read_position <= slice_end
+    requires write_position <= read_position
+    requires write_position <= slice_end
+    requires slice_end <= overflow_handles.length
+    ensures result <= slice_end
+    terminates by slice_end - read_position
+{
+    match read_position < slice_end {
+        false -> write_position,
+        true -> {
+            let current: ArenaHandle = overflow_handles[read_position];
+            match handles_equal(current, target_handle) {
+                true -> compact_overflow_after_remove_loop(overflow_handles, read_position + 1u64, write_position, slice_end, target_handle),
+                false -> {
+                    overflow_handles[write_position] = current;
+                    compact_overflow_after_remove_loop(overflow_handles, read_position + 1u64, write_position + 1u64, slice_end, target_handle)
+                }
+            }
+        }
+    }
+}
+
+machine backward_shift_delete_loop(
+    entries: @mutable [HandleIndexEntry],
+    buckets: @mutable [u32],
+    entry_count: u64,
+    bucket_mask: u64,
+    hole_slot_index: u64,
+    scan_slot_index: u64,
+    probe_step: u64
+)
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    requires hole_slot_index < buckets.length
+    requires scan_slot_index < buckets.length
+    requires probe_step <= buckets.length
+    terminates by buckets.length - probe_step
+{
+    match probe_step == buckets.length {
+        true -> {
+            buckets[hole_slot_index] = EMPTY_BUCKET;
+        },
+        false -> {
+            let candidate_entry: u32 = buckets[scan_slot_index];
+            match candidate_entry == EMPTY_BUCKET {
+                true -> {
+                    buckets[hole_slot_index] = EMPTY_BUCKET;
+                },
+                false -> {
+                    let candidate_index: u64 = candidate_entry as u64;
+                    let next_scan_slot: u64 = (scan_slot_index + 1u64) & bucket_mask;
+                    match candidate_index < entry_count && candidate_index < entries.length && next_scan_slot < buckets.length {
+                        false -> {
+                            buckets[hole_slot_index] = EMPTY_BUCKET;
+                        },
+                        true -> {
+                            let ideal_slot_index: u64 = hash_key_to_bucket(
+                                entries[candidate_index].key_index,
+                                entries[candidate_index].key_generation,
+                                bucket_mask
+                            );
+                            match ideal_slot_index < buckets.length {
+                                false -> {
+                                    buckets[hole_slot_index] = EMPTY_BUCKET;
+                                },
+                                true -> {
+                                    let distance_to_hole: u64 = match hole_slot_index >= ideal_slot_index {
+                                        true -> hole_slot_index - ideal_slot_index,
+                                        false -> buckets.length - (ideal_slot_index - hole_slot_index)
+                                    };
+                                    let distance_to_scan: u64 = match scan_slot_index >= ideal_slot_index {
+                                        true -> scan_slot_index - ideal_slot_index,
+                                        false -> buckets.length - (ideal_slot_index - scan_slot_index)
+                                    };
+                                    match distance_to_hole < distance_to_scan {
+                                        true -> {
+                                            buckets[hole_slot_index] = candidate_entry;
+                                            backward_shift_delete_loop(
+                                                entries,
+                                                buckets,
+                                                entry_count,
+                                                bucket_mask,
+                                                scan_slot_index,
+                                                next_scan_slot,
+                                                probe_step + 1u64
+                                            )
+                                        },
+                                        false ->
+                                            backward_shift_delete_loop(
+                                                entries,
+                                                buckets,
+                                                entry_count,
+                                                bucket_mask,
+                                                hole_slot_index,
+                                                next_scan_slot,
+                                                probe_step + 1u64
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine remove_handle_from_index(
+    entries: @mutable [HandleIndexEntry],
+    buckets: @mutable [u32],
+    overflow_handles: @mutable [ArenaHandle],
+    entry_count: u64,
+    key_index: u32,
+    key_generation: u32,
+    declaration_handle: ArenaHandle
+) -> IndexRemoveOutcome
+    requires entry_count <= entries.length
+    ensures result.entry_count <= entries.length
+{
+    match buckets.length > 0u64 && (buckets.length & (buckets.length - 1u64)) == 0u64 && entry_count > 0u64 {
+        false -> IndexRemoveOutcome { removed: false, entry_count: entry_count },
+        true -> {
+            let bucket_mask: u64 = buckets.length - 1u64;
+            let start_slot: u64 = hash_key_to_bucket(key_index, key_generation, bucket_mask);
+            match start_slot < buckets.length {
+                false -> IndexRemoveOutcome { removed: false, entry_count: entry_count },
+                true -> {
+                    let lookup: BucketLookupMatch = find_bucket_slot_mut_loop(
+                        entries,
+                        buckets,
+                        entry_count,
+                        key_index,
+                        key_generation,
+                        bucket_mask,
+                        start_slot,
+                        0u64
+                    );
+                    match lookup.found {
+                        false -> IndexRemoveOutcome { removed: false, entry_count: entry_count },
+                        true -> {
+                            let removed_entry_index: u64 = lookup.entry_index as u64;
+                            match removed_entry_index < entry_count && removed_entry_index < entries.length && lookup.slot_index < buckets.length {
+                                false -> IndexRemoveOutcome { removed: false, entry_count: entry_count },
+                                true -> {
+                                    let entry: HandleIndexEntry = entries[removed_entry_index];
+                                    match entry.overflow_count == 0u32 {
+                                        true ->
+                                            match handles_equal(entry.primary_handle, declaration_handle) {
+                                                false -> IndexRemoveOutcome { removed: false, entry_count: entry_count },
+                                                true -> {
+                                                    let new_entry_count: u64 = entry_count - 1u64;
+                                                    match removed_entry_index < new_entry_count && new_entry_count < entries.length && new_entry_count <= MAX_INDEX_CAPACITY {
+                                                        true -> {
+                                                            let moved_entry: HandleIndexEntry = entries[new_entry_count];
+                                                            entries[removed_entry_index] = moved_entry;
+                                                            let moved_start_slot: u64 = hash_key_to_bucket(
+                                                                moved_entry.key_index,
+                                                                moved_entry.key_generation,
+                                                                bucket_mask
+                                                            );
+                                                            match moved_start_slot < buckets.length {
+                                                                true -> {
+                                                                    let moved_lookup: BucketLookupMatch = find_bucket_for_entry_index_loop(
+                                                                        buckets,
+                                                                        new_entry_count as u32,
+                                                                        bucket_mask,
+                                                                        moved_start_slot,
+                                                                        0u64
+                                                                    );
+                                                                    match moved_lookup.found && moved_lookup.slot_index < buckets.length {
+                                                                        true -> {
+                                                                            buckets[moved_lookup.slot_index] = lookup.entry_index;
+                                                                        },
+                                                                        false -> {
+                                                                        }
+                                                                    }
+                                                                },
+                                                                false -> {
+                                                                }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    let next_scan: u64 = (lookup.slot_index + 1u64) & bucket_mask;
+                                                    match next_scan < buckets.length {
+                                                        true ->
+                                                            backward_shift_delete_loop(
+                                                                entries,
+                                                                buckets,
+                                                                new_entry_count,
+                                                                bucket_mask,
+                                                                lookup.slot_index,
+                                                                next_scan,
+                                                                0u64
+                                                            ),
+                                                        false -> {
+                                                            buckets[lookup.slot_index] = EMPTY_BUCKET;
+                                                        }
+                                                    };
+                                                    IndexRemoveOutcome { removed: true, entry_count: new_entry_count }
+                                                }
+                                            },
+                                        false -> {
+                                            let slice_start: u64 = entry.overflow_start as u64;
+                                            let slice_count: u64 = entry.overflow_count as u64;
+                                            match slice_start < overflow_handles.length && slice_count <= overflow_handles.length - slice_start
+                                                    && slice_count > 0u64 {
+                                                false -> IndexRemoveOutcome { removed: false, entry_count: entry_count },
+                                                true -> {
+                                                    let slice_end: u64 = slice_start + slice_count;
+                                                    let new_end: u64 = compact_overflow_after_remove_loop(
+                                                        overflow_handles,
+                                                        slice_start,
+                                                        slice_start,
+                                                        slice_end,
+                                                        declaration_handle
+                                                    );
+                                                    match new_end >= slice_start && new_end < slice_end {
+                                                        false -> IndexRemoveOutcome { removed: false, entry_count: entry_count },
+                                                        true -> {
+                                                            let remaining_count: u64 = new_end - slice_start;
+                                                            match remaining_count == 1u64 {
+                                                                true -> {
+                                                                    entries[removed_entry_index] = HandleIndexEntry {
+                                                                        key_index: entry.key_index,
+                                                                        key_generation: entry.key_generation,
+                                                                        primary_handle: overflow_handles[slice_start],
+                                                                        overflow_start: 0u32,
+                                                                        overflow_count: 0u32
+                                                                    };
+                                                                    IndexRemoveOutcome { removed: true, entry_count: entry_count }
+                                                                },
+                                                                false ->
+                                                                    match remaining_count <= MAX_INDEX_CAPACITY {
+                                                                        false -> IndexRemoveOutcome { removed: false, entry_count: entry_count },
+                                                                        true -> {
+                                                                            entries[removed_entry_index] = HandleIndexEntry {
+                                                                                key_index: entry.key_index,
+                                                                                key_generation: entry.key_generation,
+                                                                                primary_handle: overflow_handles[slice_start],
+                                                                                overflow_start: entry.overflow_start,
+                                                                                overflow_count: remaining_count as u32
+                                                                            };
+                                                                            IndexRemoveOutcome { removed: true, entry_count: entry_count }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine scan_overflow_for_roster_loop(
+    overflow_handles: @[ArenaHandle],
+    read_position: u64,
+    slice_end: u64,
+    roster: HandleSpanWindow
+) -> RosterOffsetMatch
+    requires read_position <= slice_end
+    requires slice_end <= overflow_handles.length
+    terminates by slice_end - read_position
+{
+    match read_position == slice_end {
+        true -> RosterOffsetMatch { found: false, roster_offset: 0u32 },
+        false -> {
+            let candidate_match: RosterOffsetMatch = roster_offset_for_handle(roster, overflow_handles[read_position]);
+            match candidate_match.found {
+                true -> candidate_match,
+                false -> scan_overflow_for_roster_loop(overflow_handles, read_position + 1u64, slice_end, roster)
+            }
+        }
+    }
+}
+
+public machine first_roster_position_for_key(
+    entries: @[HandleIndexEntry],
+    buckets: @[u32],
+    overflow_handles: @[ArenaHandle],
+    entry_count: u64,
+    key_index: u32,
+    key_generation: u32,
+    roster: HandleSpanWindow
+) -> RosterOffsetMatch {
+    match roster.live_length == 0u32 || entry_count > entries.length {
+        true -> RosterOffsetMatch { found: false, roster_offset: 0u32 },
+        false -> {
+            let lookup: BucketLookupMatch = find_bucket_slot(entries, buckets, entry_count, key_index, key_generation);
+            match lookup.found {
+                false -> RosterOffsetMatch { found: false, roster_offset: 0u32 },
+                true -> {
+                    let found_entry_index: u64 = lookup.entry_index as u64;
+                    match found_entry_index < entry_count && found_entry_index < entries.length {
+                        false -> RosterOffsetMatch { found: false, roster_offset: 0u32 },
+                        true -> {
+                            let entry: HandleIndexEntry = entries[found_entry_index];
+                            match entry.overflow_count == 0u32 {
+                                true -> roster_offset_for_handle(roster, entry.primary_handle),
+                                false -> {
+                                    let slice_start: u64 = entry.overflow_start as u64;
+                                    let slice_count: u64 = entry.overflow_count as u64;
+                                    match slice_start <= overflow_handles.length && slice_count <= overflow_handles.length - slice_start {
+                                        true -> scan_overflow_for_roster_loop(overflow_handles, slice_start, slice_start + slice_count, roster),
+                                        false -> RosterOffsetMatch { found: false, roster_offset: 0u32 }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine count_handles_for_key(
+    entries: @[HandleIndexEntry],
+    buckets: @[u32],
+    entry_count: u64,
+    key_index: u32,
+    key_generation: u32
+) -> u64 {
+    match entry_count > entries.length {
+        true -> 0u64,
+        false -> {
+            let lookup: BucketLookupMatch = find_bucket_slot(entries, buckets, entry_count, key_index, key_generation);
+            match lookup.found {
+                false -> 0u64,
+                true -> {
+                    let found_entry_index: u64 = lookup.entry_index as u64;
+                    match found_entry_index < entry_count && found_entry_index < entries.length {
+                        false -> 0u64,
+                        true ->
+                            match entries[found_entry_index].overflow_count == 0u32 {
+                                true -> 1u64,
+                                false -> entries[found_entry_index].overflow_count as u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine handle_at_key_position(
+    entries: @[HandleIndexEntry],
+    buckets: @[u32],
+    overflow_handles: @[ArenaHandle],
+    entry_count: u64,
+    key_index: u32,
+    key_generation: u32,
+    handle_position: u64
+) -> ArenaHandle {
+    match entry_count > entries.length {
+        true -> invalid_handle(),
+        false -> {
+            let lookup: BucketLookupMatch = find_bucket_slot(entries, buckets, entry_count, key_index, key_generation);
+            match lookup.found {
+                false -> invalid_handle(),
+                true -> {
+                    let found_entry_index: u64 = lookup.entry_index as u64;
+                    match found_entry_index < entry_count && found_entry_index < entries.length {
+                        false -> invalid_handle(),
+                        true -> {
+                            let entry: HandleIndexEntry = entries[found_entry_index];
+                            match entry.overflow_count == 0u32 {
+                                true ->
+                                    match handle_position == 0u64 {
+                                        true -> entry.primary_handle,
+                                        false -> invalid_handle()
+                                    },
+                                false -> {
+                                    let slice_start: u64 = entry.overflow_start as u64;
+                                    let slice_count: u64 = entry.overflow_count as u64;
+                                    match handle_position < slice_count && slice_start <= overflow_handles.length && handle_position < overflow_handles.length - slice_start {
+                                        true -> overflow_handles[slice_start + handle_position],
+                                        false -> invalid_handle()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
