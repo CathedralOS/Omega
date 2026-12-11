@@ -1,0 +1,194 @@
+// Stage 03 callable entry transport selection.
+// 1:1 port of source-rust/.../entry-planning/src/callable_entry.rs.
+
+use body_cpu.omg as cpu;
+
+public const ENTRY_STATUS_OK: u64 = 0u64;
+public const ENTRY_STATUS_MISSING_ABI: u64 = 1u64;
+public const ENTRY_STATUS_CPU_PLAN_FAILED: u64 = 2u64;
+public const ENTRY_STATUS_MISSING_HANDLER_DOMAIN: u64 = 3u64;
+public const ENTRY_STATUS_CHANGED_HANDLER_DOMAIN: u64 = 4u64;
+public const ENTRY_STATUS_PRIVILEGED_AS_ORDINARY: u64 = 5u64;
+public const ENTRY_STATUS_ORDINAL_OVERFLOW: u64 = 6u64;
+
+public data InstalledHandlerDomain [copy] {
+    present: bool;
+    function_hash: u64;
+    inbound_hash: u64;
+    inbound_param_count: u64;
+}
+
+public data EntryTransportRequest [copy] {
+    has_abi: bool;
+    machine_id: u64;
+    inbound_hash: u64;
+    inbound_preemption: u64;
+    inbound_param_count: u64;
+    is_identity_transport: bool;
+    has_installed_plan: bool;
+    installed_function_hash: u64;
+    bridge_added_effects: |cpu|::StateEffectsMask;
+}
+
+public data PlannedCallableEntryResult [copy] {
+    status: u64;
+    cpu_status: u64;
+    uses_bridge: bool;
+    is_installed_interrupt: bool;
+    cpu_state: |cpu|::PlannedBodyCpuState;
+    complete_effects: |cpu|::StateEffectsMask;
+}
+
+public data FillOrdinalsResult [copy] {
+    status: u64;
+    count: u64;
+}
+
+public machine empty_handler_domain(
+) -> InstalledHandlerDomain {
+    InstalledHandlerDomain {
+        present: false,
+        function_hash: 0u64,
+        inbound_hash: 0u64,
+        inbound_param_count: 0u64
+    }
+}
+
+machine fail_entry(
+    status: u64,
+    cpu_status: u64
+) -> PlannedCallableEntryResult {
+    PlannedCallableEntryResult {
+        status: status,
+        cpu_status: cpu_status,
+        uses_bridge: false,
+        is_installed_interrupt: false,
+        cpu_state: |cpu|::empty_planned_state(),
+        complete_effects: |cpu|::empty_effects()
+    }
+}
+
+// Plans callable, private, or installed-interrupt entry transport from the closed
+// physical body CPU footprint and installed handler execution domain.
+public machine plan_entry_transport(
+    arch: u64,
+    physical_hash: u64,
+    frame_plan_hash: u64,
+    request: EntryTransportRequest,
+    handler: InstalledHandlerDomain,
+    callable_roots: @[u64],
+    positions: @[|cpu|::FunctionPosRow],
+    functions: @[|cpu|::FunctionCpuRow],
+    instrs: @[|cpu|::PhysicalInstrRow],
+    callable_targets: @[u64],
+    worklist: @mutable [u64],
+    step_budget: u64
+) -> PlannedCallableEntryResult {
+    match request.has_abi {
+        false -> fail_entry(ENTRY_STATUS_MISSING_ABI, |cpu|::CPU_STATUS_OK),
+        true -> {
+            let cpu_res: |cpu|::PlanBodyCpuResult = |cpu|::plan_body_cpu(
+                arch,
+                request.inbound_preemption,
+                physical_hash,
+                frame_plan_hash,
+                request.machine_id,
+                callable_roots,
+                positions,
+                functions,
+                instrs,
+                callable_targets,
+                worklist,
+                step_budget
+            );
+            match cpu_res.status == |cpu|::CPU_STATUS_OK {
+                false -> fail_entry(ENTRY_STATUS_CPU_PLAN_FAILED, cpu_res.status),
+                true -> {
+                    match request.has_installed_plan {
+                        true -> {
+                            match handler.present {
+                                false -> fail_entry(ENTRY_STATUS_MISSING_HANDLER_DOMAIN, |cpu|::CPU_STATUS_OK),
+                                true -> {
+                                    match handler.function_hash == request.installed_function_hash && handler.inbound_hash == request.inbound_hash
+                                            && handler.inbound_param_count == request.inbound_param_count {
+                                        false -> fail_entry(ENTRY_STATUS_CHANGED_HANDLER_DOMAIN, |cpu|::CPU_STATUS_OK),
+                                        true ->
+                                            PlannedCallableEntryResult {
+                                                status: ENTRY_STATUS_OK,
+                                                cpu_status: |cpu|::CPU_STATUS_OK,
+                                                uses_bridge: true,
+                                                is_installed_interrupt: true,
+                                                cpu_state: cpu_res.state,
+                                                complete_effects: |cpu|::compose_effects(cpu_res.state.effects, request.bridge_added_effects)
+                                            }
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            match handler.present {
+                                true -> fail_entry(ENTRY_STATUS_PRIVILEGED_AS_ORDINARY, |cpu|::CPU_STATUS_OK),
+                                false -> {
+                                    match request.is_identity_transport {
+                                        true ->
+                                            PlannedCallableEntryResult {
+                                                status: ENTRY_STATUS_OK,
+                                                cpu_status: |cpu|::CPU_STATUS_OK,
+                                                uses_bridge: false,
+                                                is_installed_interrupt: false,
+                                                cpu_state: cpu_res.state,
+                                                complete_effects: cpu_res.state.effects
+                                            },
+                                        false ->
+                                            PlannedCallableEntryResult {
+                                                status: ENTRY_STATUS_OK,
+                                                cpu_status: |cpu|::CPU_STATUS_OK,
+                                                uses_bridge: true,
+                                                is_installed_interrupt: false,
+                                                cpu_state: cpu_res.state,
+                                                complete_effects: |cpu|::compose_effects(cpu_res.state.effects, request.bridge_added_effects)
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine fill_worker_ordinals_step(
+    param_count: u64,
+    idx: u64,
+    out_ordinals: @mutable [u32]
+) -> FillOrdinalsResult
+    requires param_count <= out_ordinals.length
+    requires idx <= param_count
+    terminates by param_count - idx
+{
+    match idx < param_count {
+        false -> FillOrdinalsResult { status: ENTRY_STATUS_OK, count: param_count },
+        true -> {
+            match idx <= 4294967295u64 {
+                false -> FillOrdinalsResult { status: ENTRY_STATUS_ORDINAL_OVERFLOW, count: idx },
+                true -> {
+                    out_ordinals[idx] = idx as u32;
+                    fill_worker_ordinals_step(param_count, idx + 1u64, out_ordinals)
+                }
+            }
+        }
+    }
+}
+
+// Builds sequential 0..param_count inbound ordinals for a prepared fixed worker.
+public machine fill_fixed_worker_ordinals(
+    param_count: u64,
+    out_ordinals: @mutable [u32]
+) -> FillOrdinalsResult {
+    match param_count <= out_ordinals.length {
+        false -> FillOrdinalsResult { status: ENTRY_STATUS_ORDINAL_OVERFLOW, count: 0u64 },
+        true -> fill_worker_ordinals_step(param_count, 0u64, out_ordinals)
+    }
+}
