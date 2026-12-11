@@ -26,6 +26,7 @@ use {omega_interpreter}/psi_host.omg as phost;
 use {omega_package_manager}/package_key.omg as pkey;
 use cli/standalone.omg as cli;
 use cli/standalone_core.omg as sa_cor;
+use cli/standalone_build.omg as sa_bld;
 use cli/build_checks.omg as bchk;
 use cli/executable_output.omg;
 use cli/stream_code.omg;
@@ -1274,6 +1275,30 @@ public machine load_build_policies_leaf(
             };
             match !is_non_terminal {
                 true -> {
+                    let target_index: u64 = active_target as u64;
+                    match rc == 0 && target_index < 16 && (cfg.hosted_entry_targets & |sa_cor|::target_bit16(active_target)) != 0 {
+                        true -> {
+                            let alias_length: u64 = cfg.target_entry_alias_len[target_index];
+                            let use_index: u64 = match alias_length > 0 {
+                                true -> |sa_cor|::pol_find_use_by_alias(bsrc, cfg, cfg.target_entry_alias_start[target_index], alias_length, 0),
+                                _ -> 16
+                            };
+                            pol.prov.entry_decl = find_hosted_entry(
+                                bsrc,
+                                cfg,
+                                prog_src,
+                                prog,
+                                alias_length,
+                                use_index,
+                                cfg.target_entry_start[target_index],
+                                cfg.target_entry_len[target_index],
+                                1,
+                                0
+                            );
+                        },
+                        _ -> {
+                        }
+                    };
                     pol.prov.admitted_unsafe_mask = pol.prov.admitted_unsafe_mask | step_prov.admitted_unsafe_mask;
                     pol.unqual_unsafe_mask = pol.unqual_unsafe_mask | |cli|::cli_cfg_unqual_unsafe_mask(cfg);
                     pol.excl_svc_mask = step_svc_mask;
@@ -1413,6 +1438,53 @@ public machine load_build_policies_leaf(
     }
 }
 
+machine find_hosted_entry(
+    build_source: @[u8],
+    config: @|sa_cor|::BuildConfig,
+    source: @[u8],
+    program: @|pops|::ProgramArena,
+    alias_length: u64,
+    use_index: u64,
+    name_start: u64,
+    name_length: u64,
+    declaration_index: u64,
+    selected: u64
+) -> u64
+    terminates?
+{
+    transition declaration_index <= program.decl_count && declaration_index < |arena|::MAX_DECLS {
+        true -> {
+            let declaration: |ptab|::Decl = program.decls[declaration_index];
+            let matches: bool = declaration.kind == |arena|::DECL_MACHINE && declaration.parent_decl == 0 && |sa_cor|::spans_eq2(
+                build_source,
+                name_start,
+                name_length,
+                source,
+                declaration.name_start,
+                declaration.name_len
+            ) && |sa_bld|::pol_decl_in_ref_scope(build_source, config, alias_length, use_index, source, program, declaration.file_id);
+            transition {
+                matches && selected > 0 -> 0,
+                matches ->
+                    find_hosted_entry(
+                        build_source,
+                        config,
+                        source,
+                        program,
+                        alias_length,
+                        use_index,
+                        name_start,
+                        name_length,
+                        declaration_index + 1,
+                        declaration_index
+                    ),
+                _ -> find_hosted_entry(build_source, config, source, program, alias_length, use_index, name_start, name_length, declaration_index + 1, selected)
+            }
+        },
+        _ -> selected
+    }
+}
+
 public machine os_handle_check_loaded(
     path: @[u8],
     src: @[u8],
@@ -1437,8 +1509,17 @@ public machine os_handle_check_loaded(
         @mutable ep_cnt,
         @mutable ep_pos
     );
-    transition !entry_ok {
-        true -> report_entry_params_err(path, src, entry_name_s, entry_name_l, ep_cnt, ep_pos),
+    let checked_entry: u64 = pol.prov.entry_decl;
+    let hosted_params: u64 = match checked_entry > 0 && checked_entry < |arena|::MAX_DECLS && prog.decls[checked_entry].file_id == entry_fid {
+        true -> prog.decls[checked_entry].param_count,
+        _ -> 0
+    };
+    transition {
+        !entry_ok -> report_entry_params_err(path, src, entry_name_s, entry_name_l, ep_cnt, ep_pos),
+        hosted_params > 0 && checked_entry < |arena|::MAX_DECLS -> {
+            let declaration: |ptab|::Decl = prog.decls[checked_entry];
+            report_entry_params_err(path, src, declaration.name_start, declaration.name_len, hosted_params, declaration.name_start)
+        },
         _ -> {
             let ok: bool = run_pass3_leaf(path, src, entry_fid, entry_name_s, entry_name_l, pol, ts, prog);
             match ok {
