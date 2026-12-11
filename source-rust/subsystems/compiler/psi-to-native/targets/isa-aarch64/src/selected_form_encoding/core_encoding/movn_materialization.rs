@@ -43,6 +43,6 @@ pub(crate) fn canonical_materialization_words(register: u8, value: u64) -> ([u32
 }
 
 pub(crate) fn append_canonical_materialization(words: &mut Vec<u32>, register: u8, value: u64) {
-    let (buf, len) = canonical_materialization_words(register, value);
-    words.extend_from_slice(&buf[..len]);
+    let (materialization_words, word_count) = canonical_materialization_words(register, value);
+    words.extend_from_slice(&materialization_words[..word_count]);
 }
