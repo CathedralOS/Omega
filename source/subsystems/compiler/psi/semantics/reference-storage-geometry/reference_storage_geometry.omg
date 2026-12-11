@@ -1,0 +1,980 @@
+// Reference storage geometry, byte-window coverage, authored field extents,
+// contiguous sum-byte initialization, and O(V+E) symbolic-layout detection.
+// Mirrors source-rust/subsystems/compiler/psi/semantics/src/references/reference_storage_geometry.rs.
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public const STORAGE_DIRECT: u64 = 0u64;
+public const STORAGE_SCALAR: u64 = 1u64;
+public const STORAGE_REPEATED: u64 = 2u64;
+public const STORAGE_FRAGMENTED: u64 = 3u64;
+
+public const TYPE_CONCRETE_LEAF: u64 = 0u64;
+public const TYPE_SYMBOLIC_LEAF: u64 = 1u64;
+public const TYPE_DESCRIPTOR_CARRIER: u64 = 2u64;
+public const TYPE_FIXED_ARRAY: u64 = 3u64;
+public const TYPE_PACKED_RECORD: u64 = 4u64;
+public const TYPE_SUM: u64 = 5u64;
+
+public const EXTENT_OK: u64 = 0u64;
+public const EXTENT_FRAGMENTED_OK: u64 = 1u64;
+public const EXTENT_ERR_BAD_REPEATED: u64 = 2u64;
+public const EXTENT_ERR_OVERFLOW: u64 = 3u64;
+public const EXTENT_ERR_EXCEEDS_RECORD: u64 = 4u64;
+
+public const GEOM_OK: u64 = 0u64;
+public const GEOM_ERR_MISSING: u64 = 1u64;
+public const GEOM_ERR_RECURSIVE: u64 = 2u64;
+public const GEOM_ERR_OVERFLOW: u64 = 3u64;
+public const GEOM_ERR_UNRESOLVED: u64 = 4u64;
+
+public data U64Option [copy] {
+    valid: bool;
+    value: u64;
+}
+
+public data ReferenceByteWindow [copy] {
+    extent: u64;
+    target_size: u64;
+    target_alignment: u64;
+    start_residue: u64;
+}
+
+public data ByteSpanRow [copy] {
+    start: u64;
+    end: u64;
+}
+
+public data CaseSpanSliceRow [copy] {
+    span_start: u64;
+    span_len: u64;
+}
+
+public data AuthoredExtentResult [copy] {
+    status: u64;
+    byte_offset: u64;
+    byte_extent: u64;
+}
+
+public data TypeNodeRow [copy] {
+    kind: u64;
+    // Fixed scalar/carrier size & alignment for leaf/carrier nodes.
+    leaf_size: u64;
+    leaf_align: u64;
+    // For FixedArray: element node index, length, and whether length is symbolic parameter.
+    element_node: u64;
+    array_length: u64;
+    symbolic_length: bool;
+    // For PackedRecord / Sum: range of child field edges.
+    edge_start: u64;
+    edge_len: u64;
+}
+
+public data TypeEdgeRow [copy] {
+    child_node: u64;
+    is_erased: bool;
+    is_symbolic_scalar: bool;
+}
+
+public data GeometryResult [copy] {
+    status: u64;
+    byte_size: u64;
+    byte_alignment: u64;
+}
+
+public machine is_power_of_two(
+    x: u64
+) -> bool {
+    x > 0u64 && (x & (x - 1u64)) == 0u64
+}
+
+machine max_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a >= b {
+        true -> a,
+        false -> b
+    }
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> U64Option {
+    match a <= U64_MAX - b {
+        true -> U64Option { valid: true, value: a + b },
+        false -> U64Option { valid: false, value: 0u64 }
+    }
+}
+
+// Linear-proof checked multiplication via binary doubling (64 steps max).
+machine checked_mul_loop(
+    a: u64,
+    b: u64,
+    acc: u64,
+    fuel: u64
+) -> U64Option
+    terminates by fuel
+{
+    match b == 0u64 {
+        true -> U64Option { valid: true, value: acc },
+        false ->
+            match fuel == 0u64 {
+                true -> U64Option { valid: false, value: 0u64 },
+                false -> {
+                    let next_acc: U64Option = match (b & 1u64) != 0u64 {
+                        true -> checked_add_u64(acc, a),
+                        false -> U64Option { valid: true, value: acc }
+                    };
+                    match next_acc.valid {
+                        false -> U64Option { valid: false, value: 0u64 },
+                        true -> {
+                            let half_b: u64 = b / 2u64;
+                            match half_b == 0u64 {
+                                true -> next_acc,
+                                false -> {
+                                    let doubled: U64Option = checked_add_u64(a, a);
+                                    match doubled.valid {
+                                        false -> U64Option { valid: false, value: 0u64 },
+                                        true -> checked_mul_loop(doubled.value, half_b, next_acc.value, fuel - 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+machine checked_mul_u64(
+    a: u64,
+    b: u64
+) -> U64Option {
+    checked_mul_loop(a, b, 0u64, 65u64)
+}
+
+public machine align_up(
+    offset: u64,
+    alignment: u64
+) -> U64Option {
+    match alignment == 0u64 {
+        true -> U64Option { valid: false, value: 0u64 },
+        false -> {
+            let bump: u64 = alignment - 1u64;
+            let added: U64Option = checked_add_u64(offset, bump);
+            match added.valid {
+                false -> U64Option { valid: false, value: 0u64 },
+                true -> {
+                    let q: u64 = added.value / alignment;
+                    checked_mul_u64(q, alignment)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors ReferenceStorageRegion::alignment_at: largest power-of-two <= base_alignment dividing byte_offset.
+machine align_at_loop(
+    byte_offset: u64,
+    candidate: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    match fuel == 0u64 || candidate <= 1u64 {
+        true -> 1u64,
+        false ->
+            match byte_offset % candidate == 0u64 {
+                true -> candidate,
+                false -> align_at_loop(byte_offset, candidate / 2u64, fuel - 1u64)
+            }
+    }
+}
+
+public machine region_alignment_at(
+    byte_offset: u64,
+    base_alignment: u64
+) -> U64Option {
+    match is_power_of_two(base_alignment) {
+        false -> U64Option { valid: false, value: 0u64 },
+        true -> U64Option {
+                valid: true,
+                value: align_at_loop(byte_offset, base_alignment, 64u64)
+            }
+    }
+}
+
+public machine byte_window_covers(
+    outer: ReferenceByteWindow,
+    proved: ReferenceByteWindow
+) -> bool {
+    match outer.target_alignment > 0u64 {
+        false -> false,
+        true ->
+            outer.extent >= proved.extent && outer.target_size == proved.target_size && is_power_of_two(outer.target_alignment) && is_power_of_two(proved.target_alignment)
+                && proved.target_alignment >= outer.target_alignment && proved.start_residue % outer.target_alignment == outer.start_residue
+    }
+}
+
+public machine byte_window_accepts(
+    win: ReferenceByteWindow,
+    start: u64,
+    end: u64
+) -> bool {
+    end <= win.extent && end >= start && end - start == win.target_size && win.target_alignment > 0u64 && start % win.target_alignment == win.start_residue
+}
+
+public machine carrier_geometry_valid(
+    size: u64,
+    alignment: u64
+) -> bool {
+    match alignment > 0u64 {
+        false -> false,
+        true -> size > 0u64 && is_power_of_two(alignment) && size % alignment == 0u64
+    }
+}
+
+public machine authored_field_extent(
+    storage_kind: u64,
+    byte_offset: u64,
+    declared_extent: u64,
+    element_size: u64,
+    element_align: u64,
+    element_stride: u64,
+    array_length: u64,
+    record_size: u64
+) -> AuthoredExtentResult {
+    match storage_kind == STORAGE_FRAGMENTED {
+        true -> AuthoredExtentResult {
+                status: EXTENT_FRAGMENTED_OK,
+                byte_offset: 0u64,
+                byte_extent: 0u64
+            },
+        false -> {
+            let ext_opt: U64Option = match storage_kind == STORAGE_REPEATED {
+                true ->
+                    match element_align == 0u64 || element_stride < element_size || element_stride % element_align != 0u64 || byte_offset % element_align != 0u64 {
+                        true -> U64Option { valid: false, value: EXTENT_ERR_BAD_REPEATED },
+                        false -> {
+                            let mul: U64Option = checked_mul_u64(array_length, element_stride);
+                            match mul.valid {
+                                true -> mul,
+                                false -> U64Option { valid: false, value: EXTENT_ERR_OVERFLOW }
+                            }
+                        }
+                    },
+                false -> U64Option { valid: true, value: declared_extent }
+            };
+            match ext_opt.valid {
+                false -> AuthoredExtentResult { status: ext_opt.value, byte_offset: 0u64, byte_extent: 0u64 },
+                true -> {
+                    let end_opt: U64Option = checked_add_u64(byte_offset, ext_opt.value);
+                    match end_opt.valid && end_opt.value <= record_size {
+                        false -> AuthoredExtentResult {
+                                status: EXTENT_ERR_EXCEEDS_RECORD,
+                                byte_offset: 0u64,
+                                byte_extent: 0u64
+                            },
+                        true -> AuthoredExtentResult {
+                                status: EXTENT_OK,
+                                byte_offset: byte_offset,
+                                byte_extent: ext_opt.value
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// --- Contiguous sum-byte initialization check (reusing one scratch buffer) ---
+
+machine span_less(
+    a: ByteSpanRow,
+    b: ByteSpanRow
+) -> bool {
+    a.start < b.start || (a.start == b.start && a.end < b.end)
+}
+
+machine insert_span_down(
+    buf: @mutable [ByteSpanRow],
+    pos: u64
+)
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+        },
+        false -> {
+            let prev_idx: u64 = pos - 1u64;
+            let cur: ByteSpanRow = buf[pos];
+            let prev: ByteSpanRow = buf[prev_idx];
+            match span_less(cur, prev) {
+                false -> {
+                },
+                true -> {
+                    buf[pos] = prev;
+                    buf[prev_idx] = cur;
+                    insert_span_down(buf, prev_idx)
+                }
+            }
+        }
+    }
+}
+
+machine sort_spans_loop(
+    buf: @mutable [ByteSpanRow],
+    idx: u64,
+    count: u64
+)
+    requires idx <= count && count <= buf.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {
+        },
+        true -> {
+            insert_span_down(buf, idx);
+            sort_spans_loop(buf, idx + 1u64, count)
+        }
+    }
+}
+
+machine copy_spans_range(
+    src: @[ByteSpanRow],
+    src_idx: u64,
+    src_end: u64,
+    dst: @mutable [ByteSpanRow],
+    dst_idx: u64
+) -> U64Option
+    requires src_idx <= src_end && src_end <= src.length && dst_idx <= dst.length
+    terminates by src_end - src_idx
+{
+    match src_idx < src_end {
+        false -> U64Option { valid: true, value: dst_idx },
+        true ->
+            match dst_idx < dst.length {
+                false -> U64Option { valid: false, value: 0u64 },
+                true -> {
+                    dst[dst_idx] = src[src_idx];
+                    copy_spans_range(src, src_idx + 1u64, src_end, dst, dst_idx + 1u64)
+                }
+            }
+    }
+}
+
+machine check_contiguous_spans_loop(
+    spans: @[ByteSpanRow],
+    idx: u64,
+    count: u64,
+    cursor: u64,
+    target_size: u64
+) -> bool
+    requires idx <= count && count <= spans.length
+    terminates by count - idx
+{
+    match idx < count {
+        false -> cursor == target_size,
+        true -> {
+            let sp: ByteSpanRow = spans[idx];
+            match sp.start == cursor && sp.end >= sp.start {
+                false -> false,
+                true -> check_contiguous_spans_loop(spans, idx + 1u64, count, sp.end, target_size)
+            }
+        }
+    }
+}
+
+machine sum_cases_initialized_loop(
+    storage_size: u64,
+    shared_spans: @[ByteSpanRow],
+    case_spans: @[ByteSpanRow],
+    cases: @[CaseSpanSliceRow],
+    case_idx: u64,
+    scratch: @mutable [ByteSpanRow]
+) -> bool
+    requires case_idx <= cases.length
+    terminates by cases.length - case_idx
+{
+    match case_idx < cases.length {
+        false -> true,
+        true -> {
+            let c: CaseSpanSliceRow = cases[case_idx];
+            let c_start: u64 = c.span_start;
+            let c_len: u64 = c.span_len;
+            match c_start <= case_spans.length && c_len <= case_spans.length - c_start {
+                false -> false,
+                true -> {
+                    let after_shared: U64Option = copy_spans_range(shared_spans, 0u64, shared_spans.length, scratch, 0u64);
+                    match after_shared.valid && after_shared.value <= scratch.length {
+                        false -> false,
+                        true -> {
+                            let after_case: U64Option = copy_spans_range(case_spans, c_start, c_start + c_len, scratch, after_shared.value);
+                            match after_case.valid && after_case.value <= scratch.length {
+                                false -> false,
+                                true -> {
+                                    sort_spans_loop(scratch, 0u64, after_case.value);
+                                    match check_contiguous_spans_loop(@scratch[..], 0u64, after_case.value, 0u64, storage_size) {
+                                        false -> false,
+                                        true -> sum_cases_initialized_loop(storage_size, shared_spans, case_spans, cases, case_idx + 1u64, scratch)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine sum_bytes_are_initialized(
+    storage_size: u64,
+    shared_spans: @[ByteSpanRow],
+    case_spans: @[ByteSpanRow],
+    cases: @[CaseSpanSliceRow],
+    scratch: @mutable [ByteSpanRow]
+) -> bool {
+    sum_cases_initialized_loop(storage_size, shared_spans, case_spans, cases, 0u64, scratch)
+}
+
+// --- Iterative O(V+E) symbolic-layout DAG walk (layout_is_symbolic_indexed) ---
+
+machine clear_u64_loop(
+    buf: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+// state: 0 = unvisited, 1 = active, 2 = verified concrete.
+machine symbolic_dfs_loop(
+    nodes: @[TypeNodeRow],
+    edges: @[TypeEdgeRow],
+    state: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    stack_len: u64,
+    fuel: u64
+) -> bool
+    requires stack_node.length == stack_cursor.length && stack_len <= stack_node.length
+    terminates by fuel
+{
+    match stack_len == 0u64 {
+        true -> false,
+        false ->
+            match fuel == 0u64 {
+                true -> true,
+                false -> {
+                    let top: u64 = stack_len - 1u64;
+                    let cur: u64 = stack_node[top];
+                    let cursor: u64 = stack_cursor[top];
+                    match cur < nodes.length && cur < state.length {
+                        false -> true,
+                        true -> {
+                            let node: TypeNodeRow = nodes[cur];
+                            match node.kind {
+                                0u64 -> {
+                                    state [cur] = 2u64;
+                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, fuel - 1u64)
+                                },
+                                1u64 -> true,
+                                2u64 -> {
+                                    state [cur] = 2u64;
+                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, fuel - 1u64)
+                                },
+                                3u64 ->
+                                    match node.symbolic_length {
+                                        true -> true,
+                                        false ->
+                                            match cursor > 0u64 {
+                                                true -> {
+                                                    state [cur] = 2u64;
+                                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, fuel - 1u64)
+                                                },
+                                                false -> {
+                                                    stack_cursor[top] = 1u64;
+                                                    let child: u64 = node.element_node;
+                                                    match child < nodes.length && child < state.length {
+                                                        false -> true,
+                                                        true ->
+                                                            match state [child] == 0u64 {
+                                                                false ->
+                                                                    symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, stack_len, fuel - 1u64),
+                                                                true ->
+                                                                    match stack_len < stack_node.length {
+                                                                        false -> true,
+                                                                        true -> {
+                                                                            state [child] = 1u64;
+                                                                            stack_node[stack_len] = child;
+                                                                            stack_cursor[stack_len] = 0u64;
+                                                                            symbolic_dfs_loop(
+                                                                                nodes,
+                                                                                edges,
+                                                                                state,
+                                                                                stack_node,
+                                                                                stack_cursor,
+                                                                                stack_len + 1u64,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    },
+                                _ ->
+                                    match cursor >= node.edge_len {
+                                        true -> {
+                                            state [cur] = 2u64;
+                                            symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, top, fuel - 1u64)
+                                        },
+                                        false ->
+                                            match node.edge_start <= edges.length && cursor < edges.length - node.edge_start {
+                                                false -> true,
+                                                true -> {
+                                                    let edge: TypeEdgeRow = edges[node.edge_start + cursor];
+                                                    stack_cursor[top] = cursor + 1u64;
+                                                    match edge.is_erased {
+                                                        true -> symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, stack_len, fuel - 1u64),
+                                                        false ->
+                                                            match edge.is_symbolic_scalar {
+                                                                true -> true,
+                                                                false -> {
+                                                                    let child: u64 = edge.child_node;
+                                                                    match child < nodes.length && child < state.length {
+                                                                        false -> true,
+                                                                        true ->
+                                                                            match state [child] == 0u64 {
+                                                                                false ->
+                                                                                    symbolic_dfs_loop(
+                                                                                        nodes,
+                                                                                        edges,
+                                                                                        state,
+                                                                                        stack_node,
+                                                                                        stack_cursor,
+                                                                                        stack_len,
+                                                                                        fuel - 1u64
+                                                                                    ),
+                                                                                true ->
+                                                                                    match stack_len < stack_node.length {
+                                                                                        false -> true,
+                                                                                        true -> {
+                                                                                            state [child] = 1u64;
+                                                                                            stack_node[stack_len] = child;
+                                                                                            stack_cursor[stack_len] = 0u64;
+                                                                                            symbolic_dfs_loop(
+                                                                                                nodes,
+                                                                                                edges,
+                                                                                                state,
+                                                                                                stack_node,
+                                                                                                stack_cursor,
+                                                                                                stack_len + 1u64,
+                                                                                                fuel - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine layout_is_symbolic(
+    nodes: @[TypeNodeRow],
+    edges: @[TypeEdgeRow],
+    root: u64,
+    state: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    fuel: u64
+) -> bool
+    requires stack_node.length == stack_cursor.length
+{
+    match root < nodes.length && root < state.length && stack_node.length > 0u64 {
+        false -> true,
+        true -> {
+            clear_u64_loop(state, 0u64);
+            state [root] = 1u64;
+            stack_node[0u64] = root;
+            stack_cursor[0u64] = 0u64;
+            symbolic_dfs_loop(nodes, edges, state, stack_node, stack_cursor, 1u64, fuel)
+        }
+    }
+}
+
+// --- Iterative postorder packed record & fixed-array geometry ---
+
+machine packed_fields_finish_loop(
+    edges: @[TypeEdgeRow],
+    idx: u64,
+    end: u64,
+    node_size: @[u64],
+    node_align: @[u64],
+    cur_size: u64,
+    cur_align: u64
+) -> GeometryResult
+    requires idx <= end && end <= edges.length && node_size.length == node_align.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> {
+            let final_size: U64Option = align_up(cur_size, cur_align);
+            match final_size.valid {
+                false -> GeometryResult {
+                        status: GEOM_ERR_OVERFLOW,
+                        byte_size: 0u64,
+                        byte_alignment: 0u64
+                    },
+                true -> GeometryResult {
+                        status: GEOM_OK,
+                        byte_size: final_size.value,
+                        byte_alignment: cur_align
+                    }
+            }
+        },
+        true -> {
+            let edge: TypeEdgeRow = edges[idx];
+            match edge.is_erased {
+                true -> packed_fields_finish_loop(edges, idx + 1u64, end, node_size, node_align, cur_size, cur_align),
+                false ->
+                    match edge.child_node < node_size.length {
+                        false -> GeometryResult {
+                                status: GEOM_ERR_MISSING,
+                                byte_size: 0u64,
+                                byte_alignment: 0u64
+                            },
+                        true -> {
+                            let c_size: u64 = node_size[edge.child_node];
+                            let c_align: u64 = node_align[edge.child_node];
+                            let placed: U64Option = align_up(cur_size, c_align);
+                            match placed.valid {
+                                false -> GeometryResult {
+                                        status: GEOM_ERR_OVERFLOW,
+                                        byte_size: 0u64,
+                                        byte_alignment: 0u64
+                                    },
+                                true -> {
+                                    let next_size: U64Option = checked_add_u64(placed.value, c_size);
+                                    match next_size.valid {
+                                        false -> GeometryResult {
+                                                status: GEOM_ERR_OVERFLOW,
+                                                byte_size: 0u64,
+                                                byte_alignment: 0u64
+                                            },
+                                        true ->
+                                            packed_fields_finish_loop(
+                                                edges,
+                                                idx + 1u64,
+                                                end,
+                                                node_size,
+                                                node_align,
+                                                next_size.value,
+                                                max_u64(cur_align, c_align)
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine geom_dfs_loop(
+    nodes: @[TypeNodeRow],
+    edges: @[TypeEdgeRow],
+    state: @mutable [u64],
+    node_size: @mutable [u64],
+    node_align: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    stack_len: u64,
+    fuel: u64
+) -> u64
+    requires state.length == node_size.length && state.length == node_align.length && stack_node.length == stack_cursor.length && stack_len <= stack_node.length
+    terminates by fuel
+{
+    match stack_len == 0u64 {
+        true -> GEOM_OK,
+        false ->
+            match fuel == 0u64 {
+                true -> GEOM_ERR_UNRESOLVED,
+                false -> {
+                    let top: u64 = stack_len - 1u64;
+                    let cur: u64 = stack_node[top];
+                    let cursor: u64 = stack_cursor[top];
+                    match cur < nodes.length && cur < state.length {
+                        false -> GEOM_ERR_MISSING,
+                        true -> {
+                            let node: TypeNodeRow = nodes[cur];
+                            match node.kind {
+                                0u64 -> {
+                                    node_size[cur] = node.leaf_size;
+                                    node_align[cur] = node.leaf_align;
+                                    state [cur] = 2u64;
+                                    geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, top, fuel - 1u64)
+                                },
+                                2u64 -> {
+                                    node_size[cur] = node.leaf_size;
+                                    node_align[cur] = node.leaf_align;
+                                    state [cur] = 2u64;
+                                    geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, top, fuel - 1u64)
+                                },
+                                3u64 ->
+                                    match node.symbolic_length {
+                                        true -> GEOM_ERR_UNRESOLVED,
+                                        false -> {
+                                            let child: u64 = node.element_node;
+                                            match child < nodes.length && child < state.length {
+                                                false -> GEOM_ERR_MISSING,
+                                                true ->
+                                                    match cursor == 0u64 {
+                                                        true -> {
+                                                            stack_cursor[top] = 1u64;
+                                                            let cs: u64 = state [child];
+                                                            match cs == 1u64 {
+                                                                true -> GEOM_ERR_RECURSIVE,
+                                                                false ->
+                                                                    match cs == 2u64 {
+                                                                        true ->
+                                                                            geom_dfs_loop(
+                                                                                nodes,
+                                                                                edges,
+                                                                                state,
+                                                                                node_size,
+                                                                                node_align,
+                                                                                stack_node,
+                                                                                stack_cursor,
+                                                                                stack_len,
+                                                                                fuel - 1u64
+                                                                            ),
+                                                                        false ->
+                                                                            match stack_len < stack_node.length {
+                                                                                false -> GEOM_ERR_UNRESOLVED,
+                                                                                true -> {
+                                                                                    state [child] = 1u64;
+                                                                                    stack_node[stack_len] = child;
+                                                                                    stack_cursor[stack_len] = 0u64;
+                                                                                    geom_dfs_loop(
+                                                                                        nodes,
+                                                                                        edges,
+                                                                                        state,
+                                                                                        node_size,
+                                                                                        node_align,
+                                                                                        stack_node,
+                                                                                        stack_cursor,
+                                                                                        stack_len + 1u64,
+                                                                                        fuel - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                        },
+                                                        false -> {
+                                                            let stride: U64Option = align_up(node_size[child], node_align[child]);
+                                                            match stride.valid {
+                                                                false -> GEOM_ERR_OVERFLOW,
+                                                                true -> {
+                                                                    let total: U64Option = checked_mul_u64(stride.value, node.array_length);
+                                                                    match total.valid {
+                                                                        false -> GEOM_ERR_OVERFLOW,
+                                                                        true -> {
+                                                                            node_size[cur] = total.value;
+                                                                            node_align[cur] = node_align[child];
+                                                                            state [cur] = 2u64;
+                                                                            geom_dfs_loop(
+                                                                                nodes,
+                                                                                edges,
+                                                                                state,
+                                                                                node_size,
+                                                                                node_align,
+                                                                                stack_node,
+                                                                                stack_cursor,
+                                                                                top,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                            }
+                                        }
+                                    },
+                                4u64 ->
+                                    match node.edge_start <= edges.length && node.edge_len <= edges.length - node.edge_start {
+                                        false -> GEOM_ERR_MISSING,
+                                        true ->
+                                            match cursor >= node.edge_len {
+                                                true -> {
+                                                    let finished: GeometryResult = packed_fields_finish_loop(
+                                                        edges,
+                                                        node.edge_start,
+                                                        node.edge_start + node.edge_len,
+                                                        @node_size[..],
+                                                        @node_align[..],
+                                                        0u64,
+                                                        1u64
+                                                    );
+                                                    match finished.status != GEOM_OK {
+                                                        true -> finished.status,
+                                                        false -> {
+                                                            node_size[cur] = finished.byte_size;
+                                                            node_align[cur] = finished.byte_alignment;
+                                                            state [cur] = 2u64;
+                                                            geom_dfs_loop(
+                                                                nodes,
+                                                                edges,
+                                                                state,
+                                                                node_size,
+                                                                node_align,
+                                                                stack_node,
+                                                                stack_cursor,
+                                                                top,
+                                                                fuel - 1u64
+                                                            )
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    let edge: TypeEdgeRow = edges[node.edge_start + cursor];
+                                                    stack_cursor[top] = cursor + 1u64;
+                                                    match edge.is_erased {
+                                                        true ->
+                                                            geom_dfs_loop(
+                                                                nodes,
+                                                                edges,
+                                                                state,
+                                                                node_size,
+                                                                node_align,
+                                                                stack_node,
+                                                                stack_cursor,
+                                                                stack_len,
+                                                                fuel - 1u64
+                                                            ),
+                                                        false -> {
+                                                            let child: u64 = edge.child_node;
+                                                            match child < nodes.length && child < state.length {
+                                                                false -> GEOM_ERR_MISSING,
+                                                                true -> {
+                                                                    let cs: u64 = state [child];
+                                                                    match cs == 1u64 {
+                                                                        true -> GEOM_ERR_RECURSIVE,
+                                                                        false ->
+                                                                            match cs == 2u64 {
+                                                                                true ->
+                                                                                    geom_dfs_loop(
+                                                                                        nodes,
+                                                                                        edges,
+                                                                                        state,
+                                                                                        node_size,
+                                                                                        node_align,
+                                                                                        stack_node,
+                                                                                        stack_cursor,
+                                                                                        stack_len,
+                                                                                        fuel - 1u64
+                                                                                    ),
+                                                                                false ->
+                                                                                    match stack_len < stack_node.length {
+                                                                                        false -> GEOM_ERR_UNRESOLVED,
+                                                                                        true -> {
+                                                                                            state [child] = 1u64;
+                                                                                            stack_node[stack_len] = child;
+                                                                                            stack_cursor[stack_len] = 0u64;
+                                                                                            geom_dfs_loop(
+                                                                                                nodes,
+                                                                                                edges,
+                                                                                                state,
+                                                                                                node_size,
+                                                                                                node_align,
+                                                                                                stack_node,
+                                                                                                stack_cursor,
+                                                                                                stack_len + 1u64,
+                                                                                                fuel - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                            }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    },
+                                _ -> GEOM_ERR_UNRESOLVED
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine compute_type_geometry(
+    nodes: @[TypeNodeRow],
+    edges: @[TypeEdgeRow],
+    root: u64,
+    state: @mutable [u64],
+    node_size: @mutable [u64],
+    node_align: @mutable [u64],
+    stack_node: @mutable [u64],
+    stack_cursor: @mutable [u64],
+    fuel: u64
+) -> GeometryResult
+    requires state.length == node_size.length && state.length == node_align.length && stack_node.length == stack_cursor.length
+{
+    match root < nodes.length && root < state.length && stack_node.length > 0u64 {
+        false -> GeometryResult {
+                status: GEOM_ERR_MISSING,
+                byte_size: 0u64,
+                byte_alignment: 0u64
+            },
+        true -> {
+            clear_u64_loop(state, 0u64);
+            clear_u64_loop(node_size, 0u64);
+            clear_u64_loop(node_align, 0u64);
+            state [root] = 1u64;
+            stack_node[0u64] = root;
+            stack_cursor[0u64] = 0u64;
+            let status: u64 = geom_dfs_loop(nodes, edges, state, node_size, node_align, stack_node, stack_cursor, 1u64, fuel);
+            match status == GEOM_OK {
+                true -> GeometryResult {
+                        status: GEOM_OK,
+                        byte_size: node_size[root],
+                        byte_alignment: node_align[root]
+                    },
+                false -> GeometryResult { status: status, byte_size: 0u64, byte_alignment: 0u64 }
+            }
+        }
+    }
+}

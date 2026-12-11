@@ -1,0 +1,310 @@
+use reference_storage_geometry.omg as rsg;
+
+public trait ReferenceStorageGeometryTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    transition cond {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_windows_alignment_and_extents()
+    satisfies ReferenceStorageGeometryTests::run
+    crashes? Trap
+{
+    // region_alignment_at: base 16 at offset 0 -> 16; at offset 8 -> 8; at offset 12 -> 4; non-power-of-two -> invalid.
+    let a0: |rsg|::U64Option = |rsg|::region_alignment_at(0u64, 16u64);
+    require_true(a0.valid && a0.value == 16u64);
+    let a8: |rsg|::U64Option = |rsg|::region_alignment_at(8u64, 16u64);
+    require_true(a8.valid && a8.value == 8u64);
+    let a12: |rsg|::U64Option = |rsg|::region_alignment_at(12u64, 16u64);
+    require_true(a12.valid && a12.value == 4u64);
+    let a_bad: |rsg|::U64Option = |rsg|::region_alignment_at(0u64, 6u64);
+    require_true(!a_bad.valid);
+
+    // ReferenceByteWindow covers & accepts.
+    let outer: |rsg|::ReferenceByteWindow = |rsg|::ReferenceByteWindow {
+        extent: 64u64,
+        target_size: 8u64,
+        target_alignment: 4u64,
+        start_residue: 0u64
+    };
+    let proved: |rsg|::ReferenceByteWindow = |rsg|::ReferenceByteWindow {
+        extent: 32u64,
+        target_size: 8u64,
+        target_alignment: 8u64,
+        start_residue: 4u64
+    };
+    require_true(|rsg|::byte_window_covers(outer, proved));
+    require_true(|rsg|::byte_window_accepts(proved, 4u64, 12u64));
+    require_true(!|rsg|::byte_window_accepts(proved, 8u64, 16u64));
+    require_true(!|rsg|::byte_window_accepts(proved, 28u64, 36u64));
+
+    // carrier_geometry_valid & align_up.
+    require_true(|rsg|::carrier_geometry_valid(16u64, 8u64));
+    require_true(!|rsg|::carrier_geometry_valid(12u64, 8u64));
+    let up: |rsg|::U64Option = |rsg|::align_up(9u64, 8u64);
+    require_true(up.valid && up.value == 16u64);
+
+    // authored_field_extent: Direct, Repeated valid/misaligned/exceeds, Fragmented.
+    let ext_direct: |rsg|::AuthoredExtentResult = |rsg|::authored_field_extent(|rsg|::STORAGE_DIRECT, 8u64, 8u64, 0u64, 0u64, 0u64, 0u64, 16u64);
+    require_true(ext_direct.status == |rsg|::EXTENT_OK && ext_direct.byte_offset == 8u64 && ext_direct.byte_extent == 8u64);
+
+    let ext_rep_ok: |rsg|::AuthoredExtentResult = |rsg|::authored_field_extent(|rsg|::STORAGE_REPEATED, 4u64, 0u64, 4u64, 4u64, 8u64, 3u64, 32u64);
+    require_true(ext_rep_ok.status == |rsg|::EXTENT_OK && ext_rep_ok.byte_extent == 24u64);
+
+    let ext_rep_misaligned: |rsg|::AuthoredExtentResult = |rsg|::authored_field_extent(|rsg|::STORAGE_REPEATED, 2u64, 0u64, 4u64, 4u64, 8u64, 3u64, 32u64);
+    require_true(ext_rep_misaligned.status == |rsg|::EXTENT_ERR_BAD_REPEATED);
+
+    let ext_exceeds: |rsg|::AuthoredExtentResult = |rsg|::authored_field_extent(|rsg|::STORAGE_REPEATED, 16u64, 0u64, 4u64, 4u64, 8u64, 3u64, 32u64);
+    require_true(ext_exceeds.status == |rsg|::EXTENT_ERR_EXCEEDS_RECORD);
+
+    let ext_frag: |rsg|::AuthoredExtentResult = |rsg|::authored_field_extent(|rsg|::STORAGE_FRAGMENTED, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 16u64);
+    require_true(ext_frag.status == |rsg|::EXTENT_FRAGMENTED_OK);
+}
+
+public machine test_sum_init_symbolic_and_geometry()
+    satisfies ReferenceStorageGeometryTests::run
+    crashes? Trap
+{
+    // Sum bytes initialized: 12-byte sum, shared tag [0,4), case 0 has [4,8) + [8,12), case 1 has [4,12).
+    let shared: [|rsg|::ByteSpanRow; 1] = [|rsg|::ByteSpanRow { start: 0u64, end: 4u64 }];
+    let case_spans_ok: [|rsg|::ByteSpanRow; 3] = [
+        |rsg|::ByteSpanRow { start: 8u64, end: 12u64 },
+        |rsg|::ByteSpanRow { start: 4u64, end: 8u64 },
+        |rsg|::ByteSpanRow { start: 4u64, end: 12u64 }
+    ];
+    let cases: [|rsg|::CaseSpanSliceRow; 2] = [
+        |rsg|::CaseSpanSliceRow { span_start: 0u64, span_len: 2u64 },
+        |rsg|::CaseSpanSliceRow { span_start: 2u64, span_len: 1u64 }
+    ];
+    mutable scratch: [|rsg|::ByteSpanRow; 8] = [
+        |rsg|::ByteSpanRow { start: 0u64, end: 0u64 },
+        |rsg|::ByteSpanRow { start: 0u64, end: 0u64 },
+        |rsg|::ByteSpanRow { start: 0u64, end: 0u64 },
+        |rsg|::ByteSpanRow { start: 0u64, end: 0u64 },
+        |rsg|::ByteSpanRow { start: 0u64, end: 0u64 },
+        |rsg|::ByteSpanRow { start: 0u64, end: 0u64 },
+        |rsg|::ByteSpanRow { start: 0u64, end: 0u64 },
+        |rsg|::ByteSpanRow { start: 0u64, end: 0u64 }
+    ];
+    require_true(|rsg|::sum_bytes_are_initialized(12u64, @shared[..], @case_spans_ok[..], @cases[..], @mutable scratch[..]));
+
+    // Gap at [4,8) in case 1 -> false.
+    let case_spans_gap: [|rsg|::ByteSpanRow; 3] = [
+        |rsg|::ByteSpanRow { start: 8u64, end: 12u64 },
+        |rsg|::ByteSpanRow { start: 4u64, end: 8u64 },
+        |rsg|::ByteSpanRow { start: 8u64, end: 12u64 }
+    ];
+    require_true(!|rsg|::sum_bytes_are_initialized(12u64, @shared[..], @case_spans_gap[..], @cases[..], @mutable scratch[..]));
+
+    // Type graph:
+    // 0: u8 (1, 1)
+    // 1: u64 (8, 8)
+    // 2: PackedRecord { u8, u64 } -> size 16, align 8
+    // 3: FixedArray [Record2; 3] -> size 48, align 8
+    // 4: SymbolicLeaf (type param)
+    // 5: PackedRecord { Record2, erased SymbolicLeaf } -> concrete!
+    // 6: PackedRecord { Record2, live SymbolicLeaf } -> symbolic!
+    // 7: Recursive PackedRecord { self } -> GEOM_ERR_RECURSIVE
+    let nodes: [|rsg|::TypeNodeRow; 8] = [
+        |rsg|::TypeNodeRow {
+            kind: |rsg|::TYPE_CONCRETE_LEAF,
+            leaf_size: 1u64,
+            leaf_align: 1u64,
+            element_node: 0u64,
+            array_length: 0u64,
+            symbolic_length: false,
+            edge_start: 0u64,
+            edge_len: 0u64
+        },
+        |rsg|::TypeNodeRow {
+            kind: |rsg|::TYPE_CONCRETE_LEAF,
+            leaf_size: 8u64,
+            leaf_align: 8u64,
+            element_node: 0u64,
+            array_length: 0u64,
+            symbolic_length: false,
+            edge_start: 0u64,
+            edge_len: 0u64
+        },
+        |rsg|::TypeNodeRow {
+            kind: |rsg|::TYPE_PACKED_RECORD,
+            leaf_size: 0u64,
+            leaf_align: 0u64,
+            element_node: 0u64,
+            array_length: 0u64,
+            symbolic_length: false,
+            edge_start: 0u64,
+            edge_len: 2u64
+        },
+        |rsg|::TypeNodeRow {
+            kind: |rsg|::TYPE_FIXED_ARRAY,
+            leaf_size: 0u64,
+            leaf_align: 0u64,
+            element_node: 2u64,
+            array_length: 3u64,
+            symbolic_length: false,
+            edge_start: 0u64,
+            edge_len: 0u64
+        },
+        |rsg|::TypeNodeRow {
+            kind: |rsg|::TYPE_SYMBOLIC_LEAF,
+            leaf_size: 0u64,
+            leaf_align: 0u64,
+            element_node: 0u64,
+            array_length: 0u64,
+            symbolic_length: false,
+            edge_start: 0u64,
+            edge_len: 0u64
+        },
+        |rsg|::TypeNodeRow {
+            kind: |rsg|::TYPE_PACKED_RECORD,
+            leaf_size: 0u64,
+            leaf_align: 0u64,
+            element_node: 0u64,
+            array_length: 0u64,
+            symbolic_length: false,
+            edge_start: 2u64,
+            edge_len: 2u64
+        },
+        |rsg|::TypeNodeRow {
+            kind: |rsg|::TYPE_PACKED_RECORD,
+            leaf_size: 0u64,
+            leaf_align: 0u64,
+            element_node: 0u64,
+            array_length: 0u64,
+            symbolic_length: false,
+            edge_start: 4u64,
+            edge_len: 2u64
+        },
+        |rsg|::TypeNodeRow {
+            kind: |rsg|::TYPE_PACKED_RECORD,
+            leaf_size: 0u64,
+            leaf_align: 0u64,
+            element_node: 0u64,
+            array_length: 0u64,
+            symbolic_length: false,
+            edge_start: 6u64,
+            edge_len: 1u64
+        }
+    ];
+    let edges: [|rsg|::TypeEdgeRow; 7] = [
+        |rsg|::TypeEdgeRow {
+            child_node: 0u64,
+            is_erased: false,
+            is_symbolic_scalar: false
+        },
+        |rsg|::TypeEdgeRow {
+            child_node: 1u64,
+            is_erased: false,
+            is_symbolic_scalar: false
+        },
+        |rsg|::TypeEdgeRow {
+            child_node: 2u64,
+            is_erased: false,
+            is_symbolic_scalar: false
+        },
+        |rsg|::TypeEdgeRow { child_node: 4u64, is_erased: true, is_symbolic_scalar: false },
+        |rsg|::TypeEdgeRow {
+            child_node: 2u64,
+            is_erased: false,
+            is_symbolic_scalar: false
+        },
+        |rsg|::TypeEdgeRow {
+            child_node: 4u64,
+            is_erased: false,
+            is_symbolic_scalar: false
+        },
+        |rsg|::TypeEdgeRow {
+            child_node: 7u64,
+            is_erased: false,
+            is_symbolic_scalar: false
+        }
+    ];
+    mutable state: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable node_size: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable node_align: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable stack_node: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    mutable stack_cursor: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+
+    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 3u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..], 64u64));
+    require_true(!|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 5u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..], 64u64));
+    require_true(|rsg|::layout_is_symbolic(@nodes[..], @edges[..], 6u64, @mutable state [..], @mutable stack_node[..], @mutable stack_cursor[..], 64u64));
+
+    let g3: |rsg|::GeometryResult = |rsg|::compute_type_geometry(
+        @nodes[..],
+        @edges[..],
+        3u64,
+        @mutable state [..],
+        @mutable node_size[..],
+        @mutable node_align[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..],
+        64u64
+    );
+    require_true(g3.status == |rsg|::GEOM_OK && g3.byte_size == 48u64 && g3.byte_alignment == 8u64);
+
+    let g7: |rsg|::GeometryResult = |rsg|::compute_type_geometry(
+        @nodes[..],
+        @edges[..],
+        7u64,
+        @mutable state [..],
+        @mutable node_size[..],
+        @mutable node_align[..],
+        @mutable stack_node[..],
+        @mutable stack_cursor[..],
+        64u64
+    );
+    require_true(g7.status == |rsg|::GEOM_ERR_RECURSIVE);
+}

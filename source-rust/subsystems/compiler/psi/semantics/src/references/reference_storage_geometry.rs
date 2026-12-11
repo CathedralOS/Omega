@@ -665,14 +665,15 @@ where
                 if byte_endpoint {
                     return true;
                 }
+                let mut target_byte_scalars: Option<bool> = None;
+                let mut is_target_byte_scalars = |types: Types| {
+                    *target_byte_scalars.get_or_insert_with(|| {
+                        storage_scalars_satisfy(types, *referent, &mut Vec::new(), &is_byte_scalar)
+                    })
+                };
                 let readable_bytes = source != *referent
                     && matches!(access, terminal_psi::reading_borrow_pair_pattern!())
-                    && storage_scalars_satisfy(
-                        self.types.clone(),
-                        *referent,
-                        &mut Vec::new(),
-                        &is_byte_scalar,
-                    );
+                    && is_target_byte_scalars(self.types.clone());
                 let coverage = if readable_bytes {
                     self.fragmented_record_bytes_are_initialized(source)
                 } else {
@@ -697,12 +698,7 @@ where
                         || (source_layout.0 == target_layout.0
                             && target_layout.1 != 0
                             && source_layout.1.is_multiple_of(target_layout.1)
-                            && storage_scalars_satisfy(
-                                self.types.clone(),
-                                *referent,
-                                &mut Vec::new(),
-                                &is_byte_scalar,
-                            )))
+                            && is_target_byte_scalars(self.types.clone())))
                 {
                     return true;
                 }
@@ -740,28 +736,35 @@ where
             let layout = crate::representation_element_layout(self.types.clone(), child)?;
             layout.is_tightly_tiled().then_some(layout.size)
         };
-        let spans = |fields: &[StructuralFieldDeclaration], offsets: &[u64]| {
+        let append_spans = |fields: &[StructuralFieldDeclaration],
+                            offsets: &[u64],
+                            out: &mut Vec<(u64, u64)>|
+         -> Option<()> {
             let mut live = fields.iter().filter(|field| !field.relevance.is_erased());
-            let mut regions = Vec::with_capacity(offsets.len());
+            out.reserve(offsets.len());
             for offset in offsets {
-                regions.push((*offset, offset.checked_add(size_of(live.next()?)?)?));
+                out.push((*offset, offset.checked_add(size_of(live.next()?)?)?));
             }
-            live.next().is_none().then_some(regions)
+            live.next().is_none().then_some(())
         };
-        let mut shared = spans(fields, &layout.common_field_offsets)?;
+        let mut shared = Vec::with_capacity(layout.common_field_offsets.len() + 1);
+        append_spans(fields, &layout.common_field_offsets, &mut shared)?;
         shared.push((
             layout.tag_byte_offset,
             layout.tag_byte_offset.checked_add(layout.tag.byte_size)?,
         ));
+        let mut regions = Vec::with_capacity(shared.len() + 4);
         for (ordinal, case) in cases.iter().enumerate() {
-            let mut regions = shared.clone();
-            regions.extend(spans(
+            regions.clear();
+            regions.extend_from_slice(&shared);
+            append_spans(
                 &case.fields,
                 layout.case_field_offsets.get(ordinal)?,
-            )?);
+                &mut regions,
+            )?;
             regions.sort_unstable();
             let mut end = 0;
-            for (offset, next) in regions {
+            for &(offset, next) in &regions {
                 if end != offset {
                     return Some(false);
                 }
@@ -1407,39 +1410,41 @@ fn sum_layout<'types>(
             }
         };
     }
-    let mut fields = |fields: &[StructuralFieldDeclaration]| {
-        fields
-            .iter()
-            .filter(|field| !field.relevance.is_erased())
-            .map(|field| {
-                field_geometry(
-                    types.clone(),
-                    owner,
-                    field,
-                    field.storage.as_ref(),
-                    active,
-                    carriers,
-                    records,
-                    extents,
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()
+    let mut unresolved = false;
+    let mut collect_fields = |fields: &[StructuralFieldDeclaration], unresolved: &mut bool| {
+        let mut resolved = Vec::with_capacity(fields.len());
+        for field in fields.iter().filter(|field| !field.relevance.is_erased()) {
+            match field_geometry(
+                types.clone(),
+                owner,
+                field,
+                field.storage.as_ref(),
+                active,
+                carriers,
+                records,
+                extents,
+            )? {
+                Some(pair) => {
+                    if !*unresolved {
+                        resolved.push(pair);
+                    }
+                }
+                None => *unresolved = true,
+            }
+        }
+        Ok::<_, StorageGeometryError>(resolved)
     };
-    let common = fields(common_fields)?;
-    let payloads = cases
-        .iter()
-        .map(|case| fields(&case.fields))
-        .collect::<Result<Vec<_>, _>>()?;
-    let Some(common) = common.into_iter().collect::<Option<Vec<_>>>() else {
+    let common = collect_fields(common_fields, &mut unresolved)?;
+    let mut payloads = Vec::with_capacity(cases.len());
+    for case in cases {
+        let case_fields = collect_fields(&case.fields, &mut unresolved)?;
+        if !unresolved {
+            payloads.push(case_fields);
+        }
+    }
+    if unresolved {
         return Ok(None);
-    };
-    let Some(payloads) = payloads
-        .into_iter()
-        .map(|fields| fields.into_iter().collect::<Option<Vec<_>>>())
-        .collect::<Option<Vec<_>>>()
-    else {
-        return Ok(None);
-    };
+    }
     let shape = |(byte_size, byte_alignment)| layout_plans::StorageGeometry {
         byte_size,
         byte_alignment,
@@ -1902,6 +1907,14 @@ where
 /// or symbolic integer width). Pointer and view descriptors have fixed
 /// descriptor geometry independent of their pointee or element type.
 pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralTypeId) -> bool {
+    let type_index = crate::descriptor_lifetimes::StructuralTypeIndex::new(types);
+    layout_is_symbolic_indexed(&type_index, root)
+}
+
+pub(crate) fn layout_is_symbolic_indexed(
+    types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
+    root: StructuralTypeId,
+) -> bool {
     fn scalar_is_symbolic(scalar: ScalarType) -> bool {
         matches!(
             scalar,
@@ -1910,17 +1923,18 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
     }
 
     fn visit(
-        types: &[StructuralTypeDeclaration],
+        types: &crate::descriptor_lifetimes::StructuralTypeIndex<'_>,
         current: StructuralTypeId,
-        active: &mut Vec<StructuralTypeId>,
+        active: &mut arena::IdSet<StructuralTypeId>,
+        verified_concrete: &mut arena::IdSet<StructuralTypeId>,
     ) -> bool {
-        if active.contains(&current) {
+        if verified_concrete.contains(current) || !active.insert(current) {
             return false;
         }
-        let Some(declaration) = crate::structural_declaration(types.iter(), current) else {
+        let Some(declaration) = types.find(current) else {
+            active.remove(current);
             return true;
         };
-        active.push(current);
         let symbolic = match &declaration.shape {
             StructuralTypeShape::TypeParameter | StructuralTypeShape::BorrowingOpaque { .. } => {
                 true
@@ -1932,14 +1946,16 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
             | StructuralTypeShape::AtomicCell(_) => false,
             StructuralTypeShape::FixedArray { element, length } => {
                 matches!(length, terminal_psi::ArrayExtent::Parameter { .. })
-                    || visit(types, *element, active)
+                    || visit(types, *element, active, verified_concrete)
             }
             StructuralTypeShape::Record { fields, .. } => fields
                 .iter()
                 .filter(|field| !field.relevance.is_erased())
                 .any(|field| match field.field_type {
                     StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
-                    StructuralFieldType::Structural(child) => visit(types, child, active),
+                    StructuralFieldType::Structural(child) => {
+                        visit(types, child, active, verified_concrete)
+                    }
                     _ => false,
                 }),
             StructuralTypeShape::Sum { cases } => cases.iter().any(|case| {
@@ -1948,7 +1964,9 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
                     .filter(|field| !field.relevance.is_erased())
                     .any(|field| match field.field_type {
                         StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
-                        StructuralFieldType::Structural(child) => visit(types, child, active),
+                        StructuralFieldType::Structural(child) => {
+                            visit(types, child, active, verified_concrete)
+                        }
                         _ => false,
                     })
             }),
@@ -1959,7 +1977,9 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
                     .filter(|field| !field.relevance.is_erased())
                     .any(|field| match field.field_type {
                         StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
-                        StructuralFieldType::Structural(child) => visit(types, child, active),
+                        StructuralFieldType::Structural(child) => {
+                            visit(types, child, active, verified_concrete)
+                        }
                         _ => false,
                     })
                     || cases.iter().any(|case| {
@@ -1969,7 +1989,7 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
                             .any(|field| match field.field_type {
                                 StructuralFieldType::Scalar(scalar) => scalar_is_symbolic(scalar),
                                 StructuralFieldType::Structural(child) => {
-                                    visit(types, child, active)
+                                    visit(types, child, active, verified_concrete)
                                 }
                                 _ => false,
                             })
@@ -1977,11 +1997,16 @@ pub fn layout_is_symbolic(types: &[StructuralTypeDeclaration], root: StructuralT
             }
             StructuralTypeShape::Opaque => false,
         };
-        active.pop();
+        active.remove(current);
+        if !symbolic {
+            verified_concrete.insert(current);
+        }
         symbolic
     }
 
-    visit(types, root, &mut Vec::new())
+    let mut active = arena::IdSet::new();
+    let mut verified_concrete = arena::IdSet::new();
+    visit(types, root, &mut active, &mut verified_concrete)
 }
 
 #[cfg(test)]

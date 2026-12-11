@@ -1,0 +1,8 @@
+use reference_storage_geometry_test.omg as rsgtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "reference_storage_geometry" };
+    _ = builder.tests.group::<|rsgtest|::ReferenceStorageGeometryTests::run>();
+}
