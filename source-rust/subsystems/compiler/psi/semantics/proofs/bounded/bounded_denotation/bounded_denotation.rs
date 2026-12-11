@@ -9,7 +9,9 @@
 */
 
 use std::cmp::Ordering;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+#[cfg(test)]
+use std::collections::BTreeSet;
+use std::collections::{BTreeMap, HashMap};
 
 use arena::HandleKeyMap;
 use bignum::BigInt;

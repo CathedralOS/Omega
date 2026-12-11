@@ -2,8 +2,10 @@
 // Mirrors Rust tests in `source-rust/subsystems/compiler/psi/access/validated-placements/tests.rs`.
 
 use access_fields.omg as af;
+use plan.omg as pl;
 use plan_policy.omg as pp;
 use resources.omg as res;
+use validated_placements.omg as vp;
 
 public trait PsiValidatedPlacementsTests {
     machine run()
@@ -483,4 +485,91 @@ machine test_run_relocation_validation()
 
     require_true(ok_reloc == |res|::RES_OK && bad_align == |res|::RES_RELOCATION_ALIGNMENT && bad_win == |res|::RES_RELOCATION_WINDOW_MISMATCH
         && empty_ok == |res|::RES_OK);
+}
+
+// Mirrors `plan.rs` AccessPlan rule validation, snapshot roundtrip, and
+// `validated_placements.rs::validate_placement` positive/negative twins.
+machine test_access_plan_normalization_and_placement_admission()
+    satisfies PsiValidatedPlacementsTests::run
+    crashes? Trap
+    terminates?
+{
+    let fields: [|pl|::GovernedFieldRef; 3] = [
+        |pl|::GovernedFieldRef { handle: 10u32, erased: false },
+        |pl|::GovernedFieldRef { handle: 20u32, erased: true },
+        |pl|::GovernedFieldRef { handle: 30u32, erased: false }
+    ];
+    let callers_ok: [|pl|::CallerDescriptor; 2] = [
+        |pl|::CallerDescriptor { id: 1u64, has_complete_identity: true, valid_utf8: true },
+        |pl|::CallerDescriptor { id: 2u64, has_complete_identity: true, valid_utf8: true }
+    ];
+    let callers_bad: [|pl|::CallerDescriptor; 1] = [|pl|::CallerDescriptor { id: 1u64, has_complete_identity: true, valid_utf8: false }];
+    let readers_ok: [|pl|::CallerRuleRow; 2] = [
+        |pl|::CallerRuleRow { region: 1u32, callers_start: 0u64, callers_len: 1u64 },
+        |pl|::CallerRuleRow { region: 10u32, callers_start: 1u64, callers_len: 1u64 }
+    ];
+    let readers_bad_region: [|pl|::CallerRuleRow; 1] = [|pl|::CallerRuleRow { region: 99u32, callers_start: 0u64, callers_len: 1u64 }];
+    let writers_empty: [|pl|::CallerRuleRow; 0] = [];
+    let obs_ok: [|pl|::ObservationRow; 2] = [
+        |pl|::ObservationRow {
+            region: 10u32,
+            has_demand: true,
+            operations_mask: 3u16,
+            exposure: 1u8
+        },
+        |pl|::ObservationRow {
+            region: 20u32,
+            has_demand: false,
+            operations_mask: 0u16,
+            exposure: 0u8
+        }
+    ];
+    let obs_erased: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 20u32, has_demand: true, operations_mask: 1u16, exposure: 1u8 }];
+    let obs_missing: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 77u32, has_demand: false, operations_mask: 0u16, exposure: 0u8 }];
+    let obs_none_demand: [|pl|::ObservationRow; 1] = [|pl|::ObservationRow { region: 20u32, has_demand: false, operations_mask: 0u16, exposure: 0u8 }];
+
+    let plan_ok: |pl|::AccessPlanSummary = |pl|::AccessPlanSummary {
+        root_handle: 1u32,
+        has_issuance: true,
+        issuance_start: 0u64,
+        issuance_len: 1u64,
+        readers_len: 2u64,
+        writers_len: 0u64,
+        observations_len: 2u64,
+        reach_services_len: 0u64
+    };
+    let plan_issuer_only: |pl|::AccessPlanSummary = |pl|::AccessPlanSummary {
+        root_handle: 1u32,
+        has_issuance: true,
+        issuance_start: 0u64,
+        issuance_len: 1u64,
+        readers_len: 0u64,
+        writers_len: 0u64,
+        observations_len: 0u64,
+        reach_services_len: 0u64
+    };
+
+    let s_ok: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_ok[..]);
+    let s_bad_caller: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_bad[..], @readers_ok[..], @writers_empty[..], @obs_ok[..]);
+    let s_bad_region: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_bad_region[..], @writers_empty[..], @obs_ok[..]);
+    let s_bad_erased: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_erased[..]);
+    let s_bad_obs: u8 = |pl|::validate_access_plan_rules(plan_ok, @fields[..], @callers_ok[..], @readers_ok[..], @writers_empty[..], @obs_missing[..]);
+
+    // Placement validation positive + negative twins + snapshot roundtrip.
+    let v_ok: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(true, 42u64, 777u64, 3u64, 5u64);
+    let v_ok_other_reach: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(true, 42u64, 777u64, 3u64, 9u64);
+    let v_bad_access: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(false, 42u64, 777u64, 3u64, 5u64);
+    let v_bad_zero: |vp|::ValidatePlacementResult = |vp|::validate_placement_summary(true, 42u64, 0u64, 3u64, 5u64);
+
+    let snap_ok: |pl|::PlacementSnapshotSummary = |pl|::validated_placement_snapshot(v_ok.validated);
+    mutable snap_bad: |pl|::PlacementSnapshotSummary = snap_ok;
+    snap_bad.snapshot_access_len = 2u64;
+
+    require_true(|pl|::access_plan_has_operation_rules(plan_ok) && !|pl|::access_plan_has_operation_rules(plan_issuer_only) && |pl|::access_plan_requires_observation_backing(@obs_ok[..])
+        && !|pl|::access_plan_requires_observation_backing(@obs_none_demand[..]) && s_ok == |pl|::PLAN_OK && s_bad_caller == |pl|::PLAN_ERR_BAD_CALLER
+        && s_bad_region == |pl|::PLAN_ERR_MISSING_REGION && s_bad_erased == |pl|::PLAN_ERR_ERASED_OBSERVATION && s_bad_obs == |pl|::PLAN_ERR_MISSING_OBS_FIELD
+        && v_ok.status == |vp|::VALIDATE_PLACEMENT_OK && |pl|::placement_id_fingerprint(v_ok.validated.identity) != 0u64 && v_ok.validated.interpretation_id != 0u64
+        && |pl|::placement_id_fingerprint(v_ok.validated.identity) != |pl|::placement_id_fingerprint(v_ok_other_reach.validated.identity) && v_bad_access.status == |vp|::VALIDATE_PLACEMENT_ERR_ACCESS
+        && v_bad_zero.status == |vp|::VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY && |pl|::validate_placement_snapshot_cardinality(snap_ok) == |pl|::PLAN_OK
+        && |pl|::validate_placement_snapshot_cardinality(snap_bad) == |pl|::PLAN_ERR_SNAPSHOT_CARDINALITY);
 }

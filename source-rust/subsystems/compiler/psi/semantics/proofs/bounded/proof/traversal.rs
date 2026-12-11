@@ -1,12 +1,121 @@
-use std::collections::HashSet;
 use std::sync::Arc;
-
-use arena::BuildIndexHasher;
 
 use super::{
     AcceptanceBuilder, AssumptionScope, ProofError, ProofNode, ProofRule, Proposition,
     PropositionContext, ValueId, check_node_locally,
 };
+
+const FLAT_SCOPE_PTR_INLINE_CAP: usize = 16;
+
+/// Inline-16 + open-addressed set of `(scope_id, node_ptr)` keys for proof DAG
+/// traversal. Avoids heap allocation on small proofs and replaces `HashSet`.
+enum FlatScopePtrSet {
+    Inline {
+        keys: [(u64, usize); FLAT_SCOPE_PTR_INLINE_CAP],
+        len: u8,
+    },
+    Table {
+        keys: Vec<(u64, usize)>,
+        buckets: Vec<u32>,
+    },
+}
+
+impl FlatScopePtrSet {
+    #[inline]
+    fn new() -> Self {
+        Self::Inline {
+            keys: [(0, 0); FLAT_SCOPE_PTR_INLINE_CAP],
+            len: 0,
+        }
+    }
+
+    #[inline]
+    fn hash_key(key: (u64, usize)) -> usize {
+        let mixed = key.0.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (key.1 as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    #[inline]
+    fn contains(&self, key: (u64, usize)) -> bool {
+        match self {
+            Self::Inline { keys, len } => keys[..usize::from(*len)].contains(&key),
+            Self::Table { keys, buckets } => {
+                let mask = buckets.len() - 1;
+                let mut slot = Self::hash_key(key) & mask;
+                loop {
+                    let stored = buckets[slot];
+                    if stored == 0 {
+                        return false;
+                    }
+                    if keys[(stored - 1) as usize] == key {
+                        return true;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn insert(&mut self, key: (u64, usize)) -> bool {
+        match self {
+            Self::Inline { keys, len } => {
+                let count = usize::from(*len);
+                if keys[..count].contains(&key) {
+                    return false;
+                }
+                if count < FLAT_SCOPE_PTR_INLINE_CAP {
+                    keys[count] = key;
+                    *len = (count + 1) as u8;
+                    return true;
+                }
+                let mut spilled = Vec::with_capacity(FLAT_SCOPE_PTR_INLINE_CAP * 2);
+                spilled.extend_from_slice(keys);
+                spilled.push(key);
+                let buckets = Self::build_buckets(&spilled, 64);
+                *self = Self::Table {
+                    keys: spilled,
+                    buckets,
+                };
+                true
+            }
+            Self::Table { keys, buckets } => {
+                if (keys.len() + 1) * 4 >= buckets.len() * 3 {
+                    let next_cap = buckets.len() * 2;
+                    *buckets = Self::build_buckets(keys, next_cap);
+                }
+                let mask = buckets.len() - 1;
+                let mut slot = Self::hash_key(key) & mask;
+                loop {
+                    let stored = buckets[slot];
+                    if stored == 0 {
+                        keys.push(key);
+                        buckets[slot] = keys.len() as u32;
+                        return true;
+                    }
+                    if keys[(stored - 1) as usize] == key {
+                        return false;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn build_buckets(keys: &[(u64, usize)], cap: usize) -> Vec<u32> {
+        let mut buckets = vec![0u32; cap];
+        let mask = cap - 1;
+        for (idx, &key) in keys.iter().enumerate() {
+            let mut slot = Self::hash_key(key) & mask;
+            while buckets[slot] != 0 {
+                slot = (slot + 1) & mask;
+            }
+            buckets[slot] = (idx + 1) as u32;
+        }
+        buckets
+    }
+}
+
 enum Action<'proof> {
     Enter(&'proof ProofNode),
     Post(&'proof ProofNode),
@@ -66,17 +175,17 @@ pub(super) fn check_node(
     // preserves both soundness and accepted-premise tracking.
     let mut scope_stack: Vec<u64> = vec![0];
     let mut next_scope: u64 = 1;
-    let mut verified_in_scope: HashSet<(u64, usize), BuildIndexHasher> = HashSet::default();
+    let mut verified_in_scope = FlatScopePtrSet::new();
     let mut uses_local_stack: Vec<bool> = vec![false];
     while let Some(action) = pending.pop() {
         match action {
             Action::Enter(proof) => {
                 let ptr = proof as *const ProofNode as usize;
                 let scope = *scope_stack.last().expect("active scope");
-                if verified_in_scope.contains(&(0, ptr)) {
+                if verified_in_scope.contains((0, ptr)) {
                     continue;
                 }
-                if scope != 0 && verified_in_scope.contains(&(scope, ptr)) {
+                if scope != 0 && verified_in_scope.contains((scope, ptr)) {
                     *uses_local_stack.last_mut().expect("parent frame") = true;
                     continue;
                 }
@@ -336,4 +445,27 @@ fn schedule_children<'proof>(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod flat_scope_ptr_set_tests {
+    use super::FlatScopePtrSet;
+
+    #[test]
+    fn flat_scope_ptr_set_handles_inline_spill_and_rehash() {
+        let mut set = FlatScopePtrSet::new();
+        assert!(!set.contains((0, 0)));
+        assert!(set.insert((0, 0)));
+        assert!(!set.insert((0, 0)));
+        assert!(set.contains((0, 0)));
+        for i in 1..80usize {
+            let key = ((i % 7) as u64, i * 16);
+            assert!(!set.contains(key));
+            assert!(set.insert(key));
+            assert!(!set.insert(key));
+            assert!(set.contains(key));
+        }
+        assert!(set.contains((0, 0)));
+        assert!(!set.contains((99, 9999)));
+    }
 }

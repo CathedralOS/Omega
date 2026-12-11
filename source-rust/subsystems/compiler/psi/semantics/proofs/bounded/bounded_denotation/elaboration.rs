@@ -20,7 +20,7 @@ pub(super) struct Elaboration<'a> {
     pub(super) next_scope: u64,
     pub(super) prevalidated: bool,
     pub(super) steps: u64,
-    pub(super) rules: BTreeSet<AcceptedProofRule>,
+    pub(super) rules: crate::proof::AcceptedRuleSet,
     pub(super) assumptions: PremiseRoster,
     pub(super) semantic_axioms: PremiseRoster,
 }
@@ -330,7 +330,7 @@ impl<'a> Elaboration<'a> {
             next_scope: 1,
             prevalidated,
             steps: 0,
-            rules: BTreeSet::new(),
+            rules: crate::proof::AcceptedRuleSet::default(),
             assumptions: PremiseRoster::default(),
             semantic_axioms: PremiseRoster::default(),
         })
@@ -466,9 +466,11 @@ impl<'a> Elaboration<'a> {
                         match &p.rule {
                             ProofRule::ImplicationIntroduction { body } => {
                                 let Proposition::Implication { premise, .. } = &p.conclusion else {
-                                    return Err(proof_evidence_error!(ProofError::RuleConclusionMismatch(
-                                        "implication introduction"
-                                    )));
+                                    return Err(proof_evidence_error!(
+                                        ProofError::RuleConclusionMismatch(
+                                            "implication introduction"
+                                        )
+                                    ));
                                 };
                                 let dom = self.denotation.denote(premise)?;
                                 let sc = self.push_hypothesis(premise);
@@ -561,7 +563,9 @@ impl<'a> Elaboration<'a> {
                             unreachable!()
                         };
                         if &body.conclusion != conclusion.as_ref() {
-                            return Err(proof_evidence_error!(ProofError::ImplicationConclusionMismatch));
+                            return Err(proof_evidence_error!(
+                                ProofError::ImplicationConclusionMismatch
+                            ));
                         }
                         self.rules
                             .insert(AcceptedProofRule::ImplicationIntroduction);
@@ -577,7 +581,9 @@ impl<'a> Elaboration<'a> {
                             )));
                         };
                         if branches.len() != ds.len() {
-                            return Err(proof_evidence_error!(ProofError::DisjunctionArityMismatch));
+                            return Err(proof_evidence_error!(
+                                ProofError::DisjunctionArityMismatch
+                            ));
                         }
                         let conclusion = self.denotation.denote(&p.conclusion)?;
                         pending.push(P::DisjDone(p, branches));
@@ -591,7 +597,9 @@ impl<'a> Elaboration<'a> {
                     }
                     Some(P::DisjDone(p, bs)) => {
                         if bs.iter().any(|b| b.conclusion != p.conclusion) {
-                            return Err(proof_evidence_error!(ProofError::DisjunctionBranchConclusionMismatch));
+                            return Err(proof_evidence_error!(
+                                ProofError::DisjunctionBranchConclusionMismatch
+                            ));
                         }
                         self.rules.insert(AcceptedProofRule::DisjunctionElimination);
                         val_uses_local = true;
@@ -692,8 +700,9 @@ impl<'a> Elaboration<'a> {
                 Ok(term)
             }
             ProofRule::IntegerFloatExact => {
-                crate::check_integer_float_exact(self.context, &proof.conclusion)
-                    .map_err(|e| proof_evidence_error!(ProofError::FloatIntegerConversion(Box::new(e))))?;
+                crate::check_integer_float_exact(self.context, &proof.conclusion).map_err(|e| {
+                    proof_evidence_error!(ProofError::FloatIntegerConversion(Box::new(e)))
+                })?;
                 let Proposition::IntegerIeeeFloatExact { source, target } = &proof.conclusion
                 else {
                     return Err(proof_evidence_error!(ProofError::RuleConclusionMismatch(
@@ -713,7 +722,9 @@ impl<'a> Elaboration<'a> {
                     &premise.conclusion,
                     computed.as_ref().map(|p| &p.conclusion),
                 )
-                .map_err(|e| proof_evidence_error!(ProofError::FloatIntegerConversion(Box::new(e))))?;
+                .map_err(|e| {
+                    proof_evidence_error!(ProofError::FloatIntegerConversion(Box::new(e)))
+                })?;
                 let prem_ev = ops.take(premise);
                 let comp_ev = computed.as_ref().map(|c| (&c.conclusion, ops.take(c)));
                 let term = self.denotation.float_integer_conversion_evidence(
@@ -730,7 +741,9 @@ impl<'a> Elaboration<'a> {
                     &proof.conclusion,
                     ps.iter().map(|p| &p.conclusion),
                 )
-                .map_err(|e| proof_evidence_error!(ProofError::FloatMeaningNormalization(Box::new(e))))?;
+                .map_err(|e| {
+                    proof_evidence_error!(ProofError::FloatMeaningNormalization(Box::new(e)))
+                })?;
                 let evs: Vec<_> = ps.iter().map(|p| ops.take(p)).collect();
                 let term = self.denotation.float_meaning_normalization_evidence(
                     &proof.conclusion,
@@ -806,13 +819,17 @@ impl<'a> Elaboration<'a> {
             ProofRule::Assumption { index } => self.cited(*index, &proof.conclusion),
             ProofRule::SemanticAxiom { index } => {
                 let Some(ax) = self.axioms.get(*index) else {
-                    return Err(proof_evidence_error!(ProofError::UnknownSemanticAxiom(*index)));
+                    return Err(proof_evidence_error!(ProofError::UnknownSemanticAxiom(
+                        *index
+                    )));
                 };
                 if !propositions_match(ax, &proof.conclusion) {
-                    return Err(proof_evidence_error!(ProofError::SemanticAxiomConclusionMismatch(
-                        *index,
-                        crate::StatementMismatch::between(&proof.conclusion, ax)
-                    )));
+                    return Err(proof_evidence_error!(
+                        ProofError::SemanticAxiomConclusionMismatch(
+                            *index,
+                            crate::StatementMismatch::between(&proof.conclusion, ax)
+                        )
+                    ));
                 }
                 Self::same_denotation(&mut self.denotation, ax, &proof.conclusion)?;
                 self.rules.insert(AcceptedProofRule::SemanticAxiom);
@@ -827,7 +844,9 @@ impl<'a> Elaboration<'a> {
                 };
                 let mut terms: Vec<_> = cs.iter().map(|c| ops.take(c)).collect();
                 if cs.iter().zip(exp).any(|(c, e)| &c.conclusion != e) {
-                    return Err(proof_evidence_error!(ProofError::ConjunctConclusionMismatch));
+                    return Err(proof_evidence_error!(
+                        ProofError::ConjunctConclusionMismatch
+                    ));
                 }
                 self.rules
                     .insert(AcceptedProofRule::ConjunctionIntroduction);
@@ -847,11 +866,15 @@ impl<'a> Elaboration<'a> {
                         "conjunction elimination"
                     )));
                 };
-                let sel = cs
-                    .get(*conjunct)
-                    .ok_or(proof_evidence_error!(ProofError::UnknownConjunct(*conjunct)))?;
+                let sel =
+                    cs.get(*conjunct)
+                        .ok_or(proof_evidence_error!(ProofError::UnknownConjunct(
+                            *conjunct
+                        )))?;
                 if *sel != proof.conclusion {
-                    return Err(proof_evidence_error!(ProofError::ConjunctConclusionMismatch));
+                    return Err(proof_evidence_error!(
+                        ProofError::ConjunctConclusionMismatch
+                    ));
                 }
                 self.rules.insert(AcceptedProofRule::ConjunctionElimination);
                 let (last, mut t) = (cs.len() - 1, pair);
@@ -869,7 +892,9 @@ impl<'a> Elaboration<'a> {
                 };
                 let ev = ops.take(disjunct);
                 if ds[*index] != disjunct.conclusion {
-                    return Err(proof_evidence_error!(ProofError::DisjunctConclusionMismatch));
+                    return Err(proof_evidence_error!(
+                        ProofError::DisjunctConclusionMismatch
+                    ));
                 }
                 self.rules
                     .insert(AcceptedProofRule::DisjunctionIntroduction);
@@ -896,10 +921,14 @@ impl<'a> Elaboration<'a> {
                     )));
                 };
                 if premise.conclusion != **req {
-                    return Err(proof_evidence_error!(ProofError::ImplicationPremiseMismatch));
+                    return Err(proof_evidence_error!(
+                        ProofError::ImplicationPremiseMismatch
+                    ));
                 }
                 if &proof.conclusion != conclusion.as_ref() {
-                    return Err(proof_evidence_error!(ProofError::ImplicationConclusionMismatch));
+                    return Err(proof_evidence_error!(
+                        ProofError::ImplicationConclusionMismatch
+                    ));
                 }
                 self.rules.insert(AcceptedProofRule::ImplicationElimination);
                 Ok(self.denotation.app(f, a))
@@ -912,7 +941,9 @@ impl<'a> Elaboration<'a> {
                     )));
                 };
                 if proof.conclusion != Proposition::Equal(r.clone(), l.clone()) {
-                    return Err(proof_evidence_error!(ProofError::EqualityConclusionMismatch));
+                    return Err(proof_evidence_error!(
+                        ProofError::EqualityConclusionMismatch
+                    ));
                 }
                 let (pt, gt) = (
                     self.denotation.denote(&equality.conclusion)?,
@@ -1569,10 +1600,12 @@ impl<'a> Elaboration<'a> {
             return Err(proof_evidence_error!(ProofError::UnknownAssumption(idx)));
         };
         if !propositions_match(a, concl) {
-            return Err(proof_evidence_error!(ProofError::AssumptionConclusionMismatch(
-                idx,
-                crate::StatementMismatch::between(concl, a)
-            )));
+            return Err(proof_evidence_error!(
+                ProofError::AssumptionConclusionMismatch(
+                    idx,
+                    crate::StatementMismatch::between(concl, a)
+                )
+            ));
         }
         Self::same_denotation(&mut self.denotation, a, concl)?;
         self.rules.insert(AcceptedProofRule::Assumption);
@@ -1661,7 +1694,7 @@ impl<'a> Elaboration<'a> {
                 term,
                 expected: self.expected,
             },
-            rules: self.rules.into_iter().collect(),
+            rules: self.rules.into_vec(),
             assumptions: self.assumptions.premises,
             semantic_axioms: self.semantic_axioms.premises,
         }

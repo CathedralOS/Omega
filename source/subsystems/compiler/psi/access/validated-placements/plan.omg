@@ -1,0 +1,276 @@
+// AccessPlan normalization, PlacementId, ValidatedPlacement, and PlacementSnapshot
+// validation.
+// Mirrors `source-rust/subsystems/compiler/psi/access/validated-placements/plan.rs` 1:1.
+
+public const PLAN_OK: u8 = 0u8;
+public const PLAN_ERR_BAD_CALLER: u8 = 1u8;
+public const PLAN_ERR_MISSING_REGION: u8 = 2u8;
+public const PLAN_ERR_MISSING_OBS_FIELD: u8 = 3u8;
+public const PLAN_ERR_ERASED_OBSERVATION: u8 = 4u8;
+public const PLAN_ERR_SNAPSHOT_CARDINALITY: u8 = 5u8;
+
+public data GovernedFieldRef [copy] {
+    handle: u32;
+    erased: bool;
+}
+
+public data CallerRuleRow [copy] {
+    region: u32;
+    callers_start: u64;
+    callers_len: u64;
+}
+
+public data ObservationRow [copy] {
+    region: u32;
+    has_demand: bool;
+    operations_mask: u16;
+    exposure: u8;
+}
+
+public data CallerDescriptor [copy] {
+    id: u64;
+    has_complete_identity: bool;
+    valid_utf8: bool;
+}
+
+public data AccessPlanSummary [copy] {
+    root_handle: u32;
+    has_issuance: bool;
+    issuance_start: u64;
+    issuance_len: u64;
+    readers_len: u64;
+    writers_len: u64;
+    observations_len: u64;
+    reach_services_len: u64;
+}
+
+public data PlacementId [copy] {
+    fingerprint: u64;
+}
+
+public data ValidatedPlacementSummary [copy] {
+    identity: PlacementId;
+    interpretation_id: u64;
+    layout_fingerprint: u64;
+    access_identity: u64;
+    access_slot_count: u64;
+    reach_mask: u64;
+}
+
+public data PlacementSnapshotSummary [copy] {
+    layout_fingerprint: u64;
+    layout_slot_count: u64;
+    snapshot_access_len: u64;
+    reach_mask: u64;
+}
+
+// Mirrors `AccessPlan::has_operation_rules`.
+public machine access_plan_has_operation_rules(
+    plan: AccessPlanSummary
+) -> bool {
+    plan.readers_len > 0u64 || plan.writers_len > 0u64 || plan.observations_len > 0u64 || plan.reach_services_len > 0u64
+}
+
+// Mirrors `AccessPlan::requires_observation_backing`.
+machine any_observation_has_demand(
+    observations: @[ObservationRow],
+    idx: u64
+) -> bool
+    requires idx <= observations.length
+    terminates by observations.length - idx
+{
+    match idx == observations.length {
+        true -> false,
+        false ->
+            match observations[idx].has_demand {
+                true -> true,
+                false -> any_observation_has_demand(observations, idx + 1u64)
+            }
+    }
+}
+
+public machine access_plan_requires_observation_backing(
+    observations: @[ObservationRow]
+) -> bool {
+    any_observation_has_demand(observations, 0u64)
+}
+
+public machine placement_id_fingerprint(
+    id: PlacementId
+) -> u64 {
+    id.fingerprint
+}
+
+// Mirrors `plan.rs::normalize_access_plan` caller-slice check.
+machine validate_callers_slice(
+    pool: @[CallerDescriptor],
+    start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires start <= pool.length && len <= pool.length - start && idx <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> true,
+        false -> {
+            let c: CallerDescriptor = pool[start + idx];
+            match c.has_complete_identity && c.valid_utf8 {
+                false -> false,
+                true -> validate_callers_slice(pool, start, len, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Binary search in sorted `fields` by handle, mirroring `fields.binary_search_by_key`.
+machine find_governed_field_loop(
+    fields: @[GovernedFieldRef],
+    target: u32,
+    lo: u64,
+    span: u64
+) -> u64
+    requires lo <= fields.length && span <= fields.length - lo
+    terminates by span
+{
+    match span == 0u64 {
+        true -> fields.length,
+        false -> {
+            let span_m1: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            match half <= span_m1 && half < fields.length - lo {
+                true -> {
+                    let mid: u64 = lo + half;
+                    let h: u32 = fields[mid].handle;
+                    match h == target {
+                        true -> mid,
+                        false ->
+                            match h < target {
+                                true -> find_governed_field_loop(fields, target, mid + 1u64, span_m1 - half),
+                                false -> find_governed_field_loop(fields, target, lo, half)
+                            }
+                    }
+                },
+                false -> fields.length
+            }
+        }
+    }
+}
+
+machine validate_caller_rows(
+    rows: @[CallerRuleRow],
+    root_handle: u32,
+    fields: @[GovernedFieldRef],
+    callers: @[CallerDescriptor],
+    idx: u64
+) -> u8
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx == rows.length {
+        true -> PLAN_OK,
+        false -> {
+            let row: CallerRuleRow = rows[idx];
+            let region_ok: bool = match row.region == root_handle {
+                true -> true,
+                false -> find_governed_field_loop(fields, row.region, 0u64, fields.length) < fields.length
+            };
+            match !region_ok {
+                true -> PLAN_ERR_MISSING_REGION,
+                false ->
+                    match row.callers_start <= callers.length && row.callers_len <= callers.length - row.callers_start {
+                        false -> PLAN_ERR_BAD_CALLER,
+                        true ->
+                            match validate_callers_slice(callers, row.callers_start, row.callers_len, 0u64) {
+                                false -> PLAN_ERR_BAD_CALLER,
+                                true -> validate_caller_rows(rows, root_handle, fields, callers, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_observation_rows(
+    observations: @[ObservationRow],
+    fields: @[GovernedFieldRef],
+    idx: u64
+) -> u8
+    requires idx <= observations.length
+    terminates by observations.length - idx
+{
+    match idx == observations.length {
+        true -> PLAN_OK,
+        false -> {
+            let row: ObservationRow = observations[idx];
+            let pos: u64 = find_governed_field_loop(fields, row.region, 0u64, fields.length);
+            match pos >= fields.length {
+                true -> PLAN_ERR_MISSING_OBS_FIELD,
+                false -> {
+                    let field: GovernedFieldRef = fields[pos];
+                    match field.erased && row.has_demand && row.operations_mask != 0u16 {
+                        true -> PLAN_ERR_ERASED_OBSERVATION,
+                        false -> validate_observation_rows(observations, fields, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `plan.rs::normalize_access_plan` validation rules 1:1.
+public machine validate_access_plan_rules(
+    plan: AccessPlanSummary,
+    fields: @[GovernedFieldRef],
+    callers: @[CallerDescriptor],
+    readers: @[CallerRuleRow],
+    writers: @[CallerRuleRow],
+    observations: @[ObservationRow]
+) -> u8 {
+    let issuance_ok: bool = match plan.has_issuance {
+        false -> true,
+        true ->
+            match plan.issuance_start <= callers.length && plan.issuance_len <= callers.length - plan.issuance_start {
+                false -> false,
+                true -> validate_callers_slice(callers, plan.issuance_start, plan.issuance_len, 0u64)
+            }
+    };
+    match !issuance_ok {
+        true -> PLAN_ERR_BAD_CALLER,
+        false -> {
+            let r_status: u8 = validate_caller_rows(readers, plan.root_handle, fields, callers, 0u64);
+            match r_status != PLAN_OK {
+                true -> r_status,
+                false -> {
+                    let w_status: u8 = validate_caller_rows(writers, plan.root_handle, fields, callers, 0u64);
+                    match w_status != PLAN_OK {
+                        true -> w_status,
+                        false -> validate_observation_rows(observations, fields, 0u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `PlacementSnapshot::validate` cardinality gate.
+public machine validate_placement_snapshot_cardinality(
+    snapshot: PlacementSnapshotSummary
+) -> u8 {
+    match snapshot.layout_slot_count == snapshot.snapshot_access_len {
+        true -> PLAN_OK,
+        false -> PLAN_ERR_SNAPSHOT_CARDINALITY
+    }
+}
+
+// Mirrors `ValidatedPlacement::snapshot`.
+public machine validated_placement_snapshot(
+    validated: ValidatedPlacementSummary
+) -> PlacementSnapshotSummary {
+    PlacementSnapshotSummary {
+        layout_fingerprint: validated.layout_fingerprint,
+        layout_slot_count: validated.access_slot_count,
+        snapshot_access_len: validated.access_slot_count,
+        reach_mask: validated.reach_mask
+    }
+}
