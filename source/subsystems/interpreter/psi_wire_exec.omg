@@ -918,6 +918,47 @@ public machine eval_simple_op(
         requires f < |pw_cod|::PSI_MAX_FRAMES
         terminates?
     {
+        // An aggregate can own the descriptor itself, as ActivationClaim
+        // does, while a slice local stores a pointer to its descriptor.
+        let inline_view: bool = |pw_cod|::is_agg_ir_type_id(rty) && |pw_cod|::get_val_ptr(st, f, src_v) == 2 && |pw_cod|::get_val_agg(st, f, src_v) == 0;
+        transition inline_view {
+            true -> store_view_header(st, f, dst, v),
+            _ -> store_value(m, st, f, dst, rty, src_v, v)
+        }
+    }
+
+    machine store_view_header(
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        header: u64
+    ) -> bool
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
+        let dest: u64 = |pw_cod|::place_addr(st, f, dst);
+        transition |pw_cod|::place_size(st, f, dst) == 16 && dest >= 64 && dest <= |pw_cod|::PSI_MAX_MEM - 16 && header >= 64 && header <= |pw_cod|::PSI_MAX_MEM - 16 {
+            true -> {
+                |pw_evl|::mem_copy_safe(st, dest, header, 16);
+                |pw_cod|::set_place_ptr(st, f, dst, 0);
+                true
+            },
+            _ -> false
+        }
+    }
+
+    machine store_value(
+        m: @|pw_cod|::PsiModule,
+        st: @mutable |pw_cod|::PsiExecState,
+        f: u64,
+        dst: u64,
+        rty: u16,
+        src_v: u64,
+        v: u64
+    ) -> bool
+        requires f < |pw_cod|::PSI_MAX_FRAMES
+        terminates?
+    {
         let is_agg: u8 = |pw_cod|::get_val_agg(st, f, src_v);
         match is_agg != 0 {
             true -> {
