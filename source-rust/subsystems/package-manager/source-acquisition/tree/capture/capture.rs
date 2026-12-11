@@ -20,7 +20,6 @@ use std::path::{Path, PathBuf};
 
 use platform_custody::capability::fs::Dir as CapabilityDirectory;
 
-use traversal_observations::SourceEntryKind;
 pub(crate) use traversal_observations::{
     CapturedLocalEntry, CapturedLocalEntryKind, CapturedLocalTree, SourceTreePolicy,
 };
@@ -29,7 +28,6 @@ use super::ResolvedLocalSource;
 use super::filesystem::{IoResultAt, open_canonical_source_root};
 use super::identity::SourceIdentityHasher;
 use crate::source_acquisition::SourceResolveError;
-use crate::source_acquisition::error::too_many_files;
 use crate::source_acquisition::limits::{CANONICAL_DIRECTORY_MODE, LocalSourceLimits};
 use crate::source_acquisition::selection::SourceCaptureRequest;
 use traversal::{CapturedTreeObservations, verify_captured_tree};
@@ -60,11 +58,12 @@ pub(crate) fn capture_exact_materialized(
     root_directory: &CapabilityDirectory,
     limits: LocalSourceLimits,
 ) -> Result<CapturedLocalTree, SourceResolveError> {
-    capture_local_source_from_open_root(
+    capture_selected_source_from_open_root(
         root.to_path_buf(),
-        root_directory.try_clone().at(root)?,
+        root_directory,
         limits,
         SourceTreePolicy::ExactMaterialized,
+        &SourceCaptureRequest::entire_tree(),
     )
 }
 
@@ -76,7 +75,7 @@ pub(crate) fn capture_local_source_from_open_root(
 ) -> Result<CapturedLocalTree, SourceResolveError> {
     capture_selected_source_from_open_root(
         root,
-        root_directory,
+        &root_directory,
         limits,
         policy,
         &SourceCaptureRequest::entire_tree(),
@@ -94,17 +93,17 @@ pub(crate) fn capture_selected_local_source(
         return Err(SourceResolveError::NotDirectory { path: root });
     }
     let root_directory = open_canonical_source_root(&root)?;
-    capture_selected_source_from_open_root(root, root_directory, limits, policy, selected)
+    capture_selected_source_from_open_root(root, &root_directory, limits, policy, selected)
 }
 
 fn capture_selected_source_from_open_root(
     root: PathBuf,
-    root_directory: CapabilityDirectory,
+    root_directory: &CapabilityDirectory,
     limits: LocalSourceLimits,
     policy: SourceTreePolicy,
     selected: &SourceCaptureRequest,
 ) -> Result<CapturedLocalTree, SourceResolveError> {
-    let mut source_entries = Vec::new();
+    let mut entries = Vec::new();
     let opening_root = root_directory.dir_metadata().at(&root)?;
     let named_root = open_canonical_source_root(&root)?
         .dir_metadata()
@@ -112,49 +111,39 @@ fn capture_selected_source_from_open_root(
     policy.verify_entry(&opening_root, &named_root, &root)?;
     let mut tree_observations = CapturedTreeObservations::default();
     selection::capture_members(
-        &root_directory,
+        root_directory,
         &root,
         limits,
         policy,
         selected,
-        &mut source_entries,
+        &mut entries,
         &mut tree_observations,
     )?;
-    verify_captured_tree(&root_directory, &root, &tree_observations, policy)?;
+    verify_captured_tree(root_directory, &root, &tree_observations, policy)?;
     let closing_root = open_canonical_source_root(&root)?
         .dir_metadata()
         .at(&root)?;
     policy.verify_entry(&opening_root, &closing_root, &root)?;
-    source_entries.sort_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
+    if !entries.is_sorted_by(|left, right| left.relative_bytes <= right.relative_bytes) {
+        entries.sort_unstable_by(|left, right| left.relative_bytes.cmp(&right.relative_bytes));
+    }
 
-    let mut identity = SourceIdentityHasher::new(source_entries.len());
+    let mut identity = SourceIdentityHasher::new(entries.len());
     let mut file_count = 0;
-    let mut entries = Vec::new();
-    entries
-        .try_reserve_exact(source_entries.len())
-        .map_err(|_| too_many_files(limits.max_entries))?;
-    for entry in source_entries {
-        let kind = match entry.kind {
-            SourceEntryKind::Directory => {
+    for entry in &entries {
+        match &entry.kind {
+            CapturedLocalEntryKind::Directory => {
                 identity.add_directory(&entry.relative_bytes, CANONICAL_DIRECTORY_MODE);
-                CapturedLocalEntryKind::Directory
             }
-            SourceEntryKind::File { bytes, executable } => {
-                identity.add_file(&entry.relative_bytes, executable, &bytes)?;
+            CapturedLocalEntryKind::File { bytes, executable } => {
+                identity.add_file(&entry.relative_bytes, *executable, bytes)?;
                 file_count += 1;
-                CapturedLocalEntryKind::File { bytes, executable }
             }
-            SourceEntryKind::Symlink { target_bytes } => {
-                identity.add_symlink(&entry.relative_bytes, &target_bytes);
+            CapturedLocalEntryKind::Symlink { target_bytes } => {
+                identity.add_symlink(&entry.relative_bytes, target_bytes);
                 file_count += 1;
-                CapturedLocalEntryKind::Symlink { target_bytes }
             }
-        };
-        entries.push(CapturedLocalEntry {
-            relative_path: entry.relative_path,
-            relative_bytes: entry.relative_bytes,
-            kind,
-        });
+        }
     }
     let (byte_count, content_identity) = identity.finish();
     Ok(CapturedLocalTree {

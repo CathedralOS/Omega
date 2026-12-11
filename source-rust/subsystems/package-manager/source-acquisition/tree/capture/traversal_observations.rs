@@ -6,19 +6,8 @@ use std::path::PathBuf;
 
 use crate::source_acquisition::tree::ResolvedLocalSource;
 
-#[derive(Debug)]
-pub(super) struct SourceEntry {
-    pub(super) relative_bytes: Vec<u8>,
-    pub(super) relative_path: PathBuf,
-    pub(super) kind: SourceEntryKind,
-}
-
-#[derive(Debug)]
-pub(super) enum SourceEntryKind {
-    Directory,
-    File { bytes: Vec<u8>, executable: bool },
-    Symlink { target_bytes: Vec<u8> },
-}
+pub(super) type SourceEntry = CapturedLocalEntry;
+pub(super) type SourceEntryKind = CapturedLocalEntryKind;
 
 #[derive(Debug)]
 pub(crate) struct CapturedLocalTree {
