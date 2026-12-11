@@ -1,0 +1,8 @@
+use theorem_data_subjects_test.omg as tdstest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "theorem_data_subjects" };
+    _ = builder.tests.group::<|tdstest|::TheoremDataSubjectsTests::run>();
+}

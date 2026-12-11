@@ -1,0 +1,172 @@
+use theorem_data_subjects.omg as tds;
+
+public trait TheoremDataSubjectsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_record_and_sum_subject_flattening()
+    satisfies TheoremDataSubjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Mirrors Rust tests in `data_subjects.rs`:
+    // `(n: u8 [id=1], p: Pair [place=1, fields 1 & 2], c: Choice [place=2])`:
+    // `n` -> scalar 1, `p.x` -> scalar 2, `p.y` -> scalar 3, `c` -> sum subject 1.
+    let sources: [|tds|::SourceSubjectSpec; 3] = [
+        |tds|::SourceSubjectSpec {
+            kind: |tds|::SUBJ_SCALAR,
+            id_or_place: 1u64,
+            scalar_type: 8u32,
+            leaf_start: 0u64,
+            leaf_len: 0u64,
+            structural_type: 0u32
+        },
+        |tds|::SourceSubjectSpec {
+            kind: |tds|::SUBJ_RECORD,
+            id_or_place: 1u64,
+            scalar_type: 0u32,
+            leaf_start: 0u64,
+            leaf_len: 2u64,
+            structural_type: 5u32
+        },
+        |tds|::SourceSubjectSpec {
+            kind: |tds|::SUBJ_SUM,
+            id_or_place: 2u64,
+            scalar_type: 0u32,
+            leaf_start: 0u64,
+            leaf_len: 0u64,
+            structural_type: 9u32
+        }
+    ];
+    let leaves: [|tds|::RecordLeafSpec; 2] = [
+        |tds|::RecordLeafSpec { path_start: 0u64, path_len: 1u64, scalar_type: 8u32 },
+        |tds|::RecordLeafSpec { path_start: 1u64, path_len: 1u64, scalar_type: 8u32 }
+    ];
+    let leaf_paths: [u32; 2] = [1u32, 2u32];
+    mutable scalar_bases: [u64; 3] = [0u64, 0u64, 0u64];
+    mutable sum_ids: [u64; 3] = [0u64, 0u64, 0u64];
+
+    let hdr: |tds|::FlattenedHeader = |tds|::flatten_source_subjects(@sources[..], @mutable scalar_bases[..], @mutable sum_ids[..]);
+    assert_true(hdr.scalar_param_count == 3u64 && hdr.sum_subject_count == 1u64);
+
+    // `a_record_field_names_its_own_subject`: place 1, field [2] -> ValueId 3.
+    let q_f2: [u32; 1] = [2u32];
+    let f2: |tds|::FieldBindingResult = |tds|::resolve_clause_field(
+        @sources[..],
+        @scalar_bases[..],
+        @sum_ids[..],
+        @leaves[..],
+        @leaf_paths[..],
+        |tds|::VERSION_CURRENT,
+        1u64,
+        @q_f2[..],
+        8u32
+    );
+    assert_true(f2.kind == |tds|::FIELD_RES_SCALAR_VALUE && f2.id_or_place == 3u64);
+
+    // `a_field_of_another_place_names_no_subject`: place 3, field [1] -> error.
+    let q_f1: [u32; 1] = [1u32];
+    let f_bad: |tds|::FieldBindingResult = |tds|::resolve_clause_field(
+        @sources[..],
+        @scalar_bases[..],
+        @sum_ids[..],
+        @leaves[..],
+        @leaf_paths[..],
+        |tds|::VERSION_CURRENT,
+        3u64,
+        @q_f1[..],
+        8u32
+    );
+    assert_true(f_bad.kind == |tds|::FIELD_RES_ERR);
+
+    // `a_sum_formal_is_one_subject_named_by_its_own_place`: place 2 -> sum subject 1.
+    let f_sum: |tds|::FieldBindingResult = |tds|::resolve_clause_field(
+        @sources[..],
+        @scalar_bases[..],
+        @sum_ids[..],
+        @leaves[..],
+        @leaf_paths[..],
+        |tds|::VERSION_CURRENT,
+        2u64,
+        @q_f1[..],
+        8u32
+    );
+    assert_true(f_sum.kind == |tds|::FIELD_RES_SUM_READ && f_sum.id_or_place == 1u64);
+
+    // `a_case_test_of_a_record_names_no_sum_subject`: record place 1 -> 0; sum place 2 -> 1.
+    assert_true(|tds|::resolve_sum_subject(@sources[..], @sum_ids[..], 1u64) == 0u64);
+    assert_true(|tds|::resolve_sum_subject(@sources[..], @sum_ids[..], 2u64) == 1u64);
+
+    // Direct scalar subject lookup: id=1 -> ValueId 1.
+    assert_true(|tds|::resolve_scalar_subject(@sources[..], @scalar_bases[..], 1u64, 8u32) == 1u64);
+}
+
+public machine test_nested_invariant_and_sum_shape()
+    satisfies TheoremDataSubjectsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Nested record at place 4 with leaf path [10, 20] -> scalar 1.
+    let sources: [|tds|::SourceSubjectSpec; 1] = [|tds|::SourceSubjectSpec { kind: |tds|::SUBJ_RECORD, id_or_place: 4u64, scalar_type: 0u32, leaf_start: 0u64, leaf_len: 1u64, structural_type: 7u32 }];
+    let leaves: [|tds|::RecordLeafSpec; 1] = [|tds|::RecordLeafSpec { path_start: 0u64, path_len: 2u64, scalar_type: 16u32 }];
+    let leaf_paths: [u32; 2] = [10u32, 20u32];
+    mutable scalar_bases: [u64; 1] = [0u64];
+    mutable sum_ids: [u64; 1] = [0u64];
+    let _hdr: |tds|::FlattenedHeader = |tds|::flatten_source_subjects(@sources[..], @mutable scalar_bases[..], @mutable sum_ids[..]);
+
+    let prefix: [u32; 1] = [10u32];
+    let tail: [u32; 1] = [20u32];
+    assert_true(|tds|::resolve_invariant_field(
+        @sources[..],
+        @scalar_bases[..],
+        @leaves[..],
+        @leaf_paths[..],
+        4u64,
+        @prefix[..],
+        |tds|::VERSION_CURRENT,
+        |tds|::INVARIANT_SELF_PLACE,
+        @tail[..],
+        16u32
+    ) == 1u64);
+    // Observing a non-self place inside an invariant is rejected.
+    assert_true(|tds|::resolve_invariant_field(
+        @sources[..],
+        @scalar_bases[..],
+        @leaves[..],
+        @leaf_paths[..],
+        4u64,
+        @prefix[..],
+        |tds|::VERSION_CURRENT,
+        2u64,
+        @tail[..],
+        16u32
+    ) == 0u64);
+
+    // Sum shape validation: scalar + self-recursive payloads pass; erased or other structural fails.
+    let good_sum: [|tds|::SumFieldSpec; 2] = [
+        |tds|::SumFieldSpec { erased: false, kind: |tds|::SUM_FIELD_SCALAR },
+        |tds|::SumFieldSpec { erased: false, kind: |tds|::SUM_FIELD_SELF_RECURSIVE }
+    ];
+    assert_true(|tds|::validate_sum_shape(true, false, @good_sum[..]));
+    assert_true(!|tds|::validate_sum_shape(true, true, @good_sum[..]));
+
+    let erased_sum: [|tds|::SumFieldSpec; 1] = [|tds|::SumFieldSpec { erased: true, kind: |tds|::SUM_FIELD_SCALAR }];
+    assert_true(!|tds|::validate_sum_shape(true, false, @erased_sum[..]));
+}
