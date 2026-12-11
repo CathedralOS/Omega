@@ -286,6 +286,10 @@ pub enum PackedIntegerPrimitive {
     MaxF32x8,
     ConvertF32x8ToI32x8Saturating,
     ConvertI32x8ToF32x8,
+    CmpGtI16x16,
+    BitAndI16x16,
+    BitAndNotI16x16,
+    AbsDiffI16x16,
 }
 
 macro_rules! packed_integer_mnemonics {
@@ -308,7 +312,7 @@ macro_rules! packed_integer_mnemonics {
 }
 
 impl PackedIntegerPrimitive {
-    pub const ALL: [Self; 283] = [
+    pub const ALL: [Self; 287] = [
         Self::WrappingAddI16x8,
         Self::WrappingSubI16x8,
         Self::UnpackLowWords,
@@ -592,6 +596,10 @@ impl PackedIntegerPrimitive {
         Self::MaxF32x8,
         Self::ConvertF32x8ToI32x8Saturating,
         Self::ConvertI32x8ToF32x8,
+        Self::CmpGtI16x16,
+        Self::BitAndI16x16,
+        Self::BitAndNotI16x16,
+        Self::AbsDiffI16x16,
     ];
 
     packed_integer_mnemonics! {
@@ -881,6 +889,10 @@ impl PackedIntegerPrimitive {
             Self::MaxF32x8 => "max_f32x8",
             Self::ConvertF32x8ToI32x8Saturating => "vcvttps2dq_f32x8",
             Self::ConvertI32x8ToF32x8 => "vcvtdq2ps_i32x8",
+            Self::CmpGtI16x16 => "vpcmpgtw_i16x16",
+            Self::BitAndI16x16 => "vpand_i16x16",
+            Self::BitAndNotI16x16 => "vpandn_i16x16",
+            Self::AbsDiffI16x16 => "abs_diff_i16x16",
     }
 
     pub fn inputs(self) -> usize {
@@ -1052,7 +1064,11 @@ impl PackedIntegerPrimitive {
             | Self::PermuteVarI32x8
             | Self::MinI16x16
             | Self::MaxI16x16
-            | Self::BitOrI16x16 => 2,
+            | Self::BitOrI16x16
+            | Self::CmpGtI16x16
+            | Self::BitAndI16x16
+            | Self::BitAndNotI16x16
+            | Self::AbsDiffI16x16 => 2,
             Self::FmaF32x4
             | Self::FmaF32x8
             | Self::FmaF64x2

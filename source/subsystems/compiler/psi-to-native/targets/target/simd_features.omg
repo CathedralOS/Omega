@@ -1,7 +1,7 @@
 use x86_features.omg as xf;
 use aarch64_features.omg as af;
 
-public const PACKED_PRIMITIVE_COUNT: u64 = 263u64;
+public const PACKED_PRIMITIVE_COUNT: u64 = 287u64;
 
 // Key primitive indices matching `PackedIntegerPrimitive::ALL`.
 public const PRIM_WRAPPING_ADD_I16X8: u64 = 0u64;
@@ -28,13 +28,13 @@ public const PRIM_CMP_GT_I64X2: u64 = 116u64;
 public const PRIM_FMA_F64X2: u64 = 129u64;
 public const PRIM_ABS_I8X16: u64 = 130u64;
 public const PRIM_ABS_I32X4: u64 = 131u64;
-public const PRIM_ALIGN_RIGHT_BYTES_U8X16: u64 = 138u64;
-public const PRIM_TABLE_LOOKUP2_U8X16: u64 = 144u64;
-public const PRIM_WIDEN_ADD_U8X8_TO_I16X8: u64 = 167u64;
-public const PRIM_WIDEN_ADD_LOW_U8X16_TO_I16X8: u64 = 168u64;
-public const PRIM_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u64 = 169u64;
+public const PRIM_ALIGN_RIGHT_BYTES_U8X16: u64 = 140u64;
+public const PRIM_TABLE_LOOKUP2_U8X16: u64 = 146u64;
+public const PRIM_WIDEN_ADD_U8X8_TO_I16X8: u64 = 169u64;
+public const PRIM_WIDEN_ADD_LOW_U8X16_TO_I16X8: u64 = 170u64;
+public const PRIM_WIDEN_ADD_HIGH_U8X16_TO_I16X8: u64 = 171u64;
 
-public const PRIM_LOW_HALF_U8X32: u64 = 209u64;
+public const PRIM_LOW_HALF_U8X32: u64 = 213u64;
 
 // Exact x86-64 and AArch64 feature masks in PackedIntegerPrimitive::ALL order.
 const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
@@ -174,7 +174,9 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
     [4u32, 1u32], // vpsrldq
     [4u32, 1u32], // vcvtdq2ps
     [8192u32, 1u32], // vcvtph2ps
+    [8192u32, 1u32], // vcvtph2ps_f16x8
     [8192u32, 1u32], // vcvtps2ph
+    [8192u32, 1u32], // vcvtps2ph_f32x8
     [4u32, 1u32], // vcvttps2dq
     [16u32, 1u32], // vpalignr
     [4u32, 1u32], // vpshufd
@@ -237,7 +239,9 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
     [128u32, 1u32], // vpackssdw_in_lanes_i32x8
     [4u32, 1u32], // vudot_add
     [4u32, 1u32], // vsdot_add
+    [128u32, 1u32], // vsdot_add_i8x32
     [1u32, 1u32], // vusdot_add
+    [128u32, 1u32], // vusdot_add_u8_i8_x32
     [128u32, 1u32], // vpunpckldq_i16x16
     [128u32, 1u32], // vpunpckhdq_i16x16
     [128u32, 1u32], // vpunpcklqdq_i16x16
@@ -300,7 +304,27 @@ const PACKED_FEATURE_MASKS: [[u32; 2]; PACKED_PRIMITIVE_COUNT] = [
     [128u32, 1u32], // vpunpcklbw_u8x32
     [128u32, 1u32], // vpunpckhbw_u8x32
     [128u32, 1u32], // vpunpcklwd_u8x32
-    [128u32, 1u32] // vpunpckhwd_u8x32
+    [128u32, 1u32], // vpunpckhwd_u8x32
+    [128u32, 1u32], // vpminsd_i32x8
+    [128u32, 1u32], // vpmaxsd_i32x8
+    [128u32, 1u32], // vpand_i32x8
+    [128u32, 1u32], // vpor_i32x8
+    [128u32, 1u32], // vpsrld_i32x8
+    [128u32, 1u32], // vpermd_i32x8
+    [128u32, 1u32], // bitcast_i32x8_to_u8x32
+    [128u32, 1u32], // vpminsw_i16x16
+    [128u32, 1u32], // vpmaxsw_i16x16
+    [128u32, 1u32], // vpor_i16x16
+    [128u32, 1u32], // vpsllw_i16x16
+    [128u32, 1u32], // bitcast_i16x16_to_u8x32
+    [128u32, 1u32], // min_f32x8
+    [128u32, 1u32], // max_f32x8
+    [128u32, 1u32], // vcvttps2dq_f32x8
+    [128u32, 1u32], // vcvtdq2ps_i32x8
+    [128u32, 1u32], // vpcmpgtw_i16x16
+    [128u32, 1u32], // vpand_i16x16
+    [128u32, 1u32], // vpandn_i16x16
+    [128u32, 1u32] // abs_diff_i16x16
 ];
 
 // TargetBaselineFeatures tags.

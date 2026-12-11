@@ -1922,3 +1922,33 @@ public machine vcvtdq2ps_i32x8<'input>(
     source: @'input[i32; 8]
 ) -> [f32; 8]
     reaches none;
+
+// Lane-wise signed 16-bit greater-than mask across sixteen i16 lanes (256-bit):
+// -1 when left[i] > right[i], 0 otherwise.
+public machine vpcmpgtw_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
+
+// Bitwise AND across sixteen i16 lanes (256-bit).
+public machine vpand_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
+
+// Bitwise AND-NOT across sixteen i16 lanes (256-bit): (!left[i]) & right[i].
+public machine vpandn_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;
+
+// Lane-wise signed 16-bit absolute difference across sixteen i16 lanes (256-bit):
+// |left[i] - right[i]| wrapped modulo 2^16 into i16.
+public machine abs_diff_i16x16<'left, 'right>(
+    left: @'left[i16; 16],
+    right: @'right[i16; 16]
+) -> [i16; 16]
+    reaches none;

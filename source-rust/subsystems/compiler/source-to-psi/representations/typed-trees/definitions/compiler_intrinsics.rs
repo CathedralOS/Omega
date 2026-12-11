@@ -1221,7 +1221,11 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::MaxI16x16
             | PackedIntegerPrimitive::BitOrI16x16
             | PackedIntegerPrimitive::ShiftLeftI16x16
-            | PackedIntegerPrimitive::BitcastI16x16ToU8x32 => (i16_atom, 16),
+            | PackedIntegerPrimitive::BitcastI16x16ToU8x32
+            | PackedIntegerPrimitive::CmpGtI16x16
+            | PackedIntegerPrimitive::BitAndI16x16
+            | PackedIntegerPrimitive::BitAndNotI16x16
+            | PackedIntegerPrimitive::AbsDiffI16x16 => (i16_atom, 16),
             PackedIntegerPrimitive::WrappingAddI32x8
             | PackedIntegerPrimitive::WrappingSubI32x8
             | PackedIntegerPrimitive::WrappingMulI32x8
@@ -1428,7 +1432,11 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::MinI16x16
             | PackedIntegerPrimitive::MaxI16x16
             | PackedIntegerPrimitive::BitOrI16x16
-            | PackedIntegerPrimitive::ShiftLeftI16x16 => (i16_atom, 16),
+            | PackedIntegerPrimitive::ShiftLeftI16x16
+            | PackedIntegerPrimitive::CmpGtI16x16
+            | PackedIntegerPrimitive::BitAndI16x16
+            | PackedIntegerPrimitive::BitAndNotI16x16
+            | PackedIntegerPrimitive::AbsDiffI16x16 => (i16_atom, 16),
             PackedIntegerPrimitive::MulAddWordsI16x16ToI32x8
             | PackedIntegerPrimitive::WrappingAddI32x8
             | PackedIntegerPrimitive::WrappingSubI32x8

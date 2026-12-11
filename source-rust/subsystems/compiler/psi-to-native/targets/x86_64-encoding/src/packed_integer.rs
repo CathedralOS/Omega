@@ -1043,6 +1043,11 @@ pub enum Instruction {
         left_ymm: u8,
         right_ymm: u8,
     },
+    VpcmpgtwYmm {
+        destination_ymm: u8,
+        left_ymm: u8,
+        right_ymm: u8,
+    },
     VpmovzxbwYmm {
         destination_ymm: u8,
         source_xmm: u8,

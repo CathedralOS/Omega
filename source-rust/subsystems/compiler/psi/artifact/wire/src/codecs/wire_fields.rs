@@ -366,7 +366,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             UnpackHighBytesInLanesU8x32 => writer.u8(128),
             UnpackLowWordsInLanesU8x32 => writer.u8(129),
             UnpackHighWordsInLanesU8x32 => writer.u8(130),
-            MinI32x8 => writer.u8(131),
+            MinI32x8 => writer.u8(139),
             MaxI32x8 => writer.u8(132),
             BitAndI32x8 => writer.u8(133),
             BitOrI32x8 => writer.u8(134),
@@ -374,6 +374,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             MinI16x16 => writer.u8(136),
             MaxI16x16 => writer.u8(137),
             BitOrI16x16 => writer.u8(138),
+            CmpGtI16x16 => writer.u8(140),
+            BitAndI16x16 => writer.u8(141),
+            BitAndNotI16x16 => writer.u8(142),
+            AbsDiffI16x16 => writer.u8(143),
         }
         Ok(())
     }
@@ -530,7 +534,7 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             128 => UnpackHighBytesInLanesU8x32,
             129 => UnpackLowWordsInLanesU8x32,
             130 => UnpackHighWordsInLanesU8x32,
-            131 => MinI32x8,
+            139 => MinI32x8,
             132 => MaxI32x8,
             133 => BitAndI32x8,
             134 => BitOrI32x8,
@@ -538,6 +542,10 @@ impl Field<semantic_vocabulary::PackedIntegerBinaryOperation> for PackedIntegerB
             136 => MinI16x16,
             137 => MaxI16x16,
             138 => BitOrI16x16,
+            140 => CmpGtI16x16,
+            141 => BitAndI16x16,
+            142 => BitAndNotI16x16,
+            143 => AbsDiffI16x16,
             tag => return Err(CodecError::InvalidTag("PackedIntegerBinaryOperation", tag)),
         })
     }

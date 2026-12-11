@@ -169,7 +169,16 @@ pub fn packed_integer_array_type<'types>(
             | BroadcastPairI16x4ToI16x16,
             PackedArrayRole::Result,
         )
-        | (MinI16x16 | MaxI16x16 | BitOrI16x16, _) => (IntegerSign::Signed, 16, 16),
+        | (
+            MinI16x16
+            | MaxI16x16
+            | BitOrI16x16
+            | CmpGtI16x16
+            | BitAndI16x16
+            | BitAndNotI16x16
+            | AbsDiffI16x16,
+            _,
+        ) => (IntegerSign::Signed, 16, 16),
         (BroadcastPairI16x4ToI16x16, PackedArrayRole::Input | PackedArrayRole::RightInput) => {
             (IntegerSign::Signed, 16, 4)
         }
