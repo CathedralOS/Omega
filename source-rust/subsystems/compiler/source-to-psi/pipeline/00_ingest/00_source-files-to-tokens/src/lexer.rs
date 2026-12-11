@@ -17,8 +17,7 @@ mod simd_compact;
 
 pub use bitmask_index::{
     BitmaskTokenCursor, BitmaskTokenIndex, BitmaskTokenScratch, ParallelBitmaskScratch,
-    index_unit_bitmask_reusing, index_units_bitmask_parallel,
-    index_units_bitmask_parallel_reusing,
+    index_unit_bitmask_reusing, index_units_bitmask_parallel, index_units_bitmask_parallel_reusing,
 };
 pub use compact::{CompactTokenKind, CompactTokenScratch, CompactTokenStream, DecodedLiteralEntry};
 pub use simd_compact::{
@@ -27,8 +26,8 @@ pub use simd_compact::{
     lex_units_simd_compact_offsets_parallel_reusing,
 };
 
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use diagnostics::{Diagnostic, LexRefusalKind};
 use source_files::LoadedSource;
@@ -133,7 +132,8 @@ impl ParallelCompactScratch {
 
     /// Recycles a vector of [`CompactTokenStream`]s back into this scratch pool.
     pub fn recycle(&mut self, streams: Vec<CompactTokenStream<'_>>) {
-        self.slots.resize_with(streams.len(), CompactTokenScratch::default);
+        self.slots
+            .resize_with(streams.len(), CompactTokenScratch::default);
         for (stream, slot) in streams.into_iter().zip(self.slots.iter_mut()) {
             stream.recycle(slot);
         }
@@ -193,11 +193,8 @@ pub fn lex_units_compact_parallel_reusing<'source>(
         work_order.sort_unstable_by(|&a, &b| sources[b].len().cmp(&sources[a].len()));
     }
 
-    let slot_mutexes: Vec<Mutex<CompactTokenScratch>> = scratch
-        .slots
-        .drain(..count)
-        .map(Mutex::new)
-        .collect();
+    let slot_mutexes: Vec<Mutex<CompactTokenScratch>> =
+        scratch.slots.drain(..count).map(Mutex::new).collect();
     let next_pos = AtomicUsize::new(0);
     let min_err_idx = AtomicUsize::new(usize::MAX);
     let first_err: Mutex<Option<(usize, LexError)>> = Mutex::new(None);
@@ -243,11 +240,9 @@ pub fn lex_units_compact_parallel_reusing<'source>(
     });
 
     // Restore untouched scratch shells (their capacity lives in the returned streams until recycled).
-    scratch.slots.extend(
-        slot_mutexes
-            .into_iter()
-            .map(|m| m.into_inner().unwrap()),
-    );
+    scratch
+        .slots
+        .extend(slot_mutexes.into_iter().map(|m| m.into_inner().unwrap()));
 
     if let Some(err) = first_err.into_inner().unwrap() {
         for batch in per_worker {
@@ -394,13 +389,12 @@ pub(crate) const FAST_TOKEN_KIND: [TokenKind; 256] = {
 
     let mut b = b'0';
     while b <= b'9' {
-        table[b as usize] = TokenKind::NumericLiteral(NumericLiteralKind::Integer(
-            IntegerLiteralKind {
+        table[b as usize] =
+            TokenKind::NumericLiteral(NumericLiteralKind::Integer(IntegerLiteralKind {
                 base: NumericBase::Decimal,
                 empty_digits: false,
                 has_suffix: false,
-            },
-        ));
+            }));
         b += 1;
     }
 
@@ -477,7 +471,10 @@ pub(crate) const fn fast_multi_slot(w16: u16, len: usize) -> usize {
 
 const FAST_MULTI_ENTRIES: &[(&[u8], TokenKind)] = &[
     (b"as", TokenKind::Keyword(KeywordKind::As)),
-    (b"calling_convention", TokenKind::Keyword(KeywordKind::CallingConvention)),
+    (
+        b"calling_convention",
+        TokenKind::Keyword(KeywordKind::CallingConvention),
+    ),
     (b"capability", TokenKind::Keyword(KeywordKind::Capability)),
     (b"contains", TokenKind::Keyword(KeywordKind::Contains)),
     (b"data", TokenKind::Keyword(KeywordKind::Data)),
@@ -507,26 +504,62 @@ const FAST_MULTI_ENTRIES: &[(&[u8], TokenKind)] = &[
     // All 24 unambiguous two-byte punctuation operators (`<<` and `..` can extend to 3 bytes)
     (b"::", TokenKind::Punctuation(PunctuationKind::ColonColon)),
     (b"==", TokenKind::Punctuation(PunctuationKind::EqualEqual)),
-    (b"!=", TokenKind::Punctuation(PunctuationKind::ExclamationEqual)),
+    (
+        b"!=",
+        TokenKind::Punctuation(PunctuationKind::ExclamationEqual),
+    ),
     (b">=", TokenKind::Punctuation(PunctuationKind::GreaterEqual)),
     (b"&&", TokenKind::Punctuation(PunctuationKind::AndAnd)),
     (b"||", TokenKind::Punctuation(PunctuationKind::PipePipe)),
     (b"+%", TokenKind::Punctuation(PunctuationKind::PlusWrapping)),
-    (b"+|", TokenKind::Punctuation(PunctuationKind::PlusSaturating)),
+    (
+        b"+|",
+        TokenKind::Punctuation(PunctuationKind::PlusSaturating),
+    ),
     (b"+!", TokenKind::Punctuation(PunctuationKind::PlusTrapping)),
     (b"+=", TokenKind::Punctuation(PunctuationKind::PlusEqual)),
     (b"->", TokenKind::Punctuation(PunctuationKind::Arrow)),
-    (b"-%", TokenKind::Punctuation(PunctuationKind::MinusWrapping)),
-    (b"-|", TokenKind::Punctuation(PunctuationKind::MinusSaturating)),
-    (b"-!", TokenKind::Punctuation(PunctuationKind::MinusTrapping)),
+    (
+        b"-%",
+        TokenKind::Punctuation(PunctuationKind::MinusWrapping),
+    ),
+    (
+        b"-|",
+        TokenKind::Punctuation(PunctuationKind::MinusSaturating),
+    ),
+    (
+        b"-!",
+        TokenKind::Punctuation(PunctuationKind::MinusTrapping),
+    ),
     (b"-=", TokenKind::Punctuation(PunctuationKind::MinusEqual)),
-    (b"*%", TokenKind::Punctuation(PunctuationKind::AsteriskWrapping)),
-    (b"*|", TokenKind::Punctuation(PunctuationKind::AsteriskSaturating)),
-    (b"*!", TokenKind::Punctuation(PunctuationKind::AsteriskTrapping)),
-    (b"*=", TokenKind::Punctuation(PunctuationKind::AsteriskEqual)),
-    (b"%%", TokenKind::Punctuation(PunctuationKind::PercentWrapping)),
-    (b"%|", TokenKind::Punctuation(PunctuationKind::PercentSaturating)),
-    (b"%!", TokenKind::Punctuation(PunctuationKind::PercentTrapping)),
+    (
+        b"*%",
+        TokenKind::Punctuation(PunctuationKind::AsteriskWrapping),
+    ),
+    (
+        b"*|",
+        TokenKind::Punctuation(PunctuationKind::AsteriskSaturating),
+    ),
+    (
+        b"*!",
+        TokenKind::Punctuation(PunctuationKind::AsteriskTrapping),
+    ),
+    (
+        b"*=",
+        TokenKind::Punctuation(PunctuationKind::AsteriskEqual),
+    ),
+    (
+        b"%%",
+        TokenKind::Punctuation(PunctuationKind::PercentWrapping),
+    ),
+    (
+        b"%|",
+        TokenKind::Punctuation(PunctuationKind::PercentSaturating),
+    ),
+    (
+        b"%!",
+        TokenKind::Punctuation(PunctuationKind::PercentTrapping),
+    ),
     (b"%=", TokenKind::Punctuation(PunctuationKind::PercentEqual)),
     (b"<=", TokenKind::Punctuation(PunctuationKind::LessEqual)),
 ];
@@ -538,7 +571,10 @@ pub(crate) const KEYWORD_HASH_TABLE: [KeywordSlot; 128] = {
         let (bytes, kind) = FAST_MULTI_ENTRIES[i];
         let w16 = u16::from_le_bytes([bytes[0], bytes[1]]);
         let slot = fast_multi_slot(w16, bytes.len());
-        assert!(table[slot].word == u64::MAX, "fast multi perfect hash collision");
+        assert!(
+            table[slot].word == u64::MAX,
+            "fast multi perfect hash collision"
+        );
         let mut word = 0u64;
         let mut j = 0;
         let n = if bytes.len() < 8 { bytes.len() } else { 8 };
@@ -644,10 +680,8 @@ impl<'source> ByteScanner<'source> {
                     let word = simd::load_u64_le(window, bit);
                     let tok_len = next_b.wrapping_sub(bit);
                     let kind = resolve_fast_kind_word(window, bit, word, tok_len);
-                    tokens.push_source_fast(
-                        kind,
-                        Span::new(chunk_start + bit, chunk_start + next_b),
-                    );
+                    tokens
+                        .push_source_fast(kind, Span::new(chunk_start + bit, chunk_start + next_b));
                     s = rest;
                     bit = next_b;
                 }
@@ -760,7 +794,13 @@ impl<'source> ByteScanner<'source> {
             if cur_bit == last_bit as usize && ((rem_bad >> cur_bit) & 1 == 0) {
                 if (((m.maybe_multi | m.colon | m.amp | m.digit) >> cur_bit) & 1) != 0 {
                     self.offset = start;
-                    self.scan_complex_in_chunk_compact(start, first, cur_bit, m.ident_cont, tokens)?;
+                    self.scan_complex_in_chunk_compact(
+                        start,
+                        first,
+                        cur_bit,
+                        m.ident_cont,
+                        tokens,
+                    )?;
                 } else if ((m.ws >> cur_bit) & 1) != 0 {
                     self.offset = chunk_end;
                     if matches!(window[64], b' ' | b'\t' | b'\r' | b'\n') {
@@ -999,14 +1039,8 @@ impl<'source> ByteScanner<'source> {
 
             let mut bit = starts.trailing_zeros() as usize;
             if bit < stop_bit as usize {
-                let (new_s, new_bit) = emit_fast_run(
-                    window,
-                    chunk_start,
-                    starts,
-                    bit,
-                    stop_bit as usize,
-                    tokens,
-                );
+                let (new_s, new_bit) =
+                    emit_fast_run(window, chunk_start, starts, bit, stop_bit as usize, tokens);
                 starts = new_s;
                 bit = new_bit;
             }
@@ -1384,8 +1418,7 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
     let other = !(m.ws | m.ident_cont);
     let mut starts = ws_starts | id_starts | other;
 
-    let always_complex =
-        !(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi | m.colon | m.amp);
+    let always_complex = !(m.ws | m.ident_cont | m.simple_punct | m.maybe_multi | m.colon | m.amp);
     let cc = m.colon & (m.colon >> 1);
     let aa = m.amp & (m.amp >> 1);
     let pair_iso = cc | aa;
@@ -1417,11 +1450,8 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
         }
     }
     let maybe_pair = m.maybe_multi & ((m.maybe_multi | m.digit) >> 1);
-    let mut bad = always_complex
-        | ((always_complex >> 1) & m.ident_cont)
-        | maybe_pair
-        | bad_digits
-        | bad_iso;
+    let mut bad =
+        always_complex | ((always_complex >> 1) & m.ident_cont) | maybe_pair | bad_digits | bad_iso;
 
     // Pre-merge unambiguous 2-byte punctuation operators (`::`, `->`, `==`, `!=`,
     // `<=`, `>=`, `&&`, `||`, `+=`, `-=`, etc.) branchlessly into `starts` so they
@@ -1437,9 +1467,8 @@ fn prepare_chunk(window: &[u8; 72]) -> (simd::ChunkMasks, u64, u64, u32) {
             let is_single = !is_op2 & (c0 != b'.') & (c0 != b'<');
             let op2_bit = (is_op2 as u64) << p;
             let single_bit = (is_single as u64) << p;
-            let skip_next = is_op2
-                | (w16 == u16::from_le_bytes(*b"<<"))
-                | (w16 == u16::from_le_bytes(*b".."));
+            let skip_next =
+                is_op2 | (w16 == u16::from_le_bytes(*b"<<")) | (w16 == u16::from_le_bytes(*b".."));
             starts &= !(op2_bit << 1);
             bad &= !(op2_bit | (op2_bit << 1) | single_bit);
             pm &= !((skip_next as u64) << (p + 1));
@@ -1729,7 +1758,10 @@ mod tests {
                 .filter(|&bit| ((mask >> bit) & 1) != 0)
                 .map(|bit| 1024 + bit)
                 .collect();
-            assert_eq!(out, expected, "compact_mask64_into mismatch for mask={mask:#018x}");
+            assert_eq!(
+                out, expected,
+                "compact_mask64_into mismatch for mask={mask:#018x}"
+            );
         }
     }
 
@@ -1905,8 +1937,15 @@ mod tests {
                     ref_prev = true;
                 }
             }
-            assert_eq!(got, ref_escaped, "find_escaped mask mismatch for ({bs_mask:#x}, {init_prev})");
-            assert_eq!(prev, u64::from(ref_prev), "find_escaped carry mismatch for ({bs_mask:#x}, {init_prev})");
+            assert_eq!(
+                got, ref_escaped,
+                "find_escaped mask mismatch for ({bs_mask:#x}, {init_prev})"
+            );
+            assert_eq!(
+                prev,
+                u64::from(ref_prev),
+                "find_escaped carry mismatch for ({bs_mask:#x}, {init_prev})"
+            );
         }
     }
 
@@ -1941,11 +1980,8 @@ mod tests {
                 match (bm_res, sc_res) {
                     (Ok(bm), Ok(sc)) => {
                         let bm_tokens: Vec<_> = bm.cursor().collect();
-                        let sc_tokens: Vec<_> = sc
-                            .as_slice()
-                            .iter()
-                            .map(|t| (t.kind, t.span))
-                            .collect();
+                        let sc_tokens: Vec<_> =
+                            sc.as_slice().iter().map(|t| (t.kind, t.span)).collect();
                         assert_eq!(
                             bm_tokens, sc_tokens,
                             "Wave 5 bitmask vs scalar mismatch at pad={pad}, case={case:?}"
