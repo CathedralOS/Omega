@@ -1,0 +1,375 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/native-worker/src/host_filesystem/darwin_mapped.rs
+//   - source-rust/subsystems/interpreter/host/native-worker/src/host_filesystem/mapped.rs
+//
+// Confined mapped host filesystem descriptor table (with modeled standard streams,
+// lowest-FD reuse via first_free_slot, and Uncertain close tombstones), mount access
+// and root-mutation guards, single-component directory-relative name validation,
+// and zero-allocation decimal FD formatting for /proc/self/fd/<N>.
+
+public const MAPPED_SLOT_FREE: u8 = 0u8;
+public const MAPPED_SLOT_OPEN_READ_ONLY: u8 = 1u8;
+public const MAPPED_SLOT_OPEN_READ_WRITE: u8 = 2u8;
+public const MAPPED_SLOT_UNCERTAIN: u8 = 3u8;
+
+public const MAPPED_OK: i32 = 0i32;
+public const MAPPED_EBADF: i32 = 9i32;
+public const MAPPED_EACCES: i32 = 13i32;
+public const MAPPED_EBUSY: i32 = 16i32;
+public const MAPPED_EXDEV: i32 = 18i32;
+public const MAPPED_EINVAL: i32 = 22i32;
+public const MAPPED_EMFILE: i32 = 24i32;
+public const MAPPED_ENAMETOOLONG: i32 = 36i32;
+public const MAPPED_EOPNOTSUPP: i32 = 95i32;
+
+public const INITIAL_MODELED_STANDARD_MASK: u8 = 7u8;
+public const AT_SYMLINK_NOFOLLOW_FLAG: u32 = 32u32;
+
+public data MappedDescriptorTableState [copy] {
+    modeled_standard_mask: u8;
+    active_length: u64;
+    first_free_slot: u64;
+}
+
+public data MappedIssueResult [copy] {
+    errno: i32;
+    guest_descriptor: i64;
+    table_state: MappedDescriptorTableState;
+}
+
+public data MappedCloseResult [copy] {
+    errno: i32;
+    table_state: MappedDescriptorTableState;
+}
+
+public data DecimalFormatResult [copy] {
+    succeeded: bool;
+    digit_count: u64;
+}
+
+public machine is_modeled_standard_descriptor(
+    modeled_standard_mask: u8,
+    guest_descriptor: u64
+) -> bool
+    terminates?
+{
+    match guest_descriptor < 3u64 {
+        true -> (((modeled_standard_mask as u64) >> guest_descriptor) & 1u64) != 0u64,
+        false -> false
+    }
+}
+
+machine issue_mapped_descriptor_scan(
+    slots: @mutable [u8],
+    table_state: MappedDescriptorTableState,
+    open_slot_kind: u8,
+    scan_index: u64
+) -> MappedIssueResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= slots.length
+    requires scan_index <= slots.length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= slots.length
+    terminates?
+{
+    match scan_index < slots.length && scan_index <= 2147483647u64 {
+        true -> {
+            let blocked_by_standard: bool = is_modeled_standard_descriptor(table_state.modeled_standard_mask, scan_index);
+            let slot_is_free: bool = scan_index >= table_state.active_length || slots[scan_index] == MAPPED_SLOT_FREE;
+            match !blocked_by_standard && slot_is_free {
+                true -> {
+                    slots[scan_index] = open_slot_kind;
+                    let next_active_length: u64 = match scan_index + 1u64 > table_state.active_length {
+                        true -> scan_index + 1u64,
+                        false -> table_state.active_length
+                    };
+                    MappedIssueResult {
+                        errno: MAPPED_OK,
+                        guest_descriptor: scan_index as i64,
+                        table_state: MappedDescriptorTableState {
+                            modeled_standard_mask: table_state.modeled_standard_mask,
+                            active_length: next_active_length,
+                            first_free_slot: scan_index + 1u64
+                        }
+                    }
+                },
+                false -> issue_mapped_descriptor_scan(slots, table_state, open_slot_kind, scan_index + 1u64)
+            }
+        },
+        false -> MappedIssueResult {
+                errno: MAPPED_EMFILE,
+                guest_descriptor: -1i64,
+                table_state: table_state
+            }
+    }
+}
+
+public machine issue_mapped_descriptor(
+    slots: @mutable [u8],
+    table_state: MappedDescriptorTableState,
+    is_writable: bool
+) -> MappedIssueResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= slots.length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= slots.length
+    terminates?
+{
+    let open_slot_kind: u8 = match is_writable {
+        true -> MAPPED_SLOT_OPEN_READ_WRITE,
+        false -> MAPPED_SLOT_OPEN_READ_ONLY
+    };
+    issue_mapped_descriptor_scan(slots, table_state, open_slot_kind, table_state.first_free_slot)
+}
+
+public machine close_mapped_descriptor(
+    slots: @mutable [u8],
+    table_state: MappedDescriptorTableState,
+    guest_descriptor: i64,
+    native_close_succeeded: bool
+) -> MappedCloseResult
+    requires table_state.active_length <= slots.length
+    requires table_state.first_free_slot <= slots.length
+    ensures result.table_state.active_length <= slots.length
+    ensures result.table_state.first_free_slot <= slots.length
+    terminates?
+{
+    match guest_descriptor >= 0i64 {
+        true -> {
+            let slot_index: u64 = guest_descriptor as u64;
+            match slot_index < 3u64 && is_modeled_standard_descriptor(table_state.modeled_standard_mask, slot_index) && slot_index < slots.length {
+                true -> {
+                    let bit_mask: u8 = match slot_index == 0u64 {
+                        true -> 1u8,
+                        false ->
+                            match slot_index == 1u64 {
+                                true -> 2u8,
+                                false -> 4u8
+                            }
+                    };
+                    let cleared_mask: u8 = table_state.modeled_standard_mask & (255u8 - bit_mask);
+                    let next_first_free: u64 = match slot_index < table_state.first_free_slot {
+                        true -> slot_index,
+                        false -> table_state.first_free_slot
+                    };
+                    MappedCloseResult {
+                        errno: MAPPED_OK,
+                        table_state: MappedDescriptorTableState {
+                            modeled_standard_mask: cleared_mask,
+                            active_length: table_state.active_length,
+                            first_free_slot: next_first_free
+                        }
+                    }
+                },
+                false ->
+                    match slot_index < table_state.active_length {
+                        true -> {
+                            let current_state: u8 = slots[slot_index];
+                            match current_state == MAPPED_SLOT_OPEN_READ_ONLY || current_state == MAPPED_SLOT_OPEN_READ_WRITE {
+                                true ->
+                                    match native_close_succeeded {
+                                        true -> {
+                                            slots[slot_index] = MAPPED_SLOT_FREE;
+                                            let next_first_free: u64 = match slot_index < table_state.first_free_slot {
+                                                true -> slot_index,
+                                                false -> table_state.first_free_slot
+                                            };
+                                            MappedCloseResult {
+                                                errno: MAPPED_OK,
+                                                table_state: MappedDescriptorTableState {
+                                                    modeled_standard_mask: table_state.modeled_standard_mask,
+                                                    active_length: table_state.active_length,
+                                                    first_free_slot: next_first_free
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            slots[slot_index] = MAPPED_SLOT_UNCERTAIN;
+                                            MappedCloseResult { errno: MAPPED_EBADF, table_state: table_state }
+                                        }
+                                    },
+                                false -> MappedCloseResult { errno: MAPPED_EBADF, table_state: table_state }
+                            }
+                        },
+                        false -> MappedCloseResult { errno: MAPPED_EBADF, table_state: table_state }
+                    }
+            }
+        },
+        false -> MappedCloseResult { errno: MAPPED_EBADF, table_state: table_state }
+    }
+}
+
+public machine check_mapped_write_permission(
+    slots: @[u8],
+    active_length: u64,
+    guest_descriptor: i64
+) -> i32
+    requires active_length <= slots.length
+    terminates?
+{
+    match guest_descriptor >= 0i64 {
+        true -> {
+            let slot_index: u64 = guest_descriptor as u64;
+            match slot_index < active_length {
+                true ->
+                    match slots[slot_index] == MAPPED_SLOT_OPEN_READ_WRITE {
+                        true -> MAPPED_OK,
+                        false ->
+                            match slots[slot_index] == MAPPED_SLOT_OPEN_READ_ONLY {
+                                true -> MAPPED_EACCES,
+                                false -> MAPPED_EBADF
+                            }
+                    },
+                false -> MAPPED_EBADF
+            }
+        },
+        false -> MAPPED_EBADF
+    }
+}
+
+public machine check_entry_mutable_name(
+    is_read_only_mount: bool,
+    is_mount_root: bool
+) -> i32
+    terminates?
+{
+    match is_read_only_mount {
+        true -> MAPPED_EACCES,
+        false ->
+            match is_mount_root {
+                true -> MAPPED_EBUSY,
+                false -> MAPPED_OK
+            }
+    }
+}
+
+public machine check_same_mount_transfer(
+    from_mount_id: u64,
+    to_mount_id: u64
+) -> i32
+    terminates?
+{
+    match from_mount_id == to_mount_id {
+        true -> MAPPED_OK,
+        false -> MAPPED_EXDEV
+    }
+}
+
+public machine check_fstatat_leaf_policy(
+    at_flags: u32,
+    is_symlink: bool
+) -> i32
+    terminates?
+{
+    match (at_flags & (4294967295u32 - AT_SYMLINK_NOFOLLOW_FLAG)) != 0u32 {
+        true -> MAPPED_EINVAL,
+        false ->
+            match at_flags == 0u32 && is_symlink {
+                true -> MAPPED_EACCES,
+                false -> MAPPED_OK
+            }
+    }
+}
+
+machine contains_slash_loop(
+    name_bytes: @[u8],
+    byte_index: u64
+) -> bool
+    requires byte_index <= name_bytes.length
+    terminates?
+{
+    match byte_index < name_bytes.length {
+        true ->
+            match name_bytes[byte_index] == 47u8 {
+                true -> true,
+                false -> contains_slash_loop(name_bytes, byte_index + 1u64)
+            },
+        false -> false
+    }
+}
+
+public machine validate_directory_child_name(
+    base_path_length: u64,
+    child_name: @[u8],
+    path_maximum: u64
+) -> i32
+    terminates?
+{
+    let is_empty: bool = child_name.length == 0u64;
+    let is_dot: bool = child_name.length == 1u64 && child_name[0u64] == 46u8;
+    let is_dot_dot: bool = child_name.length == 2u64 && child_name[0u64] == 46u8 && child_name[1u64] == 46u8;
+    match is_empty || is_dot || is_dot_dot || contains_slash_loop(child_name, 0u64) {
+        true -> MAPPED_EOPNOTSUPP,
+        false ->
+            match path_maximum > 1u64 && base_path_length < path_maximum - 1u64 && child_name.length < path_maximum - 1u64 - base_path_length {
+                true -> MAPPED_OK,
+                false -> MAPPED_ENAMETOOLONG
+            }
+    }
+}
+
+machine write_decimal_digits_reverse(
+    value: u32,
+    scratch: @mutable [u8],
+    written_count: u64
+) -> u64
+    requires written_count <= scratch.length
+    ensures result <= scratch.length
+    terminates?
+{
+    match value > 0u32 && written_count < scratch.length {
+        true -> {
+            let digit: u32 = value % 10u32;
+            scratch[written_count] = (48u32 + digit) as u8;
+            write_decimal_digits_reverse(value / 10u32, scratch, written_count + 1u64)
+        },
+        false -> written_count
+    }
+}
+
+machine copy_reversed_digits(
+    scratch: @[u8],
+    output_buffer: @mutable [u8],
+    digit_count: u64,
+    output_index: u64
+)
+    requires digit_count <= scratch.length
+    requires digit_count < output_buffer.length
+    requires output_index <= digit_count
+    terminates?
+{
+    match output_index < digit_count {
+        true -> {
+            output_buffer[output_index] = scratch[digit_count - 1u64 - output_index];
+            copy_reversed_digits(scratch, output_buffer, digit_count, output_index + 1u64)
+        },
+        false -> {
+            output_buffer[digit_count] = 0u8;
+        }
+    }
+}
+
+public machine format_nonnegative_fd_decimal(
+    descriptor_number: u32,
+    output_buffer: @mutable [u8]
+) -> DecimalFormatResult
+    terminates?
+{
+    match output_buffer.length >= 12u64 {
+        true ->
+            match descriptor_number == 0u32 {
+                true -> {
+                    output_buffer[0u64] = 48u8;
+                    output_buffer[1u64] = 0u8;
+                    DecimalFormatResult { succeeded: true, digit_count: 1u64 }
+                },
+                false -> {
+                    mutable scratch: [u8; 10] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+                    let digit_count: u64 = write_decimal_digits_reverse(descriptor_number, @mutable scratch[..], 0u64);
+                    copy_reversed_digits(@scratch[..], output_buffer, digit_count, 0u64);
+                    DecimalFormatResult { succeeded: true, digit_count: digit_count }
+                }
+            },
+        false -> DecimalFormatResult { succeeded: false, digit_count: 0u64 }
+    }
+}

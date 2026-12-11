@@ -32,6 +32,7 @@ pub struct DarwinFilesystem {
     /// Which of descriptors 0, 1 and 2 still name the modeled standard streams.
     modeled_standard: [bool; 3],
     descriptors: Vec<DescriptorSlot>,
+    first_free_slot: usize,
 }
 
 struct IssuedDescriptor {
@@ -168,6 +169,7 @@ impl DarwinFilesystem {
             roots,
             modeled_standard: [true; 3],
             descriptors: Vec::new(),
+            first_free_slot: 0,
         }
     }
 
@@ -224,7 +226,7 @@ impl DarwinFilesystem {
         access: DirectoryAccess,
         guest_path: Vec<u8>,
     ) -> io::Result<i32> {
-        let mut guest_index = 0usize;
+        let mut guest_index = self.first_free_slot;
         while guest_index <= i32::MAX as usize {
             if !self.models_standard(guest_index as i32)
                 && matches!(
@@ -241,6 +243,7 @@ impl DarwinFilesystem {
                     access,
                     guest_path,
                 });
+                self.first_free_slot = guest_index + 1;
                 return Ok(guest_index as i32);
             }
             guest_index += 1;
@@ -250,20 +253,19 @@ impl DarwinFilesystem {
 
     fn entry(&self, dir: i32, path: &CStr) -> io::Result<Entry> {
         let bytes = path.to_bytes();
-        let relative;
-        let path = if bytes.starts_with(b"/") {
-            bytes
-        } else {
-            if dir != libc::AT_FDCWD {
-                return self.entry_beneath(dir, bytes);
-            }
-            if bytes.is_empty() {
-                return Err(io::ErrorKind::NotFound.into());
-            }
-            relative = [b"/".as_slice(), bytes].concat();
-            &relative
-        };
-        self.absolute_entry(path)
+        if bytes.starts_with(b"/") {
+            return self.absolute_entry(bytes);
+        }
+        if dir != libc::AT_FDCWD {
+            return self.entry_beneath(dir, bytes);
+        }
+        if bytes.is_empty() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let mut relative = Vec::with_capacity(bytes.len() + 1);
+        relative.push(b'/');
+        relative.extend_from_slice(bytes);
+        self.absolute_entry_owned(relative)
     }
 
     fn absolute_entry(&self, path: &[u8]) -> io::Result<Entry> {
@@ -275,6 +277,21 @@ impl DarwinFilesystem {
             leaf: CString::new(leaf)?,
             mapping: mapping.clone(),
             root: suffix.is_empty(),
+        })
+    }
+
+    fn absolute_entry_owned(&self, guest_path: Vec<u8>) -> io::Result<Entry> {
+        let (mapping, suffix) = self.roots.resolve_entry(&guest_path)?;
+        let (parent, leaf) = mapping.bound_parent(suffix)?;
+        let root = suffix.is_empty();
+        let mapping = mapping.clone();
+        let leaf = CString::new(leaf)?;
+        Ok(Entry {
+            guest_path,
+            parent,
+            leaf,
+            mapping,
+            root,
         })
     }
 
@@ -295,7 +312,11 @@ impl DarwinFilesystem {
         if base.len() + name.len() + 1 >= libc::PATH_MAX as usize {
             return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
         }
-        let entry = self.absolute_entry(&[base, b"/", name].concat())?;
+        let mut joined = Vec::with_capacity(base.len() + 1 + name.len());
+        joined.extend_from_slice(base);
+        joined.push(b'/');
+        joined.extend_from_slice(name);
+        let entry = self.absolute_entry_owned(joined)?;
         if entry.root {
             return Err(io::ErrorKind::Unsupported.into());
         }
@@ -361,6 +382,7 @@ impl DarwinFilesystem {
             && *standard
         {
             *standard = false;
+            self.first_free_slot = self.first_free_slot.min(index);
             return Ok(());
         }
         let Ok(index) = usize::try_from(guest) else {
@@ -381,6 +403,7 @@ impl DarwinFilesystem {
         let rc = unsafe { libc::close(raw) };
         if rc == 0 {
             self.descriptors[index] = DescriptorSlot::Free;
+            self.first_free_slot = self.first_free_slot.min(index);
             Ok(())
         } else {
             // Keep the Uncertain tombstone so OS fd reuse cannot revive this guest fd.
@@ -893,5 +916,41 @@ mod tests {
                 .windows(b"ledger-entry\0".len())
                 .any(|name| name == b"ledger-entry\0")
         );
+    }
+
+    #[test]
+    fn guest_descriptor_issue_reuses_closed_slots_including_freed_standard_streams() {
+        let temp = TemporaryDirectory::create("darwin-guest-fd-reuse", false).unwrap();
+        std::fs::write(temp.path().join("alpha"), b"a").unwrap();
+        let mut grants = DirectoryMappings::default();
+        grants
+            .grant(temp.path(), "/", DirectoryAccess::ReadOnly)
+            .unwrap();
+        let mut fs = DarwinFilesystem::mapped(grants);
+
+        let first = fs
+            .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
+            .unwrap();
+        let second = fs
+            .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
+            .unwrap();
+        assert_eq!(first, 3);
+        assert_eq!(second, 4);
+        fs.close(first).unwrap();
+        let reused = fs
+            .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
+            .unwrap();
+        assert_eq!(reused, 3);
+
+        // Closing modeled stdout (1) releases descriptor 1 for lowest-FD reuse.
+        fs.close(1).unwrap();
+        let std_reused = fs
+            .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
+            .unwrap();
+        assert_eq!(std_reused, 1);
+        let next = fs
+            .open(libc::AT_FDCWD, c"/alpha", libc::O_RDONLY, 0)
+            .unwrap();
+        assert_eq!(next, 5);
     }
 }
