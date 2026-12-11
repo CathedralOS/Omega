@@ -1,0 +1,314 @@
+// Stage 05 constant value verification, scalar application interning, and callable-leaf scans.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/constant_values.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_VIOLATION: u64 = 1u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+public const STATUS_UNSUPPORTED: u64 = 3u64;
+
+public const APP_LAYOUT: u64 = 0u64;
+public const APP_EVALUATION: u64 = 1u64;
+
+public const CONST_INTEGER: u64 = 0u64;
+public const CONST_BOOLEAN: u64 = 1u64;
+public const CONST_FLOAT: u64 = 2u64;
+public const CONST_STATIC_CALLABLE: u64 = 3u64;
+public const CONST_ARRAY: u64 = 4u64;
+public const CONST_RECORD: u64 = 5u64;
+public const CONST_VARIANT: u64 = 6u64;
+
+public const EVAL_NONE: u64 = 0u64;
+public const EVAL_UNDETERMINED_NAN: u64 = 1u64;
+public const EVAL_CORRUPT: u64 = 2u64;
+public const EVAL_ENCODED: u64 = 3u64;
+
+public data ScalarApplicationRow [copy] {
+    kind: u64;
+    subject_or_entry: u64;
+    measurement: u64;
+    scalar_type_id: u64;
+}
+
+public data RegisterAppResult [copy] {
+    status: u64;
+    app_id: u64;
+    new_count: u64;
+}
+
+public data ConstantEntryMeta [copy] {
+    entry_handle_valid: bool;
+    symbol_valid: bool;
+    generated_from: u64;
+    const_symbol: u64;
+    actual_matches_retained: bool;
+    unique_entry_state: bool;
+    single_value_transition: bool;
+    return_type_matches: bool;
+    state_params_empty: bool;
+    target_expr_matches: bool;
+}
+
+public data SubjectConstantInput [copy] {
+    is_named_record_const: bool;
+    eval_entry_valid: bool;
+    eval_expr_valid: bool;
+    pending_target_observation: bool;
+    materialized_eq_authored: bool;
+    named_encoding_matches: bool;
+    carrier_is_rigid: bool;
+    multiplicity_unrestricted: bool;
+    carrier_is_plain_scalar: bool;
+    is_bound_callable: bool;
+    eval_kind: u64;
+    materialized_valid: bool;
+    materialized_carrier_matches: bool;
+    constant_agrees: bool;
+    selects_callable: bool;
+    canonical_callable_matches: bool;
+}
+
+public data ConstNodeRow [copy] {
+    kind: u64;
+    child_start: u64;
+    child_len: u64;
+}
+
+public data LeafAgreementInput [copy] {
+    qual_is_none: bool;
+    unwrap_steps: u64;
+    decoded_kind: u64;
+    expr_kind: u64;
+    type_matches: bool;
+    payload_bits_match: bool;
+    data_has_requires: bool;
+    has_initializer_machine: bool;
+}
+
+machine find_app_loop(
+    rows: @[ScalarApplicationRow],
+    count: u64,
+    needle: ScalarApplicationRow,
+    pos: u64
+) -> u64
+    requires pos <= count
+    requires count <= rows.length
+    ensures result <= count
+    terminates by count - pos
+{
+    match pos >= count {
+        true -> count,
+        false -> {
+            let row: ScalarApplicationRow = rows[pos];
+            match row.kind == needle.kind && row.subject_or_entry == needle.subject_or_entry && row.measurement == needle.measurement && row.scalar_type_id == needle.scalar_type_id {
+                true -> pos,
+                false -> find_app_loop(rows, count, needle, pos + 1u64)
+            }
+        }
+    }
+}
+
+public machine register_scalar_application(
+    rows: @mutable [ScalarApplicationRow],
+    count: u64,
+    source: ScalarApplicationRow
+) -> RegisterAppResult
+    requires count <= rows.length
+    ensures result.new_count <= rows.length
+{
+    let pos: u64 = find_app_loop(rows, count, source, 0u64);
+    match pos < count {
+        true -> RegisterAppResult { status: STATUS_OK, app_id: pos + 1u64, new_count: count },
+        false ->
+            match count < rows.length && count < 18446744073709551615u64 {
+                false -> RegisterAppResult {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        app_id: 0u64,
+                        new_count: count
+                    },
+                true -> {
+                    rows[count] = source;
+                    RegisterAppResult {
+                        status: STATUS_OK,
+                        app_id: count + 1u64,
+                        new_count: count + 1u64
+                    }
+                }
+            }
+    }
+}
+
+public machine lookup_scalar_application_type(
+    rows: @[ScalarApplicationRow],
+    count: u64,
+    app_id: u64
+) -> u64
+    requires count <= rows.length
+{
+    match app_id >= 1u64 && app_id <= count {
+        true -> rows[app_id - 1u64].scalar_type_id,
+        false -> 0u64
+    }
+}
+
+public machine verify_constant_entry(
+    meta: ConstantEntryMeta
+) -> u64 {
+    match meta.entry_handle_valid && meta.symbol_valid && meta.generated_from == meta.const_symbol && meta.actual_matches_retained && meta.unique_entry_state
+            && meta.single_value_transition && meta.return_type_matches && meta.state_params_empty && meta.target_expr_matches {
+        true -> STATUS_OK,
+        false -> STATUS_FOREIGN_IDENTITY
+    }
+}
+
+public machine check_subject_constant(
+    input: SubjectConstantInput,
+    entry_meta: ConstantEntryMeta
+) -> u64 {
+    match input.is_named_record_const {
+        true ->
+            match input.eval_expr_valid || input.pending_target_observation || !input.materialized_eq_authored || !input.named_encoding_matches {
+                true -> STATUS_FOREIGN_IDENTITY,
+                false -> STATUS_OK
+            },
+        false ->
+            match input.carrier_is_rigid || !input.multiplicity_unrestricted {
+                true -> STATUS_VIOLATION,
+                false ->
+                    match input.pending_target_observation && input.eval_kind == EVAL_NONE {
+                        true -> {
+                            let entry_ok: u64 = verify_constant_entry(entry_meta);
+                            match entry_ok != STATUS_OK {
+                                true -> entry_ok,
+                                false ->
+                                    match input.carrier_is_plain_scalar {
+                                        true -> STATUS_OK,
+                                        false -> STATUS_UNSUPPORTED
+                                    }
+                            }
+                        },
+                        false ->
+                            match input.is_bound_callable {
+                                true -> STATUS_OK,
+                                false ->
+                                    match input.eval_kind == EVAL_UNDETERMINED_NAN {
+                                        true -> STATUS_UNSUPPORTED,
+                                        false ->
+                                            match input.eval_kind != EVAL_ENCODED || !input.materialized_valid {
+                                                true -> STATUS_FOREIGN_IDENTITY,
+                                                false -> {
+                                                    let init_status: u64 = match input.eval_entry_valid {
+                                                        true -> verify_constant_entry(entry_meta),
+                                                        false -> STATUS_OK
+                                                    };
+                                                    match init_status != STATUS_OK {
+                                                        true -> init_status,
+                                                        false ->
+                                                            match !input.materialized_carrier_matches || !input.constant_agrees || (input.selects_callable
+                                                                    && !input.canonical_callable_matches) {
+                                                                true -> STATUS_FOREIGN_IDENTITY,
+                                                                false -> STATUS_OK
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Single-pass bottom-up `selects_callable` over a topologically ordered flat constant arena
+// (children precede parents, root at index `nodes.length - 1`).
+machine any_child_selects_loop(
+    has_callable: @[bool],
+    start: u64,
+    len: u64,
+    pos: u64
+) -> bool
+    requires pos <= len
+    requires start <= has_callable.length
+    requires len <= has_callable.length - start
+    terminates by len - pos
+{
+    match pos >= len {
+        true -> false,
+        false ->
+            match has_callable[start + pos] {
+                true -> true,
+                false -> any_child_selects_loop(has_callable, start, len, pos + 1u64)
+            }
+    }
+}
+
+machine selects_callable_arena_loop(
+    nodes: @[ConstNodeRow],
+    pos: u64,
+    out_flags: @mutable [bool]
+) -> bool
+    requires pos <= nodes.length
+    requires nodes.length <= out_flags.length
+    terminates by nodes.length - pos
+{
+    match pos >= nodes.length {
+        true ->
+            match nodes.length > 0u64 {
+                true -> out_flags[nodes.length - 1u64],
+                false -> false
+            },
+        false -> {
+            let n: ConstNodeRow = nodes[pos];
+            let flag: bool = match n.kind == CONST_STATIC_CALLABLE {
+                true -> true,
+                false ->
+                    match n.kind == CONST_ARRAY || n.kind == CONST_RECORD || n.kind == CONST_VARIANT {
+                        true ->
+                            match n.child_start <= pos && n.child_len <= pos - n.child_start && n.child_start <= out_flags.length && n.child_len <= out_flags.length - n.child_start {
+                                true -> any_child_selects_loop(out_flags, n.child_start, n.child_len, 0u64),
+                                false -> false
+                            },
+                        false -> false
+                    }
+            };
+            out_flags[pos] = flag;
+            selects_callable_arena_loop(nodes, pos + 1u64, out_flags)
+        }
+    }
+}
+
+public machine selects_callable_arena(
+    nodes: @[ConstNodeRow],
+    out_flags: @mutable [bool]
+) -> bool {
+    match nodes.length == 0u64 || nodes.length > out_flags.length {
+        true -> false,
+        false -> {
+            let root: ConstNodeRow = nodes[nodes.length - 1u64];
+            match root.kind <= CONST_FLOAT {
+                true -> false,
+                false ->
+                    match root.kind == CONST_STATIC_CALLABLE {
+                        true -> true,
+                        false -> selects_callable_arena_loop(nodes, 0u64, out_flags)
+                    }
+            }
+        }
+    }
+}
+
+public machine check_constant_leaf_agrees(
+    input: LeafAgreementInput
+) -> u64 {
+    match input.qual_is_none != (input.unwrap_steps == 0u64) {
+        true -> STATUS_VIOLATION,
+        false ->
+            match (input.decoded_kind == CONST_RECORD || input.decoded_kind == CONST_VARIANT) && input.data_has_requires && !input.has_initializer_machine {
+                true -> STATUS_FOREIGN_IDENTITY,
+                false ->
+                    match input.decoded_kind == input.expr_kind && input.type_matches && input.payload_bits_match {
+                        true -> STATUS_OK,
+                        false -> STATUS_VIOLATION
+                    }
+            }
+    }
+}
