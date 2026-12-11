@@ -260,6 +260,20 @@ fn has_repeated_member<Member>(
                 .any(|prior| key(prior) == key(item))
         });
     }
+    let mut strictly_ascending = true;
+    for pair in members.windows(2) {
+        match key(&pair[0]).cmp(&key(&pair[1])) {
+            std::cmp::Ordering::Less => {}
+            std::cmp::Ordering::Equal => return true,
+            std::cmp::Ordering::Greater => {
+                strictly_ascending = false;
+                break;
+            }
+        }
+    }
+    if strictly_ascending {
+        return false;
+    }
     let mut keys: Vec<_> = members.iter().map(key).collect();
     keys.sort_unstable();
     keys.windows(2).any(|pair| pair[0] == pair[1])
@@ -398,18 +412,28 @@ pub fn layout_plan_reports_match_for_replay(
             && (current.member_identity.is_some() || current.field == retained.field)
             && current.placement == retained.placement
     };
-    if entries_are_sorted(&current.entries) && entries_are_sorted(&retained.entries) {
-        return current
+    let current_sorted = entries_are_sorted(&current.entries);
+    let retained_sorted = entries_are_sorted(&retained.entries);
+    match (current_sorted, retained_sorted) {
+        (true, true) => current
             .entries
             .iter()
             .zip(&retained.entries)
-            .all(|(current, retained)| entries_match(current, retained));
+            .all(|(current, retained)| entries_match(current, retained)),
+        (true, false) => current
+            .entries
+            .iter()
+            .zip(sorted_entries(retained))
+            .all(|(current, retained)| entries_match(current, retained)),
+        (false, true) => sorted_entries(current)
+            .into_iter()
+            .zip(&retained.entries)
+            .all(|(current, retained)| entries_match(current, retained)),
+        (false, false) => sorted_entries(current)
+            .into_iter()
+            .zip(sorted_entries(retained))
+            .all(|(current, retained)| entries_match(current, retained)),
     }
-
-    sorted_entries(current)
-        .into_iter()
-        .zip(sorted_entries(retained))
-        .all(|(current, retained)| entries_match(current, retained))
 }
 
 fn member_sort_key(entry: &LayoutFieldEntryReport) -> (u8, u64, &str) {
@@ -563,5 +587,77 @@ mod tests {
         );
         assert_ne!(native_fp, 0);
         assert_ne!(native_fp, plan_fp);
+    }
+
+    #[test]
+    fn large_member_lists_and_one_sided_sorted_replay_match_consistently() {
+        let make_sum = |reverse_cases: bool, duplicate_last: bool| {
+            let mut cases: Vec<_> = (0u32..20)
+                .map(|ordinal| ConventionalSumCaseLayoutReport {
+                    case: format!("case_{ordinal:02}"),
+                    member_identity: Some(u64::from(ordinal + 1)),
+                    ordinal,
+                    payload_fields: vec![],
+                })
+                .collect();
+            if reverse_cases {
+                cases.reverse();
+            }
+            if duplicate_last {
+                cases[19].member_identity = cases[0].member_identity;
+            }
+            ConventionalSumLayoutReport {
+                schema_report_fingerprint: 7,
+                tag_offset: 0,
+                tag_size: 1,
+                tag_align: 1,
+                common_fields: vec![],
+                cases,
+                size: 1,
+                align: 1,
+            }
+        };
+        let ascending = make_sum(false, false);
+        assert!(conventional_sum_layout_reports_match_for_replay(
+            &ascending, &ascending
+        ));
+        let reversed = make_sum(true, false);
+        assert!(conventional_sum_layout_reports_match_for_replay(
+            &reversed, &reversed
+        ));
+        let duplicated = make_sum(false, true);
+        assert!(!conventional_sum_layout_reports_match_for_replay(
+            &duplicated,
+            &duplicated
+        ));
+
+        let sorted_plan = LayoutPlanReport {
+            schema_report_fingerprint: 9,
+            entries: vec![
+                LayoutFieldEntryReport {
+                    field: "alpha".into(),
+                    member_identity: Some(1),
+                    placement: LayoutPlacementReport::At { offset: 0 },
+                },
+                LayoutFieldEntryReport {
+                    field: "beta".into(),
+                    member_identity: Some(2),
+                    placement: LayoutPlacementReport::At { offset: 8 },
+                },
+            ],
+            offsets: Some(vec![0, 8]),
+            size: Some(16),
+            align: 8,
+        };
+        let mut unsorted_plan = sorted_plan.clone();
+        unsorted_plan.entries.reverse();
+        assert!(layout_plan_reports_match_for_replay(
+            &sorted_plan,
+            &unsorted_plan
+        ));
+        assert!(layout_plan_reports_match_for_replay(
+            &unsorted_plan,
+            &sorted_plan
+        ));
     }
 }

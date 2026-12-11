@@ -783,19 +783,68 @@ public machine layout_plan_reports_match_for_replay(
     ) == ID_ERR_NONE && validate_materialization_field_identities(ret_entries, ret_names) == ID_ERR_NONE;
     transition headers_match {
         true -> {
-            sort_entry_indices(cur_entries, cur_names, cur_order);
-            sort_entry_indices(ret_entries, ret_names, ret_order);
-            compare_sorted(cur_entries, cur_names, @cur_order[..], ret_entries, ret_names, @ret_order[..], 0u64)
+            let current_sorted: bool = entries_are_sorted(cur_entries, cur_names);
+            let retained_sorted: bool = entries_are_sorted(ret_entries, ret_names);
+            transition current_sorted && retained_sorted {
+                true -> compare_direct(cur_entries, cur_names, ret_entries, ret_names, 0u64),
+                _ -> {
+                    match !current_sorted {
+                        true -> sort_entry_indices(cur_entries, cur_names, cur_order),
+                        _ -> {
+                        }
+                    };
+                    match !retained_sorted {
+                        true -> sort_entry_indices(ret_entries, ret_names, ret_order),
+                        _ -> {
+                        }
+                    };
+                    compare_ordered(cur_entries, cur_names, current_sorted, @cur_order[..], ret_entries, ret_names, retained_sorted, @ret_order[..], 0u64)
+                }
+            }
         },
         _ -> false
     }
 
-    machine compare_sorted(
+    machine entries_match_single(
+        current_entry: LayoutFieldEntryReport,
+        cur_names: @[u8],
+        retained_entry: LayoutFieldEntryReport,
+        ret_names: @[u8]
+    ) -> bool {
+        let identity_match: bool = current_entry.has_member_identity == retained_entry.has_member_identity && (!current_entry.has_member_identity
+            || current_entry.member_identity == retained_entry.member_identity);
+        let name_or_identity_ok: bool = current_entry.has_member_identity || name_bytes_eq(current_entry.field, cur_names, retained_entry.field, ret_names);
+        identity_match && name_or_identity_ok && |sf|::placement_eq(current_entry.placement, retained_entry.placement)
+    }
+
+    machine compare_direct(
         cur_entries: @[LayoutFieldEntryReport],
         cur_names: @[u8],
+        ret_entries: @[LayoutFieldEntryReport],
+        ret_names: @[u8],
+        entry_index: u64
+    ) -> bool
+        requires cur_entries.length == ret_entries.length, entry_index <= cur_entries.length
+        terminates by cur_entries.length - entry_index
+    {
+        transition entry_index < cur_entries.length {
+            true ->
+                match entries_match_single(cur_entries[entry_index], cur_names, ret_entries[entry_index], ret_names) {
+                    true -> compare_direct(cur_entries, cur_names, ret_entries, ret_names, entry_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+
+    machine compare_ordered(
+        cur_entries: @[LayoutFieldEntryReport],
+        cur_names: @[u8],
+        current_sorted: bool,
         cur_order: @[u64],
         ret_entries: @[LayoutFieldEntryReport],
         ret_names: @[u8],
+        retained_sorted: bool,
         ret_order: @[u64],
         entry_index: u64
     ) -> bool
@@ -804,25 +853,31 @@ public machine layout_plan_reports_match_for_replay(
     {
         transition entry_index < cur_entries.length {
             true -> {
-                let current_ordered_index: u64 = cur_order[entry_index];
-                let retained_ordered_index: u64 = ret_order[entry_index];
+                let current_ordered_index: u64 = match current_sorted {
+                    true -> entry_index,
+                    _ -> cur_order[entry_index]
+                };
+                let retained_ordered_index: u64 = match retained_sorted {
+                    true -> entry_index,
+                    _ -> ret_order[entry_index]
+                };
                 transition current_ordered_index < cur_entries.length && retained_ordered_index < ret_entries.length {
-                    true -> {
-                        let current_entry: LayoutFieldEntryReport = cur_entries[current_ordered_index];
-                        let retained_entry: LayoutFieldEntryReport = ret_entries[retained_ordered_index];
-                        let identity_match: bool = current_entry.has_member_identity == retained_entry.has_member_identity && (!current_entry.has_member_identity
-                            || current_entry.member_identity == retained_entry.member_identity);
-                        let name_or_identity_ok: bool = current_entry.has_member_identity || name_bytes_eq(
-                            current_entry.field,
-                            cur_names,
-                            retained_entry.field,
-                            ret_names
-                        );
-                        transition identity_match && name_or_identity_ok && |sf|::placement_eq(current_entry.placement, retained_entry.placement) {
-                            true -> compare_sorted(cur_entries, cur_names, cur_order, ret_entries, ret_names, ret_order, entry_index + 1u64),
+                    true ->
+                        match entries_match_single(cur_entries[current_ordered_index], cur_names, ret_entries[retained_ordered_index], ret_names) {
+                            true ->
+                                compare_ordered(
+                                    cur_entries,
+                                    cur_names,
+                                    current_sorted,
+                                    cur_order,
+                                    ret_entries,
+                                    ret_names,
+                                    retained_sorted,
+                                    ret_order,
+                                    entry_index + 1u64
+                                ),
                             _ -> false
-                        }
-                    },
+                        },
                     _ -> false
                 }
             },

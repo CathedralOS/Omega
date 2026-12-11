@@ -70,27 +70,61 @@ impl TaggedSumLayout {
         if !(1..=8).contains(&tag_bytes) {
             return Err(TaggedLayoutError::InvalidTagWidth);
         }
-        let mut shared = Vec::with_capacity(self.common.len() + 1);
+        let max_payload_count = self
+            .cases
+            .iter()
+            .map(|case| case.payload.len())
+            .max()
+            .unwrap_or(0);
+        let mut shared = Vec::with_capacity(self.common.len() + 1 + max_payload_count);
         for field in std::iter::once(&self.tag).chain(&self.common) {
             self.place(*field, &mut shared)?;
         }
-        let mut tags = Vec::with_capacity(self.cases.len());
         let check_linear = self.cases.len() <= 16;
         let shared_count = shared.len();
-        for case in &self.cases {
+        let mut previous_tag: Option<u64> = None;
+        let mut tags_strictly_ascending = true;
+        let mut duplicate_tag_seen = false;
+        for (case_index, case) in self.cases.iter().enumerate() {
             if tag_bytes < 8 && case.tag >= 1 << (8 * tag_bytes) {
                 return Err(TaggedLayoutError::UnrepresentableTag);
             }
-            if check_linear && tags.contains(&case.tag) {
+            if tags_strictly_ascending {
+                if let Some(prior_tag) = previous_tag {
+                    if case.tag == prior_tag {
+                        if check_linear {
+                            return Err(TaggedLayoutError::DuplicateTag);
+                        }
+                        duplicate_tag_seen = true;
+                    } else if case.tag < prior_tag {
+                        tags_strictly_ascending = false;
+                        if check_linear
+                            && self.cases[..case_index]
+                                .iter()
+                                .any(|prior| prior.tag == case.tag)
+                        {
+                            return Err(TaggedLayoutError::DuplicateTag);
+                        }
+                    }
+                }
+                previous_tag = Some(case.tag);
+            } else if check_linear
+                && self.cases[..case_index]
+                    .iter()
+                    .any(|prior| prior.tag == case.tag)
+            {
                 return Err(TaggedLayoutError::DuplicateTag);
             }
-            tags.push(case.tag);
             shared.truncate(shared_count);
             for field in &case.payload {
                 self.place(*field, &mut shared)?;
             }
         }
-        if !check_linear {
+        if duplicate_tag_seen {
+            return Err(TaggedLayoutError::DuplicateTag);
+        }
+        if !tags_strictly_ascending && !check_linear {
+            let mut tags: Vec<u64> = self.cases.iter().map(|case| case.tag).collect();
             tags.sort_unstable();
             if tags.windows(2).any(|pair| pair[0] == pair[1]) {
                 return Err(TaggedLayoutError::DuplicateTag);
@@ -262,5 +296,30 @@ mod tests {
         assert_eq!(layout.validate(), Ok(()));
         layout.cases[1].payload[0] = byte(u64::MAX);
         assert_eq!(layout.validate(), Err(TaggedLayoutError::OutOfBounds));
+    }
+
+    #[test]
+    fn large_tagged_sum_validates_ascending_and_unsorted_tags() {
+        let mut layout = TaggedSumLayout {
+            storage: StorageGeometry {
+                byte_size: 2,
+                byte_alignment: 1,
+            },
+            tag: byte(0),
+            common: vec![],
+            cases: (0u64..24)
+                .map(|tag| CaseLayout {
+                    tag: tag * 3,
+                    payload: vec![byte(1)],
+                })
+                .collect(),
+        };
+        assert_eq!(layout.validate(), Ok(()));
+
+        layout.cases.reverse();
+        assert_eq!(layout.validate(), Ok(()));
+
+        layout.cases[20].tag = layout.cases[3].tag;
+        assert_eq!(layout.validate(), Err(TaggedLayoutError::DuplicateTag));
     }
 }

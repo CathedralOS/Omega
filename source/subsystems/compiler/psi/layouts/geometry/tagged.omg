@@ -172,26 +172,6 @@ machine place_region(
     }
 }
 
-machine u64_slice_contains(
-    values: @[u64],
-    count: u64,
-    needle: u64,
-    value_index: u64
-) -> bool
-    requires count <= values.length, value_index <= count
-    terminates by count - value_index
-{
-    transition value_index < count {
-        true -> {
-            transition values[value_index] == needle {
-                true -> true,
-                _ -> u64_slice_contains(values, count, needle, value_index + 1u64)
-            }
-        },
-        _ -> false
-    }
-}
-
 machine u64_prefix_is_sorted(
     values: @[u64],
     count: u64
@@ -445,26 +425,11 @@ public machine tagged_sum_layout_validate(
                     transition tag_bytes < 1u64 || tag_bytes > 8u64 {
                         true -> TAGGED_ERR_INVALID_TAG_WIDTH,
                         _ -> {
-                            transition cases.length > tag_scratch.length {
-                                true -> TAGGED_ERR_SCRATCH_TOO_SMALL,
-                                _ -> {
-                                    let tag_place: PlaceResult = place_region(storage, tag, live_scratch, 0u64);
-                                    transition tag_place.error != TAGGED_ERR_NONE {
-                                        true -> tag_place.error,
-                                        _ ->
-                                            place_common_regions(
-                                                storage,
-                                                tag_bytes,
-                                                common,
-                                                cases,
-                                                all_payloads,
-                                                live_scratch,
-                                                tag_place.live_count,
-                                                tag_scratch,
-                                                0u64
-                                            )
-                                    }
-                                }
+                            let tag_place: PlaceResult = place_region(storage, tag, live_scratch, 0u64);
+                            transition tag_place.error != TAGGED_ERR_NONE {
+                                true -> tag_place.error,
+                                _ ->
+                                    place_common_regions(storage, tag_bytes, common, cases, all_payloads, live_scratch, tag_place.live_count, tag_scratch, 0u64)
                             }
                         }
                     }
@@ -484,7 +449,7 @@ public machine tagged_sum_layout_validate(
         tag_scratch: @mutable [u64],
         common_index: u64
     ) -> u8
-        requires tag_bytes >= 1u64, tag_bytes <= 8u64, cases.length <= tag_scratch.length, common_index <= common.length
+        requires tag_bytes >= 1u64, tag_bytes <= 8u64, common_index <= common.length
         terminates by common.length - common_index
     {
         transition common_index < common.length {
@@ -511,7 +476,59 @@ public machine tagged_sum_layout_validate(
                     _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
                 }
             },
-            _ -> validate_cases_loop(storage, tag_bytes, cases, all_payloads, live_scratch, live_count, tag_scratch, cases.length <= 16u64, 0u64)
+            _ ->
+                validate_cases_loop(
+                    storage,
+                    tag_bytes,
+                    cases,
+                    all_payloads,
+                    live_scratch,
+                    live_count,
+                    tag_scratch,
+                    cases.length <= 16u64,
+                    0u64,
+                    false,
+                    0u64,
+                    true,
+                    false
+                )
+        }
+    }
+
+    machine case_prefix_contains_tag(
+        cases: @[CaseLayoutSlice],
+        prefix_count: u64,
+        target_tag: u64,
+        prior_index: u64
+    ) -> bool
+        requires prefix_count <= cases.length, prior_index <= prefix_count
+        terminates by prefix_count - prior_index
+    {
+        transition prior_index < prefix_count {
+            true ->
+                match cases[prior_index].tag == target_tag {
+                    true -> true,
+                    _ -> case_prefix_contains_tag(cases, prefix_count, target_tag, prior_index + 1u64)
+                },
+            _ -> false
+        }
+    }
+
+    machine copy_case_tags(
+        cases: @[CaseLayoutSlice],
+        tag_scratch: @mutable [u64],
+        case_index: u64
+    )
+        requires cases.length <= tag_scratch.length, case_index <= cases.length
+        terminates by cases.length - case_index
+    {
+        transition case_index < cases.length {
+            true -> {
+                tag_scratch[case_index] = cases[case_index].tag;
+                copy_case_tags(cases, tag_scratch, case_index + 1u64)
+            },
+            _ -> {
+            }
         }
     }
 
@@ -524,26 +541,41 @@ public machine tagged_sum_layout_validate(
         shared_count: u64,
         tag_scratch: @mutable [u64],
         check_linear: bool,
-        case_index: u64
+        case_index: u64,
+        has_previous_tag: bool,
+        previous_tag: u64,
+        strictly_ascending: bool,
+        duplicate_tag_seen: bool
     ) -> u8
-        requires tag_bytes >= 1u64, tag_bytes <= 8u64, cases.length <= tag_scratch.length, case_index <= cases.length
+        requires tag_bytes >= 1u64, tag_bytes <= 8u64, case_index <= cases.length
         terminates by cases.length - case_index
     {
         transition case_index < cases.length {
-            false -> finish_duplicate_check(tag_scratch, cases.length, check_linear),
+            false -> finish_duplicate_check(cases, tag_scratch, check_linear, strictly_ascending, duplicate_tag_seen),
             true -> {
                 let case_slice: CaseLayoutSlice = cases[case_index];
                 transition !|geom|::tag_fits_width(case_slice.tag, tag_bytes) {
                     true -> TAGGED_ERR_UNREPRESENTABLE_TAG,
                     _ -> {
-                        let duplicate_hit: bool = match check_linear {
-                            true -> u64_slice_contains(tag_scratch, case_index, case_slice.tag, 0u64),
+                        let equal_to_previous: bool = strictly_ascending && has_previous_tag && case_slice.tag == previous_tag;
+                        let broke_ascending: bool = strictly_ascending && has_previous_tag && case_slice.tag < previous_tag;
+                        let next_strictly_ascending: bool = strictly_ascending && !broke_ascending;
+                        let linear_duplicate: bool = match check_linear {
+                            true ->
+                                match equal_to_previous {
+                                    true -> true,
+                                    _ ->
+                                        match !next_strictly_ascending {
+                                            true -> case_prefix_contains_tag(cases, case_index, case_slice.tag, 0u64),
+                                            _ -> false
+                                        }
+                                },
                             _ -> false
                         };
-                        transition duplicate_hit {
+                        let next_duplicate_seen: bool = duplicate_tag_seen || equal_to_previous;
+                        transition linear_duplicate {
                             true -> TAGGED_ERR_DUPLICATE_TAG,
                             _ -> {
-                                tag_scratch[case_index] = case_slice.tag;
                                 let payload_status: u8 = place_case_payload_regions(storage, all_payloads, case_slice, live_scratch, shared_count, 0u64);
                                 transition payload_status != TAGGED_ERR_NONE {
                                     true -> payload_status,
@@ -557,7 +589,11 @@ public machine tagged_sum_layout_validate(
                                             shared_count,
                                             tag_scratch,
                                             check_linear,
-                                            case_index + 1u64
+                                            case_index + 1u64,
+                                            true,
+                                            case_slice.tag,
+                                            next_strictly_ascending,
+                                            next_duplicate_seen
                                         )
                                 }
                             }
@@ -569,19 +605,30 @@ public machine tagged_sum_layout_validate(
     }
 
     machine finish_duplicate_check(
+        cases: @[CaseLayoutSlice],
         tag_scratch: @mutable [u64],
-        case_count: u64,
-        check_linear: bool
-    ) -> u8
-        requires case_count <= tag_scratch.length
-    {
-        transition check_linear {
-            true -> TAGGED_ERR_NONE,
+        check_linear: bool,
+        strictly_ascending: bool,
+        duplicate_tag_seen: bool
+    ) -> u8 {
+        transition duplicate_tag_seen {
+            true -> TAGGED_ERR_DUPLICATE_TAG,
             _ -> {
-                heapsort_u64(tag_scratch, case_count);
-                match has_adjacent_dup_u64(tag_scratch, case_count, 0u64) {
-                    true -> TAGGED_ERR_DUPLICATE_TAG,
-                    _ -> TAGGED_ERR_NONE
+                transition check_linear || strictly_ascending {
+                    true -> TAGGED_ERR_NONE,
+                    _ -> {
+                        transition cases.length <= tag_scratch.length {
+                            true -> {
+                                copy_case_tags(cases, tag_scratch, 0u64);
+                                heapsort_u64(tag_scratch, cases.length);
+                                match has_adjacent_dup_u64(tag_scratch, cases.length, 0u64) {
+                                    true -> TAGGED_ERR_DUPLICATE_TAG,
+                                    _ -> TAGGED_ERR_NONE
+                                }
+                            },
+                            _ -> TAGGED_ERR_SCRATCH_TOO_SMALL
+                        }
+                    }
                 }
             }
         }

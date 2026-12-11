@@ -670,3 +670,107 @@ machine test_sum_and_native_layout_fingerprints()
         names
     ));
 }
+
+machine test_tagged_large_ascending_and_unsorted()
+    satisfies LayoutGeometryTests::run
+    crashes? Trap
+{
+    let storage: |geom|::StorageGeometry = |geom|::storage_geometry(2u64, 1u64);
+    let tag_region: |tag|::FieldRegion = |tag|::field_region(0u64, 1u64, 1u64);
+    let payload_byte: |tag|::FieldRegion = |tag|::field_region(1u64, 1u64, 1u64);
+    let empty_common: [|tag|::FieldRegion; 0] = [];
+    let payloads: [|tag|::FieldRegion; 1] = [payload_byte];
+    let ascending_cases: [|tag|::CaseLayoutSlice; 18] = [
+        |tag|::case_layout_slice(0u64, 0u64, 1u64),
+        |tag|::case_layout_slice(2u64, 0u64, 1u64),
+        |tag|::case_layout_slice(4u64, 0u64, 1u64),
+        |tag|::case_layout_slice(6u64, 0u64, 1u64),
+        |tag|::case_layout_slice(8u64, 0u64, 1u64),
+        |tag|::case_layout_slice(10u64, 0u64, 1u64),
+        |tag|::case_layout_slice(12u64, 0u64, 1u64),
+        |tag|::case_layout_slice(14u64, 0u64, 1u64),
+        |tag|::case_layout_slice(16u64, 0u64, 1u64),
+        |tag|::case_layout_slice(18u64, 0u64, 1u64),
+        |tag|::case_layout_slice(20u64, 0u64, 1u64),
+        |tag|::case_layout_slice(22u64, 0u64, 1u64),
+        |tag|::case_layout_slice(24u64, 0u64, 1u64),
+        |tag|::case_layout_slice(26u64, 0u64, 1u64),
+        |tag|::case_layout_slice(28u64, 0u64, 1u64),
+        |tag|::case_layout_slice(30u64, 0u64, 1u64),
+        |tag|::case_layout_slice(32u64, 0u64, 1u64),
+        |tag|::case_layout_slice(34u64, 0u64, 1u64)
+    ];
+    mutable live_scratch: [|tag|::ByteRange; 4];
+    mutable empty_tag_scratch: [u64; 0] = [];
+    // Strictly ascending >16 tags require zero tag scratch and zero sort.
+    require_true(|tag|::tagged_sum_layout_validate(
+        storage,
+        tag_region,
+        @empty_common[..],
+        @ascending_cases[..],
+        @payloads[..],
+        @mutable live_scratch[..],
+        @mutable empty_tag_scratch[..]
+    ) == |tag|::TAGGED_ERR_NONE);
+
+    let unsorted_cases: [|tag|::CaseLayoutSlice; 18] = [
+        |tag|::case_layout_slice(34u64, 0u64, 1u64),
+        |tag|::case_layout_slice(2u64, 0u64, 1u64),
+        |tag|::case_layout_slice(30u64, 0u64, 1u64),
+        |tag|::case_layout_slice(6u64, 0u64, 1u64),
+        |tag|::case_layout_slice(26u64, 0u64, 1u64),
+        |tag|::case_layout_slice(10u64, 0u64, 1u64),
+        |tag|::case_layout_slice(22u64, 0u64, 1u64),
+        |tag|::case_layout_slice(14u64, 0u64, 1u64),
+        |tag|::case_layout_slice(18u64, 0u64, 1u64),
+        |tag|::case_layout_slice(16u64, 0u64, 1u64),
+        |tag|::case_layout_slice(20u64, 0u64, 1u64),
+        |tag|::case_layout_slice(12u64, 0u64, 1u64),
+        |tag|::case_layout_slice(24u64, 0u64, 1u64),
+        |tag|::case_layout_slice(8u64, 0u64, 1u64),
+        |tag|::case_layout_slice(28u64, 0u64, 1u64),
+        |tag|::case_layout_slice(4u64, 0u64, 1u64),
+        |tag|::case_layout_slice(32u64, 0u64, 1u64),
+        |tag|::case_layout_slice(0u64, 0u64, 1u64)
+    ];
+    mutable full_tag_scratch: [u64; 18];
+    require_true(|tag|::tagged_sum_layout_validate(
+        storage,
+        tag_region,
+        @empty_common[..],
+        @unsorted_cases[..],
+        @payloads[..],
+        @mutable live_scratch[..],
+        @mutable full_tag_scratch[..]
+    ) == |tag|::TAGGED_ERR_NONE);
+
+    let duplicate_unsorted_cases: [|tag|::CaseLayoutSlice; 18] = [
+        |tag|::case_layout_slice(34u64, 0u64, 1u64),
+        |tag|::case_layout_slice(2u64, 0u64, 1u64),
+        |tag|::case_layout_slice(30u64, 0u64, 1u64),
+        |tag|::case_layout_slice(6u64, 0u64, 1u64),
+        |tag|::case_layout_slice(26u64, 0u64, 1u64),
+        |tag|::case_layout_slice(10u64, 0u64, 1u64),
+        |tag|::case_layout_slice(22u64, 0u64, 1u64),
+        |tag|::case_layout_slice(14u64, 0u64, 1u64),
+        |tag|::case_layout_slice(18u64, 0u64, 1u64),
+        |tag|::case_layout_slice(16u64, 0u64, 1u64),
+        |tag|::case_layout_slice(20u64, 0u64, 1u64),
+        |tag|::case_layout_slice(12u64, 0u64, 1u64),
+        |tag|::case_layout_slice(24u64, 0u64, 1u64),
+        |tag|::case_layout_slice(8u64, 0u64, 1u64),
+        |tag|::case_layout_slice(28u64, 0u64, 1u64),
+        |tag|::case_layout_slice(4u64, 0u64, 1u64),
+        |tag|::case_layout_slice(32u64, 0u64, 1u64),
+        |tag|::case_layout_slice(14u64, 0u64, 1u64)
+    ];
+    require_true(|tag|::tagged_sum_layout_validate(
+        storage,
+        tag_region,
+        @empty_common[..],
+        @duplicate_unsorted_cases[..],
+        @payloads[..],
+        @mutable live_scratch[..],
+        @mutable full_tag_scratch[..]
+    ) == |tag|::TAGGED_ERR_DUPLICATE_TAG);
+}
