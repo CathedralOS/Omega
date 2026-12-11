@@ -7,11 +7,27 @@ use crate::descriptors::descriptor_lifetimes::DescriptorPathSegment;
 #[derive(Clone, Default)]
 pub(crate) struct ResultCases {
     root_type: Option<StructuralTypeId>,
-    facts: BTreeMap<Vec<DescriptorPathSegment>, CaseSet>,
-    zeroed: BTreeMap<Vec<DescriptorPathSegment>, ZeroedSubtree>,
+    facts: Vec<(Vec<DescriptorPathSegment>, CaseSet)>,
+    zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)>,
 }
 
 impl ResultCases {
+    #[inline]
+    fn get_fact(&self, path: &[DescriptorPathSegment]) -> Option<&CaseSet> {
+        self.facts
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+            .ok()
+            .map(|index| &self.facts[index].1)
+    }
+
+    #[inline]
+    fn get_zeroed(&self, path: &[DescriptorPathSegment]) -> Option<&ZeroedSubtree> {
+        self.zeroed
+            .binary_search_by(|(existing, _)| existing.as_slice().cmp(path))
+            .ok()
+            .map(|index| &self.zeroed[index].1)
+    }
+
     pub(crate) fn capture(
         replay: &Replay<'_>,
         machine: &DescriptorMachine,
@@ -22,7 +38,7 @@ impl ResultCases {
             return Self::default();
         };
         let root_type = machine.place_types.get(&returned.root).copied();
-        let facts = state
+        let facts: Vec<(Vec<DescriptorPathSegment>, CaseSet)> = state
             .cases
             .facts
             .descendants(&storage)
@@ -31,15 +47,15 @@ impl ResultCases {
             })
             .map(|(subject, cases)| (subject.path[storage.path.len()..].to_vec(), cases.clone()))
             .collect();
-        let mut zeroed = BTreeMap::new();
+        let mut zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)> = Vec::new();
         if !state.cases.zeroed.is_empty() {
             for (z_loc, subtree) in state.cases.zeroed.descendants(&storage) {
                 let rel = &z_loc.path[storage.path.len()..];
                 if !rel.contains(&DescriptorPathSegment::Referent) {
-                    zeroed.insert(rel.to_vec(), subtree.clone());
+                    zeroed.push((rel.to_vec(), subtree.clone()));
                 }
             }
-            if !zeroed.contains_key(&Vec::new())
+            if zeroed.first().is_none_or(|(path, _)| !path.is_empty())
                 && let Some(sliced) = slice_ancestor_zeroed(
                     &state.cases.zeroed,
                     &*replay.type_index,
@@ -47,7 +63,7 @@ impl ResultCases {
                     root_type,
                 )
             {
-                zeroed.insert(Vec::new(), sliced);
+                zeroed.insert(0, (Vec::new(), sliced));
             }
         }
         Self {
@@ -62,7 +78,7 @@ impl ResultCases {
         types: impl crate::StructuralDeclarations<'a>,
         path: &[DescriptorPathSegment],
     ) -> Option<CaseSet> {
-        if let Some(active) = self.facts.get(path) {
+        if let Some(active) = self.get_fact(path) {
             return Some(active.clone());
         }
         if self.zeroed.is_empty() {
@@ -94,29 +110,31 @@ impl ResultCases {
             self.zeroed.clear();
             return;
         }
-        let mut joined_facts = BTreeMap::new();
+        let mut joined_facts: Vec<(Vec<DescriptorPathSegment>, CaseSet)> = Vec::new();
         for (path, left_cases) in &self.facts {
-            if let Some(right_cases) = other.facts.get(path) {
-                joined_facts.insert(path.clone(), left_cases.union(right_cases));
+            if let Some(right_cases) = other.get_fact(path) {
+                joined_facts.push((path.clone(), left_cases.union(right_cases)));
             } else if let Some(right_zero) = other.lookup_case(types.clone(), path) {
-                joined_facts.insert(path.clone(), left_cases.union(&right_zero));
+                joined_facts.push((path.clone(), left_cases.union(&right_zero)));
             }
         }
         if !self.zeroed.is_empty() {
             for (path, right_cases) in &other.facts {
-                if !self.facts.contains_key(path)
+                if self.get_fact(path).is_none()
                     && let Some(left_zero) = self.lookup_case(types.clone(), path)
+                    && let Err(index) = joined_facts
+                        .binary_search_by(|(existing, _)| existing.as_slice().cmp(path.as_slice()))
                 {
-                    joined_facts.insert(path.clone(), left_zero.union(right_cases));
+                    joined_facts.insert(index, (path.clone(), left_zero.union(right_cases)));
                 }
             }
         }
-        let mut joined_zeroed = BTreeMap::new();
+        let mut joined_zeroed: Vec<(Vec<DescriptorPathSegment>, ZeroedSubtree)> = Vec::new();
         if !self.zeroed.is_empty() && !other.zeroed.is_empty() {
             for (path, left_sub) in &self.zeroed {
-                if let Some(right_sub) = other.zeroed.get(path) {
+                if let Some(right_sub) = other.get_zeroed(path) {
                     if let Some(merged) = left_sub.intersect(right_sub) {
-                        joined_zeroed.insert(path.clone(), merged);
+                        joined_zeroed.push((path.clone(), merged));
                     }
                 } else {
                     for (other_path, right_sub) in &other.zeroed {
@@ -124,20 +142,23 @@ impl ResultCases {
                             && let Some(sliced) = right_sub.slice_descendant(types.clone(), rel)
                             && let Some(merged) = left_sub.intersect(&sliced)
                         {
-                            joined_zeroed.insert(path.clone(), merged);
+                            joined_zeroed.push((path.clone(), merged));
                             break;
                         }
                     }
                 }
             }
             for (path, right_sub) in &other.zeroed {
-                if !self.zeroed.contains_key(path) && !joined_zeroed.contains_key(path) {
+                if self.get_zeroed(path).is_none()
+                    && let Err(index) = joined_zeroed
+                        .binary_search_by(|(existing, _)| existing.as_slice().cmp(path.as_slice()))
+                {
                     for (left_path, left_sub) in &self.zeroed {
                         if let Some(rel) = path.strip_prefix(left_path.as_slice())
                             && let Some(sliced) = left_sub.slice_descendant(types.clone(), rel)
                             && let Some(merged) = sliced.intersect(right_sub)
                         {
-                            joined_zeroed.insert(path.clone(), merged);
+                            joined_zeroed.insert(index, (path.clone(), merged));
                             break;
                         }
                     }

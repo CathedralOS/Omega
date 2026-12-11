@@ -67,13 +67,13 @@ impl Copies {
         &self,
         subject: &DescriptorLocation,
         limit: usize,
-    ) -> Option<BTreeSet<DescriptorLocation>> {
+    ) -> Option<Vec<DescriptorLocation>> {
         if self.members.is_empty() {
-            return Some(BTreeSet::from([subject.clone()]));
+            return Some(vec![subject.clone()]);
         }
-        let mut found = BTreeSet::from([subject.clone()]);
+        let mut found = vec![subject.clone()];
         let mut pending = vec![subject.clone()];
-        let mut applied = BTreeSet::new();
+        let mut applied: Vec<(usize, Vec<DescriptorPathSegment>)> = Vec::new();
         while let Some(location) = pending.pop() {
             let root_members = self.members_for_root(location.root);
             if root_members.is_empty() {
@@ -91,10 +91,15 @@ impl Copies {
                 if suffix
                     .iter()
                     .any(|segment| matches!(segment, DescriptorPathSegment::Referent))
-                    || !applied.insert((index, suffix.to_vec()))
                 {
                     continue;
                 }
+                let Err(applied_idx) = applied.binary_search_by(|(group, path)| {
+                    group.cmp(&index).then_with(|| path.as_slice().cmp(suffix))
+                }) else {
+                    continue;
+                };
+                applied.insert(applied_idx, (index, suffix.to_vec()));
                 if applied.len() > limit {
                     return None;
                 }
@@ -106,7 +111,7 @@ impl Copies {
                         root: member.root,
                         path,
                     };
-                    if !found.contains(&target) {
+                    if let Err(found_idx) = found.binary_search(&target) {
                         if found.len() + 1 > limit {
                             return None;
                         }
@@ -115,7 +120,7 @@ impl Copies {
                         if !target.path.is_empty() {
                             pending.push(target.clone());
                         }
-                        found.insert(target);
+                        found.insert(found_idx, target);
                     }
                 }
             }
@@ -125,9 +130,13 @@ impl Copies {
 
     pub(crate) fn insert_class(
         &mut self,
-        members: BTreeSet<DescriptorLocation>,
+        mut members: Vec<DescriptorLocation>,
         limit: usize,
     ) -> Option<()> {
+        if members.len() > 1 && !members.windows(2).all(|w| w[0] < w[1]) {
+            members.sort();
+            members.dedup();
+        }
         if members.len() < 2 {
             return Some(());
         }
@@ -204,17 +213,22 @@ impl Copies {
             return self.clone();
         }
         let mut result = Self::default();
-        let mut pairs = BTreeMap::new();
+        let mut pairs: Vec<((usize, usize), usize)> = Vec::new();
         let (mut i, mut j) = (0usize, 0usize);
         while i < self.members.len() && j < other.members.len() {
             match self.members[i].0.cmp(&other.members[j].0) {
                 std::cmp::Ordering::Less => i += 1,
                 std::cmp::Ordering::Greater => j += 1,
                 std::cmp::Ordering::Equal => {
-                    let next = pairs.len();
-                    let group = *pairs
-                        .entry((self.members[i].1, other.members[j].1))
-                        .or_insert(next);
+                    let key = (self.members[i].1, other.members[j].1);
+                    let group = match pairs.binary_search_by_key(&key, |&(existing, _)| existing) {
+                        Ok(index) => pairs[index].1,
+                        Err(index) => {
+                            let next = pairs.len();
+                            pairs.insert(index, (key, next));
+                            next
+                        }
+                    };
                     result.members.push((self.members[i].0.clone(), group));
                     i += 1;
                     j += 1;
@@ -734,11 +748,14 @@ pub(crate) fn overwrites_tag(write: &DescriptorLocation, subject: &DescriptorLoc
 mod tests {
     use super::*;
 
-    fn locations(places: &[u64]) -> BTreeSet<DescriptorLocation> {
-        places
+    fn locations(places: &[u64]) -> Vec<DescriptorLocation> {
+        let mut out: Vec<DescriptorLocation> = places
             .iter()
             .map(|place| DescriptorLocation::whole(PlaceId::new(*place).unwrap()))
-            .collect()
+            .collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     fn assert_groups(copies: &Copies, groups: &[&[u64]]) {
@@ -761,15 +778,11 @@ mod tests {
             path: vec![DescriptorPathSegment::FixedIndex(2)],
         };
         let mut copies = Copies::default();
-        copies
-            .insert_class(BTreeSet::from([root(1), element(2)]), 8)
-            .unwrap();
-        copies
-            .insert_class(BTreeSet::from([root(2), root(3)]), 8)
-            .unwrap();
+        copies.insert_class(vec![root(1), element(2)], 8).unwrap();
+        copies.insert_class(vec![root(2), root(3)], 8).unwrap();
         assert_eq!(
             copies.equivalents(&root(1), 8).unwrap(),
-            BTreeSet::from([root(1), element(2), element(3)]),
+            vec![root(1), element(2), element(3)],
         );
     }
 

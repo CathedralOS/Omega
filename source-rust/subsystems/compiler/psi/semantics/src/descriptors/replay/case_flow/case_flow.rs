@@ -251,12 +251,11 @@ pub(crate) fn validate_graph(
 ) -> Option<Vec<DescriptorPosition>> {
     machine.validate_invocation_owners()?;
     let entry_node = machine.flow.get(&machine.entry)?;
-    let mut entered = std::collections::HashSet::with_capacity_and_hasher(
-        machine.flow.len(),
-        arena::BuildIndexHasher,
-    );
-    entered.insert(machine.entry);
-    let mut order = Vec::with_capacity(machine.flow.len());
+    let keys: Vec<DescriptorPosition> = machine.flow.keys().copied().collect();
+    let mut entered = vec![false; keys.len()];
+    let entry_idx = keys.binary_search(&machine.entry).ok()?;
+    entered[entry_idx] = true;
+    let mut order = Vec::with_capacity(keys.len());
     let mut pending = vec![(machine.entry, entry_node.successors.as_slice(), 0usize)];
     while let Some((position, successors, index)) = pending.last_mut() {
         let Some(edge) = successors.get(*index) else {
@@ -266,7 +265,11 @@ pub(crate) fn validate_graph(
         };
         *index += 1;
         let target = edge.target;
-        if entered.insert(target) {
+        let Ok(target_idx) = keys.binary_search(&target) else {
+            return None;
+        };
+        if !entered[target_idx] {
+            entered[target_idx] = true;
             let node = machine.flow.get(&target)?;
             pending.push((target, node.successors.as_slice(), 0));
         }
@@ -541,7 +544,7 @@ enum Selection {
         possible: Vec<StructuralCaseId>,
     },
     Exact {
-        subjects: BTreeSet<DescriptorLocation>,
+        subjects: Vec<DescriptorLocation>,
         possible: Vec<StructuralCaseId>,
     },
 }
@@ -1591,7 +1594,7 @@ pub(crate) fn transport<'locations>(
         let before_has_case_info = before.cases.has_case_info();
         let derivations = derivations.collect::<Vec<_>>();
         let mut assigned: Vec<(DescriptorLocation, CaseSet)> = Vec::new();
-        let mut assigned_zeroed = BTreeMap::<DescriptorLocation, Option<ZeroedSubtree>>::new();
+        let mut assigned_zeroed: Vec<(DescriptorLocation, Option<ZeroedSubtree>)> = Vec::new();
         let mut copies = Vec::new();
         let mut overlap_index: Option<DestinationOverlapIndex> = None;
         for (derivation_index, (source, destination)) in derivations.iter().enumerate() {
@@ -1662,14 +1665,19 @@ pub(crate) fn transport<'locations>(
                             if z_loc == actual_source.as_ref() {
                                 matched_whole = true;
                             }
-                            assigned_zeroed
-                                .entry(target)
-                                .and_modify(|slot| {
+                            match assigned_zeroed
+                                .binary_search_by(|(existing, _)| existing.cmp(&target))
+                            {
+                                Ok(index) => {
+                                    let slot = &mut assigned_zeroed[index].1;
                                     *slot = slot
                                         .as_ref()
                                         .and_then(|existing| existing.intersect(z_sub));
-                                })
-                                .or_insert_with(|| Some(z_sub.clone()));
+                                }
+                                Err(index) => {
+                                    assigned_zeroed.insert(index, (target, Some(z_sub.clone())));
+                                }
+                            }
                         }
                     }
                     if !matched_whole {
@@ -1685,14 +1693,19 @@ pub(crate) fn transport<'locations>(
                             dest_type,
                         ) {
                             let target = actual_destination.as_ref().clone();
-                            assigned_zeroed
-                                .entry(target)
-                                .and_modify(|slot| {
+                            match assigned_zeroed
+                                .binary_search_by(|(existing, _)| existing.cmp(&target))
+                            {
+                                Ok(index) => {
+                                    let slot = &mut assigned_zeroed[index].1;
                                     *slot = slot
                                         .as_ref()
                                         .and_then(|existing| existing.intersect(&sliced));
-                                })
-                                .or_insert_with(|| Some(sliced));
+                                }
+                                Err(index) => {
+                                    assigned_zeroed.insert(index, (target, Some(sliced)));
+                                }
+                            }
                         }
                     }
                 }
@@ -1781,18 +1794,27 @@ pub(crate) fn transport<'locations>(
                 });
                 Survival::new(storage, writes.as_deref())
             });
-            let mut captured = BTreeMap::<
+            let mut captured: Vec<(
                 DescriptorLocation,
-                (BTreeSet<DescriptorLocation>, BTreeSet<DescriptorLocation>),
-            >::new();
+                Vec<DescriptorLocation>,
+                Vec<DescriptorLocation>,
+            )> = Vec::new();
             for (sources, destination) in copies {
                 let representative = sources.first()?.clone();
-                let (old_members, receivers) = captured.entry(representative).or_default();
+                let (_, old_members, receivers) = match captured
+                    .binary_search_by(|(existing, _, _)| existing.cmp(&representative))
+                {
+                    Ok(index) => &mut captured[index],
+                    Err(index) => {
+                        captured.insert(index, (representative, Vec::new(), Vec::new()));
+                        &mut captured[index]
+                    }
+                };
                 old_members.extend(sources);
-                receivers.insert(destination);
+                receivers.push(destination);
             }
-            for (_, (old_members, receivers)) in captured {
-                let members: BTreeSet<_> = old_members
+            for (_, old_members, receivers) in captured {
+                let mut members: Vec<DescriptorLocation> = old_members
                     .into_iter()
                     .filter(|source| {
                         survival.as_ref().is_some_and(|survival| {
@@ -1801,6 +1823,8 @@ pub(crate) fn transport<'locations>(
                     })
                     .chain(receivers)
                     .collect();
+                members.sort();
+                members.dedup();
                 if members.len() >= 2 {
                     cases
                         .get_or_insert_with(|| (*base.cases).clone())
