@@ -549,8 +549,7 @@ pub(crate) fn validate_flow(
     {
         return Err("an owned activation claim cannot enter another activation");
     }
-    let mut roots: Vec<(PlaceId, StructuralTypeId)> = Vec::new();
-    for (place, ty) in structural_parameters
+    let mut roots: Vec<(PlaceId, StructuralTypeId)> = structural_parameters
         .iter()
         .map(|parameter| (parameter.place, parameter.structural_type))
         .chain(blocks.iter().flat_map(|block| {
@@ -566,15 +565,17 @@ pub(crate) fn validate_flow(
                 .filter_map(|operation| operation.result.structural())
                 .map(|result| (result.place, result.structural_type)),
         )
-    {
-        match roots.binary_search_by_key(&place, |(id, _)| *id) {
-            Ok(index) if roots[index].1 != ty => {
-                return Err("activation carrier root has inconsistent structural types");
-            }
-            Ok(_) => {}
-            Err(index) => roots.insert(index, (place, ty)),
-        }
+        .collect();
+    if !roots.is_sorted_by_key(|(id, _)| *id) {
+        roots.sort_unstable_by_key(|(id, _)| *id);
     }
+    if roots
+        .windows(2)
+        .any(|pair| pair[0].0 == pair[1].0 && pair[0].1 != pair[1].1)
+    {
+        return Err("activation carrier root has inconsistent structural types");
+    }
+    roots.dedup_by_key(|(id, _)| *id);
     let mut locals: Vec<_> = blocks
         .iter()
         .flat_map(|block| &block.operations)
@@ -584,8 +585,13 @@ pub(crate) fn validate_flow(
         .collect();
     locals.sort_unstable();
     locals.dedup();
+    let mut blocks_by_id: Vec<&terminal_psi::Block> = blocks.iter().collect();
+    if !blocks_by_id.is_sorted_by_key(|row| row.id) {
+        blocks_by_id.sort_unstable_by_key(|row| row.id);
+    }
     let mut work = vec![(entry, State::default())];
-    let mut seen: Vec<(semantic_vocabulary::BlockId, State)> = Vec::new();
+    let mut seen: std::collections::BTreeSet<(semantic_vocabulary::BlockId, State)> =
+        std::collections::BTreeSet::new();
     let mut maximum = 0;
     let mut observations: Vec<_> = blocks
         .iter()
@@ -612,14 +618,13 @@ pub(crate) fn validate_flow(
     observations.sort_unstable_by_key(|(value, _)| *value);
     while let Some((block, mut state)) = work.pop() {
         state.validate_paths(types, &roots, claim_types)?;
-        match seen.binary_search_by(|(b, s)| b.cmp(&block).then_with(|| s.cmp(&state))) {
-            Ok(_) => continue,
-            Err(pos) => seen.insert(pos, (block, state.clone())),
+        if !seen.insert((block, state.clone())) {
+            continue;
         }
-        let block = blocks
-            .iter()
-            .find(|row| row.id == block)
-            .ok_or("activation control target is absent")?;
+        let block = blocks_by_id
+            .binary_search_by_key(&block, |row| row.id)
+            .map(|block_index| blocks_by_id[block_index])
+            .map_err(|_| "activation control target is absent")?;
         for operation in &block.operations {
             if !state.live.is_empty()
                 && (operation.suspension_crossing.is_some() || may_suspend(operation.id))

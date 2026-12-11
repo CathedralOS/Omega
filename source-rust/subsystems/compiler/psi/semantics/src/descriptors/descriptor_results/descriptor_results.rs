@@ -424,6 +424,10 @@ impl<K: Ord, V> FlatIdMap<K, V> {
     }
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.0.last().is_some_and(|(last, _)| *last < key) {
+            self.0.push((key, value));
+            return None;
+        }
         match self.0.binary_search_by(|(entry, _)| entry.cmp(&key)) {
             Ok(index) => Some(std::mem::replace(&mut self.0[index].1, value)),
             Err(index) => {
@@ -508,7 +512,9 @@ impl<K: Ord, V> FromIterator<(K, V)> for FlatIdMap<K, V> {
         if rows.len() <= 1 {
             return Self(rows);
         }
-        rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+        if !rows.is_sorted_by(|(left, _), (right, _)| left <= right) {
+            rows.sort_by(|(left, _), (right, _)| left.cmp(right));
+        }
         let mut write = 0usize;
         for read in 1..rows.len() {
             if rows[write].0 == rows[read].0 {
@@ -593,6 +599,10 @@ pub fn insert_invocation(
     {
         return None;
     }
+    if calls.last().is_some_and(|last| last.owner < call.owner) {
+        calls.push(call);
+        return Some(());
+    }
     let insertion = calls
         .binary_search_by_key(&call.owner, |existing| existing.owner)
         .err()?;
@@ -607,8 +617,10 @@ impl DescriptorMachine {
         if self.unsigned_index_literals.len() <= 1 {
             return Some(self);
         }
-        self.unsigned_index_literals
-            .sort_unstable_by_key(|&(id, _)| id);
+        if !self.unsigned_index_literals.is_sorted_by_key(|&(id, _)| id) {
+            self.unsigned_index_literals
+                .sort_unstable_by_key(|&(id, _)| id);
+        }
         self.unsigned_index_literals
             .windows(2)
             .all(|pair| pair[0].0 != pair[1].0)

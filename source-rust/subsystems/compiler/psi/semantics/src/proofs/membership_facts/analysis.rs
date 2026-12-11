@@ -906,17 +906,20 @@ pub(super) fn analyze_observations(
         edge_facts.sort_unstable_by_key(|(position, _)| *position);
         edge_facts.dedup_by_key(|(position, _)| *position);
         let mut completed: PositionMap<bool> = PositionMap::new();
-        let mut unsatisfied_calls: Vec<(DescriptorPosition, Option<CallSite>)> = Vec::new();
+        let mut unsatisfied_calls: std::collections::BTreeMap<
+            DescriptorPosition,
+            Option<CallSite>,
+        > = std::collections::BTreeMap::new();
         let terminates =
             machine.contract.termination == semantic_vocabulary::Termination::Terminates;
         let mut uncovered = None;
-        // Maintained in descending order so `pop` returns the smallest position.
-        let mut pending: Vec<DescriptorPosition> = vec![graph.entry];
+        let mut pending: std::collections::BTreeSet<DescriptorPosition> =
+            std::collections::BTreeSet::from([graph.entry]);
         let mut straight_line = None;
         loop {
             let (position, mut incoming) = if let Some(next) = straight_line.take() {
                 next
-            } else if let Some(position) = pending.pop() {
+            } else if let Some(position) = pending.pop_first() {
                 let incoming = if joins.binary_search(&position).is_ok() {
                     before.get(&position).cloned()
                 } else {
@@ -1029,10 +1032,7 @@ pub(super) fn analyze_observations(
                         .is_none_or(|(goal, _)| !incoming.proves(module, &goal))
                         .then_some(*site)
                 });
-                match unsatisfied_calls.binary_search_by_key(&position, |(key, _)| *key) {
-                    Ok(pos) => unsatisfied_calls[pos].1 = missing,
-                    Err(pos) => unsatisfied_calls.insert(pos, (position, missing)),
-                }
+                unsatisfied_calls.insert(position, missing);
             }
             // A machine that promises termination covers each callee
             // progress premise with its own premise on that exact subject
@@ -1182,18 +1182,12 @@ pub(super) fn analyze_observations(
                         true
                     }
                 };
-                if changed
-                    && let Err(pos) = pending.binary_search_by(|existing| edge.target.cmp(existing))
-                {
-                    pending.insert(pos, edge.target);
+                if changed {
+                    pending.insert(edge.target);
                 }
             }
         }
-        if let Some(site) = unsatisfied_calls
-            .into_iter()
-            .filter_map(|(_, site)| site)
-            .next()
-        {
+        if let Some(site) = unsatisfied_calls.into_values().flatten().next() {
             return Err(MembershipError {
                 failure: MembershipFailure::UnmetInput {
                     machine: machine.id,
