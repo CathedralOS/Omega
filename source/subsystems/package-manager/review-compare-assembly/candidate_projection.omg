@@ -1,0 +1,610 @@
+// 1:1 Omega port of `review/compare/projection.rs`:
+// - Candidate review count & package limit checks
+// - Guarded sorting (`len > 1`) of reviews by `(key_id, purpose)` and custodies by `key_id`
+// - Duplicate `(key_id, purpose)`, owner, roster, target, and build-execution-profile validation
+// - O(C + R) single-pass two-pointer custody-vs-review merge preserving exact error precedence
+//   (missing review / resolution mismatch before unexpected review)
+
+public const PURPOSE_PRODUCT: u64 = 0u64;
+public const PURPOSE_BUILD: u64 = 1u64;
+
+public const PROJ_OK: u64 = 0u64;
+public const ERR_LIMIT_EXCEEDED: u64 = 1u64;
+public const ERR_DUPLICATE_REVIEW: u64 = 2u64;
+public const ERR_OCCURRENCE_COVERAGE: u64 = 3u64;
+public const ERR_POLICY_OWNER_MISMATCH: u64 = 4u64;
+public const ERR_ROSTER_PURPOSE_MISMATCH: u64 = 5u64;
+public const ERR_TARGET_MISMATCH: u64 = 6u64;
+public const ERR_EXEC_PROFILE_MISMATCH: u64 = 7u64;
+public const ERR_MISSING_REVIEW: u64 = 8u64;
+public const ERR_RESOLUTION_DIFFERS: u64 = 9u64;
+public const ERR_UNEXPECTED_REVIEW: u64 = 10u64;
+
+public data CandidateReviewRow [copy] {
+    key_id: u64;
+    purpose: u64;
+    policy_owner_id: u64;
+    context_target_id: u64;
+    policy_target_id: u64;
+    has_exec_profile: bool;
+    exec_profile_id: u64;
+    resolution_id: u64;
+    in_roster: bool;
+}
+
+public data CustodyRow [copy] {
+    key_id: u64;
+    resolution_id: u64;
+}
+
+public data ProjectionOutcome [copy] {
+    status: u64;
+    offending_key: u64;
+    review_sorts: u64;
+    custody_sorts: u64;
+    merge_steps: u64;
+}
+
+machine review_lt(
+    a: CandidateReviewRow,
+    b: CandidateReviewRow
+) -> bool {
+    transition (a.key_id < b.key_id) {
+        true -> {
+            true
+        },
+        false -> {
+            transition (a.key_id == b.key_id) {
+                true -> {
+                    a.purpose < b.purpose
+                },
+                false -> {
+                    false
+                }
+            }
+        }
+    }
+}
+
+machine sort_reviews_inner(
+    reviews: @mutable [CandidateReviewRow; 16],
+    j: u64,
+    key: CandidateReviewRow
+) -> u64
+    terminates by j
+{
+    transition (j > 0u64 && j < 16u64) {
+        true -> {
+            let prev: u64 = j - 1u64;
+            let pr: CandidateReviewRow = reviews[prev];
+            transition (review_lt(key, pr)) {
+                true -> {
+                    reviews[j] = pr;
+                    sort_reviews_inner(reviews, prev, key)
+                },
+                false -> {
+                    reviews[j] = key;
+                    0u64
+                }
+            }
+        },
+        false -> {
+            transition (j < 16u64) {
+                true -> {
+                    reviews[j] = key;
+                    0u64
+                },
+                false -> {
+                    0u64
+                }
+            }
+        }
+    }
+}
+
+machine sort_reviews_loop(
+    reviews: @mutable [CandidateReviewRow; 16],
+    i: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && i < count && i < 16u64) {
+        true -> {
+            let key: CandidateReviewRow = reviews[i];
+            _ = sort_reviews_inner(reviews, i, key);
+            sort_reviews_loop(reviews, i + 1u64, count, rem - 1u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine sort_custodies_inner(
+    custodies: @mutable [CustodyRow; 16],
+    j: u64,
+    key: CustodyRow
+) -> u64
+    terminates by j
+{
+    transition (j > 0u64 && j < 16u64) {
+        true -> {
+            let prev: u64 = j - 1u64;
+            let pc: CustodyRow = custodies[prev];
+            transition (key.key_id < pc.key_id) {
+                true -> {
+                    custodies[j] = pc;
+                    sort_custodies_inner(custodies, prev, key)
+                },
+                false -> {
+                    custodies[j] = key;
+                    0u64
+                }
+            }
+        },
+        false -> {
+            transition (j < 16u64) {
+                true -> {
+                    custodies[j] = key;
+                    0u64
+                },
+                false -> {
+                    0u64
+                }
+            }
+        }
+    }
+}
+
+machine sort_custodies_loop(
+    custodies: @mutable [CustodyRow; 16],
+    i: u64,
+    count: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition (rem > 0u64 && i < count && i < 16u64) {
+        true -> {
+            let key: CustodyRow = custodies[i];
+            _ = sort_custodies_inner(custodies, i, key);
+            sort_custodies_loop(custodies, i + 1u64, count, rem - 1u64)
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine maybe_sort_reviews(
+    reviews: @mutable [CandidateReviewRow; 16],
+    count: u64
+) -> u64 {
+    transition (count > 1u64) {
+        true -> {
+            _ = sort_reviews_loop(reviews, 1u64, count, 16u64);
+            1u64
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+machine maybe_sort_custodies(
+    custodies: @mutable [CustodyRow; 16],
+    count: u64
+) -> u64 {
+    transition (count > 1u64) {
+        true -> {
+            _ = sort_custodies_loop(custodies, 1u64, count, 16u64);
+            1u64
+        },
+        false -> {
+            0u64
+        }
+    }
+}
+
+data CheckError [copy] {
+    status: u64;
+    key: u64;
+}
+
+machine check_duplicates_loop(
+    reviews: @[CandidateReviewRow; 16],
+    idx: u64,
+    count: u64,
+    rem: u64
+) -> CheckError
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64 && idx > 0u64) {
+        true -> {
+            let prev: CandidateReviewRow = reviews[idx - 1u64];
+            let cur: CandidateReviewRow = reviews[idx];
+            transition (prev.key_id == cur.key_id && prev.purpose == cur.purpose) {
+                true -> {
+                    CheckError { status: ERR_DUPLICATE_REVIEW, key: prev.key_id }
+                },
+                false -> {
+                    check_duplicates_loop(reviews, idx + 1u64, count, rem - 1u64)
+                }
+            }
+        },
+        false -> {
+            CheckError { status: PROJ_OK, key: 0u64 }
+        }
+    }
+}
+
+machine check_reviews_loop(
+    reviews: @[CandidateReviewRow; 16],
+    idx: u64,
+    count: u64,
+    rem: u64,
+    target_profile: u64,
+    has_exec: bool,
+    exec_profile: u64
+) -> CheckError
+    terminates by rem
+{
+    transition (rem > 0u64 && idx < count && idx < 16u64) {
+        true -> {
+            let r: CandidateReviewRow = reviews[idx];
+            transition (r.policy_owner_id != r.key_id) {
+                true -> {
+                    CheckError { status: ERR_POLICY_OWNER_MISMATCH, key: r.key_id }
+                },
+                false -> {
+                    transition (!r.in_roster) {
+                        true -> {
+                            CheckError { status: ERR_ROSTER_PURPOSE_MISMATCH, key: r.key_id }
+                        },
+                        false -> {
+                            let target_ok: bool = check_review_target(r, target_profile, has_exec, exec_profile);
+                            transition (!target_ok) {
+                                true -> {
+                                    CheckError { status: ERR_TARGET_MISMATCH, key: r.key_id }
+                                },
+                                false -> {
+                                    let exec_ok: bool = r.has_exec_profile == has_exec && (!has_exec || r.exec_profile_id == exec_profile);
+                                    transition (!exec_ok) {
+                                        true -> {
+                                            CheckError { status: ERR_EXEC_PROFILE_MISMATCH, key: r.key_id }
+                                        },
+                                        false -> {
+                                            check_reviews_loop(reviews, idx + 1u64, count, rem - 1u64, target_profile, has_exec, exec_profile)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            CheckError { status: PROJ_OK, key: 0u64 }
+        }
+    }
+}
+
+machine check_review_target(
+    r: CandidateReviewRow,
+    target_profile: u64,
+    has_exec: bool,
+    exec_profile: u64
+) -> bool {
+    transition (r.policy_target_id != r.context_target_id) {
+        true -> {
+            false
+        },
+        false -> {
+            transition (r.purpose == PURPOSE_PRODUCT) {
+                true -> {
+                    r.context_target_id == target_profile
+                },
+                false -> {
+                    has_exec && r.context_target_id == exec_profile
+                }
+            }
+        }
+    }
+}
+
+// Single-pass two-pointer merge of sorted custodies and sorted reviews:
+// - Skips unexpected reviews with key < custody.key while recording the first one
+// - Checks all reviews with key == custody.key for matching resolution and non-empty match
+// - Only reports unexpected review after every custody passes (preserving exact Rust error precedence)
+data SkipUnexpectedOutcome [copy] {
+    ri: u64;
+    has_unexpected: bool;
+    unexpected_key: u64;
+    steps: u64;
+}
+
+machine skip_smaller_reviews_loop(
+    reviews: @[CandidateReviewRow; 16],
+    ri: u64,
+    rcount: u64,
+    custody_key: u64,
+    has_unexp: bool,
+    unexp_key: u64,
+    steps: u64,
+    rem: u64
+) -> SkipUnexpectedOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && ri < rcount && ri < 16u64 && steps < 64u64) {
+        true -> {
+            let r: CandidateReviewRow = reviews[ri];
+            transition (r.key_id < custody_key) {
+                true -> {
+                    let next_has: bool = true;
+                    let next_key: u64 = select_first_u64(has_unexp, unexp_key, r.key_id);
+                    skip_smaller_reviews_loop(reviews, ri + 1u64, rcount, custody_key, next_has, next_key, steps + 1u64, rem - 1u64)
+                },
+                false -> {
+                    SkipUnexpectedOutcome {
+                        ri: ri,
+                        has_unexpected: has_unexp,
+                        unexpected_key: unexp_key,
+                        steps: steps
+                    }
+                }
+            }
+        },
+        false -> {
+            SkipUnexpectedOutcome {
+                ri: ri,
+                has_unexpected: has_unexp,
+                unexpected_key: unexp_key,
+                steps: steps
+            }
+        }
+    }
+}
+
+machine select_first_u64(
+    keep_first: bool,
+    first_val: u64,
+    second_val: u64
+) -> u64 {
+    transition (keep_first) {
+        true -> {
+            first_val
+        },
+        false -> {
+            second_val
+        }
+    }
+}
+
+data MatchCustodyOutcome [copy] {
+    status: u64;
+    ri: u64;
+    steps: u64;
+}
+
+machine match_equal_reviews_loop(
+    reviews: @[CandidateReviewRow; 16],
+    ri: u64,
+    rcount: u64,
+    custody_key: u64,
+    custody_res: u64,
+    steps: u64,
+    rem: u64
+) -> MatchCustodyOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && ri < rcount && ri < 16u64 && steps < 64u64) {
+        true -> {
+            let r: CandidateReviewRow = reviews[ri];
+            transition (r.key_id == custody_key) {
+                true -> {
+                    transition (r.resolution_id != custody_res) {
+                        true -> {
+                            MatchCustodyOutcome { status: ERR_RESOLUTION_DIFFERS, ri: ri, steps: steps + 1u64 }
+                        },
+                        false -> {
+                            match_equal_reviews_loop(reviews, ri + 1u64, rcount, custody_key, custody_res, steps + 1u64, rem - 1u64)
+                        }
+                    }
+                },
+                false -> {
+                    MatchCustodyOutcome { status: PROJ_OK, ri: ri, steps: steps }
+                }
+            }
+        },
+        false -> {
+            MatchCustodyOutcome { status: PROJ_OK, ri: ri, steps: steps }
+        }
+    }
+}
+
+machine merge_custodies_and_reviews_loop(
+    custodies: @[CustodyRow; 16],
+    ci: u64,
+    ccount: u64,
+    reviews: @[CandidateReviewRow; 16],
+    ri: u64,
+    rcount: u64,
+    has_unexp: bool,
+    unexp_key: u64,
+    steps: u64,
+    rem: u64,
+    review_sorts: u64,
+    custody_sorts: u64
+) -> ProjectionOutcome
+    terminates by rem
+{
+    transition (rem > 0u64 && ci < ccount && ci < 16u64 && steps < 64u64) {
+        true -> {
+            let c: CustodyRow = custodies[ci];
+            let sk: SkipUnexpectedOutcome = skip_smaller_reviews_loop(reviews, ri, rcount, c.key_id, has_unexp, unexp_key, steps, 16u64);
+            let start_ri: u64 = sk.ri;
+            let mt: MatchCustodyOutcome = match_equal_reviews_loop(reviews, start_ri, rcount, c.key_id, c.resolution_id, sk.steps, 16u64);
+            transition (mt.status != PROJ_OK) {
+                true -> {
+                    ProjectionOutcome {
+                        status: mt.status,
+                        offending_key: c.key_id,
+                        review_sorts: review_sorts,
+                        custody_sorts: custody_sorts,
+                        merge_steps: mt.steps
+                    }
+                },
+                false -> {
+                    transition (mt.ri == start_ri) {
+                        true -> {
+                            ProjectionOutcome {
+                                status: ERR_MISSING_REVIEW,
+                                offending_key: c.key_id,
+                                review_sorts: review_sorts,
+                                custody_sorts: custody_sorts,
+                                merge_steps: mt.steps
+                            }
+                        },
+                        false -> {
+                            merge_custodies_and_reviews_loop(
+                                custodies,
+                                ci + 1u64,
+                                ccount,
+                                reviews,
+                                mt.ri,
+                                rcount,
+                                sk.has_unexpected,
+                                sk.unexpected_key,
+                                mt.steps,
+                                rem - 1u64,
+                                review_sorts,
+                                custody_sorts
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition (has_unexp) {
+                true -> {
+                    ProjectionOutcome {
+                        status: ERR_UNEXPECTED_REVIEW,
+                        offending_key: unexp_key,
+                        review_sorts: review_sorts,
+                        custody_sorts: custody_sorts,
+                        merge_steps: steps
+                    }
+                },
+                false -> {
+                    transition (ri < rcount && ri < 16u64) {
+                        true -> {
+                            ProjectionOutcome {
+                                status: ERR_UNEXPECTED_REVIEW,
+                                offending_key: reviews[ri].key_id,
+                                review_sorts: review_sorts,
+                                custody_sorts: custody_sorts,
+                                merge_steps: steps
+                            }
+                        },
+                        false -> {
+                            ProjectionOutcome {
+                                status: PROJ_OK,
+                                offending_key: 0u64,
+                                review_sorts: review_sorts,
+                                custody_sorts: custody_sorts,
+                                merge_steps: steps
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine validate_candidate_reviews(
+    reviews: @mutable [CandidateReviewRow; 16],
+    review_count: u64,
+    custodies: @mutable [CustodyRow; 16],
+    custody_count: u64,
+    roster_occurrence_count: u64,
+    target_profile: u64,
+    maximum_packages: u64
+) -> ProjectionOutcome {
+    transition (maximum_packages <= 16u64 && custody_count <= maximum_packages && review_count <= maximum_packages * 2u64 && review_count <= 16u64) {
+        true -> {
+            let r_sorts: u64 = maybe_sort_reviews(reviews, review_count);
+            let c_sorts: u64 = maybe_sort_custodies(custodies, custody_count);
+            let dup: CheckError = check_duplicates_loop(reviews, 1u64, review_count, 16u64);
+            transition (dup.status != PROJ_OK) {
+                true -> {
+                    ProjectionOutcome {
+                        status: dup.status,
+                        offending_key: dup.key,
+                        review_sorts: r_sorts,
+                        custody_sorts: c_sorts,
+                        merge_steps: 0u64
+                    }
+                },
+                false -> {
+                    transition (review_count != roster_occurrence_count) {
+                        true -> {
+                            ProjectionOutcome {
+                                status: ERR_OCCURRENCE_COVERAGE,
+                                offending_key: 0u64,
+                                review_sorts: r_sorts,
+                                custody_sorts: c_sorts,
+                                merge_steps: 0u64
+                            }
+                        },
+                        false -> {
+                            let first_has_exec: bool = review_count > 0u64 && reviews[0].has_exec_profile;
+                            let first_exec_id: u64 = select_first_u64(review_count > 0u64, reviews[0].exec_profile_id, 0u64);
+                            let rev_err: CheckError = check_reviews_loop(reviews, 0u64, review_count, 16u64, target_profile, first_has_exec, first_exec_id);
+                            transition (rev_err.status != PROJ_OK) {
+                                true -> {
+                                    ProjectionOutcome {
+                                        status: rev_err.status,
+                                        offending_key: rev_err.key,
+                                        review_sorts: r_sorts,
+                                        custody_sorts: c_sorts,
+                                        merge_steps: 0u64
+                                    }
+                                },
+                                false -> {
+                                    merge_custodies_and_reviews_loop(
+                                        custodies,
+                                        0u64,
+                                        custody_count,
+                                        reviews,
+                                        0u64,
+                                        review_count,
+                                        false,
+                                        0u64,
+                                        0u64,
+                                        16u64,
+                                        r_sorts,
+                                        c_sorts
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            ProjectionOutcome {
+                status: ERR_LIMIT_EXCEEDED,
+                offending_key: 0u64,
+                review_sorts: 0u64,
+                custody_sorts: 0u64,
+                merge_steps: 0u64
+            }
+        }
+    }
+}

@@ -1,0 +1,483 @@
+use candidate_projection.omg as cp;
+use package_change_assembly.omg as pca;
+
+public trait ReviewCompareAssemblyTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_rev(
+) -> |cp|::CandidateReviewRow {
+    |cp|::CandidateReviewRow {
+        key_id: 0u64,
+        purpose: |cp|::PURPOSE_PRODUCT,
+        policy_owner_id: 0u64,
+        context_target_id: 0u64,
+        policy_target_id: 0u64,
+        has_exec_profile: false,
+        exec_profile_id: 0u64,
+        resolution_id: 0u64,
+        in_roster: true
+    }
+}
+
+machine empty_cust(
+) -> |cp|::CustodyRow {
+    |cp|::CustodyRow { key_id: 0u64, resolution_id: 0u64 }
+}
+
+machine empty_snap(
+) -> |pca|::PackageSnapshotRow {
+    |pca|::PackageSnapshotRow {
+        key_id: 0u64,
+        resolution_id: 0u64,
+        path_hash: 0u64,
+        nav_hash: 0u64,
+        dep_proj_hash: 0u64,
+        occ_context_hash: 0u64,
+        audit_present: false,
+        row_audit_changed: false
+    }
+}
+
+machine empty_chg(
+) -> |pca|::PackageChangeSummary {
+    |pca|::PackageChangeSummary {
+        key_id: 0u64,
+        in_baseline: false,
+        in_candidate: false,
+        source_changed: false,
+        source_association_changed: false,
+        occurrence_contexts_changed: false,
+        audit_recommended: false
+    }
+}
+
+public machine test_candidate_review_validation_and_two_pointer_custody_merge()
+    satisfies ReviewCompareAssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    let r0: |cp|::CandidateReviewRow = empty_rev();
+    let c0: |cp|::CustodyRow = empty_cust();
+
+    // Unsorted 3 reviews across 2 custodies (pkg 10 Product+Build, pkg 20 Product).
+    mutable revs: [|cp|::CandidateReviewRow; 16] = [
+        |cp|::CandidateReviewRow {
+            key_id: 20u64,
+            purpose: |cp|::PURPOSE_PRODUCT,
+            policy_owner_id: 20u64,
+            context_target_id: 1u64,
+            policy_target_id: 1u64,
+            has_exec_profile: true,
+            exec_profile_id: 2u64,
+            resolution_id: 200u64,
+            in_roster: true
+        },
+        |cp|::CandidateReviewRow {
+            key_id: 10u64,
+            purpose: |cp|::PURPOSE_BUILD,
+            policy_owner_id: 10u64,
+            context_target_id: 2u64,
+            policy_target_id: 2u64,
+            has_exec_profile: true,
+            exec_profile_id: 2u64,
+            resolution_id: 100u64,
+            in_roster: true
+        },
+        |cp|::CandidateReviewRow {
+            key_id: 10u64,
+            purpose: |cp|::PURPOSE_PRODUCT,
+            policy_owner_id: 10u64,
+            context_target_id: 1u64,
+            policy_target_id: 1u64,
+            has_exec_profile: true,
+            exec_profile_id: 2u64,
+            resolution_id: 100u64,
+            in_roster: true
+        },
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0
+    ];
+    mutable custs: [|cp|::CustodyRow; 16] = [
+        |cp|::CustodyRow { key_id: 20u64, resolution_id: 200u64 },
+        |cp|::CustodyRow { key_id: 10u64, resolution_id: 100u64 },
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0
+    ];
+
+    let ok: |cp|::ProjectionOutcome = |cp|::validate_candidate_reviews(@mutable revs, 3u64, @mutable custs, 2u64, 3u64, 1u64, 16u64);
+    assert_true(ok.status == |cp|::PROJ_OK);
+    assert_true(ok.review_sorts == 1u64 && ok.custody_sorts == 1u64);
+    assert_true(ok.merge_steps == 3u64);
+
+    // Precedence check: unexpected review at key 5 AND missing review for custody 20 -> ERR_MISSING_REVIEW wins!
+    mutable revs_prec: [|cp|::CandidateReviewRow; 16] = [
+        |cp|::CandidateReviewRow {
+            key_id: 5u64,
+            purpose: |cp|::PURPOSE_PRODUCT,
+            policy_owner_id: 5u64,
+            context_target_id: 1u64,
+            policy_target_id: 1u64,
+            has_exec_profile: true,
+            exec_profile_id: 2u64,
+            resolution_id: 50u64,
+            in_roster: true
+        },
+        revs[0],
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0,
+        r0
+    ];
+    let prec: |cp|::ProjectionOutcome = |cp|::validate_candidate_reviews(@mutable revs_prec, 2u64, @mutable custs, 2u64, 2u64, 1u64, 16u64);
+    assert_true(prec.status == |cp|::ERR_MISSING_REVIEW && prec.offending_key == 20u64);
+
+    // Unexpected review reported once all custodies match (custody 10 matches, review 5 is unexpected).
+    mutable cust1: [|cp|::CustodyRow; 16] = [
+        |cp|::CustodyRow { key_id: 10u64, resolution_id: 100u64 },
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0
+    ];
+    let unexp: |cp|::ProjectionOutcome = |cp|::validate_candidate_reviews(@mutable revs_prec, 2u64, @mutable cust1, 1u64, 2u64, 1u64, 16u64);
+    assert_true(unexp.status == |cp|::ERR_UNEXPECTED_REVIEW && unexp.offending_key == 5u64);
+    assert_true(unexp.custody_sorts == 0u64);
+
+    // Resolution mismatch caught immediately.
+    mutable cust_bad_res: [|cp|::CustodyRow; 16] = [
+        |cp|::CustodyRow { key_id: 10u64, resolution_id: 999u64 },
+        |cp|::CustodyRow { key_id: 20u64, resolution_id: 200u64 },
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0,
+        c0
+    ];
+    let bad_res: |cp|::ProjectionOutcome = |cp|::validate_candidate_reviews(@mutable revs, 3u64, @mutable cust_bad_res, 2u64, 3u64, 1u64, 16u64);
+    assert_true(bad_res.status == |cp|::ERR_RESOLUTION_DIFFERS && bad_res.offending_key == 10u64);
+}
+
+public machine test_sorted_union_count_and_package_change_assembly()
+    satisfies ReviewCompareAssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    let s0: |pca|::PackageSnapshotRow = empty_snap();
+    let old_pkgs: [|pca|::PackageSnapshotRow; 16] = [
+        |pca|::PackageSnapshotRow {
+            key_id: 10u64,
+            resolution_id: 1u64,
+            path_hash: 1u64,
+            nav_hash: 1u64,
+            dep_proj_hash: 1u64,
+            occ_context_hash: 1u64,
+            audit_present: false,
+            row_audit_changed: false
+        },
+        |pca|::PackageSnapshotRow {
+            key_id: 20u64,
+            resolution_id: 2u64,
+            path_hash: 2u64,
+            nav_hash: 2u64,
+            dep_proj_hash: 2u64,
+            occ_context_hash: 2u64,
+            audit_present: false,
+            row_audit_changed: false
+        },
+        |pca|::PackageSnapshotRow {
+            key_id: 30u64,
+            resolution_id: 3u64,
+            path_hash: 3u64,
+            nav_hash: 3u64,
+            dep_proj_hash: 3u64,
+            occ_context_hash: 3u64,
+            audit_present: false,
+            row_audit_changed: false
+        },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+    let new_pkgs: [|pca|::PackageSnapshotRow; 16] = [
+        |pca|::PackageSnapshotRow {
+            key_id: 20u64,
+            resolution_id: 2u64,
+            path_hash: 2u64,
+            nav_hash: 2u64,
+            dep_proj_hash: 2u64,
+            occ_context_hash: 2u64,
+            audit_present: false,
+            row_audit_changed: false
+        },
+        |pca|::PackageSnapshotRow {
+            key_id: 30u64,
+            resolution_id: 33u64,
+            path_hash: 3u64,
+            nav_hash: 3u64,
+            dep_proj_hash: 3u64,
+            occ_context_hash: 3u64,
+            audit_present: false,
+            row_audit_changed: false
+        },
+        |pca|::PackageSnapshotRow {
+            key_id: 40u64,
+            resolution_id: 4u64,
+            path_hash: 4u64,
+            nav_hash: 4u64,
+            dep_proj_hash: 4u64,
+            occ_context_hash: 4u64,
+            audit_present: false,
+            row_audit_changed: false
+        },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+
+    // Empty baseline exits in 0 comparisons.
+    let empty_u: |pca|::UnionCountOutcome = |pca|::count_shared_sorted_packages(@old_pkgs, 0u64, @new_pkgs, 3u64);
+    assert_true(empty_u.shared_count == 0u64 && empty_u.union_count == 3u64 && empty_u.comparisons == 0u64);
+
+    // {10, 20, 30} U {20, 30, 40}: shared = 2, union = 4.
+    let u: |pca|::UnionCountOutcome = |pca|::count_shared_sorted_packages(@old_pkgs, 3u64, @new_pkgs, 3u64);
+    assert_true(u.shared_count == 2u64 && u.union_count == 4u64);
+
+    let g0: |pca|::PackageChangeSummary = empty_chg();
+    mutable out: [|pca|::PackageChangeSummary; 32] = [
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0
+    ];
+    let n: u64 = |pca|::assemble_package_changes(@old_pkgs, 3u64, @new_pkgs, 3u64, true, @mutable out);
+    assert_true(n == 4u64);
+    // 10 removed, 20 unchanged, 30 source_changed, 40 added.
+    assert_true(out[0].key_id == 10u64 && out[0].in_baseline && !out[0].in_candidate && out[0].audit_recommended);
+    assert_true(out[1].key_id == 20u64 && !out[1].source_changed && !out[1].audit_recommended);
+    assert_true(out[2].key_id == 30u64 && out[2].source_changed && out[2].audit_recommended);
+    assert_true(out[3].key_id == 40u64 && !out[3].in_baseline && out[3].in_candidate && out[3].audit_recommended);
+}
+
+public machine test_audit_recommendation_and_source_association_flags()
+    satisfies ReviewCompareAssemblyTests::run
+    crashes? Trap
+    terminates?
+{
+    let s0: |pca|::PackageSnapshotRow = empty_snap();
+    let old_pkgs: [|pca|::PackageSnapshotRow; 16] = [
+        |pca|::PackageSnapshotRow {
+            key_id: 1u64,
+            resolution_id: 10u64,
+            path_hash: 1u64,
+            nav_hash: 1u64,
+            dep_proj_hash: 1u64,
+            occ_context_hash: 1u64,
+            audit_present: false,
+            row_audit_changed: false
+        },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+    let new_assoc: [|pca|::PackageSnapshotRow; 16] = [
+        |pca|::PackageSnapshotRow {
+            key_id: 1u64,
+            resolution_id: 10u64,
+            path_hash: 1u64,
+            nav_hash: 1u64,
+            dep_proj_hash: 99u64,
+            occ_context_hash: 1u64,
+            audit_present: false,
+            row_audit_changed: false
+        },
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0,
+        s0
+    ];
+    let g0: |pca|::PackageChangeSummary = empty_chg();
+    mutable out: [|pca|::PackageChangeSummary; 32] = [
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0,
+        g0
+    ];
+
+    // With accepted lock: dep_proj_hash change triggers source_association_changed & audit_recommended.
+    let n1: u64 = |pca|::assemble_package_changes(@old_pkgs, 1u64, @new_assoc, 1u64, true, @mutable out);
+    assert_true(n1 == 1u64 && !out[0].source_changed && out[0].source_association_changed && out[0].audit_recommended);
+
+    // Without accepted lock (initial install): non-audit package does NOT trigger audit_recommended.
+    let n2: u64 = |pca|::assemble_package_changes(@old_pkgs, 0u64, @new_assoc, 1u64, false, @mutable out);
+    assert_true(n2 == 1u64 && !out[0].audit_recommended);
+}
