@@ -59,6 +59,30 @@ pub(crate) fn install_import_thunks(
     image: &mut FinalImage,
     isa: MachoIsa,
 ) -> Result<InstalledMachoImports, Diagnostic> {
+    if image.symbol_table.imports.is_empty() {
+        for (_, relocation) in image.relocation_table.relocations.iter() {
+            if !image
+                .symbol_table
+                .symbols
+                .is_valid(relocation.symbol_handle)
+            {
+                continue;
+            }
+            let symbol = image.symbol_table.symbols.get(relocation.symbol_handle);
+            if symbol.kind == SymbolKind::Import {
+                return Err(Diagnostic::error(format!(
+                    "Mach-O relocation references import `{}` without one exact import row",
+                    symbol.name
+                ))
+                .with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+            }
+        }
+        image.validate_import_program()?;
+        return Ok(InstalledMachoImports {
+            thunks: Vec::new(),
+            dylibs: vec![MachoDylib::LIBSYSTEM],
+        });
+    }
     let referenced: arena::HandleSet<_> = image
         .relocation_table
         .relocations
@@ -67,8 +91,12 @@ pub(crate) fn install_import_thunks(
         .filter(|handle| image.symbol_table.symbols.is_valid(*handle))
         .collect();
     let mut import_handles = arena::HandleSet::with_capacity(image.symbol_table.imports.len());
-    let mut normalized_imports = Vec::<(FinalImageSymbolHandle, NormalizedImportLocator)>::new();
-    let mut prepared = Vec::new();
+    let mut normalized_imports = Vec::<(
+        target::ImportLocatorIdentityDigest,
+        FinalImageSymbolHandle,
+        &NormalizedImportLocator,
+    )>::with_capacity(image.symbol_table.imports.len());
+    let mut prepared = Vec::with_capacity(image.symbol_table.imports.len());
     for (_, import) in image.symbol_table.imports.iter() {
         if !import_handles.insert(import.symbol_handle) {
             return Err(Diagnostic::error(
@@ -127,23 +155,28 @@ pub(crate) fn install_import_thunks(
                         image.target,
                     )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
                 }
-                if let Some((earlier_handle, earlier_locator)) = normalized_imports
-                    .iter()
-                    .find(|(_, earlier)| earlier.identity_digest() == locator.identity_digest())
-                {
-                    let detail = if earlier_locator == locator {
-                        "the same exact locator is attached to more than one import symbol"
-                    } else {
-                        "distinct locators collide on one normalized identity"
-                    };
-                    return Err(Diagnostic::error(format!(
-                        "Mach-O normalized import identity 0x{:016x} is ambiguous between symbol handles {:?} and {:?}: {detail}",
-                        locator.non_authoritative_compatibility_fingerprint(),
-                        earlier_handle,
-                        import.symbol_handle,
-                    )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+                let digest = locator.identity_digest();
+                match normalized_imports.binary_search_by_key(&digest, |&(d, _, _)| d) {
+                    Ok(existing_index) => {
+                        let (_, earlier_handle, earlier_locator) =
+                            normalized_imports[existing_index];
+                        let detail = if earlier_locator == locator {
+                            "the same exact locator is attached to more than one import symbol"
+                        } else {
+                            "distinct locators collide on one normalized identity"
+                        };
+                        return Err(Diagnostic::error(format!(
+                            "Mach-O normalized import identity 0x{:016x} is ambiguous between symbol handles {:?} and {:?}: {detail}",
+                            locator.non_authoritative_compatibility_fingerprint(),
+                            earlier_handle,
+                            import.symbol_handle,
+                        )).with_refusal_kind(diagnostics::NativeRefusalKind::MachoImageEmissionFailed));
+                    }
+                    Err(insert_index) => {
+                        normalized_imports
+                            .insert(insert_index, (digest, import.symbol_handle, locator));
+                    }
                 }
-                normalized_imports.push((import.symbol_handle, locator.clone()));
                 (library, binding_symbol)
             }
             FinalImageImportPlan::None => {
@@ -163,6 +196,7 @@ pub(crate) fn install_import_thunks(
             });
         }
     }
+    drop(normalized_imports);
     for (_, relocation) in image.relocation_table.relocations.iter() {
         if !image
             .symbol_table

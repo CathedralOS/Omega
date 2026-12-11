@@ -146,8 +146,12 @@ fn validate_component_exports(
             ordinal: None,
         });
     }
-    names.sort_unstable();
-    commitments.sort_unstable();
+    if !names.is_sorted() {
+        names.sort_unstable();
+    }
+    if !commitments.is_sorted() {
+        commitments.sort_unstable();
+    }
     if names.windows(2).any(|pair| pair[0] == pair[1])
         || commitments.windows(2).any(|pair| pair[0] == pair[1])
     {
@@ -219,7 +223,9 @@ pub fn emit_macho_shared_component(
             return Err(invalid("image target differs from its Mach-O ABI"));
         }
         let mut ordered: Vec<_> = exports.iter().collect();
-        ordered.sort_unstable_by(|first, second| first.name.cmp(&second.name));
+        if !ordered.is_sorted_by(|first, second| first.name <= second.name) {
+            ordered.sort_unstable_by(|first, second| first.name.cmp(&second.name));
+        }
         let mut identity = DomainDigestEncoder::new(b"omega.macho-component-install-name.v1");
         identity.bytes(isa.target_profile().target_name().as_bytes());
         for export in ordered {
