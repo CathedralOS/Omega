@@ -1,10 +1,6 @@
 #include <stdint.h>
 #include <stddef.h>
-#if defined(_WIN32)
-#define RETENTION_EXPORT __declspec(dllexport)
-#else
-#define RETENTION_EXPORT
-#endif
+#include "provider_platform.h"
 struct cell { uint64_t value; };
 struct buffer { uint64_t marker; struct cell cell; };
 struct repeated_buffer { struct cell marker; struct cell cell; };
@@ -33,7 +29,6 @@ static struct slot {
     enum retained_kind kind;
     union retained_root root;
 } slots[2];
-static void invalid(void) { __builtin_trap(); }
 static struct slot *lookup(uint64_t token, enum state state) {
     uint64_t index = token & 3;
     if (index < 1 || index > 2) invalid();
@@ -57,7 +52,6 @@ RETENTION_EXPORT uint64_t nestlease_acquire(void) {
         return (slot->capacity_generation << 2) | (i + 1);
     }
     invalid();
-    return 0;
 }
 RETENTION_EXPORT uint64_t nestlease_register(uint64_t capacity, struct buffer *root) {
     struct slot *slot = lookup(capacity, CAPACITY);
