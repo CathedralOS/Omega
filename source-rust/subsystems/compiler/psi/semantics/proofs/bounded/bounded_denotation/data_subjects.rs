@@ -257,47 +257,50 @@ impl Denotation {
                 "a case exhaustion of other than a theorem's sum input",
             ));
         };
-        let mut tested = Vec::with_capacity(cases.len());
+        let mut tested_case_positions = Vec::with_capacity(cases.len());
         let mut case_to_disjunct = vec![usize::MAX; declared.data.cases()];
-        for (j, case) in cases.iter().enumerate() {
-            let pos = Self::case_position(declared, *case)?;
-            tested.push(pos);
-            case_to_disjunct[pos] = j;
+        for (disjunct_index, case) in cases.iter().enumerate() {
+            let case_position = Self::case_position(declared, *case)?;
+            tested_case_positions.push(case_position);
+            case_to_disjunct[case_position] = disjunct_index;
         }
         let (data, entry) = (declared.data.clone(), declared.entry);
-        if tested.len() != data.cases() {
+        if tested_case_positions.len() != data.cases() {
             return Err(BoundedDenotationError::ProofEvidence(
                 ProofError::RuleConclusionMismatch("a case exhaustion that omits a case"),
             ));
         }
-        // Right-nested tagged sums bind one value each: the disjunct at `j`
-        // sits under `j + 1` of them, and the last beside the one before it.
-        let count = tested.len();
-        let mut leaves = Vec::with_capacity(count);
-        for (j, &case) in tested.iter().enumerate() {
-            let depth = if count == 1 {
+        // Right-nested tagged sums bind one value each: the disjunct branch_type `disjunct_index`
+        // sits under `disjunct_index + 1` of them, and the last beside the one before it.
+        let disjunct_count = tested_case_positions.len();
+        let mut leaves = Vec::with_capacity(disjunct_count);
+        for (disjunct_index, &case) in tested_case_positions.iter().enumerate() {
+            let depth = if disjunct_count == 1 {
                 0
             } else {
-                (j + 1).min(count - 1)
+                (disjunct_index + 1).min(disjunct_count - 1)
             };
             let scrutinee = self.var(depth as u32);
             leaves.push(self.case_test_at(&data, entry, case, scrutinee)?);
         }
-        let family = if count == 1 {
+        let family = if disjunct_count == 1 {
             leaves[0]
         } else {
             self.disjunction_terms(leaves)
         };
-        let ty = self.constant(entry);
-        let motive = self.lam(ty, family);
+        let subject_type = self.constant(entry);
+        let motive = self.lam(subject_type, family);
         let zero_refl = self.refl(self.two, self.two_zero);
-        let mut branches = Vec::with_capacity(count);
-        for (case, &index) in case_to_disjunct.iter().enumerate() {
-            debug_assert!(index < count, "every case is tested once");
-            let proof = self.inject(count, index, zero_refl);
+        let mut branches = Vec::with_capacity(disjunct_count);
+        for (case, &disjunct_index) in case_to_disjunct.iter().enumerate() {
+            debug_assert!(
+                disjunct_index < disjunct_count,
+                "every case is tested_case_positions once"
+            );
+            let proof = self.inject(disjunct_count, disjunct_index, zero_refl);
             let value = data.case_value(&mut self.arena, entry, case, 0);
-            let at = self.app(motive, value);
-            let body = self.ascribe(at, proof);
+            let branch_type = self.app(motive, value);
+            let body = self.ascribe(branch_type, proof);
             branches.push(data.branch(&mut self.arena, entry, motive, case, body));
         }
         let subject = self.constant(subject);

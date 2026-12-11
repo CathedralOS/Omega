@@ -634,14 +634,14 @@ impl<'a> Elaboration<'a> {
         subjects: &[u32],
         budget: &mut Budget,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let root = Scope::current(self);
-        let res = self.drive(proof, subjects, budget);
-        if res.is_ok() {
-            root.assert_current(self);
+        let initial_scope = Scope::current(self);
+        let elaboration_result = self.drive(proof, subjects, budget);
+        if elaboration_result.is_ok() {
+            initial_scope.assert_current(self);
         } else {
-            root.restore(self);
+            initial_scope.restore(self);
         }
-        res
+        elaboration_result
     }
 
     pub(super) fn drive(
@@ -1873,32 +1873,37 @@ impl<'a> Elaboration<'a> {
 
     pub(super) fn cited(
         &mut self,
-        idx: usize,
-        concl: &Proposition,
+        assumption_index: usize,
+        conclusion: &Proposition,
     ) -> Result<TermHandle, BoundedDenotationError> {
-        let a = if idx < self.ambient {
-            self.ambient_assumptions.get(idx)
+        let assumption = if assumption_index < self.ambient {
+            self.ambient_assumptions.get(assumption_index)
         } else {
-            self.local_roster.get(idx - self.ambient)
+            self.local_roster.get(assumption_index - self.ambient)
         };
-        let Some(a) = a else {
-            return Err(proof_evidence_error!(ProofError::UnknownAssumption(idx)));
+        let Some(assumption) = assumption else {
+            return Err(proof_evidence_error!(ProofError::UnknownAssumption(
+                assumption_index
+            )));
         };
-        if !propositions_match(a, concl) {
+        if !propositions_match(assumption, conclusion) {
             return Err(proof_evidence_error!(
                 ProofError::AssumptionConclusionMismatch(
-                    idx,
-                    crate::StatementMismatch::between(concl, a)
+                    assumption_index,
+                    crate::StatementMismatch::between(conclusion, assumption)
                 )
             ));
         }
-        Self::same_denotation(&mut self.denotation, a, concl)?;
+        Self::same_denotation(&mut self.denotation, assumption, conclusion)?;
         self.rules.insert(AcceptedProofRule::Assumption);
-        if idx < self.ambient {
-            self.assumptions.record(idx, &self.ambient_assumptions[idx]);
+        if assumption_index < self.ambient {
+            self.assumptions.record(
+                assumption_index,
+                &self.ambient_assumptions[assumption_index],
+            );
         }
-        let pos = self.position_at(idx);
-        Ok(self.variable(pos))
+        let binder_position = self.position_at(assumption_index);
+        Ok(self.variable(binder_position))
     }
 
     pub(super) fn same_denotation(
@@ -1921,27 +1926,31 @@ impl<'a> Elaboration<'a> {
 
     pub(super) fn ambient_premise(
         &mut self,
-        idx: usize,
+        premise_index: usize,
     ) -> Result<(Proposition, TermHandle), BoundedDenotationError> {
-        let Some(p) = self.ambient_assumptions.get(idx).cloned() else {
-            return Err(proof_evidence_error!(ProofError::UnknownAssumption(idx)));
+        let Some(premise) = self.ambient_assumptions.get(premise_index).cloned() else {
+            return Err(proof_evidence_error!(ProofError::UnknownAssumption(
+                premise_index
+            )));
         };
-        self.assumptions.record(idx, &p);
-        let pos = self.position_at(idx);
-        Ok((p, self.variable(pos)))
+        self.assumptions.record(premise_index, &premise);
+        let binder_position = self.position_at(premise_index);
+        Ok((premise, self.variable(binder_position)))
     }
 
     pub(super) fn cited_axiom(
         &mut self,
-        idx: usize,
+        axiom_index: usize,
     ) -> Result<(Proposition, TermHandle), BoundedDenotationError> {
-        let Some(p) = self.axioms.get(idx).cloned() else {
-            return Err(proof_evidence_error!(ProofError::UnknownSemanticAxiom(idx)));
+        let Some(axiom) = self.axioms.get(axiom_index).cloned() else {
+            return Err(proof_evidence_error!(ProofError::UnknownSemanticAxiom(
+                axiom_index
+            )));
         };
-        self.semantic_axioms.record(idx, &p);
-        let pos = u32::try_from(self.ambient + idx)
+        self.semantic_axioms.record(axiom_index, &axiom);
+        let binder_position = u32::try_from(self.ambient + axiom_index)
             .map_err(|_| BoundedDenotationError::DepthLimitExceeded)?;
-        Ok((p, self.variable(pos)))
+        Ok((axiom, self.variable(binder_position)))
     }
 
     pub(super) fn disjunction_intro(
