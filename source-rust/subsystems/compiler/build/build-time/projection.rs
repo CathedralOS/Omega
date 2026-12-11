@@ -162,6 +162,42 @@ fn write_structural(
     }
 }
 
+const SORTED_FIELD_LOOKUP_THRESHOLD: usize = 4;
+
+fn find_unique_supplied_field<'value>(
+    supplied: &'value [(String, BuildTimeValue)],
+    sorted_supplied_by_name: Option<&[(&str, usize)]>,
+    field_name: &str,
+) -> Result<&'value BuildTimeValue, String> {
+    if let Some(sorted_supplied) = sorted_supplied_by_name {
+        let lower_bound_index =
+            sorted_supplied.partition_point(|(candidate_name, _)| *candidate_name < field_name);
+        let Some(&(matched_name, supplied_index)) = sorted_supplied.get(lower_bound_index) else {
+            return Err(format!("Terminal input is missing `{field_name}`"));
+        };
+        if matched_name != field_name {
+            return Err(format!("Terminal input is missing `{field_name}`"));
+        }
+        if sorted_supplied
+            .get(lower_bound_index + 1)
+            .is_some_and(|(next_name, _)| *next_name == field_name)
+        {
+            return Err(format!("Terminal input repeats `{field_name}`"));
+        }
+        return Ok(&supplied[supplied_index].1);
+    }
+    let mut matching = supplied
+        .iter()
+        .filter(|(candidate_name, _)| candidate_name == field_name);
+    let (_, value) = matching
+        .next()
+        .ok_or_else(|| format!("Terminal input is missing `{field_name}`"))?;
+    if matching.next().is_some() {
+        return Err(format!("Terminal input repeats `{field_name}`"));
+    }
+    Ok(value)
+}
+
 fn write_fields(
     program: &TerminalProgram<'_>,
     owner: &terminal_codec::ClosedTypeCatalog,
@@ -173,18 +209,23 @@ fn write_fields(
     if fields.len() != supplied.len() {
         return Err("Terminal input differs from its complete field roster".into());
     }
+    let sorted_supplied_by_name = if supplied.len() > SORTED_FIELD_LOOKUP_THRESHOLD {
+        let mut by_name: Vec<(&str, usize)> = supplied
+            .iter()
+            .enumerate()
+            .map(|(supplied_index, (candidate_name, _))| (candidate_name.as_str(), supplied_index))
+            .collect();
+        by_name.sort_unstable_by(|left, right| left.0.cmp(right.0));
+        Some(by_name)
+    } else {
+        None
+    };
     for field in fields {
         if field.relevance.is_erased() {
             return Err("Terminal input cannot manufacture erased evidence".into());
         }
         let name = label(program, field.identity)?;
-        let mut matching = supplied.iter().filter(|(candidate, _)| candidate == name);
-        let (_, value) = matching
-            .next()
-            .ok_or_else(|| format!("Terminal input is missing `{name}`"))?;
-        if matching.next().is_some() {
-            return Err(format!("Terminal input repeats `{name}`"));
-        }
+        let value = find_unique_supplied_field(supplied, sorted_supplied_by_name.as_deref(), name)?;
         path.push(Path::Field(field.id));
         let result = match &field.field_type {
             StructuralFieldType::Structural(child) => {
@@ -939,5 +980,115 @@ mod tests {
             }, ..
         }] if *bits == u128::from(u64::MAX))
         );
+    }
+
+    fn record_formal(field_names: &[&str]) -> (TerminalProgram<'static>, StructuralTypeId) {
+        let integer = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let record_identity = identities.intern("RecordInput");
+        let id = StructuralTypeId::new(1).unwrap();
+        let fields = field_names
+            .iter()
+            .enumerate()
+            .map(|(field_index, name)| StructuralFieldDeclaration {
+                declaration_identity: Default::default(),
+                inline_carrier: None,
+                id: semantic_vocabulary::StructuralFieldId::new((field_index + 1) as u64).unwrap(),
+                identity: identities.intern(name),
+                field_type: StructuralFieldType::Scalar(ScalarType::Integer(integer)),
+                storage: None,
+                relevance: Default::default(),
+            })
+            .collect();
+        let mut module = TerminalModule::declarations();
+        module.identities = identities.build();
+        module
+            .types
+            .structural_types
+            .push(StructuralTypeDeclaration {
+                declaration_identity: Default::default(),
+                quotient_carrier: None,
+                id,
+                identity: record_identity,
+                owns_linear_claim: false,
+                multiplicity: StructuralMultiplicity::Unrestricted,
+                no_code_affine_cleanup: false,
+                descriptor_cleanup: false,
+                has_erased_lifetimes: false,
+                nominal_cleanup: None,
+                shape: StructuralTypeShape::Record {
+                    fields,
+                    storage: terminal_psi::StructuralRecordStorage::Packed,
+                },
+                scalar_restriction: None,
+                requires: Vec::new(),
+            });
+        let closed = terminal_codec::ClosedTerminalModule::new(module).unwrap();
+        let record =
+            terminal_codec::build_identity_optimization_execution_record(closed.module()).unwrap();
+        let artifact =
+            terminal_codec::CanonicalTerminalArtifact::from_closed_parts(closed, record, None)
+                .unwrap();
+        (TerminalProgram::retain(artifact.retain_code()).unwrap(), id)
+    }
+
+    #[test]
+    fn write_fields_handles_large_out_of_order_records_and_rejects_missing_or_duplicate() {
+        let names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta"];
+        let (program, id) = record_formal(&names);
+
+        let out_of_order = BuildTimeValue::Struct {
+            type_name: "RecordInput".to_owned(),
+            fields: vec![
+                ("zeta".to_owned(), BuildTimeValue::Int(6)),
+                ("gamma".to_owned(), BuildTimeValue::Int(3)),
+                ("alpha".to_owned(), BuildTimeValue::Int(1)),
+                ("epsilon".to_owned(), BuildTimeValue::Int(5)),
+                ("beta".to_owned(), BuildTimeValue::Int(2)),
+                ("delta".to_owned(), BuildTimeValue::Int(4)),
+            ],
+        };
+        let projected = input_contents(&program, 0, id, &out_of_order).unwrap();
+        assert_eq!(projected.values.len(), 6);
+        for (field_index, entry) in projected.values.iter().enumerate() {
+            assert!(matches!(
+                entry.contents,
+                TerminalStorageContents::Scalar {
+                    value: TerminalScalarValue::Integer {
+                        value: IntegerValue::Unsigned(number),
+                        ..
+                    },
+                    ..
+                } if number == (field_index as u128 + 1)
+            ));
+        }
+
+        let duplicate = BuildTimeValue::Struct {
+            type_name: "RecordInput".to_owned(),
+            fields: vec![
+                ("alpha".to_owned(), BuildTimeValue::Int(1)),
+                ("alpha".to_owned(), BuildTimeValue::Int(2)),
+                ("gamma".to_owned(), BuildTimeValue::Int(3)),
+                ("delta".to_owned(), BuildTimeValue::Int(4)),
+                ("epsilon".to_owned(), BuildTimeValue::Int(5)),
+                ("zeta".to_owned(), BuildTimeValue::Int(6)),
+            ],
+        };
+        let duplicate_error = input_contents(&program, 0, id, &duplicate).unwrap_err();
+        assert!(duplicate_error.contains("repeats `alpha`"));
+
+        let missing = BuildTimeValue::Struct {
+            type_name: "RecordInput".to_owned(),
+            fields: vec![
+                ("alpha".to_owned(), BuildTimeValue::Int(1)),
+                ("other".to_owned(), BuildTimeValue::Int(2)),
+                ("gamma".to_owned(), BuildTimeValue::Int(3)),
+                ("delta".to_owned(), BuildTimeValue::Int(4)),
+                ("epsilon".to_owned(), BuildTimeValue::Int(5)),
+                ("zeta".to_owned(), BuildTimeValue::Int(6)),
+            ],
+        };
+        let missing_error = input_contents(&program, 0, id, &missing).unwrap_err();
+        assert!(missing_error.contains("missing `beta`"));
     }
 }

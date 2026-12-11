@@ -21,6 +21,17 @@ public const PROJ_ERR_FAMILY_NO_ROWS: u8 = 10u8;
 public const PROJ_ERR_FAMILY_CAPTURED: u8 = 11u8;
 public const PROJ_ERR_FAMILY_NOT_SPECIALIZED: u8 = 12u8;
 public const PROJ_ERR_FAMILY_MISMATCH: u8 = 13u8;
+public const PROJ_ERR_NONCANONICAL_SUPPLIED_FIELDS: u8 = 14u8;
+public const PROJ_ERR_MISSING_SUM_CASE: u8 = 15u8;
+public const PROJ_ERR_AMBIGUOUS_SUM_CASE: u8 = 16u8;
+public const PROJ_ERR_RESULT_WIDTH: u8 = 17u8;
+public const PROJ_ERR_RESULT_SIGNED_OVERFLOW: u8 = 18u8;
+public const PROJ_ERR_RESULT_UNSIGNED_OVERFLOW: u8 = 19u8;
+
+public data SumCaseSelectionResult [copy] {
+    status: u8;
+    case_index: u64;
+}
 
 public data FieldDeclSummary [copy] {
     name_hash: u64;
@@ -376,6 +387,182 @@ public machine validate_field_roster_projection(
                     false -> count_matches(supplied, name, j + 1u64, acc)
                 }
         }
+    }
+}
+
+// Mirrors `projection.rs::write_fields` sorted-supply path (`O(F log F)`):
+// verifies field-count agreement, non-decreasing order of `sorted_supplied_names`,
+// forbids erased fields, and binary-searches each declared field to ensure it
+// appears exactly once in `sorted_supplied_names`.
+public machine validate_sorted_field_roster_projection(
+    declared: @[FieldDeclSummary],
+    sorted_supplied_names: @[u64]
+) -> u8
+    reaches none
+{
+    match declared.length != sorted_supplied_names.length {
+        true -> PROJ_ERR_FIELD_COUNT,
+        false -> {
+            let ordered: bool = match sorted_supplied_names.length <= 1u64 {
+                true -> true,
+                false -> is_non_decreasing_names(sorted_supplied_names, 1u64)
+            };
+            match ordered {
+                false -> PROJ_ERR_NONCANONICAL_SUPPLIED_FIELDS,
+                true -> check_declared_field(declared, sorted_supplied_names, 0u64)
+            }
+        }
+    }
+
+    machine is_non_decreasing_names(
+        names: @[u64],
+        scan_index: u64
+    ) -> bool
+        requires scan_index >= 1u64 && scan_index <= names.length
+        terminates by names.length - scan_index
+    {
+        transition scan_index < names.length {
+            false -> true,
+            true ->
+                match names[scan_index - 1u64] <= names[scan_index] {
+                    false -> false,
+                    true -> is_non_decreasing_names(names, scan_index + 1u64)
+                }
+        }
+    }
+
+    machine lower_bound_name(
+        names: @[u64],
+        target_name_hash: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        terminates by remaining_span
+    {
+        transition remaining_span == 0u64 {
+            true -> low_index,
+            false -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let right_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= 18446744073709551615u64 - low_index {
+                    false -> low_index,
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        match middle_index < names.length {
+                            false -> low_index,
+                            true ->
+                                match names[middle_index] < target_name_hash {
+                                    true ->
+                                        match right_span >= 1u64 {
+                                            true -> lower_bound_name(names, target_name_hash, middle_index + 1u64, right_span - 1u64),
+                                            false -> low_index
+                                        },
+                                    false -> lower_bound_name(names, target_name_hash, low_index, half_span)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_declared_field(
+        declared_fields: @[FieldDeclSummary],
+        sorted_names: @[u64],
+        declared_index: u64
+    ) -> u8
+        requires declared_index <= declared_fields.length
+        terminates by declared_fields.length - declared_index
+    {
+        transition declared_index < declared_fields.length {
+            false -> PROJ_OK,
+            true ->
+                match declared_fields[declared_index].is_erased {
+                    true -> PROJ_ERR_ERASED_FIELD,
+                    false -> {
+                        let target_name_hash: u64 = declared_fields[declared_index].name_hash;
+                        let lower_bound_index: u64 = lower_bound_name(sorted_names, target_name_hash, 0u64, sorted_names.length);
+                        match lower_bound_index >= sorted_names.length {
+                            true -> PROJ_ERR_MISSING_FIELD,
+                            false ->
+                                match sorted_names[lower_bound_index] != target_name_hash {
+                                    true -> PROJ_ERR_MISSING_FIELD,
+                                    false -> {
+                                        let next_index: u64 = lower_bound_index + 1u64;
+                                        match next_index < sorted_names.length && sorted_names[next_index] == target_name_hash {
+                                            true -> PROJ_ERR_DUPLICATE_FIELD,
+                                            false -> check_declared_field(declared_fields, sorted_names, declared_index + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Mirrors `projection.rs::write_structural` sum case selection: requires an
+// exact unique match among declared variant identities.
+public machine select_sum_case_by_name(
+    case_name_hashes: @[u64],
+    requested_variant_hash: u64
+) -> SumCaseSelectionResult
+    reaches none
+{
+    scan_cases(case_name_hashes, requested_variant_hash, 0u64, false, 0u64)
+
+    machine scan_cases(
+        hashes: @[u64],
+        target_hash: u64,
+        case_index: u64,
+        has_match: bool,
+        matched_case_index: u64
+    ) -> SumCaseSelectionResult
+        requires case_index <= hashes.length
+        terminates by hashes.length - case_index
+    {
+        transition case_index < hashes.length {
+            false ->
+                match has_match {
+                    false -> SumCaseSelectionResult { status: PROJ_ERR_MISSING_SUM_CASE, case_index: 0u64 },
+                    true -> SumCaseSelectionResult { status: PROJ_OK, case_index: matched_case_index }
+                },
+            true ->
+                match hashes[case_index] == target_hash {
+                    false -> scan_cases(hashes, target_hash, case_index + 1u64, has_match, matched_case_index),
+                    true ->
+                        match has_match {
+                            true -> SumCaseSelectionResult { status: PROJ_ERR_AMBIGUOUS_SUM_CASE, case_index: 0u64 },
+                            false -> scan_cases(hashes, target_hash, case_index + 1u64, true, case_index)
+                        }
+                }
+        }
+    }
+}
+
+// Mirrors `projection.rs::scalar_result_with_catalog` + `integer_value`:
+// published integer widths above 64 bits are rejected, and integer results
+// must fit the signed `i64` or unsigned `u64` build-value carrier.
+public machine admit_result_integer(
+    has_published_width: bool,
+    published_bits: u16,
+    is_signed: bool,
+    fits_carrier_range: bool
+) -> u8
+    reaches none
+{
+    match has_published_width && published_bits > 64u16 {
+        true -> PROJ_ERR_RESULT_WIDTH,
+        false ->
+            match fits_carrier_range {
+                true -> PROJ_OK,
+                false ->
+                    match is_signed {
+                        true -> PROJ_ERR_RESULT_SIGNED_OVERFLOW,
+                        false -> PROJ_ERR_RESULT_UNSIGNED_OVERFLOW
+                    }
+            }
     }
 }
 
