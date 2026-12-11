@@ -1,0 +1,498 @@
+// Stage 05 proof-stratum classification: zero-alloc reachability, mathematical
+// data detection, generic template field classification, and proof-machine checks
+// (`read/clauses/proof_stratum.rs`).
+
+public const PS_OK: u64 = 0u64;
+public const PS_REFUSED: u64 = 1u64;
+
+public const TF_RECURSIVE: u64 = 0u64;
+public const TF_PARAMETER: u64 = 1u64;
+public const TF_CLOSED: u64 = 2u64;
+
+public const NO_DECL: u64 = 18446744073709551615u64;
+
+public data FieldEdgeRow [copy] {
+    is_erased: bool;
+    is_universe: bool;
+    target_decl: u64;
+}
+
+public data DataDeclRow [copy] {
+    edge_start: u64;
+    edge_len: u64;
+    is_checked_shape: bool;
+    has_machine_binder: bool;
+    quotient_carrier_decl: u64;
+}
+
+public data TemplateFieldSpec [copy] {
+    is_erased: bool;
+    is_param_ref: bool;
+    param_pos: u64;
+    names_self: bool;
+    is_generic_self: bool;
+    args_match_own_params: bool;
+    mentions_any_param: bool;
+}
+
+public data TemplateFieldResult [copy] {
+    status: u64;
+    kind: u64;
+    param_pos: u64;
+}
+
+public data MachineStratumSpec [copy] {
+    has_entry: bool;
+    return_valid: bool;
+    return_is_proof: bool;
+    is_named_law: bool;
+    has_non_erased_proof_formal: bool;
+    all_formals_erased: bool;
+    any_formal_proof: bool;
+    formals_empty: bool;
+    states_identity_of_proof: bool;
+    enclosing_machine_idx: u64;
+}
+
+// Zero-allocation direct self-containment scan without building a `field_declarations` Vec.
+public machine contains_itself_directly_loop(
+    edges: @[FieldEdgeRow],
+    cur: u64,
+    end: u64,
+    self_decl: u64
+) -> bool
+    requires cur <= end
+    requires end <= edges.length
+    terminates by end - cur
+{
+    match cur >= end {
+        true -> false,
+        false ->
+            match edges[cur].target_decl == self_decl {
+                true -> true,
+                false -> contains_itself_directly_loop(edges, cur + 1u64, end, self_decl)
+            }
+    }
+}
+
+public machine contains_itself_directly(
+    decls: @[DataDeclRow],
+    edges: @[FieldEdgeRow],
+    decl_idx: u64
+) -> bool {
+    match decl_idx >= decls.length {
+        true -> false,
+        false -> {
+            let d: DataDeclRow = decls[decl_idx];
+            match d.edge_start > edges.length || d.edge_len > edges.length - d.edge_start {
+                true -> false,
+                false -> contains_itself_directly_loop(edges, d.edge_start, d.edge_start + d.edge_len, decl_idx)
+            }
+        }
+    }
+}
+
+public machine visited_has_loop(
+    visited: @[u64],
+    count: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires count <= visited.length
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx >= count {
+        true -> false,
+        false ->
+            match visited[idx] == needle {
+                true -> true,
+                false -> visited_has_loop(visited, count, needle, idx + 1u64)
+            }
+    }
+}
+
+public data ReachPushResult [copy] {
+    found_target: bool;
+    visited_count: u64;
+    sp: u64;
+}
+
+public machine push_reach_edges_loop(
+    edges: @[FieldEdgeRow],
+    cur: u64,
+    end: u64,
+    target: u64,
+    visited: @mutable [u64],
+    visited_count: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> ReachPushResult
+    requires cur <= end
+    requires end <= edges.length
+    requires visited_count <= visited.length
+    requires sp <= stack.length
+    terminates by end - cur
+    ensures result.visited_count <= visited.length
+    ensures result.sp <= stack.length
+{
+    match cur >= end {
+        true -> ReachPushResult { found_target: false, visited_count: visited_count, sp: sp },
+        false -> {
+            let next_decl: u64 = edges[cur].target_decl;
+            match next_decl == NO_DECL {
+                true -> push_reach_edges_loop(edges, cur + 1u64, end, target, visited, visited_count, stack, sp),
+                false ->
+                    match next_decl == target {
+                        true -> ReachPushResult { found_target: true, visited_count: visited_count, sp: sp },
+                        false ->
+                            match visited_has_loop(@visited[..], visited_count, next_decl, 0u64) || visited_count >= visited.length || sp >= stack.length {
+                                true -> push_reach_edges_loop(edges, cur + 1u64, end, target, visited, visited_count, stack, sp),
+                                false -> {
+                                    visited[visited_count] = next_decl;
+                                    stack[sp] = next_decl;
+                                    push_reach_edges_loop(edges, cur + 1u64, end, target, visited, visited_count + 1u64, stack, sp + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine reaches_dfs_loop(
+    decls: @[DataDeclRow],
+    edges: @[FieldEdgeRow],
+    target: u64,
+    visited: @mutable [u64],
+    visited_count: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    steps: u64
+) -> bool
+    requires visited_count <= visited.length
+    requires sp <= stack.length
+    terminates by steps
+{
+    match sp == 0u64 || steps == 0u64 {
+        true -> false,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let curr: u64 = stack[top];
+            match curr >= decls.length {
+                true -> reaches_dfs_loop(decls, edges, target, visited, visited_count, stack, top, steps - 1u64),
+                false -> {
+                    let d: DataDeclRow = decls[curr];
+                    match d.edge_start > edges.length || d.edge_len > edges.length - d.edge_start {
+                        true -> reaches_dfs_loop(decls, edges, target, visited, visited_count, stack, top, steps - 1u64),
+                        false -> {
+                            let pushed: ReachPushResult = push_reach_edges_loop(
+                                edges,
+                                d.edge_start,
+                                d.edge_start + d.edge_len,
+                                target,
+                                visited,
+                                visited_count,
+                                stack,
+                                top
+                            );
+                            match pushed.found_target {
+                                true -> true,
+                                false -> reaches_dfs_loop(decls, edges, target, visited, pushed.visited_count, stack, pushed.sp, steps - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Zero-allocation cycle reachability check using inline 16-slot visited + 32-slot DFS stack.
+public machine contains_itself(
+    decls: @[DataDeclRow],
+    edges: @[FieldEdgeRow],
+    decl_idx: u64
+) -> bool {
+    match decl_idx >= decls.length {
+        true -> false,
+        false -> {
+            mutable visited: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable stack: [u64; 32] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            stack[0u64] = decl_idx;
+            reaches_dfs_loop(decls, edges, decl_idx, @mutable visited[..], 0u64, @mutable stack[..], 1u64, 64u64)
+        }
+    }
+}
+
+public machine push_non_erased_edges_loop(
+    edges: @[FieldEdgeRow],
+    cur: u64,
+    end: u64,
+    visited: @mutable [u64],
+    visited_count: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> ReachPushResult
+    requires cur <= end
+    requires end <= edges.length
+    requires visited_count <= visited.length
+    requires sp <= stack.length
+    terminates by end - cur
+    ensures result.visited_count <= visited.length
+    ensures result.sp <= stack.length
+{
+    match cur >= end {
+        true -> ReachPushResult { found_target: false, visited_count: visited_count, sp: sp },
+        false -> {
+            let e: FieldEdgeRow = edges[cur];
+            match e.is_erased {
+                true -> push_non_erased_edges_loop(edges, cur + 1u64, end, visited, visited_count, stack, sp),
+                false ->
+                    match e.is_universe {
+                        true -> ReachPushResult { found_target: true, visited_count: visited_count, sp: sp },
+                        false ->
+                            match e.target_decl == NO_DECL || visited_has_loop(@visited[..], visited_count, e.target_decl, 0u64) || visited_count >= visited.length
+                                    || sp >= stack.length {
+                                true -> push_non_erased_edges_loop(edges, cur + 1u64, end, visited, visited_count, stack, sp),
+                                false -> {
+                                    visited[visited_count] = e.target_decl;
+                                    stack[sp] = e.target_decl;
+                                    push_non_erased_edges_loop(edges, cur + 1u64, end, visited, visited_count + 1u64, stack, sp + 1u64)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine mathematical_data_dfs_loop(
+    decls: @[DataDeclRow],
+    edges: @[FieldEdgeRow],
+    visited: @mutable [u64],
+    visited_count: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    steps: u64
+) -> bool
+    requires visited_count <= visited.length
+    requires sp <= stack.length
+    terminates by steps
+{
+    match sp == 0u64 || steps == 0u64 {
+        true -> false,
+        false -> {
+            let top: u64 = sp - 1u64;
+            let curr: u64 = stack[top];
+            match curr >= decls.length {
+                true -> mathematical_data_dfs_loop(decls, edges, visited, visited_count, stack, top, steps - 1u64),
+                false -> {
+                    let d: DataDeclRow = decls[curr];
+                    match contains_itself(decls, edges, curr) || (d.is_checked_shape && d.has_machine_binder) {
+                        true -> true,
+                        false ->
+                            match d.quotient_carrier_decl != NO_DECL {
+                                true ->
+                                    match visited_has_loop(@visited[..], visited_count, d.quotient_carrier_decl, 0u64) || visited_count >= visited.length
+                                            || top >= stack.length {
+                                        true -> mathematical_data_dfs_loop(decls, edges, visited, visited_count, stack, top, steps - 1u64),
+                                        false -> {
+                                            visited[visited_count] = d.quotient_carrier_decl;
+                                            stack[top] = d.quotient_carrier_decl;
+                                            mathematical_data_dfs_loop(decls, edges, visited, visited_count + 1u64, stack, top + 1u64, steps - 1u64)
+                                        }
+                                    },
+                                false ->
+                                    match d.edge_start > edges.length || d.edge_len > edges.length - d.edge_start {
+                                        true -> mathematical_data_dfs_loop(decls, edges, visited, visited_count, stack, top, steps - 1u64),
+                                        false -> {
+                                            let pushed: ReachPushResult = push_non_erased_edges_loop(
+                                                edges,
+                                                d.edge_start,
+                                                d.edge_start + d.edge_len,
+                                                visited,
+                                                visited_count,
+                                                stack,
+                                                top
+                                            );
+                                            match pushed.found_target {
+                                                true -> true,
+                                                false -> mathematical_data_dfs_loop(decls, edges, visited, pushed.visited_count, stack, pushed.sp, steps - 1u64)
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_mathematical_data(
+    decls: @[DataDeclRow],
+    edges: @[FieldEdgeRow],
+    decl_idx: u64
+) -> bool {
+    match decl_idx >= decls.length {
+        true -> false,
+        false -> {
+            mutable visited: [u64; 16] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            mutable stack: [u64; 32] = [
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64,
+                0u64
+            ];
+            visited[0u64] = decl_idx;
+            stack[0u64] = decl_idx;
+            mathematical_data_dfs_loop(decls, edges, @mutable visited[..], 1u64, @mutable stack[..], 1u64, 64u64)
+        }
+    }
+}
+
+public machine classify_template_field(
+    spec: TemplateFieldSpec
+) -> TemplateFieldResult {
+    match spec.is_erased {
+        true -> TemplateFieldResult { status: PS_REFUSED, kind: 0u64, param_pos: 0u64 },
+        false ->
+            match spec.is_param_ref {
+                true -> TemplateFieldResult { status: PS_OK, kind: TF_PARAMETER, param_pos: spec.param_pos },
+                false ->
+                    match spec.names_self {
+                        true ->
+                            match spec.is_generic_self && spec.args_match_own_params {
+                                true -> TemplateFieldResult { status: PS_OK, kind: TF_RECURSIVE, param_pos: 0u64 },
+                                false -> TemplateFieldResult { status: PS_REFUSED, kind: 0u64, param_pos: 0u64 }
+                            },
+                        false ->
+                            match spec.mentions_any_param {
+                                true -> TemplateFieldResult { status: PS_REFUSED, kind: 0u64, param_pos: 0u64 },
+                                false -> TemplateFieldResult { status: PS_OK, kind: TF_CLOSED, param_pos: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+public machine is_proof_machine_loop(
+    machines: @[MachineStratumSpec],
+    idx: u64,
+    steps: u64
+) -> bool
+    terminates by steps
+{
+    match steps == 0u64 || idx >= machines.length {
+        true -> false,
+        false -> {
+            let m: MachineStratumSpec = machines[idx];
+            let own: bool = m.has_entry && (m.return_is_proof || m.is_named_law || m.has_non_erased_proof_formal || (!m.return_valid && m.all_formals_erased
+                && m.any_formal_proof) || (!m.return_valid && m.formals_empty && m.states_identity_of_proof));
+            match own {
+                true -> true,
+                false ->
+                    match m.enclosing_machine_idx == NO_DECL || m.enclosing_machine_idx == idx {
+                        true -> false,
+                        false -> is_proof_machine_loop(machines, m.enclosing_machine_idx, steps - 1u64)
+                    }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use clauses_stratum_and_content_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_clauses_stratum_and_content" };
+    _ = builder.tests.group::<|test|::Stage05ClausesStratumAndContentTests::run>();
+}

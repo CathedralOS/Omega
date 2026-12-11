@@ -1,0 +1,325 @@
+use proof_stratum.omg as ps;
+use content_contracts.omg as cc;
+
+public data Trap {}
+
+public trait Stage05ClausesStratumAndContentTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_proof_stratum_reachability_and_mathematical_data()
+    satisfies Stage05ClausesStratumAndContentTests::run
+    crashes? Trap
+{
+    // Declarations:
+    // 0: Nat (self-recursive edge -> 0)
+    // 1: Wrapper holding Nat non-erased -> mathematical!
+    // 2: ExecutableBox holding Nat ERASED -> NOT mathematical!
+    // 3: Quotient of Nat -> mathematical!
+    // 4: CheckedShape with machine binder -> mathematical!
+    let edges: [|ps|::FieldEdgeRow; 3] = [
+        |ps|::FieldEdgeRow { is_erased: false, is_universe: false, target_decl: 0u64 },
+        |ps|::FieldEdgeRow { is_erased: false, is_universe: false, target_decl: 0u64 },
+        |ps|::FieldEdgeRow { is_erased: true, is_universe: false, target_decl: 0u64 }
+    ];
+    let decls: [|ps|::DataDeclRow; 5] = [
+        |ps|::DataDeclRow {
+            edge_start: 0u64,
+            edge_len: 1u64,
+            is_checked_shape: true,
+            has_machine_binder: false,
+            quotient_carrier_decl: |ps|::NO_DECL
+        },
+        |ps|::DataDeclRow {
+            edge_start: 1u64,
+            edge_len: 1u64,
+            is_checked_shape: true,
+            has_machine_binder: false,
+            quotient_carrier_decl: |ps|::NO_DECL
+        },
+        |ps|::DataDeclRow {
+            edge_start: 2u64,
+            edge_len: 1u64,
+            is_checked_shape: true,
+            has_machine_binder: false,
+            quotient_carrier_decl: |ps|::NO_DECL
+        },
+        |ps|::DataDeclRow {
+            edge_start: 0u64,
+            edge_len: 0u64,
+            is_checked_shape: true,
+            has_machine_binder: false,
+            quotient_carrier_decl: 0u64
+        },
+        |ps|::DataDeclRow {
+            edge_start: 0u64,
+            edge_len: 0u64,
+            is_checked_shape: true,
+            has_machine_binder: true,
+            quotient_carrier_decl: |ps|::NO_DECL
+        }
+    ];
+
+    assert_true(|ps|::contains_itself_directly(@decls[..], @edges[..], 0u64));
+    assert_true(!|ps|::contains_itself_directly(@decls[..], @edges[..], 1u64));
+    assert_true(|ps|::contains_itself(@decls[..], @edges[..], 0u64));
+    assert_true(!|ps|::contains_itself(@decls[..], @edges[..], 1u64));
+
+    assert_true(|ps|::is_mathematical_data(@decls[..], @edges[..], 0u64));
+    assert_true(|ps|::is_mathematical_data(@decls[..], @edges[..], 1u64));
+    assert_true(!|ps|::is_mathematical_data(@decls[..], @edges[..], 2u64));
+    assert_true(|ps|::is_mathematical_data(@decls[..], @edges[..], 3u64));
+    assert_true(|ps|::is_mathematical_data(@decls[..], @edges[..], 4u64));
+}
+
+public machine test_template_fields_and_proof_machines()
+    satisfies Stage05ClausesStratumAndContentTests::run
+    crashes? Trap
+{
+    let tf_rec: |ps|::TemplateFieldResult = |ps|::classify_template_field(|ps|::TemplateFieldSpec {
+        is_erased: false,
+        is_param_ref: false,
+        param_pos: 0u64,
+        names_self: true,
+        is_generic_self: true,
+        args_match_own_params: true,
+        mentions_any_param: true
+    });
+    assert_true(tf_rec.status == |ps|::PS_OK && tf_rec.kind == |ps|::TF_RECURSIVE);
+
+    let tf_param: |ps|::TemplateFieldResult = |ps|::classify_template_field(|ps|::TemplateFieldSpec {
+        is_erased: false,
+        is_param_ref: true,
+        param_pos: 1u64,
+        names_self: false,
+        is_generic_self: false,
+        args_match_own_params: false,
+        mentions_any_param: true
+    });
+    assert_true(tf_param.status == |ps|::PS_OK && tf_param.kind == |ps|::TF_PARAMETER && tf_param.param_pos == 1u64);
+
+    let tf_applied: |ps|::TemplateFieldResult = |ps|::classify_template_field(|ps|::TemplateFieldSpec {
+        is_erased: false,
+        is_param_ref: false,
+        param_pos: 0u64,
+        names_self: false,
+        is_generic_self: false,
+        args_match_own_params: false,
+        mentions_any_param: true
+    });
+    assert_true(tf_applied.status == |ps|::PS_REFUSED);
+
+    // Proof machine inheritance from enclosing proof machine.
+    let machines: [|ps|::MachineStratumSpec; 3] = [
+        // 0: outer proof machine (returns proof data)
+        |ps|::MachineStratumSpec {
+            has_entry: true,
+            return_valid: true,
+            return_is_proof: true,
+            is_named_law: false,
+            has_non_erased_proof_formal: false,
+            all_formals_erased: false,
+            any_formal_proof: false,
+            formals_empty: true,
+            states_identity_of_proof: false,
+            enclosing_machine_idx: |ps|::NO_DECL
+        },
+        // 1: nested machine inside 0 -> inherits proof status
+        |ps|::MachineStratumSpec {
+            has_entry: true,
+            return_valid: true,
+            return_is_proof: false,
+            is_named_law: false,
+            has_non_erased_proof_formal: false,
+            all_formals_erased: false,
+            any_formal_proof: false,
+            formals_empty: true,
+            states_identity_of_proof: false,
+            enclosing_machine_idx: 0u64
+        },
+        // 2: executable machine carrying erased proof evidence only -> NOT proof machine
+        |ps|::MachineStratumSpec {
+            has_entry: true,
+            return_valid: true,
+            return_is_proof: false,
+            is_named_law: false,
+            has_non_erased_proof_formal: false,
+            all_formals_erased: true,
+            any_formal_proof: true,
+            formals_empty: false,
+            states_identity_of_proof: false,
+            enclosing_machine_idx: |ps|::NO_DECL
+        }
+    ];
+    assert_true(|ps|::is_proof_machine_loop(@machines[..], 0u64, 8u64));
+    assert_true(|ps|::is_proof_machine_loop(@machines[..], 1u64, 8u64));
+    assert_true(!|ps|::is_proof_machine_loop(@machines[..], 2u64, 8u64));
+}
+
+public machine test_content_equation_residuals_and_terms()
+    satisfies Stage05ClausesStratumAndContentTests::run
+    crashes? Trap
+{
+    let nodes: [|cc|::ResidualNode; 4] = [
+        |cc|::ResidualNode {
+            is_residual: false,
+            call_valid: true,
+            arg_count: 1u64,
+            whole_expr: 0u64,
+            kept_expr: 0u64
+        },
+        |cc|::ResidualNode {
+            is_residual: false,
+            call_valid: true,
+            arg_count: 1u64,
+            whole_expr: 0u64,
+            kept_expr: 0u64
+        },
+        |cc|::ResidualNode {
+            is_residual: true,
+            call_valid: true,
+            arg_count: 2u64,
+            whole_expr: 3u64,
+            kept_expr: 1u64
+        },
+        |cc|::ResidualNode {
+            is_residual: false,
+            call_valid: true,
+            arg_count: 1u64,
+            whole_expr: 0u64,
+            kept_expr: 0u64
+        }
+    ];
+    mutable parts: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    // 0 = residual(3, 1) -> whole = 3, parts = [0, 1].
+    let u: |cc|::ResidualUnwrapResult = |cc|::normalize_content_equation(@nodes[..], 0u64, 2u64, @mutable parts[..]);
+    assert_true(u.status == |cc|::CC_OK && u.whole_expr == 3u64 && u.part_count == 2u64 && parts[0u64] == 0u64 && parts[1u64] == 1u64);
+
+    // Term classification: separate(<2) -> Rejected; nested residual -> Unsupported; old(result) -> Rejected; valid old(input) -> Ok(Entry).
+    let t_sep_bad: |cc|::ContentTermResult = |cc|::classify_content_term(|cc|::ContentTermSpec {
+        kind: |cc|::EXPR_SEPARATE,
+        call_valid: true,
+        arg_count: 1u64,
+        subject_is_old: false,
+        old_arg_count: 0u64,
+        borrow_handle_valid: true,
+        is_borrow: true,
+        borrow_is_shared: true,
+        borrow_target_valid: true,
+        projected_is_record: true,
+        subject_is_result: false
+    });
+    assert_true(t_sep_bad.status == |cc|::CC_REJECTED);
+
+    let t_res_nested: |cc|::ContentTermResult = |cc|::classify_content_term(|cc|::ContentTermSpec {
+        kind: |cc|::EXPR_RESIDUAL,
+        call_valid: true,
+        arg_count: 2u64,
+        subject_is_old: false,
+        old_arg_count: 0u64,
+        borrow_handle_valid: true,
+        is_borrow: true,
+        borrow_is_shared: true,
+        borrow_target_valid: true,
+        projected_is_record: true,
+        subject_is_result: false
+    });
+    assert_true(t_res_nested.status == |cc|::CC_UNSUPPORTED);
+
+    let t_old_ok: |cc|::ContentTermResult = |cc|::classify_content_term(|cc|::ContentTermSpec {
+        kind: |cc|::EXPR_PROJECTION,
+        call_valid: true,
+        arg_count: 1u64,
+        subject_is_old: true,
+        old_arg_count: 1u64,
+        borrow_handle_valid: true,
+        is_borrow: true,
+        borrow_is_shared: true,
+        borrow_target_valid: true,
+        projected_is_record: true,
+        subject_is_result: false
+    });
+    assert_true(t_old_ok.status == |cc|::CC_OK && t_old_ok.version == |cc|::VERSION_ENTRY);
+
+    let t_old_result: |cc|::ContentTermResult = |cc|::classify_content_term(|cc|::ContentTermSpec {
+        kind: |cc|::EXPR_PROJECTION,
+        call_valid: true,
+        arg_count: 1u64,
+        subject_is_old: true,
+        old_arg_count: 1u64,
+        borrow_handle_valid: true,
+        is_borrow: true,
+        borrow_is_shared: true,
+        borrow_target_valid: true,
+        projected_is_record: true,
+        subject_is_result: true
+    });
+    assert_true(t_old_result.status == |cc|::CC_REJECTED);
+}
+
+public machine test_content_path_resolution()
+    satisfies Stage05ClausesStratumAndContentTests::run
+    crashes? Trap
+{
+    // Carrier 0: Record with field 10 -> carrier 1 (FixedArray len 4 of carrier 2).
+    // Carrier 2: Leaf record.
+    let children: [|cc|::PathChildRow; 1] = [|cc|::PathChildRow { selector_id: 10u64, name_id: 100u64, is_record_value: true, child_carrier: 1u64 }];
+    let carriers: [|cc|::PathCarrierRow; 3] = [
+        |cc|::PathCarrierRow {
+            kind: |cc|::CARRIER_RECORD,
+            array_element: 0u64,
+            array_len: 0u64,
+            child_start: 0u64,
+            child_len: 1u64
+        },
+        |cc|::PathCarrierRow {
+            kind: |cc|::CARRIER_FIXED_ARRAY,
+            array_element: 2u64,
+            array_len: 4u64,
+            child_start: 0u64,
+            child_len: 0u64
+        },
+        |cc|::PathCarrierRow {
+            kind: |cc|::CARRIER_RECORD,
+            array_element: 0u64,
+            array_len: 0u64,
+            child_start: 0u64,
+            child_len: 0u64
+        }
+    ];
+    let empty_seg: |cc|::PathSegmentOut = |cc|::PathSegmentOut { kind: 0u64, name_or_index: 0u64 };
+    mutable segs: [|cc|::PathSegmentOut; 4] = [empty_seg, empty_seg, empty_seg, empty_seg];
+
+    let steps_ok: [|cc|::PathStepRow; 2] = [
+        |cc|::PathStepRow { kind: |cc|::STEP_FIELD, selector_id: 10u64 },
+        |cc|::PathStepRow { kind: |cc|::STEP_FIXED_INDEX, selector_id: 3u64 }
+    ];
+    let r_empty: |cc|::ContentPathResult = |cc|::resolve_content_path(@carriers[..], @children[..], @steps_ok[0u64..0u64], 0u64, @mutable segs[..]);
+    assert_true(r_empty.status == |cc|::CC_OK && r_empty.matched && r_empty.tip_carrier == 0u64 && r_empty.segment_count == 0u64);
+
+    let r_ok: |cc|::ContentPathResult = |cc|::resolve_content_path(@carriers[..], @children[..], @steps_ok[..], 0u64, @mutable segs[..]);
+    assert_true(r_ok.status == |cc|::CC_OK && r_ok.matched && r_ok.tip_carrier == 2u64 && r_ok.segment_count == 2u64);
+    assert_true(segs[0u64].kind == |cc|::SEG_FIELD && segs[0u64].name_or_index == 100u64);
+    assert_true(segs[1u64].kind == |cc|::SEG_FIXED_INDEX && segs[1u64].name_or_index == 3u64);
+
+    // Referent step -> CC_UNSUPPORTED.
+    let steps_ref: [|cc|::PathStepRow; 1] = [|cc|::PathStepRow { kind: |cc|::STEP_REFERENT, selector_id: 0u64 }];
+    let r_ref: |cc|::ContentPathResult = |cc|::resolve_content_path(@carriers[..], @children[..], @steps_ref[..], 0u64, @mutable segs[..]);
+    assert_true(r_ref.status == |cc|::CC_UNSUPPORTED);
+}
