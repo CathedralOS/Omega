@@ -88,27 +88,34 @@ impl Denotation {
         })
     }
 
-    fn bw_applied_u128(&mut self, mag: u128) -> Result<TermHandle, BoundedDenotationError> {
+    fn bw_applied_u128(&mut self, magnitude: u128) -> Result<TermHandle, BoundedDenotationError> {
         let (core, _) = self.integer_bitwise_ops()?;
-        let mut cur = self.binary_term(false, 0)?;
-        let dbl = self.constant(core.int_double);
-        let odd = self.constant(core.int_odd);
-        let bits = u128::BITS - mag.leading_zeros();
-        for shift in (0..bits).rev() {
-            let ctor = if ((mag >> shift) & 1) != 0 { odd } else { dbl };
-            cur = self.app(ctor, cur);
+        let mut numeral_term = self.binary_term(false, 0)?;
+        let double_constructor = self.constant(core.int_double);
+        let odd_constructor = self.constant(core.int_odd);
+        let bit_count = u128::BITS - magnitude.leading_zeros();
+        for bit_index in (0..bit_count).rev() {
+            let constructor = if ((magnitude >> bit_index) & 1) != 0 {
+                odd_constructor
+            } else {
+                double_constructor
+            };
+            numeral_term = self.app(constructor, numeral_term);
         }
-        Ok(cur)
+        Ok(numeral_term)
     }
 
-    fn bw_nat_literal(&mut self, k: usize) -> Result<TermHandle, BoundedDenotationError> {
+    fn bw_nat_literal(
+        &mut self,
+        successor_count: usize,
+    ) -> Result<TermHandle, BoundedDenotationError> {
         let (core, _) = self.integer_bitwise_ops()?;
-        let mut acc = self.constant(core.nat_zero);
-        let succ = self.constant(core.nat_succ);
-        for _ in 0..k {
-            acc = self.app(succ, acc);
+        let mut natural_term = self.constant(core.nat_zero);
+        let successor_constructor = self.constant(core.nat_succ);
+        for _ in 0..successor_count {
+            natural_term = self.app(successor_constructor, natural_term);
         }
-        Ok(acc)
+        Ok(natural_term)
     }
 
     /// Prove `Id Int (int_add (applied_u128 n) int_one) (applied_u128 (n + 1))`
