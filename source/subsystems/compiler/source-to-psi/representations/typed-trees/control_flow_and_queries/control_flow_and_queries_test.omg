@@ -1,0 +1,173 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/control_flow_and_queries/`.
+
+use control_flow_and_queries.omg as cfq;
+
+public trait ControlFlowAndQueriesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_machine_predicates_and_overload_resolution()
+    satisfies ControlFlowAndQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    let pred_ok: bool = |cfq|::purpose_is_active_case_visitor(|cfq|::PURPOSE_ACTIVE_CASE_DISPATCHER) && |cfq|::purpose_is_active_case_visitor(|cfq|::PURPOSE_ACTIVE_CASE_BRANCH)
+        && !|cfq|::purpose_is_active_case_visitor(|cfq|::PURPOSE_RUNTIME) && |cfq|::machine_has_data_owner(0u32, 7u32, 0u32) && !|cfq|::machine_has_data_owner(
+        0u32,
+        0u32,
+        0u32
+    ) && |cfq|::machine_supplies_checked_body(|cfq|::SUPPLY_CHECKED_BODY, false) && |cfq|::machine_supplies_checked_body(|cfq|::SUPPLY_BOUNDARY, true)
+        && !|cfq|::machine_supplies_checked_body(|cfq|::SUPPLY_BOUNDARY, false) && |cfq|::machine_has_bodyless_signature(|cfq|::SUPPLY_BOUNDARY, false)
+        && !|cfq|::machine_has_bodyless_signature(|cfq|::SUPPLY_BOUNDARY, true);
+
+    // Unique-name fast path vs dispatch narrowing vs signature tie-break vs ambiguity.
+    let reqs: [|cfq|::TraitReqCandidate; 4] = [
+        |cfq|::TraitReqCandidate {
+            symbol: 10u32,
+            name_id: 1u32,
+            dispatch_set_id: 100u32,
+            signature_matches: false
+        },
+        |cfq|::TraitReqCandidate {
+            symbol: 20u32,
+            name_id: 2u32,
+            dispatch_set_id: 100u32,
+            signature_matches: false
+        },
+        |cfq|::TraitReqCandidate {
+            symbol: 21u32,
+            name_id: 2u32,
+            dispatch_set_id: 200u32,
+            signature_matches: true
+        },
+        |cfq|::TraitReqCandidate {
+            symbol: 22u32,
+            name_id: 2u32,
+            dispatch_set_id: 200u32,
+            signature_matches: false
+        }
+    ];
+    let r_unique: |cfq|::ResolveReqResult = |cfq|::resolve_trait_requirement_overload(@reqs[..], 1u32, 999u32, true);
+    let r_dispatch: |cfq|::ResolveReqResult = |cfq|::resolve_trait_requirement_overload(@reqs[..], 2u32, 100u32, true);
+    let r_sig: |cfq|::ResolveReqResult = |cfq|::resolve_trait_requirement_overload(@reqs[..], 2u32, 200u32, true);
+    let r_no_entry: |cfq|::ResolveReqResult = |cfq|::resolve_trait_requirement_overload(@reqs[..], 1u32, 100u32, false);
+
+    let ambig_reqs: [|cfq|::TraitReqCandidate; 2] = [
+        |cfq|::TraitReqCandidate {
+            symbol: 30u32,
+            name_id: 3u32,
+            dispatch_set_id: 50u32,
+            signature_matches: true
+        },
+        |cfq|::TraitReqCandidate {
+            symbol: 31u32,
+            name_id: 3u32,
+            dispatch_set_id: 50u32,
+            signature_matches: true
+        }
+    ];
+    let r_ambig: |cfq|::ResolveReqResult = |cfq|::resolve_trait_requirement_overload(@ambig_reqs[..], 3u32, 50u32, true);
+
+    require_true(pred_ok && r_unique.status == |cfq|::RESOLVE_UNIQUE && r_unique.symbol == 10u32 && r_dispatch.status == |cfq|::RESOLVE_UNIQUE
+        && r_dispatch.symbol == 20u32 && r_sig.status == |cfq|::RESOLVE_UNIQUE && r_sig.symbol == 21u32 && r_no_entry.status == |cfq|::RESOLVE_NONE
+        && r_ambig.status == |cfq|::RESOLVE_AMBIGUOUS);
+}
+
+machine test_state_return_and_lazy_queries()
+    satisfies ControlFlowAndQueriesTests::run
+    crashes? Trap
+    terminates?
+{
+    let expr_stmt: |cfq|::SoleStatementSummary = |cfq|::SoleStatementSummary {
+        kind: |cfq|::STMT_EXPRESSION,
+        expr_handle: 42u32,
+        pattern_count: 0u32,
+        guard_is_always: false,
+        exit_is_ordinary: false,
+        has_continuation: false,
+        proof_selector_count: 0u32,
+        target_is_valid: false,
+        target_kind: |cfq|::TARGET_TERMINAL,
+        target_value_handle: 0u32
+    };
+    let trans_ok: |cfq|::SoleStatementSummary = |cfq|::SoleStatementSummary {
+        kind: |cfq|::STMT_TRANSITION,
+        expr_handle: 0u32,
+        pattern_count: 0u32,
+        guard_is_always: true,
+        exit_is_ordinary: true,
+        has_continuation: false,
+        proof_selector_count: 0u32,
+        target_is_valid: true,
+        target_kind: |cfq|::TARGET_VALUE,
+        target_value_handle: 77u32
+    };
+    let trans_guarded: |cfq|::SoleStatementSummary = |cfq|::SoleStatementSummary {
+        kind: |cfq|::STMT_TRANSITION,
+        expr_handle: 0u32,
+        pattern_count: 0u32,
+        guard_is_always: false,
+        exit_is_ordinary: true,
+        has_continuation: false,
+        proof_selector_count: 0u32,
+        target_is_valid: true,
+        target_kind: |cfq|::TARGET_VALUE,
+        target_value_handle: 77u32
+    };
+    let ret_expr: u32 = |cfq|::state_returned_expression(1u64, expr_stmt);
+    let ret_trans: u32 = |cfq|::state_returned_expression(1u64, trans_ok);
+    let ret_guarded: u32 = |cfq|::state_returned_expression(1u64, trans_guarded);
+    let ret_two: u32 = |cfq|::state_returned_expression(2u64, expr_stmt);
+
+    // Lazy retain_expression_roots: all-kept leaves out untouched; mixed compacts cleanly.
+    let all_keep: [|cfq|::RootEntry; 3] = [
+        |cfq|::RootEntry { handle: 1u32, keep: true },
+        |cfq|::RootEntry { handle: 2u32, keep: true },
+        |cfq|::RootEntry { handle: 3u32, keep: true }
+    ];
+    mutable out_all: [u32; 3] = [99u32, 99u32, 99u32];
+    let res_all: |cfq|::RetainRootsResult = |cfq|::retain_expression_roots_lazy(@all_keep[..], @mutable out_all[..]);
+    let untouched0: u32 = out_all[0];
+
+    let mixed: [|cfq|::RootEntry; 4] = [
+        |cfq|::RootEntry { handle: 10u32, keep: true },
+        |cfq|::RootEntry { handle: 20u32, keep: false },
+        |cfq|::RootEntry { handle: 30u32, keep: true },
+        |cfq|::RootEntry { handle: 40u32, keep: false }
+    ];
+    mutable out_mix: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let res_mix: |cfq|::RetainRootsResult = |cfq|::retain_expression_roots_lazy(@mixed[..], @mutable out_mix[..]);
+    let m0: u32 = out_mix[0];
+    let m1: u32 = out_mix[1];
+
+    // Lazy occurrence replacement: absent or equal is no-op; present rewrites all matches.
+    let occs: [u32; 3] = [5u32, 8u32, 5u32];
+    mutable occ_out: [u32; 3] = [0u32, 0u32, 0u32];
+    let rep_noop: bool = !|cfq|::replace_selection_occurrence_lazy(@occs[..], 9u32, 12u32, @mutable occ_out[..]);
+    let rep_same: bool = !|cfq|::replace_selection_occurrence_lazy(@occs[..], 5u32, 5u32, @mutable occ_out[..]);
+    let rep_hit: bool = |cfq|::replace_selection_occurrence_lazy(@occs[..], 5u32, 15u32, @mutable occ_out[..]);
+    let o0: u32 = occ_out[0];
+    let o1: u32 = occ_out[1];
+    let o2: u32 = occ_out[2];
+
+    require_true(ret_expr == 42u32 && ret_trans == 77u32 && ret_guarded == |cfq|::INVALID_HANDLE && ret_two == |cfq|::INVALID_HANDLE && !res_all.changed
+        && res_all.kept_count == 3u64 && untouched0 == 99u32 && res_mix.changed && res_mix.kept_count == 2u64 && m0 == 10u32 && m1 == 30u32 && rep_noop
+        && rep_same && rep_hit && o0 == 15u32 && o1 == 8u32 && o2 == 15u32);
+}

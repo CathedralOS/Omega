@@ -1,0 +1,416 @@
+// 1:1 port of core invariants from:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/calls_and_control_flow/control_flow/machine.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/calls_and_control_flow/control_flow/state.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/values/expression/queries.rs`
+//
+// Covers machine supply/ownership/purpose predicates, trait requirement overload resolution
+// (with zero-alloc unique-name fast path), single-expression state body extraction,
+// lazy zero-alloc expression root retention, and deduplicated/replaced selection occurrences.
+// MachineSupplyMode tags.
+public const SUPPLY_CHECKED_BODY: u8 = 0u8;
+public const SUPPLY_BOUNDARY: u8 = 1u8;
+public const SUPPLY_TOP_LEVEL_REQ: u8 = 2u8;
+public const SUPPLY_INTRINSIC: u8 = 3u8;
+
+// MachinePurpose tags.
+public const PURPOSE_RUNTIME: u8 = 0u8;
+public const PURPOSE_PROVIDER_DEFAULTS: u8 = 1u8;
+public const PURPOSE_ACTIVE_CASE_DISPATCHER: u8 = 2u8;
+public const PURPOSE_ACTIVE_CASE_BRANCH: u8 = 3u8;
+
+// Statement kinds for `State::returned_expression`.
+public const STMT_OTHER: u8 = 0u8;
+public const STMT_EXPRESSION: u8 = 1u8;
+public const STMT_TRANSITION: u8 = 2u8;
+
+// Transition target kinds.
+public const TARGET_TERMINAL: u8 = 0u8;
+public const TARGET_NAMED: u8 = 1u8;
+public const TARGET_VALUE: u8 = 2u8;
+
+// Overload resolution status.
+public const RESOLVE_NONE: u8 = 0u8;
+public const RESOLVE_UNIQUE: u8 = 1u8;
+public const RESOLVE_AMBIGUOUS: u8 = 2u8;
+
+public const INVALID_HANDLE: u32 = 0u32;
+
+public data TraitReqCandidate [copy] {
+    symbol: u32;
+    name_id: u32;
+    dispatch_set_id: u32;
+    signature_matches: bool;
+}
+
+public data ResolveReqResult [copy] {
+    status: u8;
+    symbol: u32;
+}
+
+public data SoleStatementSummary [copy] {
+    kind: u8;
+    expr_handle: u32;
+    pattern_count: u32;
+    guard_is_always: bool;
+    exit_is_ordinary: bool;
+    has_continuation: bool;
+    proof_selector_count: u32;
+    target_is_valid: bool;
+    target_kind: u8;
+    target_value_handle: u32;
+}
+
+public data RootEntry [copy] {
+    handle: u32;
+    keep: bool;
+}
+
+public data RetainRootsResult [copy] {
+    changed: bool;
+    kept_count: u64;
+}
+
+// 1:1 port of `MachinePurpose::is_active_case_visitor`.
+public machine purpose_is_active_case_visitor(
+    purpose: u8
+) -> bool
+    reaches none
+{
+    purpose == PURPOSE_ACTIVE_CASE_DISPATCHER || purpose == PURPOSE_ACTIVE_CASE_BRANCH
+}
+
+// 1:1 port of `Machine::has_data_owner`.
+public machine machine_has_data_owner(
+    attached_data_symbol: u32,
+    attached_data_application: u32,
+    generic_data_template: u32
+) -> bool
+    reaches none
+{
+    attached_data_symbol != INVALID_HANDLE || attached_data_application != INVALID_HANDLE || generic_data_template != INVALID_HANDLE
+}
+
+// 1:1 port of `Machine::supplies_checked_body`.
+public machine machine_supplies_checked_body(
+    supply_mode: u8,
+    body_is_present: bool
+) -> bool
+    reaches none
+{
+    match supply_mode {
+        0u8 -> true,
+        1u8 -> body_is_present,
+        _ -> false
+    }
+}
+
+// 1:1 port of `Machine::has_bodyless_signature`.
+public machine machine_has_bodyless_signature(
+    supply_mode: u8,
+    body_is_present: bool
+) -> bool
+    reaches none
+{
+    !machine_supplies_checked_body(supply_mode, body_is_present) && !body_is_present
+}
+
+// 1:1 port of `resolve_satisfied_declaration` trait requirement overload selection:
+// 1. Unique name match resolves immediately (zero-alloc fast path).
+// 2. Multiple name matches narrow by `impl_dispatch_set_id`; if unique, select it.
+// 3. Otherwise narrow by exact `signature_matches`; fail closed unless exactly one matches.
+public machine resolve_trait_requirement_overload(
+    candidates: @[TraitReqCandidate],
+    req_name_id: u32,
+    impl_dispatch_set_id: u32,
+    machine_has_entry_state: bool
+) -> ResolveReqResult
+    reaches none
+{
+    match !machine_has_entry_state {
+        true -> ResolveReqResult { status: RESOLVE_NONE, symbol: INVALID_HANDLE },
+        false -> count_by_name(candidates, req_name_id, impl_dispatch_set_id, 0u64, 0u64, INVALID_HANDLE)
+    }
+
+    machine count_by_name(
+        rows: @[TraitReqCandidate],
+        name_id: u32,
+        disp_id: u32,
+        idx: u64,
+        hits: u64,
+        first_sym: u32
+    ) -> ResolveReqResult
+        requires idx <= rows.length, hits <= idx
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false ->
+                match hits {
+                    0u64 -> ResolveReqResult { status: RESOLVE_NONE, symbol: INVALID_HANDLE },
+                    1u64 -> ResolveReqResult { status: RESOLVE_UNIQUE, symbol: first_sym },
+                    _ -> narrow_by_dispatch(rows, name_id, disp_id, 0u64, 0u64, INVALID_HANDLE)
+                },
+            true -> {
+                let c: TraitReqCandidate = rows[idx];
+                match c.name_id == name_id {
+                    false -> count_by_name(rows, name_id, disp_id, idx + 1u64, hits, first_sym),
+                    true ->
+                        match hits == 0u64 {
+                            true -> count_by_name(rows, name_id, disp_id, idx + 1u64, 1u64, c.symbol),
+                            false -> count_by_name(rows, name_id, disp_id, idx + 1u64, hits + 1u64, first_sym)
+                        }
+                }
+            }
+        }
+    }
+
+    machine narrow_by_dispatch(
+        rows: @[TraitReqCandidate],
+        name_id: u32,
+        disp_id: u32,
+        idx: u64,
+        hits: u64,
+        matched_sym: u32
+    ) -> ResolveReqResult
+        requires idx <= rows.length, hits <= idx
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false ->
+                match hits {
+                    0u64 -> ResolveReqResult { status: RESOLVE_NONE, symbol: INVALID_HANDLE },
+                    1u64 -> ResolveReqResult { status: RESOLVE_UNIQUE, symbol: matched_sym },
+                    _ -> narrow_by_signature(rows, name_id, disp_id, 0u64, 0u64, INVALID_HANDLE)
+                },
+            true -> {
+                let c: TraitReqCandidate = rows[idx];
+                match c.name_id == name_id && c.dispatch_set_id == disp_id {
+                    false -> narrow_by_dispatch(rows, name_id, disp_id, idx + 1u64, hits, matched_sym),
+                    true -> narrow_by_dispatch(rows, name_id, disp_id, idx + 1u64, hits + 1u64, c.symbol)
+                }
+            }
+        }
+    }
+
+    machine narrow_by_signature(
+        rows: @[TraitReqCandidate],
+        name_id: u32,
+        disp_id: u32,
+        idx: u64,
+        hits: u64,
+        matched_sym: u32
+    ) -> ResolveReqResult
+        requires idx <= rows.length, hits <= idx
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false ->
+                match hits {
+                    0u64 -> ResolveReqResult { status: RESOLVE_NONE, symbol: INVALID_HANDLE },
+                    1u64 -> ResolveReqResult { status: RESOLVE_UNIQUE, symbol: matched_sym },
+                    _ -> ResolveReqResult { status: RESOLVE_AMBIGUOUS, symbol: INVALID_HANDLE }
+                },
+            true -> {
+                let c: TraitReqCandidate = rows[idx];
+                match c.name_id == name_id && c.dispatch_set_id == disp_id && c.signature_matches {
+                    false -> narrow_by_signature(rows, name_id, disp_id, idx + 1u64, hits, matched_sym),
+                    true -> narrow_by_signature(rows, name_id, disp_id, idx + 1u64, hits + 1u64, c.symbol)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `State::returned_expression`:
+// extracts the sole returned expression handle for a 1-statement state body,
+// accepting either `StatementNode::Expression(v)` or an unconditional ordinary `Value` transition
+// with no patterns, continuation, or proof selectors.
+public machine state_returned_expression(
+    statement_count: u64,
+    sole: SoleStatementSummary
+) -> u32
+    reaches none
+{
+    match statement_count != 1u64 {
+        true -> INVALID_HANDLE,
+        false ->
+            match sole.kind {
+                1u8 -> sole.expr_handle,
+                2u8 ->
+                    match sole.pattern_count == 0u32 && sole.guard_is_always && sole.exit_is_ordinary && !sole.has_continuation && sole.proof_selector_count == 0u32
+                            && sole.target_is_valid && sole.target_kind == TARGET_VALUE {
+                        true -> sole.target_value_handle,
+                        false -> INVALID_HANDLE
+                    },
+                _ -> INVALID_HANDLE
+            }
+    }
+}
+
+// 1:1 port of lazy `ExpressionTable::retain_expression_roots`:
+// scans without writing while every root is kept (`changed == false`), and compacts only
+// once the first dropped root is encountered.
+public machine retain_expression_roots_lazy(
+    roots: @[RootEntry],
+    out_kept: @mutable [u32]
+) -> RetainRootsResult
+    reaches none
+{
+    match roots.length <= out_kept.length {
+        false -> RetainRootsResult { changed: false, kept_count: 0u64 },
+        true -> find_first_drop(roots, out_kept, 0u64)
+    }
+
+    machine find_first_drop(
+        rows: @[RootEntry],
+        dst: @mutable [u32],
+        idx: u64
+    ) -> RetainRootsResult
+        requires idx <= rows.length, rows.length <= dst.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> RetainRootsResult { changed: false, kept_count: rows.length },
+            true ->
+                match rows[idx].keep {
+                    true -> find_first_drop(rows, dst, idx + 1u64),
+                    false -> {
+                        copy_prefix(rows, dst, idx, 0u64);
+                        compact_tail(rows, dst, idx + 1u64, idx)
+                    }
+                }
+        }
+    }
+
+    machine copy_prefix(
+        rows: @[RootEntry],
+        dst: @mutable [u32],
+        prefix_len: u64,
+        idx: u64
+    )
+        requires idx <= prefix_len, prefix_len <= rows.length, rows.length <= dst.length
+        reaches none
+        terminates by prefix_len - idx
+    {
+        match idx < prefix_len {
+            false -> {
+            },
+            true -> {
+                dst[idx] = rows[idx].handle;
+                copy_prefix(rows, dst, prefix_len, idx + 1u64)
+            }
+        }
+    }
+
+    machine compact_tail(
+        rows: @[RootEntry],
+        dst: @mutable [u32],
+        read_idx: u64,
+        write_idx: u64
+    ) -> RetainRootsResult
+        requires read_idx <= rows.length, write_idx <= read_idx, rows.length <= dst.length
+        reaches none
+        terminates by rows.length - read_idx
+    {
+        match read_idx < rows.length {
+            false -> RetainRootsResult { changed: true, kept_count: write_idx },
+            true ->
+                match rows[read_idx].keep {
+                    false -> compact_tail(rows, dst, read_idx + 1u64, write_idx),
+                    true -> {
+                        dst[write_idx] = rows[read_idx].handle;
+                        compact_tail(rows, dst, read_idx + 1u64, write_idx + 1u64)
+                    }
+                }
+        }
+    }
+}
+
+// 1:1 port of lazy `ExpressionTable::replace_authored_selection_occurrence`:
+// returns `false` without touching `out` when `shared == own` or `shared` is absent.
+public machine replace_selection_occurrence_lazy(
+    existing: @[u32],
+    shared: u32,
+    own: u32,
+    out: @mutable [u32]
+) -> bool
+    reaches none
+{
+    match shared == own || existing.length > out.length {
+        true -> false,
+        false -> scan(existing, shared, own, out, 0u64)
+    }
+
+    machine scan(
+        src: @[u32],
+        old_id: u32,
+        new_id: u32,
+        dst: @mutable [u32],
+        idx: u64
+    ) -> bool
+        requires idx <= src.length, src.length <= dst.length
+        reaches none
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            false -> false,
+            true ->
+                match src[idx] == old_id {
+                    false -> scan(src, old_id, new_id, dst, idx + 1u64),
+                    true -> {
+                        copy_prefix(src, dst, idx, 0u64);
+                        rewrite_tail(src, old_id, new_id, dst, idx);
+                        true
+                    }
+                }
+        }
+    }
+
+    machine copy_prefix(
+        src: @[u32],
+        dst: @mutable [u32],
+        prefix_len: u64,
+        idx: u64
+    )
+        requires idx <= prefix_len, prefix_len <= src.length, src.length <= dst.length
+        reaches none
+        terminates by prefix_len - idx
+    {
+        match idx < prefix_len {
+            false -> {
+            },
+            true -> {
+                dst[idx] = src[idx];
+                copy_prefix(src, dst, prefix_len, idx + 1u64)
+            }
+        }
+    }
+
+    machine rewrite_tail(
+        src: @[u32],
+        old_id: u32,
+        new_id: u32,
+        dst: @mutable [u32],
+        idx: u64
+    )
+        requires idx <= src.length, src.length <= dst.length
+        reaches none
+        terminates by src.length - idx
+    {
+        match idx < src.length {
+            false -> {
+            },
+            true -> {
+                let v: u32 = src[idx];
+                dst[idx] = match v == old_id {
+                    true -> new_id,
+                    false -> v
+                };
+                rewrite_tail(src, old_id, new_id, dst, idx + 1u64)
+            }
+        }
+    }
+}

@@ -273,52 +273,51 @@ pub fn resolve_satisfied_declaration<'program>(
 ) -> Option<SatisfiedDeclaration<'program>> {
     let requirement_name = conformance.requirement.as_ref()?;
     if let Some(definition) = program.trait_definition_by_symbol(conformance.symbol) {
-        let named = program
+        let mut named_iter = program
             .trait_machine_signatures(definition)
             .iter()
-            .filter(|requirement| requirement.name == *requirement_name)
-            .collect::<Vec<_>>();
-        let header_machine = if named.len() > 1 {
-            overload_implementation_template(program, machine, conformance)?
-        } else {
-            machine
-        };
-        let entry = program.machine_states(header_machine).first()?;
-        let matching = if named.len() == 1 {
-            named
-        } else {
+            .filter(|requirement| requirement.name == *requirement_name);
+        let first = named_iter.next()?;
+        let requirement = if let Some(second) = named_iter.next() {
+            let header_machine = overload_implementation_template(program, machine, conformance)?;
+            let entry = program.machine_states(header_machine).first()?;
             let implementation_dispatch = program.normalized_result_dispatch_set(entry.return_type);
-            named
-                .into_iter()
-                .filter(|requirement| {
-                    program.normalized_result_dispatch_set(requirement.return_type)
-                        == implementation_dispatch
-                })
-                .collect()
-        };
-        let requirement = match matching.as_slice() {
-            [only] => *only,
-            _ => {
-                let mut exact = matching.into_iter().filter(|requirement| {
-                    crate::source_state::callable_signature_shapes::realizes_signature(
-                        program,
-                        header_machine,
-                        program.state_signature_type_parameters(requirement),
-                        program.state_signature_parameters(requirement),
-                        requirement.return_type,
-                    )
-                });
-                let (Some(only), None) = (exact.next(), exact.next()) else {
-                    return None;
-                };
-                only
+            let mut matching = Vec::new();
+            for candidate in [first, second].into_iter().chain(named_iter) {
+                if program.normalized_result_dispatch_set(candidate.return_type)
+                    == implementation_dispatch
+                {
+                    matching.push(candidate);
+                }
             }
+            let requirement = match matching.as_slice() {
+                [only] => *only,
+                _ => {
+                    let mut exact = matching.into_iter().filter(|requirement| {
+                        crate::source_state::callable_signature_shapes::realizes_signature(
+                            program,
+                            header_machine,
+                            program.state_signature_type_parameters(requirement),
+                            program.state_signature_parameters(requirement),
+                            requirement.return_type,
+                        )
+                    });
+                    let (Some(only), None) = (exact.next(), exact.next()) else {
+                        return None;
+                    };
+                    only
+                }
+            };
+            if header_machine.symbol != machine.symbol
+                && requirement.symbol != conformance.requirement_symbol
+            {
+                return None;
+            }
+            requirement
+        } else {
+            program.machine_states(machine).first()?;
+            first
         };
-        if header_machine.symbol != machine.symbol
-            && requirement.symbol != conformance.requirement_symbol
-        {
-            return None;
-        }
         return Some(SatisfiedDeclaration::Trait {
             definition,
             requirement,
