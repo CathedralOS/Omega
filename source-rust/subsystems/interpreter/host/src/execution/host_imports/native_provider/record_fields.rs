@@ -59,7 +59,6 @@ enum Shape {
 }
 
 struct Node {
-    identity: StructuralTypeId,
     shape: Option<Shape>, // None until children have completed; re-encountering None detects ancestry cycles.
     leaves: Option<u64>,  // Deferred inner overflow so an outer zero array still has zero leaves.
 }
@@ -93,12 +92,16 @@ impl Schema {
         structural_type: StructuralTypeId,
     ) -> Result<Self, TerminalEffectRejection> {
         let mut nodes: Vec<Node> = Vec::new();
+        let mut node_index_by_identity: Vec<(StructuralTypeId, usize)> = Vec::new();
         let mut pending = vec![SchemaVisit::Type(structural_type)];
         while let Some(visit) = pending.pop() {
             match visit {
                 SchemaVisit::Type(identity) => {
-                    if let Some(node) = nodes.iter().find(|node| node.identity == identity) {
-                        if node.shape.is_none() {
+                    if let Ok(entry_index) = node_index_by_identity
+                        .binary_search_by_key(&identity, |(node_id, _)| *node_id)
+                    {
+                        let existing_node_index = node_index_by_identity[entry_index].1;
+                        if nodes[existing_node_index].shape.is_none() {
                             return Err(rejection(
                                 "native embedded record has cyclic semantic storage",
                             ));
@@ -115,10 +118,13 @@ impl Schema {
                     }
                     let index = nodes.len();
                     nodes.push(Node {
-                        identity,
                         shape: None,
                         leaves: None,
                     });
+                    let insert_index = node_index_by_identity
+                        .binary_search_by_key(&identity, |(node_id, _)| *node_id)
+                        .unwrap_err();
+                    node_index_by_identity.insert(insert_index, (identity, index));
                     pending.push(SchemaVisit::Complete(index, declaration));
                     match &declaration.shape {
                         StructuralTypeShape::PrimitiveScalar(_)
@@ -157,9 +163,11 @@ impl Schema {
                 }
                 SchemaVisit::Complete(index, declaration) => {
                     let child = |identity| {
-                        nodes
-                            .iter()
-                            .position(|node| node.identity == identity && node.shape.is_some())
+                        node_index_by_identity
+                            .binary_search_by_key(&identity, |(node_id, _)| *node_id)
+                            .ok()
+                            .map(|entry_index| node_index_by_identity[entry_index].1)
+                            .filter(|&node_index| nodes[node_index].shape.is_some())
                             .ok_or_else(|| {
                                 rejection("native scalar schema lost a completed child declaration")
                             })
@@ -176,7 +184,7 @@ impl Schema {
                             Some(1),
                         ),
                         StructuralTypeShape::Record { fields, .. } => {
-                            let mut members = Vec::new();
+                            let mut members = Vec::with_capacity(fields.len());
                             let mut leaves = Some(0_u64);
                             for field in fields.iter().filter(|field| !field.relevance.is_erased())
                             {

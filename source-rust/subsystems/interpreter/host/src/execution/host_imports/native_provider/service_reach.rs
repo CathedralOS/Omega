@@ -36,7 +36,7 @@ pub(super) fn admit_additional_services(
     delegation: TerminalNativeServiceDelegation,
 ) -> Result<(), String> {
     let mut additional: Vec<ServiceId> = reach_beyond_owner.into_iter().collect();
-    additional.sort();
+    additional.sort_unstable();
     additional.dedup();
     if additional.is_empty() {
         return Ok(());
@@ -76,7 +76,7 @@ pub(super) fn admit_additional_services(
     if refused.is_empty() {
         return Ok(());
     }
-    refused.sort();
+    refused.sort_unstable();
     refused.dedup();
     Err(format!(
         "native-service delegation only covers reach declared by the import's own package; {refused:?} belongs to another package and requires its own provider"

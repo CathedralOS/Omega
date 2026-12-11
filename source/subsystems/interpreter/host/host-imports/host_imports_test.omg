@@ -1,4 +1,5 @@
 use numerics_and_io.omg as nio;
+use native_provider_codecs.omg as npc;
 
 public trait InterpreterHostImportsTests {
     machine run()
@@ -133,4 +134,89 @@ public machine test_c_string_length_descriptor_mode_and_buffered_streams()
     require_true(|nio|::check_buffered_stream_write(1i64, 10u64, 20u64, 7u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_STREAM_LIMIT_EXCEEDED);
     require_true(|nio|::check_buffered_stream_write(2i64, 10u64, 20u64, 11u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_COMBINED_LIMIT_EXCEEDED);
     require_true(|nio|::check_buffered_stream_write(3i64, 0u64, 0u64, 1u64, true, 16u64, 32u64, 40u64) == |nio|::STREAM_WRITE_INVALID_DESCRIPTOR);
+}
+
+public machine test_native_provider_interval_sweep_placements_and_service_reach()
+    satisfies InterpreterHostImportsTests::run
+    crashes? Trap
+    terminates?
+{
+    let disjoint_intervals: [|npc|::StorageByteInterval; 3] = [
+        |npc|::StorageByteInterval { start_offset: 0u64, byte_length: 4u64 },
+        |npc|::StorageByteInterval { start_offset: 8u64, byte_length: 8u64 },
+        |npc|::StorageByteInterval { start_offset: 16u64, byte_length: 8u64 }
+    ];
+    require_true(|npc|::verify_sorted_storage_intervals_disjoint(@disjoint_intervals[..], 3u64, 24u64) == |npc|::INTERVAL_STATUS_OK);
+    require_true(|npc|::verify_sorted_storage_intervals_disjoint(@disjoint_intervals[..], 3u64, 20u64) == |npc|::INTERVAL_STATUS_INVALID_OR_OUT_OF_BOUNDS);
+
+    let overlapping_intervals: [|npc|::StorageByteInterval; 2] = [
+        |npc|::StorageByteInterval { start_offset: 0u64, byte_length: 8u64 },
+        |npc|::StorageByteInterval { start_offset: 4u64, byte_length: 4u64 }
+    ];
+    require_true(|npc|::verify_sorted_storage_intervals_disjoint(@overlapping_intervals[..], 2u64, 16u64) == |npc|::INTERVAL_STATUS_UNSORTED_OR_OVERLAPPING);
+
+    let placements: [|npc|::FieldPlacementEntry; 2] = [
+        |npc|::FieldPlacementEntry {
+            canonical_path_key: 10u64,
+            logical_carrier_tag: 1u32,
+            byte_offset: 0u64
+        },
+        |npc|::FieldPlacementEntry {
+            canonical_path_key: 25u64,
+            logical_carrier_tag: 2u32,
+            byte_offset: 8u64
+        }
+    ];
+    let requests: [|npc|::SemanticFieldRequest; 2] = [
+        |npc|::SemanticFieldRequest {
+            canonical_path_key: 25u64,
+            expected_logical_carrier_tag: 2u32
+        },
+        |npc|::SemanticFieldRequest {
+            canonical_path_key: 10u64,
+            expected_logical_carrier_tag: 1u32
+        }
+    ];
+    require_true(|npc|::match_sorted_field_placements(@requests[..], 2u64, @placements[..], 2u64) == |npc|::PLACEMENT_MATCH_OK);
+
+    let wrong_carrier: [|npc|::SemanticFieldRequest; 2] = [
+        |npc|::SemanticFieldRequest {
+            canonical_path_key: 25u64,
+            expected_logical_carrier_tag: 9u32
+        },
+        |npc|::SemanticFieldRequest {
+            canonical_path_key: 10u64,
+            expected_logical_carrier_tag: 1u32
+        }
+    ];
+    require_true(|npc|::match_sorted_field_placements(@wrong_carrier[..], 2u64, @placements[..], 2u64) == |npc|::PLACEMENT_MATCH_CARRIER_MISMATCH);
+
+    let local_closure: [|npc|::ServiceOwnerEntry; 2] = [
+        |npc|::ServiceOwnerEntry {
+            service_id: 1u64,
+            has_package_owner: true,
+            package_owner_hash: 777u64
+        },
+        |npc|::ServiceOwnerEntry {
+            service_id: 2u64,
+            has_package_owner: true,
+            package_owner_hash: 777u64
+        }
+    ];
+    let foreign_closure: [|npc|::ServiceOwnerEntry; 2] = [
+        |npc|::ServiceOwnerEntry {
+            service_id: 1u64,
+            has_package_owner: true,
+            package_owner_hash: 777u64
+        },
+        |npc|::ServiceOwnerEntry {
+            service_id: 3u64,
+            has_package_owner: true,
+            package_owner_hash: 888u64
+        }
+    ];
+    require_true(|npc|::validate_native_service_reach(0u64, |npc|::DELEGATION_UNPROVIDED, false, 0u64, @local_closure[..], 0u64) == |npc|::SERVICE_REACH_OK);
+    require_true(|npc|::validate_native_service_reach(1u64, |npc|::DELEGATION_UNPROVIDED, true, 777u64, @local_closure[..], 2u64) == |npc|::SERVICE_REACH_MISSING_CONSENT);
+    require_true(|npc|::validate_native_service_reach(1u64, |npc|::DELEGATION_MATCHING_HOST, true, 777u64, @local_closure[..], 2u64) == |npc|::SERVICE_REACH_OK);
+    require_true(|npc|::validate_native_service_reach(1u64, |npc|::DELEGATION_MATCHING_HOST, true, 777u64, @foreign_closure[..], 2u64) == |npc|::SERVICE_REACH_FOREIGN_OWNER);
 }

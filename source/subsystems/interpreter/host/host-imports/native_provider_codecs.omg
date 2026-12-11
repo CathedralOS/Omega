@@ -1,0 +1,263 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/values.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/record_fields.rs
+//   - source-rust/subsystems/interpreter/host/src/execution/host_imports/native_provider/service_reach.rs
+//
+// Sorted interval non-overlap sweep for native storage codecs, binary-searched
+// placement path lookup, indexed semantic field schema summaries, and package-owned
+// native service reach delegation checks.
+
+public const INTERVAL_STATUS_OK: u8 = 0u8;
+public const INTERVAL_STATUS_INVALID_OR_OUT_OF_BOUNDS: u8 = 1u8;
+public const INTERVAL_STATUS_UNSORTED_OR_OVERLAPPING: u8 = 2u8;
+
+public const PLACEMENT_MATCH_OK: u8 = 0u8;
+public const PLACEMENT_MATCH_COUNT_MISMATCH: u8 = 1u8;
+public const PLACEMENT_MATCH_DUPLICATE_PATH: u8 = 2u8;
+public const PLACEMENT_MATCH_MISSING_PATH: u8 = 3u8;
+public const PLACEMENT_MATCH_CARRIER_MISMATCH: u8 = 4u8;
+
+public const DELEGATION_UNPROVIDED: u8 = 0u8;
+public const DELEGATION_MATCHING_HOST: u8 = 1u8;
+
+public const SERVICE_REACH_OK: u8 = 0u8;
+public const SERVICE_REACH_MISSING_CONSENT: u8 = 1u8;
+public const SERVICE_REACH_MISSING_PACKAGE_OWNER: u8 = 2u8;
+public const SERVICE_REACH_FOREIGN_OWNER: u8 = 3u8;
+
+public data StorageByteInterval [copy] {
+    start_offset: u64;
+    byte_length: u64;
+}
+
+machine verify_sorted_intervals_loop(
+    sorted_intervals: @[StorageByteInterval],
+    interval_count: u64,
+    interval_index: u64,
+    layout_byte_size: u64,
+    has_previous_end: bool,
+    previous_end: u64
+) -> u8
+    requires interval_count <= sorted_intervals.length
+    requires interval_index <= interval_count
+    terminates?
+{
+    match interval_index < interval_count {
+        false -> INTERVAL_STATUS_OK,
+        true -> {
+            let interval: StorageByteInterval = sorted_intervals[interval_index];
+            match interval.byte_length == 0u64 || interval.start_offset > layout_byte_size {
+                true -> INTERVAL_STATUS_INVALID_OR_OUT_OF_BOUNDS,
+                false -> {
+                    let remaining_bytes: u64 = layout_byte_size - interval.start_offset;
+                    match interval.byte_length > remaining_bytes {
+                        true -> INTERVAL_STATUS_INVALID_OR_OUT_OF_BOUNDS,
+                        false ->
+                            match has_previous_end && interval.start_offset < previous_end {
+                                true -> INTERVAL_STATUS_UNSORTED_OR_OVERLAPPING,
+                                false ->
+                                    verify_sorted_intervals_loop(
+                                        sorted_intervals,
+                                        interval_count,
+                                        interval_index + 1u64,
+                                        layout_byte_size,
+                                        true,
+                                        interval.start_offset + interval.byte_length
+                                    )
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_sorted_storage_intervals_disjoint(
+    sorted_intervals: @[StorageByteInterval],
+    interval_count: u64,
+    layout_byte_size: u64
+) -> u8
+    requires interval_count <= sorted_intervals.length
+    terminates?
+{
+    match layout_byte_size == 0u64 {
+        true -> INTERVAL_STATUS_INVALID_OR_OUT_OF_BOUNDS,
+        false -> verify_sorted_intervals_loop(sorted_intervals, interval_count, 0u64, layout_byte_size, false, 0u64)
+    }
+}
+
+// Sorted placement path binary search (mirrors O(F log F) StorageCodec matching).
+
+public data FieldPlacementEntry [copy] {
+    canonical_path_key: u64;
+    logical_carrier_tag: u32;
+    byte_offset: u64;
+}
+
+public data SemanticFieldRequest [copy] {
+    canonical_path_key: u64;
+    expected_logical_carrier_tag: u32;
+}
+
+data PlacementLookup [copy] {
+    found: bool;
+    placement_index: u64;
+}
+
+machine verify_placements_strictly_sorted_loop(
+    placements: @[FieldPlacementEntry],
+    last_pair_index: u64,
+    placement_index: u64
+) -> bool
+    requires last_pair_index < placements.length
+    requires placement_index <= last_pair_index
+    terminates?
+{
+    match placement_index < last_pair_index {
+        false -> true,
+        true -> {
+            let next_index: u64 = placement_index + 1u64;
+            match placements[placement_index].canonical_path_key < placements[next_index].canonical_path_key {
+                false -> false,
+                true -> verify_placements_strictly_sorted_loop(placements, last_pair_index, next_index)
+            }
+        }
+    }
+}
+
+machine binary_search_placement_loop(
+    sorted_placements: @[FieldPlacementEntry],
+    target_path_key: u64,
+    low_index: u64,
+    high_index: u64
+) -> PlacementLookup
+    requires high_index <= sorted_placements.length
+    requires low_index <= high_index
+    ensures !result.found || result.placement_index < high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> PlacementLookup { found: false, placement_index: 0u64 },
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let middle_key: u64 = sorted_placements[middle_index].canonical_path_key;
+            match middle_key == target_path_key {
+                true -> PlacementLookup { found: true, placement_index: middle_index },
+                false ->
+                    match middle_key < target_path_key {
+                        true -> binary_search_placement_loop(sorted_placements, target_path_key, middle_index + 1u64, high_index),
+                        false -> binary_search_placement_loop(sorted_placements, target_path_key, low_index, middle_index)
+                    }
+            }
+        }
+    }
+}
+
+machine match_semantic_requests_loop(
+    requests: @[SemanticFieldRequest],
+    request_count: u64,
+    request_index: u64,
+    sorted_placements: @[FieldPlacementEntry],
+    placement_count: u64
+) -> u8
+    requires request_count <= requests.length
+    requires request_index <= request_count
+    requires placement_count <= sorted_placements.length
+    terminates?
+{
+    match request_index < request_count {
+        false -> PLACEMENT_MATCH_OK,
+        true -> {
+            let request: SemanticFieldRequest = requests[request_index];
+            let lookup: PlacementLookup = binary_search_placement_loop(sorted_placements, request.canonical_path_key, 0u64, placement_count);
+            match lookup.found {
+                false -> PLACEMENT_MATCH_MISSING_PATH,
+                true ->
+                    match sorted_placements[lookup.placement_index].logical_carrier_tag == request.expected_logical_carrier_tag {
+                        false -> PLACEMENT_MATCH_CARRIER_MISMATCH,
+                        true -> match_semantic_requests_loop(requests, request_count, request_index + 1u64, sorted_placements, placement_count)
+                    }
+            }
+        }
+    }
+}
+
+public machine match_sorted_field_placements(
+    requests: @[SemanticFieldRequest],
+    request_count: u64,
+    sorted_placements: @[FieldPlacementEntry],
+    placement_count: u64
+) -> u8
+    requires request_count <= requests.length
+    requires placement_count <= sorted_placements.length
+    terminates?
+{
+    match request_count != placement_count {
+        true -> PLACEMENT_MATCH_COUNT_MISMATCH,
+        false ->
+            match placement_count <= 1u64 {
+                true -> match_semantic_requests_loop(requests, request_count, 0u64, sorted_placements, placement_count),
+                false ->
+                    match verify_placements_strictly_sorted_loop(sorted_placements, placement_count - 1u64, 0u64) {
+                        false -> PLACEMENT_MATCH_DUPLICATE_PATH,
+                        true -> match_semantic_requests_loop(requests, request_count, 0u64, sorted_placements, placement_count)
+                    }
+            }
+    }
+}
+
+// Package-owned native service reach delegation (mirrors `service_reach.rs`).
+
+public data ServiceOwnerEntry [copy] {
+    service_id: u64;
+    has_package_owner: bool;
+    package_owner_hash: u64;
+}
+
+machine verify_service_owners_match_loop(
+    reached_members: @[ServiceOwnerEntry],
+    member_count: u64,
+    member_index: u64,
+    expected_owner_hash: u64
+) -> u8
+    requires member_count <= reached_members.length
+    requires member_index <= member_count
+    terminates?
+{
+    match member_index < member_count {
+        false -> SERVICE_REACH_OK,
+        true -> {
+            let member: ServiceOwnerEntry = reached_members[member_index];
+            match member.has_package_owner && member.package_owner_hash == expected_owner_hash {
+                false -> SERVICE_REACH_FOREIGN_OWNER,
+                true -> verify_service_owners_match_loop(reached_members, member_count, member_index + 1u64, expected_owner_hash)
+            }
+        }
+    }
+}
+
+public machine validate_native_service_reach(
+    additional_service_count: u64,
+    delegation_mode: u8,
+    owning_service_has_package_owner: bool,
+    owning_package_owner_hash: u64,
+    reached_closure_members: @[ServiceOwnerEntry],
+    reached_member_count: u64
+) -> u8
+    requires reached_member_count <= reached_closure_members.length
+    terminates?
+{
+    match additional_service_count == 0u64 {
+        true -> SERVICE_REACH_OK,
+        false ->
+            match delegation_mode != DELEGATION_MATCHING_HOST {
+                true -> SERVICE_REACH_MISSING_CONSENT,
+                false ->
+                    match owning_service_has_package_owner {
+                        false -> SERVICE_REACH_MISSING_PACKAGE_OWNER,
+                        true -> verify_service_owners_match_loop(reached_closure_members, reached_member_count, 0u64, owning_package_owner_hash)
+                    }
+            }
+    }
+}
