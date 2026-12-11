@@ -4060,7 +4060,7 @@ public machine contract_type_args_lparen(
 {
     let tk: u16 = |lcor|::ctok_kind(ts, cur);
     transition {
-        cur >= 126 || cur > ts.count || tk == |lex|::TOK_EOF -> 0,
+        cur >= 4094 || cur > ts.count || tk == |lex|::TOK_EOF -> 0,
         tk == |lex|::TOK_LT && d < 16 -> contract_type_args_lparen(ts, cur + 1, d + 1),
         tk == |lex|::TOK_LT || d == 0 || d > 16 -> 0,
         tk == |lex|::TOK_GT && d == 1 ->
@@ -4069,6 +4069,11 @@ public machine contract_type_args_lparen(
                 _ -> 0
             },
         tk == |lex|::TOK_GT && d > 1 -> contract_type_args_lparen(ts, cur + 1, d - 1),
+        tk == |lex|::TOK_SHR && d == 2 ->
+            match |lcor|::ctok_kind(ts, cur + 1) == |lex|::TOK_LPAREN {
+                true -> cur + 1,
+                _ -> 0
+            },
         tk == |lex|::TOK_SHR && d > 2 -> contract_type_args_lparen(ts, cur + 1, d - 2),
         tk == |lex|::TOK_SHR -> 0,
         _ -> contract_type_args_lparen(ts, cur + 1, d)
