@@ -1,0 +1,321 @@
+use transport_backings_and_params.omg as tbp;
+
+public trait TransportBackingsAndParamsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_value_transport_and_required_closure()
+    satisfies TransportBackingsAndParamsTests::run
+    crashes? Trap
+{
+    assert_true(|tbp|::is_elidable_pure_scalar(false, true, 64u64, |tbp|::SCALAR_OP_COMPARE));
+    assert_true(!|tbp|::is_elidable_pure_scalar(true, true, 64u64, |tbp|::SCALAR_OP_COMPARE));
+    assert_true(!|tbp|::is_elidable_pure_scalar(false, true, 128u64, |tbp|::SCALAR_OP_WRAPPING_ADD));
+    assert_true(|tbp|::is_pooled_scalar_array(|tbp|::SCALAR_OP_ESTABLISH_SCALAR_ARRAY, true));
+    assert_true(!|tbp|::is_pooled_scalar_array(|tbp|::SCALAR_OP_ESTABLISH_SCALAR_ARRAY, false));
+
+    let pinned: [u64; 1] = [4u64];
+    let insts: [|tbp|::TransportInst; 5] = [
+        |tbp|::TransportInst {
+            kind: |tbp|::SCALAR_OP_CONSTANT,
+            has_ownership: false,
+            has_result: true,
+            result_value: 1u64,
+            result_bits: 64u64,
+            has_byte_literal: false,
+            is_aliased_array: false,
+            is_elidable_read: false,
+            op_count: 0u64,
+            op0: 0u64,
+            op1: 0u64
+        },
+        |tbp|::TransportInst {
+            kind: |tbp|::SCALAR_OP_WRAPPING_ADD,
+            has_ownership: false,
+            has_result: true,
+            result_value: 2u64,
+            result_bits: 64u64,
+            has_byte_literal: false,
+            is_aliased_array: false,
+            is_elidable_read: false,
+            op_count: 2u64,
+            op0: 1u64,
+            op1: 5u64
+        },
+        |tbp|::TransportInst {
+            kind: |tbp|::SCALAR_OP_BITWISE_XOR,
+            has_ownership: false,
+            has_result: true,
+            result_value: 6u64,
+            result_bits: 64u64,
+            has_byte_literal: false,
+            is_aliased_array: false,
+            is_elidable_read: false,
+            op_count: 2u64,
+            op0: 1u64,
+            op1: 5u64
+        },
+        |tbp|::TransportInst {
+            kind: |tbp|::SCALAR_OP_ESTABLISH_SCALAR_ARRAY,
+            has_ownership: false,
+            has_result: true,
+            result_value: 7u64,
+            result_bits: 64u64,
+            has_byte_literal: true,
+            is_aliased_array: false,
+            is_elidable_read: false,
+            op_count: 1u64,
+            op0: 8u64,
+            op1: 0u64
+        },
+        |tbp|::TransportInst {
+            kind: |tbp|::SCALAR_OP_SIDE_EFFECT,
+            has_ownership: false,
+            has_result: false,
+            result_value: 9u64,
+            result_bits: 64u64,
+            has_byte_literal: false,
+            is_aliased_array: false,
+            is_elidable_read: false,
+            op_count: 1u64,
+            op0: 10u64,
+            op1: 0u64
+        }
+    ];
+    let bindings: [|tbp|::EdgeValueBinding; 1] = [|tbp|::EdgeValueBinding { parameter: 4u64, argument: 2u64 }];
+    mutable pending_buf: [u64; 16] = [
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let z_edge: |tbp|::ValueDepEdge = |tbp|::ValueDepEdge { dependent: 0u64, source: 0u64 };
+    mutable edge_buf: [|tbp|::ValueDepEdge; 16] = [
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge,
+        z_edge
+    ];
+
+    let req: |tbp|::RequiredValueSet = |tbp|::compute_required_values(@pinned[..], @insts[..], @bindings[..], @mutable pending_buf[..], @mutable edge_buf[..]);
+    assert_true(|tbp|::required_set_contains(req, 4u64));
+    assert_true(|tbp|::required_set_contains(req, 2u64));
+    assert_true(|tbp|::required_set_contains(req, 1u64));
+    assert_true(|tbp|::required_set_contains(req, 5u64));
+    assert_true(|tbp|::required_set_contains(req, 10u64));
+    assert_true(!|tbp|::required_set_contains(req, 6u64));
+    assert_true(!|tbp|::required_set_contains(req, 8u64));
+    assert_true(|tbp|::is_dead_elidable_scalar(insts[2u64], req));
+    assert_true(!|tbp|::is_dead_elidable_scalar(insts[1u64], req));
+}
+
+public machine test_referent_use_and_slot_declarations()
+    satisfies TransportBackingsAndParamsTests::run
+    crashes? Trap
+{
+    let sites: [|tbp|::ReferentUseSite; 3] = [
+        |tbp|::ReferentUseSite { slot_a: 1u64, slot_b: 0u64, slot_c: 0u64, slot_count: 1u64 },
+        |tbp|::ReferentUseSite { slot_a: 2u64, slot_b: 7u64, slot_c: 0u64, slot_count: 2u64 },
+        |tbp|::ReferentUseSite { slot_a: 3u64, slot_b: 4u64, slot_c: 9u64, slot_count: 3u64 }
+    ];
+    assert_true(|tbp|::referent_used(false, @sites[..], 7u64));
+    assert_true(|tbp|::referent_used(false, @sites[..], 9u64));
+    assert_true(!|tbp|::referent_used(false, @sites[..], 8u64));
+    assert_true(|tbp|::referent_used(true, @sites[..], 8u64));
+
+    let decls: [|tbp|::SlotDeclEntry; 2] = [
+        |tbp|::SlotDeclEntry {
+            slot_id: 10u64,
+            kind: |tbp|::SLOT_DECL_OPERATION_RESULT,
+            arg0: 42u64,
+            arg1: 5u64
+        },
+        |tbp|::SlotDeclEntry {
+            slot_id: 11u64,
+            kind: |tbp|::SLOT_DECL_BLOCK_PARAMETER,
+            arg0: 3u64,
+            arg1: 1u64
+        }
+    ];
+    assert_true(|tbp|::declares_operation_result(@decls[..], 10u64, 42u64, 5u64));
+    assert_true(!|tbp|::declares_operation_result(@decls[..], 10u64, 42u64, 6u64));
+    assert_true(|tbp|::declares_block_parameter(@decls[..], 11u64, 3u64, 1u64));
+    assert_true(!|tbp|::declares_block_parameter(@decls[..], 11u64, 3u64, 2u64));
+
+    let arrivals: [|tbp|::BlockParamArrival; 3] = [
+        |tbp|::BlockParamArrival { block_id: 3u64, slot_id: 11u64, position: 0u64 },
+        |tbp|::BlockParamArrival { block_id: 4u64, slot_id: 10u64, position: 0u64 },
+        |tbp|::BlockParamArrival { block_id: 7u64, slot_id: 11u64, position: 1u64 }
+    ];
+    mutable out_blocks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let count: u64 = |tbp|::collect_block_arrivals(@arrivals[..], 11u64, @mutable out_blocks[..]);
+    assert_true(count == 2u64 && out_blocks[0u64] == 3u64 && out_blocks[1u64] == 7u64);
+}
+
+public machine test_foreign_scalar_backing_closure()
+    satisfies TransportBackingsAndParamsTests::run
+    crashes? Trap
+{
+    let origins: [|tbp|::BackingOriginRule; 2] = [
+        |tbp|::BackingOriginRule {
+            fn_id: 2u64,
+            slot_id: 1u64,
+            kind: |tbp|::BACKING_ORIGIN_PARAMETER_INGRESS,
+            width_or_param: 0u64,
+            extra_step: 0u64,
+            has_extra_step: false
+        },
+        |tbp|::BackingOriginRule {
+            fn_id: 1u64,
+            slot_id: 10u64,
+            kind: |tbp|::BACKING_ORIGIN_DIRECT_WIDTH,
+            width_or_param: 8u64,
+            extra_step: 0u64,
+            has_extra_step: false
+        }
+    ];
+    let calls: [|tbp|::ForeignCallIngress; 2] = [
+        |tbp|::ForeignCallIngress {
+            callee_fn: 2u64,
+            caller_fn: 1u64,
+            param_position: 0u64,
+            actual_slot: 10u64,
+            actual_step_len: 0u64,
+            actual_step0: 0u64
+        },
+        |tbp|::ForeignCallIngress {
+            callee_fn: 2u64,
+            caller_fn: 2u64,
+            param_position: 0u64,
+            actual_slot: 1u64,
+            actual_step_len: 0u64,
+            actual_step0: 0u64
+        }
+    ];
+    let empty_coord: |tbp|::BackingCoord = |tbp|::BackingCoord {
+        fn_id: 0u64,
+        slot_id: 0u64,
+        step_len: 0u64,
+        step0: 0u64,
+        step1: 0u64,
+        backing: false
+    };
+    let empty_edge: |tbp|::ReverseDepEdge = |tbp|::ReverseDepEdge { dep_coord: 0u64, dependent_coord: 0u64 };
+    mutable coords: [|tbp|::BackingCoord; 8] = [
+        empty_coord,
+        empty_coord,
+        empty_coord,
+        empty_coord,
+        empty_coord,
+        empty_coord,
+        empty_coord,
+        empty_coord
+    ];
+    mutable rev_edges: [|tbp|::ReverseDepEdge; 8] = [
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge,
+        empty_edge
+    ];
+    mutable grounded: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable worklist: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    assert_true(|tbp|::matches_foreign_scalar_backing(
+        2u64,
+        1u64,
+        8u64,
+        1u64,
+        false,
+        @origins[..],
+        @calls[..],
+        @mutable coords[..],
+        @mutable rev_edges[..],
+        @mutable grounded[..],
+        @mutable worklist[..]
+    ));
+    assert_true(!|tbp|::matches_foreign_scalar_backing(
+        2u64,
+        1u64,
+        4u64,
+        1u64,
+        false,
+        @origins[..],
+        @calls[..],
+        @mutable coords[..],
+        @mutable rev_edges[..],
+        @mutable grounded[..],
+        @mutable worklist[..]
+    ));
+    assert_true(!|tbp|::matches_foreign_scalar_backing(
+        2u64,
+        1u64,
+        8u64,
+        1u64,
+        true,
+        @origins[..],
+        @calls[..],
+        @mutable coords[..],
+        @mutable rev_edges[..],
+        @mutable grounded[..],
+        @mutable worklist[..]
+    ));
+
+    let growing_origins: [|tbp|::BackingOriginRule; 1] = [|tbp|::BackingOriginRule { fn_id: 2u64, slot_id: 1u64, kind: |tbp|::BACKING_ORIGIN_PARAMETER_INGRESS, width_or_param: 0u64, extra_step: 7u64, has_extra_step: true }];
+    let self_call: [|tbp|::ForeignCallIngress; 1] = [|tbp|::ForeignCallIngress { callee_fn: 2u64, caller_fn: 2u64, param_position: 0u64, actual_slot: 1u64, actual_step_len: 0u64, actual_step0: 0u64 }];
+    assert_true(!|tbp|::matches_foreign_scalar_backing(
+        2u64,
+        1u64,
+        8u64,
+        1u64,
+        false,
+        @growing_origins[..],
+        @self_call[..],
+        @mutable coords[..],
+        @mutable rev_edges[..],
+        @mutable grounded[..],
+        @mutable worklist[..]
+    ));
+}

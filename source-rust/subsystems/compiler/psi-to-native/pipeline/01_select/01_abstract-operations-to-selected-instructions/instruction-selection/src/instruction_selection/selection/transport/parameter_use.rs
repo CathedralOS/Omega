@@ -13,28 +13,43 @@ pub(crate) fn referent_used(
     source: &crate::instruction_selection::native_geometry::NativeFunction<'_>,
     place: PlaceId,
 ) -> bool {
-    super::super::established_view_input::transferred(source, place)
-        || source.blocks.iter().any(|block| block.terminator.cleanup_calls().any(|(_, call)|
-            call_uses_referent(call, place)))
-        || source.blocks.iter().any(|block| {
-            match &block.terminator {
-                legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { call, .. } => call_uses_referent(call, place),
-                legalized_operations::LegalizedScalarTerminator::StructuralCase { source, .. } => source.place() == place,
-                legalized_operations::LegalizedScalarTerminator::PrivilegeExit {
-                    restored_registers: Some(regs),
-                    ..
-                } => regs.source == place,
-                legalized_operations::LegalizedScalarTerminator::Return(returned)
-                | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { returned, .. } => matches!(
-                    returned.value,
-                    legalized_operations::LegalizedScalarReturnValue::StructuralParameter { place: returned }
-                    | legalized_operations::LegalizedScalarReturnValue::SharedDescriptor { place: returned } if returned == place
-                ),
-                _ => false,
+    if super::super::established_view_input::transferred(source, place) {
+        return true;
+    }
+    source.blocks.iter().any(|block| {
+        if block
+            .terminator
+            .cleanup_calls()
+            .any(|(_, call)| call_uses_referent(call, place))
+        {
+            return true;
+        }
+        let terminator_uses = match &block.terminator {
+            legalized_operations::LegalizedScalarTerminator::InvokeNoNormal { call, .. } => {
+                call_uses_referent(call, place)
             }
-        })
-        || source.instructions()
-            .any(|row| match &row.kind {
+            legalized_operations::LegalizedScalarTerminator::StructuralCase { source, .. } => {
+                source.place() == place
+            }
+            legalized_operations::LegalizedScalarTerminator::PrivilegeExit {
+                restored_registers: Some(regs),
+                ..
+            } => regs.source == place,
+            legalized_operations::LegalizedScalarTerminator::Return(returned)
+            | legalized_operations::LegalizedScalarTerminator::ReturnCleanup { returned, .. } => {
+                matches!(
+                    returned.value,
+                    legalized_operations::LegalizedScalarReturnValue::StructuralParameter {
+                        place: returned
+                    } | legalized_operations::LegalizedScalarReturnValue::SharedDescriptor {
+                        place: returned
+                    } if returned == place
+                )
+            }
+            _ => false,
+        };
+        terminator_uses
+            || block.instructions.iter().any(|row| match &row.kind {
                 LegalizedScalarInstructionKind::RegisterAccess {
                     event: terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. }, ..
                 } => *source == place,
@@ -140,4 +155,5 @@ LegalizedScalarInstructionKind::ReloadSegmentDescriptors { gdt, scratch, .. } =>
                     .any(|argument| argument.place == place),
                 _ => false,
             })
+    })
 }

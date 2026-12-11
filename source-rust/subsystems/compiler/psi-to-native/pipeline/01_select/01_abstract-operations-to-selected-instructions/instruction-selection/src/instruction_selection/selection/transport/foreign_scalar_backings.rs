@@ -31,7 +31,6 @@ impl<'program> std::ops::Deref for ForeignScalarBackings<'program> {
 struct Coordinate {
     function: usize,
     source: StructuralArgument,
-    dependencies: Vec<usize>,
     backing: bool,
 }
 impl<'program> ForeignScalarBackingsIndex<'program> {
@@ -188,9 +187,9 @@ impl<'program> ForeignScalarBackings<'program> {
         let mut coordinates = vec![Coordinate {
             function,
             source: source.clone(),
-            dependencies: Vec::new(),
             backing: false,
         }];
+        let mut reverse_edges: Vec<(usize, usize)> = Vec::new();
         let mut cursor = 0;
         while cursor < coordinates.len() {
             let function_index = coordinates[cursor].function;
@@ -301,12 +300,11 @@ impl<'program> ForeignScalarBackings<'program> {
                             coordinates.push(Coordinate {
                                 function: *caller,
                                 source,
-                                dependencies: Vec::new(),
                                 backing: false,
                             });
                             dependency
                         };
-                        coordinates[cursor].dependencies.push(dependency);
+                        reverse_edges.push((dependency, cursor));
                     }
                 } else {
                     return Ok(false);
@@ -314,25 +312,27 @@ impl<'program> ForeignScalarBackings<'program> {
             }
             cursor += 1;
         }
-        let mut grounded = coordinates
-            .iter()
-            .map(|coordinate| coordinate.backing)
-            .collect::<Vec<_>>();
-        loop {
-            let mut changed = false;
-            for (position, coordinate) in coordinates.iter().enumerate() {
-                if !grounded[position]
-                    && coordinate
-                        .dependencies
-                        .iter()
-                        .any(|dependency| grounded[*dependency])
-                {
-                    grounded[position] = true;
-                    changed = true;
-                }
+        let mut grounded = vec![false; coordinates.len()];
+        let mut worklist = Vec::with_capacity(coordinates.len());
+        for (position, coordinate) in coordinates.iter().enumerate() {
+            if coordinate.backing {
+                grounded[position] = true;
+                worklist.push(position);
             }
-            if !changed {
-                break;
+        }
+        if !reverse_edges.is_empty() && !worklist.is_empty() {
+            reverse_edges.sort_unstable_by_key(|&(dependency, _)| dependency);
+            while let Some(dependency) = worklist.pop() {
+                let start = reverse_edges.partition_point(|&(dep, _)| dep < dependency);
+                for &(_, dependent) in reverse_edges[start..]
+                    .iter()
+                    .take_while(|&&(dep, _)| dep == dependency)
+                {
+                    if !grounded[dependent] {
+                        grounded[dependent] = true;
+                        worklist.push(dependent);
+                    }
+                }
             }
         }
         Ok(grounded.into_iter().all(|grounded| grounded))
