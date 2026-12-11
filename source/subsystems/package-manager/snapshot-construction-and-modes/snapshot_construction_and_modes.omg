@@ -1,0 +1,236 @@
+// Snapshot directory/file/symlink construction (`snapshot/construction.rs`) and
+// canonical read-only tree mode verification (`snapshot/permissions.rs`), ported
+// 1:1 from source-rust/subsystems/package-manager/source-acquisition/snapshot/.
+
+public const CANONICAL_DIR_MODE: u64 = 365u64; // 0o555
+public const CANONICAL_FILE_RO_MODE: u64 = 292u64; // 0o444
+public const CANONICAL_FILE_EXEC_MODE: u64 = 365u64; // 0o555
+public const MODE_MASK_7777: u64 = 4095u64; // 0o7777
+
+public const OPEN_OK: u64 = 0u64;
+public const OPEN_NOT_FOUND: u64 = 1u64;
+public const OPEN_NOT_CONCRETE_DIR: u64 = 2u64;
+
+public const ENTRY_DIR: u64 = 1u64;
+public const ENTRY_FILE: u64 = 2u64;
+public const ENTRY_SYMLINK: u64 = 3u64;
+public const ENTRY_UNSUPPORTED: u64 = 4u64;
+
+public const VERIFY_OK: u64 = 0u64;
+public const VERIFY_BAD_DIR_MODE: u64 = 1u64;
+public const VERIFY_BAD_FILE_MODE: u64 = 2u64;
+public const VERIFY_CHANGED: u64 = 3u64;
+public const VERIFY_UNSUPPORTED_ENTRY: u64 = 4u64;
+
+public data ParentResolvePlan [copy] {
+    err: u64;
+    borrowed_root_directly: bool;
+    dir_syscalls: u64;
+}
+
+public data SnapshotTreeEntry [copy] {
+    kind: u64;
+    identity_matches: bool;
+    unix_mode: u64;
+    windows_readonly: bool;
+}
+
+public data TreeVerifyResult [copy] {
+    err: u64;
+    duplicate_dir_fstats: u64;
+    checked_entries: u64;
+}
+
+public machine snapshot_file_target_mode(
+    executable: bool
+) -> u64 {
+    transition (executable) {
+        true -> CANONICAL_FILE_EXEC_MODE,
+        false -> CANONICAL_FILE_RO_MODE
+    }
+}
+
+public machine verify_snapshot_directory_mode(
+    is_unix: bool,
+    unix_mode: u64
+) -> bool {
+    transition (is_unix) {
+        false -> true,
+        true -> {
+            (unix_mode & MODE_MASK_7777) == CANONICAL_DIR_MODE
+        }
+    }
+}
+
+public machine verify_snapshot_file_mode(
+    is_unix: bool,
+    unix_mode: u64,
+    windows_readonly: bool
+) -> bool {
+    transition (is_unix) {
+        false -> windows_readonly,
+        true -> {
+            let masked: u64 = unix_mode & MODE_MASK_7777;
+            masked == CANONICAL_FILE_RO_MODE || masked == CANONICAL_FILE_EXEC_MODE
+        }
+    }
+}
+
+machine resolve_dir_components_loop(
+    open_outcomes: @[u64; 4],
+    idx: u64,
+    count: u64,
+    syscalls: u64,
+    rem: u64
+) -> ParentResolvePlan
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+        true -> ParentResolvePlan {
+                err: OPEN_OK,
+                borrowed_root_directly: false,
+                dir_syscalls: syscalls
+            },
+        false -> {
+            let outcome: u64 = open_outcomes[idx];
+            transition (outcome == OPEN_OK) {
+                true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, (syscalls & 255u64) + 1u64, rem - 1u64),
+                false -> {
+                    transition (outcome == OPEN_NOT_FOUND) {
+                        true -> resolve_dir_components_loop(open_outcomes, idx + 1u64, count, (syscalls & 255u64) + 3u64, rem - 1u64),
+                        false -> ParentResolvePlan {
+                                err: OPEN_NOT_CONCRETE_DIR,
+                                borrowed_root_directly: false,
+                                dir_syscalls: (syscalls & 255u64) + 1u64
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_snapshot_parent_plan(
+    component_count: u64,
+    open_outcomes: @[u64; 4]
+) -> ParentResolvePlan {
+    // Empty parent_path borrows root directly with 0 dup/open syscalls
+    transition (component_count == 0u64) {
+        true -> ParentResolvePlan {
+                err: OPEN_OK,
+                borrowed_root_directly: true,
+                dir_syscalls: 0u64
+            },
+        false -> {
+            transition (component_count > 4u64) {
+                true -> ParentResolvePlan {
+                        err: OPEN_NOT_CONCRETE_DIR,
+                        borrowed_root_directly: false,
+                        dir_syscalls: 0u64
+                    },
+                false -> resolve_dir_components_loop(open_outcomes, 0u64, component_count, 1u64, component_count)
+            }
+        }
+    }
+}
+
+machine verify_tree_entries_loop(
+    is_unix: bool,
+    entries: @[SnapshotTreeEntry; 4],
+    idx: u64,
+    count: u64,
+    rem: u64
+) -> TreeVerifyResult
+    terminates by rem
+{
+    transition (rem == 0u64 || idx >= count || idx >= 4u64) {
+        true -> TreeVerifyResult {
+                err: VERIFY_OK,
+                duplicate_dir_fstats: 0u64,
+                checked_entries: idx
+            },
+        false -> {
+            let e: SnapshotTreeEntry = entries[idx];
+            transition (e.kind == ENTRY_DIR) {
+                true -> {
+                    transition (!e.identity_matches) {
+                        true -> TreeVerifyResult {
+                                err: VERIFY_CHANGED,
+                                duplicate_dir_fstats: 0u64,
+                                checked_entries: idx
+                            },
+                        false -> {
+                            // Reuses `opened` metadata directly (0 duplicate dir fstats!)
+                            transition (!verify_snapshot_directory_mode(is_unix, e.unix_mode)) {
+                                true -> TreeVerifyResult {
+                                        err: VERIFY_BAD_DIR_MODE,
+                                        duplicate_dir_fstats: 0u64,
+                                        checked_entries: idx
+                                    },
+                                false -> verify_tree_entries_loop(is_unix, entries, idx + 1u64, count, rem - 1u64)
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition (e.kind == ENTRY_FILE) {
+                        true -> {
+                            transition (!e.identity_matches) {
+                                true -> TreeVerifyResult {
+                                        err: VERIFY_CHANGED,
+                                        duplicate_dir_fstats: 0u64,
+                                        checked_entries: idx
+                                    },
+                                false -> {
+                                    transition (!verify_snapshot_file_mode(is_unix, e.unix_mode, e.windows_readonly)) {
+                                        true -> TreeVerifyResult {
+                                                err: VERIFY_BAD_FILE_MODE,
+                                                duplicate_dir_fstats: 0u64,
+                                                checked_entries: idx
+                                            },
+                                        false -> verify_tree_entries_loop(is_unix, entries, idx + 1u64, count, rem - 1u64)
+                                    }
+                                }
+                            }
+                        },
+                        false -> {
+                            transition (e.kind == ENTRY_SYMLINK) {
+                                true -> verify_tree_entries_loop(is_unix, entries, idx + 1u64, count, rem - 1u64),
+                                false -> TreeVerifyResult {
+                                        err: VERIFY_UNSUPPORTED_ENTRY,
+                                        duplicate_dir_fstats: 0u64,
+                                        checked_entries: idx
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine verify_open_snapshot_tree_modes_plan(
+    is_unix: bool,
+    root_mode: u64,
+    entries: @[SnapshotTreeEntry; 4],
+    count: u64
+) -> TreeVerifyResult {
+    transition (!verify_snapshot_directory_mode(is_unix, root_mode)) {
+        true -> TreeVerifyResult {
+                err: VERIFY_BAD_DIR_MODE,
+                duplicate_dir_fstats: 0u64,
+                checked_entries: 0u64
+            },
+        false -> {
+            transition (count > 4u64) {
+                true -> TreeVerifyResult {
+                        err: VERIFY_UNSUPPORTED_ENTRY,
+                        duplicate_dir_fstats: 0u64,
+                        checked_entries: 0u64
+                    },
+                false -> verify_tree_entries_loop(is_unix, entries, 0u64, count, count)
+            }
+        }
+    }
+}

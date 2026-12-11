@@ -1,0 +1,146 @@
+use snapshot_construction_and_modes.omg as scm;
+
+public trait SnapshotConstructionAndModesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_entry(
+) -> |scm|::SnapshotTreeEntry {
+    |scm|::SnapshotTreeEntry {
+        kind: |scm|::ENTRY_SYMLINK,
+        identity_matches: true,
+        unix_mode: 0u64,
+        windows_readonly: true
+    }
+}
+
+public machine test_snapshot_directory_open_first_and_root_borrow()
+    satisfies SnapshotConstructionAndModesTests::run
+    crashes? Trap
+    terminates?
+{
+    let outcomes_existing: [u64; 4] = [|scm|::OPEN_OK, |scm|::OPEN_OK, |scm|::OPEN_OK, |scm|::OPEN_OK];
+
+    // Root-level file/symlink borrows root directly with 0 syscalls
+    let root_borrow: |scm|::ParentResolvePlan = |scm|::resolve_snapshot_parent_plan(0u64, @outcomes_existing);
+    assert_true(root_borrow.err == |scm|::OPEN_OK);
+    assert_true(root_borrow.borrowed_root_directly);
+    assert_true(root_borrow.dir_syscalls == 0u64);
+
+    // Existing 2-level nested dir: 1 clone + 2 open_dir_nofollow = 3 syscalls (no mkdirat!)
+    let existing_2: |scm|::ParentResolvePlan = |scm|::resolve_snapshot_parent_plan(2u64, @outcomes_existing);
+    assert_true(existing_2.err == |scm|::OPEN_OK);
+    assert_true(!existing_2.borrowed_root_directly);
+    assert_true(existing_2.dir_syscalls == 3u64);
+
+    // Cold leaf dir: 1 clone + 1 open_ok + 3 (open ENOENT + mkdir + open) = 5 syscalls
+    let outcomes_cold: [u64; 4] = [
+        |scm|::OPEN_OK,
+        |scm|::OPEN_NOT_FOUND,
+        |scm|::OPEN_OK,
+        |scm|::OPEN_OK
+    ];
+    let cold_2: |scm|::ParentResolvePlan = |scm|::resolve_snapshot_parent_plan(2u64, @outcomes_cold);
+    assert_true(cold_2.err == |scm|::OPEN_OK);
+    assert_true(cold_2.dir_syscalls == 5u64);
+
+    // Symlink component rejected immediately
+    let outcomes_link: [u64; 4] = [
+        |scm|::OPEN_NOT_CONCRETE_DIR,
+        |scm|::OPEN_OK,
+        |scm|::OPEN_OK,
+        |scm|::OPEN_OK
+    ];
+    let bad: |scm|::ParentResolvePlan = |scm|::resolve_snapshot_parent_plan(1u64, @outcomes_link);
+    assert_true(bad.err == |scm|::OPEN_NOT_CONCRETE_DIR);
+}
+
+public machine test_canonical_snapshot_directory_and_file_modes()
+    satisfies SnapshotConstructionAndModesTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|scm|::snapshot_file_target_mode(false) == |scm|::CANONICAL_FILE_RO_MODE);
+    assert_true(|scm|::snapshot_file_target_mode(true) == |scm|::CANONICAL_FILE_EXEC_MODE);
+
+    // Unix: 0o555 (365) dir, 0o444 (292) / 0o555 (365) files; reject 0o755 (493) or setuid 0o4555 (2413)
+    assert_true(|scm|::verify_snapshot_directory_mode(true, 365u64));
+    assert_true(!|scm|::verify_snapshot_directory_mode(true, 493u64));
+    assert_true(!|scm|::verify_snapshot_directory_mode(true, 2413u64));
+
+    assert_true(|scm|::verify_snapshot_file_mode(true, 292u64, false));
+    assert_true(|scm|::verify_snapshot_file_mode(true, 365u64, false));
+    assert_true(!|scm|::verify_snapshot_file_mode(true, 420u64, false));
+
+    // Windows: readonly required for files
+    assert_true(|scm|::verify_snapshot_file_mode(false, 0u64, true));
+    assert_true(!|scm|::verify_snapshot_file_mode(false, 0u64, false));
+}
+
+public machine test_snapshot_tree_verification_metadata_reuse_and_drift()
+    satisfies SnapshotConstructionAndModesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable entries: [|scm|::SnapshotTreeEntry; 4] = [empty_entry(), empty_entry(), empty_entry(), empty_entry()];
+    entries[0u64] = |scm|::SnapshotTreeEntry {
+        kind: |scm|::ENTRY_DIR,
+        identity_matches: true,
+        unix_mode: 365u64,
+        windows_readonly: true
+    };
+    entries[1u64] = |scm|::SnapshotTreeEntry {
+        kind: |scm|::ENTRY_FILE,
+        identity_matches: true,
+        unix_mode: 292u64,
+        windows_readonly: true
+    };
+    entries[2u64] = |scm|::SnapshotTreeEntry {
+        kind: |scm|::ENTRY_SYMLINK,
+        identity_matches: true,
+        unix_mode: 0u64,
+        windows_readonly: false
+    };
+
+    let ok: |scm|::TreeVerifyResult = |scm|::verify_open_snapshot_tree_modes_plan(true, 365u64, @entries, 3u64);
+    assert_true(ok.err == |scm|::VERIFY_OK);
+    assert_true(ok.duplicate_dir_fstats == 0u64);
+    assert_true(ok.checked_entries == 3u64);
+
+    // Identity drift on file rejected
+    entries[1u64] = |scm|::SnapshotTreeEntry {
+        kind: |scm|::ENTRY_FILE,
+        identity_matches: false,
+        unix_mode: 292u64,
+        windows_readonly: true
+    };
+    let drift: |scm|::TreeVerifyResult = |scm|::verify_open_snapshot_tree_modes_plan(true, 365u64, @entries, 3u64);
+    assert_true(drift.err == |scm|::VERIFY_CHANGED);
+
+    // Unsupported entry type rejected
+    entries[1u64] = |scm|::SnapshotTreeEntry {
+        kind: |scm|::ENTRY_UNSUPPORTED,
+        identity_matches: true,
+        unix_mode: 292u64,
+        windows_readonly: true
+    };
+    let bad_kind: |scm|::TreeVerifyResult = |scm|::verify_open_snapshot_tree_modes_plan(true, 365u64, @entries, 3u64);
+    assert_true(bad_kind.err == |scm|::VERIFY_UNSUPPORTED_ENTRY);
+}
