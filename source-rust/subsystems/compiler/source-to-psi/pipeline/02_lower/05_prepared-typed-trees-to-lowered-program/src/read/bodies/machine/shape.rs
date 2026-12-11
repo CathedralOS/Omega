@@ -22,19 +22,27 @@ impl<'t> Program<'t> {
     pub(in crate::read) fn served(&self, id: MachineId, declaration: SymbolHandle) -> Checked<()> {
         // The structural type itself carries a pending layout application.
         // A use that consumes geometry must settle it for its exact target.
-        let row = self
-            .typed
-            .deferred_refusals_of(declaration)
-            .filter(|row| {
-                row.request
-                    != crate::source_state::deferred_refusals::DeferredRequest::LayoutPolicyStorage
-            })
-            .filter(|row| {
-                !(self.alternative.is_some()
-                    && row.request
-                        == crate::source_state::deferred_refusals::DeferredRequest::UnresolvedCallTarget)
-            })
-            .min_by_key(|row| !row.request.is_violation());
+        let mut row = None;
+        for candidate in self.typed.deferred_refusals_of(declaration) {
+            if candidate.request
+                == crate::source_state::deferred_refusals::DeferredRequest::LayoutPolicyStorage
+            {
+                continue;
+            }
+            if self.alternative.is_some()
+                && candidate.request
+                    == crate::source_state::deferred_refusals::DeferredRequest::UnresolvedCallTarget
+            {
+                continue;
+            }
+            if candidate.request.is_violation() {
+                row = Some(candidate);
+                break;
+            }
+            if row.is_none() {
+                row = Some(candidate);
+            }
+        }
         let Some(row) = row else {
             return Ok(());
         };
@@ -206,11 +214,6 @@ impl<'t> Program<'t> {
         // (`value_binders`). A type parameter would put a value of a rigid
         // type into the lowered form, which has no row for one.
         let own_parameters = self.typed.machine_type_parameters(machine);
-        let parameters = if matches!(reading, Reading::GenericEntry | Reading::Applied(_)) {
-            self.generic_parameters(id, machine)?
-        } else {
-            own_parameters.into_iter().collect()
-        };
         if own_parameters.is_empty() != machine.type_parameters.is_empty() {
             return Err(foreign(id, "type parameter span"));
         }
@@ -221,19 +224,20 @@ impl<'t> Program<'t> {
         // A logical parameter selects no executable specialization. Retain its
         // erased formal when reading the body; callers still supply its proof.
         match reading {
-            Reading::Closed | Reading::Implementation | Reading::Provider
-                if parameters.iter().all(|parameter| {
+            Reading::Closed | Reading::Implementation | Reading::Provider => {
+                if !own_parameters.iter().all(|parameter| {
                     matches!(
                         parameter.kind,
                         crate::source_state::data::TypeParameterKind::Proof { .. }
                     )
-                }) => {}
-            Reading::Closed | Reading::Implementation | Reading::Provider => {
-                return unserved_parameters("generic machine read without arguments");
+                }) {
+                    return unserved_parameters("generic machine read without arguments");
+                }
             }
             // The storage checker carries each parameter's declared bound
             // and unknown contents through ordinary transfers and borrows.
             Reading::GenericEntry => {
+                let parameters = self.generic_parameters(id, machine)?;
                 for parameter in parameters {
                     match parameter.kind {
                         crate::source_state::data::TypeParameterKind::Implementation
@@ -261,68 +265,77 @@ impl<'t> Program<'t> {
             // Calls and finite alternatives bind the type slots only.
             // Const inputs and callable contracts retain their own positions.
             Reading::Applied(arguments) => {
-                if parameters
-                    .iter()
-                    .filter(|parameter| {
-                        parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                    })
-                    .count()
-                    != arguments.len()
-                {
+                let parameters = self.generic_parameters(id, machine)?;
+                let mut type_count = 0usize;
+                let mut unsupported_kind = false;
+                for parameter in parameters {
+                    match parameter.kind {
+                        crate::source_state::data::TypeParameterKind::Type => {
+                            type_count += 1;
+                        }
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                        | crate::source_state::data::TypeParameterKind::Proof { .. }
+                        | crate::source_state::data::TypeParameterKind::Value { .. }
+                        | crate::source_state::data::TypeParameterKind::Machine {
+                            contract:
+                                crate::source_state::data::MachineParameterContract::Structural(_)
+                                | crate::source_state::data::MachineParameterContract::Nominal { .. },
+                        } => {}
+                        crate::source_state::data::TypeParameterKind::Implementation
+                        | crate::source_state::data::TypeParameterKind::Machine {
+                            contract:
+                                crate::source_state::data::MachineParameterContract::RequirementIdentity,
+                        }
+                        | crate::source_state::data::TypeParameterKind::Proposition { .. } => {
+                            unsupported_kind = true;
+                        }
+                    }
+                }
+                if type_count != arguments.len() {
                     return Err(foreign(
                         id,
                         "generic machine application received wrong type argument count",
                     ));
                 }
-                if parameters.iter().any(|parameter| {
-                    !matches!(
-                        parameter.kind,
-                        crate::source_state::data::TypeParameterKind::Type
-                            | crate::source_state::data::TypeParameterKind::Const { .. }
-                            | crate::source_state::data::TypeParameterKind::Proof { .. }
-                            | crate::source_state::data::TypeParameterKind::Value { .. }
-                            | crate::source_state::data::TypeParameterKind::Machine {
-                                contract: crate::source_state::data::MachineParameterContract::Structural(
-                                    _
-                                )
-                                    | crate::source_state::data::MachineParameterContract::Nominal { .. }
-                            }
-                    )
-                }) {
+                if unsupported_kind {
                     return unserved_parameters(
                         "application differs from its complete type and const binder roster",
                     );
                 }
             }
             Reading::Alternative(arguments) => {
-                if parameters
-                    .iter()
-                    .filter(|parameter| {
-                        parameter.kind == crate::source_state::data::TypeParameterKind::Type
-                    })
-                    .count()
-                    != arguments.len()
-                {
+                let mut type_count = 0usize;
+                let mut unsupported_kind = false;
+                for parameter in own_parameters.iter() {
+                    match parameter.kind {
+                        crate::source_state::data::TypeParameterKind::Type => {
+                            type_count += 1;
+                        }
+                        crate::source_state::data::TypeParameterKind::Const { .. }
+                        | crate::source_state::data::TypeParameterKind::Proof { .. }
+                        | crate::source_state::data::TypeParameterKind::Value { .. }
+                        | crate::source_state::data::TypeParameterKind::Machine {
+                            contract:
+                                crate::source_state::data::MachineParameterContract::Structural(_)
+                                | crate::source_state::data::MachineParameterContract::Nominal { .. },
+                        } => {}
+                        crate::source_state::data::TypeParameterKind::Implementation
+                        | crate::source_state::data::TypeParameterKind::Machine {
+                            contract:
+                                crate::source_state::data::MachineParameterContract::RequirementIdentity,
+                        }
+                        | crate::source_state::data::TypeParameterKind::Proposition { .. } => {
+                            unsupported_kind = true;
+                        }
+                    }
+                }
+                if type_count != arguments.len() {
                     return Err(foreign(
                         id,
                         "generic machine alternative received wrong type argument count",
                     ));
                 }
-                if parameters.iter().any(|parameter| {
-                    !matches!(
-                        parameter.kind,
-                        crate::source_state::data::TypeParameterKind::Type
-                            | crate::source_state::data::TypeParameterKind::Const { .. }
-                            | crate::source_state::data::TypeParameterKind::Proof { .. }
-                            | crate::source_state::data::TypeParameterKind::Value { .. }
-                            | crate::source_state::data::TypeParameterKind::Machine {
-                                contract: crate::source_state::data::MachineParameterContract::Structural(
-                                    _
-                                )
-                                    | crate::source_state::data::MachineParameterContract::Nominal { .. }
-                            }
-                    )
-                }) {
+                if unsupported_kind {
                     return unserved_parameters(
                         "application differs from its complete type and const binder roster",
                     );
