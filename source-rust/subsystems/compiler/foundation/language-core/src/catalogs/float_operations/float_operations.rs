@@ -151,41 +151,47 @@ mod tests;
 /// (such as `operator::F32::negate(...)` or escaped operator-family paths) by
 /// finding the longest match bounded by non-identifier characters.
 pub fn canonical_float_operation_name(requirement: &str) -> Option<&'static str> {
-    let bytes = requirement.as_bytes();
-    let is_ident = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
-    let mut best: Option<(usize, &'static str)> = None;
-    let mut i = 0usize;
-    while i + 1 < bytes.len() {
-        if bytes[i] == b':' && bytes[i + 1] == b':' {
-            let mut start = i;
-            while start > 0 && is_ident(bytes[start - 1]) {
-                start -= 1;
+    let requirement_bytes = requirement.as_bytes();
+    let is_identifier_byte = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut best_match: Option<(usize, &'static str)> = None;
+    let mut separator_byte_index = 0usize;
+    while separator_byte_index + 1 < requirement_bytes.len() {
+        if requirement_bytes[separator_byte_index] == b':'
+            && requirement_bytes[separator_byte_index + 1] == b':'
+        {
+            let mut name_start = separator_byte_index;
+            while name_start > 0 && is_identifier_byte(requirement_bytes[name_start - 1]) {
+                name_start -= 1;
             }
-            let mut end = i + 2;
-            while end < bytes.len() && is_ident(bytes[end]) {
-                end += 1;
-            }
-            if start < i
-                && i + 2 < end
-                && let Some((index, canonical)) = canonical_exact_entry(&requirement[start..end])
+            let mut name_end = separator_byte_index + 2;
+            while name_end < requirement_bytes.len()
+                && is_identifier_byte(requirement_bytes[name_end])
             {
-                let replace = match best {
+                name_end += 1;
+            }
+            if name_start < separator_byte_index
+                && separator_byte_index + 2 < name_end
+                && let Some((catalog_index, canonical)) =
+                    canonical_exact_entry(&requirement[name_start..name_end])
+            {
+                let prefer_candidate = match best_match {
                     None => true,
-                    Some((best_index, best_name)) => {
+                    Some((best_catalog_index, best_name)) => {
                         canonical.len() > best_name.len()
-                            || (canonical.len() == best_name.len() && index > best_index)
+                            || (canonical.len() == best_name.len()
+                                && catalog_index > best_catalog_index)
                     }
                 };
-                if replace {
-                    best = Some((index, canonical));
+                if prefer_candidate {
+                    best_match = Some((catalog_index, canonical));
                 }
             }
-            i += 2;
+            separator_byte_index += 2;
         } else {
-            i += 1;
+            separator_byte_index += 1;
         }
     }
-    best.map(|(_, canonical)| canonical)
+    best_match.map(|(_, canonical)| canonical)
 }
 
 /// Bundled core Omega machine implementing a canonical float operation while
