@@ -10,8 +10,7 @@ use emit_pe.omg as epe;
 
 public trait ImagePeTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -55,7 +54,6 @@ machine read_u32_le(
 public machine test_pe_headers_and_dll_characteristics()
     satisfies ImagePeTests::run
     crashes? Trap
-    terminates?
 {
     // DLL characteristics: NX_COMPAT always set; DYNAMIC_BASE when has_reloc OR AArch64.
     require_true(|hdr|::pe_dll_characteristics(|hdr|::PE_ISA_X86_64, false) == 256u16);
@@ -128,7 +126,6 @@ public machine test_pe_headers_and_dll_characteristics()
 public machine test_pe_section_layout_and_base_relocations()
     satisfies ImagePeTests::run
     crashes? Trap
-    terminates?
 {
     // Plan sections with .text (100B), .rdata (600B), .data (16B), .reloc (28B), .bss (8192B).
     let plan: |sec|::PeSectionsPlan = |sec|::plan_pe_sections(100u64, 600u64, 16u64, 28u64, 8192u64);
@@ -175,7 +172,6 @@ public machine test_pe_section_layout_and_base_relocations()
 public machine test_pe_unwind_and_imports()
     satisfies ImagePeTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted non-overlapping function range check.
     let good_ranges: [|unw|::FunctionRangeSpan; 2] = [
@@ -298,7 +294,6 @@ public machine test_pe_unwind_and_imports()
 public machine test_pe_exports_provider_and_unwind_decode()
     satisfies ImagePeTests::run
     crashes? Trap
-    terminates?
 {
     // Deterministic ordinal assignment with explicit gap at ordinal 2:
     // explicit=[0, 2, 0], named_order=[2, 0] -> index 2 gets 1, index 0 gets 3 (skipping 2).
@@ -392,7 +387,6 @@ public machine test_pe_exports_provider_and_unwind_decode()
 public machine test_windows_internet_provider_dll_emission()
     satisfies ImagePeTests::run
     crashes? Trap
-    terminates?
 {
     let make_code: [u8; 4] = [0x89u8, 0xc8u8, 0xc3u8, 0x90u8];
     let host_code: [u8; 4] = [0x89u8, 0xd0u8, 0xc3u8, 0x90u8];
@@ -423,7 +417,6 @@ public machine test_windows_internet_provider_dll_emission()
 public machine test_emit_pe_executable_and_dll_end_to_end()
     satisfies ImagePeTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Emit a 5-section x86-64 PE32+ executable (.text, .rdata, .data, .reloc, .bss).
     let text_bytes: [u8; 8] = [0x90u8, 0x90u8, 0x90u8, 0x90u8, 0x31u8, 0xc0u8, 0xc3u8, 0x90u8];
