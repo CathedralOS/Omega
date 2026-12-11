@@ -25,6 +25,13 @@ impl<'t> Program<'t> {
         if !target.is_valid() {
             return Ok(None);
         }
+        let [left_expr, right_expr] = self
+            .typed
+            .expression_table
+            .expression_handles(call.arguments)
+        else {
+            return Ok(None);
+        };
         let Some(span) = self.typed.symbols.symbol_provenance_source_span(target) else {
             return Ok(None);
         };
@@ -72,13 +79,6 @@ impl<'t> Program<'t> {
         {
             return Ok(None);
         }
-        let [left_expr, right_expr] = self
-            .typed
-            .expression_table
-            .expression_handles(call.arguments)
-        else {
-            return Ok(None);
-        };
         self.visible_to(id, machine.symbol)?;
         let mut argument = |operand, formal| {
             let read = self.expression(id, slots, operand, Some(formal))?;
@@ -396,20 +396,6 @@ impl<'t> Program<'t> {
                 };
                 (ExpressionKind::Boolean(truth), ScalarType::Boolean)
             }
-            ExpressionNode::Binary(_)
-                if self.wholly_anonymous(handle)
-                    && matches!(expected_scalar, Some(ScalarType::IeeeFloat(_))) =>
-            {
-                let Some(ScalarType::IeeeFloat(format)) = expected_scalar else {
-                    unreachable!("float destination selected this landing");
-                };
-                let (value, operators) = self.anonymous_float(id, handle, format)?;
-                if !operators.is_empty() {
-                    let owner = self.machine_symbol(id)?;
-                    self.complete_anonymous_operators(id, owner, &operators)?;
-                }
-                (ExpressionKind::Float(value), ScalarType::IeeeFloat(format))
-            }
             // Decimal literals are exact rationals (`numeric_values.md`): `1.0e0`
             // lands in an integer type as `1`, while `1.5` is refused as fractional.
             ExpressionNode::Float(literal)
@@ -425,15 +411,24 @@ impl<'t> Program<'t> {
                 (kind, ScalarType::Integer(integer))
             }
             ExpressionNode::Binary(_) if self.wholly_anonymous(handle) => {
-                let (kind, integer, operators) = self.anonymous_expression_value(
-                    id,
-                    handle,
-                    expected_scalar,
-                    crate::read::types::AnonymousLanding::Implicit,
-                )?;
-                let owner = self.machine_symbol(id)?;
-                self.complete_anonymous_operators(id, owner, &operators)?;
-                (kind, ScalarType::Integer(integer))
+                if let Some(ScalarType::IeeeFloat(format)) = expected_scalar {
+                    let (value, operators) = self.anonymous_float(id, handle, format)?;
+                    if !operators.is_empty() {
+                        let owner = self.machine_symbol(id)?;
+                        self.complete_anonymous_operators(id, owner, &operators)?;
+                    }
+                    (ExpressionKind::Float(value), ScalarType::IeeeFloat(format))
+                } else {
+                    let (kind, integer, operators) = self.anonymous_expression_value(
+                        id,
+                        handle,
+                        expected_scalar,
+                        crate::read::types::AnonymousLanding::Implicit,
+                    )?;
+                    let owner = self.machine_symbol(id)?;
+                    self.complete_anonymous_operators(id, owner, &operators)?;
+                    (kind, ScalarType::Integer(integer))
+                }
             }
             ExpressionNode::Binary(binary) => {
                 // Suffixed operators (`+%`, `+|`, `+!`) set the policy on this node only
@@ -498,7 +493,14 @@ impl<'t> Program<'t> {
                         | BinaryOperator::Greater
                         | BinaryOperator::GreaterOrEqual
                 );
-                let (left, right) = if !shift && self.wholly_anonymous(binary.left) {
+                let mut left_anonymous = None;
+                let mut right_anonymous = None;
+                let read_right_first = !shift && {
+                    let anon = self.wholly_anonymous(binary.left);
+                    left_anonymous = Some(anon);
+                    anon
+                };
+                let (left, right) = if read_right_first {
                     let right =
                         self.expression(id, slots, binary.right, operand(quoted.1, hint))?;
                     let partner = right.result.and_then(ValueType::scalar);
@@ -512,13 +514,10 @@ impl<'t> Program<'t> {
                     // (`numeric_values.md`), and the checker verifies the count bound on
                     // the landed value. Typed counts keep their own type.
                     let independent_right = shift || comparison;
-                    let right_hint = if self.wholly_anonymous(binary.right) {
-                        partner
-                    } else {
-                        None
-                    };
                     let hint = if independent_right {
-                        right_hint
+                        let anon = self.wholly_anonymous(binary.right);
+                        right_anonymous = Some(anon);
+                        if anon { partner } else { None }
                     } else {
                         arithmetic_operand_hint(id, binary.operator, partner, hint, true)?
                     };
@@ -563,10 +562,14 @@ impl<'t> Program<'t> {
                         equal
                     });
                 }
-                let anonymous = (
-                    self.wholly_anonymous(binary.left),
-                    self.wholly_anonymous(binary.right),
-                );
+                let anonymous = if suffix.is_some() {
+                    (
+                        left_anonymous.unwrap_or_else(|| self.wholly_anonymous(binary.left)),
+                        right_anonymous.unwrap_or_else(|| self.wholly_anonymous(binary.right)),
+                    )
+                } else {
+                    (false, false)
+                };
                 return binary_expression(
                     id,
                     binary.operator,
@@ -619,28 +622,36 @@ impl<'t> Program<'t> {
                 let carrier = table.constructed_value_type_reference(handle);
                 if let Some(actual @ ValueType::Scalar(..)) = subject.result
                     && carrier.is_valid()
-                    && table.executable_domain_tests(handle).iter().any(|test| {
-                        test.subject != handle
-                            && matches!(table.expression(test.subject),
-                                ExpressionNode::SavedSubject(operand) if operand.capture == saved.capture)
-                            && (if test.application.is_valid() {
-                                typed.domain_definition_for_instance(test.domain, test.application)
-                            } else {
-                                typed.domain_definition(test.domain)
-                            }).is_some_and(|domain| domain.target_type == carrier
-                                || (typed.normalized_type_identity(carrier).is_valid()
-                                    && typed.normalized_type_identity(carrier) == typed.normalized_type_identity(domain.target_type)))
-                    })
                 {
-                    let logical = self.value_type(id, carrier)?;
-                    if actual != logical {
-                        self.authorized(id, actual, Access::Read)?;
-                        return Ok(Expression {
-                            call_context: None,
-                            kind: ExpressionKind::Requalify(Box::new(subject)),
-                            result: Some(logical),
-                            source,
-                        });
+                    let tests = table.executable_domain_tests(handle);
+                    if !tests.is_empty() {
+                        let carrier_identity = typed.normalized_type_identity(carrier);
+                        if tests.iter().any(|test| {
+                            test.subject != handle
+                                && matches!(table.expression(test.subject),
+                                    ExpressionNode::SavedSubject(operand) if operand.capture == saved.capture)
+                                && (if test.application.is_valid() {
+                                    typed.domain_definition_for_instance(test.domain, test.application)
+                                } else {
+                                    typed.domain_definition(test.domain)
+                                }).is_some_and(|domain| {
+                                    domain.target_type == carrier
+                                        || (carrier_identity.is_valid()
+                                            && carrier_identity
+                                                == typed.normalized_type_identity(domain.target_type))
+                                })
+                        }) {
+                            let logical = self.value_type(id, carrier)?;
+                            if actual != logical {
+                                self.authorized(id, actual, Access::Read)?;
+                                return Ok(Expression {
+                                    call_context: None,
+                                    kind: ExpressionKind::Requalify(Box::new(subject)),
+                                    result: Some(logical),
+                                    source,
+                                });
+                            }
+                        }
                     }
                 }
                 return Ok(subject);

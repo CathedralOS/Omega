@@ -117,7 +117,10 @@ pub(in crate::read) fn binary_expression(
     suffix: Option<Policy>,
     source: SourceOrigin,
 ) -> Checked<Expression> {
-    let address = |operand: &Expression| matches!(operand.result.and_then(ValueType::scalar), Some(ScalarType::Integer(integer)) if integer.is_address());
+    let left_scalar = left.result.and_then(ValueType::scalar);
+    let right_scalar = right.result.and_then(ValueType::scalar);
+    let is_address =
+        |scalar| matches!(scalar, Some(ScalarType::Integer(integer)) if integer.is_address());
     let comparison = matches!(
         operator,
         BinaryOperator::Equal
@@ -127,35 +130,33 @@ pub(in crate::read) fn binary_expression(
             | BinaryOperator::Greater
             | BinaryOperator::GreaterOrEqual
     );
-    let (operation, policy, result) = if (address(&left) || address(&right)) && !comparison {
-        let plain = |operand: &Expression| {
-            operand
-                .result
-                .is_some_and(|value| value.qualification().is_none())
+    let (operation, policy, result) =
+        if (is_address(left_scalar) || is_address(right_scalar)) && !comparison {
+            let plain = |operand: &Expression| {
+                operand
+                    .result
+                    .is_some_and(|value| value.qualification().is_none())
+            };
+            if suffix.is_some() || !plain(&left) || !plain(&right) {
+                return Err(reject(id, source, "arithmetic on an address"));
+            }
+            let (Some(left_type), Some(right_type)) = (left_scalar, right_scalar) else {
+                return Err(reject(id, source, "operand types"));
+            };
+            let (operation, result) =
+                address_arithmetic_result(id, operator, left_type, right_type, source)?;
+            (Some(operation), None, ValueType::plain(result))
+        } else {
+            binary_selection(
+                id,
+                operator,
+                left.result,
+                right.result,
+                anonymous,
+                suffix,
+                (source, right.source),
+            )?
         };
-        if suffix.is_some() || !plain(&left) || !plain(&right) {
-            return Err(reject(id, source, "arithmetic on an address"));
-        }
-        let (Some(left_type), Some(right_type)) = (
-            left.result.and_then(ValueType::scalar),
-            right.result.and_then(ValueType::scalar),
-        ) else {
-            return Err(reject(id, source, "operand types"));
-        };
-        let (operation, result) =
-            address_arithmetic_result(id, operator, left_type, right_type, source)?;
-        (Some(operation), None, ValueType::plain(result))
-    } else {
-        binary_selection(
-            id,
-            operator,
-            left.result,
-            right.result,
-            anonymous,
-            suffix,
-            (source, right.source),
-        )?
-    };
     let kind = match operation {
         Some(operation) => ExpressionKind::Strict {
             operation,
