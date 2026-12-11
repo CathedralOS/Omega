@@ -1,0 +1,8 @@
+use advisories_test.omg as advisory_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_driver_advisories" };
+    _ = builder.tests.group::<|advisory_tests|::CompilerDriverAdvisoriesTests::run>();
+}

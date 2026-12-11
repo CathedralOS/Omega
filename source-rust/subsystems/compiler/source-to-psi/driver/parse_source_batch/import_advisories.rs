@@ -2,7 +2,9 @@
 use crate::ParsedStageSources;
 use diagnostics::{Diagnostic, ResolvedSourceLocation};
 use source_provenance::DependencyScope;
-use std::{path::PathBuf, sync::Arc};
+use std::cmp::Ordering;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use syntax_trees::item::{Item, UseItem};
 
 type ImportIdentity = (PathBuf, usize, Arc<str>);
@@ -11,15 +13,39 @@ fn span_key(span: source_text::SourceSpan) -> (usize, usize, usize) {
     (span.source_id.0, span.span.start, span.span.end)
 }
 
-fn upsert_import(
-    entries: &mut Vec<(ImportIdentity, (String, bool))>,
-    identity: ImportIdentity,
+fn compare_import_identity(
+    existing: &ImportIdentity,
+    path: &Path,
+    offset: usize,
+    source: &str,
+) -> Ordering {
+    existing
+        .0
+        .as_path()
+        .cmp(path)
+        .then_with(|| existing.1.cmp(&offset))
+        .then_with(|| existing.2.as_ref().cmp(source))
+}
+
+fn upsert_import_ref<'a>(
+    entries: &'a mut Vec<(ImportIdentity, (String, bool))>,
+    path: &Path,
+    offset: usize,
+    source: &Arc<str>,
     alias: impl FnOnce() -> String,
-) -> &mut (String, bool) {
-    match entries.binary_search_by(|(existing, _)| existing.cmp(&identity)) {
+) -> &'a mut (String, bool) {
+    match entries.binary_search_by(|(existing, _)| {
+        compare_import_identity(existing, path, offset, source.as_ref())
+    }) {
         Ok(index) => &mut entries[index].1,
         Err(index) => {
-            entries.insert(index, (identity, (alias(), false)));
+            entries.insert(
+                index,
+                (
+                    (path.to_path_buf(), offset, Arc::clone(source)),
+                    (alias(), false),
+                ),
+            );
             &mut entries[index].1
         }
     }
@@ -99,14 +125,20 @@ impl FileImportAdvisories {
             if !stage.files.source_is_selected(span.source_id) || file.dependency_scope != scope {
                 continue;
             }
-            let identity = (file.path.clone(), span.span.start, Arc::clone(&file.source));
             let seen = qualifiers.iter().any(|usage| {
                 declaration_used(source_text::SourceSpan::new(
                     span.source_id,
                     usage.declaration,
                 ))
             });
-            upsert_import(&mut self.0, identity, || alias.as_str(syntax).to_owned()).1 |= seen;
+            upsert_import_ref(
+                &mut self.0,
+                &file.path,
+                span.span.start,
+                &file.source,
+                || alias.as_str(syntax).to_owned(),
+            )
+            .1 |= seen;
         }
         for deferred in &stage.syntax.deferred {
             let Some(file) = stage.files.get(deferred.id) else {
@@ -117,18 +149,20 @@ impl FileImportAdvisories {
             }
             if let Some(summary) = deferred.unit.summary() {
                 for import in &summary.imports {
-                    let identity = (
-                        file.path.clone(),
-                        import.span.start,
-                        Arc::clone(&file.source),
-                    );
                     let seen = import.qualifiers.iter().any(|usage| {
                         declaration_used(source_text::SourceSpan::new(
                             deferred.id,
                             usage.declaration,
                         ))
                     });
-                    upsert_import(&mut self.0, identity, || import.target.alias.clone()).1 |= seen;
+                    upsert_import_ref(
+                        &mut self.0,
+                        &file.path,
+                        import.span.start,
+                        &file.source,
+                        || import.target.alias.clone(),
+                    )
+                    .1 |= seen;
                 }
             } else if let Ok(parsed) = deferred.unit.parsed_unit() {
                 let unit_syntax = &parsed.syntax;
@@ -142,16 +176,19 @@ impl FileImportAdvisories {
                     else {
                         continue;
                     };
-                    let identity = (file.path.clone(), span.span.start, Arc::clone(&file.source));
                     let seen = qualifiers.iter().any(|usage| {
                         declaration_used(source_text::SourceSpan::new(
                             deferred.id,
                             usage.declaration,
                         ))
                     });
-                    upsert_import(&mut self.0, identity, || {
-                        alias.as_str(unit_syntax).to_owned()
-                    })
+                    upsert_import_ref(
+                        &mut self.0,
+                        &file.path,
+                        span.span.start,
+                        &file.source,
+                        || alias.as_str(unit_syntax).to_owned(),
+                    )
                     .1 |= seen;
                 }
             }
@@ -160,8 +197,14 @@ impl FileImportAdvisories {
 
     /// A successfully evaluated Product locator uses the alias in its issuer's file.
     pub fn use_queried_file(&mut self, issuer: &source_admission::SourceFile, name: &str) {
-        for ((path, _, source), (alias, used)) in &mut self.0 {
-            if path == &issuer.path && alias == name && source == &issuer.source {
+        let start = self
+            .0
+            .partition_point(|((path, _, _), _)| path.as_path() < issuer.path.as_path());
+        for ((path, _, source), (alias, used)) in &mut self.0[start..] {
+            if path != &issuer.path {
+                break;
+            }
+            if alias == name && source == &issuer.source {
                 *used = true;
             }
         }
@@ -169,7 +212,7 @@ impl FileImportAdvisories {
 
     pub fn extend(&mut self, other: &Self) {
         for (key, (alias, used)) in &other.0 {
-            upsert_import(&mut self.0, key.clone(), || alias.clone()).1 |= used;
+            upsert_import_ref(&mut self.0, &key.0, key.1, &key.2, || alias.clone()).1 |= used;
         }
     }
 
@@ -189,5 +232,52 @@ impl FileImportAdvisories {
                 warning
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use source_admission::{SourceFile, SourceOrigin, SourceResolutionStratum};
+    use source_text::SourceId;
+
+    #[test]
+    fn queried_file_marks_only_matching_path_digest_and_alias_via_partition_point() {
+        let path_a = PathBuf::from("a.omg");
+        let path_b = PathBuf::from("b.omg");
+        let path_c = PathBuf::from("c.omg");
+        let src_a: Arc<str> = Arc::from("use x.omg as x;");
+        let src_b: Arc<str> = Arc::from("use y.omg as y;\nuse z.omg as z;");
+        let src_c: Arc<str> = Arc::from("use w.omg as w;");
+
+        let mut advisories = FileImportAdvisories::default();
+        upsert_import_ref(&mut advisories.0, &path_c, 0, &src_c, || "w".to_owned());
+        upsert_import_ref(&mut advisories.0, &path_b, 16, &src_b, || "z".to_owned());
+        upsert_import_ref(&mut advisories.0, &path_a, 0, &src_a, || "x".to_owned());
+        upsert_import_ref(&mut advisories.0, &path_b, 0, &src_b, || "y".to_owned());
+
+        let issuer = SourceFile {
+            source_id: SourceId(1),
+            path: path_b.clone(),
+            package_root: PathBuf::from("."),
+            source: Arc::clone(&src_b),
+            origin: SourceOrigin::User,
+            package_identity: None,
+            resolution_stratum: SourceResolutionStratum::Base,
+            dependency_scope: DependencyScope::Build,
+        };
+        advisories.use_queried_file(&issuer, "z");
+
+        assert_eq!(advisories.0.len(), 4);
+        assert!(!advisories.0[0].1.1);
+        assert!(!advisories.0[1].1.1);
+        assert!(advisories.0[2].1.1);
+        assert!(!advisories.0[3].1.1);
+
+        let mut stage_two = FileImportAdvisories::default();
+        upsert_import_ref(&mut stage_two.0, &path_a, 0, &src_a, || "x".to_owned()).1 |= true;
+        advisories.extend(&stage_two);
+        assert!(advisories.0[0].1.1);
+        assert_eq!(advisories.warnings().len(), 2);
     }
 }
