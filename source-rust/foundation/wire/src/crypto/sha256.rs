@@ -4,7 +4,7 @@
 //! `LC_CODE_SIGNATURE` page hashes, Git SHA-256 object identities, and
 //! bundled store keys.
 
-const INITIAL_H: [u32; 8] = [
+const INITIAL_CHAINING_STATE: [u32; 8] = [
     0x6a09_e667,
     0xbb67_ae85,
     0x3c6e_f372,
@@ -15,7 +15,7 @@ const INITIAL_H: [u32; 8] = [
     0x5be0_cd19,
 ];
 
-const K: [u32; 64] = [
+const ROUND_CONSTANTS: [u32; 64] = [
     0x428a_2f98,
     0x7137_4491,
     0xb5c0_fbcf,
@@ -102,7 +102,7 @@ impl Sha256 {
     #[must_use]
     pub const fn new() -> Self {
         Self {
-            state: INITIAL_H,
+            state: INITIAL_CHAINING_STATE,
             buffer: [0u8; 64],
             buffer_len: 0,
             total_bytes: 0,
@@ -166,26 +166,26 @@ impl Sha256 {
         compress_block(&mut self.state, &self.buffer);
 
         let mut digest_bytes = [0u8; 32];
-        for (digest_word_bytes, word) in digest_bytes
+        for (digest_word_bytes, chaining_word) in digest_bytes
             .as_chunks_mut::<4>()
             .0
             .iter_mut()
             .zip(self.state)
         {
-            *digest_word_bytes = word.to_be_bytes();
+            *digest_word_bytes = chaining_word.to_be_bytes();
         }
         digest_bytes
     }
 }
 
 #[inline]
-fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
+fn compress_block(chaining_state: &mut [u32; 8], block: &[u8; 64]) {
     let mut message_schedule = [0u32; 64];
-    for (schedule_word, block_word) in message_schedule[..16]
+    for (schedule_word, block_word_bytes) in message_schedule[..16]
         .iter_mut()
         .zip(block.as_chunks::<4>().0)
     {
-        *schedule_word = u32::from_be_bytes(*block_word);
+        *schedule_word = u32::from_be_bytes(*block_word_bytes);
     }
     for schedule_index in 16..64 {
         let small_sigma0 = message_schedule[schedule_index - 15].rotate_right(7)
@@ -200,17 +200,17 @@ fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
             .wrapping_add(small_sigma1);
     }
 
-    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *state;
+    let [mut a, mut b, mut c, mut d, mut e, mut f, mut g, mut h] = *chaining_state;
 
     macro_rules! sha256_round {
-        ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $idx:expr) => {{
+        ($a:ident, $b:ident, $c:ident, $d:ident, $e:ident, $f:ident, $g:ident, $h:ident, $round_index:expr) => {{
             let big_sigma1 = $e.rotate_right(6) ^ $e.rotate_right(11) ^ $e.rotate_right(25);
             let choose = $g ^ ($e & ($f ^ $g));
             let temp1 = $h
                 .wrapping_add(big_sigma1)
                 .wrapping_add(choose)
-                .wrapping_add(K[$idx])
-                .wrapping_add(message_schedule[$idx]);
+                .wrapping_add(ROUND_CONSTANTS[$round_index])
+                .wrapping_add(message_schedule[$round_index]);
             let big_sigma0 = $a.rotate_right(2) ^ $a.rotate_right(13) ^ $a.rotate_right(22);
             let majority = ($a & ($b | $c)) | ($b & $c);
             let temp2 = big_sigma0.wrapping_add(majority);
@@ -219,24 +219,24 @@ fn compress_block(state: &mut [u32; 8], block: &[u8; 64]) {
         }};
     }
 
-    for group in 0..8 {
-        let base = group * 8;
-        sha256_round!(a, b, c, d, e, f, g, h, base);
-        sha256_round!(h, a, b, c, d, e, f, g, base + 1);
-        sha256_round!(g, h, a, b, c, d, e, f, base + 2);
-        sha256_round!(f, g, h, a, b, c, d, e, base + 3);
-        sha256_round!(e, f, g, h, a, b, c, d, base + 4);
-        sha256_round!(d, e, f, g, h, a, b, c, base + 5);
-        sha256_round!(c, d, e, f, g, h, a, b, base + 6);
-        sha256_round!(b, c, d, e, f, g, h, a, base + 7);
+    for round_group_index in 0..8 {
+        let first_round_index = round_group_index * 8;
+        sha256_round!(a, b, c, d, e, f, g, h, first_round_index);
+        sha256_round!(h, a, b, c, d, e, f, g, first_round_index + 1);
+        sha256_round!(g, h, a, b, c, d, e, f, first_round_index + 2);
+        sha256_round!(f, g, h, a, b, c, d, e, first_round_index + 3);
+        sha256_round!(e, f, g, h, a, b, c, d, first_round_index + 4);
+        sha256_round!(d, e, f, g, h, a, b, c, first_round_index + 5);
+        sha256_round!(c, d, e, f, g, h, a, b, first_round_index + 6);
+        sha256_round!(b, c, d, e, f, g, h, a, first_round_index + 7);
     }
 
-    state[0] = state[0].wrapping_add(a);
-    state[1] = state[1].wrapping_add(b);
-    state[2] = state[2].wrapping_add(c);
-    state[3] = state[3].wrapping_add(d);
-    state[4] = state[4].wrapping_add(e);
-    state[5] = state[5].wrapping_add(f);
-    state[6] = state[6].wrapping_add(g);
-    state[7] = state[7].wrapping_add(h);
+    chaining_state[0] = chaining_state[0].wrapping_add(a);
+    chaining_state[1] = chaining_state[1].wrapping_add(b);
+    chaining_state[2] = chaining_state[2].wrapping_add(c);
+    chaining_state[3] = chaining_state[3].wrapping_add(d);
+    chaining_state[4] = chaining_state[4].wrapping_add(e);
+    chaining_state[5] = chaining_state[5].wrapping_add(f);
+    chaining_state[6] = chaining_state[6].wrapping_add(g);
+    chaining_state[7] = chaining_state[7].wrapping_add(h);
 }

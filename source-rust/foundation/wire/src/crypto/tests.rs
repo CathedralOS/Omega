@@ -71,19 +71,21 @@ fn sha256_matches_nist_fips_180_4_vectors() {
 
 #[test]
 fn sha256_streaming_chunk_boundaries_match_one_shot() {
-    let input: Vec<u8> = (0..192).map(|i| (i * 37 + 11) as u8).collect();
-    for len in 0..=input.len() {
-        let slice = &input[..len];
-        let one_shot = Sha256::digest(slice);
-        for chunk_size in [1usize, 7, 13, 55, 56, 63, 64] {
+    let input: Vec<u8> = (0..192)
+        .map(|byte_index| (byte_index * 37 + 11) as u8)
+        .collect();
+    for input_byte_count in 0..=input.len() {
+        let input_prefix = &input[..input_byte_count];
+        let one_shot_digest = Sha256::digest(input_prefix);
+        for chunk_byte_count in [1usize, 7, 13, 55, 56, 63, 64] {
             let mut hasher = Sha256::new();
-            for chunk in slice.chunks(chunk_size) {
+            for chunk in input_prefix.chunks(chunk_byte_count) {
                 hasher.update(chunk);
             }
             assert_eq!(
                 hasher.finalize(),
-                one_shot,
-                "SHA-256 mismatch at len={len}, chunk={chunk_size}"
+                one_shot_digest,
+                "SHA-256 mismatch at input_byte_count={input_byte_count}, chunk={chunk_byte_count}"
             );
         }
     }
