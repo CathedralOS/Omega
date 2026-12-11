@@ -44,7 +44,6 @@ mod type_aliases;
 
 use crate::source_resolved::SymbolResolvedTrees;
 use crate::source_symbols::SymbolTable;
-use crate::tables::resolved_declarations;
 use arena::RetainedArena as Arena;
 use symbols::{SymbolHandle, SymbolKind};
 
@@ -66,14 +65,12 @@ use crate::source_resolved::types::TypeConstraint;
 
 /*
     Trait-side tables both machine and trait assignment consult: which
-    traits are transparent refinements, and each trait's per-parameter
-    proposition/machine-identity kind slots keyed by its top-level symbol.
+    traits are transparent refinements, and each trait's packed per-parameter
+    implementation/proposition/machine-identity slot bitmasks.
 */
 pub(in crate::names) struct TraitParameterSlots {
     pub refinements: crate::tables::HandleSet<symbols::Symbol>,
-    pub implementation_slots: Vec<(SymbolHandle, Vec<bool>)>,
-    pub proposition_slots: Vec<(SymbolHandle, Vec<bool>)>,
-    pub machine_identity_slots: Vec<(SymbolHandle, Vec<bool>)>,
+    pub slots: crate::names::type_references::TraitParameterSlotTable,
 }
 
 pub(in crate::names) fn trait_parameter_tables(
@@ -87,70 +84,8 @@ pub(in crate::names) fn trait_parameter_tables(
         .filter(|definition| definition.refines.is_some())
         .map(|definition| definition.symbol)
         .collect();
-    let implementation_slots = program
-        .roots
-        .traits
-        .iter()
-        .map(|trait_definition| {
-            (
-                trait_definition.symbol,
-                resolved_declarations(program)
-                    .data_type_parameters
-                    .span_or_empty(trait_definition.type_parameters)
-                    .iter()
-                    .map(|parameter| {
-                        crate::names::scopes::BinderRole::of(symbols, &parameter.kind)
-                            == crate::names::scopes::BinderRole::Implementation
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let proposition_slots = program
-        .roots
-        .traits
-        .iter()
-        .map(|trait_definition| {
-            (
-                trait_definition.symbol,
-                resolved_declarations(program)
-                    .data_type_parameters
-                    .span_or_empty(trait_definition.type_parameters)
-                    .iter()
-                    .map(|parameter| {
-                        matches!(parameter.kind, TypeParameterKind::Proposition { .. })
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<Vec<_>>();
-    let machine_identity_slots = program
-        .roots
-        .traits
-        .iter()
-        .map(|definition| {
-            (
-                definition.symbol,
-                resolved_declarations(program)
-                    .data_type_parameters
-                    .span_or_empty(definition.type_parameters)
-                    .iter()
-                    .map(|parameter| {
-                        matches!(
-                            parameter.kind,
-                            TypeParameterKind::Machine { .. } | TypeParameterKind::Proof { .. }
-                        )
-                    })
-                    .collect::<Vec<_>>(),
-            )
-        })
-        .collect::<Vec<_>>();
-    TraitParameterSlots {
-        refinements,
-        implementation_slots,
-        proposition_slots,
-        machine_identity_slots,
-    }
+    let slots = crate::names::type_references::TraitParameterSlotTable::of(program, symbols);
+    TraitParameterSlots { refinements, slots }
 }
 
 pub(in crate::names) fn assign_top_level_symbols(
@@ -161,18 +96,22 @@ pub(in crate::names) fn assign_top_level_symbols(
     assign_domain_symbols(program, symbols);
     assign_data_symbols(program, symbols);
     type_aliases::assign_type_alias_symbols(program, symbols);
-    assign_conformance_parameter_symbols(program, symbols);
-    diagnostics.extend(assign_machine_symbols(program, symbols));
+    let trait_slots = trait_parameter_tables(program, symbols);
+    assign_conformance_parameter_symbols(program, symbols, &trait_slots);
+    diagnostics.extend(assign_machine_symbols(program, symbols, &trait_slots));
     assign_proposition_symbols(program, symbols);
     assign_mathematical_symbols(program, symbols);
     measures::assign_measure_symbols(program, symbols);
-    diagnostics.extend(assign_trait_symbols(program, symbols));
+    diagnostics.extend(assign_trait_symbols(program, symbols, &trait_slots));
 
     diagnostics
 }
 
-fn assign_conformance_parameter_symbols(program: &mut SymbolResolvedTrees, symbols: &SymbolTable) {
-    let trait_slots = trait_parameter_tables(program, symbols);
+fn assign_conformance_parameter_symbols(
+    program: &mut SymbolResolvedTrees,
+    symbols: &SymbolTable,
+    trait_slots: &TraitParameterSlots,
+) {
     let type_constraints = &program.tables.types.constraints;
     let declarations = &mut program.tables.declarations;
     let data_type_parameters = &mut declarations.data_type_parameters;
@@ -202,7 +141,7 @@ fn assign_conformance_parameter_symbols(program: &mut SymbolResolvedTrees, symbo
             state_parameters,
             child_type_references,
             type_constraints,
-            trait_slots: &trait_slots,
+            trait_slots,
         }
         .resolve_type_parameter_kind_symbols(
             conformance.type_parameters,
@@ -290,15 +229,14 @@ impl SignatureSymbolTables<'_> {
                     if let crate::source_resolved::types::TypeReference::Generic(applied) =
                         &type_reference
                     {
-                        crate::names::type_references::assign_trait_bound_slot_argument_symbols(
+                        crate::names::type_references::assign_packed_trait_slot_arguments(
                             symbols,
                             self.child_type_references,
                             local_type_parameters,
                             applied.base_symbol,
                             applied.arguments,
-                            &self.trait_slots.implementation_slots,
-                            &self.trait_slots.proposition_slots,
-                            &self.trait_slots.machine_identity_slots,
+                            &self.trait_slots.slots,
+                            crate::names::type_references::SLOT_FLAG_ALL,
                         );
                     }
                     TypeParameterKind::Const { type_reference }
@@ -501,15 +439,14 @@ pub(in crate::names) fn assign_conformance_bound_symbols(
             local_type_parameters,
             bound.arguments,
         );
-        crate::names::type_references::assign_trait_bound_slot_argument_symbols(
+        crate::names::type_references::assign_packed_trait_slot_arguments(
             symbols,
             child_type_references,
             local_type_parameters,
             bound.trait_symbol,
             bound.arguments,
-            &trait_slots.implementation_slots,
-            &trait_slots.proposition_slots,
-            &trait_slots.machine_identity_slots,
+            &trait_slots.slots,
+            crate::names::type_references::SLOT_FLAG_ALL,
         );
     }
 }

@@ -16,11 +16,9 @@ pub(in crate::names) use value_expressions::{
 };
 
 pub(in crate::names) use assignment::{
-    assign_generic_application_origin_symbols,
-    assign_machine_declaration_identity_argument_symbols,
-    assign_proposition_family_argument_symbols, assign_trait_bound_slot_argument_symbols,
-    assign_trait_implementation_argument_symbols,
-    assign_type_reference_argument_symbols_with_constraints,
+    SLOT_FLAG_ALL, SLOT_FLAG_IMPLEMENTATION, SLOT_FLAG_MACHINE_IDENTITY, SLOT_FLAG_PROPOSITION,
+    TraitParameterSlotTable, assign_generic_application_origin_symbols,
+    assign_packed_trait_slot_arguments, assign_type_reference_argument_symbols_with_constraints,
     assign_type_reference_symbol_with_locals_and_constraints, assign_type_reference_symbols,
     assign_type_reference_with_definitions, introduces_type, resolve_value_in_type_symbol,
 };

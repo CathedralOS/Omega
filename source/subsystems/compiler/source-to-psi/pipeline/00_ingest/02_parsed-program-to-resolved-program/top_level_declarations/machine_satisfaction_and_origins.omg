@@ -1,0 +1,217 @@
+// Stage 02 machine attachment policy, satisfaction target classification, and
+// binary-searched unique generic-data template origin resolution.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/top_level/machines.rs.
+
+public const MACHINE_ABSENT: u32 = 4294967295u32;
+
+public const SATISFACTION_OUTCOME_DEFERRED_FAMILY: u32 = 0u32;
+public const SATISFACTION_OUTCOME_TOP_LEVEL_REQUIREMENT: u32 = 1u32;
+public const SATISFACTION_OUTCOME_TRAIT_TARGET: u32 = 2u32;
+public const SATISFACTION_OUTCOME_REFUSE_ORDINARY_MACHINE: u32 = 3u32;
+public const SATISFACTION_OUTCOME_REFUSE_TRANSPARENT_REFINEMENT: u32 = 4u32;
+public const SATISFACTION_OUTCOME_REFUSE_UNRESOLVED: u32 = 5u32;
+
+public const TEMPLATE_LOOKUP_UNIQUE: u32 = 0u32;
+public const TEMPLATE_LOOKUP_MISSING: u32 = 1u32;
+public const TEMPLATE_LOOKUP_AMBIGUOUS: u32 = 2u32;
+
+public data MachineSatisfactionClassification [copy] {
+    outcome: u32;
+    selected_symbol: u32;
+    target_is_trait: bool;
+}
+
+public data MachineTemplateSpanRow [copy] {
+    source_id: u32;
+    span_start: u32;
+    span_end: u32;
+    template_symbol: u32;
+}
+
+public data TemplateOriginLookupResult [copy] {
+    status: u32;
+    template_symbol: u32;
+}
+
+// Under `no-data-code-attachment`, a selected machine attached to a data
+// declaration is refused unless it is a bodyless toolchain primitive or a
+// `::provider_defaults` policy declaration.
+public machine is_data_owned_machine_refused(
+    has_attached_data: bool,
+    source_is_selected: bool,
+    body_is_present: bool,
+    is_toolchain_origin: bool,
+    is_provider_defaults: bool
+) -> bool {
+    let toolchain_bodyless: bool = (body_is_present == false) && is_toolchain_origin;
+    has_attached_data && source_is_selected && (toolchain_bodyless == false) && (is_provider_defaults == false)
+}
+
+// Classify one `satisfies` clause on a machine declaration, preserving exact
+// precedence between top-level boundary requirement families, exact top-level
+// requirements, transparent refinement refusals, operator targets, and trait states.
+public machine classify_machine_satisfaction_target(
+    has_requirement_segment: bool,
+    is_requirement_family: bool,
+    exact_machine_symbol: u32,
+    exact_machine_is_top_level_requirement: bool,
+    resolved_trait_symbol: u32,
+    trait_is_transparent_refinement: bool,
+    names_operator: bool,
+    trait_has_matching_state: bool
+) -> MachineSatisfactionClassification {
+    match has_requirement_segment {
+        false -> MachineSatisfactionClassification {
+                outcome: SATISFACTION_OUTCOME_REFUSE_UNRESOLVED,
+                selected_symbol: MACHINE_ABSENT,
+                target_is_trait: false
+            },
+        true ->
+            match is_requirement_family {
+                true ->
+                    MachineSatisfactionClassification {
+                        outcome: SATISFACTION_OUTCOME_DEFERRED_FAMILY,
+                        selected_symbol: MACHINE_ABSENT,
+                        target_is_trait: false
+                    },
+                false ->
+                    match exact_machine_symbol != MACHINE_ABSENT {
+                        true ->
+                            match exact_machine_is_top_level_requirement {
+                                true ->
+                                    MachineSatisfactionClassification {
+                                        outcome: SATISFACTION_OUTCOME_TOP_LEVEL_REQUIREMENT,
+                                        selected_symbol: exact_machine_symbol,
+                                        target_is_trait: false
+                                    },
+                                false ->
+                                    MachineSatisfactionClassification {
+                                        outcome: SATISFACTION_OUTCOME_REFUSE_ORDINARY_MACHINE,
+                                        selected_symbol: MACHINE_ABSENT,
+                                        target_is_trait: false
+                                    }
+                            },
+                        false ->
+                            match trait_is_transparent_refinement {
+                                true ->
+                                    MachineSatisfactionClassification {
+                                        outcome: SATISFACTION_OUTCOME_REFUSE_TRANSPARENT_REFINEMENT,
+                                        selected_symbol: MACHINE_ABSENT,
+                                        target_is_trait: false
+                                    },
+                                false ->
+                                    match names_operator || trait_has_matching_state {
+                                        true ->
+                                            MachineSatisfactionClassification {
+                                                outcome: SATISFACTION_OUTCOME_TRAIT_TARGET,
+                                                selected_symbol: resolved_trait_symbol,
+                                                target_is_trait: resolved_trait_symbol != MACHINE_ABSENT
+                                            },
+                                        false ->
+                                            MachineSatisfactionClassification {
+                                                outcome: SATISFACTION_OUTCOME_REFUSE_UNRESOLVED,
+                                                selected_symbol: MACHINE_ABSENT,
+                                                target_is_trait: false
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine span_key_less(
+    row: MachineTemplateSpanRow,
+    source_id: u32,
+    span_start: u32,
+    span_end: u32
+) -> bool {
+    match row.source_id != source_id {
+        true -> row.source_id < source_id,
+        false ->
+            match row.span_start != span_start {
+                true -> row.span_start < span_start,
+                false -> row.span_end < span_end
+            }
+    }
+}
+
+machine span_key_equal(
+    row: MachineTemplateSpanRow,
+    source_id: u32,
+    span_start: u32,
+    span_end: u32
+) -> bool {
+    row.source_id == source_id && row.span_start == span_start && row.span_end == span_end
+}
+
+// Find the unique template machine matching `(source_id, span_start, span_end)`
+// in a sorted `MachineTemplateSpanRow` table via lower-bound binary search.
+public machine lookup_unique_generic_data_template(
+    templates: @[MachineTemplateSpanRow],
+    source_id: u32,
+    span_start: u32,
+    span_end: u32
+) -> TemplateOriginLookupResult
+    terminates?
+{
+    let first_index: u64 = lower_bound(templates, source_id, span_start, span_end, 0u64, templates.length);
+    transition first_index >= templates.length {
+        true -> TemplateOriginLookupResult {
+                status: TEMPLATE_LOOKUP_MISSING,
+                template_symbol: MACHINE_ABSENT
+            },
+        false -> {
+            let first_row: MachineTemplateSpanRow = templates[first_index];
+            match span_key_equal(first_row, source_id, span_start, span_end) {
+                false -> TemplateOriginLookupResult {
+                        status: TEMPLATE_LOOKUP_MISSING,
+                        template_symbol: MACHINE_ABSENT
+                    },
+                true -> {
+                    let second_index: u64 = first_index +% 1u64;
+                    let has_duplicate: bool = match second_index < templates.length {
+                        true -> span_key_equal(templates[second_index], source_id, span_start, span_end),
+                        false -> false
+                    };
+                    match has_duplicate {
+                        true -> TemplateOriginLookupResult {
+                                status: TEMPLATE_LOOKUP_AMBIGUOUS,
+                                template_symbol: MACHINE_ABSENT
+                            },
+                        false -> TemplateOriginLookupResult {
+                                status: TEMPLATE_LOOKUP_UNIQUE,
+                                template_symbol: first_row.template_symbol
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    machine lower_bound(
+        templates: @[MachineTemplateSpanRow],
+        source_id: u32,
+        span_start: u32,
+        span_end: u32,
+        low: u64,
+        high: u64
+    ) -> u64
+        terminates?
+    {
+        transition low >= high || high > templates.length {
+            true -> low,
+            false -> {
+                let middle: u64 = low +% ((high - low) >> 1u64);
+                transition middle >= templates.length {
+                    true -> low,
+                    false ->
+                        match span_key_less(templates[middle], source_id, span_start, span_end) {
+                            true -> lower_bound(templates, source_id, span_start, span_end, middle +% 1u64, high),
+                            false -> lower_bound(templates, source_id, span_start, span_end, low, middle)
+                        }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,8 @@
+use top_level_declarations_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_top_level_declarations" };
+    _ = builder.tests.group::<|top_level_declarations_test|::Stage02TopLevelDeclarationsTests::run>();
+}

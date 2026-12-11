@@ -5,20 +5,20 @@ use symbols::{SymbolHandle, SymbolKind};
 
 use crate::names::lookup::top_level_symbol_for_source;
 use crate::names::top_level::{
-    SignatureSymbolTables, assign_callable_signature_symbols, next_child_of_kind,
-    trait_parameter_tables,
+    SignatureSymbolTables, TraitParameterSlots, assign_callable_signature_symbols,
+    next_child_of_kind,
 };
 use crate::names::type_references::{
-    assign_trait_bound_slot_argument_symbols,
+    SLOT_FLAG_ALL, assign_packed_trait_slot_arguments,
     assign_type_reference_argument_symbols_with_constraints,
 };
 
 pub(in crate::names) fn assign_trait_symbols(
     program: &mut SymbolResolvedTrees,
     symbols: &SymbolTable,
+    trait_slots: &TraitParameterSlots,
 ) -> Vec<Diagnostic> {
     let mut diagnostics = Vec::new();
-    let trait_slots = trait_parameter_tables(program, symbols);
     let type_constraints = &program.tables.types.constraints;
     let declarations = &mut program.tables.declarations;
     let data_type_parameters = &mut declarations.data_type_parameters;
@@ -74,15 +74,14 @@ pub(in crate::names) fn assign_trait_symbols(
                 &local_type_parameters,
                 base.arguments,
             );
-            assign_trait_bound_slot_argument_symbols(
+            assign_packed_trait_slot_arguments(
                 symbols,
                 child_type_references,
                 &local_type_parameters,
                 base.symbol,
                 base.arguments,
-                &trait_slots.implementation_slots,
-                &trait_slots.proposition_slots,
-                &trait_slots.machine_identity_slots,
+                &trait_slots.slots,
+                SLOT_FLAG_ALL,
             );
         }
 
@@ -99,7 +98,7 @@ pub(in crate::names) fn assign_trait_symbols(
             state_parameters,
             child_type_references,
             type_constraints,
-            trait_slots: &trait_slots,
+            trait_slots,
         }
         .resolve_type_parameter_kind_symbols(
             trait_definition.type_parameters,
@@ -112,7 +111,7 @@ pub(in crate::names) fn assign_trait_symbols(
             type_constraints,
             &local_type_parameters,
             &mut trait_definition.conformance_bounds,
-            &trait_slots,
+            trait_slots,
         );
 
         for requirement in trait_requirements.span_mut_or_empty(trait_definition.requires) {
@@ -134,15 +133,14 @@ pub(in crate::names) fn assign_trait_symbols(
                 &local_type_parameters,
                 requirement.arguments,
             );
-            assign_trait_bound_slot_argument_symbols(
+            assign_packed_trait_slot_arguments(
                 symbols,
                 child_type_references,
                 &local_type_parameters,
                 requirement.symbol,
                 requirement.arguments,
-                &trait_slots.implementation_slots,
-                &trait_slots.proposition_slots,
-                &trait_slots.machine_identity_slots,
+                &trait_slots.slots,
+                SLOT_FLAG_ALL,
             );
         }
 
@@ -157,7 +155,7 @@ pub(in crate::names) fn assign_trait_symbols(
                     state_parameters,
                     child_type_references,
                     type_constraints,
-                    trait_slots: &trait_slots,
+                    trait_slots,
                 },
                 machine,
                 machine_symbol,
