@@ -138,18 +138,29 @@ impl Program<'_> {
             }
             _ => self.clause_term(id, scope, expression, ClauseUse::Scalar(expected_scalar))?,
         };
-        let mut stack = vec![term];
-        while let Some(current) = stack.pop() {
-            match current {
-                ClauseTerm::Constructed(_, children) => stack.extend(children),
-                ClauseTerm::Scalar(value, _) => self.retain_term_formation(id, [value])?,
-                ClauseTerm::Place(..) => {}
-                _ => {
-                    return Err(crate::publication::identity(
-                        id,
-                        "array contains an unformed clause element",
-                    ));
+        match term {
+            ClauseTerm::Scalar(value, _) => return self.retain_term_formation(id, [value]),
+            ClauseTerm::Place(..) => return Ok(()),
+            ClauseTerm::Constructed(_, mut stack) => {
+                while let Some(current) = stack.pop() {
+                    match current {
+                        ClauseTerm::Constructed(_, children) => stack.extend(children),
+                        ClauseTerm::Scalar(value, _) => self.retain_term_formation(id, [value])?,
+                        ClauseTerm::Place(..) => {}
+                        _ => {
+                            return Err(crate::publication::identity(
+                                id,
+                                "array contains an unformed clause element",
+                            ));
+                        }
+                    }
                 }
+            }
+            _ => {
+                return Err(crate::publication::identity(
+                    id,
+                    "array contains an unformed clause element",
+                ));
             }
         }
         Ok(())
@@ -223,7 +234,7 @@ impl Program<'_> {
     ) -> Checked<R> {
         let actual_places = unfolded.actual_places;
         let remap_prop =
-            |prop: Proposition| Self::rebind_clause_proposition(id, &prop, &actual_places);
+            |prop: &Proposition| Self::rebind_clause_proposition(id, prop, &actual_places);
         let remap_term = |term: &ScalarTerm| -> ScalarTerm {
             if actual_places.is_empty() {
                 return term.clone();
@@ -244,9 +255,9 @@ impl Program<'_> {
                 return Ok(());
             };
             for emitted in &mut calls[calls_before..] {
-                emitted.requirement = remap_prop(emitted.requirement.clone())?;
+                emitted.requirement = remap_prop(&emitted.requirement)?;
                 for premise in emitted.premises.iter_mut().skip(premises_before) {
-                    *premise = remap_prop(premise.clone())?;
+                    *premise = remap_prop(premise)?;
                 }
             }
             Ok(())
@@ -255,10 +266,16 @@ impl Program<'_> {
             && self.type_purpose != crate::read::storage_metadata::TypePurpose::StorageDescription
             && unfolded.type_scope.is_empty();
         let unfolded_machine = unfolded.machine;
-        let saved_scope = self.scope.clone();
-        self.scope.extend(unfolded.type_scope.iter().copied());
-        let next_source_scope = self.extended_source_scope(unfolded.type_sources.clone());
-        let saved_source_scope = std::mem::replace(&mut self.source_scope, next_source_scope);
+        let saved_scope_len = self.scope.len();
+        if !unfolded.type_scope.is_empty() {
+            self.scope.extend(unfolded.type_scope.iter().copied());
+        }
+        let saved_source_scope = if unfolded.type_sources.is_empty() {
+            None
+        } else {
+            let next_source_scope = self.extended_source_scope(unfolded.type_sources.clone());
+            Some(std::mem::replace(&mut self.source_scope, next_source_scope))
+        };
         let unfolded_read = self.within_unfolding(
             id,
             crate::read::clause_calls::Unfolding::new(
@@ -300,7 +317,12 @@ impl Program<'_> {
                         pred_premises_before,
                     )?;
                     for (clause, _) in slot_predicates.requires {
-                        program.enclosing_requires.push(remap_prop(clause)?);
+                        let clause = if actual_places.is_empty() {
+                            clause
+                        } else {
+                            remap_prop(&clause)?
+                        };
+                        program.enclosing_requires.push(clause);
                     }
                 }
                 for req_fact in &unfolded.requires {
@@ -312,7 +334,11 @@ impl Program<'_> {
                     else {
                         continue;
                     };
-                    let req_prop = remap_prop(req_prop)?;
+                    let req_prop = if actual_places.is_empty() {
+                        req_prop
+                    } else {
+                        remap_prop(&req_prop)?
+                    };
                     remap_calls(
                         &mut program.reading_clause_calls,
                         req_calls_before,
@@ -379,8 +405,10 @@ impl Program<'_> {
                 Ok(result)
             },
         );
-        self.source_scope = saved_source_scope;
-        self.scope = saved_scope;
+        if let Some(saved_source_scope) = saved_source_scope {
+            self.source_scope = saved_source_scope;
+        }
+        self.scope.truncate(saved_scope_len);
         let ((term, admit_result), used) = unfolded_read?;
         if admit_result || admit_closed_callee_for_ensures || unfolded.body.is_none() {
             if unfolded.type_scope.is_empty() {

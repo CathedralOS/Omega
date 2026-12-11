@@ -577,14 +577,17 @@ impl Program<'_> {
         let ExpressionNode::Call(call) = table.expression(applied) else {
             return Ok(None);
         };
-        let implementation = table
-            .name_path_node(call.receiver)
+        let implementation = call
+            .receiver
+            .is_valid()
+            .then(|| table.name_path_node(call.receiver))
+            .flatten()
             .map(|name| name.symbol)
             .filter(|&receiver| {
                 typed.conformance_by_symbol(receiver).is_some()
                     || self.record_parameter(receiver).is_some()
             });
-        if !call.receiver.is_valid() || implementation.is_none() {
+        if implementation.is_none() {
             let Ok(literal) = other else {
                 return Ok(None);
             };
@@ -895,26 +898,27 @@ impl Program<'_> {
     ) -> Checked<Proposition> {
         let identity = |what: &'static str| crate::publication::identity(id, what);
         let target = call.callback_result_relation;
-        let actuals: Vec<ExpressionHandle> = self
+        let actuals = self
             .typed
             .expression_table
-            .expression_handles(call.arguments)
-            .to_vec();
+            .expression_handles(call.arguments);
         if self.typed.symbols.get(target).kind == SymbolKind::MachineParameter {
             let bound = self
                 .typed
                 .retained_static_machine_contract(target)
                 .ok_or_else(|| identity("callback binder has no retained callable contract"))?
-                .signature()
-                .clone();
-            let req_id = self.binder_requirement(target, &bound, &[])?;
+                .signature();
+            let req_id = self.binder_requirement(target, bound, &[])?;
             let req_sig = self
                 .signatures
                 .get(req_id)
                 .ok_or_else(|| identity("callback binder lost its lowered signature"))?
                 .clone();
             Self::require_callback_relation_signature(id, &req_sig)?;
-            let mut expected: Vec<ValueType> = req_sig.parameters.clone();
+            let mut expected = Vec::with_capacity(
+                req_sig.parameters.len() + usize::from(req_sig.result.is_some()),
+            );
+            expected.extend_from_slice(&req_sig.parameters);
             if let Some(result) = req_sig.result {
                 expected.push(result);
             }
@@ -963,14 +967,12 @@ impl Program<'_> {
             // Formals, then the owner's binders, then the result.
             let result_actual = req_sig.result.map(|_| actuals[actuals.len() - 1]);
             let formal_actuals = &actuals[..actuals.len() - usize::from(result_actual.is_some())];
-            let mut values = Vec::new();
+            let mut values = Vec::with_capacity(expected.len() + 2);
             let mut arg_indices = Vec::with_capacity(expected.len());
-            let mut ordered: Vec<Result<ExpressionHandle, ScalarTerm>> = formal_actuals
-                .iter()
-                .copied()
-                .map(Ok)
-                .chain(enclosing_terms.into_iter().map(Err))
-                .collect();
+            let mut ordered: Vec<Result<ExpressionHandle, ScalarTerm>> =
+                Vec::with_capacity(expected.len());
+            ordered.extend(formal_actuals.iter().copied().map(Ok));
+            ordered.extend(enclosing_terms.into_iter().map(Err));
             ordered.extend(result_actual.map(Ok));
             for (position, (ty, actual)) in expected.into_iter().zip(ordered).enumerate() {
                 let actual = match actual {
@@ -1048,7 +1050,10 @@ impl Program<'_> {
             .ok_or_else(|| identity("selected callback lost its signature"))?
             .clone();
         Self::require_callback_relation_signature(id, &selected_sig)?;
-        let mut expected: Vec<ValueType> = selected_sig.parameters.clone();
+        let mut expected = Vec::with_capacity(
+            selected_sig.parameters.len() + usize::from(selected_sig.result.is_some()),
+        );
+        expected.extend_from_slice(&selected_sig.parameters);
         if let Some(result) = selected_sig.result {
             expected.push(result);
         }
@@ -1059,7 +1064,7 @@ impl Program<'_> {
         }
         let mut scalar_values = Vec::new();
         let mut structural_values = Vec::new();
-        for (position, (ty, actual)) in expected.into_iter().zip(actuals).enumerate() {
+        for (position, (ty, &actual)) in expected.into_iter().zip(actuals).enumerate() {
             if selected_sig.borrowed(position).is_some() {
                 let (_, (root, path)) =
                     self.shared_borrowed_clause_projection(id, scope, target, ty, actual)?;
