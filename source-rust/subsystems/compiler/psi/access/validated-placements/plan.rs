@@ -127,8 +127,10 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
                 ));
             }
         }
-        values.sort_unstable();
-        values.dedup();
+        if values.len() > 1 {
+            values.sort_unstable();
+            values.dedup();
+        }
         Ok(())
     }
 
@@ -153,8 +155,10 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
             }
             callers(allowed)?;
         }
-        rows.sort_unstable();
-        rows.dedup();
+        if rows.len() > 1 {
+            rows.sort_unstable();
+            rows.dedup();
+        }
     }
     for (region, demand) in &plan.observations {
         let index = fields
@@ -169,8 +173,10 @@ pub fn normalize_access_plan(mut plan: AccessPlan) -> Result<AccessPlan, AccessP
             ));
         }
     }
-    plan.observations.sort_unstable();
-    plan.observations.dedup();
+    if plan.observations.len() > 1 {
+        plan.observations.sort_unstable();
+        plan.observations.dedup();
+    }
     Ok(plan)
 }
 
@@ -186,7 +192,8 @@ impl PlacementId {
 #[derive(Debug, Clone, PartialEq, Eq, record_storage::Record)]
 pub struct ValidatedPlacement {
     pub(crate) identity: PlacementId,
-    pub(crate) content_interpretation: access_vocabulary::extent_contracts::ExtentContentInterpretation,
+    pub(crate) content_interpretation:
+        access_vocabulary::extent_contracts::ExtentContentInterpretation,
     pub(crate) layout: LayoutPlanReport,
     pub(crate) access: ValidatedAccessFields,
     pub(crate) reach: BoundaryReach,
@@ -197,7 +204,9 @@ impl ValidatedPlacement {
         self.identity
     }
 
-    pub const fn content_interpretation(&self) -> access_vocabulary::extent_contracts::ExtentContentInterpretation {
+    pub const fn content_interpretation(
+        &self,
+    ) -> access_vocabulary::extent_contracts::ExtentContentInterpretation {
         self.content_interpretation
     }
 

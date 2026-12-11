@@ -85,46 +85,65 @@ impl AccessFields {
         let layout_commitment = authoritative_access_layout_commitment(layout);
         let mut canonical_fields: Vec<(CanonicalFieldIdentity<'_>, &str)> =
             Vec::with_capacity(layout.entries.len());
-        let mut presentation_identities: Vec<(&str, CanonicalFieldIdentity<'_>)> =
-            Vec::with_capacity(layout.entries.len());
+        let mut has_numbered = false;
         for entry in &layout.entries {
             reject_when! { entry.field.is_empty() => "layout field name cannot be empty" }
             let field_name = entry.field.as_str();
             let identity = match entry.member_identity {
-                Some(identity) => CanonicalFieldIdentity::Numbered(identity),
+                Some(identity) => {
+                    has_numbered = true;
+                    CanonicalFieldIdentity::Numbered(identity)
+                }
                 None => CanonicalFieldIdentity::Positional(field_name),
             };
             canonical_fields.push((identity, field_name));
-            presentation_identities.push((field_name, identity));
         }
-        canonical_fields.sort_by(|left, right| left.0.cmp(&right.0));
-        let mut unique_len = 0usize;
-        for idx in 0..canonical_fields.len() {
-            let (identity, field_name) = canonical_fields[idx];
-            if unique_len > 0 && canonical_fields[unique_len - 1].0 == identity {
-                let prior = canonical_fields[unique_len - 1].1;
-                if prior != field_name {
+        if canonical_fields.len() > 1 {
+            canonical_fields.sort_by(|left, right| left.0.cmp(&right.0));
+            let mut unique_len = 0usize;
+            for idx in 0..canonical_fields.len() {
+                let (identity, field_name) = canonical_fields[idx];
+                if unique_len > 0 && canonical_fields[unique_len - 1].0 == identity {
+                    let prior = canonical_fields[unique_len - 1].1;
+                    if prior != field_name {
+                        return Err(AccessPlanDiagnostic(format!(
+                            "layout field identity names both `{prior}` and `{field_name}`"
+                        )));
+                    }
+                } else {
+                    canonical_fields[unique_len] = (identity, field_name);
+                    unique_len += 1;
+                }
+            }
+            canonical_fields.truncate(unique_len);
+        }
+
+        // Positional entries always map a field name to `Positional(name)`, so a
+        // name-to-identity conflict is only possible when numbered identities exist.
+        if has_numbered && layout.entries.len() > 1 {
+            let mut presentation_identities: Vec<(&str, CanonicalFieldIdentity<'_>)> = layout
+                .entries
+                .iter()
+                .map(|entry| {
+                    let field_name = entry.field.as_str();
+                    let identity = match entry.member_identity {
+                        Some(identity) => CanonicalFieldIdentity::Numbered(identity),
+                        None => CanonicalFieldIdentity::Positional(field_name),
+                    };
+                    (field_name, identity)
+                })
+                .collect();
+            presentation_identities.sort_by(|left, right| left.0.cmp(right.0));
+            for pair in presentation_identities.windows(2) {
+                let (prior_name, prior_id) = pair[0];
+                let (next_name, next_id) = pair[1];
+                if prior_name == next_name && prior_id != next_id {
                     return Err(AccessPlanDiagnostic(format!(
-                        "layout field identity names both `{prior}` and `{field_name}`"
+                        "layout field `{next_name}` identifies both {} and {}",
+                        canonical_field_identity_label(&prior_id),
+                        canonical_field_identity_label(&next_id),
                     )));
                 }
-            } else {
-                canonical_fields[unique_len] = (identity, field_name);
-                unique_len += 1;
-            }
-        }
-        canonical_fields.truncate(unique_len);
-
-        presentation_identities.sort_by(|left, right| left.0.cmp(right.0));
-        for pair in presentation_identities.windows(2) {
-            let (prior_name, prior_id) = pair[0];
-            let (next_name, next_id) = pair[1];
-            if prior_name == next_name && prior_id != next_id {
-                return Err(AccessPlanDiagnostic(format!(
-                    "layout field `{next_name}` identifies both {} and {}",
-                    canonical_field_identity_label(&prior_id),
-                    canonical_field_identity_label(&next_id),
-                )));
             }
         }
         let entries = canonical_fields

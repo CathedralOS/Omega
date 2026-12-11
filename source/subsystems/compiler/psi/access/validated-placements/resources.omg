@@ -447,11 +447,16 @@ public machine require_stable_region_supply(
     transition byte_length <= |af|::U64_MAX - byte_offset {
         false -> RES_RANGE_OVERFLOW,
         true -> {
-            let end: u64 = byte_offset + byte_length;
-            let start_idx: u64 = partition_point_regions(regions, byte_offset);
-            transition start_idx <= regions.length {
-                true -> scan(regions, start_idx, byte_offset, end, read, write, required_reach_mask),
-                _ -> RES_NO_SUPPLY_AT_BYTE
+            transition byte_length == 0u64 {
+                true -> RES_OK,
+                _ -> {
+                    let end: u64 = byte_offset + byte_length;
+                    let start_idx: u64 = partition_point_regions(regions, byte_offset);
+                    transition start_idx <= regions.length {
+                        true -> scan(regions, start_idx, byte_offset, end, read, write, required_reach_mask),
+                        _ -> RES_NO_SUPPLY_AT_BYTE
+                    }
+                }
             }
         }
     }
