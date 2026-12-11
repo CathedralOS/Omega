@@ -51,7 +51,14 @@ fn describe_native_code_layout_from_records(
     if frames.next().is_some() {
         return Err(NativeCodeLayoutError::AmbiguousRealization(machine));
     }
-    let mut regions = Vec::new();
+    let span_capacity = fragment
+        .blocks
+        .iter()
+        .map(|block| block.instructions.len())
+        .sum::<usize>()
+        + 1
+        + frame.epilogues.len();
+    let mut regions = Vec::with_capacity(span_capacity);
     append_fragment_spans(fragment, frame, text.byte_count, &mut regions)?;
     let regions = canonical_regions(machine, regions)?;
     if !regions.iter().any(|region| {

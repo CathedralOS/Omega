@@ -1,0 +1,165 @@
+use code_and_entry_layout.omg as cel;
+
+public trait CodeAndEntryLayoutTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_canonical_regions_and_fragment_spans()
+    satisfies CodeAndEntryLayoutTests::run
+    crashes? Trap
+{
+    // Mirrors attributed_spans_preserve_gaps_and_allow_shared_overlap
+    mutable regions: [|cel|::NativeCodeRegion; 4] = [
+        |cel|::NativeCodeRegion { section_offset: 40u64, length: 3u64 },
+        |cel|::NativeCodeRegion { section_offset: 10u64, length: 2u64 },
+        |cel|::NativeCodeRegion { section_offset: 12u64, length: 4u64 },
+        |cel|::NativeCodeRegion { section_offset: 11u64, length: 3u64 }
+    ];
+    let res: |cel|::CanonicalRegionsResult = |cel|::canonical_regions(@mutable regions[..], 4u64);
+    assert_true(res.ok && res.count == 2u64);
+    assert_true(regions[0u64].section_offset == 10u64 && regions[0u64].length == 6u64);
+    assert_true(regions[1u64].section_offset == 40u64 && regions[1u64].length == 3u64);
+    assert_true(|cel|::has_entry_instruction(@regions[..], res.count, 10u64));
+    assert_true(!|cel|::has_entry_instruction(@regions[..], res.count, 16u64));
+
+    // Mirrors frame_instructions_join_final_rows_without_filling_unattributed_bytes
+    let spans: [|cel|::AttributedSpan; 6] = [
+        |cel|::AttributedSpan {
+            function_offset: 2u64,
+            section_offset: 102u64,
+            byte_count: 3u64
+        },
+        |cel|::AttributedSpan {
+            function_offset: 7u64,
+            section_offset: 107u64,
+            byte_count: 1u64
+        },
+        |cel|::AttributedSpan {
+            function_offset: 20u64,
+            section_offset: 120u64,
+            byte_count: 2u64
+        },
+        |cel|::AttributedSpan {
+            function_offset: 0u64,
+            section_offset: 100u64,
+            byte_count: 2u64
+        },
+        |cel|::AttributedSpan {
+            function_offset: 5u64,
+            section_offset: 105u64,
+            byte_count: 2u64
+        },
+        |cel|::AttributedSpan {
+            function_offset: 18u64,
+            section_offset: 118u64,
+            byte_count: 2u64
+        }
+    ];
+    mutable collected: [|cel|::NativeCodeRegion; 8];
+    let c: |cel|::CanonicalRegionsResult = |cel|::validate_and_collect_fragment_spans(100u64, 22u64, 122u64, @spans[..], @mutable collected[..]);
+    assert_true(c.ok && c.count == 6u64);
+    let canon: |cel|::CanonicalRegionsResult = |cel|::canonical_regions(@mutable collected[..], c.count);
+    assert_true(canon.ok && canon.count == 2u64);
+    assert_true(collected[0u64].section_offset == 100u64 && collected[0u64].length == 8u64);
+    assert_true(collected[1u64].section_offset == 118u64 && collected[1u64].length == 4u64);
+
+    // Coordinate mismatch rejects.
+    let bad_span: [|cel|::AttributedSpan; 1] = [|cel|::AttributedSpan { function_offset: 2u64, section_offset: 103u64, byte_count: 3u64 }];
+    assert_true(!|cel|::validate_and_collect_fragment_spans(100u64, 22u64, 122u64, @bad_span[..], @mutable collected[..]).ok);
+
+    // Overflowing span rejects.
+    mutable overflow: [|cel|::NativeCodeRegion; 1] = [|cel|::NativeCodeRegion { section_offset: |cel|::MAX_U64, length: 1u64 }];
+    assert_true(!|cel|::canonical_regions(@mutable overflow[..], 1u64).ok);
+}
+
+public machine test_entry_fixups_and_unresolved_call_fields()
+    satisfies CodeAndEntryLayoutTests::run
+    crashes? Trap
+{
+    // AArch64 hosted entry fixups: adrp x9, #0; add x9, x9, #0; bl #0
+    let arm_bytes: [u8; 12] = [
+        0x09u8,
+        0x00u8,
+        0x00u8,
+        0x90u8,
+        0x29u8,
+        0x01u8,
+        0x00u8,
+        0x91u8,
+        0x00u8,
+        0x00u8,
+        0x00u8,
+        0x94u8
+    ];
+    let arm_fixups: [|cel|::HostedFixup; 3] = [
+        |cel|::HostedFixup {
+            offset: 0u64,
+            kind: |cel|::FIXUP_AARCH64_PAGE21,
+            is_import: false,
+            import_index: 0u64
+        },
+        |cel|::HostedFixup {
+            offset: 4u64,
+            kind: |cel|::FIXUP_AARCH64_PAGEOFF12,
+            is_import: false,
+            import_index: 0u64
+        },
+        |cel|::HostedFixup {
+            offset: 8u64,
+            kind: |cel|::FIXUP_AARCH64_BRANCH26,
+            is_import: true,
+            import_index: 0u64
+        }
+    ];
+    assert_true(|cel|::validate_hosted_entry_fixups(|cel|::ARCH_AARCH64, @arm_bytes[..], @arm_fixups[..], 1u64));
+    assert_true(!|cel|::validate_hosted_entry_fixups(|cel|::ARCH_AARCH64, @arm_bytes[..], @arm_fixups[..], 0u64));
+
+    // Physical switch fixups
+    let sw_bytes: [u8; 12] = [
+        0x48u8,
+        0x89u8,
+        0x25u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0xe8u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let sw_offs: [u64; 2] = [3u64, 8u64];
+    assert_true(|cel|::validate_physical_switch_fixups(@sw_bytes[..], @sw_offs[..]));
+    let sw_overlap: [u64; 2] = [3u64, 5u64];
+    assert_true(!|cel|::validate_physical_switch_fixups(@sw_bytes[..], @sw_overlap[..]));
+
+    // Mirrors closed_call_fields_check_offsets_alignment_and_unresolved_operands
+    let x86_code: [u8; 7] = [0x90u8, 0xe8u8, 0u8, 0u8, 0u8, 0u8, 0xc3u8];
+    let x86_ok: |cel|::AdapterCallFieldResult = |cel|::unresolved_call_field(|cel|::ARCH_X86_64, @x86_code[..], 2u64);
+    assert_true(x86_ok.ok && x86_ok.kind == |cel|::ADAPTER_CALL_X86_REL32 && x86_ok.offset == 2u64);
+    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_X86_64, @x86_code[..], 0u64).ok);
+    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_X86_64, @x86_code[..], 1u64).ok);
+    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_X86_64, @x86_code[..], 3u64).ok);
+
+    let arm_code: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0x94u8];
+    let arm_ok: |cel|::AdapterCallFieldResult = |cel|::unresolved_call_field(|cel|::ARCH_AARCH64, @arm_code[..], 4u64);
+    assert_true(arm_ok.ok && arm_ok.kind == |cel|::ADAPTER_CALL_AARCH64_BRANCH26 && arm_ok.offset == 4u64);
+    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_AARCH64, @arm_code[..], 3u64).ok);
+    assert_true(!|cel|::unresolved_call_field(|cel|::ARCH_WASM32, @arm_code[..], 4u64).ok);
+}

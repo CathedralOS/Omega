@@ -4,8 +4,8 @@ use crate::{EncodedForm, RelocationKind, sealed::EncodedFormSealed};
 use diagnostics::Diagnostic;
 use encoded_body::entries::{EncodedHostedProgramEntry, EncodedPhysicalEntry};
 use machine_code::hosted_entry::{EntryFixupKind, EntrySymbol};
-use published_object::{HostedProgramObject, PhysicalProgramObject};
 use published_object::issuer::OBJECT_PUBLISHER;
+use published_object::{HostedProgramObject, PhysicalProgramObject};
 use target::Architecture;
 
 impl<Context> EncodedFormSealed for EncodedHostedProgramEntry<Context> {
@@ -36,6 +36,7 @@ fn publish_hosted_program<Context>(
         Diagnostic::error("hosted entry has a misaligned, overlapping or unresolved fixup field")
             .with_refusal_kind(diagnostics::NativeRefusalKind::EntryPlanningFailed)
     };
+    let mut relocations = Vec::with_capacity(entry.fixups.len());
     let mut previous_end = 0;
     for fixup in &entry.fixups {
         let end = fixup.offset.checked_add(4).ok_or_else(invalid)?;
@@ -45,15 +46,24 @@ fn publish_hosted_program<Context>(
             .and_then(|bytes| bytes.try_into().ok())
             .ok_or_else(invalid)?;
         let word = u32::from_le_bytes(field);
-        let admissible = match (entry.target.architecture, fixup.kind) {
-            (Architecture::X86_64, EntryFixupKind::X86Relative32) => word == 0,
+        let (admissible, relocation_kind) = match (entry.target.architecture, fixup.kind) {
+            (Architecture::X86_64, EntryFixupKind::X86Relative32) => {
+                (word == 0, RelocationKind::X86_64Relative32)
+            }
             (Architecture::Aarch64, kind) if fixup.offset.is_multiple_of(4) => match kind {
-                EntryFixupKind::Aarch64Branch26 => word == 0x9400_0000,
-                EntryFixupKind::Aarch64Page21 => word & !31 == 0x9000_0000,
-                EntryFixupKind::Aarch64PageOffset12 => word & !1023 == 0x9100_0000,
-                EntryFixupKind::X86Relative32 => false,
+                EntryFixupKind::Aarch64Branch26 => {
+                    (word == 0x9400_0000, RelocationKind::Aarch64Branch26)
+                }
+                EntryFixupKind::Aarch64Page21 => {
+                    (word & !31 == 0x9000_0000, RelocationKind::Aarch64Page21)
+                }
+                EntryFixupKind::Aarch64PageOffset12 => (
+                    word & !1023 == 0x9100_0000,
+                    RelocationKind::Aarch64PageOffset12,
+                ),
+                EntryFixupKind::X86Relative32 => (false, RelocationKind::X86_64Relative32),
             },
-            _ => false,
+            _ => (false, RelocationKind::X86_64Relative32),
         };
         if !admissible
             || previous_end > fixup.offset
@@ -61,18 +71,9 @@ fn publish_hosted_program<Context>(
         {
             return Err(invalid());
         }
+        relocations.push(relocation_kind);
         previous_end = end;
     }
-    let relocations = entry
-        .fixups
-        .iter()
-        .map(|field| match field.kind {
-            EntryFixupKind::X86Relative32 => RelocationKind::X86_64Relative32,
-            EntryFixupKind::Aarch64Branch26 => RelocationKind::Aarch64Branch26,
-            EntryFixupKind::Aarch64Page21 => RelocationKind::Aarch64Page21,
-            EntryFixupKind::Aarch64PageOffset12 => RelocationKind::Aarch64PageOffset12,
-        })
-        .collect();
     Ok(HostedProgramObject::issue(
         OBJECT_PUBLISHER,
         context,
