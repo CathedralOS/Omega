@@ -2,6 +2,7 @@
 // establishment, nested-resident rejection, scalar field lookup fallback,
 // field/value move guards, and enclosing-membership repair.
 
+use establishment_contracts.omg as ec;
 use field_mutations.omg as fm;
 use store_validation.omg as sv;
 use structural_establishment.omg as est;
@@ -279,4 +280,137 @@ machine test_whole_element_view_replace_and_field_type_match()
     assert_true(|sv|::validate_whole_element_view_replace(view_ok) == |sv|::STORE_VALID);
     assert_true(|sv|::validate_whole_element_view_replace(view_len_mismatch) == |sv|::STORE_MALFORMED);
     assert_true(|sv|::validate_whole_element_view_replace(view_non_empty_path) == |sv|::STORE_SKIP_VIEW_PATH);
+}
+
+machine test_vacant_local_case_roster_and_resident_referent_contracts()
+    satisfies StructuralEstablishMutateTests::run
+    crashes? Trap
+{
+    // 1. Vacant structural local qualification rules across shapes.
+    let ref_rows: [|ec|::ProjectedQualificationSummary; 2] = [
+        |ec|::ProjectedQualificationSummary { starts_with_referent: true, is_element_membership: false },
+        |ec|::ProjectedQualificationSummary { starts_with_referent: true, is_element_membership: false }
+    ];
+    let elem_rows: [|ec|::ProjectedQualificationSummary; 2] = [
+        |ec|::ProjectedQualificationSummary { starts_with_referent: false, is_element_membership: true },
+        |ec|::ProjectedQualificationSummary { starts_with_referent: false, is_element_membership: true }
+    ];
+    let mixed_rows: [|ec|::ProjectedQualificationSummary; 2] = [
+        |ec|::ProjectedQualificationSummary { starts_with_referent: true, is_element_membership: true },
+        |ec|::ProjectedQualificationSummary { starts_with_referent: false, is_element_membership: false }
+    ];
+
+    // Claims or qualification establishments always rejected.
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_RECORD, 1u64, 0u64, 0u64, @mixed_rows[..], 0u64) == |ec|::VACANT_LOCAL_INTRODUCES_CUSTODY);
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_RECORD, 0u64, 1u64, 0u64, @mixed_rows[..], 0u64) == |ec|::VACANT_LOCAL_INTRODUCES_CUSTODY);
+
+    // Record/Sum/Mixed allow both whole and arbitrary projected qualifications.
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_RECORD, 0u64, 0u64, 2u64, @mixed_rows[..], 2u64) == |ec|::VACANT_LOCAL_OK);
+    // Reference allows only Referent-prefixed projected rows and no whole qualifications.
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_REFERENCE, 0u64, 0u64, 0u64, @ref_rows[..], 2u64) == |ec|::VACANT_LOCAL_OK);
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_REFERENCE, 0u64, 0u64, 1u64, @ref_rows[..], 2u64) == |ec|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_REFERENCE, 0u64, 0u64, 0u64, @mixed_rows[..], 2u64) == |ec|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    // FixedArray / ElementView allow only element memberships and no whole qualifications.
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_FIXED_ARRAY, 0u64, 0u64, 0u64, @elem_rows[..], 2u64) == |ec|::VACANT_LOCAL_OK);
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_ELEMENT_VIEW, 0u64, 0u64, 0u64, @mixed_rows[..], 2u64) == |ec|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+    // Borrowed byte view allows whole qualifications, no projected qualifications.
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_BORROWED_BYTE_VIEW, 0u64, 0u64, 1u64, @mixed_rows[..], 0u64) == |ec|::VACANT_LOCAL_OK);
+    assert_true(|ec|::validate_vacant_structural_local_contract(|ec|::SHAPE_BORROWED_BYTE_VIEW, 0u64, 0u64, 1u64, @elem_rows[..], 1u64) == |ec|::VACANT_LOCAL_INVALID_QUALIFICATIONS);
+
+    // 2. Zero-allocation chained case constructor roster matching.
+    let common_fields: [|ec|::CaseFieldSpec; 2] = [
+        |ec|::CaseFieldSpec {
+            field_id: 10u64,
+            is_erased_type: false,
+            is_erased_relevance: false
+        },
+        |ec|::CaseFieldSpec {
+            field_id: 11u64,
+            is_erased_type: true,
+            is_erased_relevance: true
+        }
+    ];
+    let payload_fields: [|ec|::CaseFieldSpec; 3] = [
+        |ec|::CaseFieldSpec {
+            field_id: 20u64,
+            is_erased_type: true,
+            is_erased_relevance: true
+        },
+        |ec|::CaseFieldSpec {
+            field_id: 21u64,
+            is_erased_type: false,
+            is_erased_relevance: false
+        },
+        |ec|::CaseFieldSpec {
+            field_id: 22u64,
+            is_erased_type: false,
+            is_erased_relevance: false
+        }
+    ];
+    let good_inits: [u64; 3] = [10u64, 21u64, 22u64];
+    let bad_field_inits: [u64; 3] = [10u64, 99u64, 22u64];
+    let short_inits: [u64; 2] = [10u64, 21u64];
+    assert_true(|ec|::validate_case_constructor_roster(@common_fields[..], 2u64, @payload_fields[..], 3u64, @good_inits[..], 3u64) == |ec|::ROSTER_OK);
+    assert_true(|ec|::validate_case_constructor_roster(@common_fields[..], 2u64, @payload_fields[..], 3u64, @bad_field_inits[..], 3u64) == |ec|::ROSTER_FIELD_MISMATCH);
+    assert_true(|ec|::validate_case_constructor_roster(@common_fields[..], 2u64, @payload_fields[..], 3u64, @short_inits[..], 2u64) == |ec|::ROSTER_LENGTH_MISMATCH);
+
+    let erased_rel_payload: [|ec|::CaseFieldSpec; 1] = [|ec|::CaseFieldSpec { field_id: 21u64, is_erased_type: false, is_erased_relevance: true }];
+    assert_true(|ec|::validate_case_constructor_roster(@common_fields[..], 2u64, @erased_rel_payload[..], 1u64, @short_inits[..], 2u64) == |ec|::ROSTER_ERASED_RELEVANCE);
+
+    // 3. Resident host referent contract & sorted reference path set validation.
+    let sorted_paths: [u64; 3] = [10u64, 25u64, 40u64];
+    let unsorted_paths: [u64; 3] = [10u64, 40u64, 25u64];
+    let mismatched_paths: [u64; 3] = [10u64, 26u64, 40u64];
+    assert_true(|ec|::validate_resident_host_referent_contract(
+        0u64,
+        |ec|::ACCESS_SHARED_BORROW,
+        false,
+        false,
+        @sorted_paths[..],
+        3u64,
+        @sorted_paths[..],
+        3u64,
+        @sorted_paths[..],
+        3u64
+    ) == |ec|::RESIDENT_OK);
+    assert_true(|ec|::validate_resident_host_referent_contract(
+        1u64,
+        |ec|::ACCESS_SHARED_BORROW,
+        false,
+        false,
+        @sorted_paths[..],
+        3u64,
+        @sorted_paths[..],
+        3u64,
+        @sorted_paths[..],
+        3u64
+    ) == |ec|::RESIDENT_INVALID_HEADER);
+    assert_true(|ec|::validate_resident_host_referent_contract(
+        0u64,
+        |ec|::ACCESS_MUTABLE_BORROW,
+        false,
+        false,
+        @sorted_paths[..],
+        3u64,
+        @unsorted_paths[..],
+        3u64,
+        @sorted_paths[..],
+        3u64
+    ) == |ec|::RESIDENT_UNSORTED_SCALARS);
+    assert_true(|ec|::validate_resident_host_referent_contract(
+        0u64,
+        |ec|::ACCESS_MUTABLE_BORROW,
+        false,
+        false,
+        @sorted_paths[..],
+        3u64,
+        @sorted_paths[..],
+        3u64,
+        @mismatched_paths[..],
+        3u64
+    ) == |ec|::RESIDENT_PATH_MISMATCH);
+
+    assert_true(|ec|::validate_sorted_reference_path_set(@sorted_paths[..], 3u64, @sorted_paths[..], 3u64));
+    assert_true(!|ec|::validate_sorted_reference_path_set(@sorted_paths[..], 3u64, @mismatched_paths[..], 3u64));
+    assert_true(!|ec|::validate_sorted_reference_path_set(@sorted_paths[..], 3u64, @unsorted_paths[..], 3u64));
 }

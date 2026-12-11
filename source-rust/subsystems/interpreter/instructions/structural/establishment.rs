@@ -157,12 +157,31 @@ impl TerminalExecution<'_> {
         }
         let mut declared = Vec::new();
         self.referent_reference_paths(referent, &mut Vec::new(), &mut declared)?;
-        if declared.len() != supply.references.len()
-            || !declared
+        if declared.len() != supply.references.len() {
+            return Err(malformed());
+        }
+        if declared.len() <= 8 {
+            if !declared
                 .iter()
                 .all(|path| supply.references.iter().any(|(offered, _)| offered == path))
-        {
-            return Err(malformed());
+            {
+                return Err(malformed());
+            }
+        } else {
+            declared.sort_unstable();
+            let mut offered_paths: Vec<&[CanonicalStructuralPathSegment]> = supply
+                .references
+                .iter()
+                .map(|(offered, _)| offered.as_slice())
+                .collect();
+            offered_paths.sort_unstable();
+            if declared
+                .iter()
+                .zip(offered_paths)
+                .any(|(expected, offered)| expected.as_slice() != offered)
+            {
+                return Err(malformed());
+            }
         }
         let view = TerminalStructuralValue {
             opaque_identity: self.local_structural_identities.allocate()?,
@@ -396,24 +415,23 @@ impl TerminalExecution<'_> {
         let Some(selected) = find_structural_case(cases, result_case) else {
             return Err(malformed());
         };
-        let roster = common
+        let common_active = common
             .iter()
-            .filter(|field| !matches!(field.field_type, StructuralFieldType::Erased { .. }))
-            .map(|declaration| (declaration, StructuralFieldNamespace::Member))
-            .chain(
-                selected
-                    .fields
-                    .iter()
-                    .filter(|field| {
-                        !(field.relevance.is_erased()
-                            && matches!(field.field_type, StructuralFieldType::Erased { .. }))
-                    })
-                    .map(|declaration| (declaration, StructuralFieldNamespace::CasePayload)),
-            )
-            .collect::<Vec<_>>();
-        if roster.len() != fields.len() {
+            .filter(|field| !matches!(field.field_type, StructuralFieldType::Erased { .. }));
+        let payload_active = selected.fields.iter().filter(|field| {
+            !(field.relevance.is_erased()
+                && matches!(field.field_type, StructuralFieldType::Erased { .. }))
+        });
+        let roster_len = common_active.clone().count() + payload_active.clone().count();
+        if roster_len != fields.len() {
             return Err(malformed());
         }
+        let roster = common_active
+            .map(|declaration| (declaration, StructuralFieldNamespace::Member))
+            .chain(
+                payload_active
+                    .map(|declaration| (declaration, StructuralFieldNamespace::CasePayload)),
+            );
         let mut value = TerminalStructuralValue::minted(
             self.local_structural_identities.allocate()?,
             result.structural_type,
@@ -424,7 +442,7 @@ impl TerminalExecution<'_> {
         let mut consumed = Vec::new();
         let mut frontier = self.live_affine_frontier.clone();
         let mut claim_operands = Vec::new();
-        for ((declaration, namespace), binding) in roster.into_iter().zip(fields) {
+        for ((declaration, namespace), binding) in roster.zip(fields) {
             if binding.field != declaration.id || declaration.relevance.is_erased() {
                 return Err(malformed());
             }
@@ -743,11 +761,16 @@ impl TerminalExecution<'_> {
     ) -> Result<Option<&mut crate::storage::scalar_storage::ScalarCell>, TerminalInterpretError>
     {
         if !self.structural_primitive_storage.contains_key(home) {
-            let Some(cell) = self.primitive_cell(home)? else {
+            let Some(scalar) = self
+                .array_initialization
+                .zero_primitive(&self.structural_types(), home)?
+            else {
                 return Ok(None);
             };
-            self.structural_primitive_storage
-                .insert_cell(home.clone(), cell)?;
+            self.structural_primitive_storage.insert_cell(
+                home.clone(),
+                crate::storage::scalar_storage::ScalarCell::Local(scalar),
+            )?;
         }
         Ok(self.structural_primitive_storage.get_mut(home))
     }
@@ -832,11 +855,19 @@ impl TerminalExecution<'_> {
     {
         self.materialize_zeroed_overlay(field)?;
         if !self.structural_scalar_fields.contains_key(field) {
-            let Some(cell) = self.scalar_field_cell(field)? else {
+            let Some(scalar) = self.array_initialization.zero_element_field(
+                &self.structural_types(),
+                &self.structural_cases,
+                field,
+            )?
+            else {
                 return Ok(None);
             };
-            self.structural_scalar_fields
-                .insert_cell(field.clone(), cell)?;
+            let value = TerminalScalarValue::zero(scalar).ok_or(malformed())?;
+            self.structural_scalar_fields.insert_cell(
+                field.clone(),
+                crate::storage::scalar_storage::ScalarCell::Local(value),
+            )?;
         }
         Ok(self.structural_scalar_fields.get_mut(field))
     }
@@ -1037,11 +1068,17 @@ impl TerminalExecution<'_> {
     ) -> Result<OperationFlow, TerminalInterpretError> {
         dispatched_operation!(operation => EstablishStructuralLocal {});
         let result = operation.result.structural().ok_or(malformed())?;
-        terminal_semantics::validate_vacant_structural_local(
-            self.structural_types().values(),
-            result,
-        )
-        .map_err(|reason| TerminalInterpretError::VerifiedOperationContractInvalid { reason })?;
+        let declaration = self
+            .structural_declaration(result.structural_type)
+            .map_err(
+                |_| TerminalInterpretError::VerifiedOperationContractInvalid {
+                    reason: "structural local has no declared storage type",
+                },
+            )?;
+        terminal_semantics::validate_vacant_structural_local_declaration(declaration, result)
+            .map_err(
+                |reason| TerminalInterpretError::VerifiedOperationContractInvalid { reason },
+            )?;
         if self.result_place_in_use(result.place) {
             return Err(malformed());
         }
