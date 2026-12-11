@@ -22,14 +22,12 @@ impl<'t> Program<'t> {
                 self.required_machine(id, implementation, "generic witness implementation")?;
             self.scope = self.generic_scope(id, machine)?;
             self.retain_rigid_scope();
-            std::sync::Arc::make_mut(&mut self.source_scope)
-                .rigid_parameters
-                .extend(
-                    self.typed
-                        .machine_type_parameters(machine)
-                        .iter()
-                        .map(|parameter| parameter.symbol),
-                );
+            let machine_params = self.typed.machine_type_parameters(machine);
+            if !machine_params.is_empty() {
+                std::sync::Arc::make_mut(&mut self.source_scope)
+                    .rigid_parameters
+                    .extend(machine_params.iter().map(|parameter| parameter.symbol));
+            }
         }
         let refined = self.typed.refined_witness_header(requirement);
         let requirement = refined.map_or(requirement, |(template, _)| template);
@@ -77,14 +75,16 @@ impl<'t> Program<'t> {
                 .ok_or_else(|| foreign(id, "witness needs its exact closed trait application"))?;
             source = WitnessRequirement::Selected;
         }
-        if expected.is_some_and(|signature| {
-            signature.symbol != requirement
-                && self
-                    .typed
-                    .closed_requirement_application(signature.symbol)
-                    .map_or(signature.symbol, |application| application.template)
-                    != requirement
-        }) {
+        if source != WitnessRequirement::Selected
+            && expected.is_some_and(|signature| {
+                signature.symbol != requirement
+                    && self
+                        .typed
+                        .closed_requirement_application(signature.symbol)
+                        .map_or(signature.symbol, |application| application.template)
+                        != requirement
+            })
+        {
             return Err(foreign(
                 id,
                 "selected witness names another public declaration",
@@ -169,36 +169,39 @@ impl<'t> Program<'t> {
                         },
                     )
                 })?;
-            // Check 1-to-1 lifetime renaming in both directions before comparing
-            // the rest of the contract, since the two headers may pick different
-            // names for the same lifetime parameters.
-            let mut expected_free = self.closed_requirement_lifetimes(expected_source.symbol);
-            for identity in self.signature_parameter_lifetimes(&expected) {
-                if !expected_free.contains(&identity) {
-                    expected_free.push(identity);
+            if expected != signature {
+                // Check 1-to-1 lifetime renaming in both directions before comparing
+                // the rest of the contract, since the two headers may pick different
+                // names for the same lifetime parameters.
+                let mut expected_free = self.closed_requirement_lifetimes(expected_source.symbol);
+                for identity in self.signature_parameter_lifetimes(&expected) {
+                    if !expected_free.contains(&identity) {
+                        expected_free.push(identity);
+                    }
                 }
-            }
-            let mut declared_free = self.closed_requirement_lifetimes(declared.symbol);
-            if let Some(conformance) = self.witness_conformance {
-                for identity in self.machine_lifetimes(conformance) {
+                let mut declared_free = self.closed_requirement_lifetimes(declared.symbol);
+                if let Some(conformance) = self.witness_conformance {
+                    for identity in self.machine_lifetimes(conformance) {
+                        if !declared_free.contains(&identity) {
+                            declared_free.push(identity);
+                        }
+                    }
+                }
+                for identity in self.signature_parameter_lifetimes(&signature) {
                     if !declared_free.contains(&identity) {
                         declared_free.push(identity);
                     }
                 }
-            }
-            for identity in self.signature_parameter_lifetimes(&signature) {
-                if !declared_free.contains(&identity) {
-                    declared_free.push(identity);
-                }
-            }
-            if expected != signature
-                && self.same_signature_with_free(id, &signature, &expected, &expected_free)?
-                && self.same_signature_with_free(id, &expected, &signature, &declared_free)?
-            {
-                expected.parameters.clone_from(&signature.parameters);
-                expected.result = signature.result;
-                for (selected, witnessed) in expected.borrowed.iter_mut().zip(&signature.borrowed) {
-                    selected.regions = witnessed.regions;
+                if self.same_signature_with_free(id, &signature, &expected, &expected_free)?
+                    && self.same_signature_with_free(id, &expected, &signature, &declared_free)?
+                {
+                    expected.parameters.clone_from(&signature.parameters);
+                    expected.result = signature.result;
+                    for (selected, witnessed) in
+                        expected.borrowed.iter_mut().zip(&signature.borrowed)
+                    {
+                        selected.regions = witnessed.regions;
+                    }
                 }
             }
             if expected != signature {
@@ -268,24 +271,27 @@ impl<'t> Program<'t> {
                 .flatten()
                 .chain(parameters.iter()),
         );
-        std::sync::Arc::make_mut(&mut self.source_scope)
-            .rigid_parameters
-            .extend(
+        let owner_has_params = owner_parameters.is_some_and(|params| !params.is_empty());
+        if owner_has_params || !parameters.is_empty() {
+            std::sync::Arc::make_mut(&mut self.source_scope)
+                .rigid_parameters
+                .extend(
+                    owner_parameters
+                        .into_iter()
+                        .flatten()
+                        .chain(parameters.iter())
+                        .map(|parameter| parameter.symbol),
+                );
+            // The form quantifies the same binders, in the order their rigid
+            // ordinals count them, so a binder's storage names its own binder.
+            self.generic_binders.extend(
                 owner_parameters
                     .into_iter()
                     .flatten()
                     .chain(parameters.iter())
                     .map(|parameter| parameter.symbol),
             );
-        // The form quantifies the same binders, in the order their rigid
-        // ordinals count them, so a binder's storage names its own binder.
-        self.generic_binders.extend(
-            owner_parameters
-                .into_iter()
-                .flatten()
-                .chain(parameters.iter())
-                .map(|parameter| parameter.symbol),
-        );
+        }
         self.rigid_requirement_header(declared)
     }
 
@@ -347,22 +353,31 @@ impl<'t> Program<'t> {
         type_sources: Vec<(SymbolHandle, TypeReferenceHandle)>,
     ) -> Checked<MachineId> {
         let parameters = self.typed.state_signature_type_parameters(declared);
-        let binders: Vec<_> = parameters
+        let binder_count = parameters
             .iter()
             .filter(|parameter| {
                 parameter.kind == crate::source_state::data::TypeParameterKind::Type
             })
-            .map(|parameter| parameter.symbol)
-            .collect();
-        if binders.len() != types.len() {
+            .count();
+        if binder_count != types.len() {
             return Err(foreign(
                 caller,
                 "requirement application lost its type argument tuple",
             ));
         }
+        let mut new_scope = Vec::with_capacity(types.len());
+        new_scope.extend(
+            parameters
+                .iter()
+                .filter(|parameter| {
+                    parameter.kind == crate::source_state::data::TypeParameterKind::Type
+                })
+                .map(|parameter| parameter.symbol)
+                .zip(types),
+        );
         let source = self.extended_source_scope(type_sources);
         let outer_source = std::mem::replace(&mut self.source_scope, source);
-        let outer = std::mem::replace(&mut self.scope, binders.into_iter().zip(types).collect());
+        let outer = std::mem::replace(&mut self.scope, new_scope);
         let header = self.rigid_requirement_header(declared);
         self.scope = outer;
         self.source_scope = outer_source;
@@ -454,13 +469,8 @@ impl<'t> Program<'t> {
             .or(self.signature_view_owner);
         let outer_view = std::mem::replace(&mut self.signature_view_owner, view_owner);
         // Bind method arguments to the applied header's own parameter symbols.
-        let binders = self
-            .typed
-            .state_signature_type_parameters(header)
-            .iter()
-            .map(|parameter| parameter.symbol)
-            .collect::<Vec<_>>();
-        if binders.len() != types.len() {
+        let header_params = self.typed.state_signature_type_parameters(header);
+        if header_params.len() != types.len() {
             self.signature_view_owner = outer_view;
             return Err(foreign(
                 caller,
@@ -470,17 +480,16 @@ impl<'t> Program<'t> {
         let bound = !types.is_empty();
         let (outer_scope, outer_source) = if bound {
             let source = self.extended_source_scope(
-                binders
+                header_params
                     .iter()
                     .zip(type_sources)
-                    .map(|(binder, (_, reference))| (*binder, reference))
+                    .map(|(binder, (_, reference))| (binder.symbol, reference))
                     .collect(),
             );
+            let mut new_scope = Vec::with_capacity(types.len());
+            new_scope.extend(header_params.iter().map(|binder| binder.symbol).zip(types));
             (
-                Some(std::mem::replace(
-                    &mut self.scope,
-                    binders.into_iter().zip(types).collect(),
-                )),
+                Some(std::mem::replace(&mut self.scope, new_scope)),
                 Some(std::mem::replace(&mut self.source_scope, source)),
             )
         } else {

@@ -131,7 +131,9 @@ impl<'t> Program<'t> {
             // Content guarantees follow ordinary ones in the published contract.
             // Assemble their source text once from the final signature, then bind
             // every published guarantee obligation to its authored source span.
-            if let Some(signature) = self.signatures.get(id) {
+            if let Some(signature) = self.signatures.get(id)
+                && !signature.content_ensures.is_empty()
+            {
                 row.context.names.ensures.extend(
                     signature
                         .content_ensures
@@ -139,7 +141,8 @@ impl<'t> Program<'t> {
                         .map(|equation| equation.text.clone()),
                 );
             }
-            if let Some(machine) = elaboration.module.machine(id)
+            if !row.context.names.ensures.is_empty()
+                && let Some(machine) = elaboration.module.machine(id)
                 && let Some(sources) = elaboration.sources.get_mut(id)
             {
                 for (guarantee, text) in machine.ensures.iter().zip(&row.context.names.ensures) {
@@ -349,11 +352,9 @@ impl<'t> Program<'t> {
             // A mathematical machine generic over machines is read once,
             // with its parameters left open (`templates`). So is a theorem
             // over indexed data, whatever types the data is at (`families`).
-            None if self.typed.machine_by_symbol(symbol).is_some_and(|machine| {
-                self.mathematical_template(machine)
-                    || self.open_type_template(machine)
-                    || (self.mathematical && self.is_family_theorem(machine))
-            }) =>
+            None if self.mathematical_template(declared)
+                || self.open_type_template(declared)
+                || (self.mathematical && self.is_family_theorem(declared)) =>
             {
                 Reading::GenericEntry
             }
