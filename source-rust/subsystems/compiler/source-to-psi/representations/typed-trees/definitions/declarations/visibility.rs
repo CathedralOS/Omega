@@ -74,8 +74,9 @@ pub fn authored_selection_visibility(
         return declaration_visibility(program, application.template);
     }
     let mut declaration = symbol;
-    if program.symbols.get(declaration).kind == SymbolKind::State {
-        declaration = program.symbols.get(declaration).parent;
+    let entry = program.symbols.get(declaration);
+    if entry.kind == SymbolKind::State {
+        declaration = entry.parent;
     }
     if !declaration.is_valid() {
         return None;
@@ -83,7 +84,18 @@ pub fn authored_selection_visibility(
     if program.symbols.get(declaration).kind != SymbolKind::Machine {
         return declaration_visibility(program, symbol);
     }
-    let mut visited = Vec::new();
+    let Some(origin) = program.machine_instantiation(declaration).ok()? else {
+        return authored_machine_visibility(program, declaration);
+    };
+    let template = origin.template();
+    if template == declaration {
+        return authored_machine_visibility(program, declaration);
+    }
+    if !template.is_valid() || program.symbols.get(template).kind != SymbolKind::Machine {
+        return None;
+    }
+    let mut visited = vec![declaration];
+    declaration = template;
     while !visited.contains(&declaration) {
         visited.push(declaration);
         let Some(origin) = program.machine_instantiation(declaration).ok()? else {
@@ -119,72 +131,68 @@ fn authored_machine_visibility(
 
 pub fn declaration_visibility(
     program: &TypedTrees,
-    symbol: SymbolHandle,
+    mut symbol: SymbolHandle,
 ) -> Option<DeclarationVisibility> {
-    let kind = program.symbols.get(symbol).kind;
-    macro_rules! retained_visibility {
-        ($table:ident, $kind:literal) => {
-            consistent_visibility(
-                $kind,
-                program
+    loop {
+        let kind = program.symbols.get(symbol).kind;
+        macro_rules! retained_visibility {
+            ($table:ident, $kind:literal) => {
+                consistent_visibility(
+                    $kind,
+                    program
+                        .tables
+                        .$table
+                        .iter()
+                        .filter(|(_, declaration)| declaration.symbol == symbol)
+                        .map(|(_, declaration)| declaration.is_public),
+                )
+            };
+        }
+        match kind {
+            SymbolKind::Data => return retained_visibility!(data_definitions, "data"),
+            SymbolKind::MathematicalDefinition => {
+                return retained_visibility!(mathematical_definitions, "mathematical definition");
+            }
+            SymbolKind::TypeAlias => return retained_visibility!(type_aliases, "type alias"),
+            SymbolKind::Conformance => return retained_visibility!(conformances, "conformance"),
+            SymbolKind::Domain => return retained_visibility!(domain_definitions, "domain"),
+            SymbolKind::Machine => return retained_visibility!(machines, "machine"),
+            SymbolKind::Operator => return retained_visibility!(operators, "operator"),
+            SymbolKind::Measure => {
+                return program
                     .tables
-                    .$table
+                    .measures
                     .iter()
-                    .filter(|(_, declaration)| declaration.symbol == symbol)
-                    .map(|(_, declaration)| declaration.is_public),
-            )
-        };
-    }
-    let direct = match kind {
-        SymbolKind::Data => retained_visibility!(data_definitions, "data"),
-        SymbolKind::MathematicalDefinition => {
-            retained_visibility!(mathematical_definitions, "mathematical definition")
-        }
-        SymbolKind::TypeAlias => retained_visibility!(type_aliases, "type alias"),
-        SymbolKind::Conformance => retained_visibility!(conformances, "conformance"),
-        SymbolKind::Domain => retained_visibility!(domain_definitions, "domain"),
-        SymbolKind::Machine => retained_visibility!(machines, "machine"),
-        SymbolKind::Operator => retained_visibility!(operators, "operator"),
-        SymbolKind::Measure => program
-            .tables
-            .measures
-            .iter()
-            .any(|(_, declaration)| declaration.symbol == symbol)
-            .then_some(DeclarationVisibility {
-                kind: "measure",
-                is_public: false,
-            }),
-        SymbolKind::Proposition => retained_visibility!(propositions, "proposition"),
-        SymbolKind::Trait => retained_visibility!(traits, "trait"),
-        SymbolKind::Const => retained_visibility!(const_declarations, "const"),
-        SymbolKind::WireSchema => retained_visibility!(wire_schemas, "wire schema"),
-        SymbolKind::Field | SymbolKind::Variant | SymbolKind::State => None,
-        _ => return None,
-    };
-    if direct.is_some() {
-        return direct;
-    }
-
-    if matches!(
-        kind,
-        SymbolKind::Field | SymbolKind::Variant | SymbolKind::State
-    ) {
-        let mut parent = program.symbols.get(symbol).parent;
-        while parent.is_valid()
-            && matches!(
-                program.symbols.get(parent).kind,
-                SymbolKind::ConformanceParameter
-                    | SymbolKind::MachineParameter
-                    | SymbolKind::PropositionMachineParameter
-            )
-        {
-            parent = program.symbols.get(parent).parent;
-        }
-        if parent.is_valid() {
-            return declaration_visibility(program, parent);
+                    .any(|(_, declaration)| declaration.symbol == symbol)
+                    .then_some(DeclarationVisibility {
+                        kind: "measure",
+                        is_public: false,
+                    });
+            }
+            SymbolKind::Proposition => return retained_visibility!(propositions, "proposition"),
+            SymbolKind::Trait => return retained_visibility!(traits, "trait"),
+            SymbolKind::Const => return retained_visibility!(const_declarations, "const"),
+            SymbolKind::WireSchema => return retained_visibility!(wire_schemas, "wire schema"),
+            SymbolKind::Field | SymbolKind::Variant | SymbolKind::State => {
+                let mut parent = program.symbols.get(symbol).parent;
+                while parent.is_valid()
+                    && matches!(
+                        program.symbols.get(parent).kind,
+                        SymbolKind::ConformanceParameter
+                            | SymbolKind::MachineParameter
+                            | SymbolKind::PropositionMachineParameter
+                    )
+                {
+                    parent = program.symbols.get(parent).parent;
+                }
+                if !parent.is_valid() {
+                    return None;
+                }
+                symbol = parent;
+            }
+            _ => return None,
         }
     }
-    None
 }
 
 fn consistent_visibility(

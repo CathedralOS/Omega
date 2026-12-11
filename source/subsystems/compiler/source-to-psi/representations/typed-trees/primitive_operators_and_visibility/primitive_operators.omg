@@ -1,0 +1,243 @@
+/*
+    Primitive integer/float binary operator carrier rules and single-buffer
+    boundary operator requirement identity rendering (`primitive_integer.rs`,
+    `primitive_float.rs`, `satisfied_operators.rs`).
+*/
+
+public const PRIM_NONE: u8 = 0u8;
+public const PRIM_BOOL: u8 = 1u8;
+public const PRIM_U32: u8 = 2u8;
+public const PRIM_U64: u8 = 3u8;
+public const PRIM_I32: u8 = 4u8;
+public const PRIM_ADDR: u8 = 5u8;
+public const PRIM_F32: u8 = 6u8;
+public const PRIM_F64: u8 = 7u8;
+
+public const OP_ADD: u8 = 1u8;
+public const OP_SUB: u8 = 2u8;
+public const OP_MUL: u8 = 3u8;
+public const OP_DIV: u8 = 4u8;
+public const OP_MOD: u8 = 5u8;
+public const OP_SHL: u8 = 6u8;
+public const OP_SHR: u8 = 7u8;
+public const OP_BIT_AND: u8 = 8u8;
+public const OP_BIT_OR: u8 = 9u8;
+public const OP_BIT_XOR: u8 = 10u8;
+public const OP_EQ: u8 = 11u8;
+public const OP_NE: u8 = 12u8;
+public const OP_LT: u8 = 13u8;
+public const OP_LE: u8 = 14u8;
+public const OP_GT: u8 = 15u8;
+public const OP_GE: u8 = 16u8;
+
+public const FLOAT_FMT_NONE: u8 = 0u8;
+public const FLOAT_FMT_F32: u8 = 1u8;
+public const FLOAT_FMT_F64: u8 = 2u8;
+
+public data TextSpan [copy] {
+    start: u32;
+    len: u32;
+}
+
+public machine accepts_integer_literal(
+    prim: u8
+) -> bool {
+    prim == PRIM_U32 || prim == PRIM_U64 || prim == PRIM_I32 || prim == PRIM_ADDR
+}
+
+public machine builtin_integer_result_carrier(
+    operator: u8,
+    left: u8,
+    right: u8
+) -> u8 {
+    match accepts_integer_literal(left) && accepts_integer_literal(right) {
+        false -> PRIM_NONE,
+        true ->
+            match left == PRIM_ADDR || right == PRIM_ADDR {
+                true ->
+                    match operator == OP_ADD && ((left == PRIM_ADDR && right == PRIM_U64) || (left == PRIM_U64 && right == PRIM_ADDR)) {
+                        true -> PRIM_ADDR,
+                        false ->
+                            match operator == OP_SUB && left == PRIM_ADDR && right == PRIM_U64 {
+                                true -> PRIM_ADDR,
+                                false ->
+                                    match operator == OP_SUB && left == PRIM_ADDR && right == PRIM_ADDR {
+                                        true -> PRIM_U64,
+                                        false -> PRIM_NONE
+                                    }
+                            }
+                    },
+                false ->
+                    match operator == OP_SHL || operator == OP_SHR {
+                        true -> left,
+                        false ->
+                            match left == right && (operator == OP_ADD || operator == OP_SUB || operator == OP_MUL || operator == OP_DIV || operator == OP_MOD
+                                    || operator == OP_BIT_AND || operator == OP_BIT_OR || operator == OP_BIT_XOR) {
+                                true -> left,
+                                false -> PRIM_NONE
+                            }
+                    }
+            }
+    }
+}
+
+public machine integer_peer_operand_carrier(
+    operator: u8,
+    peer: u8,
+    right_operand: bool
+) -> u8 {
+    match peer == PRIM_ADDR && (operator == OP_ADD || (operator == OP_SUB && right_operand)) {
+        true -> PRIM_U64,
+        false -> peer
+    }
+}
+
+public machine float_operation_returns_boolean(
+    operator: u8
+) -> bool {
+    operator == OP_EQ || operator == OP_NE || operator == OP_LT || operator == OP_LE || operator == OP_GT || operator == OP_GE
+}
+
+public machine primitive_float_binary_format(
+    namespace_is_float: bool,
+    has_matching_spelling: bool,
+    operator: u8,
+    left_prim: u8,
+    right_prim: u8,
+    return_prim: u8
+) -> u8 {
+    let valid_op: bool = operator == OP_ADD || operator == OP_SUB || operator == OP_MUL || operator == OP_DIV || float_operation_returns_boolean(operator);
+    match namespace_is_float && has_matching_spelling && valid_op && left_prim == right_prim {
+        false -> FLOAT_FMT_NONE,
+        true -> {
+            let fmt: u8 = match left_prim == PRIM_F32 {
+                true -> FLOAT_FMT_F32,
+                false ->
+                    match left_prim == PRIM_F64 {
+                        true -> FLOAT_FMT_F64,
+                        false -> FLOAT_FMT_NONE
+                    }
+            };
+            match fmt == FLOAT_FMT_NONE {
+                true -> FLOAT_FMT_NONE,
+                false -> {
+                    let expected_result: u8 = match float_operation_returns_boolean(operator) {
+                        true -> PRIM_BOOL,
+                        false -> left_prim
+                    };
+                    match return_prim == expected_result {
+                        true -> fmt,
+                        false -> FLOAT_FMT_NONE
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_bytes_loop(
+    src: @[u8],
+    src_start: u64,
+    remaining: u64,
+    out: @mutable [u8],
+    written: u64
+) -> u64
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 || src_start >= src.length || written == out.length {
+        true -> written,
+        false -> {
+            out[written] = src[src_start];
+            copy_bytes_loop(src, src_start + 1u64, remaining - 1u64, out, written + 1u64)
+        }
+    }
+}
+
+machine push_byte(
+    out: @mutable [u8],
+    written: u64,
+    byte: u8
+) -> u64
+    requires written <= out.length
+    ensures result <= out.length
+{
+    match written < out.length {
+        true -> {
+            out[written] = byte;
+            written + 1u64
+        },
+        false -> written
+    }
+}
+
+machine write_joined_spans_loop(
+    pool: @[u8],
+    spans: @[TextSpan],
+    sep_double_colon: bool,
+    idx: u64,
+    out: @mutable [u8],
+    written: u64
+) -> u64
+    requires idx <= spans.length
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by spans.length - idx
+{
+    match idx == spans.length {
+        true -> written,
+        false -> {
+            let after_sep: u64 = match idx > 0u64 {
+                false -> written,
+                true ->
+                    match sep_double_colon {
+                        true -> push_byte(out, push_byte(out, written, 58u8), 58u8),
+                        false -> push_byte(out, written, 44u8)
+                    }
+            };
+            let span: TextSpan = spans[idx];
+            let next_w: u64 = copy_bytes_loop(pool, span.start as u64, span.len as u64, out, after_sep);
+            write_joined_spans_loop(pool, spans, sep_double_colon, idx + 1u64, out, next_w)
+        }
+    }
+}
+
+public machine write_boundary_operator_identity(
+    pool: @[u8],
+    path_spans: @[TextSpan],
+    param_spans: @[TextSpan],
+    has_return: bool,
+    return_span: TextSpan,
+    out: @mutable [u8]
+) -> u64
+    ensures result <= out.length
+{
+    // Prefix: "operator::"
+    let prefix: [u8; 10] = [
+        111u8,
+        112u8,
+        101u8,
+        114u8,
+        97u8,
+        116u8,
+        111u8,
+        114u8,
+        58u8,
+        58u8
+    ];
+    let w0: u64 = copy_bytes_loop(@prefix[..], 0u64, 10u64, out, 0u64);
+    let w1: u64 = write_joined_spans_loop(pool, path_spans, true, 0u64, out, w0);
+    let w2: u64 = push_byte(out, w1, 40u8);
+    let w3: u64 = write_joined_spans_loop(pool, param_spans, false, 0u64, out, w2);
+    // ")->"
+    let w4: u64 = push_byte(out, push_byte(out, push_byte(out, w3, 41u8), 45u8), 62u8);
+    match has_return {
+        true -> copy_bytes_loop(pool, return_span.start as u64, return_span.len as u64, out, w4),
+        false -> {
+            // "unit"
+            let unit_bytes: [u8; 4] = [117u8, 110u8, 105u8, 116u8];
+            copy_bytes_loop(@unit_bytes[..], 0u64, 4u64, out, w4)
+        }
+    }
+}

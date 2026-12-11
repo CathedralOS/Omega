@@ -1,0 +1,8 @@
+use primitive_operators_and_visibility_test.omg as pov;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_primitive_operators_and_visibility" };
+    _ = builder.tests.group::<|pov|::PrimitiveOperatorsAndVisibilityTests::run>();
+}
