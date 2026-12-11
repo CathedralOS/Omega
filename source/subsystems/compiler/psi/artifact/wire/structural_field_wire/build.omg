@@ -1,0 +1,8 @@
+use structural_field_wire_test.omg as sfwtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_structural_field_wire" };
+    _ = builder.tests.group::<|sfwtest|::StructuralFieldWireTests::run>();
+}
