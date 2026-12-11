@@ -74,6 +74,9 @@ fn invocation_target(
     {
         return Target::Service(service);
     }
+    if !declaration.is_source_backed() {
+        return Target::Unresolved;
+    }
     let plain_path = !name.is_empty()
         && name.split("::").all(|segment| {
             !segment.is_empty()
@@ -81,6 +84,9 @@ fn invocation_target(
                     .chars()
                     .all(|character| character == '_' || character.is_alphanumeric())
         });
+    if !plain_path {
+        return Target::Unresolved;
+    }
     let visible = program
         .symbols
         .lookup_top_level_by_name_and_kinds_from_source_matching(
@@ -89,10 +95,7 @@ fn invocation_target(
             span,
             |_| true,
         );
-    if declaration.is_source_backed()
-        && plain_path
-        && visible == crate::source_symbols::SymbolLookup::NotFound
-    {
+    if visible == crate::source_symbols::SymbolLookup::NotFound {
         Target::Undeclared
     } else {
         Target::Unresolved

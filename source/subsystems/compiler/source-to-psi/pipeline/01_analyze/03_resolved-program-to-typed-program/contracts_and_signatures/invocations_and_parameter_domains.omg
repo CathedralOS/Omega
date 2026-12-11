@@ -1,0 +1,219 @@
+// Stage 03 authored invocation target classification and parameter domain constraint collection.
+// Mirrors source-rust/.../03_symbol-resolved-trees-to-typed-trees/src/declarations/contracts_and_signatures/contracts/{invocations.rs,parameter_domains.rs}.
+
+public const CONTRACT_ABSENT: u32 = 4294967295u32;
+
+public const INVOCATION_TARGET_SERVICE: u32 = 0u32;
+public const INVOCATION_TARGET_APPLIED_SERVICE: u32 = 1u32;
+public const INVOCATION_TARGET_PARAMETER: u32 = 2u32;
+public const INVOCATION_TARGET_UNDECLARED: u32 = 3u32;
+public const INVOCATION_TARGET_UNRESOLVED: u32 = 4u32;
+
+public const PARAMETER_TYPE_REFERENCE: u32 = 0u32;
+public const PARAMETER_TYPE_CONSTRAINED: u32 = 1u32;
+public const PARAMETER_TYPE_LAYOUT_STORAGE: u32 = 2u32;
+public const PARAMETER_TYPE_OTHER: u32 = 3u32;
+
+public data InvocationClassificationInput [copy] {
+    is_service_reference: bool;
+    service_has_application: bool;
+    matches_parameter: bool;
+    matches_top_level_trait: bool;
+    is_source_backed: bool;
+    is_plain_path: bool;
+    any_top_level_declaration_visible: bool;
+}
+
+public data ParameterDomainTypeNode [copy] {
+    node_kind: u32;
+    inner_type_node: u32;
+    constraint_start: u32;
+    constraint_count: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine is_identifier_byte(
+    byte_value: u8
+) -> bool {
+    let is_underscore: bool = byte_value == 95u8;
+    let is_digit: bool = byte_value >= 48u8 && byte_value <= 57u8;
+    let is_upper: bool = byte_value >= 65u8 && byte_value <= 90u8;
+    let is_lower: bool = byte_value >= 97u8 && byte_value <= 122u8;
+    is_underscore || is_digit || is_upper || is_lower
+}
+
+// Verify that `path_bytes` is a non-empty `::`-delimited sequence of non-empty
+// identifier segments (rejecting field paths such as `state.handler` or empty segments).
+public machine is_plain_qualified_identifier_path(
+    path_bytes: @[u8]
+) -> bool
+    terminates?
+{
+    transition path_bytes.length == 0u64 {
+        true -> false,
+        false -> scan_path(path_bytes, 0u64, 0u32)
+    }
+
+    machine scan_path(
+        path_bytes: @[u8],
+        byte_index: u64,
+        segment_length: u32
+    ) -> bool
+        terminates?
+    {
+        transition byte_index >= path_bytes.length {
+            true -> {
+                segment_length > 0u32
+            },
+            false -> {
+                let current_byte: u8 = path_bytes[byte_index];
+                match is_identifier_byte(current_byte) {
+                    true -> scan_path(path_bytes, byte_index +% 1u64, segment_length +% 1u32),
+                    false ->
+                        match current_byte == 58u8 && segment_length > 0u32 {
+                            false -> false,
+                            true -> {
+                                let next_index: u64 = byte_index +% 1u64;
+                                transition next_index >= path_bytes.length {
+                                    true -> false,
+                                    false ->
+                                        match path_bytes[next_index] == 58u8 {
+                                            true -> scan_path(path_bytes, next_index +% 1u64, 0u32),
+                                            false -> false
+                                        }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Classify an authored `invokes` target, short-circuiting the top-level
+// declaration lookup whenever the name is not a source-backed plain path.
+public machine classify_invocation_target(
+    input: InvocationClassificationInput
+) -> u32 {
+    match input.is_service_reference {
+        true ->
+            match input.service_has_application {
+                true -> INVOCATION_TARGET_APPLIED_SERVICE,
+                false -> INVOCATION_TARGET_SERVICE
+            },
+        false ->
+            match input.matches_parameter {
+                true -> INVOCATION_TARGET_PARAMETER,
+                false ->
+                    match input.matches_top_level_trait {
+                        true -> INVOCATION_TARGET_SERVICE,
+                        false ->
+                            match input.is_source_backed && input.is_plain_path {
+                                false -> INVOCATION_TARGET_UNRESOLVED,
+                                true ->
+                                    match input.any_top_level_declaration_visible {
+                                        true -> INVOCATION_TARGET_UNRESOLVED,
+                                        false -> INVOCATION_TARGET_UNDECLARED
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Peel Reference, Constrained, and LayoutStorage layers to collect all domain
+// constraint symbols attached to a state parameter type.
+public machine collect_parameter_domain_constraints(
+    type_nodes: @[ParameterDomainTypeNode],
+    constraint_domain_symbols: @[u32],
+    root_type_node: u32,
+    output_domain_symbols: @mutable [u32]
+) -> u32
+    terminates?
+{
+    let total: u64 = peel_parameter_type(type_nodes, constraint_domain_symbols, root_type_node, output_domain_symbols, 0u64, 32u32);
+    clamp_u64_to_u32(total)
+
+    machine append_constraints(
+        constraint_domain_symbols: @[u32],
+        offset: u64,
+        remaining: u64,
+        output_domain_symbols: @mutable [u32],
+        output_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition remaining == 0u64 || offset >= constraint_domain_symbols.length || output_count >= output_domain_symbols.length {
+            true -> output_count,
+            false -> {
+                output_domain_symbols[output_count] = constraint_domain_symbols[offset];
+                append_constraints(constraint_domain_symbols, offset +% 1u64, remaining - 1u64, output_domain_symbols, output_count +% 1u64)
+            }
+        }
+    }
+
+    machine peel_parameter_type(
+        type_nodes: @[ParameterDomainTypeNode],
+        constraint_domain_symbols: @[u32],
+        current_type_node: u32,
+        output_domain_symbols: @mutable [u32],
+        output_count: u64,
+        remaining_steps: u32
+    ) -> u64
+        terminates?
+    {
+        let slot: u64 = current_type_node as u64;
+        transition remaining_steps == 0u32 || slot >= type_nodes.length {
+            true -> output_count,
+            false -> {
+                let node: ParameterDomainTypeNode = type_nodes[slot];
+                match node.node_kind {
+                    0u32 ->
+                        peel_parameter_type(
+                            type_nodes,
+                            constraint_domain_symbols,
+                            node.inner_type_node,
+                            output_domain_symbols,
+                            output_count,
+                            remaining_steps - 1u32
+                        ),
+                    1u32 -> {
+                        let next_count: u64 = append_constraints(
+                            constraint_domain_symbols,
+                            node.constraint_start as u64,
+                            node.constraint_count as u64,
+                            output_domain_symbols,
+                            output_count
+                        );
+                        peel_parameter_type(
+                            type_nodes,
+                            constraint_domain_symbols,
+                            node.inner_type_node,
+                            output_domain_symbols,
+                            next_count,
+                            remaining_steps - 1u32
+                        )
+                    },
+                    2u32 ->
+                        peel_parameter_type(
+                            type_nodes,
+                            constraint_domain_symbols,
+                            node.inner_type_node,
+                            output_domain_symbols,
+                            output_count,
+                            remaining_steps - 1u32
+                        ),
+                    _ -> output_count
+                }
+            }
+        }
+    }
+}
