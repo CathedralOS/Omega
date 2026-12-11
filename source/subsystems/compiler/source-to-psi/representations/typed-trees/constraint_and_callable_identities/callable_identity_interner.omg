@@ -1,0 +1,179 @@
+/*
+    Callable identity record interning with cache-hit fast path (deferring
+    text formatting until miss) and requirement schema parameter header
+    encoding (`callable_identity.rs`).
+*/
+
+public const INVALID_CALLABLE_ID: u32 = 0u32;
+
+public const PARAM_KIND_TYPE: u8 = 1u8;
+public const PARAM_KIND_CONST: u8 = 2u8;
+public const PARAM_KIND_VALUE: u8 = 3u8;
+public const PARAM_KIND_MACHINE: u8 = 4u8;
+
+public const MULT_UNRESTRICTED: u8 = 1u8;
+public const MULT_AFFINE: u8 = 2u8;
+public const MULT_LINEAR: u8 = 3u8;
+
+public data CallableSlotRow [copy] {
+    path_id: u32;
+    params_id: u32;
+    dispatch_id: u32;
+    text_rendered: bool;
+}
+
+public data InternCallableResult [copy] {
+    id: u32;
+    new_len: u64;
+    cache_hit: bool;
+}
+
+public data RequirementParamSpec [copy] {
+    kind: u8;
+    multiplicity: u8;
+    carrier_len: u32;
+}
+
+machine find_callable_slot_loop(
+    records: @[CallableSlotRow],
+    len: u64,
+    path_id: u32,
+    params_id: u32,
+    dispatch_id: u32,
+    idx: u64
+) -> u32
+    requires len <= records.length
+    requires records.length < 4294967295u64
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> INVALID_CALLABLE_ID,
+        true -> {
+            let row: CallableSlotRow = records[idx];
+            match row.path_id == path_id && row.params_id == params_id && row.dispatch_id == dispatch_id {
+                true -> (idx as u32) + 1u32,
+                false -> find_callable_slot_loop(records, len, path_id, params_id, dispatch_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+/*
+    Intern `(path_id, params_id, dispatch_id)` into `records`, returning the
+    existing 1-based `CallableIdentityId` without rendering text on a cache hit
+    (`CallableIdentityTable::intern`).
+*/
+public machine intern_callable_record(
+    records: @mutable [CallableSlotRow],
+    len: u64,
+    path_id: u32,
+    params_id: u32,
+    dispatch_id: u32
+) -> InternCallableResult
+    requires len <= records.length
+    requires records.length < 4294967295u64
+    ensures result.new_len <= records.length
+{
+    let existing: u32 = find_callable_slot_loop(records, len, path_id, params_id, dispatch_id, 0u64);
+    match existing != INVALID_CALLABLE_ID {
+        true -> InternCallableResult { id: existing, new_len: len, cache_hit: true },
+        false ->
+            match len < records.length {
+                false -> InternCallableResult { id: INVALID_CALLABLE_ID, new_len: len, cache_hit: false },
+                true -> {
+                    records[len] = CallableSlotRow {
+                        path_id: path_id,
+                        params_id: params_id,
+                        dispatch_id: dispatch_id,
+                        text_rendered: true
+                    };
+                    InternCallableResult {
+                        id: (len as u32) + 1u32,
+                        new_len: len + 1u64,
+                        cache_hit: false
+                    }
+                }
+            }
+    }
+}
+
+/*
+    Check whether a requirement parameter list needs `$T<ordinal>` higher-order
+    binder labels (`requirement_schema_definition` lazy binder check).
+*/
+machine needs_machine_binders_loop(
+    params: @[RequirementParamSpec],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= params.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match params[idx].kind == PARAM_KIND_MACHINE {
+                true -> true,
+                false -> needs_machine_binders_loop(params, len, idx + 1u64)
+            }
+    }
+}
+
+public machine requirement_needs_machine_binders(
+    params: @[RequirementParamSpec],
+    len: u64
+) -> bool
+    requires len <= params.length
+{
+    needs_machine_binders_loop(params, len, 0u64)
+}
+
+/*
+    Encode requirement parameter descriptors (`[kind, multiplicity, 0, carrier_len_le_u32]`)
+    into a flat byte buffer (`TypedTrees::requirement_schema_definition`).
+*/
+machine encode_param_headers_loop(
+    params: @[RequirementParamSpec],
+    len: u64,
+    idx: u64,
+    out: @mutable [u8],
+    pos: u64
+) -> u64
+    requires len <= params.length
+    requires idx <= len
+    requires pos <= out.length
+    ensures result <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> pos,
+        true ->
+            match out.length >= 7u64 && pos <= out.length - 7u64 {
+                false -> pos,
+                true -> {
+                    let p: RequirementParamSpec = params[idx];
+                    out[pos] = p.kind;
+                    out[pos + 1u64] = p.multiplicity;
+                    out[pos + 2u64] = 0u8;
+                    out[pos + 3u64] = (p.carrier_len & 255u32) as u8;
+                    out[pos + 4u64] = ((p.carrier_len >> 8u32) & 255u32) as u8;
+                    out[pos + 5u64] = ((p.carrier_len >> 16u32) & 255u32) as u8;
+                    out[pos + 6u64] = ((p.carrier_len >> 24u32) & 255u32) as u8;
+                    encode_param_headers_loop(params, len, idx + 1u64, out, pos + 7u64)
+                }
+            }
+    }
+}
+
+public machine encode_requirement_param_headers(
+    params: @[RequirementParamSpec],
+    len: u64,
+    out: @mutable [u8]
+) -> u64
+    requires len <= params.length
+    ensures result <= out.length
+{
+    encode_param_headers_loop(params, len, 0u64, out, 0u64)
+}

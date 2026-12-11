@@ -1,0 +1,145 @@
+use callable_identity_interner.omg as cii;
+use constraint_normalization.omg as cn;
+
+public trait ConstraintAndCallableIdentitiesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_constrained_type_flattening_and_extent_verification()
+    satisfies ConstraintAndCallableIdentitiesTests::run
+    crashes? Trap
+{
+    // Nested Constrained layers:
+    // 0: base type (OTHER)
+    // 1: Constrained(base=0, constraints=[0..2])  (innermost)
+    // 2: Constrained(base=1, constraints=[2..3])  (outermost)
+    let types: [|cn|::TypeLayerRow; 3] = [
+        |cn|::TypeLayerRow {
+            kind: |cn|::TYPE_OTHER,
+            base_type: 0u32,
+            constraint_start: 0u32,
+            constraint_len: 0u32
+        },
+        |cn|::TypeLayerRow {
+            kind: |cn|::TYPE_CONSTRAINED,
+            base_type: 0u32,
+            constraint_start: 0u32,
+            constraint_len: 2u32
+        },
+        |cn|::TypeLayerRow {
+            kind: |cn|::TYPE_CONSTRAINED,
+            base_type: 1u32,
+            constraint_start: 2u32,
+            constraint_len: 1u32
+        }
+    ];
+    let pool: [|cn|::ConstraintRow; 3] = [
+        |cn|::ConstraintRow { kind: |cn|::CONSTRAINT_ARITHMETIC, id: 10u32 },
+        |cn|::ConstraintRow { kind: |cn|::CONSTRAINT_DECLARED_DOMAIN, id: 20u32 },
+        |cn|::ConstraintRow { kind: |cn|::CONSTRAINT_NAMED, id: 30u32 }
+    ];
+    mutable layers: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
+    let empty_c: |cn|::ConstraintRow = |cn|::ConstraintRow { kind: 0u8, id: 0u32 };
+    mutable out: [|cn|::ConstraintRow; 4] = [empty_c, empty_c, empty_c, empty_c];
+
+    let flat: |cn|::FlattenedConstrainedResult = |cn|::flatten_constrained_base(@types[..], @pool[..], 2u32, @mutable layers[..], @mutable out[..]);
+    require_true(flat.base_type == 0u32);
+    require_true(flat.constraint_count == 3u64);
+    // Innermost-to-outermost order: 10, 20, then 30.
+    require_true(out[0u64].id == 10u32);
+    require_true(out[1u64].id == 20u32);
+    require_true(out[2u64].id == 30u32);
+    require_true(|cn|::constraint_less_than(out[0u64], out[1u64]));
+    require_true(|cn|::constraint_less_than(out[1u64], out[2u64]));
+
+    // Formation-source array extent verification.
+    let ok_lit: |cn|::ArrayExtentCheck = |cn|::verify_formation_array_literal(true, 16u64, true, true, true);
+    require_true(ok_lit.form == |cn|::LENGTH_EXPRESSION && ok_lit.value == 16u64);
+
+    let bad_lit: |cn|::ArrayExtentCheck = |cn|::verify_formation_array_literal(true, 16u64, true, true, false);
+    require_true(bad_lit.form == |cn|::LENGTH_REJECTED);
+
+    let plain_lit: |cn|::ArrayExtentCheck = |cn|::verify_formation_array_literal(false, 8u64, false, false, false);
+    require_true(plain_lit.form == |cn|::LENGTH_LITERAL && plain_lit.value == 8u64);
+}
+
+public machine test_callable_interner_and_schema_headers()
+    satisfies ConstraintAndCallableIdentitiesTests::run
+    crashes? Trap
+{
+    let empty_rec: |cii|::CallableSlotRow = |cii|::CallableSlotRow {
+        path_id: 0u32,
+        params_id: 0u32,
+        dispatch_id: 0u32,
+        text_rendered: false
+    };
+    mutable records: [|cii|::CallableSlotRow; 4] = [empty_rec, empty_rec, empty_rec, empty_rec];
+
+    // First insert misses cache and renders text.
+    let r1: |cii|::InternCallableResult = |cii|::intern_callable_record(@mutable records[..], 0u64, 100u32, 200u32, 300u32);
+    require_true(r1.id == 1u32 && r1.new_len == 1u64 && !r1.cache_hit);
+
+    // Repeat insert hits cache without adding a record.
+    let r2: |cii|::InternCallableResult = |cii|::intern_callable_record(@mutable records[..], r1.new_len, 100u32, 200u32, 300u32);
+    require_true(r2.id == 1u32 && r2.new_len == 1u64 && r2.cache_hit);
+
+    // Distinct dispatch id inserts record #2.
+    let r3: |cii|::InternCallableResult = |cii|::intern_callable_record(@mutable records[..], r2.new_len, 100u32, 200u32, 301u32);
+    require_true(r3.id == 2u32 && r3.new_len == 2u64 && !r3.cache_hit);
+
+    // Lazy machine-binder detection & schema header encoding.
+    let plain_params: [|cii|::RequirementParamSpec; 2] = [
+        |cii|::RequirementParamSpec {
+            kind: |cii|::PARAM_KIND_TYPE,
+            multiplicity: |cii|::MULT_UNRESTRICTED,
+            carrier_len: 0u32
+        },
+        |cii|::RequirementParamSpec {
+            kind: |cii|::PARAM_KIND_CONST,
+            multiplicity: |cii|::MULT_AFFINE,
+            carrier_len: 258u32
+        }
+    ];
+    require_true(!|cii|::requirement_needs_machine_binders(@plain_params[..], 2u64));
+
+    mutable buf: [u8; 16] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let written: u64 = |cii|::encode_requirement_param_headers(@plain_params[..], 2u64, @mutable buf[..]);
+    require_true(written == 14u64);
+    require_true(buf[0u64] == |cii|::PARAM_KIND_TYPE && buf[1u64] == |cii|::MULT_UNRESTRICTED);
+    // Second param: kind=CONST(2), mult=AFFINE(2), pad=0, carrier_len=258 (0x02, 0x01, 0, 0)
+    require_true(buf[7u64] == |cii|::PARAM_KIND_CONST && buf[8u64] == |cii|::MULT_AFFINE);
+    require_true(buf[10u64] == 2u8 && buf[11u64] == 1u8 && buf[12u64] == 0u8 && buf[13u64] == 0u8);
+}

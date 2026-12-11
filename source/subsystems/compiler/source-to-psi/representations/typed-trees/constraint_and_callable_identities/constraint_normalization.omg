@@ -1,0 +1,198 @@
+/*
+    Iterative `Constrained` type peeling, constraint ordering preservation
+    (innermost-to-outermost), canonical constraint classification, and array
+    length form selection (`constraint_identity.rs`).
+*/
+
+public const TYPE_OTHER: u8 = 0u8;
+public const TYPE_CONSTRAINED: u8 = 1u8;
+
+public const CONSTRAINT_ARITHMETIC: u8 = 0u8;
+public const CONSTRAINT_COMPILER_DOMAIN: u8 = 1u8;
+public const CONSTRAINT_DECLARED_DOMAIN: u8 = 2u8;
+public const CONSTRAINT_NAMED: u8 = 3u8;
+
+public const LENGTH_LITERAL: u8 = 0u8;
+public const LENGTH_EXPRESSION: u8 = 1u8;
+public const LENGTH_CONST_PARAM: u8 = 2u8;
+public const LENGTH_CONST_CALL: u8 = 3u8;
+public const LENGTH_REJECTED: u8 = 4u8;
+
+public data TypeLayerRow [copy] {
+    kind: u8;
+    base_type: u32;
+    constraint_start: u32;
+    constraint_len: u32;
+}
+
+public data ConstraintRow [copy] {
+    kind: u8;
+    id: u32;
+}
+
+public data FlattenedConstrainedResult [copy] {
+    base_type: u32;
+    constraint_count: u64;
+}
+
+public data ArrayExtentCheck [copy] {
+    form: u8;
+    value: u64;
+}
+
+/*
+    Iteratively collect nested `Constrained` layer indices into `layers`
+    (outermost first) and return the unwrapped base type + layer count.
+*/
+public data PeelOutcome [copy] {
+    base_type: u32;
+    layer_count: u64;
+}
+
+machine peel_layers_loop(
+    types: @[TypeLayerRow],
+    current: u32,
+    layers: @mutable [u32],
+    layer_count: u64,
+    remaining: u64
+) -> PeelOutcome
+    requires layer_count <= layers.length
+    ensures result.layer_count <= layers.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> PeelOutcome { base_type: current, layer_count: layer_count },
+        false -> {
+            let idx: u64 = current as u64;
+            match idx < types.length {
+                false -> PeelOutcome { base_type: current, layer_count: layer_count },
+                true -> {
+                    let row: TypeLayerRow = types[idx];
+                    match row.kind == TYPE_CONSTRAINED && layer_count < layers.length {
+                        false -> PeelOutcome { base_type: current, layer_count: layer_count },
+                        true -> {
+                            layers[layer_count] = current;
+                            peel_layers_loop(types, row.base_type, layers, layer_count + 1u64, remaining - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine copy_span_loop(
+    pool: @[ConstraintRow],
+    start: u64,
+    len: u64,
+    idx: u64,
+    out: @mutable [ConstraintRow],
+    written: u64
+) -> u64
+    requires start <= pool.length
+    requires len <= pool.length - start
+    requires idx <= len
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> written,
+        true ->
+            match written < out.length {
+                false -> written,
+                true -> {
+                    out[written] = pool[start + idx];
+                    copy_span_loop(pool, start, len, idx + 1u64, out, written + 1u64)
+                }
+            }
+    }
+}
+
+machine emit_layers_reverse_loop(
+    types: @[TypeLayerRow],
+    pool: @[ConstraintRow],
+    layers: @[u32],
+    remaining_layers: u64,
+    out: @mutable [ConstraintRow],
+    written: u64
+) -> u64
+    requires remaining_layers <= layers.length
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by remaining_layers
+{
+    match remaining_layers == 0u64 {
+        true -> written,
+        false -> {
+            let layer_pos: u64 = remaining_layers - 1u64;
+            let type_idx: u64 = layers[layer_pos] as u64;
+            match type_idx < types.length {
+                false -> emit_layers_reverse_loop(types, pool, layers, layer_pos, out, written),
+                true -> {
+                    let row: TypeLayerRow = types[type_idx];
+                    let start: u64 = row.constraint_start as u64;
+                    let len: u64 = row.constraint_len as u64;
+                    let next_written: u64 = match start <= pool.length && len <= pool.length - start {
+                        true -> copy_span_loop(pool, start, len, 0u64, out, written),
+                        false -> written
+                    };
+                    emit_layers_reverse_loop(types, pool, layers, layer_pos, out, next_written)
+                }
+            }
+        }
+    }
+}
+
+/*
+    Flatten nested `Constrained` layers iteratively into a single flat output
+    slice in innermost-to-outermost order (`normalize_constrained_base`).
+*/
+public machine flatten_constrained_base(
+    types: @[TypeLayerRow],
+    pool: @[ConstraintRow],
+    root: u32,
+    layers: @mutable [u32],
+    out: @mutable [ConstraintRow]
+) -> FlattenedConstrainedResult {
+    let peeled: PeelOutcome = peel_layers_loop(types, root, layers, 0u64, types.length);
+    let total: u64 = emit_layers_reverse_loop(types, pool, layers, peeled.layer_count, out, 0u64);
+    FlattenedConstrainedResult { base_type: peeled.base_type, constraint_count: total }
+}
+
+/*
+    Canonical ordering of `NormalizedConstraint` variants (`Arithmetic <
+    CompilerDomain < DeclaredDomain < Named`, then by identity id).
+*/
+public machine constraint_less_than(
+    left: ConstraintRow,
+    right: ConstraintRow
+) -> bool {
+    match left.kind != right.kind {
+        true -> left.kind < right.kind,
+        false -> left.id < right.id
+    }
+}
+
+/*
+    Formation-source array extent verification matching
+    `constraint_identity::normalize_array_length`: when `formation_source` is
+    active and a literal length carries an extent argument, the extent must be
+    a valid const integer expression matching the literal exactly.
+*/
+public machine verify_formation_array_literal(
+    formation_source: bool,
+    literal_len: u64,
+    has_extent_arg: bool,
+    extent_is_const_expr: bool,
+    extent_int_matches: bool
+) -> ArrayExtentCheck {
+    match formation_source && has_extent_arg {
+        false -> ArrayExtentCheck { form: LENGTH_LITERAL, value: literal_len },
+        true ->
+            match extent_is_const_expr && extent_int_matches {
+                true -> ArrayExtentCheck { form: LENGTH_EXPRESSION, value: literal_len },
+                false -> ArrayExtentCheck { form: LENGTH_REJECTED, value: 0u64 }
+            }
+    }
+}

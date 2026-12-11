@@ -1,0 +1,8 @@
+use constraint_and_callable_identities_test.omg as ccitest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_constraint_and_callable_identities" };
+    _ = builder.tests.group::<|ccitest|::ConstraintAndCallableIdentitiesTests::run>();
+}
