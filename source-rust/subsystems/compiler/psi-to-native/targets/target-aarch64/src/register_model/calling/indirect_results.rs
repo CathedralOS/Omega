@@ -19,23 +19,29 @@ pub(super) fn append_constraints(
     };
     constraints.reserve(162);
     for darwin in [false, true] {
-        let inputs = aarch64_register_unit_call_keys(darwin);
-        let mixed = aarch64_mixed_unit_call_keys(darwin);
-        let mut hint = 0usize;
-        for (input, key) in inputs
+        let register_input_keys = aarch64_register_unit_call_keys(darwin);
+        let mixed_input_keys = aarch64_mixed_unit_call_keys(darwin);
+        let mut search_start_index = 0usize;
+        for (input_key, key) in register_input_keys
             .into_iter()
-            .chain(mixed)
+            .chain(mixed_input_keys)
             .zip(aarch64_indirect_aggregate_call_keys(darwin))
         {
-            let idx = if let Some(pos) = constraints[hint..].iter().position(|r| r.key == input) {
-                hint + pos
-            } else if let Some(pos) = constraints[..hint].iter().position(|r| r.key == input) {
-                pos
+            let constraint_index = if let Some(match_offset) = constraints[search_start_index..]
+                .iter()
+                .position(|row| row.key == input_key)
+            {
+                search_start_index + match_offset
+            } else if let Some(match_offset) = constraints[..search_start_index]
+                .iter()
+                .position(|row| row.key == input_key)
+            {
+                match_offset
             } else {
                 return;
             };
-            hint = idx + 1;
-            let mut row = constraints[idx].clone();
+            search_start_index = constraint_index + 1;
+            let mut row = constraints[constraint_index].clone();
             row.key = key;
             row.operands.push(RegisterOperandConstraint::fixed(
                 row.operands.len() as u16,
