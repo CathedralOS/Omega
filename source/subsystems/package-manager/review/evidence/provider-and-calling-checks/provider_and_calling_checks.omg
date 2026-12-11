@@ -21,6 +21,25 @@ public data CallingParameterShape [copy] {
     type_identity_byte_count: u64;
 }
 
+public data MonotonicKeyCheckResult [copy] {
+    is_unique: bool;
+    strictly_ascending: bool;
+}
+
+public data ProviderMethodSummary [copy] {
+    requirement_identifier: u64;
+    name_identifier: u64;
+}
+
+public data ProviderRowSummary [copy] {
+    requirement_identifier: u64;
+    method_name_identifier: u64;
+}
+
+public const METHOD_ROW_MATCH_OK: u8 = 0u8;
+public const METHOD_ROW_ERR_REQUIREMENT_MISMATCH: u8 = 1u8;
+public const METHOD_ROW_ERR_SPELLING_MISMATCH: u8 = 2u8;
+
 // Mirrors `provider_policy/validation.rs::is_normalized_lifetime_partition`.
 // Each ordinal must be <= next_fresh, advancing next_fresh by 1 when equal and
 // failing closed on u32 overflow.
@@ -77,16 +96,18 @@ public machine is_normalized_lifetime_partition(
 
 // Zero-allocation duplicate check with O(1) per-element fast path while keys stay
 // strictly ascending, falling back to prefix scan only after an out-of-order key.
-// Mirrors `provider_policy.rs` and `calling/application/validation.rs`.
-public machine has_unique_keys_monotonic(
+// Also reports whether the input stayed strictly ascending so callers can take
+// O(M) lockstep or O(M + P) two-pointer merge paths without re-scanning.
+// Mirrors `provider_policy.rs::validate_service_methods` and `calling/application/validation.rs`.
+public machine check_unique_keys_monotonic(
     keys: @[u64],
     key_count: u64
-) -> bool
+) -> MonotonicKeyCheckResult
     requires key_count <= keys.length
 {
     transition key_count <= 1u64 {
         true -> {
-            true
+            MonotonicKeyCheckResult { is_unique: true, strictly_ascending: true }
         },
         false -> {
             scan_keys(keys, key_count, 1u64, true)
@@ -98,7 +119,7 @@ public machine has_unique_keys_monotonic(
         key_count: u64,
         entry_index: u64,
         strictly_ascending: bool
-    ) -> bool
+    ) -> MonotonicKeyCheckResult
         requires key_count <= keys.length
         requires entry_index >= 1u64
         requires entry_index <= key_count
@@ -106,7 +127,7 @@ public machine has_unique_keys_monotonic(
     {
         transition entry_index < key_count {
             false -> {
-                true
+                MonotonicKeyCheckResult { is_unique: true, strictly_ascending: strictly_ascending }
             },
             true -> {
                 let previous_key: u64 = keys[entry_index - 1u64];
@@ -118,12 +139,12 @@ public machine has_unique_keys_monotonic(
                     false -> {
                         transition previous_key == current_key {
                             true -> {
-                                false
+                                MonotonicKeyCheckResult { is_unique: false, strictly_ascending: false }
                             },
                             false -> {
                                 transition prefix_contains(keys, entry_index, current_key, 0u64) {
                                     true -> {
-                                        false
+                                        MonotonicKeyCheckResult { is_unique: false, strictly_ascending: false }
                                     },
                                     false -> {
                                         scan_keys(keys, key_count, entry_index + 1u64, false)
@@ -158,6 +179,136 @@ public machine has_unique_keys_monotonic(
                     },
                     false -> {
                         prefix_contains(keys, prefix_count, target_key, probe_index + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine has_unique_keys_monotonic(
+    keys: @[u64],
+    key_count: u64
+) -> bool
+    requires key_count <= keys.length
+{
+    let checked: MonotonicKeyCheckResult = check_unique_keys_monotonic(keys, key_count);
+    checked.is_unique
+}
+
+// O(M) lockstep validation when both `methods` and `rows` are strictly ascending
+// by `requirement_identifier` and have equal length.
+// Mirrors `provider_policy/validation.rs::validate_canonical_structure`.
+public machine verify_methods_match_rows_sorted_lockstep(
+    methods: @[ProviderMethodSummary],
+    rows: @[ProviderRowSummary],
+    entry_count: u64
+) -> u8
+    requires entry_count <= methods.length
+    requires entry_count <= rows.length
+{
+    scan_lockstep(methods, rows, entry_count, 0u64)
+
+    machine scan_lockstep(
+        methods: @[ProviderMethodSummary],
+        rows: @[ProviderRowSummary],
+        entry_count: u64,
+        entry_index: u64
+    ) -> u8
+        requires entry_count <= methods.length
+        requires entry_count <= rows.length
+        requires entry_index <= entry_count
+        terminates by entry_count - entry_index
+    {
+        transition entry_index < entry_count {
+            false -> {
+                METHOD_ROW_MATCH_OK
+            },
+            true -> {
+                let method: ProviderMethodSummary = methods[entry_index];
+                let row: ProviderRowSummary = rows[entry_index];
+                transition row.requirement_identifier != method.requirement_identifier {
+                    true -> {
+                        METHOD_ROW_ERR_REQUIREMENT_MISMATCH
+                    },
+                    false -> {
+                        transition row.method_name_identifier != method.name_identifier {
+                            true -> {
+                                METHOD_ROW_ERR_SPELLING_MISMATCH
+                            },
+                            false -> {
+                                scan_lockstep(methods, rows, entry_count, entry_index + 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// O(M + P) two-pointer sorted-subset merge checking that every sorted permission
+// requirement belongs to the strictly ascending service method requirements.
+// Mirrors `terminal_permissions.rs::validate_canonical_structure`.
+public machine permissions_subset_of_sorted_methods(
+    method_requirements: @[u64],
+    method_count: u64,
+    permission_requirements: @[u64],
+    permission_count: u64
+) -> bool
+    requires method_count <= method_requirements.length
+    requires permission_count <= permission_requirements.length
+{
+    merge_loop(method_requirements, method_count, permission_requirements, permission_count, 0u64, 0u64)
+
+    machine merge_loop(
+        method_requirements: @[u64],
+        method_count: u64,
+        permission_requirements: @[u64],
+        permission_count: u64,
+        method_index: u64,
+        permission_index: u64
+    ) -> bool
+        requires method_count <= method_requirements.length
+        requires permission_count <= permission_requirements.length
+        requires method_index <= method_count
+        requires permission_index <= permission_count
+        terminates by method_count - method_index
+    {
+        transition permission_index < permission_count {
+            false -> {
+                true
+            },
+            true -> {
+                transition method_index < method_count {
+                    false -> {
+                        false
+                    },
+                    true -> {
+                        let method_requirement: u64 = method_requirements[method_index];
+                        let permission_requirement: u64 = permission_requirements[permission_index];
+                        transition method_requirement < permission_requirement {
+                            true -> {
+                                merge_loop(method_requirements, method_count, permission_requirements, permission_count, method_index + 1u64, permission_index)
+                            },
+                            false -> {
+                                transition method_requirement == permission_requirement {
+                                    true -> {
+                                        merge_loop(
+                                            method_requirements,
+                                            method_count,
+                                            permission_requirements,
+                                            permission_count,
+                                            method_index + 1u64,
+                                            permission_index + 1u64
+                                        )
+                                    },
+                                    false -> {
+                                        false
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

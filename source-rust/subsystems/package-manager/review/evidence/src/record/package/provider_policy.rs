@@ -33,7 +33,7 @@ pub(crate) fn validate_native_service_method(
     method: &PackagePolicyServiceMethod,
     target: target::TargetProfile,
 ) -> Result<(), &'static str> {
-    validate_service_methods(from_ref(method), &method.requirement_owner, target)
+    validate_service_methods(from_ref(method), &method.requirement_owner, target).map(|_| ())
 }
 
 // Source-qualified operational authority records for service methods, kept independent of readable schemas.
@@ -336,12 +336,14 @@ pub(crate) fn validate_service_methods(
     methods: &[PackagePolicyServiceMethod],
     schema: &PackageReviewNominalIdentity,
     target: TargetProfile,
-) -> Result<(), &'static str> {
+) -> Result<bool, &'static str> {
     schema.validate_resolved()?;
     if methods.is_empty() {
         return Err("service schema has no declared methods");
     }
     let mut requirements_strictly_ascending = true;
+    let mut seen_requirements: Option<std::collections::BTreeSet<&PackageReviewNominalIdentity>> =
+        None;
     for (method_index, method) in methods.iter().enumerate() {
         method.validate_service_structure(schema, target)?;
         if method_index > 0 {
@@ -352,7 +354,17 @@ pub(crate) fn validate_service_methods(
                 return Err("service schema repeats an exact requirement");
             } else {
                 requirements_strictly_ascending = false;
-                if methods[..method_index]
+                if methods.len() > 16 {
+                    let requirement_set = seen_requirements.get_or_insert_with(|| {
+                        methods[..method_index]
+                            .iter()
+                            .map(|prior| &prior.requirement)
+                            .collect()
+                    });
+                    if !requirement_set.insert(&method.requirement) {
+                        return Err("service schema repeats an exact requirement");
+                    }
+                } else if methods[..method_index]
                     .iter()
                     .any(|prior| prior.requirement == method.requirement)
                 {
@@ -361,7 +373,7 @@ pub(crate) fn validate_service_methods(
             }
         }
     }
-    Ok(())
+    Ok(requirements_strictly_ascending)
 }
 
 // Target-independent source signature of a selected service application.
