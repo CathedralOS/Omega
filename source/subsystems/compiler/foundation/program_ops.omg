@@ -974,6 +974,7 @@ public machine append_call_edge(
     term.cg_head[caller] = edge as u16;
     term.caller_head[callee] = edge as u16;
     term.edge_status[edge] = status;
+    term.edge_needs_private_term[edge] = false;
     term.edge_count = edge as u16;
     term.dirty = 1;
 }

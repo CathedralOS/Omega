@@ -5108,7 +5108,15 @@ public machine cli_eval_build_source(
     {
         transition did <= prog.decl_count && did < |arena|::MAX_DECLS {
             true -> step(src, ts, prog, did, entry_id, ir, cs, psi_mod, psi_buf, exec_st, host, budget, ticket),
-            _ -> run_eval(src, prog, entry_id, psi_mod, psi_buf, exec_st, host, budget, ticket)
+            _ ->
+                match |chk|::verify_program_termination(prog, cs) {
+                    true -> run_eval(src, prog, entry_id, psi_mod, psi_buf, exec_st, host, budget, ticket),
+                    _ -> |pw_cod|::PsiExecResult {
+                            outcome: |psi_wire|::PSI_OUTCOME_FAULTED,
+                            exit_code: 0,
+                            steps_used: 0
+                        }
+                }
         }
     }
     machine step(

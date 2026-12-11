@@ -1895,8 +1895,20 @@ machine test_check_m10_increasing_to_and_callees(
     let t6_p2: [u8; 82] = "public machine spin()->u64 terminates?{0} machine outer()->u64 terminates?{spin()}";
     let ok6p2: bool = compile_and_check_mono(@t6_p2[..], ts, prog, mono, ir, cs);
 
+    let private_chain: @[u8] = "machine outer()->u64{helper()} machine helper()->u64 terminates?{leaf()} machine leaf()->u64 terminates?{42}";
+    let private_chain_ok: bool = compile_and_check_mono(private_chain, ts, prog, mono, ir, cs);
+
+    let private_cycle: @[u8] = "machine outer()->u64{helper()} machine helper()->u64 terminates?{helper()}";
+    let private_cycle_refused: bool = !compile_and_check_mono(private_cycle, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_CALLS_NONTERM;
+
+    let private_bridge: @[u8] = "machine outer()->u64{helper()} machine helper()->u64 terminates?{opaque()} public machine opaque()->u64 terminates?{42}";
+    let private_bridge_refused: bool = !compile_and_check_mono(private_bridge, ts, prog, mono, ir, cs) && cs.err_kind == |cst|::CHK_TERM_CALLS_NONTERM;
+
     ok_p && ok5n && ok_stalled && ok_inc_alias && ok_inc_other && ok_inc_local && ok_bd_alias && ok_bd_other && ok_bd_local && ok_len && ok_len_other
-        && ok_len_local && ok_len_shadow && ok6n && ok6p2 && test_core_relative_natural_rank(ts, prog)
+        && ok_len_local && ok_len_shadow && ok6n && ok6p2 && private_chain_ok && private_cycle_refused && private_bridge_refused && test_core_relative_natural_rank(
+        ts,
+        prog
+    )
 }
 
 // M10 Group 43: Cyclic `terminates` without `by` + `ProcessExit` / `crash` + `terminates` (T7, T8).

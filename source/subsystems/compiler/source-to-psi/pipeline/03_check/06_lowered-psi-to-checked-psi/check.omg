@@ -2574,9 +2574,9 @@ machine check_machine_body(
     let ok: bool = ok1 && (ir.has_sync_ops == 0 || check_deadlock_soundness(prog, ir, cs));
     match ok {
         true -> {
-            record_ir_call_edges(prog, ir);
+            let local_progress: bool = record_ir_call_edges(prog, ir);
             commit_derived_effects(prog, ir.decl_id, cs);
-            commit_derived_term(prog, ir.decl_id, cs);
+            commit_derived_term(prog, ir.decl_id, cs, local_progress);
             |crt|::publish_write_frame(prog, ir, cs);
             publish_ret_sum(prog, ir, ir.decl_id, cs);
         },
@@ -2614,31 +2614,30 @@ public machine check_machine(
 machine commit_derived_term(
     prog: @mutable |pops|::ProgramArena,
     decl_id: u64,
-    cs: @|cst|::CheckState
+    cs: @|cst|::CheckState,
+    local_progress: bool
 )
     terminates?
 {
     transition prog.term.dirty != 0 && decl_id > 0 && decl_id < |arena|::MAX_DECLS {
-        true -> do_commit(prog, decl_id, cs),
+        true -> do_commit(prog, decl_id, cs, local_progress),
         _ -> {
         }
     }
     machine do_commit(
         prog: @mutable |pops|::ProgramArena,
-        d: u64,
-        cs: @|cst|::CheckState
+        declaration: u64,
+        cs: @|cst|::CheckState,
+        local_progress: bool
     )
-        requires d < |arena|::MAX_DECLS
+        requires declaration < |arena|::MAX_DECLS
         terminates?
     {
         flush_edges(prog, cs, 0);
-        let is_ok_acyc: bool = prog.term.in_cycle[d] == 0 && (prog.term.has_terminates[d] & |arena|::TERM_OPT_OUT) == 0 && cs.term_called_nonterm == 0;
-        match is_ok_acyc {
-            true -> {
-                prog.term.has_terminates[d] = prog.term.has_terminates[d] | |arena|::TERM_DERIVED_OK;
-            },
-            _ -> {
-            }
+        let flags: u8 = prog.term.has_terminates[declaration] & (~(|arena|::TERM_VERIFIED | |arena|::TERM_DERIVED_OK));
+        prog.term.has_terminates[declaration] = match local_progress && cs.term_called_nonterm == 0 && (flags & |arena|::TERM_OPT_OUT) != 0 && (prog.decls[declaration].flags & |arena|::FLAG_PUBLIC) == 0 {
+            true -> flags | |arena|::TERM_VERIFIED,
+            _ -> flags
         };
     }
     machine flush_edges(
@@ -3001,51 +3000,123 @@ const EDGE_PROVIDER: u8 = 4;
 machine record_ir_call_edges(
     prog: @mutable |pops|::ProgramArena,
     ir: @|psi|::TerminalMachine
-)
+) -> bool
     terminates?
 {
-    let from_d: u64 = ir.decl_id;
-    transition from_d > 0 && from_d < |arena|::MAX_DECLS {
-        true -> walk_i(prog, ir, from_d, 1),
-        _ -> {
-        }
+    let caller: u64 = ir.decl_id;
+    transition caller > 0 && caller < |arena|::MAX_DECLS {
+        true -> {
+            let private_opt_out: bool = (prog.decls[caller].flags & |arena|::FLAG_PUBLIC) == 0 && (prog.term.has_terminates[caller] & |arena|::TERM_OPT_OUT) != 0
+                && prog.term.in_cycle[caller] == 0;
+            walk_instructions(prog, ir, caller, 1, private_opt_out && has_forward_control_flow(ir, 1))
+        },
+        _ -> false
     }
-    machine walk_i(
-        prog: @mutable |pops|::ProgramArena,
+    machine has_forward_control_flow(
         ir: @|psi|::TerminalMachine,
-        from_d: u64,
-        idx: u64
-    )
-        requires from_d < |arena|::MAX_DECLS
+        block: u64
+    ) -> bool
         terminates?
     {
-        transition idx <= ir.inst_count && idx < |psi|::MAX_INSTS {
-            true -> step_i(prog, ir, from_d, idx),
-            _ -> {
-            }
+        transition {
+            block > ir.block_count -> true,
+            block < |psi|::MAX_BLOCKS -> check_block(ir, block),
+            _ -> false
         }
     }
-    machine step_i(
-        prog: @mutable |pops|::ProgramArena,
+    machine check_block(
         ir: @|psi|::TerminalMachine,
-        from_d: u64,
-        idx: u64
-    )
-        requires from_d < |arena|::MAX_DECLS, idx < |psi|::MAX_INSTS
+        block: u64
+    ) -> bool
+        requires block < |psi|::MAX_BLOCKS
         terminates?
     {
-        let ins: |psi|::Inst = ir.insts[idx];
-        let to_d: u64 = ins.arg0;
-        let raw_cid: u64 = ir.inst_contract[idx];
-        let is_prov: bool = ins.op == |psi|::OP_CALL && raw_cid > 0 && raw_cid != to_d;
-        match ins.op == |psi|::OP_CALL && to_d > 0 && to_d < |arena|::MAX_DECLS {
-            true -> add_edge_if_missing(prog, from_d, to_d, is_prov),
-            _ -> {
-            }
+        let terminator: u64 = ir.blocks[block].term_inst;
+        transition terminator > 0 && terminator < |psi|::MAX_INSTS {
+            true -> check_successors(ir, block, terminator),
+            _ -> false
+        }
+    }
+    machine check_successors(
+        ir: @|psi|::TerminalMachine,
+        block: u64,
+        terminator: u64
+    ) -> bool
+        requires block < |psi|::MAX_BLOCKS, terminator < |psi|::MAX_INSTS
+        terminates?
+    {
+        let operation: |psi|::Inst = ir.insts[terminator];
+        let forward: bool = match operation.op {
+            |psi|::OP_JUMP -> operation.arg0 > block,
+            |psi|::OP_BRANCH -> operation.arg1 > block && operation.imm > block,
+            _ -> true
+        };
+        transition forward {
+            true -> has_forward_control_flow(ir, block + 1),
+            _ -> false
+        }
+    }
+    machine walk_instructions(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        caller: u64,
+        instruction: u64,
+        local_progress: bool
+    ) -> bool
+        requires caller < |arena|::MAX_DECLS
+        terminates?
+    {
+        transition instruction <= ir.inst_count && instruction < |psi|::MAX_INSTS {
+            true -> record_instruction(prog, ir, caller, instruction, local_progress),
+            _ -> local_progress
+        }
+    }
+    machine record_instruction(
+        prog: @mutable |pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        caller: u64,
+        instruction: u64,
+        local_progress: bool
+    ) -> bool
+        requires caller < |arena|::MAX_DECLS, instruction < |psi|::MAX_INSTS
+        terminates?
+    {
+        let operation: |psi|::Inst = ir.insts[instruction];
+        let callee: u64 = operation.arg0;
+        let contract: u64 = ir.inst_contract[instruction];
+        let provider: bool = contract > 0 && contract <= prog.decl_count && contract < |arena|::MAX_DECLS && contract != callee;
+        let supported: bool = match {
+            operation.op == |psi|::OP_CALL && callee > 0 && callee < |arena|::MAX_DECLS -> record_call(prog, caller, callee, provider),
+            operation.op == |psi|::OP_CALL || operation.op == |psi|::OP_CALL_INDIRECT || operation.op == |psi|::OP_ASM_INST || operation.op == |psi|::OP_FOREIGN_CALL || operation.op == |psi|::OP_IO_CALL || operation.op == |psi|::OP_SYNC_CALLBACK || operation.op == |psi|::OP_SIGNAL_WAIT || operation.op == |psi|::OP_LOCK_ACQUIRE ->
+                false,
+            _ -> true
         };
         transition {
-            _ -> walk_i(prog, ir, from_d, idx + 1)
+            _ -> walk_instructions(prog, ir, caller, instruction + 1, local_progress && supported)
         }
+    }
+    machine record_call(
+        prog: @mutable |pops|::ProgramArena,
+        caller: u64,
+        callee: u64,
+        provider: bool
+    ) -> bool
+        requires caller < |arena|::MAX_DECLS, callee < |arena|::MAX_DECLS
+        terminates?
+    {
+        let dependency: u64 = match !provider {
+            true -> |ccal|::private_termination_edge(prog, caller, callee),
+            _ -> 0
+        };
+        let callee_component: u16 = prog.term.scc_id[callee];
+        let ordered: bool = callee_component > 0 && callee_component < prog.term.scc_id[caller];
+        match dependency > 0 && dependency < |arena|::MAX_CALL_EDGES {
+            true -> {
+                prog.term.edge_needs_private_term[dependency] = true;
+            },
+            _ -> add_edge_if_missing(prog, caller, callee, provider)
+        };
+        !provider && ordered
     }
     machine add_edge_if_missing(
         prog: @mutable |pops|::ProgramArena,
@@ -3157,25 +3228,26 @@ machine check_provider_cycles(
         let v: u64 = prog.term.edge_to[e] as u64;
         let check_this: bool = prog.term.edge_status[e] == EDGE_PROVIDER && u > 0 && u < |arena|::MAX_DECLS && v > 0 && v < |arena|::MAX_DECLS
             && (prog.term.has_terminates[u] & |arena|::TERM_OPT_OUT) == 0;
-        let cyc: bool = check_this && can_reach(prog, v, u);
+        let cyc: bool = check_this && call_graph_reaches(prog, v, u);
         transition cyc {
             true -> false,
             _ -> walk_pe(prog, e + 1)
         }
     }
-    machine can_reach(
-        prog: @|pops|::ProgramArena,
-        start: u64,
-        target: u64
-    ) -> bool
-        requires start < |arena|::MAX_DECLS, target < |arena|::MAX_DECLS
-        terminates?
-    {
-        mutable ks: KahnScratch;
-        ks.in_deg[start] = 1;
-        kahn_enqueue(@mutable ks, start);
-        bfs(prog, @mutable ks, target, 0)
-    }
+}
+
+machine call_graph_reaches(
+    prog: @|pops|::ProgramArena,
+    start: u64,
+    target: u64
+) -> bool
+    requires start < |arena|::MAX_DECLS, target < |arena|::MAX_DECLS
+    terminates?
+{
+    mutable ks: KahnScratch;
+    ks.in_deg[start] = 1;
+    kahn_enqueue(@mutable ks, start);
+    bfs(prog, @mutable ks, target, 0)
     machine bfs(
         prog: @|pops|::ProgramArena,
         ks: @mutable KahnScratch,
@@ -3250,6 +3322,96 @@ machine check_provider_cycles(
     }
 }
 
+// Resolve deferred direct-call obligations in the call graph's callee-first order.
+public machine verify_private_termination(
+    prog: @mutable |pops|::ProgramArena,
+    cs: @mutable |cst|::CheckState
+) -> bool
+    terminates?
+{
+    walk(prog, cs, 0)
+    machine walk(
+        prog: @mutable |pops|::ProgramArena,
+        cs: @mutable |cst|::CheckState,
+        index: u64
+    ) -> bool
+        terminates?
+    {
+        transition index < (prog.term.topo_count as u64) && index < |arena|::MAX_DECLS {
+            true -> step(prog, cs, index),
+            _ -> true
+        }
+    }
+    machine step(
+        prog: @mutable |pops|::ProgramArena,
+        cs: @mutable |cst|::CheckState,
+        index: u64
+    ) -> bool
+        requires index < |arena|::MAX_DECLS
+        terminates?
+    {
+        let declaration: u64 = prog.term.topo_order[index] as u64;
+        transition declaration > 0 && declaration < |arena|::MAX_DECLS {
+            true -> settle(prog, cs, index, declaration),
+            _ -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, 0, 0)
+        }
+    }
+    machine settle(
+        prog: @mutable |pops|::ProgramArena,
+        cs: @mutable |cst|::CheckState,
+        index: u64,
+        declaration: u64
+    ) -> bool
+        requires index < |arena|::MAX_DECLS, declaration < |arena|::MAX_DECLS
+        terminates?
+    {
+        let flags: u8 = prog.term.has_terminates[declaration];
+        let needs_proof: bool = (flags & |arena|::TERM_OPT_OUT) == 0;
+        let dependencies_ok: bool = check_dependencies(prog, prog.term.cg_head[declaration] as u64, 0);
+        prog.term.has_terminates[declaration] = match !needs_proof && dependencies_ok && (flags & |arena|::TERM_VERIFIED) != 0 && prog.term.in_cycle[declaration] == 0 {
+            true -> flags | |arena|::TERM_DERIVED_OK,
+            _ -> flags & (~|arena|::TERM_DERIVED_OK)
+        };
+        transition needs_proof && !dependencies_ok {
+            true -> |cint|::reject(cs, |cst|::CHK_TERM_CALLS_NONTERM, 0, prog.decls[declaration].name_start),
+            _ -> walk(prog, cs, index + 1)
+        }
+    }
+    machine check_dependencies(
+        prog: @|pops|::ProgramArena,
+        edge: u64,
+        visited: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            edge == 0 -> true,
+            edge < |arena|::MAX_CALL_EDGES && visited < |arena|::MAX_CALL_EDGES -> check_edge(prog, edge, visited),
+            _ -> false
+        }
+    }
+    machine check_edge(
+        prog: @|pops|::ProgramArena,
+        edge: u64,
+        visited: u64
+    ) -> bool
+        requires edge < |arena|::MAX_CALL_EDGES, visited < |arena|::MAX_CALL_EDGES
+        terminates?
+    {
+        let callee: u64 = prog.term.edge_to[edge] as u64;
+        let derived: bool = callee > 0 && callee < |arena|::MAX_DECLS && (prog.term.has_terminates[callee] & |arena|::TERM_DERIVED_OK) != 0;
+        let caller: u64 = prog.term.edge_from[edge] as u64;
+        let needs_private: bool = prog.term.edge_needs_private_term[edge];
+        // Lowering can add call edges absent from the indexed component graph.
+        let valid: bool = !needs_private || (derived && caller > 0 && caller < |arena|::MAX_DECLS && callee < |arena|::MAX_DECLS && (prog.term.edge_count as u64) < |arena|::MAX_CALL_EDGES - 1
+            && !call_graph_reaches(prog, callee, caller));
+        transition !valid {
+            true -> false,
+            _ -> check_dependencies(prog, prog.term.edge_next[edge] as u64, visited + 1)
+        }
+    }
+}
+
 // Post-program termination verification: verifies Kahn acyclicity on EDGE_PRESERVE edges for every cyclic terminating SCC.
 public machine verify_program_termination(
     prog: @mutable |pops|::ProgramArena,
@@ -3260,7 +3422,7 @@ public machine verify_program_termination(
     transition prog.term.dirty == 0 {
         true -> true,
         _ ->
-            match walk_scc(prog, cs, 1) {
+            match verify_private_termination(prog, cs) && walk_scc(prog, cs, 1) {
                 true ->
                     match check_provider_cycles(prog) {
                         true -> true,

@@ -1,4 +1,5 @@
 // CLI live runner streaming build/check/run orchestration.
+use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -1895,11 +1896,15 @@ machine do_batch_machines(
         ft
     );
     |loader|::publish_batch_ret_sums_to_sidx(src, prog, sidx, pkg_id, fhash, orig_decls, 1, cs);
-    let fl_ok: bool = match walked && link.enabled {
+    let term_ok: bool = walked && |chk|::verify_private_termination(prog, cs);
+    let fl_ok: bool = match term_ok && link.enabled {
         true -> blocks? |lr_pol|::flush_batch_link(pool, src, prog, sidx, fidx, pkg_id, fhash, out, stats, link, fk, fp, ft),
         _ -> true
     };
-    walked && fl_ok
+    transition walked && !term_ok {
+        true -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_CHECK, cs.err_kind, cs.err_pos),
+        _ -> (term_ok && fl_ok)
+    }
 }
 machine run_batch_p234(
     pool: @mutable |pl_pool|::ProjectPool,
