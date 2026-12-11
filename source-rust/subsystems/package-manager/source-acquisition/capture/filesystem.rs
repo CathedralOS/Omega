@@ -30,16 +30,19 @@ impl record_storage::Record for SourceFileSystem {
     ) -> Result<Self, record_storage::RecordError> {
         let length = input.sequence::<(PathBuf, Arc<CapturedSourceTree>)>()?;
         let mut captures: Vec<(PathBuf, Arc<CapturedSourceTree>)> = Vec::with_capacity(length);
+        let mut sorted = true;
         for _ in 0..length {
             let root = PathBuf::read(input)?;
             let tree = Arc::<CapturedSourceTree>::read(input)?;
-            if captures.last().is_none_or(|(last, _)| last < &root) {
-                captures.push((root, tree));
-            } else {
-                match captures.binary_search_by(|(existing, _)| existing.cmp(&root)) {
-                    Ok(_) => return Err(input.error("duplicate map key")),
-                    Err(slot) => captures.insert(slot, (root, tree)),
-                }
+            if captures.last().is_some_and(|(last, _)| last >= &root) {
+                sorted = false;
+            }
+            captures.push((root, tree));
+        }
+        if !sorted {
+            captures.sort_unstable_by(|left, right| left.0.cmp(&right.0));
+            if captures.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+                return Err(input.error("duplicate map key"));
             }
         }
         Ok(Self { captures })
@@ -54,12 +57,41 @@ impl SourceFileSystem {
             .map(|slot| (&self.captures[slot].0, &self.captures[slot].1))
     }
 
+    fn deepest_capture_in<'a>(
+        captures: &'a [(PathBuf, Arc<CapturedSourceTree>)],
+        absolute: &Path,
+    ) -> Option<(&'a PathBuf, &'a Arc<CapturedSourceTree>)> {
+        match captures {
+            [] => None,
+            [(root, tree)] => absolute.starts_with(root).then_some((root, tree)),
+            _ => {
+                let upper = captures.partition_point(|(root, _)| root.as_path() <= absolute);
+                if upper == 0 {
+                    return None;
+                }
+                let candidate = &captures[upper - 1];
+                if absolute.starts_with(&candidate.0) {
+                    return Some((&candidate.0, &candidate.1));
+                }
+                let prefix_slice = &captures[..upper - 1];
+                if prefix_slice.is_empty() {
+                    return None;
+                }
+                for ancestor in absolute.ancestors() {
+                    if let Ok(slot) = prefix_slice
+                        .binary_search_by(|(existing, _)| existing.as_path().cmp(ancestor))
+                    {
+                        return Some((&prefix_slice[slot].0, &prefix_slice[slot].1));
+                    }
+                }
+                None
+            }
+        }
+    }
+
     pub fn has_captured_namespace(&self, canonical_root: &Path) -> bool {
         canonical_root.is_absolute()
-            && self
-                .captures
-                .iter()
-                .any(|(root, _)| canonical_root.starts_with(root))
+            && Self::deepest_capture_in(&self.captures, canonical_root).is_some()
     }
 
     /// Mount an authenticated whole directory. A previously acquired instance of
@@ -69,16 +101,27 @@ impl SourceFileSystem {
         root: PathBuf,
         tree: Arc<CapturedSourceTree>,
     ) -> io::Result<()> {
-        if self.captures.iter().any(|(mount, _)| {
-            mount != &root && (mount.starts_with(&root) || root.starts_with(mount))
-        }) {
+        let lookup = self
+            .captures
+            .binary_search_by(|(existing, _)| existing.cmp(&root));
+        let (before_end, after_start) = match lookup {
+            Ok(slot) => (slot, slot + 1),
+            Err(slot) => (slot, slot),
+        };
+        let has_descendant_overlap = self
+            .captures
+            .get(after_start)
+            .is_some_and(|(mount, _)| mount.starts_with(&root));
+        let has_ancestor_overlap =
+            Self::deepest_capture_in(&self.captures[..before_end], &root).is_some();
+        if has_descendant_overlap || has_ancestor_overlap {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 format!("overlapping source captures at {}", root.display()),
             ));
         }
-        if let Some((_, existing)) = self.get_capture(&root) {
-            return if existing == &tree {
+        if let Ok(slot) = lookup {
+            return if self.captures[slot].1 == tree {
                 Ok(())
             } else {
                 Err(io::Error::new(
@@ -91,25 +134,62 @@ impl SourceFileSystem {
     }
 
     pub fn join_captures(&mut self, other: &Self) -> io::Result<()> {
-        for (root, tree) in &other.captures {
-            if self
-                .get_capture(root)
-                .is_some_and(|(_, existing)| existing != tree)
+        if other.captures.is_empty() {
+            return Ok(());
+        }
+        let mut added_count = 0usize;
+        let (mut left_index, mut right_index) = (0usize, 0usize);
+        while left_index < self.captures.len() && right_index < other.captures.len() {
+            match self.captures[left_index]
+                .0
+                .cmp(&other.captures[right_index].0)
             {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidInput,
-                    format!("source captures disagree at {}", root.display()),
-                ));
+                std::cmp::Ordering::Less => left_index += 1,
+                std::cmp::Ordering::Greater => {
+                    added_count += 1;
+                    right_index += 1;
+                }
+                std::cmp::Ordering::Equal => {
+                    if self.captures[left_index].1 != other.captures[right_index].1 {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "source captures disagree at {}",
+                                other.captures[right_index].0.display()
+                            ),
+                        ));
+                    }
+                    left_index += 1;
+                    right_index += 1;
+                }
             }
         }
-        for (root, tree) in &other.captures {
-            if let Err(slot) = self
-                .captures
-                .binary_search_by(|(existing, _)| existing.cmp(root))
-            {
-                self.captures.insert(slot, (root.clone(), Arc::clone(tree)));
+        added_count += other.captures.len() - right_index;
+        if added_count == 0 {
+            return Ok(());
+        }
+        let existing = std::mem::take(&mut self.captures);
+        let mut merged = Vec::with_capacity(existing.len() + added_count);
+        let mut left = existing.into_iter().peekable();
+        let mut right = other.captures.iter().peekable();
+        while let (Some((left_root, _)), Some((right_root, _))) = (left.peek(), right.peek()) {
+            match left_root.cmp(right_root) {
+                std::cmp::Ordering::Less => {
+                    merged.push(left.next().expect("peeked existing capture"));
+                }
+                std::cmp::Ordering::Greater => {
+                    let (root, tree) = right.next().expect("peeked supplied capture");
+                    merged.push((root.clone(), Arc::clone(tree)));
+                }
+                std::cmp::Ordering::Equal => {
+                    merged.push(left.next().expect("peeked existing capture"));
+                    let _ = right.next();
+                }
             }
         }
+        merged.extend(left);
+        merged.extend(right.map(|(root, tree)| (root.clone(), Arc::clone(tree))));
+        self.captures = merged;
         Ok(())
     }
 
@@ -242,11 +322,8 @@ impl SourceFileSystem {
                     ));
                 }
                 Ok(tree
-                    .entries()
-                    .filter(|(path, node)| {
-                        path.starts_with(&relative)
-                            && matches!(node, CapturedSourceNode::File { .. })
-                    })
+                    .entries_under(&relative)
+                    .filter(|(_, node)| matches!(node, CapturedSourceNode::File { .. }))
                     .map(|(path, _)| root.join(path))
                     .collect())
             }
@@ -361,36 +438,32 @@ impl SourceFileSystem {
         &'a self,
         absolute: &'a Path,
     ) -> io::Result<Option<SourcePath<'a>>> {
-        for ancestor in absolute.ancestors() {
-            if let Some((root, tree)) = self.get_capture(ancestor) {
-                let relative = absolute
-                    .strip_prefix(root)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
-                return Ok(Some(SourcePath::Captured {
-                    root,
-                    tree,
-                    relative: Cow::Borrowed(relative),
-                }));
-            }
-        }
-        Ok(None)
+        let Some((root, tree)) = Self::deepest_capture_in(&self.captures, absolute) else {
+            return Ok(None);
+        };
+        let relative = absolute
+            .strip_prefix(root)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?;
+        Ok(Some(SourcePath::Captured {
+            root,
+            tree,
+            relative: Cow::Borrowed(relative),
+        }))
     }
 
     fn route_capture_ancestors_owned(&self, absolute: &Path) -> io::Result<Option<SourcePath<'_>>> {
-        for ancestor in absolute.ancestors() {
-            if let Some((root, tree)) = self.get_capture(ancestor) {
-                let relative = absolute
-                    .strip_prefix(root)
-                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?
-                    .to_path_buf();
-                return Ok(Some(SourcePath::Captured {
-                    root,
-                    tree,
-                    relative: Cow::Owned(relative),
-                }));
-            }
-        }
-        Ok(None)
+        let Some((root, tree)) = Self::deepest_capture_in(&self.captures, absolute) else {
+            return Ok(None);
+        };
+        let relative = absolute
+            .strip_prefix(root)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error))?
+            .to_path_buf();
+        Ok(Some(SourcePath::Captured {
+            root,
+            tree,
+            relative: Cow::Owned(relative),
+        }))
     }
 
     /// Walk `absolute` one component at a time, optionally spelling its prefix
@@ -469,4 +542,75 @@ enum SourcePath<'a> {
         relative: Cow<'a, Path>,
     },
     Physical(Cow<'a, Path>),
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+
+    fn file_node(text: &str) -> CapturedSourceNode {
+        CapturedSourceNode::File {
+            bytes: Arc::from(text.as_bytes()),
+            executable: false,
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deepest_capture_handles_nested_and_sibling_mounts_and_subtree_listing() {
+        let root_tree = Arc::new(
+            CapturedSourceTree::new([
+                (PathBuf::from("a"), CapturedSourceNode::Directory),
+                (PathBuf::from("a/x.omg"), file_node("ax")),
+                (PathBuf::from("b"), CapturedSourceNode::Directory),
+                (PathBuf::from("b/y.omg"), file_node("by")),
+                (PathBuf::from("b/z.omg"), file_node("bz")),
+                (PathBuf::from("c.omg"), file_node("c")),
+            ])
+            .unwrap(),
+        );
+        let nested_tree = Arc::new(
+            CapturedSourceTree::new([(PathBuf::from("inner.omg"), file_node("inner"))]).unwrap(),
+        );
+        let mut fs = SourceFileSystem::new();
+        fs.add_capture(PathBuf::from("/workspace"), Arc::clone(&root_tree))
+            .unwrap();
+        fs.add_capture(PathBuf::from("/workspace/nested"), Arc::clone(&nested_tree))
+            .unwrap();
+
+        // Sibling `/workspace/z.omg` sorts after `/workspace/nested` and must fall back to `/workspace`.
+        assert!(fs.has_captured_namespace(Path::new("/workspace/z.omg")));
+        assert_eq!(
+            fs.read_to_string(Path::new("/workspace/nested/inner.omg"))
+                .unwrap()
+                .as_ref(),
+            "inner"
+        );
+        assert_eq!(
+            fs.read_to_string(Path::new("/workspace/b/y.omg"))
+                .unwrap()
+                .as_ref(),
+            "by"
+        );
+        assert_eq!(
+            fs.captured_files(Path::new("/workspace/b")).unwrap(),
+            vec![
+                PathBuf::from("/workspace/b/y.omg"),
+                PathBuf::from("/workspace/b/z.omg"),
+            ]
+        );
+
+        // `mount_exact_capture` rejects both descendant and ancestor overlaps in O(log M).
+        assert!(
+            fs.mount_exact_capture(
+                PathBuf::from("/workspace/nested/sub"),
+                Arc::clone(&nested_tree)
+            )
+            .is_err()
+        );
+        assert!(
+            fs.mount_exact_capture(PathBuf::from("/"), Arc::clone(&nested_tree))
+                .is_err()
+        );
+    }
 }
