@@ -91,7 +91,10 @@ impl crate::ProductStage<'_> {
         self.collect_policy(profile, &mut accounting)
             .map_err(|mut diagnostics| {
                 self.product.attribute_diagnostics(&mut diagnostics);
-                crate::build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
+                crate::build_evaluation_result::CompileFailure::source_completion(
+                    diagnostics,
+                    accounting,
+                )
             })
     }
 
@@ -106,7 +109,10 @@ impl crate::ProductStage<'_> {
         self.collect_policy_retaining_source(profile, &mut accounting)
             .map_err(|mut diagnostics| {
                 self.product.attribute_diagnostics(&mut diagnostics);
-                crate::build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
+                crate::build_evaluation_result::CompileFailure::source_completion(
+                    diagnostics,
+                    accounting,
+                )
             })
     }
 
@@ -129,7 +135,10 @@ impl crate::ProductStage<'_> {
         };
         result.map_err(|mut diagnostics| {
             self.product.attribute_diagnostics(&mut diagnostics);
-            crate::build_evaluation_result::CompileFailure::source_completion(diagnostics, accounting)
+            crate::build_evaluation_result::CompileFailure::source_completion(
+                diagnostics,
+                accounting,
+            )
         })
     }
 
@@ -319,33 +328,44 @@ fn entry_contract_services(
     targets: &[source_compiler::compile_product::source_targets::SourceTarget],
     services: &[services::ReviewedService],
 ) -> Vec<semantic_vocabulary::ServiceId> {
-    let Some(source_map) = typed.symbols.source_map() else {
+    if !targets.iter().any(|target| target.entry_contract.is_some())
+        || typed.symbols.source_map().is_none()
+    {
         return Vec::new();
-    };
+    }
     let mut matched = Vec::new();
     for reviewed in services {
-        let Some(span) = typed.symbols.symbol_source_span(reviewed.owner) else {
-            continue;
-        };
-        let Some(file) = source_map
-            .files()
-            .find(|file| file.source_id == span.source_id)
+        let Some(file) = typed
+            .symbols
+            .symbol_source_span(reviewed.owner)
+            .and_then(|span| typed.symbols.source_file(span))
         else {
             continue;
         };
-        let Some(declaration) = typed.traits().iter().find(|t| t.symbol == reviewed.owner) else {
+        let Ok(relative_path) = file.path.strip_prefix(&file.package_root) else {
             continue;
         };
-        let path = typed.trait_declaration_path(declaration);
+        let mut declaration_path: Option<String> = None;
         let is_entry_schema = targets.iter().any(|target| {
             let Some(contract) = &target.entry_contract else {
                 return false;
             };
-            target.owns_boundary_schema(path.as_str())
-                && file.package_identity == contract.package_owner
-                && file.package_root == contract.installed_root
-                && file.path.strip_prefix(&file.package_root).ok()
-                    == Some(std::path::Path::new(contract.relative_source))
+            if file.package_identity != contract.package_owner
+                || file.package_root != contract.installed_root
+                || relative_path != std::path::Path::new(contract.relative_source)
+            {
+                return false;
+            }
+            let path = match declaration_path.as_deref() {
+                Some(path) => path,
+                None => {
+                    let Some(declaration) = typed.trait_definition_by_symbol(reviewed.owner) else {
+                        return false;
+                    };
+                    declaration_path.insert(typed.trait_declaration_path(declaration))
+                }
+            };
+            target.owns_boundary_schema(path)
         });
         if is_entry_schema {
             matched.push(reviewed.id);

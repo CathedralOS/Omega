@@ -1,9 +1,9 @@
 //! A preparing Build has its own checked program, source address and host observations.
 use super::declarations::unavailable;
-use package_compilation::build_declarations::BuildEntryPath;
 use crate::build_evaluation_result::{ComputedBuildConfig, ExecutedBuildEntry};
 use diagnostics::Diagnostic;
 use package_compilation::BuildObservationSummary;
+use package_compilation::build_declarations::BuildEntryPath;
 use semantic_vocabulary::{MachineId, ServiceId, TargetMachineCallable};
 use terminal_psi::TerminalModule;
 
@@ -37,7 +37,21 @@ impl ReviewedPreparation {
             .executed_entry
             .as_ref()
             .ok_or_else(|| unavailable("the executed preparation declaration"))?;
+        let observation = stage
+            .observation_summary
+            .as_ref()
+            .ok_or_else(|| unavailable("the preparing Build's observations"))?;
         let (module, _) = checked_program(stage, selected)?;
+        let file = selected
+            .declaration
+            .source()
+            .logical_filename()
+            .map_err(|message| {
+                vec![
+                    Diagnostic::error(message)
+                        .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
+                ]
+            })?;
         let services = |ids: &[ServiceId]| {
             ids.iter()
                 .map(|&id| {
@@ -61,22 +75,10 @@ impl ReviewedPreparation {
             installation_reach.push((requirement.to_owned(), services(&dependency.upper_bound)?));
         }
         Ok(Self {
-            file: selected
-                .declaration
-                .source()
-                .logical_filename()
-                .map_err(|message| {
-                    vec![
-                        Diagnostic::error(message)
-                            .with_refusal_kind(diagnostics::BuildRefusalKind::PackageReviewInvalid),
-                    ]
-                })?,
+            file,
             callable: selected.callable_identity.clone(),
             successor: successor.clone(),
-            observation: stage
-                .observation_summary
-                .clone()
-                .ok_or_else(|| unavailable("the preparing Build's observations"))?,
+            observation: observation.clone(),
             concrete_reach: services(&reach.concrete)?,
             installation_reach,
         })

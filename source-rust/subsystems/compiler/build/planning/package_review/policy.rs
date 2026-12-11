@@ -183,25 +183,23 @@ fn declaration_policy(
     // an unselected UEFI adapter). Those compiler intrinsics belong to the
     // toolchain rather than this package's `external_supplies`; package-owned
     // or non-intrinsic external providers still refuse until retained.
-    let has_unretained_external_providers = module
-        .interfaces
-        .external_providers
-        .iter()
-        .any(|provider| !is_unowned_toolchain_sealed_intrinsic(provider));
-    let has_unretained_callback_applications = module
-        .interfaces
-        .callback_applications
-        .iter()
-        .any(|callback| !is_retained_native_callback_application(module, callback));
-    if has_unretained_external_providers
-        || !module.interfaces.provider_instance_requirements.is_empty()
+    if !module.interfaces.provider_instance_requirements.is_empty()
         || !module.interfaces.boundary_application_candidates.is_empty()
         || !module.interfaces.boundary_application_demands.is_empty()
-        || has_unretained_callback_applications
         || !module
             .interfaces
             .installed_interrupt_registrations
             .is_empty()
+        || module
+            .interfaces
+            .external_providers
+            .iter()
+            .any(|provider| !is_unowned_toolchain_sealed_intrinsic(provider))
+        || module
+            .interfaces
+            .callback_applications
+            .iter()
+            .any(|callback| !is_retained_native_callback_application(module, callback))
     {
         return Err(unavailable(
             "the accepted module's boundary and physical authority inventory",
@@ -277,41 +275,52 @@ fn check_declaration_inventory(
     reviewed_boundary_slots: &[symbols::SymbolHandle],
 ) -> Result<Vec<PackageReviewNominalIdentity>, Vec<Diagnostic>> {
     let typed = declarations.typed();
+    let in_scope = |symbol, purpose| {
+        source_compiler::representations::source_state::source_subjects::contains(
+            typed,
+            symbol,
+            &[Some(package)],
+            purpose,
+        )
+        .map_err(unavailable)
+    };
     let owned = |symbol| {
-        for purpose in [
-            source_provenance::DependencyScope::Product,
-            source_provenance::DependencyScope::Build,
-        ] {
-            if source_compiler::representations::source_state::source_subjects::contains(
-                typed,
-                symbol,
-                &[Some(package)],
-                purpose,
-            )
-            .map_err(unavailable)?
-            {
-                return Ok(true);
-            }
+        if in_scope(symbol, source_provenance::DependencyScope::Product)? {
+            return Ok(true);
         }
-        Ok::<_, Vec<Diagnostic>>(false)
+        in_scope(symbol, source_provenance::DependencyScope::Build)
     };
     let mut opaque_declarations = Vec::new();
     for declaration in typed.data_definitions() {
-        if declaration.supply_mode == language_core::DataSupplyMode::BoundaryOpaque
-            && owned(declaration.symbol)?
-        {
-            opaque_declarations.push(declarations.nominal(declaration.symbol)?);
-        }
-        if declaration.is_public
-            && source_compiler::representations::source_state::source_subjects::contains(
-                typed,
+        let mut build_owned = None;
+        if declaration.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
+            let in_product = in_scope(
                 declaration.symbol,
-                &[Some(package)],
-                source_provenance::DependencyScope::Build,
-            )
-            .map_err(unavailable)?
-        {
-            return Err(unavailable("Build-scope public data declarations"));
+                source_provenance::DependencyScope::Product,
+            )?;
+            let in_build = if in_product {
+                false
+            } else {
+                *build_owned.insert(in_scope(
+                    declaration.symbol,
+                    source_provenance::DependencyScope::Build,
+                )?)
+            };
+            if in_product || in_build {
+                opaque_declarations.push(declarations.nominal(declaration.symbol)?);
+            }
+        }
+        if declaration.is_public {
+            let in_build = match build_owned {
+                Some(result) => result,
+                None => in_scope(
+                    declaration.symbol,
+                    source_provenance::DependencyScope::Build,
+                )?,
+            };
+            if in_build {
+                return Err(unavailable("Build-scope public data declarations"));
+            }
         }
     }
     for declaration in typed
@@ -319,26 +328,22 @@ fn check_declaration_inventory(
         .iter()
         .filter(|row| row.is_public)
     {
-        if source_compiler::representations::source_state::source_subjects::contains(
-            typed,
+        if in_scope(
             declaration.symbol,
-            &[Some(package)],
             source_provenance::DependencyScope::Build,
-        )
-        .map_err(unavailable)?
-        {
+        )? {
             return Err(unavailable("Build-scope public domain declarations"));
         }
     }
     for declaration in typed.traits() {
         if declaration.is_boundary
-            && owned(declaration.symbol)?
             && reviewed_boundary_slots
                 .binary_search_by_key(
                     &super::providers::symbol_key(declaration.symbol),
                     |symbol| super::providers::symbol_key(*symbol),
                 )
                 .is_err()
+            && owned(declaration.symbol)?
         {
             return Err(unavailable("trait and boundary declaration contracts"));
         }
@@ -362,7 +367,10 @@ fn check_declaration_inventory(
         if declaration.is_public
             && declaration.application.is_none()
             && !declarations.owns(declaration.symbol, package)?
-            && owned(declaration.symbol)?
+            && in_scope(
+                declaration.symbol,
+                source_provenance::DependencyScope::Build,
+            )?
         {
             return Err(unavailable("Build-scope public mathematical definitions"));
         }
@@ -379,12 +387,16 @@ fn check_declaration_inventory(
     }
     let selected_build = declarations.selected_build_symbol()?;
     for declaration in typed.machines() {
-        if !owned(declaration.symbol)? {
+        if Some(declaration.symbol) == selected_build
+            || (!declaration.is_public && declaration.supplies_checked_body())
+        {
             continue;
         }
-        if Some(declaration.symbol) != selected_build
-            && !declarations.owns(declaration.symbol, package)?
-            && (declaration.is_public || !declaration.supplies_checked_body())
+        if !declarations.owns(declaration.symbol, package)?
+            && in_scope(
+                declaration.symbol,
+                source_provenance::DependencyScope::Build,
+            )?
         {
             return Err(unavailable(format!(
                 "the Build-scope public or bodyless callable contract of `{}`",
@@ -546,5 +558,27 @@ mod tests {
         assert!(!is_unowned_toolchain_sealed_intrinsic(
             &non_intrinsic_binding
         ));
+    }
+
+    #[test]
+    fn representation_target_maps_native_and_wasm_profiles_and_rejects_alpha_bootstrap() {
+        use super::representation_target;
+        use review_evidence::record::{
+            PackageReviewRepresentationArchitecture as Arch,
+            PackageReviewRepresentationObjectFormat as Obj,
+        };
+        use target::TargetProfile;
+
+        let mac_arm = representation_target(TargetProfile::MacosArm64).unwrap();
+        assert_eq!(mac_arm.architecture, Arch::Aarch64);
+        assert_eq!(mac_arm.object_format, Obj::MachO);
+        assert_eq!(mac_arm.pointer_size, 8);
+
+        let wasm32 = representation_target(TargetProfile::Wasm32WasiP2).unwrap();
+        assert_eq!(wasm32.architecture, Arch::Wasm32);
+        assert_eq!(wasm32.object_format, Obj::WasmComponent);
+        assert_eq!(wasm32.pointer_size, 4);
+
+        assert!(representation_target(TargetProfile::AlphaBootstrap).is_err());
     }
 }
