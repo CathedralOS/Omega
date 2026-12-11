@@ -290,13 +290,44 @@ impl ScalarSlots {
                 self.live_count += 1;
             }
         }
-        for (k, v) in other.overflow.drain(..) {
-            match self.overflow.binary_search_by_key(&k, |(key, _)| *key) {
-                Ok(pos) => self.overflow[pos].1 = v,
-                Err(pos) => {
-                    self.overflow.insert(pos, (k, v));
+        if !other.overflow.is_empty() {
+            if self.overflow.is_empty() {
+                self.live_count += other.overflow.len();
+                std::mem::swap(&mut self.overflow, &mut other.overflow);
+            } else if self
+                .overflow
+                .last()
+                .is_some_and(|(last, _)| *last < other.overflow[0].0)
+            {
+                self.live_count += other.overflow.len();
+                self.overflow.append(&mut other.overflow);
+            } else {
+                let existing = std::mem::take(&mut self.overflow);
+                let incoming = std::mem::take(&mut other.overflow);
+                let mut merged = Vec::with_capacity(existing.len() + incoming.len());
+                let mut existing_iter = existing.into_iter().peekable();
+                let mut incoming_iter = incoming.into_iter().peekable();
+                while let (Some((existing_key, _)), Some((incoming_key, _))) =
+                    (existing_iter.peek(), incoming_iter.peek())
+                {
+                    match existing_key.cmp(incoming_key) {
+                        std::cmp::Ordering::Less => merged.push(existing_iter.next().unwrap()),
+                        std::cmp::Ordering::Greater => {
+                            merged.push(incoming_iter.next().unwrap());
+                            self.live_count += 1;
+                        }
+                        std::cmp::Ordering::Equal => {
+                            let _ = existing_iter.next();
+                            merged.push(incoming_iter.next().unwrap());
+                        }
+                    }
+                }
+                merged.extend(existing_iter);
+                for entry in incoming_iter {
+                    merged.push(entry);
                     self.live_count += 1;
                 }
+                self.overflow = merged;
             }
         }
         other.live_count = 0;

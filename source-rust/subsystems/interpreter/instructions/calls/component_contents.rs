@@ -135,8 +135,8 @@ impl TerminalExecution<'_> {
             .into_iter()
             .map(|contents| mapping.rehome(value.structural_type, destination_type, contents))
             .collect::<Result<Vec<_>, _>>()?;
-        if values.len() > 1 {
-            values.sort_by(|left, right| left.path.cmp(&right.path));
+        if values.len() > 1 && !values.is_sorted_by(|left, right| left.path <= right.path) {
+            values.sort_unstable_by(|left, right| left.path.cmp(&right.path));
         }
         Ok(TerminalStructuralContents {
             argument_index: u32::try_from(argument_index).map_err(|_| malformed())?,

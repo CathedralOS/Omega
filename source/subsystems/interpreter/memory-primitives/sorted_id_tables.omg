@@ -330,3 +330,207 @@ public machine sorted_set_insert(
         }
     }
 }
+
+public data MergeMapResult [copy] {
+    merged_count: u64;
+    inserted_count: u64;
+}
+
+machine compact_sorted_map_loop(
+    rows: @mutable [SortedMapEntry],
+    row_count: u64,
+    read_index: u64,
+    write_index: u64
+) -> u64
+    requires row_count <= rows.length
+    requires read_index <= row_count
+    requires write_index <= read_index
+    ensures result <= row_count
+    terminates by row_count - read_index
+{
+    transition read_index < row_count {
+        false -> write_index,
+        true -> {
+            let current: SortedMapEntry = rows[read_index];
+            transition write_index > 0u64 && rows[write_index - 1u64].key == current.key {
+                true -> {
+                    rows[write_index - 1u64] = current;
+                    compact_sorted_map_loop(rows, row_count, read_index + 1u64, write_index)
+                },
+                false -> {
+                    rows[write_index] = current;
+                    compact_sorted_map_loop(rows, row_count, read_index + 1u64, write_index + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `sorted_id_tables.rs::compact_sorted_map_keep_last`: in-place O(N)
+// last-wins deduplication over key-sorted entries without a second buffer.
+public machine compact_sorted_map_keep_last(
+    rows: @mutable [SortedMapEntry],
+    row_count: u64
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= row_count
+{
+    compact_sorted_map_loop(rows, row_count, 0u64, 0u64)
+}
+
+machine merge_sorted_map_loop(
+    existing: @[SortedMapEntry],
+    existing_count: u64,
+    existing_index: u64,
+    incoming: @[SortedMapEntry],
+    incoming_count: u64,
+    incoming_index: u64,
+    merged: @mutable [SortedMapEntry],
+    merged_count: u64,
+    inserted_count: u64,
+    remaining_steps: u64
+) -> MergeMapResult
+    requires existing_count <= existing.length
+    requires incoming_count <= incoming.length
+    requires existing_index <= existing_count
+    requires incoming_index <= incoming_count
+    requires merged_count <= merged.length
+    requires inserted_count <= incoming_index
+    ensures result.merged_count <= merged.length
+    terminates by remaining_steps
+{
+    transition remaining_steps == 0u64 {
+        true -> MergeMapResult { merged_count: merged_count, inserted_count: inserted_count },
+        false -> {
+            transition existing_index < existing_count && incoming_index < incoming_count {
+                true -> {
+                    transition merged_count < merged.length {
+                        false -> MergeMapResult { merged_count: merged_count, inserted_count: inserted_count },
+                        true -> {
+                            let left: SortedMapEntry = existing[existing_index];
+                            let right: SortedMapEntry = incoming[incoming_index];
+                            transition left.key < right.key {
+                                true -> {
+                                    merged[merged_count] = left;
+                                    merge_sorted_map_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index + 1u64,
+                                        incoming,
+                                        incoming_count,
+                                        incoming_index,
+                                        merged,
+                                        merged_count + 1u64,
+                                        inserted_count,
+                                        remaining_steps - 1u64
+                                    )
+                                },
+                                false -> {
+                                    transition left.key > right.key {
+                                        true -> {
+                                            merged[merged_count] = right;
+                                            merge_sorted_map_loop(
+                                                existing,
+                                                existing_count,
+                                                existing_index,
+                                                incoming,
+                                                incoming_count,
+                                                incoming_index + 1u64,
+                                                merged,
+                                                merged_count + 1u64,
+                                                inserted_count + 1u64,
+                                                remaining_steps - 1u64
+                                            )
+                                        },
+                                        false -> {
+                                            merged[merged_count] = right;
+                                            merge_sorted_map_loop(
+                                                existing,
+                                                existing_count,
+                                                existing_index + 1u64,
+                                                incoming,
+                                                incoming_count,
+                                                incoming_index + 1u64,
+                                                merged,
+                                                merged_count + 1u64,
+                                                inserted_count,
+                                                remaining_steps - 1u64
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                },
+                false -> {
+                    transition existing_index < existing_count {
+                        true -> {
+                            transition merged_count < merged.length {
+                                false -> MergeMapResult { merged_count: merged_count, inserted_count: inserted_count },
+                                true -> {
+                                    merged[merged_count] = existing[existing_index];
+                                    merge_sorted_map_loop(
+                                        existing,
+                                        existing_count,
+                                        existing_index + 1u64,
+                                        incoming,
+                                        incoming_count,
+                                        incoming_index,
+                                        merged,
+                                        merged_count + 1u64,
+                                        inserted_count,
+                                        remaining_steps - 1u64
+                                    )
+                                }
+                            }
+                        },
+                        false -> {
+                            transition incoming_index < incoming_count {
+                                true -> {
+                                    transition merged_count < merged.length {
+                                        false -> MergeMapResult { merged_count: merged_count, inserted_count: inserted_count },
+                                        true -> {
+                                            merged[merged_count] = incoming[incoming_index];
+                                            merge_sorted_map_loop(
+                                                existing,
+                                                existing_count,
+                                                existing_index,
+                                                incoming,
+                                                incoming_count,
+                                                incoming_index + 1u64,
+                                                merged,
+                                                merged_count + 1u64,
+                                                inserted_count + 1u64,
+                                                remaining_steps - 1u64
+                                            )
+                                        }
+                                    }
+                                },
+                                false -> MergeMapResult { merged_count: merged_count, inserted_count: inserted_count }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `scalar_slots.rs::ScalarSlots::append` overflow merge: O(N + M) sorted
+// two-pointer merge tracking both final row count and newly inserted live count.
+public machine merge_sorted_map_entries(
+    existing: @[SortedMapEntry],
+    existing_count: u64,
+    incoming: @[SortedMapEntry],
+    incoming_count: u64,
+    merged: @mutable [SortedMapEntry]
+) -> MergeMapResult
+    requires existing_count <= existing.length
+    requires incoming_count <= incoming.length
+    requires existing_count <= 1000000u64
+    requires incoming_count <= 1000000u64
+    ensures result.merged_count <= merged.length
+{
+    merge_sorted_map_loop(existing, existing_count, 0u64, incoming, incoming_count, 0u64, merged, 0u64, 0u64, existing_count + incoming_count)
+}
