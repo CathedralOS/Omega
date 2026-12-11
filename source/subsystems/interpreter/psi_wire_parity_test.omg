@@ -1208,12 +1208,13 @@ machine native_provider_record_writeback(
         0
     );
     let second_arguments: u64 = |psi|::push_call_arg(terminal, destination, 0);
+    let unit_destination: u64 = add_v(terminal, |psi|::VAL_OP_RESULT, |psi|::TY_UNIT);
     let second_call: u64 = |psi|::push_inst(
         terminal,
         |psi|::Inst {
             op: |psi|::OP_CALL,
             type_id: |psi|::TY_UNIT,
-            dst: 0,
+            dst: unit_destination,
             arg0: 78,
             arg1: second_arguments,
             imm: 1,

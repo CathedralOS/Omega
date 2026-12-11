@@ -1847,8 +1847,15 @@ machine write_provider_result(
     let scalar_result: bool = |psi|::int_bit_width(result_type) > 0 || |psi|::is_float_type(result_type) || result_type == |psi|::TY_ADDRESS;
     let destination_slot: u64 = |pw_cod|::slot(state.frame_values[frame_index], destination, |pw_cod|::PSI_MAX_SLOTS);
     transition {
-        destination == 0 && result_type == |psi|::TY_UNIT && result_bytes.length == 0 -> CHK_HOST_OK,
+        // A statement can discard unit or bind it to an ordinary value slot.
+        // Neither representation carries any return bytes across the ABI.
+        result_type == |psi|::TY_UNIT && result_bytes.length == 0 && destination == 0 -> CHK_HOST_OK,
         destination == 0 || destination_slot >= |pw_cod|::PSI_MAX_SLOTS -> CHK_HOST_DENIED,
+        result_type == |psi|::TY_UNIT && result_bytes.length == 0 -> {
+            state.result_width = 0;
+            |pw_cod|::set_val(state, frame_index, destination, 0);
+            CHK_HOST_OK
+        },
         scalar_result && scalar_width > 0 && scalar_width <= 8 && scalar_width == result_bytes.length -> {
             let result_bits: u64 = read_provider_scalar(result_bytes, 0, 0);
             match result_type == |psi|::TY_BOOL && result_bits > 1 {
