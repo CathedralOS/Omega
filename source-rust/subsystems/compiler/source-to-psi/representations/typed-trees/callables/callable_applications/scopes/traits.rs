@@ -234,6 +234,12 @@ impl TypedTrees {
         &'program self,
         mut roots: Vec<AppliedTraitScope<'program>>,
     ) -> CallableSignatureRequests {
+        if roots.is_empty() {
+            return CallableSignatureRequests {
+                pending: Vec::new(),
+                deferred: Vec::new(),
+            };
+        }
         let mut bound_roots = Vec::new();
         for root in &roots {
             root.visit(self, &mut |scope| {
@@ -242,13 +248,15 @@ impl TypedTrees {
                         bound_roots.push(bound);
                     }
                 }
-                for parameter in self.trait_type_parameters(scope.declaration) {
-                    if matches!(
-                        parameter.kind,
-                        crate::source_state::data::TypeParameterKind::Const { .. }
-                    ) && let Some(bound) = scope.bound_scope(self, parameter.symbol)
-                    {
-                        bound_roots.push(bound);
+                if !scope.declaration.type_parameters.is_empty() {
+                    for parameter in self.trait_type_parameters(scope.declaration) {
+                        if matches!(
+                            parameter.kind,
+                            crate::source_state::data::TypeParameterKind::Const { .. }
+                        ) && let Some(bound) = scope.bound_scope(self, parameter.symbol)
+                        {
+                            bound_roots.push(bound);
+                        }
                     }
                 }
             });
@@ -258,6 +266,10 @@ impl TypedTrees {
         let mut deferred = Vec::new();
         for scope in roots {
             scope.visit(self, &mut |scope| {
+                let signatures = self.trait_machine_signatures(scope.declaration);
+                if signatures.is_empty() {
+                    return;
+                }
                 let mut scope_deferred = false;
                 let mut contract_key: Option<
                     Option<(
@@ -265,7 +277,7 @@ impl TypedTrees {
                         crate::source_state::type_identity::NormalizedTypeIdentity,
                     )>,
                 > = None;
-                for signature in self.trait_machine_signatures(scope.declaration) {
+                for signature in signatures {
                     let clauses = scope.callable_refinement_clauses(self, signature.name.as_str());
                     if signature.type_parameters.is_empty()
                         && scope.substitutions.is_empty()
@@ -475,35 +487,56 @@ impl TypedTrees {
         let scope_starts = scope.substitution_scope_starts;
         let argument_owner = scope.argument_owner;
         let mut application = CallableApplication {
+            types: Vec::with_capacity(substitutions.len()),
             trait_region_application: Some((environment.clone(), 0)),
             ..CallableApplication::default()
         };
+        let mut group = Vec::new();
         for (ordinal, start) in scope_starts.iter().copied().enumerate() {
-            if let Some((_, preceding_frames)) = &mut application.trait_region_application {
-                *preceding_frames = ordinal;
-            }
             let end = scope_starts
                 .get(ordinal + 1)
                 .copied()
                 .unwrap_or(substitutions.len());
-            let group = substitutions[start..end]
-                .iter()
-                .map(|(parameter, argument)| {
-                    let applied = application.type_reference(self, *argument)?;
-                    if ordinal == 0
-                        && applied.is_valid()
-                        && !self
-                            .type_reference_table
-                            .operand_lifetime_owner(applied)
-                            .is_valid()
-                    {
-                        self.type_reference_table
-                            .retain_operand_lifetime_owner(applied, argument_owner)?;
-                    }
-                    Ok((*parameter, applied))
-                })
-                .collect::<Result<Vec<_>, &'static str>>()?;
-            application.types.extend(group);
+            let frame_slice = &substitutions[start..end];
+            if frame_slice.is_empty() {
+                continue;
+            }
+            if let Some((_, preceding_frames)) = &mut application.trait_region_application {
+                *preceding_frames = ordinal;
+            }
+            if frame_slice.len() == 1 {
+                let (parameter, argument) = frame_slice[0];
+                let applied = application.type_reference(self, argument)?;
+                if ordinal == 0
+                    && applied.is_valid()
+                    && !self
+                        .type_reference_table
+                        .operand_lifetime_owner(applied)
+                        .is_valid()
+                {
+                    self.type_reference_table
+                        .retain_operand_lifetime_owner(applied, argument_owner)?;
+                }
+                application.types.push((parameter, applied));
+                continue;
+            }
+            group.clear();
+            group.reserve(frame_slice.len());
+            for &(parameter, argument) in frame_slice {
+                let applied = application.type_reference(self, argument)?;
+                if ordinal == 0
+                    && applied.is_valid()
+                    && !self
+                        .type_reference_table
+                        .operand_lifetime_owner(applied)
+                        .is_valid()
+                {
+                    self.type_reference_table
+                        .retain_operand_lifetime_owner(applied, argument_owner)?;
+                }
+                group.push((parameter, applied));
+            }
+            application.types.append(&mut group);
         }
         Ok(application)
     }
@@ -516,6 +549,9 @@ impl TypedTrees {
         let declaration = self
             .trait_definition_by_symbol(trait_symbol)
             .ok_or("applied callable lost its declaring trait")?;
+        if declaration.type_parameters.is_empty() {
+            return Ok(Vec::new());
+        }
         let parameters = self.trait_type_parameters(declaration);
         let mut arguments = Vec::with_capacity(parameters.len());
         for parameter in parameters.iter() {

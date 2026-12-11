@@ -1,0 +1,8 @@
+use trait_scopes_and_machine_selection_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_trait_scopes_and_machine_selection" };
+    _ = builder.tests.group::<|tests|::TraitScopesAndMachineSelectionTests::run>();
+}

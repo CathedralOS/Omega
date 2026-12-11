@@ -1,0 +1,172 @@
+// Pure-Omega port of typed-trees applied trait-scope signature request rules
+// and applied machine callable origin authentication invariants.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/scopes/traits.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/selection/machines.rs`
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+// Closed-in-scope selection status.
+public const CLOSED_NONE: u8 = 0u8;
+public const CLOSED_UNIQUE: u8 = 1u8;
+public const CLOSED_AMBIGUOUS: u8 = 2u8;
+
+// Origin authentication result codes.
+public const ORIGIN_INVALID: u8 = 0u8;
+public const ORIGIN_DIRECT: u8 = 1u8;
+public const ORIGIN_SOURCE: u8 = 2u8;
+
+public data ClosedScopeCandidate [copy] {
+    header_symbol: u32;
+    local_args_empty: bool;
+    matches_contract_scope: bool;
+}
+
+public data ClosedScopeResult [copy] {
+    status: u8;
+    header_symbol: u32;
+}
+
+public data TraitArgBinding [copy] {
+    parameter: u32;
+    argument: u32;
+}
+
+public data MachineOriginPacket [copy] {
+    invocation_valid: bool;
+    retained_reg_op: u32;
+    source_handle: u32;
+    source_has_nested_source: bool;
+    orig_reg_op: u32;
+    orig_binding_decl: u32;
+    orig_lexical_owner: u32;
+    retained_binding_decl: u32;
+    retained_lexical_owner: u32;
+    conformance_selection_matches: bool;
+    same_registered_op: bool;
+    lifetimes_empty: bool;
+    lifetime_decl_matches: bool;
+    lifetimes_equal: bool;
+    bindings_equal: bool;
+}
+
+// 1:1 port of the skip guard in `TypedTrees::applied_callable_signature_requests`.
+public machine signature_needs_applied_request(
+    sig_type_param_count: u64,
+    scope_substitution_count: u64,
+    scope_lifetime_param_count: u64,
+    refinement_clause_count: u64
+) -> bool
+    reaches none
+{
+    !(sig_type_param_count == 0u64 && scope_substitution_count == 0u64 && scope_lifetime_param_count == 0u64 && refinement_clause_count == 0u64)
+}
+
+// 1:1 port of witness creation condition in `CallableSignatureRequests::apply`.
+public machine applied_signature_needs_witness(
+    refinement_clause_count: u64,
+    applied_type_param_count: u64,
+    is_closed: bool
+) -> bool
+    reaches none
+{
+    refinement_clause_count > 0u64 && applied_type_param_count > 0u64 && !is_closed
+}
+
+// 1:1 port of `TypedTrees::closed_requirement_in_scope`:
+// requires `local_args_empty && matches_contract_scope` and fails closed on 0 or >1 matches.
+public machine select_unique_closed_in_scope(
+    candidates: @[ClosedScopeCandidate]
+) -> ClosedScopeResult
+    reaches none
+{
+    scan(candidates, 0u64, false, INVALID_SYMBOL)
+
+    machine scan(
+        rows: @[ClosedScopeCandidate],
+        idx: u64,
+        found_one: bool,
+        found_sym: u32
+    ) -> ClosedScopeResult
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false ->
+                match found_one {
+                    true -> ClosedScopeResult { status: CLOSED_UNIQUE, header_symbol: found_sym },
+                    false -> ClosedScopeResult { status: CLOSED_NONE, header_symbol: INVALID_SYMBOL }
+                },
+            true -> {
+                let row: ClosedScopeCandidate = rows[idx];
+                match row.local_args_empty && row.matches_contract_scope {
+                    false -> scan(rows, idx + 1u64, found_one, found_sym),
+                    true ->
+                        match found_one {
+                            true -> ClosedScopeResult { status: CLOSED_AMBIGUOUS, header_symbol: INVALID_SYMBOL },
+                            false -> scan(rows, idx + 1u64, true, row.header_symbol)
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of reverse argument lookup in `TypedTrees::trait_application_arguments`.
+public machine resolve_trait_argument_rev(
+    bindings: @[TraitArgBinding],
+    parameter: u32
+) -> u32
+    reaches none
+{
+    scan_rev(bindings, parameter, bindings.length)
+
+    machine scan_rev(
+        rows: @[TraitArgBinding],
+        param: u32,
+        remaining: u64
+    ) -> u32
+        requires remaining <= rows.length
+        reaches none
+        terminates by remaining
+    {
+        match remaining == 0u64 {
+            true -> INVALID_SYMBOL,
+            false -> {
+                let idx: u64 = remaining - 1u64;
+                let row: TraitArgBinding = rows[idx];
+                match row.parameter == param {
+                    true -> row.argument,
+                    false -> scan_rev(rows, param, idx)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::applied_machine_callable_origin` authentication checks.
+public machine validate_machine_callable_origin(
+    pkt: MachineOriginPacket
+) -> u8
+    reaches none
+{
+    match !pkt.invocation_valid || pkt.retained_reg_op == INVALID_SYMBOL {
+        true -> ORIGIN_INVALID,
+        false ->
+            match pkt.source_handle == INVALID_SYMBOL {
+                true -> ORIGIN_DIRECT,
+                false -> {
+                    let header_ok: bool = !pkt.source_has_nested_source && pkt.orig_reg_op != INVALID_SYMBOL && pkt.orig_binding_decl != INVALID_SYMBOL
+                        && pkt.orig_lexical_owner != INVALID_SYMBOL && pkt.retained_binding_decl == pkt.orig_binding_decl && pkt.retained_lexical_owner == pkt.orig_lexical_owner
+                        && pkt.conformance_selection_matches && pkt.same_registered_op;
+                    let lifetimes_ok: bool = (pkt.lifetimes_empty || pkt.lifetime_decl_matches) && pkt.lifetimes_equal;
+                    match header_ok && lifetimes_ok && pkt.bindings_equal {
+                        true -> ORIGIN_SOURCE,
+                        false -> ORIGIN_INVALID
+                    }
+                }
+            }
+    }
+}

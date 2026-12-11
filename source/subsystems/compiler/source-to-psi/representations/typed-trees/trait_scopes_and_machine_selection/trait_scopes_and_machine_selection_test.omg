@@ -1,0 +1,168 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/trait_scopes_and_machine_selection/`.
+
+use trait_scopes_and_machine_selection.omg as tsms;
+
+public trait TraitScopesAndMachineSelectionTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_trait_scope_requests_witnesses_and_closed_uniqueness()
+    satisfies TraitScopesAndMachineSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    // Request skip guard.
+    require_true(!|tsms|::signature_needs_applied_request(0u64, 0u64, 0u64, 0u64));
+    require_true(|tsms|::signature_needs_applied_request(1u64, 0u64, 0u64, 0u64));
+    require_true(|tsms|::signature_needs_applied_request(0u64, 1u64, 0u64, 0u64));
+    require_true(|tsms|::signature_needs_applied_request(0u64, 0u64, 1u64, 0u64));
+    require_true(|tsms|::signature_needs_applied_request(0u64, 0u64, 0u64, 1u64));
+
+    // Witness creation requires clauses > 0, applied type params > 0, and !is_closed.
+    require_true(|tsms|::applied_signature_needs_witness(1u64, 1u64, false));
+    require_true(!|tsms|::applied_signature_needs_witness(0u64, 1u64, false));
+    require_true(!|tsms|::applied_signature_needs_witness(1u64, 0u64, false));
+    require_true(!|tsms|::applied_signature_needs_witness(1u64, 1u64, true));
+
+    // Closed requirement in scope uniqueness.
+    let one_match: [|tsms|::ClosedScopeCandidate; 3] = [
+        |tsms|::ClosedScopeCandidate {
+            header_symbol: 10u32,
+            local_args_empty: false,
+            matches_contract_scope: true
+        },
+        |tsms|::ClosedScopeCandidate {
+            header_symbol: 20u32,
+            local_args_empty: true,
+            matches_contract_scope: true
+        },
+        |tsms|::ClosedScopeCandidate {
+            header_symbol: 30u32,
+            local_args_empty: true,
+            matches_contract_scope: false
+        }
+    ];
+    let two_matches: [|tsms|::ClosedScopeCandidate; 2] = [
+        |tsms|::ClosedScopeCandidate {
+            header_symbol: 20u32,
+            local_args_empty: true,
+            matches_contract_scope: true
+        },
+        |tsms|::ClosedScopeCandidate {
+            header_symbol: 21u32,
+            local_args_empty: true,
+            matches_contract_scope: true
+        }
+    ];
+    let r1: |tsms|::ClosedScopeResult = |tsms|::select_unique_closed_in_scope(@one_match[..]);
+    let r2: |tsms|::ClosedScopeResult = |tsms|::select_unique_closed_in_scope(@two_matches[..]);
+    require_true(r1.status == |tsms|::CLOSED_UNIQUE && r1.header_symbol == 20u32);
+    require_true(r2.status == |tsms|::CLOSED_AMBIGUOUS);
+
+    // Reverse trait argument binding lookup (innermost frame wins).
+    let bindings: [|tsms|::TraitArgBinding; 3] = [
+        |tsms|::TraitArgBinding { parameter: 1u32, argument: 100u32 },
+        |tsms|::TraitArgBinding { parameter: 2u32, argument: 200u32 },
+        |tsms|::TraitArgBinding { parameter: 1u32, argument: 101u32 }
+    ];
+    require_true(|tsms|::resolve_trait_argument_rev(@bindings[..], 1u32) == 101u32);
+    require_true(|tsms|::resolve_trait_argument_rev(@bindings[..], 2u32) == 200u32);
+    require_true(|tsms|::resolve_trait_argument_rev(@bindings[..], 3u32) == |tsms|::INVALID_SYMBOL);
+}
+
+machine test_machine_callable_origin_authentication()
+    satisfies TraitScopesAndMachineSelectionTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct: |tsms|::MachineOriginPacket = |tsms|::MachineOriginPacket {
+        invocation_valid: true,
+        retained_reg_op: 10u32,
+        source_handle: 0u32,
+        source_has_nested_source: false,
+        orig_reg_op: 0u32,
+        orig_binding_decl: 0u32,
+        orig_lexical_owner: 0u32,
+        retained_binding_decl: 0u32,
+        retained_lexical_owner: 0u32,
+        conformance_selection_matches: true,
+        same_registered_op: true,
+        lifetimes_empty: true,
+        lifetime_decl_matches: true,
+        lifetimes_equal: true,
+        bindings_equal: true
+    };
+    let valid_source: |tsms|::MachineOriginPacket = |tsms|::MachineOriginPacket {
+        invocation_valid: true,
+        retained_reg_op: 10u32,
+        source_handle: 5u32,
+        source_has_nested_source: false,
+        orig_reg_op: 11u32,
+        orig_binding_decl: 20u32,
+        orig_lexical_owner: 30u32,
+        retained_binding_decl: 20u32,
+        retained_lexical_owner: 30u32,
+        conformance_selection_matches: true,
+        same_registered_op: true,
+        lifetimes_empty: false,
+        lifetime_decl_matches: true,
+        lifetimes_equal: true,
+        bindings_equal: true
+    };
+    let nested_source: |tsms|::MachineOriginPacket = |tsms|::MachineOriginPacket {
+        invocation_valid: true,
+        retained_reg_op: 10u32,
+        source_handle: 5u32,
+        source_has_nested_source: true,
+        orig_reg_op: 11u32,
+        orig_binding_decl: 20u32,
+        orig_lexical_owner: 30u32,
+        retained_binding_decl: 20u32,
+        retained_lexical_owner: 30u32,
+        conformance_selection_matches: true,
+        same_registered_op: true,
+        lifetimes_empty: true,
+        lifetime_decl_matches: true,
+        lifetimes_equal: true,
+        bindings_equal: true
+    };
+    let bad_lt_decl: |tsms|::MachineOriginPacket = |tsms|::MachineOriginPacket {
+        invocation_valid: true,
+        retained_reg_op: 10u32,
+        source_handle: 5u32,
+        source_has_nested_source: false,
+        orig_reg_op: 11u32,
+        orig_binding_decl: 20u32,
+        orig_lexical_owner: 30u32,
+        retained_binding_decl: 20u32,
+        retained_lexical_owner: 30u32,
+        conformance_selection_matches: true,
+        same_registered_op: true,
+        lifetimes_empty: false,
+        lifetime_decl_matches: false,
+        lifetimes_equal: true,
+        bindings_equal: true
+    };
+
+    require_true(|tsms|::validate_machine_callable_origin(direct) == |tsms|::ORIGIN_DIRECT);
+    require_true(|tsms|::validate_machine_callable_origin(valid_source) == |tsms|::ORIGIN_SOURCE);
+    require_true(|tsms|::validate_machine_callable_origin(nested_source) == |tsms|::ORIGIN_INVALID);
+    require_true(|tsms|::validate_machine_callable_origin(bad_lt_decl) == |tsms|::ORIGIN_INVALID);
+}
