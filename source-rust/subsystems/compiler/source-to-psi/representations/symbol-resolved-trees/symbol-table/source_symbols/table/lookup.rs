@@ -69,7 +69,10 @@ impl SymbolTable {
         kinds: &[SymbolKind],
     ) -> Vec<SymbolHandle> {
         let mut candidates = Vec::new();
-        self.visit_lexical_declarations(scope, name, kinds, |symbol| candidates.push(symbol));
+        self.visit_lexical_declarations(scope, name, kinds, |symbol| {
+            candidates.push(symbol);
+            true
+        });
         candidates
     }
 
@@ -91,6 +94,7 @@ impl SymbolTable {
                 },
                 ambiguous => ambiguous,
             };
+            !matches!(answer, SymbolLookup::Ambiguous { .. })
         });
         answer
     }
@@ -100,7 +104,7 @@ impl SymbolTable {
         mut scope: SymbolHandle,
         name: &str,
         kinds: &[SymbolKind],
-        mut visit: impl FnMut(SymbolHandle),
+        mut visit: impl FnMut(SymbolHandle) -> bool,
     ) {
         for _ in 0..self.symbols.nodes().len() {
             if !self.symbols.nodes().is_valid(scope) || self.get(scope).kind != SymbolKind::Machine
@@ -114,7 +118,9 @@ impl SymbolTable {
                     && self.symbol_source_is_selected(child)
                 {
                     found = true;
-                    visit(child);
+                    if !visit(child) {
+                        return;
+                    }
                 }
             }
             if found {
@@ -206,7 +212,7 @@ impl SymbolTable {
                     || self.fixed_core_declaration_for_symbol(symbol).is_some()
             },
         );
-        let requirement = if let Some((owner, member)) = name.rsplit_once("::") {
+        let requirement = if !builtin && let Some((owner, member)) = name.rsplit_once("::") {
             // Only the requirements of a visible trait can name callable types.
             // A same-spelled nested machine is executable code, not a type.
             match self.lookup_top_level_by_name_and_kinds_from_source_matching(
@@ -736,8 +742,10 @@ impl SymbolTable {
         declaration: SourceId,
         selected: SymbolHandle,
     ) -> impl Iterator<Item = String> + '_ {
-        let displayed = self.display_path(selected, "::");
-        let member = self.file_member_path(selected, &displayed).to_owned();
+        let displayed = self.indexed_display_path(selected);
+        let member = self
+            .file_member_path(selected, displayed.as_ref())
+            .to_owned();
         self.source_scoped_bindings_for(reference)
             .iter()
             .filter_map(move |binding| {
@@ -893,17 +901,20 @@ impl SymbolTable {
             return self.select_namespace_candidates(&candidates, name, reference);
         }
         if selection == TopLevelSelection::SignatureFree {
-            let local = candidates
-                .iter()
-                .copied()
-                .filter(|symbol| {
+            if !candidates.is_empty()
+                && candidates.iter().any(|symbol| {
                     self.symbol_provenance_source_span(*symbol)
                         .is_some_and(|declaration| self.same_source_package(reference, declaration))
                 })
-                .collect::<Vec<_>>();
-            return if local.is_empty() { candidates } else { local };
+            {
+                candidates.retain(|symbol| {
+                    self.symbol_provenance_source_span(*symbol)
+                        .is_some_and(|declaration| self.same_source_package(reference, declaration))
+                });
+            }
+            return candidates;
         }
-        candidates
+        let chosen = candidates
             .iter()
             .copied()
             .find(|symbol| {
@@ -919,9 +930,12 @@ impl SymbolTable {
                     })
                 })
             })
-            .or_else(|| candidates.first().copied())
-            .into_iter()
-            .collect()
+            .or_else(|| candidates.first().copied());
+        candidates.clear();
+        if let Some(chosen) = chosen {
+            candidates.push(chosen);
+        }
+        candidates
     }
 
     /*
@@ -941,22 +955,26 @@ impl SymbolTable {
         {
             return Some(exact);
         }
-        if reference.span.start == reference.span.end {
+        if reference.span.start == reference.span.end || !kinds.contains(&SymbolKind::Operator) {
             return None;
         }
         let binding = self
             .source_scoped_bindings_for(reference.source_id)
             .iter()
             .find(|binding| binding.binds_declaration(name))?;
-        let mut family = self.child_handles(self.root)?.filter(|symbol| {
-            self.get(*symbol).kind == SymbolKind::Operator
-                && kinds.contains(&SymbolKind::Operator)
-                && self.name(*symbol) == name
-                && self.source_reference_can_see_symbol(reference, *symbol)
-                && self
-                    .symbol_source_span(*symbol)
-                    .is_some_and(|span| span.source_id == binding.declaration_source)
-        });
+        let mut family = self
+            .root_name_rows()
+            .by_name
+            .get(name)?
+            .iter()
+            .map(|&(_, symbol)| symbol)
+            .filter(|symbol| {
+                self.get(*symbol).kind == SymbolKind::Operator
+                    && self.source_reference_can_see_symbol(reference, *symbol)
+                    && self
+                        .symbol_source_span(*symbol)
+                        .is_some_and(|span| span.source_id == binding.declaration_source)
+            });
         let representative = family.next()?;
         family.next().map(|_| representative)
     }

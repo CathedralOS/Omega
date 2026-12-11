@@ -100,10 +100,10 @@ impl SymbolTable {
             return None;
         }
         let bundled = self.bundled_core_file(self.symbol_source_span(symbol)?)?;
-        let declaration = self.display_path(symbol, "::");
+        let declaration = self.indexed_display_path(symbol);
         language_core::sealed_intrinsics::SealedIntrinsicCatalog::classify_bundled(
             bundled,
-            &declaration,
+            declaration.as_ref(),
         )
     }
 
@@ -138,10 +138,10 @@ impl SymbolTable {
             return None;
         }
         let bundled = self.bundled_core_file(self.symbol_source_span(symbol)?)?;
-        let declaration = self.display_path(symbol, "::");
+        let declaration = self.indexed_display_path(symbol);
         language_core::core_vocabulary::CoreVocabularyCatalog::classify_bundled(
             bundled,
-            &declaration,
+            declaration.as_ref(),
         )
     }
 
@@ -183,7 +183,11 @@ impl SymbolTable {
             return None;
         }
         let bundled = self.bundled_core_file(self.symbol_source_span(owner)?)?;
-        let declaration = format!("{}::{member}", self.display_path(owner, "::"));
+        let owner_path = self.indexed_display_path(owner);
+        let mut declaration = String::with_capacity(owner_path.len() + 2 + member.len());
+        declaration.push_str(owner_path.as_ref());
+        declaration.push_str("::");
+        declaration.push_str(member);
         language_core::sealed_intrinsics::SealedIntrinsicCatalog::classify_bundled(
             bundled,
             &declaration,
@@ -330,7 +334,7 @@ impl SymbolTable {
             {
                 continue;
             }
-            let exact = file.is_some() || self.display_path(symbol, "::") == declaration_path;
+            let exact = file.is_some() || self.display_path_eq(symbol, declaration_path);
             if !exact && (dependency.is_some() || self.name(symbol) != declaration_path) {
                 continue;
             }
@@ -349,7 +353,7 @@ impl SymbolTable {
                             )
                             && token_bound_machines.contains(&previous)
                             && token_bound_machines.contains(&symbol)))
-                        && self.display_path(previous, "::") == self.display_path(symbol, "::")
+                        && self.same_display_path(previous, symbol)
                         && self.symbol_package_identity(previous)
                             == self.symbol_package_identity(symbol)
                         && self.same_symbol_source_package(previous, symbol)
@@ -464,9 +468,14 @@ impl SymbolTable {
         let Ok(relative) = file.path.strip_prefix(&file.package_root) else {
             return false;
         };
-        let normalized = relative.to_string_lossy().replace('\\', "/");
+        let relative_cow = relative.to_string_lossy();
+        let normalized: std::borrow::Cow<'_, str> = if relative_cow.contains('\\') {
+            std::borrow::Cow::Owned(relative_cow.replace('\\', "/"))
+        } else {
+            relative_cow
+        };
         matches!(
-            normalized.as_str(),
+            normalized.as_ref(),
             "collections/byte_observation.omg"
                 | "collections/indexing.omg"
                 | "concurrency/atomic.omg"

@@ -1,0 +1,474 @@
+/*
+    Lexical scope lookup, lookup combination, exact/leaf roster merging, and
+    top-level candidate precedence for `SymbolTable` (`lookup.rs`).
+*/
+
+public const KIND_ROOT: u8 = 0u8;
+public const KIND_MODULE: u8 = 1u8;
+public const KIND_MACHINE: u8 = 2u8;
+public const KIND_STATE: u8 = 3u8;
+public const KIND_DATA: u8 = 4u8;
+public const KIND_TRAIT: u8 = 5u8;
+public const KIND_OPERATOR: u8 = 6u8;
+public const KIND_DOMAIN: u8 = 7u8;
+public const KIND_BUILTIN_TYPE: u8 = 8u8;
+
+public const LOOKUP_NOT_FOUND: u8 = 0u8;
+public const LOOKUP_UNIQUE: u8 = 1u8;
+public const LOOKUP_AMBIGUOUS: u8 = 2u8;
+
+public data SymbolLookup [copy] {
+    tag: u8;
+    first: u32;
+    second: u32;
+}
+
+public data LexicalSymbolRow [copy] {
+    parent: u32;
+    kind: u8;
+    name_id: u32;
+    selected: bool;
+}
+
+public data PositionedSymbol [copy] {
+    position: u32;
+    symbol: u32;
+}
+
+public data TopLevelCandidateInfo [copy] {
+    symbol: u32;
+    source_id: u32;
+    same_checked_instance: bool;
+    same_source_package: bool;
+}
+
+public machine lookup_not_found(
+) -> SymbolLookup {
+    SymbolLookup { tag: LOOKUP_NOT_FOUND, first: 0u32, second: 0u32 }
+}
+
+public machine lookup_unique(
+    symbol: u32
+) -> SymbolLookup {
+    SymbolLookup { tag: LOOKUP_UNIQUE, first: symbol, second: 0u32 }
+}
+
+public machine lookup_ambiguous(
+    first: u32,
+    second: u32
+) -> SymbolLookup {
+    SymbolLookup { tag: LOOKUP_AMBIGUOUS, first: first, second: second }
+}
+
+public machine symbol_kind_bit(
+    kind: u8
+) -> u32 {
+    match kind {
+        0u8 -> 1u32,
+        1u8 -> 2u32,
+        2u8 -> 4u32,
+        3u8 -> 8u32,
+        4u8 -> 16u32,
+        5u8 -> 32u32,
+        6u8 -> 64u32,
+        7u8 -> 128u32,
+        8u8 -> 256u32,
+        _ -> 0u32
+    }
+}
+
+public machine symbol_kind_in_mask(
+    kind: u8,
+    mask: u32
+) -> bool {
+    (mask & symbol_kind_bit(kind)) != 0u32
+}
+
+public machine lookup_push_candidate(
+    current: SymbolLookup,
+    symbol: u32
+) -> SymbolLookup {
+    match current.tag {
+        0u8 -> lookup_unique(symbol),
+        1u8 -> lookup_ambiguous(current.first, symbol),
+        _ -> current
+    }
+}
+
+/*
+    Combine primary and trait-requirement lookups matching
+    `SymbolTable::lookup_source_type`.
+*/
+public machine combine_source_type_lookups(
+    primary: SymbolLookup,
+    requirement: SymbolLookup
+) -> SymbolLookup {
+    match primary.tag == LOOKUP_NOT_FOUND {
+        true -> requirement,
+        false ->
+            match requirement.tag == LOOKUP_NOT_FOUND {
+                true -> primary,
+                false ->
+                    match requirement.tag == LOOKUP_AMBIGUOUS {
+                        true -> requirement,
+                        false ->
+                            match primary.tag == LOOKUP_UNIQUE && requirement.tag == LOOKUP_UNIQUE && primary.first != requirement.first {
+                                true -> lookup_ambiguous(primary.first, requirement.first),
+                                false -> primary
+                            }
+                    }
+            }
+    }
+}
+
+machine scan_scope_children_loop(
+    rows: @[LexicalSymbolRow],
+    scope: u32,
+    name_id: u32,
+    kind_mask: u32,
+    idx: u64,
+    answer: SymbolLookup
+) -> SymbolLookup
+    requires rows.length <= 4294967295u64
+    requires idx <= rows.length
+    terminates by rows.length - idx
+{
+    match idx < rows.length {
+        false -> answer,
+        true -> {
+            let row: LexicalSymbolRow = rows[idx];
+            let matched: bool = row.parent == scope && row.name_id == name_id && row.selected && symbol_kind_in_mask(row.kind, kind_mask);
+            match matched {
+                false -> scan_scope_children_loop(rows, scope, name_id, kind_mask, idx + 1u64, answer),
+                true -> {
+                    let next: SymbolLookup = lookup_push_candidate(answer, idx as u32);
+                    match next.tag == LOOKUP_AMBIGUOUS {
+                        true -> next,
+                        false -> scan_scope_children_loop(rows, scope, name_id, kind_mask, idx + 1u64, next)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine lexical_walk_loop(
+    rows: @[LexicalSymbolRow],
+    scope: u32,
+    name_id: u32,
+    kind_mask: u32,
+    remaining: u64
+) -> SymbolLookup
+    requires rows.length <= 4294967295u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> lookup_not_found(),
+        false -> {
+            let scope_idx: u64 = scope as u64;
+            match scope_idx < rows.length {
+                false -> lookup_not_found(),
+                true -> {
+                    let scope_row: LexicalSymbolRow = rows[scope_idx];
+                    match scope_row.kind == KIND_MACHINE {
+                        false -> lookup_not_found(),
+                        true -> {
+                            let answer: SymbolLookup = scan_scope_children_loop(rows, scope, name_id, kind_mask, 0u64, lookup_not_found());
+                            match answer.tag == LOOKUP_NOT_FOUND {
+                                false -> answer,
+                                true -> lexical_walk_loop(rows, scope_row.parent, name_id, kind_mask, remaining - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Nearest lexical declaration cohort walking enclosing `Machine` scopes with
+    early exit as soon as a cohort becomes ambiguous.
+*/
+public machine lexical_declaration_lookup(
+    rows: @[LexicalSymbolRow],
+    scope: u32,
+    name_id: u32,
+    kind_mask: u32
+) -> SymbolLookup
+    requires rows.length <= 4294967295u64
+{
+    lexical_walk_loop(rows, scope, name_id, kind_mask, rows.length)
+}
+
+/*
+    Linear O(N + M) merge of exact-name and leaf-name positioned root rosters,
+    preserving declaration order and deduplicating identical `(position, symbol)`.
+*/
+machine merge_exact_and_leaf_loop(
+    exact: @[PositionedSymbol],
+    exact_len: u64,
+    leaves: @[PositionedSymbol],
+    leaves_len: u64,
+    out: @mutable [u32],
+    left: u64,
+    right: u64,
+    written: u64,
+    remaining: u64
+) -> u64
+    requires exact_len <= exact.length
+    requires leaves_len <= leaves.length
+    requires left <= exact_len
+    requires right <= leaves_len
+    requires written <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> written,
+        false ->
+            match left < exact_len {
+                true ->
+                    match right < leaves_len {
+                        true -> {
+                            let l: PositionedSymbol = exact[left];
+                            let r: PositionedSymbol = leaves[right];
+                            match l.position < r.position {
+                                true ->
+                                    match written < out.length {
+                                        true -> {
+                                            out[written] = l.symbol;
+                                            merge_exact_and_leaf_loop(
+                                                exact,
+                                                exact_len,
+                                                leaves,
+                                                leaves_len,
+                                                out,
+                                                left + 1u64,
+                                                right,
+                                                written + 1u64,
+                                                remaining - 1u64
+                                            )
+                                        },
+                                        false -> written
+                                    },
+                                false ->
+                                    match r.position < l.position {
+                                        true ->
+                                            match written < out.length {
+                                                true -> {
+                                                    out[written] = r.symbol;
+                                                    merge_exact_and_leaf_loop(
+                                                        exact,
+                                                        exact_len,
+                                                        leaves,
+                                                        leaves_len,
+                                                        out,
+                                                        left,
+                                                        right + 1u64,
+                                                        written + 1u64,
+                                                        remaining - 1u64
+                                                    )
+                                                },
+                                                false -> written
+                                            },
+                                        false ->
+                                            match written < out.length {
+                                                true -> {
+                                                    out[written] = l.symbol;
+                                                    let after_left: u64 = written + 1u64;
+                                                    let next_written: u64 = match r.symbol != l.symbol {
+                                                        true ->
+                                                            match after_left < out.length {
+                                                                true -> {
+                                                                    out[after_left] = r.symbol;
+                                                                    after_left + 1u64
+                                                                },
+                                                                false -> after_left
+                                                            },
+                                                        false -> after_left
+                                                    };
+                                                    merge_exact_and_leaf_loop(
+                                                        exact,
+                                                        exact_len,
+                                                        leaves,
+                                                        leaves_len,
+                                                        out,
+                                                        left + 1u64,
+                                                        right + 1u64,
+                                                        next_written,
+                                                        remaining - 1u64
+                                                    )
+                                                },
+                                                false -> written
+                                            }
+                                    }
+                            }
+                        },
+                        false ->
+                            match written < out.length {
+                                true -> {
+                                    out[written] = exact[left].symbol;
+                                    merge_exact_and_leaf_loop(exact, exact_len, leaves, leaves_len, out, left + 1u64, right, written + 1u64, remaining - 1u64)
+                                },
+                                false -> written
+                            }
+                    },
+                false ->
+                    match right < leaves_len {
+                        true ->
+                            match written < out.length {
+                                true -> {
+                                    out[written] = leaves[right].symbol;
+                                    merge_exact_and_leaf_loop(exact, exact_len, leaves, leaves_len, out, left, right + 1u64, written + 1u64, remaining - 1u64)
+                                },
+                                false -> written
+                            },
+                        false -> written
+                    }
+            }
+    }
+}
+
+public machine merge_exact_and_leaf_rosters(
+    exact: @[PositionedSymbol],
+    exact_len: u64,
+    leaves: @[PositionedSymbol],
+    leaves_len: u64,
+    out: @mutable [u32]
+) -> u64
+    requires exact_len <= exact.length
+    requires leaves_len <= leaves.length
+    requires exact_len <= 1000000u64
+    requires leaves_len <= 1000000u64
+{
+    merge_exact_and_leaf_loop(exact, exact_len, leaves, leaves_len, out, 0u64, 0u64, 0u64, exact_len + leaves_len)
+}
+
+/*
+    Ordinary top-level precedence: same source > same checked instance > first
+    candidate (`lookup_top_level_candidates`).
+*/
+machine find_same_source_loop(
+    candidates: @[TopLevelCandidateInfo],
+    len: u64,
+    reference_source: u32,
+    idx: u64
+) -> SymbolLookup
+    requires len <= candidates.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> lookup_not_found(),
+        true ->
+            match candidates[idx].source_id == reference_source {
+                true -> lookup_unique(candidates[idx].symbol),
+                false -> find_same_source_loop(candidates, len, reference_source, idx + 1u64)
+            }
+    }
+}
+
+machine find_same_instance_loop(
+    candidates: @[TopLevelCandidateInfo],
+    len: u64,
+    idx: u64
+) -> SymbolLookup
+    requires len <= candidates.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> lookup_not_found(),
+        true ->
+            match candidates[idx].same_checked_instance {
+                true -> lookup_unique(candidates[idx].symbol),
+                false -> find_same_instance_loop(candidates, len, idx + 1u64)
+            }
+    }
+}
+
+public machine select_ordinary_top_level(
+    candidates: @[TopLevelCandidateInfo],
+    len: u64,
+    reference_source: u32
+) -> SymbolLookup
+    requires len <= candidates.length
+{
+    match len == 0u64 {
+        true -> lookup_not_found(),
+        false -> {
+            let same_src: SymbolLookup = find_same_source_loop(candidates, len, reference_source, 0u64);
+            match same_src.tag == LOOKUP_NOT_FOUND {
+                false -> same_src,
+                true -> {
+                    let same_inst: SymbolLookup = find_same_instance_loop(candidates, len, 0u64);
+                    match same_inst.tag == LOOKUP_NOT_FOUND {
+                        false -> same_inst,
+                        true -> lookup_unique(candidates[0u64].symbol)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Signature-free top-level narrowing: retain same-package candidates in place
+    when at least one exists; otherwise keep the full candidate list unchanged.
+*/
+machine has_same_package_loop(
+    candidates: @[TopLevelCandidateInfo],
+    len: u64,
+    idx: u64
+) -> bool
+    requires len <= candidates.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match candidates[idx].same_source_package {
+                true -> true,
+                false -> has_same_package_loop(candidates, len, idx + 1u64)
+            }
+    }
+}
+
+machine compact_same_package_loop(
+    candidates: @mutable [TopLevelCandidateInfo],
+    len: u64,
+    read: u64,
+    write: u64
+) -> u64
+    requires len <= candidates.length
+    requires read <= len
+    requires write <= read
+    terminates by len - read
+{
+    match read < len {
+        false -> write,
+        true -> {
+            let item: TopLevelCandidateInfo = candidates[read];
+            match item.same_source_package {
+                true -> {
+                    candidates[write] = item;
+                    compact_same_package_loop(candidates, len, read + 1u64, write + 1u64)
+                },
+                false -> compact_same_package_loop(candidates, len, read + 1u64, write)
+            }
+        }
+    }
+}
+
+public machine narrow_signature_free_candidates(
+    candidates: @mutable [TopLevelCandidateInfo],
+    len: u64
+) -> u64
+    requires len <= candidates.length
+{
+    match has_same_package_loop(candidates, len, 0u64) {
+        false -> len,
+        true -> compact_same_package_loop(candidates, len, 0u64, 0u64)
+    }
+}

@@ -1,0 +1,293 @@
+/*
+    Symbol provenance derivation walks, declaration custody classification,
+    ambient toolchain eligibility, and product declaration family selection
+    (`source_queries.rs`).
+*/
+
+public const ORIGIN_NONE: u8 = 0u8;
+public const ORIGIN_USER: u8 = 1u8;
+public const ORIGIN_TOOLCHAIN: u8 = 2u8;
+public const ORIGIN_TOOLCHAIN_LIBRARY: u8 = 3u8;
+public const ORIGIN_TOOLCHAIN_CONTRACT: u8 = 4u8;
+
+public const CUSTODY_MISSING: u8 = 0u8;
+public const CUSTODY_PACKAGE: u8 = 1u8;
+public const CUSTODY_TOOLCHAIN: u8 = 2u8;
+public const CUSTODY_TOOLCHAIN_CONTRACT: u8 = 3u8;
+public const CUSTODY_UNOWNED_USER: u8 = 4u8;
+
+public const INVALID_SYMBOL: u32 = 4294967295u32;
+
+public data DeclarationCustody [copy] {
+    tag: u8;
+    package_id: u32;
+}
+
+public data ProvenanceSymbolRow [copy] {
+    parent: u32;
+    generated_from: u32;
+    has_source_span: bool;
+    source_id: u32;
+    origin: u8;
+    has_package_id: bool;
+    package_id: u32;
+    is_builtin_atom: bool;
+    is_explicit_import_core_file: bool;
+}
+
+public data ProductCandidate [copy] {
+    symbol: u32;
+    authorized: bool;
+    exact_path: bool;
+    short_name_matches: bool;
+    is_operator: bool;
+    is_token_bound_machine: bool;
+    path_id: u32;
+    package_id: u32;
+    source_package_id: u32;
+}
+
+public data ProductSelection [copy] {
+    found: bool;
+    symbol: u32;
+}
+
+/*
+    Follow `generated_from` links strictly downward by arena index to the
+    authored origin declaration (`SymbolTable::authored_origin`).
+*/
+machine authored_origin_loop(
+    rows: @[ProvenanceSymbolRow],
+    symbol: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> symbol,
+        false -> {
+            let idx: u64 = symbol as u64;
+            match idx < rows.length {
+                false -> symbol,
+                true -> {
+                    let next: u32 = rows[idx].generated_from;
+                    match next != INVALID_SYMBOL && next < symbol {
+                        true -> authored_origin_loop(rows, next, remaining - 1u64),
+                        false -> symbol
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine authored_origin(
+    rows: @[ProvenanceSymbolRow],
+    symbol: u32
+) -> u32 {
+    authored_origin_loop(rows, symbol, rows.length)
+}
+
+/*
+    Follow `generated_from` (preferred) or `parent` strictly downward to find
+    the provenance owner with an authored source span
+    (`SymbolTable::provenance_source_span`).
+*/
+machine provenance_owner_loop(
+    rows: @[ProvenanceSymbolRow],
+    symbol: u32,
+    remaining: u64
+) -> u32
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> INVALID_SYMBOL,
+        false -> {
+            let idx: u64 = symbol as u64;
+            match idx < rows.length {
+                false -> INVALID_SYMBOL,
+                true -> {
+                    let row: ProvenanceSymbolRow = rows[idx];
+                    match row.has_source_span {
+                        true -> symbol,
+                        false -> {
+                            let next: u32 = match row.generated_from != INVALID_SYMBOL {
+                                true -> row.generated_from,
+                                false -> row.parent
+                            };
+                            match next != INVALID_SYMBOL && next < symbol {
+                                true -> provenance_owner_loop(rows, next, remaining - 1u64),
+                                false -> INVALID_SYMBOL
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine provenance_owner(
+    rows: @[ProvenanceSymbolRow],
+    symbol: u32
+) -> u32 {
+    provenance_owner_loop(rows, symbol, rows.length)
+}
+
+machine fallback_custody(
+    is_builtin: bool
+) -> DeclarationCustody {
+    match is_builtin {
+        true -> DeclarationCustody { tag: CUSTODY_TOOLCHAIN, package_id: 0u32 },
+        false -> DeclarationCustody { tag: CUSTODY_MISSING, package_id: 0u32 }
+    }
+}
+
+/*
+    Classify declaration custody matching `SymbolTable::declaration_custody`.
+*/
+public machine declaration_custody(
+    rows: @[ProvenanceSymbolRow],
+    symbol: u32
+) -> DeclarationCustody {
+    let idx: u64 = symbol as u64;
+    match idx < rows.length {
+        false -> DeclarationCustody { tag: CUSTODY_MISSING, package_id: 0u32 },
+        true -> {
+            let owner: u32 = provenance_owner(rows, symbol);
+            let owner_idx: u64 = owner as u64;
+            match owner != INVALID_SYMBOL && owner_idx < rows.length {
+                true -> {
+                    let file_row: ProvenanceSymbolRow = rows[owner_idx];
+                    match file_row.origin {
+                        1u8 ->
+                            match file_row.has_package_id {
+                                true -> DeclarationCustody { tag: CUSTODY_PACKAGE, package_id: file_row.package_id },
+                                false -> DeclarationCustody { tag: CUSTODY_UNOWNED_USER, package_id: 0u32 }
+                            },
+                        2u8 -> DeclarationCustody { tag: CUSTODY_TOOLCHAIN, package_id: 0u32 },
+                        3u8 -> DeclarationCustody { tag: CUSTODY_TOOLCHAIN, package_id: 0u32 },
+                        4u8 -> DeclarationCustody { tag: CUSTODY_TOOLCHAIN_CONTRACT, package_id: 0u32 },
+                        _ -> fallback_custody(rows[idx].is_builtin_atom)
+                    }
+                },
+                false -> fallback_custody(rows[idx].is_builtin_atom)
+            }
+        }
+    }
+}
+
+/*
+    Ambient toolchain eligibility matching
+    `SymbolTable::is_ambient_toolchain_symbol`.
+*/
+public machine is_ambient_toolchain_symbol(
+    rows: @[ProvenanceSymbolRow],
+    symbol: u32
+) -> bool {
+    let owner: u32 = provenance_owner(rows, symbol);
+    match owner == INVALID_SYMBOL {
+        true -> true,
+        false -> {
+            let owner_idx: u64 = owner as u64;
+            match owner_idx < rows.length {
+                false -> true,
+                true -> {
+                    let row: ProvenanceSymbolRow = rows[owner_idx];
+                    match row.origin == ORIGIN_TOOLCHAIN {
+                        true -> !row.is_explicit_import_core_file,
+                        false -> false
+                    }
+                }
+            }
+        }
+    }
+}
+
+/*
+    Product declaration selection with exact-path precedence and same-family
+    coalescing (`SymbolTable::find_declaration_from_source`).
+*/
+machine same_product_family(
+    left: ProductCandidate,
+    right: ProductCandidate
+) -> bool {
+    let compatible_kind: bool = (left.is_operator && right.is_operator) || (left.is_token_bound_machine && right.is_token_bound_machine);
+    compatible_kind && left.path_id == right.path_id && left.package_id == right.package_id && left.source_package_id == right.source_package_id
+}
+
+machine find_product_declaration_loop(
+    candidates: @[ProductCandidate],
+    len: u64,
+    allow_short_name: bool,
+    idx: u64,
+    has_selected: bool,
+    selected_idx: u64,
+    selected_exact: bool,
+    ambiguous: bool
+) -> ProductSelection
+    requires len <= candidates.length
+    requires idx <= len
+    requires selected_idx <= candidates.length
+    terminates by len - idx
+{
+    match idx < len {
+        false ->
+            match has_selected && !ambiguous && selected_idx < candidates.length {
+                true -> ProductSelection { found: true, symbol: candidates[selected_idx].symbol },
+                false -> ProductSelection { found: false, symbol: 0u32 }
+            },
+        true -> {
+            let cand: ProductCandidate = candidates[idx];
+            let eligible: bool = cand.authorized && (cand.exact_path || (allow_short_name && cand.short_name_matches));
+            match eligible {
+                false -> find_product_declaration_loop(candidates, len, allow_short_name, idx + 1u64, has_selected, selected_idx, selected_exact, ambiguous),
+                true ->
+                    match !has_selected || (cand.exact_path && !selected_exact) {
+                        true -> find_product_declaration_loop(candidates, len, allow_short_name, idx + 1u64, true, idx, cand.exact_path, false),
+                        false ->
+                            match cand.exact_path == selected_exact && selected_idx < candidates.length {
+                                true -> {
+                                    let prev: ProductCandidate = candidates[selected_idx];
+                                    let next_ambiguous: bool = match prev.symbol != cand.symbol {
+                                        true -> ambiguous || !same_product_family(prev, cand),
+                                        false -> ambiguous
+                                    };
+                                    find_product_declaration_loop(
+                                        candidates,
+                                        len,
+                                        allow_short_name,
+                                        idx + 1u64,
+                                        has_selected,
+                                        selected_idx,
+                                        selected_exact,
+                                        next_ambiguous
+                                    )
+                                },
+                                false ->
+                                    find_product_declaration_loop(
+                                        candidates,
+                                        len,
+                                        allow_short_name,
+                                        idx + 1u64,
+                                        has_selected,
+                                        selected_idx,
+                                        selected_exact,
+                                        ambiguous
+                                    )
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine find_product_declaration(
+    candidates: @[ProductCandidate],
+    len: u64,
+    allow_short_name: bool
+) -> ProductSelection
+    requires len <= candidates.length
+{
+    find_product_declaration_loop(candidates, len, allow_short_name, 0u64, false, 0u64, false, false)
+}
