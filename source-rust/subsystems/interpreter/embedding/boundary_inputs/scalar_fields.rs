@@ -32,18 +32,28 @@ pub(crate) mod entry {
         values: &crate::storage::scalar_storage::ScalarStorageRows<StructuralScalarRuntimeField>,
         zero_initialized_arguments: &[u32],
     ) -> Result<(), TerminalInterpretError> {
+        let mut contents_requirement_by_type: Vec<(StructuralTypeId, bool)> = Vec::new();
+        let mut active = Vec::new();
         for (position, parameter) in machine.structural_parameters.iter().enumerate() {
             if zero_initialized_arguments.contains(&(position as u32)) {
                 continue;
             }
             let root = crate::engine::custody::verified_structural_place(roots, parameter.place)?;
+            if !requires_contents(
+                types,
+                root.structural_type,
+                &mut contents_requirement_by_type,
+            ) {
+                continue;
+            }
             validate_type(
                 types,
                 root.structural_type,
                 &mut StructuralRuntimePlace::from(root),
                 values,
                 u32::try_from(position).map_err(|_| malformed())?,
-                &mut Vec::new(),
+                &mut active,
+                &mut contents_requirement_by_type,
             )?;
         }
         Ok(())
@@ -56,8 +66,9 @@ pub(crate) mod entry {
         values: &crate::storage::scalar_storage::ScalarStorageRows<StructuralScalarRuntimeField>,
         argument_index: u32,
         active: &mut Vec<StructuralTypeId>,
+        contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
     ) -> Result<(), TerminalInterpretError> {
-        if !requires_contents(types, current) {
+        if !requires_contents(types, current, contents_requirement_by_type) {
             return Ok(());
         }
         if active.contains(&current) {
@@ -89,11 +100,21 @@ pub(crate) mod entry {
                                 );
                             }
                         }
-                        StructuralFieldType::Structural(child) => {
+                        StructuralFieldType::Structural(child)
+                            if requires_contents(types, *child, contents_requirement_by_type) =>
+                        {
                             parent
                                 .path
                                 .push(StructuralPathSegment::Field(field.identity));
-                            validate_type(types, *child, parent, values, argument_index, active)?;
+                            validate_type(
+                                types,
+                                *child,
+                                parent,
+                                values,
+                                argument_index,
+                                active,
+                                contents_requirement_by_type,
+                            )?;
                             parent.path.pop();
                         }
                         _ => {}
@@ -102,12 +123,22 @@ pub(crate) mod entry {
             }
             StructuralTypeShape::FixedArray { element, length } => {
                 let length = length.literal().ok_or(malformed())?;
-                for position in 0..length {
-                    parent
-                        .path
-                        .push(StructuralPathSegment::FixedIndex(position));
-                    validate_type(types, *element, parent, values, argument_index, active)?;
-                    parent.path.pop();
+                if length > 0 && requires_contents(types, *element, contents_requirement_by_type) {
+                    for position in 0..length {
+                        parent
+                            .path
+                            .push(StructuralPathSegment::FixedIndex(position));
+                        validate_type(
+                            types,
+                            *element,
+                            parent,
+                            values,
+                            argument_index,
+                            active,
+                            contents_requirement_by_type,
+                        )?;
+                        parent.path.pop();
+                    }
                 }
             }
             terminal_psi::sum_or_mixed_shape_pattern!()
@@ -129,23 +160,41 @@ pub(crate) mod entry {
     fn requires_contents(
         types: &crate::embedding::program::ProgramDeclarations<'_, StructuralTypeDeclaration>,
         root: StructuralTypeId,
+        contents_requirement_by_type: &mut Vec<(StructuralTypeId, bool)>,
     ) -> bool {
+        if let Ok(entry_index) =
+            contents_requirement_by_type.binary_search_by_key(&root, |(id, _)| *id)
+        {
+            return contents_requirement_by_type[entry_index].1;
+        }
         let mut pending = vec![root];
         let mut visited = Vec::new();
-        while let Some(current) = pending.pop() {
+        let mut required = false;
+        'search: while let Some(current) = pending.pop() {
+            if let Ok(entry_index) =
+                contents_requirement_by_type.binary_search_by_key(&current, |(id, _)| *id)
+            {
+                if contents_requirement_by_type[entry_index].1 {
+                    required = true;
+                    break 'search;
+                }
+                continue;
+            }
             match visited.binary_search(&current) {
                 Ok(_) => continue,
                 Err(index) => visited.insert(index, current),
             }
             let Some(declaration) = types.get(&current) else {
-                return true;
+                required = true;
+                break 'search;
             };
             match &declaration.shape {
                 StructuralTypeShape::Reference { .. }
                 | StructuralTypeShape::BorrowingOpaque { .. }
                 | StructuralTypeShape::TypeParameter
                 | StructuralTypeShape::AtomicCell(_) => {
-                    return true;
+                    required = true;
+                    break 'search;
                 }
                 StructuralTypeShape::Opaque
                 | StructuralTypeShape::PrimitiveScalar(_)
@@ -175,14 +224,20 @@ pub(crate) mod entry {
                 match field.field_type {
                     StructuralFieldType::BoundedInteger(_)
                     | StructuralFieldType::RefinedScalar(_) => {
-                        return true;
+                        required = true;
+                        break 'search;
                     }
                     StructuralFieldType::Structural(child) => pending.push(child),
                     _ => {}
                 }
             }
         }
-        false
+        if let Err(insert_index) =
+            contents_requirement_by_type.binary_search_by_key(&root, |(id, _)| *id)
+        {
+            contents_requirement_by_type.insert(insert_index, (root, required));
+        }
+        required
     }
 }
 

@@ -84,26 +84,41 @@ impl BoundaryStorageInputs {
                 "host reference result exceeds its public input regions",
             ));
         }
-        if let Some(binding) = self
+        let source_binding = self
             .structural
             .iter()
-            .find(|binding| binding.argument_index == selected.argument_index)
-        {
+            .find(|binding| binding.argument_index == selected.argument_index);
+        if let Some(binding) = source_binding {
             let leaves = binding.completed_leaves.as_deref().ok_or(malformed())?;
             let prefix_end = relative
                 .iter()
                 .position(|step| matches!(step, StructuralPathSegment::Referent))
                 .unwrap_or(relative.len());
+            let case_paths = leaves
+                .iter()
+                .filter_map(|leaf| match leaf.kind {
+                    StorageLeafKind::Case { case, .. } => {
+                        let path = terminal_semantics::canonical_structural_storage_path(
+                            types.values(),
+                            selected.referent.structural_type,
+                            &leaf.path,
+                        )?;
+                        Some((path, case))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
             let active = crate::boundary::structural_inputs::case_membership::case_projection_with_membership_is_active(
-            &types, selected.referent.structural_type, &relative[..prefix_end],
-            &|prefix| leaves.iter().find_map(|leaf| match leaf.kind {
-                StorageLeafKind::Case { case, .. } => {
-                    let path = terminal_semantics::canonical_structural_storage_path(
-                        types.values(), selected.referent.structural_type, &leaf.path)?;
-                    (path == prefix).then_some(case)
-                }
-                _ => None,
-            }))?;
+                &types,
+                selected.referent.structural_type,
+                &relative[..prefix_end],
+                &|prefix| {
+                    case_paths
+                        .iter()
+                        .find(|(path, _)| path == prefix)
+                        .map(|(_, case)| *case)
+                },
+            )?;
             if !active {
                 return Err(malformed());
             }
@@ -113,11 +128,8 @@ impl BoundaryStorageInputs {
         argument.access = access;
         let actual = execution.resolve_live_projection(argument.place, &argument.path, access)?;
         if selected.access != StructuralAccess::SharedBorrow {
-            let normal = self
-                .structural
-                .iter()
-                .find(|binding| binding.argument_index == selected.argument_index)
-                .map_or(&[][..], |binding| binding.normal_qualifications.as_slice());
+            let normal =
+                source_binding.map_or(&[][..], |binding| binding.normal_qualifications.as_slice());
             if !execution.normal_qualifications_cover(
                 &actual,
                 &actual.qualifications,

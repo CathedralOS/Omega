@@ -57,14 +57,14 @@ pub(crate) fn stage(
                 .ok()
                 .and_then(|position| buffer.values.get(position))
                 .ok_or(malformed())?;
-            let TerminalStorageContents::Scalar { value, .. } = value.contents.clone() else {
+            let TerminalStorageContents::Scalar { value, .. } = &value.contents else {
                 return Err(malformed());
             };
             value
         } else {
-            scalar.original.clone()
+            &scalar.original
         };
-        if (binding.direct_original && buffer.original_storage.is_none()) || current != expected {
+        if (binding.direct_original && buffer.original_storage.is_none()) || current != *expected {
             return Err(malformed());
         }
     }
@@ -98,15 +98,15 @@ pub(crate) fn stage(
         Some(&buffer.values),
     )?
     .leaves;
-    let visible: Vec<_> = leaves
-        .iter()
-        .filter(|leaf| {
-            matches!(
-                leaf.kind,
-                StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. }
-            )
-        })
-        .collect();
+    let mut visible = Vec::with_capacity(leaves.len());
+    for leaf in &leaves {
+        if matches!(
+            leaf.kind,
+            StorageLeafKind::Scalar { .. } | StorageLeafKind::Case { .. }
+        ) {
+            visible.push(leaf);
+        }
+    }
     if visible.len() != buffer.values.len() {
         return Err(malformed());
     }
@@ -137,7 +137,7 @@ pub(crate) fn stage(
                 detail: reason.to_owned(),
             }
         })?;
-        match (&leaf.kind, value.contents.clone()) {
+        match (&leaf.kind, &value.contents) {
             (
                 StorageLeafKind::Scalar { destination, .. },
                 TerminalStorageContents::Scalar { value, .. },
@@ -149,18 +149,18 @@ pub(crate) fn stage(
                     .map(|position| &binding.scalars[position]);
                 if let Some(original) = original
                     && original.restriction.as_ref().is_some_and(|field| {
-                        !satisfies_source_restriction(&value, field, original.storage.encoding)
+                        !satisfies_source_restriction(value, field, original.storage.encoding)
                     })
                 {
                     return Err(malformed());
                 }
                 if changed_case {
-                    staged.stage_scalar_endpoint(destination, value)?;
+                    staged.stage_scalar_endpoint(destination, value.clone())?;
                 } else {
                     let original = original.ok_or(malformed())?;
                     binding
                         .stores
-                        .push((original.storage.clone(), original.scalar, value));
+                        .push((original.storage.clone(), original.scalar, value.clone()));
                 }
             }
             (
@@ -170,7 +170,7 @@ pub(crate) fn stage(
                     case,
                 },
                 TerminalStorageContents::Case(actual),
-            ) if actual == *case => {
+            ) if *actual == *case => {
                 if changed_case {
                     staged.stage_case(destination.clone(), *structural_type, *case)?;
                 }
@@ -227,14 +227,21 @@ pub(crate) fn stage(
                     structural_type,
                     length,
                 } => {
+                    let prefix_length = leaf.path.len();
+                    let start_index = buffer
+                        .values
+                        .partition_point(|value| value.path.as_slice() <= leaf.path.as_slice());
                     let values = (0..*length).map(|element_index| {
-                        let mut path = leaf.path.clone();
-                        path.push(CanonicalStructuralPathSegment::FixedIndex(element_index));
-                        let position = buffer
-                            .values
-                            .binary_search_by(|value| value.path.cmp(&path))
-                            .map_err(|_| malformed())?;
-                        let value = &buffer.values[position];
+                        let offset = usize::try_from(element_index).map_err(|_| malformed())?;
+                        let value_index = start_index.checked_add(offset).ok_or(malformed())?;
+                        let value = buffer.values.get(value_index).ok_or(malformed())?;
+                        if value.path.len() != prefix_length + 1
+                            || value.path[..prefix_length] != leaf.path[..]
+                            || value.path[prefix_length]
+                                != CanonicalStructuralPathSegment::FixedIndex(element_index)
+                        {
+                            return Err(malformed());
+                        }
                         let TerminalStorageContents::Scalar {
                             value:
                                 crate::boundary::values::TerminalScalarValue::Integer {
@@ -242,11 +249,11 @@ pub(crate) fn stage(
                                     ..
                                 },
                             ..
-                        } = value.contents.clone()
+                        } = &value.contents
                         else {
                             return Err(malformed());
                         };
-                        u8::try_from(byte).map_err(|_| malformed())
+                        u8::try_from(*byte).map_err(|_| malformed())
                     });
                     let bytes = ByteSequenceStorage::from_values(
                         usize::try_from(*length).map_err(|_| malformed())?,
