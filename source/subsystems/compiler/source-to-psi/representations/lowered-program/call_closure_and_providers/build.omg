@@ -1,0 +1,8 @@
+use call_closure_and_providers_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "lowered_program_call_closure_and_providers" };
+    _ = builder.tests.group::<|tests|::CallClosureAndProvidersTests::run>();
+}

@@ -1,0 +1,132 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/lowered-program/call_closure_and_providers/`.
+
+use call_closure_and_providers.omg as ccp;
+
+public trait CallClosureAndProvidersTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_call_closure_traversal_and_fail_closed()
+    satisfies CallClosureAndProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    let clean: |ccp|::ModuleReachFlags = |ccp|::ModuleReachFlags {
+        has_callbacks: false,
+        has_interrupts: false,
+        has_task_activations: false
+    };
+    let with_callback: |ccp|::ModuleReachFlags = |ccp|::ModuleReachFlags {
+        has_callbacks: true,
+        has_interrupts: false,
+        has_task_activations: false
+    };
+
+    let roots: [u64; 1] = [0u64];
+    let edges: [|ccp|::CallEdge; 4] = [
+        |ccp|::CallEdge {
+            caller: 0u64,
+            callee: 1u64,
+            kind: |ccp|::EDGE_DECLARED_MACHINE
+        },
+        |ccp|::CallEdge {
+            caller: 1u64,
+            callee: 3u64,
+            kind: |ccp|::EDGE_DECLARED_MACHINE
+        },
+        |ccp|::CallEdge {
+            caller: 1u64,
+            callee: 99u64,
+            kind: |ccp|::EDGE_DECLARED_BOUNDARY
+        },
+        |ccp|::CallEdge { caller: 2u64, callee: 4u64, kind: |ccp|::EDGE_SELECTED }
+    ];
+    mutable visited: [bool; 5] = [false, false, false, false, false];
+    let res: |ccp|::ClosureResult = |ccp|::compute_call_closure(clean, @roots[..], @edges[..], @mutable visited[..]);
+    require_true(res.status == |ccp|::CLOSURE_COMPLETE);
+    require_true(res.reached_count == 3u64);
+    require_true(visited[0u64] && visited[1u64] && !visited[2u64] && visited[3u64] && !visited[4u64]);
+
+    // Module with callback applications fails closed.
+    mutable visited_cb: [bool; 5] = [false, false, false, false, false];
+    let cb_res: |ccp|::ClosureResult = |ccp|::compute_call_closure(with_callback, @roots[..], @edges[..], @mutable visited_cb[..]);
+    require_true(cb_res.status == |ccp|::CLOSURE_UNANALYZABLE);
+
+    // Reachable Selected call fails closed (root 2 calls 4 via EDGE_SELECTED).
+    let root_sel: [u64; 1] = [2u64];
+    mutable visited_sel: [bool; 5] = [false, false, false, false, false];
+    let sel_res: |ccp|::ClosureResult = |ccp|::compute_call_closure(clean, @root_sel[..], @edges[..], @mutable visited_sel[..]);
+    require_true(sel_res.status == |ccp|::CLOSURE_UNANALYZABLE);
+
+    // Missing callee machine fails closed.
+    let bad_edges: [|ccp|::CallEdge; 1] = [|ccp|::CallEdge { caller: 0u64, callee: 9u64, kind: |ccp|::EDGE_DECLARED_MACHINE }];
+    mutable visited_bad: [bool; 5] = [false, false, false, false, false];
+    let bad_res: |ccp|::ClosureResult = |ccp|::compute_call_closure(clean, @roots[..], @bad_edges[..], @mutable visited_bad[..]);
+    require_true(bad_res.status == |ccp|::CLOSURE_UNANALYZABLE);
+}
+
+machine test_service_names_provider_masking_and_binder_renaming()
+    satisfies CallClosureAndProvidersTests::run
+    crashes? Trap
+    terminates?
+{
+    // Unique non-zero name vs duplicate name vs empty (0) name.
+    let names: [u32; 4] = [10u32, 20u32, 10u32, 0u32];
+    require_true(!|ccp|::service_display_name_is_unique(@names[..], 0u64));
+    require_true(|ccp|::service_display_name_is_unique(@names[..], 1u64));
+    require_true(!|ccp|::service_display_name_is_unique(@names[..], 3u64));
+
+    // External provider masking.
+    mutable candidates: [|ccp|::ProviderCandidateRow; 3] = [
+        |ccp|::ProviderCandidateRow { boundary: 1u32, provider_identity: 100u32 },
+        |ccp|::ProviderCandidateRow { boundary: 2u32, provider_identity: 200u32 },
+        |ccp|::ProviderCandidateRow { boundary: 1u32, provider_identity: 0u32 }
+    ];
+    let external: [u32; 1] = [1u32];
+    let masked: u64 = |ccp|::mask_external_provider_candidates(@mutable candidates[..], @external[..], 0u32);
+    require_true(masked == 1u64);
+    require_true(candidates[0u64].provider_identity == 0u32);
+    require_true(candidates[1u64].provider_identity == 200u32);
+
+    // Binder renaming skips identical machines and same binders, returns distinct pairs.
+    let binders: [|ccp|::BinderEntry; 3] = [
+        |ccp|::BinderEntry {
+            machine_id: 1u32,
+            binder_index: 5u32,
+            binder_generation: 1u32
+        },
+        |ccp|::BinderEntry {
+            machine_id: 2u32,
+            binder_index: 5u32,
+            binder_generation: 1u32
+        },
+        |ccp|::BinderEntry {
+            machine_id: 3u32,
+            binder_index: 7u32,
+            binder_generation: 2u32
+        }
+    ];
+    require_true(!|ccp|::binder_renaming_distinct(@binders[..], 1u32, 1u32).found);
+    require_true(!|ccp|::binder_renaming_distinct(@binders[..], 1u32, 2u32).found);
+    let pair: |ccp|::BinderRenamingResult = |ccp|::binder_renaming_distinct(@binders[..], 1u32, 3u32);
+    require_true(pair.found);
+    require_true(pair.callee_index == 5u32 && pair.callee_generation == 1u32);
+    require_true(pair.caller_index == 7u32 && pair.caller_generation == 2u32);
+}
