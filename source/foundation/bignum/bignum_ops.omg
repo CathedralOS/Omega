@@ -565,3 +565,164 @@ public machine bi_pow10(
         }
     }
 }
+
+machine u64_leading_zeros(
+    x: u64
+) -> u64
+    ensures result <= 64
+{
+    count(x, 0u64, 64u64)
+
+    machine count(
+        v: u64,
+        lz: u64,
+        rem: u64
+    ) -> u64
+        requires lz <= 64 && rem <= 64 && lz + rem == 64
+        ensures result <= 64
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> lz,
+            _ ->
+                match (v >> 63) != 0u64 {
+                    true -> lz,
+                    _ -> count(u64_wrap_shl(v, 1u64), lz + 1u64, rem - 1u64)
+                }
+        }
+    }
+}
+
+machine mag_bit_len(
+    a: |bn|::BigInt
+) -> u64
+    ensures result <= 1024
+{
+    let la: u64 = match (a.len as u64) <= 16u64 {
+        true -> a.len as u64,
+        _ -> 16u64
+    };
+    match la == 0u64 {
+        true -> 0u64,
+        _ -> {
+            let top: u64 = a.limbs[la - 1u64];
+            let lz: u64 = u64_leading_zeros(top);
+            (la - 1u64) * 64u64 + (64u64 - lz)
+        }
+    }
+}
+
+// 1:1 port of `magnitudes.rs::cmp_shifted_magnitudes`:
+// compares `|left|` against `|right| << right_shift_bits` in O(N) without shifting or allocating.
+public machine bi_cmp_shifted_mag(
+    left: |bn|::BigInt,
+    right: |bn|::BigInt,
+    right_shift_bits: u64
+) -> u8 {
+    let ll: u64 = match (left.len as u64) <= 16u64 {
+        true -> left.len as u64,
+        _ -> 16u64
+    };
+    let rl: u64 = match (right.len as u64) <= 16u64 {
+        true -> right.len as u64,
+        _ -> 16u64
+    };
+    match rl == 0u64 {
+        true ->
+            match ll == 0u64 {
+                true -> |bn|::CMP_EQ,
+                _ -> |bn|::CMP_GT
+            },
+        _ ->
+            match ll == 0u64 {
+                true -> |bn|::CMP_LT,
+                _ -> {
+                    let left_bits: u64 = mag_bit_len(left);
+                    let right_base_bits: u64 = mag_bit_len(right);
+                    match right_shift_bits > 18446744073709551615u64 - right_base_bits {
+                        true -> |bn|::CMP_LT,
+                        _ -> {
+                            let right_bits: u64 = right_base_bits + right_shift_bits;
+                            match left_bits < right_bits {
+                                true -> |bn|::CMP_LT,
+                                _ ->
+                                    match left_bits > right_bits {
+                                        true -> |bn|::CMP_GT,
+                                        _ -> {
+                                            let word_shift: u64 = right_shift_bits / 64u64;
+                                            let bit_shift: u64 = right_shift_bits % 64u64;
+                                            cmp_down(left, right, rl, word_shift, bit_shift, ll)
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+
+    machine limb_or_zero(
+        a: |bn|::BigInt,
+        len: u64,
+        idx: u64
+    ) -> u64
+        requires len <= 16u64
+    {
+        match idx < len {
+            true -> a.limbs[idx],
+            _ -> 0u64
+        }
+    }
+
+    machine shifted_right_limb(
+        right: |bn|::BigInt,
+        rl: u64,
+        word_shift: u64,
+        bit_shift: u64,
+        index: u64
+    ) -> u64
+        requires rl <= 16u64 && bit_shift < 64u64
+    {
+        match index < word_shift {
+            true -> 0u64,
+            _ -> {
+                let source_index: u64 = index - word_shift;
+                let low: u64 = u64_wrap_shl(limb_or_zero(right, rl, source_index), bit_shift);
+                let high: u64 = match bit_shift != 0u64 && source_index > 0u64 {
+                    true -> limb_or_zero(right, rl, source_index - 1u64) >>((64u64 - bit_shift) as u8),
+                    _ -> 0u64
+                };
+                low | high
+            }
+        }
+    }
+
+    machine cmp_down(
+        left: |bn|::BigInt,
+        right: |bn|::BigInt,
+        rl: u64,
+        word_shift: u64,
+        bit_shift: u64,
+        rem: u64
+    ) -> u8
+        requires rl <= 16u64 && bit_shift < 64u64 && rem <= 16u64
+        terminates by rem
+    {
+        transition rem == 0u64 {
+            true -> |bn|::CMP_EQ,
+            _ -> {
+                let idx: u64 = rem - 1u64;
+                let l_limb: u64 = left.limbs[idx];
+                let r_limb: u64 = shifted_right_limb(right, rl, word_shift, bit_shift, idx);
+                match l_limb < r_limb {
+                    true -> |bn|::CMP_LT,
+                    _ ->
+                        match l_limb > r_limb {
+                            true -> |bn|::CMP_GT,
+                            _ -> cmp_down(left, right, rl, word_shift, bit_shift, idx)
+                        }
+                }
+            }
+        }
+    }
+}

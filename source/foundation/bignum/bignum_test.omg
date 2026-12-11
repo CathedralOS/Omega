@@ -318,3 +318,28 @@ machine test_canonical_words_u128_parts_and_same_den_fast_paths(
     let nz_prod: |bn|::BigRational = |bn|::br_mul(|bn|::br_signed_zero(true), q1);
     require_true(|bn|::br_is_zero(nz_prod) && |bn|::br_is_neg(nz_prod));
 }
+
+machine test_shifted_magnitude_comparison(
+    bufs: @mutable BignumTestBufs
+)
+    satisfies BignumTests::run
+    crashes? Trap
+{
+    let z: |bn|::BigInt = |bn|::bi_zero();
+    let one: |bn|::BigInt = |bn|::bi_one();
+    require_true(|bo|::bi_cmp_shifted_mag(z, z, 0u64) == |bn|::CMP_EQ);
+    require_true(|bo|::bi_cmp_shifted_mag(one, z, 50u64) == |bn|::CMP_GT);
+    require_true(|bo|::bi_cmp_shifted_mag(z, one, 0u64) == |bn|::CMP_LT);
+
+    // Exact multi-limb unaligned shift equality: (base << 73) == base shifted by 73
+    let base: |bn|::BigInt = |bn|::bi_from_u128_parts(1311768467294899695u64, 42u64);
+    let shifted: |bn|::BigInt = |bn|::bi_shl_bits(base, 73u64);
+    require_true(|bo|::bi_cmp_shifted_mag(shifted, base, 73u64) == |bn|::CMP_EQ);
+    require_true(|bo|::bi_cmp_shifted_mag(|bn|::bi_add(shifted, one), base, 73u64) == |bn|::CMP_GT);
+    require_true(|bo|::bi_cmp_shifted_mag(|bn|::bi_sub(shifted, one), base, 73u64) == |bn|::CMP_LT);
+
+    // Word-aligned shift (64 bits) and u64::MAX overflow-safe shift
+    let shifted64: |bn|::BigInt = |bn|::bi_shl_bits(base, 64u64);
+    require_true(|bo|::bi_cmp_shifted_mag(shifted64, base, 64u64) == |bn|::CMP_EQ);
+    require_true(|bo|::bi_cmp_shifted_mag(shifted64, base, 18446744073709551615u64) == |bn|::CMP_LT);
+}
