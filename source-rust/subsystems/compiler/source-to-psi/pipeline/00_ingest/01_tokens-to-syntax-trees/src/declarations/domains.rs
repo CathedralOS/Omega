@@ -411,10 +411,10 @@ fn parse_authored_route<'tokens, 'source>(
     let (head, mut input) = input.take_path_head()?;
     let mut route = vec![head];
     while input.at_path_member() {
-        let next = input.take_path_separator()?;
-        let (member, rest) = next.take_identifier()?;
+        let member_start = input.take_path_separator()?;
+        let (member, after_member) = member_start.take_identifier()?;
         route.push(member);
-        input = rest;
+        input = after_member;
     }
     Ok((route, input))
 }

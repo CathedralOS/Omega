@@ -193,12 +193,13 @@ pub(crate) fn check_file_aliases(
     for pair in aliases.windows(2) {
         let name = pair[0].as_str(trees);
         if name == pair[1].as_str(trees) {
-            let first = source_text::SourcePosition::of(source, pair[0].source_span().span.start);
+            let original_import_position =
+                source_text::SourcePosition::of(source, pair[0].source_span().span.start);
             return Err(ParseError::with_kind(
                 diagnostics::ParseRefusalKind::InvalidImport,
                 format!(
                     "duplicate file import alias `{name}`, first imported at line {}, column {}",
-                    first.line, first.column
+                    original_import_position.line, original_import_position.column
                 ),
                 pair[1].source_span(),
             ));
@@ -222,11 +223,12 @@ pub(crate) fn mark_product_operand_imports(
         let Item::Use(UseItem { alias, .. }) = trees.root_item(*handle) else {
             continue;
         };
-        let Ok(slot) = occurrences.binary_search_by_key(&alias.as_str(trees), |&(name, _)| name)
+        let Ok(alias_index) =
+            occurrences.binary_search_by_key(&alias.as_str(trees), |&(name, _)| name)
         else {
             continue;
         };
-        let uses = occurrences.remove(slot).1;
+        let uses = occurrences.remove(alias_index).1;
         let mut item = trees.root_item(*handle).clone();
         if let Item::Use(UseItem { qualifiers, .. }) = &mut item {
             *qualifiers = uses;
