@@ -1,0 +1,270 @@
+// Stage 05 anonymous rational/integer literal classification and landing rules
+// (ported from source-rust/.../05_prepared-typed-trees-to-lowered-program/
+// src/read/typing/types/literals.rs).
+//
+// Adopts MARK III data-oriented fast paths:
+// - Root-node fast path in `wholly_anonymous` that returns immediately for
+//   leaf literals and non-exact/non-binary nodes without touching stack scratch.
+// - Explicit landing checks for implicit vs `as`-acknowledged fractional
+//   intermediates, parametric carrier selection (`64`, `128`, `max`), and
+//   landed-vs-expected scalar carrier agreement.
+
+public const EXPR_ANON_INT: u8 = 0u8;
+public const EXPR_LANDED_INT: u8 = 1u8;
+public const EXPR_ANON_FLOAT: u8 = 2u8;
+public const EXPR_LANDED_FLOAT: u8 = 3u8;
+public const EXPR_EXACT_BINARY: u8 = 4u8;
+public const EXPR_POLICY_BINARY: u8 = 5u8;
+public const EXPR_OTHER: u8 = 6u8;
+
+public const LANDING_IMPLICIT: u8 = 0u8;
+public const LANDING_EXPLICIT_AS: u8 = 1u8;
+
+public const SCALAR_NONE: u8 = 0u8;
+public const SCALAR_INTEGER: u8 = 1u8;
+public const SCALAR_FLOAT: u8 = 2u8;
+public const SCALAR_BOOLEAN: u8 = 3u8;
+public const SCALAR_CALLABLE: u8 = 4u8;
+
+public const LAND_OK: u64 = 0u64;
+public const LAND_NON_NUMERIC_DEST: u64 = 1u64;
+public const LAND_NO_EXPECTED_TYPE: u64 = 2u64;
+public const LAND_NON_INTEGER_DEST: u64 = 3u64;
+public const LAND_FRACTIONAL_FINAL: u64 = 4u64;
+public const LAND_FRACTIONAL_INTERMEDIATE_IMPLICIT: u64 = 5u64;
+public const LAND_OUT_OF_RANGE: u64 = 6u64;
+public const LAND_CARRIER_MISMATCH: u64 = 7u64;
+
+public const MAX_FIXED_INTEGER_WIDTH: u64 = 256u64;
+
+public data ExprNodeRow [copy] {
+    kind: u8;
+    left: u64;
+    right: u64;
+}
+
+public data AnonWalkOut [copy] {
+    is_anonymous: bool;
+    stack_pushes: u64;
+}
+
+data StepAnonOut [copy] {
+    ok: bool;
+    sp: u64;
+    pushes: u64;
+}
+
+machine check_one_anon_node(
+    node: ExprNodeRow,
+    stack: @mutable [u64],
+    sp: u64,
+    pushes: u64
+) -> StepAnonOut
+    requires sp <= stack.length
+    ensures result.sp <= stack.length
+{
+    match node.kind == EXPR_ANON_INT || node.kind == EXPR_ANON_FLOAT {
+        true -> StepAnonOut { ok: true, sp: sp, pushes: pushes },
+        false ->
+            match node.kind == EXPR_EXACT_BINARY {
+                false -> StepAnonOut { ok: false, sp: sp, pushes: pushes },
+                true ->
+                    match stack.length >= 2u64 {
+                        false -> StepAnonOut { ok: false, sp: sp, pushes: pushes },
+                        true ->
+                            match sp <= stack.length - 2u64 {
+                                false -> StepAnonOut { ok: false, sp: sp, pushes: pushes },
+                                true -> {
+                                    stack[sp] = node.left;
+                                    let sp1: u64 = sp + 1u64;
+                                    stack[sp1] = node.right;
+                                    let next_pushes: u64 = match pushes < 18446744073709551613u64 {
+                                        true -> pushes + 2u64,
+                                        false -> pushes
+                                    };
+                                    StepAnonOut { ok: true, sp: sp + 2u64, pushes: next_pushes }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+machine read_expr_node(
+    nodes: @[ExprNodeRow],
+    node_count: u64,
+    idx: u64
+) -> ExprNodeRow
+    requires node_count <= nodes.length
+    requires idx < node_count
+{
+    nodes[idx]
+}
+
+machine wholly_anonymous_loop(
+    nodes: @[ExprNodeRow],
+    node_count: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    pushes: u64,
+    fuel: u64
+) -> AnonWalkOut
+    requires node_count <= nodes.length
+    requires sp <= stack.length
+    terminates by fuel
+{
+    match sp == 0u64 {
+        true -> AnonWalkOut { is_anonymous: true, stack_pushes: pushes },
+        false ->
+            match fuel == 0u64 {
+                true -> AnonWalkOut { is_anonymous: false, stack_pushes: pushes },
+                false -> {
+                    let top_idx: u64 = stack[sp - 1u64];
+                    let popped_sp: u64 = sp - 1u64;
+                    match top_idx < node_count {
+                        false -> AnonWalkOut { is_anonymous: false, stack_pushes: pushes },
+                        true -> {
+                            let node: ExprNodeRow = read_expr_node(nodes, node_count, top_idx);
+                            let step: StepAnonOut = check_one_anon_node(node, stack, popped_sp, pushes);
+                            match step.ok {
+                                false -> AnonWalkOut { is_anonymous: false, stack_pushes: step.pushes },
+                                true -> wholly_anonymous_loop(nodes, node_count, stack, step.sp, step.pushes, fuel - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Determine whether `root` is a wholly anonymous arithmetic tree.
+// Checks the root node directly before touching `stack`, so leaf literals and
+// non-anonymous expressions perform zero stack pushes.
+public machine wholly_anonymous(
+    nodes: @[ExprNodeRow],
+    node_count: u64,
+    root: u64,
+    stack: @mutable [u64],
+    fuel: u64
+) -> AnonWalkOut
+    requires node_count <= nodes.length
+{
+    match root < node_count {
+        false -> AnonWalkOut { is_anonymous: false, stack_pushes: 0u64 },
+        true -> {
+            let root_node: ExprNodeRow = read_expr_node(nodes, node_count, root);
+            match root_node.kind == EXPR_ANON_INT || root_node.kind == EXPR_ANON_FLOAT {
+                true -> AnonWalkOut { is_anonymous: true, stack_pushes: 0u64 },
+                false ->
+                    match root_node.kind == EXPR_EXACT_BINARY {
+                        false -> AnonWalkOut { is_anonymous: false, stack_pushes: 0u64 },
+                        true ->
+                            match stack.length >= 2u64 {
+                                false -> AnonWalkOut { is_anonymous: false, stack_pushes: 0u64 },
+                                true -> {
+                                    stack[0u64] = root_node.left;
+                                    stack[1u64] = root_node.right;
+                                    wholly_anonymous_loop(nodes, node_count, stack, 2u64, 2u64, fuel)
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_anonymous_integer_landing(
+    expected_kind: u8,
+    is_integral: bool,
+    has_fractional_intermediate: bool,
+    landing: u8
+) -> u64 {
+    match expected_kind == SCALAR_BOOLEAN || expected_kind == SCALAR_CALLABLE {
+        true -> LAND_NON_NUMERIC_DEST,
+        false ->
+            match expected_kind == SCALAR_NONE {
+                true -> LAND_NO_EXPECTED_TYPE,
+                false ->
+                    match expected_kind != SCALAR_INTEGER {
+                        true -> LAND_NON_INTEGER_DEST,
+                        false ->
+                            match !is_integral {
+                                true -> LAND_FRACTIONAL_FINAL,
+                                false ->
+                                    match has_fractional_intermediate && landing == LANDING_IMPLICIT {
+                                        true -> LAND_FRACTIONAL_INTERMEDIATE_IMPLICIT,
+                                        false -> LAND_OK
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Mirror `land_parametric_integer`: picks the narrowest concrete carrier
+// among `64`, `128`, `MAX_FIXED_INTEGER_WIDTH` that admits the value, or
+// returns `0` when out of range (e.g. negative value into unsigned `u<N>`).
+public machine choose_parametric_carrier_width(
+    is_unsigned: bool,
+    is_negative: bool,
+    fits_64: bool,
+    fits_128: bool,
+    fits_max: bool
+) -> u64 {
+    match is_unsigned && is_negative {
+        true -> 0u64,
+        false ->
+            match fits_64 {
+                true -> 64u64,
+                false ->
+                    match fits_128 {
+                        true -> 128u64,
+                        false ->
+                            match fits_max {
+                                true -> MAX_FIXED_INTEGER_WIDTH,
+                                false -> 0u64
+                            }
+                    }
+            }
+    }
+}
+
+// Mirror `literal_carrier`: both landed and expected types, when present,
+// must agree; the resolved carrier must be an integer type.
+public machine resolve_literal_carrier(
+    has_landed: bool,
+    landed_kind: u8,
+    landed_id: u64,
+    has_expected: bool,
+    expected_kind: u8,
+    expected_id: u64
+) -> u64 {
+    match has_landed && has_expected {
+        true ->
+            match landed_kind != expected_kind || landed_id != expected_id {
+                true -> LAND_CARRIER_MISMATCH,
+                false ->
+                    match landed_kind == SCALAR_INTEGER {
+                        true -> LAND_OK,
+                        false -> LAND_NON_INTEGER_DEST
+                    }
+            },
+        false ->
+            match has_landed {
+                true ->
+                    match landed_kind == SCALAR_INTEGER {
+                        true -> LAND_OK,
+                        false -> LAND_NON_INTEGER_DEST
+                    },
+                false ->
+                    match has_expected {
+                        false -> LAND_NO_EXPECTED_TYPE,
+                        true ->
+                            match expected_kind == SCALAR_INTEGER {
+                                true -> LAND_OK,
+                                false -> LAND_NON_INTEGER_DEST
+                            }
+                    }
+            }
+    }
+}

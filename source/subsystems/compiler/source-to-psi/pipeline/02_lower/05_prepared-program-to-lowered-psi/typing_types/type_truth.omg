@@ -1,0 +1,447 @@
+// Stage 05 static type-equation and three-valued type-truth evaluation
+// (ported from source-rust/.../05_prepared-typed-trees-to-lowered-program/
+// src/read/typing/types/type_truth.rs).
+//
+// Adopts MARK III fast paths:
+// - O(1) empty `static_truths` short-circuit on `Name` expressions.
+// - Exact Kleene three-valued logic (`None`, `Known(false)`, `Known(true)`,
+//   `Open`) for `==`, `&&`, `||`, `!`, and `guarded_false` conjunction walks.
+
+public const TRUTH_NONE: u8 = 0u8;
+public const TRUTH_KNOWN_FALSE: u8 = 1u8;
+public const TRUTH_KNOWN_TRUE: u8 = 2u8;
+public const TRUTH_OPEN: u8 = 3u8;
+
+public const READING_VALUE: u8 = 0u8;
+public const READING_CLAUSE: u8 = 1u8;
+public const READING_STATED: u8 = 2u8;
+
+public const TT_EXPR_BOOL: u8 = 0u8;
+public const TT_EXPR_NAME: u8 = 1u8;
+public const TT_EXPR_TYPE_EQ: u8 = 2u8;
+public const TT_EXPR_NOT: u8 = 3u8;
+public const TT_EXPR_EQ: u8 = 4u8;
+public const TT_EXPR_AND: u8 = 5u8;
+public const TT_EXPR_OR: u8 = 6u8;
+public const TT_EXPR_OTHER: u8 = 7u8;
+
+public data StaticTruthBinding [copy] {
+    symbol_id: u64;
+    truth: bool;
+}
+
+public data ScalarTypeDesc [copy] {
+    id: u64;
+    is_integer: bool;
+    is_unsigned: bool;
+    carrier_id: u64;
+    is_parametric_width: bool;
+}
+
+public data TypeTruthNode [copy] {
+    kind: u8;
+    bool_val: bool;
+    symbol_id: u64;
+    left: u64;
+    right: u64;
+    eq_truth: u8;
+}
+
+// Mirror `equal_scalars` in type_truth.rs lines 206-224:
+// - Identical scalars -> TRUTH_KNOWN_TRUE
+// - Two integers with same sign & carrier where either has a parametric width -> TRUTH_NONE (open)
+// - Otherwise -> TRUTH_KNOWN_FALSE
+public machine compare_closed_scalars(
+    a: ScalarTypeDesc,
+    b: ScalarTypeDesc
+) -> u8 {
+    match a.id == b.id && a.is_parametric_width == b.is_parametric_width {
+        true -> TRUTH_KNOWN_TRUE,
+        false -> {
+            let same_int_family: bool = a.is_integer && b.is_integer && a.is_unsigned == b.is_unsigned && a.carrier_id == b.carrier_id;
+            match same_int_family && (a.is_parametric_width || b.is_parametric_width) {
+                true -> TRUTH_NONE,
+                false -> TRUTH_KNOWN_FALSE
+            }
+        }
+    }
+}
+
+public machine truth_not(
+    v: u8
+) -> u8 {
+    match v == TRUTH_KNOWN_TRUE {
+        true -> TRUTH_KNOWN_FALSE,
+        false ->
+            match v == TRUTH_KNOWN_FALSE {
+                true -> TRUTH_KNOWN_TRUE,
+                false -> v
+            }
+    }
+}
+
+public machine truth_compare_bool(
+    v: u8,
+    b: bool
+) -> u8 {
+    match v == TRUTH_KNOWN_TRUE {
+        true ->
+            match b {
+                true -> TRUTH_KNOWN_TRUE,
+                false -> TRUTH_KNOWN_FALSE
+            },
+        false ->
+            match v == TRUTH_KNOWN_FALSE {
+                true ->
+                    match b {
+                        false -> TRUTH_KNOWN_TRUE,
+                        true -> TRUTH_KNOWN_FALSE
+                    },
+                false -> v
+            }
+    }
+}
+
+public machine truth_and(
+    left: u8,
+    right: u8
+) -> u8 {
+    match left == TRUTH_NONE || right == TRUTH_NONE {
+        true -> TRUTH_NONE,
+        false ->
+            match left == TRUTH_KNOWN_FALSE || right == TRUTH_KNOWN_FALSE {
+                true -> TRUTH_KNOWN_FALSE,
+                false ->
+                    match left == TRUTH_KNOWN_TRUE && right == TRUTH_KNOWN_TRUE {
+                        true -> TRUTH_KNOWN_TRUE,
+                        false -> TRUTH_OPEN
+                    }
+            }
+    }
+}
+
+public machine truth_or(
+    left: u8,
+    right: u8
+) -> u8 {
+    match left == TRUTH_NONE || right == TRUTH_NONE {
+        true -> TRUTH_NONE,
+        false ->
+            match left == TRUTH_KNOWN_TRUE || right == TRUTH_KNOWN_TRUE {
+                true -> TRUTH_KNOWN_TRUE,
+                false ->
+                    match left == TRUTH_KNOWN_FALSE && right == TRUTH_KNOWN_FALSE {
+                        true -> TRUTH_KNOWN_FALSE,
+                        false -> TRUTH_OPEN
+                    }
+            }
+    }
+}
+
+// Reverse scan of `static_truths` so the innermost binding wins, with O(1)
+// empty fast path.
+machine lookup_static_truth_rev_loop(
+    bindings: @[StaticTruthBinding],
+    pos: u64,
+    symbol_id: u64
+) -> u8
+    requires pos <= bindings.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> TRUTH_NONE,
+        false -> {
+            let b: StaticTruthBinding = bindings[pos - 1u64];
+            match b.symbol_id == symbol_id {
+                true ->
+                    match b.truth {
+                        true -> TRUTH_KNOWN_TRUE,
+                        false -> TRUTH_KNOWN_FALSE
+                    },
+                false -> lookup_static_truth_rev_loop(bindings, pos - 1u64, symbol_id)
+            }
+        }
+    }
+}
+
+public machine lookup_static_truth(
+    bindings: @[StaticTruthBinding],
+    count: u64,
+    symbol_id: u64
+) -> u8
+    requires count <= bindings.length
+{
+    match count == 0u64 {
+        true -> TRUTH_NONE,
+        false -> lookup_static_truth_rev_loop(bindings, count, symbol_id)
+    }
+}
+
+machine read_tt_node(
+    nodes: @[TypeTruthNode],
+    node_count: u64,
+    idx: u64
+) -> TypeTruthNode
+    requires node_count <= nodes.length
+    requires idx < node_count
+{
+    nodes[idx]
+}
+
+machine combine_eq_truth(
+    nodes: @[TypeTruthNode],
+    node_count: u64,
+    left_idx: u64,
+    right_idx: u64,
+    left_t: u8,
+    right_t: u8
+) -> u8
+    requires node_count <= nodes.length
+{
+    match left_t == TRUTH_KNOWN_TRUE {
+        true ->
+            match right_t != TRUTH_NONE {
+                true -> truth_compare_bool(right_t, true),
+                false ->
+                    match right_idx < node_count {
+                        false -> TRUTH_NONE,
+                        true -> {
+                            let rn: TypeTruthNode = read_tt_node(nodes, node_count, right_idx);
+                            match rn.kind == TT_EXPR_BOOL {
+                                true -> truth_compare_bool(left_t, rn.bool_val),
+                                false -> TRUTH_NONE
+                            }
+                        }
+                    }
+            },
+        false ->
+            match left_t == TRUTH_KNOWN_FALSE {
+                true ->
+                    match right_t != TRUTH_NONE {
+                        true -> truth_compare_bool(right_t, false),
+                        false ->
+                            match right_idx < node_count {
+                                false -> TRUTH_NONE,
+                                true -> {
+                                    let rn: TypeTruthNode = read_tt_node(nodes, node_count, right_idx);
+                                    match rn.kind == TT_EXPR_BOOL {
+                                        true -> truth_compare_bool(left_t, rn.bool_val),
+                                        false -> TRUTH_NONE
+                                    }
+                                }
+                            }
+                    },
+                false ->
+                    match right_t == TRUTH_KNOWN_TRUE || right_t == TRUTH_KNOWN_FALSE {
+                        true -> {
+                            let rb: bool = right_t == TRUTH_KNOWN_TRUE;
+                            match left_t != TRUTH_NONE {
+                                true -> truth_compare_bool(left_t, rb),
+                                false ->
+                                    match left_idx < node_count {
+                                        false -> TRUTH_NONE,
+                                        true -> {
+                                            let ln: TypeTruthNode = read_tt_node(nodes, node_count, left_idx);
+                                            match ln.kind == TT_EXPR_BOOL {
+                                                true -> truth_compare_bool(right_t, ln.bool_val),
+                                                false -> TRUTH_NONE
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        false ->
+                            match left_t == TRUTH_OPEN && right_t == TRUTH_OPEN {
+                                true -> TRUTH_OPEN,
+                                false ->
+                                    match left_t == TRUTH_OPEN && right_t == TRUTH_NONE {
+                                        true ->
+                                            match right_idx < node_count {
+                                                false -> TRUTH_NONE,
+                                                true -> {
+                                                    let rn: TypeTruthNode = read_tt_node(nodes, node_count, right_idx);
+                                                    match rn.kind == TT_EXPR_BOOL {
+                                                        true -> TRUTH_OPEN,
+                                                        false -> TRUTH_NONE
+                                                    }
+                                                }
+                                            },
+                                        false ->
+                                            match left_t == TRUTH_NONE && right_t == TRUTH_OPEN {
+                                                true ->
+                                                    match left_idx < node_count {
+                                                        false -> TRUTH_NONE,
+                                                        true -> {
+                                                            let ln: TypeTruthNode = read_tt_node(nodes, node_count, left_idx);
+                                                            match ln.kind == TT_EXPR_BOOL {
+                                                                true -> TRUTH_OPEN,
+                                                                false -> TRUTH_NONE
+                                                            }
+                                                        }
+                                                    },
+                                                false -> TRUTH_NONE
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+// Bottom-up topological evaluation over a DAG of `TypeTruthNode`s where
+// children appear at indices strictly less than their parent (`left < pos`,
+// `right < pos`), eliminating recursion depth issues while computing exact
+// `evaluate_type_truth` results for every node in O(N).
+machine eval_one_tt_node(
+    node: TypeTruthNode,
+    nodes: @[TypeTruthNode],
+    node_count: u64,
+    pos: u64,
+    reading: u8,
+    bindings: @[StaticTruthBinding],
+    binding_count: u64,
+    results: @[u8]
+) -> u8
+    requires node_count <= nodes.length
+    requires binding_count <= bindings.length
+    requires node_count <= results.length
+    requires pos < node_count
+{
+    match node.kind == TT_EXPR_BOOL {
+        true ->
+            match reading == READING_STATED {
+                true ->
+                    match node.bool_val {
+                        true -> TRUTH_KNOWN_TRUE,
+                        false -> TRUTH_KNOWN_FALSE
+                    },
+                false -> TRUTH_NONE
+            },
+        false ->
+            match node.kind == TT_EXPR_NAME {
+                true -> lookup_static_truth(bindings, binding_count, node.symbol_id),
+                false ->
+                    match node.kind == TT_EXPR_TYPE_EQ {
+                        true -> node.eq_truth,
+                        false ->
+                            match node.kind == TT_EXPR_NOT {
+                                true ->
+                                    match node.left < pos {
+                                        false -> TRUTH_NONE,
+                                        true -> truth_not(results[node.left])
+                                    },
+                                false ->
+                                    match node.left < pos && node.right < pos {
+                                        false -> TRUTH_NONE,
+                                        true -> {
+                                            let lt: u8 = results[node.left];
+                                            let rt: u8 = results[node.right];
+                                            match node.kind == TT_EXPR_EQ {
+                                                true -> combine_eq_truth(nodes, node_count, node.left, node.right, lt, rt),
+                                                false ->
+                                                    match node.kind == TT_EXPR_AND {
+                                                        true -> truth_and(lt, rt),
+                                                        false ->
+                                                            match node.kind == TT_EXPR_OR {
+                                                                true -> truth_or(lt, rt),
+                                                                false -> TRUTH_NONE
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine eval_type_truth_loop(
+    nodes: @[TypeTruthNode],
+    node_count: u64,
+    reading: u8,
+    bindings: @[StaticTruthBinding],
+    binding_count: u64,
+    pos: u64,
+    results: @mutable [u8]
+) -> u64
+    requires node_count <= nodes.length
+    requires binding_count <= bindings.length
+    requires node_count <= results.length
+    requires pos <= node_count
+    terminates by node_count - pos
+{
+    match pos >= node_count {
+        true -> node_count,
+        false -> {
+            let v: u8 = eval_one_tt_node(nodes[pos], nodes, node_count, pos, reading, bindings, binding_count, @results[..]);
+            results[pos] = v;
+            eval_type_truth_loop(nodes, node_count, reading, bindings, binding_count, pos + 1u64, results)
+        }
+    }
+}
+
+public machine eval_type_truth_dag(
+    nodes: @[TypeTruthNode],
+    node_count: u64,
+    reading: u8,
+    bindings: @[StaticTruthBinding],
+    binding_count: u64,
+    results: @mutable [u8]
+)
+    requires node_count <= nodes.length
+    requires binding_count <= bindings.length
+    requires node_count <= results.length
+{
+    let _done: u64 = eval_type_truth_loop(nodes, node_count, reading, bindings, binding_count, 0u64, results);
+}
+
+// Compute `guarded_false` in bottom-up topological order: true if the node's
+// `clause_truth` is `TRUTH_KNOWN_FALSE`, OR it is an `&&` node whose left or
+// right operand is `guarded_false`.
+machine eval_guarded_false_loop(
+    nodes: @[TypeTruthNode],
+    clause_truths: @[u8],
+    node_count: u64,
+    pos: u64,
+    out_guarded: @mutable [u8]
+) -> u64
+    requires node_count <= nodes.length
+    requires node_count <= clause_truths.length
+    requires node_count <= out_guarded.length
+    requires pos <= node_count
+    terminates by node_count - pos
+{
+    match pos >= node_count {
+        true -> node_count,
+        false -> {
+            let node: TypeTruthNode = nodes[pos];
+            let is_gf: bool = match clause_truths[pos] == TRUTH_KNOWN_FALSE {
+                true -> true,
+                false ->
+                    match node.kind == TT_EXPR_AND && node.left < pos && node.right < pos {
+                        true -> out_guarded[node.left] != 0u8 || out_guarded[node.right] != 0u8,
+                        false -> false
+                    }
+            };
+            out_guarded[pos] = match is_gf {
+                true -> 1u8,
+                false -> 0u8
+            };
+            eval_guarded_false_loop(nodes, clause_truths, node_count, pos + 1u64, out_guarded)
+        }
+    }
+}
+
+public machine compute_guarded_false_dag(
+    nodes: @[TypeTruthNode],
+    clause_truths: @[u8],
+    node_count: u64,
+    out_guarded: @mutable [u8]
+)
+    requires node_count <= nodes.length
+    requires node_count <= clause_truths.length
+    requires node_count <= out_guarded.length
+{
+    let _done: u64 = eval_guarded_false_loop(nodes, clause_truths, node_count, 0u64, out_guarded);
+}
