@@ -238,7 +238,33 @@ pub(super) fn prepare_roster(
         exported_machines,
         address_model,
     };
-    let preparation_compilation = roster.preparation_compilation()?;
+    let mut preparation_compilation = roster.preparation_compilation()?;
+    let mut review_metadata = Vec::new();
+    if matches!(pass.entry, ProductEntry::PackageReview) {
+        review_metadata.extend_from_slice(preparation_compilation.declaration_metadata);
+        // Review needs effective issuance even when values are only passed whole.
+        for domain in typed
+            .domain_definitions()
+            .iter()
+            .filter(|domain| domain.is_public)
+        {
+            if crate::source_state::source_subjects::contains(
+                &typed,
+                domain.symbol,
+                preparation_compilation.subjects,
+                preparation_compilation.purpose,
+            )
+            .map_err(|reason| {
+                vec![
+                    Diagnostic::error(reason)
+                        .with_refusal_kind(DriverRefusalKind::DomainAccessPlanInvalid),
+                ]
+            })? {
+                review_metadata.push(domain.symbol);
+            }
+        }
+        preparation_compilation.declaration_metadata = &review_metadata;
+    }
     let mut details = if pass.timings.is_enabled() {
         crate::CompileTimings::enabled()
     } else {

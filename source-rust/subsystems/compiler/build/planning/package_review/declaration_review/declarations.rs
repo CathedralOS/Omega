@@ -51,11 +51,20 @@ impl<'a> PolicySource<'a> {
         symbol: SymbolHandle,
         package: PackageKeyIdentity,
     ) -> Result<bool, Vec<Diagnostic>> {
+        self.owns_in_scope(symbol, package, source_provenance::DependencyScope::Product)
+    }
+
+    pub(in crate::planning::package_review) fn owns_in_scope(
+        &self,
+        symbol: SymbolHandle,
+        package: PackageKeyIdentity,
+        scope: source_provenance::DependencyScope,
+    ) -> Result<bool, Vec<Diagnostic>> {
         source_compiler::representations::source_state::source_subjects::contains(
             self.typed(),
             symbol,
             &[Some(package)],
-            source_provenance::DependencyScope::Product,
+            scope,
         )
         .map_err(unavailable)
     }
@@ -169,9 +178,15 @@ impl<'a> PolicySource<'a> {
             .ok_or_else(|| unavailable("a type outside the reviewed package subject"))?;
         let source = self.typed();
         let declaration = self.contract_declaration(owner);
-        // Reading the supplier's schema establishes the meaning of a grant,
-        // but only a declaration owned by this Product contributes a use.
-        if !self.owns(declaration, package)? {
+        // A supplier schema establishes the meaning of a grant. Only an
+        // owned declaration contributes a dependency use to this package.
+        if !self.owns(declaration, package)?
+            && !self.owns_in_scope(
+                declaration,
+                package,
+                source_provenance::DependencyScope::Build,
+            )?
+        {
             return Ok(());
         }
         let exposure = if exposure == PackageReviewSemanticDependencyExposure::PublicInterface
@@ -352,17 +367,13 @@ impl<'a> PolicySource<'a> {
             .iter()
             .filter(|row| row.is_public)
         {
-            if !self.owns(alias.symbol, package)? {
-                if source_compiler::representations::source_state::source_subjects::contains(
-                    self.typed(),
+            if !self.owns(alias.symbol, package)?
+                && !self.owns_in_scope(
                     alias.symbol,
-                    &[Some(package)],
+                    package,
                     source_provenance::DependencyScope::Build,
-                )
-                .map_err(unavailable)?
-                {
-                    return Err(unavailable("Build-scope public type alias contracts"));
-                }
+                )?
+            {
                 continue;
             }
             aliases.push(review_evidence::record::PackagePolicyTypeAlias {

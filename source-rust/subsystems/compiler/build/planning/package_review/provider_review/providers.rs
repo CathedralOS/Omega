@@ -26,6 +26,7 @@ use terminal_psi::{BoundaryMachineDeclaration, TerminalMachine, UnoptimizedMachi
 
 pub(in crate::planning::package_review) struct ReviewedProviders {
     pub slots: Vec<SymbolHandle>,
+    pub bodies: Vec<semantic_vocabulary::MachineId>,
     pub callables: Vec<PackagePolicyCallable>,
     pub plans: Vec<PackagePolicyProviderPlan>,
     pub public_traits: Vec<PackagePolicyTraitShape>,

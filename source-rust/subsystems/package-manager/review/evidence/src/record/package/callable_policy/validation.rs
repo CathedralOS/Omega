@@ -42,6 +42,11 @@ impl PackagePolicyCallables {
             {
                 return Err("private external role has another callable supply");
             }
+            if callable.role == PackagePolicyCallableRole::PrivateChecked
+                && callable.supply != PackageReviewCallableSupply::CheckedBody
+            {
+                return Err("private checked role has no checked body");
+            }
             let boundary_supply = matches!(
                 callable.supply,
                 PackageReviewCallableSupply::Boundary
@@ -248,7 +253,10 @@ fn validate(callable: &PackagePolicyCallable) -> Result<(), &'static str> {
     if crash.interface == PackageReviewCrashInterface::InternalInferred
         && (!crash.published.is_empty()
             || callable.supply != PackageReviewCallableSupply::CheckedBody
-            || callable.role != PackagePolicyCallableRole::Build)
+            || !matches!(
+                callable.role,
+                PackagePolicyCallableRole::Build | PackagePolicyCallableRole::PrivateChecked
+            ))
     {
         return Err(
             "internal compiler error: internal crash interface has an exported or bodyless owner",

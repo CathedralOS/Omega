@@ -44,6 +44,7 @@ pub enum PackagePolicyCallableRole {
     Build,
     PrivateAssumption,
     PrivateExternal,
+    PrivateChecked,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
