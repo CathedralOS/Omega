@@ -1,0 +1,306 @@
+// Stage 02 mathematical arrow binder traversal, universe sort level binding,
+// and declaration-clause fast-skip / zero-clone scope selection predicates.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/clauses/{mathematical.rs,contracts.rs}.
+
+public const MATH_ABSENT: u32 = 4294967295u32;
+
+public const MATH_TYPE_ORDINARY: u32 = 0u32;
+public const MATH_TYPE_ARROW: u32 = 1u32;
+public const MATH_TYPE_APPLICATION: u32 = 2u32;
+
+public const LEVEL_NODE_NAME: u32 = 0u32;
+public const LEVEL_NODE_CALL_MAX: u32 = 1u32;
+public const LEVEL_NODE_CALL_SUCC: u32 = 2u32;
+public const LEVEL_NODE_OTHER: u32 = 3u32;
+
+public const BUILTIN_LEVEL_MAXIMUM: u32 = 9001u32;
+public const BUILTIN_LEVEL_SUCCESSOR: u32 = 9002u32;
+
+public const CONTRACT_SCOPE_BORROW_OWNER: u32 = 0u32;
+public const CONTRACT_SCOPE_BORROW_SIGNATURE: u32 = 1u32;
+public const CONTRACT_SCOPE_MERGE_OWNED: u32 = 2u32;
+
+public data MathematicalTypeNode [copy] {
+    node_kind: u32;
+    has_binder: bool;
+    domain_type: u32;
+    codomain_type: u32;
+    callee_type: u32;
+}
+
+public data LevelBinderRow [copy] {
+    name_hash: u64;
+    symbol: u32;
+}
+
+public data LevelExpressionNode [copy] {
+    node_kind: u32;
+    name_hash: u64;
+    argument_start: u32;
+    argument_count: u32;
+    resolved_symbol: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+// Collect local dependent-arrow binder handles in exact traversal order so symbol
+// table installation and write-back stay aligned even when binder names repeat.
+public machine collect_local_arrow_binders(
+    roots: @[u32],
+    type_nodes: @[MathematicalTypeNode],
+    work_stack: @mutable [u32],
+    output_handles: @mutable [u32]
+) -> u32
+    terminates?
+{
+    let initial_depth: u64 = seed_roots(roots, work_stack, 0u64);
+    let collected: u64 = drain_work_stack(type_nodes, work_stack, initial_depth, output_handles, 0u64);
+    clamp_u64_to_u32(collected)
+
+    machine seed_roots(
+        roots: @[u32],
+        work_stack: @mutable [u32],
+        root_index: u64
+    ) -> u64
+        terminates?
+    {
+        transition root_index >= roots.length || root_index >= work_stack.length {
+            true -> root_index,
+            false -> {
+                work_stack[root_index] = roots[root_index];
+                seed_roots(roots, work_stack, root_index +% 1u64)
+            }
+        }
+    }
+
+    machine drain_work_stack(
+        type_nodes: @[MathematicalTypeNode],
+        work_stack: @mutable [u32],
+        stack_depth: u64,
+        output_handles: @mutable [u32],
+        write_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> write_count,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                transition popped_depth >= work_stack.length {
+                    true -> write_count,
+                    false -> {
+                        let handle: u32 = work_stack[popped_depth];
+                        transition (handle as u64) >= type_nodes.length {
+                            true -> drain_work_stack(type_nodes, work_stack, popped_depth, output_handles, write_count),
+                            false -> {
+                                let node: MathematicalTypeNode = type_nodes[handle as u64];
+                                match node.node_kind {
+                                    1u32 -> {
+                                        let next_write: u64 = match node.has_binder && write_count < output_handles.length {
+                                            true -> {
+                                                output_handles[write_count] = handle;
+                                                write_count +% 1u64
+                                            },
+                                            false -> write_count
+                                        };
+                                        work_stack[popped_depth] = node.codomain_type;
+                                        let depth_after_codomain: u64 = popped_depth +% 1u64;
+                                        let depth_after_domain: u64 = match depth_after_codomain < work_stack.length {
+                                            true -> {
+                                                work_stack[depth_after_codomain] = node.domain_type;
+                                                depth_after_codomain +% 1u64
+                                            },
+                                            false -> depth_after_codomain
+                                        };
+                                        drain_work_stack(type_nodes, work_stack, depth_after_domain, output_handles, next_write)
+                                    },
+                                    2u32 -> {
+                                        work_stack[popped_depth] = node.callee_type;
+                                        drain_work_stack(type_nodes, work_stack, popped_depth +% 1u64, output_handles, write_count)
+                                    },
+                                    _ -> drain_work_stack(type_nodes, work_stack, popped_depth, output_handles, write_count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Find the innermost matching level binder (reverse scan preserves shadowing).
+machine find_innermost_level_binder(
+    binders: @[LevelBinderRow],
+    target_name_hash: u64,
+    remaining_count: u64
+) -> u32
+    terminates?
+{
+    transition remaining_count == 0u64 || remaining_count > binders.length {
+        true -> MATH_ABSENT,
+        false -> {
+            let binder_index: u64 = remaining_count - 1u64;
+            let row: LevelBinderRow = binders[binder_index];
+            match row.name_hash == target_name_hash {
+                true -> row.symbol,
+                false -> find_innermost_level_binder(binders, target_name_hash, binder_index)
+            }
+        }
+    }
+}
+
+// Resolve a sort-level expression tree (`max`, `succ`, and level binder names)
+// using an explicit work stack without recursion or heap allocation.
+public machine bind_sort_level_expression(
+    root_expression: u32,
+    binders: @[LevelBinderRow],
+    call_arguments: @[u32],
+    nodes: @mutable [LevelExpressionNode],
+    work_stack: @mutable [u32]
+) -> u32
+    terminates?
+{
+    transition (root_expression as u64) >= nodes.length || work_stack.length == 0u64 {
+        true -> 0u32,
+        false -> {
+            work_stack[0u64] = root_expression;
+            let resolved_count: u64 = drain_level_stack(binders, call_arguments, nodes, work_stack, 1u64, 0u64);
+            clamp_u64_to_u32(resolved_count)
+        }
+    }
+
+    machine push_call_arguments(
+        call_arguments: @[u32],
+        argument_offset: u64,
+        argument_remaining: u64,
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition argument_remaining == 0u64 || argument_offset >= call_arguments.length || stack_depth >= work_stack.length {
+            true -> stack_depth,
+            false -> {
+                work_stack[stack_depth] = call_arguments[argument_offset];
+                push_call_arguments(call_arguments, argument_offset +% 1u64, argument_remaining - 1u64, work_stack, stack_depth +% 1u64)
+            }
+        }
+    }
+
+    machine drain_level_stack(
+        binders: @[LevelBinderRow],
+        call_arguments: @[u32],
+        nodes: @mutable [LevelExpressionNode],
+        work_stack: @mutable [u32],
+        stack_depth: u64,
+        resolved_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> resolved_count,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                transition popped_depth >= work_stack.length {
+                    true -> resolved_count,
+                    false -> {
+                        let expression_index: u32 = work_stack[popped_depth];
+                        transition (expression_index as u64) >= nodes.length {
+                            true -> drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, resolved_count),
+                            false -> {
+                                let node: LevelExpressionNode = nodes[expression_index as u64];
+                                match node.node_kind {
+                                    0u32 -> {
+                                        let binder_symbol: u32 = find_innermost_level_binder(binders, node.name_hash, binders.length);
+                                        let next_resolved: u64 = match binder_symbol != MATH_ABSENT {
+                                            true -> {
+                                                nodes[expression_index as u64] = LevelExpressionNode {
+                                                    node_kind: node.node_kind,
+                                                    name_hash: node.name_hash,
+                                                    argument_start: node.argument_start,
+                                                    argument_count: node.argument_count,
+                                                    resolved_symbol: binder_symbol
+                                                };
+                                                resolved_count +% 1u64
+                                            },
+                                            false -> resolved_count
+                                        };
+                                        drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, next_resolved)
+                                    },
+                                    1u32 -> {
+                                        nodes[expression_index as u64] = LevelExpressionNode {
+                                            node_kind: node.node_kind,
+                                            name_hash: node.name_hash,
+                                            argument_start: node.argument_start,
+                                            argument_count: node.argument_count,
+                                            resolved_symbol: BUILTIN_LEVEL_MAXIMUM
+                                        };
+                                        let next_depth: u64 = push_call_arguments(
+                                            call_arguments,
+                                            node.argument_start as u64,
+                                            node.argument_count as u64,
+                                            work_stack,
+                                            popped_depth
+                                        );
+                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, resolved_count +% 1u64)
+                                    },
+                                    2u32 -> {
+                                        nodes[expression_index as u64] = LevelExpressionNode {
+                                            node_kind: node.node_kind,
+                                            name_hash: node.name_hash,
+                                            argument_start: node.argument_start,
+                                            argument_count: node.argument_count,
+                                            resolved_symbol: BUILTIN_LEVEL_SUCCESSOR
+                                        };
+                                        let next_depth: u64 = push_call_arguments(
+                                            call_arguments,
+                                            node.argument_start as u64,
+                                            node.argument_count as u64,
+                                            work_stack,
+                                            popped_depth
+                                        );
+                                        drain_level_stack(binders, call_arguments, nodes, work_stack, next_depth, resolved_count +% 1u64)
+                                    },
+                                    _ -> drain_level_stack(binders, call_arguments, nodes, work_stack, popped_depth, resolved_count)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fast-skip decision for declaration scope construction when no facts or mathematical
+// field types exist on a declaration.
+public machine declaration_needs_clause_scope(
+    declaration_fact_count: u32,
+    nested_fact_count: u32
+) -> bool {
+    declaration_fact_count > 0u32 || nested_fact_count > 0u32
+}
+
+// Zero-clone contract scope selection: borrow owner or signature slice directly
+// whenever either side is empty, only merging when both sides carry binders.
+public machine select_contract_type_scope_mode(
+    signature_parameter_count: u32,
+    owner_parameter_count: u32
+) -> u32 {
+    match signature_parameter_count == 0u32 {
+        true -> CONTRACT_SCOPE_BORROW_OWNER,
+        false ->
+            match owner_parameter_count == 0u32 {
+                true -> CONTRACT_SCOPE_BORROW_SIGNATURE,
+                false -> CONTRACT_SCOPE_MERGE_OWNED
+            }
+    }
+}
