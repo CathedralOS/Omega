@@ -10,6 +10,7 @@ use crate::review::{
 };
 use platform_custody::record_file::{RecordFileRoot, RootRecordRead};
 use state::{LIMITS, read, review_name, review_path, text, write};
+use std::fmt::Write as _;
 use std::path::PathBuf;
 
 pub(super) struct Choices<'a> {
@@ -29,10 +30,10 @@ pub(super) fn prepare<'a>(
 ) -> Result<Choices<'a>, PackageCommandError> {
     let mut result = Choices {
         blocked: false,
-        resolutions: Vec::new(),
-        reads: Vec::new(),
+        resolutions: Vec::with_capacity(reviews.len()),
+        reads: Vec::with_capacity(reviews.len()),
         report: String::new(),
-        paths: Vec::new(),
+        paths: Vec::with_capacity(reviews.len()),
     };
     if missing_baseline {
         result
@@ -71,10 +72,11 @@ pub(super) fn prepare<'a>(
             Ok(resolution) => {
                 if !resolution.all_required_changes_accepted() {
                     result.blocked = true;
-                    result.report.push_str(&format!(
-                        "{}: one or more changes were rejected; this proposal cannot publish.\n",
+                    let _ = writeln!(
+                        result.report,
+                        "{}: one or more changes were rejected; this proposal cannot publish.",
                         review.target().target_name()
-                    ));
+                    );
                 }
                 result.resolutions.push(resolution);
             }
@@ -89,18 +91,20 @@ pub(super) fn prepare<'a>(
         }
         result.reads.push(read);
         result.paths.push(review_path(transaction, review.target()));
-        result.report.push_str(&format!(
-            "{}: checked {} source packages.\n",
+        let _ = writeln!(
+            result.report,
+            "{}: checked {} source packages.",
             review.target().target_name(),
             review.source_closure().custodies().len()
-        ));
+        );
         for package in review.changes().packages() {
             if package.audit_recommended() {
-                let identity = crate::Hex(&package.key().identity().digest()[..6]).to_string();
-                result.report.push_str(&format!(
-                    "Audit recommended: {} [{identity}].\n",
+                let _ = writeln!(
+                    result.report,
+                    "Audit recommended: {} [{}].",
                     package.key().name().as_str(),
-                ));
+                    crate::Hex(&package.key().identity().digest()[..6])
+                );
             }
         }
     }
