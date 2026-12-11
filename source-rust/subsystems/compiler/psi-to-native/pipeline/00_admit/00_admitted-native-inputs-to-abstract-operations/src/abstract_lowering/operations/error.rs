@@ -2,7 +2,6 @@ use semantic_vocabulary::{BlockId, MachineId};
 use terminal_codec::CodecError;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoweringError {
-    UnsupportedCpuFeatureProbe(semantic_vocabulary::OperationId),
     InvalidDescriptorTableOperation(semantic_vocabulary::OperationId),
     UnsupportedAssemblyAdjacency {
         machine: MachineId,

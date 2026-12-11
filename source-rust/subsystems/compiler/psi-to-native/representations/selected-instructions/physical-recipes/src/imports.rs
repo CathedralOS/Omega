@@ -37,3 +37,35 @@ impl<Origin> PhysicalImportProgram<Origin> {
         self.instructions.imports
     }
 }
+
+/// The hosted ISA query and its import thunk must use the same OS ABI.
+pub fn cpu_probe(target: NativeTarget) -> Result<target::NormalizedForeignLocator, &'static str> {
+    use target::{ForeignLocatorCandidate, ObjectFormat, TargetProfile};
+    let profile = match target.object_format {
+        ObjectFormat::Elf => TargetProfile::LinuxArm64,
+        ObjectFormat::MachO => TargetProfile::MacosArm64,
+        ObjectFormat::Coff => TargetProfile::WindowsArm64,
+        _ => return Err("unsupported AArch64 CPU probe target"),
+    };
+    if profile.native_target() != target {
+        return Err("CPU probe belongs to another architecture");
+    }
+    let candidate = match profile {
+        TargetProfile::LinuxArm64 => ForeignLocatorCandidate::ElfVersioned {
+            object: b"libc.so.6".to_vec(),
+            symbol: b"getauxval".to_vec(),
+            version: b"GLIBC_2.17".to_vec(),
+        },
+        TargetProfile::MacosArm64 => ForeignLocatorCandidate::MachODylibSymbol {
+            install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
+            symbol: b"_sysctlbyname".to_vec(),
+        },
+        TargetProfile::WindowsArm64 => ForeignLocatorCandidate::PeByName {
+            library: b"KERNEL32.dll".to_vec(),
+            export: b"IsProcessorFeaturePresent".to_vec(),
+        },
+        _ => return Err("unsupported AArch64 CPU probe target"),
+    };
+
+    target::normalize_foreign_locator(candidate, profile).map_err(|_| "invalid CPU probe import")
+}

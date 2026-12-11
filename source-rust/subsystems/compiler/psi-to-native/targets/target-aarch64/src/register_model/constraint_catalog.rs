@@ -2757,6 +2757,14 @@ pub fn aarch64_register_constraint_catalog(
             allocatable(1, RegisterOperandAccess::Use, GPR64),
         ],
     ));
+    constraints.push(RegisterInstructionConstraint {
+        implicit_uses: sp_units,
+        ..instruction_row(
+            RegisterConstraintId(0),
+            crate::AARCH64_CPU_FEATURE_PROBE,
+            vec![allocatable(0, RegisterOperandAccess::Def, GPR64)],
+        )
+    });
     for (key, access, scratch) in [
         (
             crate::AARCH64_SYSTEM_REGISTER_READ,

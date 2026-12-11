@@ -115,7 +115,9 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::PortRegisterWrite => Operation::PortWrite,
         Semantic::ModelSpecificRead => Operation::ModelSpecificRead,
         Semantic::ModelSpecificWrite => Operation::ModelSpecificWrite,
-        Semantic::CpuFeatureProbe => Operation::CpuFeatureProbe(target::X86TargetFeature::Sse2),
+        Semantic::CpuFeatureProbe => {
+            Operation::CpuFeatureProbe(target::CpuFeature::X86_64(target::X86TargetFeature::Sse2))
+        }
         Semantic::TimeStampCounterRead => Operation::TimeStampCounterRead,
         Semantic::MemoryFence => Operation::MemoryFence(MemoryFenceKind::Full),
         Semantic::CpuPause => Operation::CpuPause,

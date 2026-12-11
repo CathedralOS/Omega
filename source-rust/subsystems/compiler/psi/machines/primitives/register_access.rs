@@ -61,7 +61,7 @@ pub enum RegisterAccessEvent<Operand = ValueId> {
         index: Operand,
         target: MachineId,
     },
-    CpuFeatureProbe(language_core::cpu_features::X86TargetFeature),
+    CpuFeatureProbe(language_core::cpu_features::CpuFeature),
     TimeStampCounterRead,
 }
 

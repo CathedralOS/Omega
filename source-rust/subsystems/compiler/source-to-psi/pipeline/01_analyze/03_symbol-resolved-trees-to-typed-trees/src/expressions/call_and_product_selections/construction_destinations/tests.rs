@@ -17,7 +17,7 @@ fn ordinary_named_call_arguments_need_no_constructor_signature() {
             (SymbolKind::Machine, SymbolNameRef::Static("needs_type")),
         ]),
     );
-    let contextual = declarations.handles().last().unwrap();
+    let contextual = declarations.handles().next_back().unwrap();
     let mut program = TypedTrees {
         symbols: symbols.finish(),
         ..Default::default()
@@ -553,7 +553,7 @@ fn an_assigned_literal_lands_on_its_binding_or_refuses_its_own_machine() {
     // literal's own type occurrence.
     for place in [target, name(&mut program, borrowed, &["borrowed"])] {
         let mut landed = program.clone();
-        let handle = statement_nodes.handles().last().unwrap();
+        let handle = statement_nodes.handles().next_back().unwrap();
         {
             let mut stmt = landed.statement_table.statement_mut(handle);
             let StatementNode::Assignment(assignment) = &mut *stmt else {
@@ -601,7 +601,7 @@ fn an_assigned_literal_lands_on_its_binding_or_refuses_its_own_machine() {
     // the declaration holding that assignment.
     let place = name(&mut program, owned, &["owned", "field"]);
     let mut unlanded = program.clone();
-    let handle = statement_nodes.handles().last().unwrap();
+    let handle = statement_nodes.handles().next_back().unwrap();
     {
         let mut stmt = unlanded.statement_table.statement_mut(handle);
         let StatementNode::Assignment(assignment) = &mut *stmt else {

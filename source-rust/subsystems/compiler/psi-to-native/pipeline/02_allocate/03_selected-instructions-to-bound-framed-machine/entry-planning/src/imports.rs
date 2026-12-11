@@ -54,12 +54,28 @@ pub fn plan_function_body(
     let mut private_references = Vec::new();
     let mut import_locators = Vec::new();
     let mut instruction_ids = Vec::new();
+    let mut cpu_probe = None;
     for function in &frame.instructions.functions {
         let has_foreign_calls = !function.normalized_foreign_calls.is_empty();
         if has_foreign_calls {
             instruction_ids.clear();
         }
         for instruction in function.instructions_and_terminators() {
+            if cpu_probe.is_none()
+                && matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::RegisterAccess {
+                        operation: selected_instructions::RegisterOperation::CpuFeatureProbe(
+                            target::CpuFeature::Aarch64(_)
+                        )
+                    }
+                )
+            {
+                cpu_probe = Some(
+                    recipes::cpu_probe(frame.instructions.target)
+                        .map_err(BodyPreparationError::Imports)?,
+                );
+            }
             if let SelectedInstructionKind::ImageAddress {
                 reference: SelectedImageAddressReference::PrivateFunction { identity },
             } = instruction.kind
@@ -107,7 +123,8 @@ pub fn plan_function_body(
         frame.instructions.target,
         import_locators
             .into_iter()
-            .map(|locator| locator.to_owned()),
+            .map(|locator| locator.to_owned())
+            .chain(cpu_probe.map(Into::into)),
     )
     .map_err(BodyPreparationError::Imports)?;
     let (semantic, installations) = std::sync::Arc::unwrap_or_clone(facts)

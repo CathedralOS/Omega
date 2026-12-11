@@ -363,6 +363,9 @@ pub(crate) fn encode(op: Operation, regs: &[u8]) -> Result<Vec<u8>, Error> {
             let &[destination] = regs else {
                 return Err(Error::OperandCountMismatch);
             };
+            let target::CpuFeature::X86_64(feature) = feature else {
+                return Err(Error::AlternativeMismatch);
+            };
             cpu_features::encode(feature, destination)
         }
         Operation::TimeStampCounterRead => {

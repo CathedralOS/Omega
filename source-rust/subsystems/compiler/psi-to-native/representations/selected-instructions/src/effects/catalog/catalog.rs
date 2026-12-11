@@ -2407,6 +2407,11 @@ pub enum MachineEncodedStackEffect {
     },
 }
 
+impl MachineEncodedStackEffect {
+    /// Saved caller registers, link, flags and sysctl output storage.
+    pub const AARCH64_CPU_PROBE_BYTES: u16 = 688;
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MachineEncodedTrapBehavior {
     ExplicitCrashV1,

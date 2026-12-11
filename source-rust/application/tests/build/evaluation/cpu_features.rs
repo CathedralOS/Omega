@@ -215,3 +215,48 @@ fn cpu_feature_dispatch_executes_the_expected_vector_or_fallback() {
         "{report}"
     );
 }
+
+#[test]
+fn hosted_aarch64_cpu_queries_link_the_target_os_probe() {
+    let source = include_str!("../../fixtures/cpu_features/positive/hosted_arm/main.omg");
+    let build = include_str!("../../fixtures/cpu_features/positive/hosted_arm/build.omg");
+    for (target, symbol) in [
+        ("linux_arm64", "getauxval"),
+        ("macos_arm64", "_sysctlbyname"),
+        ("windows_arm64", "IsProcessorFeaturePresent"),
+    ] {
+        let scratch = project::stage(
+            "arm-cpu-query",
+            &[("main.omg", source), ("build.omg", build)],
+        );
+        let output = project::omega(
+            scratch.path(),
+            &[
+                "build",
+                "--target",
+                target,
+                "--build-dir",
+                "out",
+                "build.omg",
+            ],
+        );
+        assert!(
+            output.status.success(),
+            "{target}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let name = if target == "windows_arm64" {
+            "omega-program.exe"
+        } else {
+            "omega-program"
+        };
+        let image = std::fs::read(scratch.path().join("out").join(name)).unwrap();
+        assert!(
+            image
+                .windows(symbol.len())
+                .any(|window| window == symbol.as_bytes()),
+            "{target} lacks {symbol}"
+        );
+    }
+}

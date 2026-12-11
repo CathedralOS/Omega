@@ -73,6 +73,9 @@ pub fn aarch64_machine_effect_catalog(
                         MachineSizeKnowledge::ExactBytes(4),
                     ));
                 }
+                if semantic == MachineSemanticKind::CpuFeatureProbe {
+                    return Ok(crate::form_effects::register_access::cpu_probe(constraint));
+                }
                 if semantic == MachineSemanticKind::CpuPause {
                     return Ok(MachineEffectDeclaration::cpu_pause(constraint, 4));
                 }
@@ -834,6 +837,7 @@ fn encoded_effects(
     };
     Ok(match semantic {
         S::Crash => MachineEncodedEffects::crash_v1(&units("pc")?),
+        S::CpuFeatureProbe => crate::form_effects::register_access::probe_effects(),
         S::SystemRegisterRead => crate::form_effects::register_access::effects(true),
         S::SystemRegisterWrite => crate::form_effects::register_access::effects(false),
         S::MemoryFence => MachineEncodedEffects::catalog_fence_v1(),
@@ -1986,7 +1990,6 @@ fn encoded_effects(
         | S::ModelSpecificWrite
         | S::ProcessorHalt
         | S::SwapGsBase
-        | S::CpuFeatureProbe
         | S::TimeStampCounterRead
         | S::SoftwareInterrupt
         | S::InterruptControl

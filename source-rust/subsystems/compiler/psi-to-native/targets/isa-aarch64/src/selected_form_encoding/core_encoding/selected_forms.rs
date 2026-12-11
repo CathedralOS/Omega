@@ -73,7 +73,7 @@ pub fn validate_aarch64_selected_form_encoding(
     Ok(canonical)
 }
 
-fn validate_request(
+pub(crate) fn validate_request(
     physical: &ValidatedPhysicalRegisterModel,
     kind: Kind,
     alternative: MachineAlternativeKey,
@@ -449,6 +449,9 @@ fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
         Kind::RegisterAccess {
             operation: RegisterOperation::PrefetchRead { .. },
         } => (Fam::PrefetchRead, 1),
+        Kind::RegisterAccess {
+            operation: RegisterOperation::CpuFeatureProbe(_),
+        } => (Fam::CpuFeatureProbe, 1),
         Kind::RegisterAccess { operation } => (
             if operation.produces_value() {
                 Fam::SystemRegisterRead
@@ -903,6 +906,9 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
         Kind::RegisterAccess {
             operation: RegisterOperation::MemoryFence(_),
         } => MachineEncodedEffects::catalog_fence_v1(),
+        Kind::RegisterAccess {
+            operation: RegisterOperation::CpuFeatureProbe(_),
+        } => target_aarch64::form_effects::register_access::probe_effects(),
         Kind::RegisterAccess { operation } => {
             super::super::register_access::effects(operation.produces_value())
         }

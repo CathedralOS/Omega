@@ -55,7 +55,7 @@ pub enum AsmRegisterOperation {
     /// Write a compiler-sealed symbolic entry-stub identity to an admitted MSR (`IA32_LSTAR`).
     ModelSpecificEntryWrite,
     TimeStampCounterRead,
-    CpuFeatureProbe(crate::cpu_features::X86TargetFeature),
+    CpuFeatureProbe(crate::cpu_features::CpuFeature),
     GlobalDescriptorTable(AsmGlobalDescriptorTableOperation), // Native descriptor access; byte loan retained separately.
     TaskRegisterActivate,
     TaskRegisterRead,
@@ -106,7 +106,12 @@ impl AsmRegisterOperation {
             Self::ModelSpecificWrite => 0x301,
             Self::ModelSpecificEntryWrite => 0x302,
             Self::TimeStampCounterRead => 0x303,
-            Self::CpuFeatureProbe(feature) => 0x800 | feature.tag() as u16,
+            Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::X86_64(feature)) => {
+                0x800 | feature.tag() as u16
+            }
+            Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::Aarch64(feature)) => {
+                0x900 | feature.tag() as u16
+            }
         }
     }
 
@@ -293,6 +298,9 @@ impl AsmRegisterOperation {
                 register.target_applicability()
             }
             Self::MemoryFence(kind) => kind.target(),
+            Self::CpuFeatureProbe(crate::cpu_features::CpuFeature::Aarch64(_)) => {
+                AsmTargetApplicability::Aarch64
+            }
             Self::CpuPause | Self::PrefetchRead { .. } => AsmTargetApplicability::Any,
             _ => AsmTargetApplicability::X86_64,
         }
