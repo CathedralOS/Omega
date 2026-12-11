@@ -443,3 +443,65 @@ public machine test_recover_review_document_and_tamper_refusals(
     let r_nl: |doc|::DocumentRecoveryResult = |doc|::recover_package_policy_review(fp, @specs[..], tmpl, @tmpl_subjs[..], no_nl, 4096u64);
     require_true(r_nl.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
 }
+
+public machine test_streaming_review_document_recovery(
+    bufs: @mutable ReviewDecisionTestBufs
+)
+    satisfies PackageReviewDecisionTests::run
+    crashes? Trap
+{
+    bufs.pad = 4u64;
+    let fingerprint: [u8; 32] = make_digest(7u8);
+    let root_subject: |dec|::PackagePolicyDecisionSubject = |dec|::zero_subject();
+    let row_subject: |dec|::PackagePolicyDecisionSubject = |dec|::PackagePolicyDecisionSubject { kind: |dec|::SUBJECT_ROW, digest: make_digest(42u8) };
+    mutable subject_specs: [|dec|::PackagePolicyChangeSubjectSpec; 2] = [
+        |dec|::PackagePolicyChangeSubjectSpec { subject: root_subject, requires_decision: true },
+        |dec|::PackagePolicyChangeSubjectSpec { subject: row_subject, requires_decision: true }
+    ];
+
+    // 1. Streaming recovery succeeds with zero full-template allocation.
+    let accepted_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a reject\n";
+    mutable verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery(accepted_doc, 4096u64);
+    |doc|::verify_streaming_line(@mutable verifier, accepted_doc, "omega-package-review 1");
+    |doc|::verify_streaming_line(@mutable verifier, accepted_doc, "comparison 07");
+    |doc|::verify_streaming_line(@mutable verifier, accepted_doc, "finding a");
+    |doc|::verify_streaming_choice(@mutable verifier, accepted_doc, "decision root-role ", root_subject);
+    |doc|::verify_streaming_choice(@mutable verifier, accepted_doc, "decision row 2a ", row_subject);
+    let recovered_ok: |doc|::DocumentRecoveryResult = |doc|::finish_streaming_recovery(@verifier, accepted_doc, fingerprint, @subject_specs[..]);
+    require_true(recovered_ok.status == |doc|::DOC_OK);
+    require_true(recovered_ok.resolution.decisions_len == 2u64);
+    require_true(recovered_ok.resolution.decisions[0u64].disposition == |dec|::DISPOSITION_ACCEPT);
+    require_true(recovered_ok.resolution.decisions[1u64].disposition == |dec|::DISPOSITION_REJECT);
+
+    // 2. Altered comparison fails fast with WRONG_COMPARISON.
+    let stale_doc: @[u8] = "omega-package-review 1\ncomparison 99\nfinding a\ndecision root-role accept\ndecision row 2a reject\n";
+    mutable stale_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery(stale_doc, 4096u64);
+    |doc|::verify_streaming_line(@mutable stale_verifier, stale_doc, "omega-package-review 1");
+    |doc|::verify_streaming_line(@mutable stale_verifier, stale_doc, "comparison 07");
+    let stale_result: |doc|::DocumentRecoveryResult = |doc|::finish_streaming_recovery(@stale_verifier, stale_doc, fingerprint, @subject_specs[..]);
+    require_true(stale_result.status == |doc|::DOC_ERR_DECISION_FAILED);
+    require_true(stale_result.decision_error == |dec|::DECISION_ERR_WRONG_COMPARISON);
+
+    // 3. Pending choice records first unresolved subject.
+    let pending_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a pending\n";
+    mutable pending_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery(pending_doc, 4096u64);
+    |doc|::verify_streaming_line(@mutable pending_verifier, pending_doc, "omega-package-review 1");
+    |doc|::verify_streaming_line(@mutable pending_verifier, pending_doc, "comparison 07");
+    |doc|::verify_streaming_line(@mutable pending_verifier, pending_doc, "finding a");
+    |doc|::verify_streaming_choice(@mutable pending_verifier, pending_doc, "decision root-role ", root_subject);
+    |doc|::verify_streaming_choice(@mutable pending_verifier, pending_doc, "decision row 2a ", row_subject);
+    let pending_result: |doc|::DocumentRecoveryResult = |doc|::finish_streaming_recovery(@pending_verifier, pending_doc, fingerprint, @subject_specs[..]);
+    require_true(pending_result.status == |doc|::DOC_ERR_UNRESOLVED_DECISION);
+    require_true(|dec|::subject_eq(pending_result.unresolved_subject, row_subject));
+
+    // 4. Trailing extra line refused as CHANGED_FINDINGS.
+    let extra_line_doc: @[u8] = "omega-package-review 1\ncomparison 07\nfinding a\ndecision root-role accept\ndecision row 2a reject\nextra\n";
+    mutable extra_verifier: |doc|::StreamingRecoveryVerifier = |doc|::begin_streaming_recovery(extra_line_doc, 4096u64);
+    |doc|::verify_streaming_line(@mutable extra_verifier, extra_line_doc, "omega-package-review 1");
+    |doc|::verify_streaming_line(@mutable extra_verifier, extra_line_doc, "comparison 07");
+    |doc|::verify_streaming_line(@mutable extra_verifier, extra_line_doc, "finding a");
+    |doc|::verify_streaming_choice(@mutable extra_verifier, extra_line_doc, "decision root-role ", root_subject);
+    |doc|::verify_streaming_choice(@mutable extra_verifier, extra_line_doc, "decision row 2a ", row_subject);
+    let extra_result: |doc|::DocumentRecoveryResult = |doc|::finish_streaming_recovery(@extra_verifier, extra_line_doc, fingerprint, @subject_specs[..]);
+    require_true(extra_result.status == |doc|::DOC_ERR_CHANGED_FINDINGS);
+}
