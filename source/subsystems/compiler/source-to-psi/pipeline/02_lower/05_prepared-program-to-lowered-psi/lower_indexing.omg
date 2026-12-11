@@ -1425,7 +1425,7 @@ machine lower_contract_plain_leaf(
         next_i: u64,
         exp_ty: u16,
         pos: u64,
-        ir: |psi|::TerminalMachine
+        ir: @mutable |psi|::TerminalMachine
     ) -> |lcor|::ExprResult
         terminates?
     {
