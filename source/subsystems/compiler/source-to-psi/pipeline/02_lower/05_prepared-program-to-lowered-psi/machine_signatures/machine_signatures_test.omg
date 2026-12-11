@@ -1,0 +1,213 @@
+use callable_signatures.omg as csig;
+use signatures.omg as msig;
+
+public trait Stage05MachineSignaturesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_static_requirement_admission_and_owner_first_retain()
+    satisfies Stage05MachineSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    let no_binders: [u64; 0] = [];
+    let invalid_binders: [u64; 2] = [0u64, 0u64];
+    let valid_binders: [u64; 2] = [0u64, 77u64];
+
+    // Closed boundary requirement with default rejects as unserved.
+    let bad_def: |csig|::StaticReqCheck = |csig|::admit_static_requirement(false, false, false, true, true, true, false, @no_binders[..]);
+    assert_true(bad_def.status == |csig|::SIG_UNSERVED);
+
+    // Abstract schema with only invalid binder symbols skips cloning Arc<SourceScope>.
+    let schema_no_clone: |csig|::StaticReqCheck = |csig|::admit_static_requirement(true, true, false, true, false, false, true, @invalid_binders[..]);
+    assert_true(schema_no_clone.status == |csig|::SIG_OK && schema_no_clone.declarer == |csig|::DECL_SCHEMA && !schema_no_clone.needs_source_scope_clone);
+
+    // Abstract schema with a valid binder symbol requests a source_scope clone.
+    let schema_clone: |csig|::StaticReqCheck = |csig|::admit_static_requirement(true, false, false, true, false, false, true, @valid_binders[..]);
+    assert_true(schema_clone.status == |csig|::SIG_OK && schema_clone.needs_source_scope_clone);
+
+    // Owner-first retained view deduplication.
+    mutable views: [|csig|::RetainedView; 4] = [
+        |csig|::RetainedView { owner: 0u64, sig_id: 0u64 },
+        |csig|::RetainedView { owner: 0u64, sig_id: 0u64 },
+        |csig|::RetainedView { owner: 0u64, sig_id: 0u64 },
+        |csig|::RetainedView { owner: 0u64, sig_id: 0u64 }
+    ];
+    let r1: |csig|::RetainResult = |csig|::retain_signature_view_insert(@mutable views[..], 0u64, 10u64, 100u64);
+    assert_true(r1.inserted && r1.new_len == 1u64);
+    let r2: |csig|::RetainResult = |csig|::retain_signature_view_insert(@mutable views[..], r1.new_len, 10u64, 100u64);
+    assert_true(!r2.inserted && r2.new_len == 1u64);
+    let r3: |csig|::RetainResult = |csig|::retain_signature_view_insert(@mutable views[..], r2.new_len, 20u64, 100u64);
+    assert_true(r3.inserted && r3.new_len == 2u64);
+}
+
+public machine test_enclosing_const_binder_gating_and_remap()
+    satisfies Stage05MachineSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_const: [|csig|::ConstScopeEntry; 0] = [];
+    let bound: [u64; 1] = [50u64];
+    mutable rigid: [|csig|::RigidBinder; 4] = [
+        |csig|::RigidBinder { symbol: 10u64, name_id: 1u64, same_authored_origin: true },
+        |csig|::RigidBinder { symbol: 0u64, name_id: 0u64, same_authored_origin: false },
+        |csig|::RigidBinder { symbol: 0u64, name_id: 0u64, same_authored_origin: false },
+        |csig|::RigidBinder { symbol: 0u64, name_id: 0u64, same_authored_origin: false }
+    ];
+
+    // Empty const_scope skips conformance lookup.
+    let fast: |csig|::EnclosingBindersResult = |csig|::collect_enclosing_const_binders(
+        true,
+        5u64,
+        true,
+        6u64,
+        @empty_const[..],
+        @bound[..],
+        @mutable rigid[..],
+        1u64,
+        1u64
+    );
+    assert_true(fast.skipped_conformance_lookup && fast.new_rigid_len == 1u64 && fast.enclosing_count == 0u64);
+
+    // Non-empty const_scope: skips unrelated parent, skips same-origin name collision, skips already-bound, keeps enclosing conf binder.
+    let consts: [|csig|::ConstScopeEntry; 4] = [
+        |csig|::ConstScopeEntry {
+            symbol: 20u64,
+            parent: 99u64,
+            name_id: 2u64,
+            named_by_binder: true
+        },
+        |csig|::ConstScopeEntry {
+            symbol: 21u64,
+            parent: 5u64,
+            name_id: 1u64,
+            named_by_binder: true
+        },
+        |csig|::ConstScopeEntry {
+            symbol: 50u64,
+            parent: 5u64,
+            name_id: 3u64,
+            named_by_binder: true
+        },
+        |csig|::ConstScopeEntry {
+            symbol: 22u64,
+            parent: 6u64,
+            name_id: 4u64,
+            named_by_binder: true
+        }
+    ];
+    let res: |csig|::EnclosingBindersResult = |csig|::collect_enclosing_const_binders(
+        true,
+        5u64,
+        true,
+        6u64,
+        @consts[..],
+        @bound[..],
+        @mutable rigid[..],
+        1u64,
+        1u64
+    );
+    assert_true(!res.skipped_conformance_lookup && res.new_rigid_len == 2u64 && res.enclosing_count == 1u64);
+    assert_true(rigid[1u64].symbol == 22u64);
+
+    // Remap bound scalar value IDs.
+    mutable ids: [u64; 3] = [1u64, 2u64, 3u64];
+    let remap: [|csig|::RemapEntry; 2] = [
+        |csig|::RemapEntry { from_id: 1u64, to_id: 11u64 },
+        |csig|::RemapEntry { from_id: 3u64, to_id: 33u64 }
+    ];
+    |csig|::remap_bound_value_ids(@mutable ids[..], @remap[..]);
+    assert_true(ids[0u64] == 11u64 && ids[1u64] == 2u64 && ids[2u64] == 33u64);
+}
+
+public machine test_machine_scope_plan_and_fastpaths()
+    satisfies Stage05MachineSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Closed machine with no source alternatives skips all rigid/premise/const/alt work.
+    let closed: |msig|::MachineScopePlan = |msig|::plan_machine_scope(|msig|::READING_CLOSED, false, false, false, 0u64);
+    assert_true(!closed.retain_rigid && !closed.record_rigid_source_scope && !closed.premise_reading && !closed.prepare_const_scope && !closed.extend_source_scope_for_alts);
+
+    // Provider with zero rigid params skips cloning Arc<SourceScope> while still assuming type equations.
+    let prov: |msig|::MachineScopePlan = |msig|::plan_machine_scope(|msig|::READING_PROVIDER, false, false, false, 0u64);
+    assert_true(!prov.record_rigid_source_scope && prov.assume_type_equations);
+
+    // GenericEntry with requires facts enables premise reading & rigid source_scope recording.
+    let gen: |msig|::MachineScopePlan = |msig|::plan_machine_scope(|msig|::READING_GENERIC_ENTRY, true, true, true, 0u64);
+    assert_true(gen.retain_rigid && gen.record_rigid_source_scope && gen.premise_reading && gen.prepare_const_scope && !gen.extend_source_scope_for_alts);
+
+    // Alternative with 1 source alternative enables extended_source_scope.
+    let alt: |msig|::MachineScopePlan = |msig|::plan_machine_scope(|msig|::READING_ALTERNATIVE, false, true, false, 1u64);
+    assert_true(alt.retain_rigid && alt.prepare_const_scope && alt.extend_source_scope_for_alts);
+}
+
+public machine test_applied_and_alternative_scope_building()
+    satisfies Stage05MachineSignaturesTests::run
+    crashes? Trap
+    terminates?
+{
+    let params: [|msig|::MachineParam; 3] = [
+        |msig|::MachineParam {
+            symbol: 101u64,
+            kind: |msig|::PARAM_CONST,
+            requires_unqualified: false
+        },
+        |msig|::MachineParam {
+            symbol: 102u64,
+            kind: |msig|::PARAM_TYPE,
+            requires_unqualified: false
+        },
+        |msig|::MachineParam {
+            symbol: 103u64,
+            kind: |msig|::PARAM_TYPE,
+            requires_unqualified: true
+        }
+    ];
+    let args: [|msig|::ScopeBinding; 2] = [
+        |msig|::ScopeBinding { symbol: 0u64, val_kind: |msig|::VAL_CONCRETE, val_id: 7u64 },
+        |msig|::ScopeBinding { symbol: 0u64, val_kind: |msig|::VAL_CONCRETE, val_id: 8u64 }
+    ];
+    let outer: [|msig|::ScopeBinding; 2] = [
+        |msig|::ScopeBinding { symbol: 102u64, val_kind: |msig|::VAL_RIGID, val_id: 0u64 },
+        |msig|::ScopeBinding { symbol: 200u64, val_kind: |msig|::VAL_RIGID, val_id: 1u64 }
+    ];
+    mutable out: [|msig|::ScopeBinding; 4] = [
+        |msig|::ScopeBinding { symbol: 0u64, val_kind: 0u64, val_id: 0u64 },
+        |msig|::ScopeBinding { symbol: 0u64, val_kind: 0u64, val_id: 0u64 },
+        |msig|::ScopeBinding { symbol: 0u64, val_kind: 0u64, val_id: 0u64 },
+        |msig|::ScopeBinding { symbol: 0u64, val_kind: 0u64, val_id: 0u64 }
+    ];
+
+    // Applied scope filters PARAM_TYPE (102, 103) and merges only non-duplicate outer rigid binder (200).
+    let app: |msig|::AppliedScopeResult = |msig|::build_applied_scope(@params[..], @args[..], true, @outer[..], @mutable out[..]);
+    assert_true(app.status == |msig|::MSIG_OK && app.out_len == 3u64);
+    assert_true(out[0u64].symbol == 102u64 && out[1u64].symbol == 103u64 && out[2u64].symbol == 200u64);
+
+    // Alternative scope: param 102 -> ALT_CARRIER_FIXED (unqualified false -> adds open_qual + width);
+    // param 103 -> ALT_SOURCE (adds source_alt and Rigid(2)).
+    let alt_args: [|msig|::AltArg; 2] = [
+        |msig|::AltArg { kind: |msig|::ALT_CARRIER_FIXED, val_or_ref: 0u64 },
+        |msig|::AltArg { kind: |msig|::ALT_SOURCE, val_or_ref: 55u64 }
+    ];
+    let alt: |msig|::AlternativeScopeResult = |msig|::build_alternative_scope(@params[..], @alt_args[..], @mutable out[..]);
+    assert_true(alt.status == |msig|::MSIG_OK && alt.scope_len == 2u64);
+    assert_true(alt.width_binder_count == 1u64 && alt.open_qual_count == 1u64 && alt.source_alt_count == 1u64 && alt.rigid_carrier_count == 0u64);
+    assert_true(out[1u64].val_kind == |msig|::VAL_RIGID && out[1u64].val_id == 2u64);
+}

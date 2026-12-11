@@ -1,0 +1,364 @@
+// Stage 05 callable & static requirement signature admission, owner-first
+// retained view deduplication, enclosing const-binder collection, and
+// value-ID remapping (mirroring read/bodies/machine/callable_signatures.rs).
+
+public const SIG_OK: u64 = 0u64;
+public const SIG_UNSERVED: u64 = 1u64;
+public const SIG_FOREIGN: u64 = 2u64;
+public const SIG_REJECT: u64 = 3u64;
+
+public const DECL_REQUIREMENT: u64 = 0u64;
+public const DECL_BOUNDARY: u64 = 1u64;
+public const DECL_SCHEMA: u64 = 2u64;
+public const DECL_RUNTIME_CALLABLE: u64 = 3u64;
+
+public data StaticReqCheck [copy] {
+    status: u64;
+    declarer: u64;
+    needs_source_scope_clone: bool;
+}
+
+public data RetainedView [copy] {
+    owner: u64;
+    sig_id: u64;
+}
+
+public data RetainResult [copy] {
+    inserted: bool;
+    new_len: u64;
+}
+
+public data ConstScopeEntry [copy] {
+    symbol: u64;
+    parent: u64;
+    name_id: u64;
+    named_by_binder: bool;
+}
+
+public data RigidBinder [copy] {
+    symbol: u64;
+    name_id: u64;
+    same_authored_origin: bool;
+}
+
+public data EnclosingBindersResult [copy] {
+    skipped_conformance_lookup: bool;
+    new_rigid_len: u64;
+    enclosing_count: u64;
+}
+
+public data RemapEntry [copy] {
+    from_id: u64;
+    to_id: u64;
+}
+
+machine any_valid_symbol(
+    symbols: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= symbols.length
+    terminates?
+{
+    match idx < symbols.length {
+        false -> false,
+        true ->
+            match symbols[idx] != 0u64 {
+                true -> true,
+                false -> any_valid_symbol(symbols, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors callable_signatures.rs::static_requirement_signature header checks
+// and source_scope clone gating (only clone Arc<SourceScope> if a valid rigid binder exists).
+public machine admit_static_requirement(
+    has_type_params: bool,
+    has_conformance_bounds: bool,
+    has_closed_app: bool,
+    conformance_bounds_served: bool,
+    is_boundary: bool,
+    is_default: bool,
+    abstract_schema: bool,
+    binder_symbols: @[u64]
+) -> StaticReqCheck
+    terminates?
+{
+    let bad_type_params: bool = !abstract_schema && has_type_params;
+    let bad_bounds: bool = has_conformance_bounds && (!(abstract_schema || has_closed_app) || !conformance_bounds_served);
+    let bad_default: bool = is_boundary && is_default;
+    match bad_type_params || bad_bounds || bad_default {
+        true -> StaticReqCheck {
+                status: SIG_UNSERVED,
+                declarer: DECL_REQUIREMENT,
+                needs_source_scope_clone: false
+            },
+        false -> {
+            let decl: u64 = match abstract_schema {
+                true -> DECL_SCHEMA,
+                false ->
+                    match is_boundary {
+                        true -> DECL_BOUNDARY,
+                        false -> DECL_REQUIREMENT
+                    }
+            };
+            let needs_clone: bool = match abstract_schema {
+                false -> false,
+                true -> any_valid_symbol(binder_symbols, 0u64)
+            };
+            StaticReqCheck {
+                status: SIG_OK,
+                declarer: decl,
+                needs_source_scope_clone: needs_clone
+            }
+        }
+    }
+}
+
+machine contains_retained_view(
+    views: @[RetainedView],
+    len: u64,
+    owner: u64,
+    sig_id: u64,
+    idx: u64
+) -> bool
+    requires len <= views.length
+    requires idx <= len
+    terminates?
+{
+    match idx < len {
+        false -> false,
+        true -> {
+            let v: RetainedView = views[idx];
+            // Compare scalar owner handle first to short-circuit deep signature comparison.
+            match v.owner == owner && v.sig_id == sig_id {
+                true -> true,
+                false -> contains_retained_view(views, len, owner, sig_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors callable_signatures.rs::retain_signature_view with owner-first short-circuiting.
+public machine retain_signature_view_insert(
+    views: @mutable [RetainedView],
+    cur_len: u64,
+    owner: u64,
+    sig_id: u64
+) -> RetainResult
+    requires cur_len <= views.length
+    ensures result.new_len <= views.length
+    terminates?
+{
+    match contains_retained_view(@views[..], cur_len, owner, sig_id, 0u64) {
+        true -> RetainResult { inserted: false, new_len: cur_len },
+        false ->
+            match cur_len < views.length {
+                false -> RetainResult { inserted: false, new_len: cur_len },
+                true -> {
+                    views[cur_len] = RetainedView { owner: owner, sig_id: sig_id };
+                    RetainResult { inserted: true, new_len: cur_len + 1u64 }
+                }
+            }
+    }
+}
+
+machine rigid_has_symbol(
+    rigid: @[RigidBinder],
+    len: u64,
+    symbol: u64,
+    idx: u64
+) -> bool
+    requires len <= rigid.length
+    requires idx <= len
+    terminates?
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match rigid[idx].symbol == symbol {
+                true -> true,
+                false -> rigid_has_symbol(rigid, len, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine rigid_has_same_origin_name(
+    rigid: @[RigidBinder],
+    len: u64,
+    name_id: u64,
+    idx: u64
+) -> bool
+    requires len <= rigid.length
+    requires idx <= len
+    terminates?
+{
+    match idx < len {
+        false -> false,
+        true -> {
+            let r: RigidBinder = rigid[idx];
+            match r.symbol != 0u64 && r.name_id == name_id && r.same_authored_origin {
+                true -> true,
+                false -> rigid_has_same_origin_name(rigid, len, name_id, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine bound_has_symbol(
+    bound_symbols: @[u64],
+    symbol: u64,
+    idx: u64
+) -> bool
+    requires idx <= bound_symbols.length
+    terminates?
+{
+    match idx < bound_symbols.length {
+        false -> false,
+        true ->
+            match bound_symbols[idx] == symbol {
+                true -> true,
+                false -> bound_has_symbol(bound_symbols, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine enclosing_const_loop(
+    const_scope: @[ConstScopeEntry],
+    view_owner: u64,
+    has_enclosing_conf: bool,
+    enclosing_conf: u64,
+    bound_symbols: @[u64],
+    rigid: @mutable [RigidBinder],
+    rigid_len: u64,
+    idx: u64
+) -> u64
+    requires idx <= const_scope.length
+    requires rigid_len <= rigid.length
+    ensures result <= rigid.length
+    terminates?
+{
+    match idx < const_scope.length {
+        false -> rigid_len,
+        true -> {
+            let c: ConstScopeEntry = const_scope[idx];
+            // Check cheap parent match first before evaluating named_by_binder or scanning rigid/bound.
+            let parent_match: bool = c.parent == view_owner || (has_enclosing_conf && c.parent == enclosing_conf);
+            match parent_match && c.named_by_binder {
+                false -> enclosing_const_loop(const_scope, view_owner, has_enclosing_conf, enclosing_conf, bound_symbols, rigid, rigid_len, idx + 1u64),
+                true -> {
+                    let dup_rigid: bool = rigid_has_symbol(@rigid[..], rigid_len, c.symbol, 0u64);
+                    let dup_origin: bool = c.parent == view_owner && rigid_has_same_origin_name(@rigid[..], rigid_len, c.name_id, 0u64);
+                    let dup_bound: bool = bound_has_symbol(bound_symbols, c.symbol, 0u64);
+                    match !dup_rigid && !dup_origin && !dup_bound && rigid_len < rigid.length {
+                        false -> enclosing_const_loop(const_scope, view_owner, has_enclosing_conf, enclosing_conf, bound_symbols, rigid, rigid_len, idx + 1u64),
+                        true -> {
+                            rigid[rigid_len] = RigidBinder {
+                                symbol: c.symbol,
+                                name_id: c.name_id,
+                                same_authored_origin: false
+                            };
+                            enclosing_const_loop(
+                                const_scope,
+                                view_owner,
+                                has_enclosing_conf,
+                                enclosing_conf,
+                                bound_symbols,
+                                rigid,
+                                rigid_len + 1u64,
+                                idx + 1u64
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors callable_signatures.rs::read_callable_signature enclosing const_scope collection.
+public machine collect_enclosing_const_binders(
+    has_view_owner: bool,
+    view_owner: u64,
+    has_enclosing_conf: bool,
+    enclosing_conf: u64,
+    const_scope: @[ConstScopeEntry],
+    bound_symbols: @[u64],
+    rigid: @mutable [RigidBinder],
+    rigid_len: u64,
+    first_enclosing: u64
+) -> EnclosingBindersResult
+    requires rigid_len <= rigid.length
+    requires first_enclosing <= rigid_len
+    ensures result.new_rigid_len <= rigid.length
+    terminates?
+{
+    match !has_view_owner || const_scope.length == 0u64 {
+        true -> EnclosingBindersResult {
+                skipped_conformance_lookup: true,
+                new_rigid_len: rigid_len,
+                enclosing_count: rigid_len - first_enclosing
+            },
+        false -> {
+            let new_len: u64 = enclosing_const_loop(const_scope, view_owner, has_enclosing_conf, enclosing_conf, bound_symbols, rigid, rigid_len, 0u64);
+            let enc_cnt: u64 = match new_len >= first_enclosing {
+                true -> new_len - first_enclosing,
+                false -> 0u64
+            };
+            EnclosingBindersResult {
+                skipped_conformance_lookup: false,
+                new_rigid_len: new_len,
+                enclosing_count: enc_cnt
+            }
+        }
+    }
+}
+
+machine lookup_remap(
+    remap: @[RemapEntry],
+    id: u64,
+    idx: u64
+) -> u64
+    requires idx <= remap.length
+    terminates?
+{
+    match idx < remap.length {
+        false -> id,
+        true ->
+            match remap[idx].from_id == id {
+                true -> remap[idx].to_id,
+                false -> lookup_remap(remap, id, idx + 1u64)
+            }
+    }
+}
+
+machine remap_ids_loop(
+    ids: @mutable [u64],
+    remap: @[RemapEntry],
+    idx: u64
+)
+    requires idx <= ids.length
+    terminates?
+{
+    match idx < ids.length {
+        false -> {
+        },
+        true -> {
+            ids[idx] = lookup_remap(remap, ids[idx], 0u64);
+            remap_ids_loop(ids, remap, idx + 1u64)
+        }
+    }
+}
+
+// Mirrors callable_signatures.rs value-ID remapping over bound terms.
+public machine remap_bound_value_ids(
+    ids: @mutable [u64],
+    remap: @[RemapEntry]
+)
+    terminates?
+{
+    match ids.length == 0u64 || remap.length == 0u64 {
+        true -> {
+        },
+        false -> remap_ids_loop(ids, remap, 0u64)
+    }
+}

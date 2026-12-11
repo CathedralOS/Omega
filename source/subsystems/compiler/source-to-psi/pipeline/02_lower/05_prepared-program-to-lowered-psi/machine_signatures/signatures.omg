@@ -1,0 +1,323 @@
+// Stage 05 machine signature scope planning, Applied & Alternative scope
+// construction, and source_scope fast-path gating (mirroring
+// read/bodies/machine/signatures.rs).
+
+public const READING_CLOSED: u64 = 0u64;
+public const READING_IMPLEMENTATION: u64 = 1u64;
+public const READING_PROVIDER: u64 = 2u64;
+public const READING_GENERIC_ENTRY: u64 = 3u64;
+public const READING_APPLIED: u64 = 4u64;
+public const READING_ALTERNATIVE: u64 = 5u64;
+
+public const PARAM_TYPE: u64 = 0u64;
+public const PARAM_CONST: u64 = 1u64;
+public const PARAM_VALUE: u64 = 2u64;
+public const PARAM_MACHINE: u64 = 3u64;
+
+public const ALT_VALUE: u64 = 0u64;
+public const ALT_SOURCE: u64 = 1u64;
+public const ALT_CARRIER_UNBOUNDED: u64 = 2u64;
+public const ALT_CARRIER_FIXED: u64 = 3u64;
+public const ALT_CARRIER_OTHER: u64 = 4u64;
+
+public const VAL_CONCRETE: u64 = 0u64;
+public const VAL_RIGID: u64 = 1u64;
+public const VAL_UNBOUNDED_INT: u64 = 2u64;
+
+public const MSIG_OK: u64 = 0u64;
+public const MSIG_FOREIGN: u64 = 1u64;
+
+public data MachineParam [copy] {
+    symbol: u64;
+    kind: u64;
+    requires_unqualified: bool;
+}
+
+public data ScopeBinding [copy] {
+    symbol: u64;
+    val_kind: u64;
+    val_id: u64;
+}
+
+public data AltArg [copy] {
+    kind: u64;
+    val_or_ref: u64;
+}
+
+public data MachineScopePlan [copy] {
+    retain_rigid: bool;
+    record_rigid_source_scope: bool;
+    assume_type_equations: bool;
+    premise_reading: bool;
+    prepare_const_scope: bool;
+    extend_source_scope_for_alts: bool;
+}
+
+public data AppliedScopeResult [copy] {
+    status: u64;
+    out_len: u64;
+}
+
+public data AlternativeScopeResult [copy] {
+    status: u64;
+    scope_len: u64;
+    source_alt_count: u64;
+    width_binder_count: u64;
+    open_qual_count: u64;
+    rigid_carrier_count: u64;
+}
+
+// Mirrors signatures.rs::signature control-flow & fast-path gating.
+public machine plan_machine_scope(
+    reading_kind: u64,
+    is_rigid: bool,
+    has_rigid_params_to_add: bool,
+    has_requires_facts: bool,
+    source_alt_count: u64
+) -> MachineScopePlan {
+    let retain_rigid: bool = reading_kind == READING_GENERIC_ENTRY || reading_kind == READING_ALTERNATIVE || (is_rigid && reading_kind == READING_IMPLEMENTATION);
+    let in_rigid_source_mode: bool = reading_kind == READING_GENERIC_ENTRY || reading_kind == READING_PROVIDER || reading_kind == READING_ALTERNATIVE
+        || (is_rigid && reading_kind == READING_IMPLEMENTATION);
+    let premise_reading: bool = reading_kind == READING_GENERIC_ENTRY && has_requires_facts;
+    let prepare_const: bool = reading_kind == READING_GENERIC_ENTRY || reading_kind == READING_ALTERNATIVE || reading_kind == READING_APPLIED
+        || (is_rigid && reading_kind == READING_IMPLEMENTATION);
+    MachineScopePlan {
+        retain_rigid: retain_rigid,
+        record_rigid_source_scope: in_rigid_source_mode && has_rigid_params_to_add,
+        assume_type_equations: in_rigid_source_mode,
+        premise_reading: premise_reading,
+        prepare_const_scope: prepare_const,
+        extend_source_scope_for_alts: source_alt_count > 0u64
+    }
+}
+
+machine scope_has_binder(
+    scope: @[ScopeBinding],
+    len: u64,
+    symbol: u64,
+    idx: u64
+) -> bool
+    requires len <= scope.length
+    requires idx <= len
+    terminates?
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match scope[idx].symbol == symbol {
+                true -> true,
+                false -> scope_has_binder(scope, len, symbol, idx + 1u64)
+            }
+    }
+}
+
+machine validate_scope_loop(
+    scope: @[ScopeBinding],
+    len: u64,
+    idx: u64
+) -> u64
+    requires len <= scope.length
+    requires idx <= len
+    terminates?
+{
+    match idx < len {
+        false -> MSIG_OK,
+        true ->
+            match scope[idx].symbol == 0u64 {
+                true -> MSIG_FOREIGN,
+                false -> validate_scope_loop(scope, len, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors `if self.scope.iter().any(|(binder, _)| !binder.is_valid())`.
+public machine validate_scope_symbols(
+    scope: @[ScopeBinding],
+    len: u64
+) -> u64
+    requires len <= scope.length
+    terminates?
+{
+    validate_scope_loop(scope, len, 0u64)
+}
+
+machine applied_params_loop(
+    params: @[MachineParam],
+    p_idx: u64,
+    args: @[ScopeBinding],
+    a_idx: u64,
+    out: @mutable [ScopeBinding],
+    out_len: u64
+) -> u64
+    requires p_idx <= params.length
+    requires a_idx <= args.length
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    match p_idx < params.length && a_idx < args.length {
+        false -> out_len,
+        true -> {
+            let p: MachineParam = params[p_idx];
+            match p.kind == PARAM_TYPE {
+                false -> applied_params_loop(params, p_idx + 1u64, args, a_idx, out, out_len),
+                true ->
+                    match out_len < out.length {
+                        false -> out_len,
+                        true -> {
+                            let a: ScopeBinding = args[a_idx];
+                            out[out_len] = ScopeBinding { symbol: p.symbol, val_kind: a.val_kind, val_id: a.val_id };
+                            applied_params_loop(params, p_idx + 1u64, args, a_idx + 1u64, out, out_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine merge_outer_rigid_loop(
+    outer: @[ScopeBinding],
+    idx: u64,
+    out: @mutable [ScopeBinding],
+    out_len: u64
+) -> u64
+    requires idx <= outer.length
+    requires out_len <= out.length
+    ensures result <= out.length
+    terminates?
+{
+    match idx < outer.length {
+        false -> out_len,
+        true -> {
+            let o: ScopeBinding = outer[idx];
+            match o.val_kind == VAL_RIGID && !scope_has_binder(@out[..], out_len, o.symbol, 0u64) && out_len < out.length {
+                false -> merge_outer_rigid_loop(outer, idx + 1u64, out, out_len),
+                true -> {
+                    out[out_len] = o;
+                    merge_outer_rigid_loop(outer, idx + 1u64, out, out_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+// Mirrors Reading::Applied scope construction in signatures.rs.
+public machine build_applied_scope(
+    params: @[MachineParam],
+    args: @[ScopeBinding],
+    is_rigid: bool,
+    outer_scope: @[ScopeBinding],
+    out: @mutable [ScopeBinding]
+) -> AppliedScopeResult
+    ensures result.out_len <= out.length
+    terminates?
+{
+    let base_len: u64 = applied_params_loop(params, 0u64, args, 0u64, out, 0u64);
+    let final_len: u64 = match is_rigid {
+        false -> base_len,
+        true -> merge_outer_rigid_loop(outer_scope, 0u64, out, base_len)
+    };
+    let st: u64 = validate_scope_symbols(@out[..], final_len);
+    AppliedScopeResult { status: st, out_len: final_len }
+}
+
+machine alt_scope_loop(
+    params: @[MachineParam],
+    p_idx: u64,
+    args: @[AltArg],
+    a_idx: u64,
+    out: @mutable [ScopeBinding],
+    out_len: u64,
+    src_alts: u64,
+    widths: u64,
+    open_quals: u64,
+    rigid_carriers: u64
+) -> AlternativeScopeResult
+    requires params.length <= 128u64
+    requires p_idx <= params.length
+    requires a_idx <= args.length
+    requires out_len <= out.length
+    requires src_alts <= p_idx
+    requires widths <= p_idx
+    requires open_quals <= p_idx
+    requires rigid_carriers <= p_idx
+    ensures result.scope_len <= out.length
+    terminates?
+{
+    match p_idx < params.length && a_idx < args.length {
+        false -> {
+            let st: u64 = validate_scope_symbols(@out[..], out_len);
+            AlternativeScopeResult {
+                status: st,
+                scope_len: out_len,
+                source_alt_count: src_alts,
+                width_binder_count: widths,
+                open_qual_count: open_quals,
+                rigid_carrier_count: rigid_carriers
+            }
+        },
+        true -> {
+            let p: MachineParam = params[p_idx];
+            match p.kind == PARAM_TYPE {
+                false -> alt_scope_loop(params, p_idx + 1u64, args, a_idx, out, out_len, src_alts, widths, open_quals, rigid_carriers),
+                true ->
+                    match out_len < out.length {
+                        false ->
+                            AlternativeScopeResult {
+                                status: MSIG_FOREIGN,
+                                scope_len: out_len,
+                                source_alt_count: src_alts,
+                                width_binder_count: widths,
+                                open_qual_count: open_quals,
+                                rigid_carrier_count: rigid_carriers
+                            },
+                        true -> {
+                            let arg: AltArg = args[a_idx];
+                            let next_qual: u64 = match (arg.kind == ALT_CARRIER_UNBOUNDED || arg.kind == ALT_CARRIER_FIXED) && !p.requires_unqualified {
+                                true -> open_quals + 1u64,
+                                false -> open_quals
+                            };
+                            let next_src: u64 = match arg.kind == ALT_SOURCE {
+                                true -> src_alts + 1u64,
+                                false -> src_alts
+                            };
+                            let next_w: u64 = match arg.kind == ALT_CARRIER_FIXED {
+                                true -> widths + 1u64,
+                                false -> widths
+                            };
+                            let next_rc: u64 = match arg.kind == ALT_CARRIER_OTHER {
+                                true -> rigid_carriers + 1u64,
+                                false -> rigid_carriers
+                            };
+                            let vk: u64 = match arg.kind {
+                                0u64 -> VAL_CONCRETE,
+                                1u64 -> VAL_RIGID,
+                                2u64 -> VAL_UNBOUNDED_INT,
+                                3u64 -> VAL_UNBOUNDED_INT,
+                                _ -> VAL_RIGID
+                            };
+                            let vid: u64 = match arg.kind == ALT_SOURCE || arg.kind == ALT_CARRIER_OTHER {
+                                true -> p_idx,
+                                false -> arg.val_or_ref
+                            };
+                            out[out_len] = ScopeBinding { symbol: p.symbol, val_kind: vk, val_id: vid };
+                            alt_scope_loop(params, p_idx + 1u64, args, a_idx + 1u64, out, out_len + 1u64, next_src, next_w, next_qual, next_rc)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors Reading::Alternative scope construction in signatures.rs.
+public machine build_alternative_scope(
+    params: @[MachineParam],
+    args: @[AltArg],
+    out: @mutable [ScopeBinding]
+) -> AlternativeScopeResult
+    requires params.length <= 128u64
+    ensures result.scope_len <= out.length
+    terminates?
+{
+    alt_scope_loop(params, 0u64, args, 0u64, out, 0u64, 0u64, 0u64, 0u64, 0u64)
+}
