@@ -1,13 +1,15 @@
 //! Check the selected evidence route against the obligation and its authorized premises.
 
 pub use terminal_psi::ProofSystemMarker;
-pub use terminal_psi::{AdmissionEvidence, AdmissionKind, ProofEvidenceEnvelope, EvidenceRoute};
+pub use terminal_psi::{AdmissionEvidence, AdmissionKind, EvidenceRoute, ProofEvidenceEnvelope};
 
 use semantic_vocabulary::{
     AdmissionSiteId, EvidenceIdentity, ObligationId, Proposition, PropositionContext,
 };
 
-use crate::{ProofEvidenceAcceptance, PrimitiveJudgment, accept_proof_evidence_with_machine_parameters};
+use crate::{
+    PrimitiveJudgment, ProofEvidenceAcceptance, accept_proof_evidence_with_machine_parameters,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AuthorizedAdmission {
@@ -98,12 +100,12 @@ pub fn verify_obligation_with_machine_parameters(
             }
         }
         EvidenceRoute::Admitted(evidence) => {
-            if primitive_derivation(&obligation.proposition).is_some() {
-                return Err(EvidenceError::AdmissionCannotReplaceDerivation);
-            }
             let ObligationClass::AdmissionAuthorized(authorized) = obligation.class else {
                 return Err(EvidenceError::AdmissionCannotReplaceDerivation);
             };
+            if primitive_derivation(&obligation.proposition).is_some() {
+                return Err(EvidenceError::AdmissionCannotReplaceDerivation);
+            }
             if evidence.site != authorized.site
                 || evidence.kind != authorized.kind
                 || evidence.authority_identity != authorized.authority_identity
@@ -124,9 +126,11 @@ pub fn verify_obligation_with_machine_parameters(
 }
 
 fn primitive_derivation(proposition: &Proposition) -> Option<PrimitiveJudgment> {
+    if *proposition == Proposition::Truth {
+        return Some(PrimitiveJudgment::Truth);
+    }
     crate::kernel::check_proposition_integer_math_size(proposition).ok()?;
     [
-        PrimitiveJudgment::Truth,
         PrimitiveJudgment::ReflexiveEquality,
         PrimitiveJudgment::ClosedIntegerRelation,
         PrimitiveJudgment::ClosedIeeeFloatRelation,

@@ -133,10 +133,7 @@ struct Normalization {
     pending: VecDeque<usize>,
     queued: Vec<bool>,
     work: usize,
-    convert: FloatSemanticContractIdentity,
-    multiply_then_add: FloatSemanticContractIdentity,
-    multiply: FloatSemanticContractIdentity,
-    add: FloatSemanticContractIdentity,
+    catalog: &'static FloatSemanticsCatalog,
 }
 
 struct FloatSemanticsCatalog {
@@ -221,10 +218,7 @@ impl Normalization {
             pending: VecDeque::new(),
             queued: Vec::new(),
             work: 0,
-            convert: catalog.convert,
-            multiply_then_add: catalog.multiply_then_add,
-            multiply: catalog.multiply,
-            add: catalog.add,
+            catalog,
         })
     }
 
@@ -281,6 +275,7 @@ impl Normalization {
         }
         let users = std::mem::take(&mut self.users[right]);
         self.spend(users.len())?;
+        self.users[left].reserve(users.len());
         for user in users {
             self.queue(user);
             self.users[left].push(user);
@@ -288,16 +283,23 @@ impl Normalization {
         Ok(())
     }
 
-    fn canonical_key(&mut self, value: &Value) -> Value {
-        canonical_key_in(&mut self.parents, value)
-    }
-
     fn intern(&mut self, value: Value) -> Result<usize, FloatMeaningNormalizationError> {
         self.spend(1)?;
-        let key = self.canonical_key(&value);
-        if let Some(&found) = self.keys.get(&key) {
-            return Ok(found);
-        }
+        let key = match &value {
+            Value::Application { .. } => {
+                let canonical = canonical_key_in(&mut self.parents, &value);
+                if let Some(&found) = self.keys.get(&canonical) {
+                    return Ok(found);
+                }
+                canonical
+            }
+            _ => {
+                if let Some(&found) = self.keys.get(&value) {
+                    return Ok(found);
+                }
+                value.clone()
+            }
+        };
         if self.values.len() == VALUE_LIMIT {
             return Err(FloatMeaningNormalizationError::ValueLimit);
         }
@@ -411,10 +413,14 @@ impl Normalization {
                 if self.keys.get(&old) == Some(&id) {
                     self.keys.remove(&old);
                 }
-                if let Some(&other) = self.keys.get(&key) {
-                    self.join(id, other)?;
-                } else {
-                    self.keys.insert(key.clone(), id);
+                match self.keys.entry(key.clone()) {
+                    std::collections::btree_map::Entry::Occupied(entry) => {
+                        let other = *entry.get();
+                        self.join(id, other)?;
+                    }
+                    std::collections::btree_map::Entry::Vacant(entry) => {
+                        entry.insert(id);
+                    }
                 }
             }
             let Value::Application {
@@ -425,7 +431,7 @@ impl Normalization {
             else {
                 continue;
             };
-            if contract == self.multiply_then_add {
+            if contract == self.catalog.multiply_then_add {
                 let [
                     Operand::Format(target),
                     Operand::Meaning(left),
@@ -440,7 +446,7 @@ impl Normalization {
                 // Definitional identity from numeric_values.md:
                 // multiply_then_add(a, b, c) = round(round(a * b) + c).
                 let product = self.intern(Value::Application {
-                    contract: self.multiply,
+                    contract: self.catalog.multiply,
                     format: *target,
                     operands: vec![
                         Operand::Format(*target),
@@ -449,7 +455,7 @@ impl Normalization {
                     ],
                 })?;
                 let sum = self.intern(Value::Application {
-                    contract: self.add,
+                    contract: self.catalog.add,
                     format: *target,
                     operands: vec![
                         Operand::Format(*target),
@@ -459,7 +465,7 @@ impl Normalization {
                 })?;
                 self.join(id, sum)?;
             }
-            if contract == self.convert {
+            if contract == self.catalog.convert {
                 let [Operand::Format(target), Operand::Meaning(source)] = operands.as_slice()
                 else {
                     return Err(FloatMeaningNormalizationError::Malformed(
