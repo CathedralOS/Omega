@@ -284,6 +284,16 @@ impl Denotation {
                 "float integer conversion transport cannot transport across zero",
             ));
         }
+        let goal_valid = match goal {
+            Proposition::IeeeFloatIntegerExact { source, .. } => source == subject,
+            Proposition::ScalarIeeeFloatComparison { format: gfmt, .. } => gfmt == format,
+            _ => false,
+        };
+        if !goal_valid {
+            return Err(BoundedDenotationError::Unsupported(
+                "float integer conversion transport goal mismatch",
+            ));
+        }
 
         let (bin, bl, ieee) = self.ensure_ieee_order_laws()?;
         let q_pos = mathematical_kernel::arithmetic::bin_pos_literal(
@@ -509,7 +519,8 @@ impl Denotation {
         subject: &ScalarTerm,
         value: TermHandle,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
-        let mut arguments = vec![value];
+        let mut arguments = [value; 3];
+        let mut arg_len = 1usize;
         for (index, endpoint) in round_trip_endpoints(ty)?.into_iter().enumerate() {
             let Some(endpoint) = endpoint else {
                 continue;
@@ -542,9 +553,10 @@ impl Denotation {
                 }
                 _ => return Ok(None),
             };
-            arguments.push(evidence);
+            arguments[arg_len] = evidence;
+            arg_len += 1;
         }
-        self.law(CoreLaw::IntegerValueRoundTrip(ty), &arguments)
+        self.law(CoreLaw::IntegerValueRoundTrip(ty), &arguments[..arg_len])
             .map(Some)
     }
 
@@ -709,6 +721,12 @@ impl Denotation {
         else {
             return Ok(None);
         };
+        if !path
+            .iter()
+            .any(|step| matches!(step, semantic_vocabulary::ScalarReadProjection::Index(_)))
+        {
+            return Ok(None);
+        }
         let mut shape = Vec::with_capacity(path.len());
         let mut indices = Vec::new();
         for step in path {
@@ -730,9 +748,6 @@ impl Denotation {
                     indices.push(index_term);
                 }
             }
-        }
-        if indices.is_empty() {
-            return Ok(None);
         }
         let mut args = Vec::with_capacity(indices.len());
         for idx in indices {
@@ -832,7 +847,8 @@ impl Denotation {
                         let count_t = self.math_term(count)?;
                         let pow = self.pow2_term(count_t)?;
                         if is_compositional_closed(value)
-                            && eval_closed_math(value)? == Some(BigInt::from_u64(1))
+                            && eval_closed_math(value)?
+                                .is_some_and(|v| !v.is_negative() && v.bit_length() == 1)
                         {
                             return Ok(pow);
                         }
@@ -935,10 +951,10 @@ impl Denotation {
                     ScalarTerm::Value {
                         id,
                         scalar_type: ScalarType::Integer(src),
-                    } => self.math_term(&IntegerMathTerm::MathValue {
+                    } => self.intern_math_term(MathTermKey::Open(IntegerMathTerm::MathValue {
                         source_type: *src,
                         value: *id,
-                    })?,
+                    }))?,
                     ScalarTerm::ExactIntegerAdd { left, right, .. } => {
                         pending.push(Pending::Left(Some(BinaryOp::Add), None, right));
                         cur = left;
@@ -1281,7 +1297,7 @@ impl Denotation {
                     }
                     Some(Pending::RightWrapShl(ty, l)) => {
                         let bits = ty.bits().expect("fixed-width bits");
-                        let zero_t = self.math_literal(BigInt::from(0u64))?;
+                        let zero_t = self.math_literal(BigInt::zero())?;
                         let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
                         let masked = self.wrap_range_term(zero_t, width_t, constructed_term)?;
                         let pow = self.pow2_term(masked)?;
@@ -1295,7 +1311,7 @@ impl Denotation {
                     }
                     Some(Pending::RightWrapShr(ty, l)) => {
                         let bits = ty.bits().expect("fixed-width bits");
-                        let zero_t = self.math_literal(BigInt::from(0u64))?;
+                        let zero_t = self.math_literal(BigInt::zero())?;
                         let width_t = self.math_literal(BigInt::from(u64::from(bits)))?;
                         let masked = self.wrap_range_term(zero_t, width_t, constructed_term)?;
                         let pow = self.pow2_term(masked)?;
@@ -1467,6 +1483,13 @@ impl Denotation {
         &mut self,
         identity: &semantic_vocabulary::ClauseIdentity,
     ) -> Result<Option<TermHandle>, BoundedDenotationError> {
+        if !identity
+            .values
+            .iter()
+            .any(|v| matches!(v.operand, semantic_vocabulary::ClauseOperand::Scalar(_)))
+        {
+            return Ok(None);
+        }
         let mut skeleton_values = Vec::with_capacity(identity.values.len());
         let mut carriers = Vec::new();
         let mut args = Vec::new();
@@ -1482,9 +1505,6 @@ impl Denotation {
             } else {
                 skeleton_values.push((value.carrier, Some(value.operand.clone())));
             }
-        }
-        if args.is_empty() {
-            return Ok(None);
         }
         let key = DeclarationIdentityKey {
             values: skeleton_values,
@@ -1627,15 +1647,23 @@ impl Denotation {
         lower: bool,
         ity: &IntegerType,
     ) -> Result<(ScalarTerm, TermHandle), BoundedDenotationError> {
-        let v = if lower {
-            ity.minimum_big()
+        let ep = if let Some(val) = if lower {
+            ity.minimum_value()
         } else {
-            ity.maximum_big()
-        }
-        .ok_or(BoundedDenotationError::Unsupported(
-            "the requested integer endpoint is not a known literal",
-        ))?;
-        let ep = ScalarTerm::integer_literal(*ity, v).expect("carrier endpoint is representable");
+            ity.maximum_value()
+        } {
+            ScalarTerm::integer(*ity, val).expect("carrier endpoint is representable")
+        } else {
+            let v = if lower {
+                ity.minimum_big()
+            } else {
+                ity.maximum_big()
+            }
+            .ok_or(BoundedDenotationError::Unsupported(
+                "the requested integer endpoint is not a known literal",
+            ))?;
+            ScalarTerm::integer_literal(*ity, v).expect("carrier endpoint is representable")
+        };
         let p = self.interned_keyed(
             |s| &mut s.tables.carrier_bounds,
             (op.clone(), lower),
@@ -1652,9 +1680,9 @@ impl Denotation {
     }
 }
 
-fn contains_opaque_integer_op(term: &ScalarTerm) -> bool {
-    let mut stack = vec![term];
-    while let Some(cur) = stack.pop() {
+fn contains_opaque_integer_op(mut cur: &ScalarTerm) -> bool {
+    let mut stack: Vec<&ScalarTerm> = Vec::new();
+    loop {
         match cur {
             ScalarTerm::IntegerBitwiseAnd { .. }
             | ScalarTerm::IntegerBitwiseOr { .. }
@@ -1667,13 +1695,17 @@ fn contains_opaque_integer_op(term: &ScalarTerm) -> bool {
             | ScalarTerm::WrappingIntegerRemainder { .. }
             | ScalarTerm::SaturatingIntegerRemainder { .. } => return true,
             ScalarTerm::IntegerWiden { operand, .. }
-            | ScalarTerm::IntegerExactCast { operand, .. } => stack.push(operand),
+            | ScalarTerm::IntegerExactCast { operand, .. } => {
+                cur = operand;
+                continue;
+            }
             ScalarTerm::WrappingIntegerShiftLeft { value, count, .. }
             | ScalarTerm::WrappingIntegerShiftRight { value, count, .. }
             | ScalarTerm::ExactIntegerShiftLeft { value, count, .. }
             | ScalarTerm::ExactIntegerShiftRight { value, count, .. } => {
-                stack.push(value);
                 stack.push(count);
+                cur = value;
+                continue;
             }
             ScalarTerm::ExactIntegerAdd { left, right, .. }
             | ScalarTerm::ExactIntegerSubtract { left, right, .. }
@@ -1684,11 +1716,15 @@ fn contains_opaque_integer_op(term: &ScalarTerm) -> bool {
             | ScalarTerm::SaturatingIntegerSubtract { left, right, .. }
             | ScalarTerm::WrappingIntegerMultiply { left, right, .. }
             | ScalarTerm::SaturatingIntegerMultiply { left, right, .. } => {
-                stack.push(left);
                 stack.push(right);
+                cur = left;
+                continue;
             }
             _ => {}
         }
+        let Some(next) = stack.pop() else {
+            return false;
+        };
+        cur = next;
     }
-    false
 }
