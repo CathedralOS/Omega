@@ -5901,6 +5901,11 @@ public machine lower_simple_atom(
             53 -> |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir),
             1 -> dispatch_ident(src, prog, mono, prov, ts, i, k1, base, expected_ty, ir),
             11 -> dispatch_ident(src, prog, mono, prov, ts, i, k1, base, expected_ty, ir),
+            |lex|::TOK_USE ->
+                match k1 == |lex|::TOK_LPAREN {
+                    true -> dispatch_ident(src, prog, mono, prov, ts, i, k1, base, expected_ty, ir),
+                    false -> |llfp|::lower_leaf(src, ts, i, base, expected_ty, ir)
+                },
             31 -> dispatch_ident(src, prog, mono, prov, ts, i, k1, base, expected_ty, ir),
             38 ->
                 match i < 4091 {
@@ -7131,7 +7136,8 @@ public machine lower_simple_atom(
                                     true -> lower_path_tf_call(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
                                     _ ->
                                         match (|lcor|::tok_kind(ts, next_i) == |lex|::TOK_IDENT || |lcor|::tok_kind(ts, next_i) == |lex|::TOK_BLOCKS
-                                                || |lcor|::tok_kind(ts, next_i) == |lex|::TOK_BLOCK) && next_i < 4094 && |lcor|::tok_kind(ts, next_i + 1) == |lex|::TOK_LPAREN {
+                                                || |lcor|::tok_kind(ts, next_i) == |lex|::TOK_BLOCK || |lcor|::tok_kind(ts, next_i) == |lex|::TOK_USE)
+                                                && next_i < 4094 && |lcor|::tok_kind(ts, next_i + 1) == |lex|::TOK_LPAREN {
                                             true -> lower_call(src, prog, mono, prov, ts, next_i, base, expected_ty, ir),
                                             _ -> |lcor|::err_expr_d(ir, 170, |lcor|::tok_abs_start(ts, next_i, base))
                                         }

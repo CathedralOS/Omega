@@ -4021,6 +4021,14 @@ data PolyTarget [copy] {
     second: u64;
 }
 
+data WrappingPolynomialFrame [copy] {
+    definition: u64;
+    right_operand: u64;
+    operation: u8;
+    left_ready: bool;
+    left: |polynomial|::PolyNormalForm;
+}
+
 // Compare both equations in the same wrapping carrier. An exact polynomial
 // identity is valid modulo the carrier width. The observed value keys keep a
 // load before a mutation distinct from a load of the new value.
@@ -4053,6 +4061,7 @@ machine proves_wrapping_equality(
                                 difference.form,
                                 carrier,
                                 base,
+                                |psi|::block_start(body, definition, 1),
                                 definition,
                                 64
                             ))
@@ -4077,8 +4086,8 @@ machine proves_wrapping_equality(
     ) -> |polynomial|::PolyResult
         terminates?
     {
-        let left: |polynomial|::PolyResult = normalize_value(program, body, state, comparison.arg0, before, carrier, base, 6);
-        let right: |polynomial|::PolyResult = normalize_value(program, body, state, comparison.arg1, before, carrier, base, 6);
+        let left: |polynomial|::PolyResult = normalize_value(program, body, state, comparison.arg0, before, carrier, base);
+        let right: |polynomial|::PolyResult = normalize_value(program, body, state, comparison.arg1, before, carrier, base);
         transition left.status == |polynomial|::POLY_OK && right.status == |polynomial|::POLY_OK {
             true -> |polynomial|::poly_merge(left.form, right.form, true, 0i64),
             false -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
@@ -4092,16 +4101,31 @@ machine proves_wrapping_equality(
         value: u64,
         before: u64,
         carrier: u16,
+        base: u16
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        mutable frames: [WrappingPolynomialFrame; 6];
+        visit_value(program, body, state, carrier, base, value, before, @mutable frames, 0, 256)
+    }
+
+    machine visit_value(
+        program: @|pops|::ProgramArena,
+        body: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        carrier: u16,
         base: u16,
-        remaining_depth: u64
+        value: u64,
+        before: u64,
+        frames: @mutable [WrappingPolynomialFrame; 6],
+        depth: u64,
+        remaining: u64
     ) -> |polynomial|::PolyResult
         terminates?
     {
         let definition: u64 = |psi|::defining_inst(body, value, before);
-        transition value > 0 && value < |psi|::MAX_VALS && state.val_known[value] == 1 && definition > 0 && definition < |psi|::MAX_INSTS && |psi|::strip_domains(
-                program,
-                body.vals[value].type_id
-            ) == base {
+        transition remaining > 0 && value > 0 && value < |psi|::MAX_VALS && state.val_known[value] == 1 && definition > 0 && definition < |psi|::MAX_INSTS
+                && |psi|::strip_domains(program, body.vals[value].type_id) == base {
             true -> {
                 let instruction: |psi|::Inst = body.insts[definition];
                 let magnitude: u64 = state.val_lo[value];
@@ -4115,51 +4139,65 @@ machine proves_wrapping_equality(
                             true -> 0i64 - (magnitude as i64), false -> magnitude as i64
                         }
                         ;
-                        |polynomial|::PolyResult {
-                            status: |polynomial|::POLY_OK,
-                            form: |polynomial|::poly_constant(coefficient, 0i64)
-                        }
+                        let constant: |polynomial|::PolyNormalForm = |polynomial|::poly_constant(coefficient, 0i64);
+                        reduce_value(program, body, state, carrier, base, constant, frames, depth, remaining - 1)
                     },
-                    arithmetic && remaining_depth > 0 -> {
-                        let left: |polynomial|::PolyResult = normalize_value(
-                            program,
-                            body,
-                            state,
-                            instruction.arg0,
-                            definition,
-                            carrier,
-                            base,
-                            remaining_depth - 1
-                        );
-                        let right: |polynomial|::PolyResult = normalize_value(
-                            program,
-                            body,
-                            state,
-                            instruction.arg1,
-                            definition,
-                            carrier,
-                            base,
-                            remaining_depth - 1
-                        );
-                        let normalized: |polynomial|::PolyResult = match {
-                            left.status != |polynomial|::POLY_OK || right.status != |polynomial|::POLY_OK ->
-                                |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. },
-                            instruction.op == |psi|::OP_MUL_TRAP -> |polynomial|::poly_product(left.form, right.form, 0i64),
-                            _ -> |polynomial|::poly_merge(left.form, right.form, instruction.op == |psi|::OP_SUB_TRAP, 0i64)
+                    arithmetic && depth < 6 -> {
+                        frames[depth] = WrappingPolynomialFrame {
+                            definition: definition,
+                            right_operand: instruction.arg1,
+                            operation: instruction.op,
+                            ..
                         };
-                        transition normalized.status == |polynomial|::POLY_OK && small_coefficients(normalized.form, 0) {
-                            true -> normalized,
-                            false -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
-                        }
+                        visit_value(program, body, state, carrier, base, instruction.arg0, definition, frames, depth + 1, remaining - 1)
                     },
-                    _ ->
-                        |polynomial|::PolyResult {
-                            status: |polynomial|::POLY_OK,
-                            form: |polynomial|::poly_atom(|cown|::val_key_of(state, value) as u32, 0i64)
-                        }
+                    _ -> {
+                        let atom: |polynomial|::PolyNormalForm = |polynomial|::poly_atom(|cown|::val_key_of(state, value) as u32, 0i64);
+                        reduce_value(program, body, state, carrier, base, atom, frames, depth, remaining - 1)
+                    }
                 }
             },
             false -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+        }
+    }
+
+    machine reduce_value(
+        program: @|pops|::ProgramArena,
+        body: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        carrier: u16,
+        base: u16,
+        form: |polynomial|::PolyNormalForm,
+        frames: @mutable [WrappingPolynomialFrame; 6],
+        depth: u64,
+        remaining: u64
+    ) -> |polynomial|::PolyResult
+        terminates?
+    {
+        transition {
+            depth == 0 -> |polynomial|::PolyResult { status: |polynomial|::POLY_OK, form: form },
+            depth > 0 && depth <= 6 && remaining > 0 -> {
+                let frame_index: u64 = depth - 1;
+                let frame: WrappingPolynomialFrame = frames[frame_index];
+                transition frame.left_ready {
+                    true -> {
+                        let combined: |polynomial|::PolyResult = match frame.operation == |psi|::OP_MUL_TRAP {
+                            true -> |polynomial|::poly_product(frame.left, form, 0i64),
+                            false -> |polynomial|::poly_merge(frame.left, form, frame.operation == |psi|::OP_SUB_TRAP, 0i64)
+                        };
+                        transition combined.status == |polynomial|::POLY_OK && small_coefficients(combined.form, 0) {
+                            true -> reduce_value(program, body, state, carrier, base, combined.form, frames, frame_index, remaining - 1),
+                            false -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
+                        }
+                    },
+                    false -> {
+                        frames[frame_index].left = form;
+                        frames[frame_index].left_ready = true;
+                        visit_value(program, body, state, carrier, base, frame.right_operand, frame.definition, frames, depth, remaining - 1)
+                    }
+                }
+            },
+            _ -> |polynomial|::PolyResult { status: |polynomial|::POLY_ERR_LIMIT, .. }
         }
     }
 
@@ -4170,21 +4208,20 @@ machine proves_wrapping_equality(
         goal: |polynomial|::PolyNormalForm,
         carrier: u16,
         base: u16,
+        block_start: u64,
         before: u64,
         remaining: u64
     ) -> bool
         terminates?
     {
-        transition before > 1 && before <= |psi|::MAX_INSTS && remaining > 0 {
+        transition block_start > 0 && before > block_start && before <= |psi|::MAX_INSTS && remaining > 0 {
             true -> {
                 let index: u64 = before - 1;
                 let instruction: |psi|::Inst = body.insts[index];
                 transition {
-                    instruction.op == |psi|::OP_BRANCH || instruction.op == |psi|::OP_JUMP || instruction.op == |psi|::OP_RETURN || instruction.op == |psi|::OP_UNREACHABLE ->
-                        false,
                     instruction.op == |psi|::OP_ASSUME && (body.inst_flags[index] & |psi|::INST_FIELD_ASSUMPTION) == 0 && matches_assumption(program, body, state, goal, carrier, base, instruction.arg0, index) ->
                         true,
-                    _ -> matches_local_equality(program, body, state, goal, carrier, base, index, remaining - 1)
+                    _ -> matches_local_equality(program, body, state, goal, carrier, base, block_start, index, remaining - 1)
                 }
             },
             false -> false
