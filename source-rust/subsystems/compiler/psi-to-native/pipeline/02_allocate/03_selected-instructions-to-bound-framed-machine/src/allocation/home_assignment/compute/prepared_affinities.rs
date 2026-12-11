@@ -13,6 +13,12 @@ pub(crate) struct PreparedAffinities {
 
 impl PreparedAffinities {
     pub(crate) fn new(domain_count: usize, domain_of: &[u32], affinities: &[CopyAffinity]) -> Self {
+        if affinities.is_empty() || domain_count == 0 {
+            return Self {
+                offsets: Vec::new(),
+                entries: Vec::new(),
+            };
+        }
         let lookup = |id: VirtualRegisterId| -> Option<usize> {
             domain_of
                 .get(id.0 as usize)
@@ -20,30 +26,36 @@ impl PreparedAffinities {
                 .filter(|&d| d != u32::MAX)
                 .map(|d| d as usize)
         };
-        let mut counts = vec![0u32; domain_count];
+        let mut offsets = vec![0u32; domain_count + 1];
         for affinity in affinities {
             let source_domain = lookup(affinity.source);
             let destination_domain = lookup(affinity.destination);
             if let Some(source_domain) = source_domain {
-                counts[source_domain] += 1;
+                offsets[source_domain + 1] += 1;
             }
             if let Some(destination_domain) = destination_domain
                 && Some(destination_domain) != source_domain
             {
-                counts[destination_domain] += 1;
+                offsets[destination_domain + 1] += 1;
             }
         }
-        let mut offsets = vec![0u32; domain_count + 1];
         for i in 0..domain_count {
-            offsets[i + 1] = offsets[i] + counts[i];
+            offsets[i + 1] += offsets[i];
         }
-        let mut cursors = offsets.clone();
+        let total = offsets[domain_count] as usize;
+        if total == 0 {
+            return Self {
+                offsets: Vec::new(),
+                entries: Vec::new(),
+            };
+        }
+        let mut cursors = offsets[..domain_count].to_vec();
         let mut entries = vec![
             DomainAffinity {
                 partner: VirtualRegisterId(0),
                 partner_domain: None,
             };
-            offsets[domain_count] as usize
+            total
         ];
         for affinity in affinities {
             let source_domain = lookup(affinity.source);
@@ -76,6 +88,9 @@ impl PreparedAffinities {
     }
 
     pub(crate) fn get_domain_affinities(&self, domain: usize) -> &[DomainAffinity] {
+        if self.entries.is_empty() {
+            return &[];
+        }
         let start = self.offsets[domain] as usize;
         let end = self.offsets[domain + 1] as usize;
         &self.entries[start..end]

@@ -35,7 +35,8 @@ use register_model::{RegisterViewId, ValidatedPhysicalRegisterModel};
 pub(crate) static NEUTRAL: PreservationPreference = PreservationPreference {
     preserved_somewhere_mask: 0,
     preserved_everywhere_mask: 0,
-    preserved_aliases: Vec::new(),
+    preserved_aliases: [0; 128],
+    alias_view_count: 0,
     avoid_mask: 0,
     static_cost: Vec::new(),
     write_units: Vec::new(),
@@ -75,16 +76,20 @@ pub(crate) struct PreservationPreference {
     preserved_somewhere_mask: u128,
     /// Views (below 128) that are callee-saved under every convention.
     preserved_everywhere_mask: u128,
-    /// For each view below 128, the callee-saved views whose written units
-    /// overlap it, so assigning one marks every alias as already saved.
-    preserved_aliases: Vec<u128>,
+    /// For each view below `alias_view_count` (at most 128), the callee-saved
+    /// views whose written units overlap it, so assigning one marks every alias
+    /// as already saved. Stored inline to avoid per-function heap allocation.
+    preserved_aliases: [u128; 128],
+    alias_view_count: usize,
     /// Caller-saved views (below 128) to avoid clobbering when non-argument
     /// scratch registers are available (used for private internal callees so
     /// direct callers can keep arguments live across calls without shuffles).
     avoid_mask: u128,
-    /// Per-view static cost (`0`, `1`, `3` or `4`) for views outside the mask range.
+    /// Per-view static cost (`0`, `1`, `3` or `4`) when the physical model has
+    /// more than 128 views; empty on the <=128-view bitmask path.
     static_cost: Vec<u8>,
-    /// Per-view written units, for alias marking outside the mask range.
+    /// Per-view written units, populated only when the physical model has more
+    /// than 128 views.
     write_units: Vec<Vec<register_model::RegisterUnitId>>,
 }
 
@@ -96,30 +101,85 @@ impl PreservationPreference {
     ) -> Self {
         let model = physical.model();
         let conventions = &model.conventions;
-        let mut static_cost = Vec::with_capacity(model.views.len());
-        let mut write_units = Vec::with_capacity(model.views.len());
+        let view_count = model.views.len();
+        let alias_view_count = view_count.min(128);
+        let wide_model = view_count > 128;
+
+        // Precompute per-convention callee-saved u128 unit bitmasks (inline up
+        // to 16 conventions; falls back cleanly for rare high unit ids >= 128).
+        let mut conv_masks = [0u128; 16];
+        let mut conv_has_high = [false; 16];
+        let use_inline_conv = conventions.len() <= conv_masks.len();
+        if use_inline_conv {
+            for (ci, convention) in conventions.iter().enumerate() {
+                let mut mask = 0u128;
+                let mut high = false;
+                for &unit in &convention.callee_saved {
+                    if unit.0 < 128 {
+                        mask |= 1u128 << unit.0;
+                    } else {
+                        high = true;
+                    }
+                }
+                conv_masks[ci] = mask;
+                conv_has_high[ci] = high;
+            }
+        }
+
+        let mut view_unit_masks = [0u128; 128];
+        let mut view_has_high_unit = [false; 128];
+        let mut any_high_unit_below_128 = false;
+        let mut static_cost = if wide_model {
+            Vec::with_capacity(view_count)
+        } else {
+            Vec::new()
+        };
+        let mut write_units = if wide_model {
+            Vec::with_capacity(view_count)
+        } else {
+            Vec::new()
+        };
         let mut preserved_somewhere_mask = 0u128;
         let mut preserved_everywhere_mask = 0u128;
+
         for (index, view) in model.views.iter().enumerate() {
-            let preserving = conventions
-                .iter()
-                .filter(|convention| {
-                    view.write_units
-                        .iter()
-                        .any(|unit| convention.callee_saved.contains(unit))
-                })
-                .count();
-            let avoided = if index < 128 {
-                (avoid_mask & (1u128 << index)) != 0
+            let mut unit_mask = 0u128;
+            let mut has_high = false;
+            for &unit in &view.write_units {
+                if unit.0 < 128 {
+                    unit_mask |= 1u128 << unit.0;
+                } else {
+                    has_high = true;
+                }
+            }
+            if index < 128 {
+                view_unit_masks[index] = unit_mask;
+                view_has_high_unit[index] = has_high;
+                any_high_unit_below_128 |= has_high;
+            }
+            let preserving = if use_inline_conv {
+                let mut count = 0usize;
+                for (ci, convention) in conventions.iter().enumerate() {
+                    let overlaps = (unit_mask & conv_masks[ci]) != 0
+                        || (has_high
+                            && conv_has_high[ci]
+                            && view.write_units.iter().any(|unit| {
+                                unit.0 >= 128 && convention.callee_saved.contains(unit)
+                            }));
+                    if overlaps {
+                        count += 1;
+                    }
+                }
+                count
             } else {
-                avoid_views.get(index).copied().unwrap_or(false)
-            };
-            let cost = if preserving == 0 {
-                if avoided { 1 } else { 0 }
-            } else if preserving == conventions.len() {
-                4
-            } else {
-                3
+                conventions
+                    .iter()
+                    .filter(|convention| {
+                        view.write_units
+                            .iter()
+                            .any(|unit| convention.callee_saved.contains(unit))
+                    })
+                    .count()
             };
             if index < 128 && preserving != 0 {
                 preserved_somewhere_mask |= 1u128 << index;
@@ -127,29 +187,56 @@ impl PreservationPreference {
                     preserved_everywhere_mask |= 1u128 << index;
                 }
             }
-            static_cost.push(cost);
-            let mut units = view.write_units.clone();
-            units.sort_unstable();
-            write_units.push(units);
-        }
-        let mut preserved_aliases = vec![0u128; model.views.len().min(128)];
-        for (index, aliases) in preserved_aliases.iter_mut().enumerate() {
-            let mut remaining = preserved_somewhere_mask;
-            while remaining != 0 {
-                let other = remaining.trailing_zeros() as usize;
-                remaining &= remaining - 1;
-                if write_units[other]
-                    .iter()
-                    .any(|unit| write_units[index].binary_search(unit).is_ok())
-                {
-                    *aliases |= 1u128 << other;
-                }
+            if wide_model {
+                let avoided = if index < 128 {
+                    (avoid_mask & (1u128 << index)) != 0
+                } else {
+                    avoid_views.get(index).copied().unwrap_or(false)
+                };
+                let cost = if preserving == 0 {
+                    if avoided { 1 } else { 0 }
+                } else if preserving == conventions.len() {
+                    4
+                } else {
+                    3
+                };
+                static_cost.push(cost);
+                let mut units = view.write_units.clone();
+                units.sort_unstable();
+                write_units.push(units);
             }
         }
+
+        let mut preserved_aliases = [0u128; 128];
+        if preserved_somewhere_mask != 0 {
+            for index in 0..alias_view_count {
+                let my_mask = view_unit_masks[index];
+                let my_high = view_has_high_unit[index];
+                let mut aliases = 0u128;
+                let mut remaining = preserved_somewhere_mask;
+                while remaining != 0 {
+                    let other = remaining.trailing_zeros() as usize;
+                    remaining &= remaining - 1;
+                    let overlaps = (my_mask & view_unit_masks[other]) != 0
+                        || (any_high_unit_below_128
+                            && my_high
+                            && view_has_high_unit[other]
+                            && model.views[other].write_units.iter().any(|unit| {
+                                unit.0 >= 128 && model.views[index].write_units.contains(unit)
+                            }));
+                    if overlaps {
+                        aliases |= 1u128 << other;
+                    }
+                }
+                preserved_aliases[index] = aliases;
+            }
+        }
+
         Self {
             preserved_somewhere_mask,
             preserved_everywhere_mask,
             preserved_aliases,
+            alias_view_count,
             avoid_mask,
             static_cost,
             write_units,
@@ -185,16 +272,31 @@ impl PreservationPreference {
 
     /// Callee-saved views marked saved once `view` holds a value.
     pub(crate) fn aliases_of(&self, view: RegisterViewId) -> u128 {
-        self.preserved_aliases
-            .get(usize::from(view.0))
-            .copied()
-            .unwrap_or(0)
+        let index = usize::from(view.0);
+        if index < self.alias_view_count {
+            self.preserved_aliases[index]
+        } else {
+            0
+        }
     }
 
     /// The cost of `view` given per-view `used` flags (slice path).
     pub(crate) fn slice_cost(&self, view: RegisterViewId, used: &[bool]) -> u8 {
         let index = usize::from(view.0);
-        let cost = self.static_cost.get(index).copied().unwrap_or(0);
+        let cost = if !self.static_cost.is_empty() {
+            self.static_cost.get(index).copied().unwrap_or(0)
+        } else if index < 128 {
+            let bit = 1u128 << index;
+            if (self.preserved_somewhere_mask & bit) == 0 {
+                u8::from((self.avoid_mask & bit) != 0)
+            } else if (self.preserved_everywhere_mask & bit) != 0 {
+                4
+            } else {
+                3
+            }
+        } else {
+            0
+        };
         if cost >= 3 && used.get(index).copied().unwrap_or(false) {
             2
         } else {
@@ -206,6 +308,17 @@ impl PreservationPreference {
     /// `view` (slice path).
     pub(crate) fn mark_used(&self, view: RegisterViewId, used: &mut [bool]) {
         let index = usize::from(view.0);
+        if self.write_units.is_empty() {
+            let mut aliases = self.aliases_of(view);
+            while aliases != 0 {
+                let other = aliases.trailing_zeros() as usize;
+                aliases &= aliases - 1;
+                if let Some(slot) = used.get_mut(other) {
+                    *slot = true;
+                }
+            }
+            return;
+        }
         let Some(units) = self.write_units.get(index) else {
             return;
         };
@@ -219,5 +332,38 @@ impl PreservationPreference {
                 *slot = true;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod bitmask_preference_tests {
+    use super::{NEUTRAL, PreservationPreference};
+    use register_model::RegisterViewId;
+
+    #[test]
+    fn neutral_and_inline_bitmask_slice_cost_and_mark_used_agree() {
+        assert_eq!(NEUTRAL.slice_cost(RegisterViewId(0), &[]), 0);
+        assert_eq!(NEUTRAL.aliases_of(RegisterViewId(0)), 0);
+
+        let mut aliases = [0u128; 128];
+        aliases[2] = (1u128 << 2) | (1u128 << 3);
+        let pref = PreservationPreference {
+            preserved_somewhere_mask: (1u128 << 2) | (1u128 << 3),
+            preserved_everywhere_mask: 1u128 << 3,
+            preserved_aliases: aliases,
+            alias_view_count: 8,
+            avoid_mask: 1u128 << 1,
+            static_cost: Vec::new(),
+            write_units: Vec::new(),
+        };
+        let mut used = [false; 8];
+        assert_eq!(pref.slice_cost(RegisterViewId(0), &used), 0);
+        assert_eq!(pref.slice_cost(RegisterViewId(1), &used), 1);
+        assert_eq!(pref.slice_cost(RegisterViewId(2), &used), 3);
+        assert_eq!(pref.slice_cost(RegisterViewId(3), &used), 4);
+        pref.mark_used(RegisterViewId(2), &mut used);
+        assert!(used[2] && used[3] && !used[0]);
+        assert_eq!(pref.slice_cost(RegisterViewId(2), &used), 2);
+        assert_eq!(pref.slice_cost(RegisterViewId(3), &used), 2);
     }
 }
