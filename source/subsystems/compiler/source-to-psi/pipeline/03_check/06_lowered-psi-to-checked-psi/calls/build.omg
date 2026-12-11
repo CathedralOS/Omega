@@ -1,0 +1,8 @@
+use calls_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage06_calls_and_storage_check" };
+    _ = builder.tests.group::<|test_mod|::Stage06CallsTests::run>();
+}
