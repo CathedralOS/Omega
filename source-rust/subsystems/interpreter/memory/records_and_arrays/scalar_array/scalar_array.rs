@@ -2185,64 +2185,66 @@ impl TerminalExecution<'_> {
                     PackedArrayRole::Input,
                 )
             };
-            let out_vals: Vec<u64> = match op {
+            let result_lanes: Vec<u64> = match op {
                 PackedIntegerUnaryOperation::Deinterleave3U8x16 => {
-                    let src: [u64; 48] = self.packed_input_u64_lanes(input, input_check)?;
-                    let mut v = Vec::with_capacity(48);
-                    for c in 0..3 {
-                        for i in 0..16 {
-                            v.push(src[i * 3 + c] & 0xFF);
+                    let input_lanes: [u64; 48] = self.packed_input_u64_lanes(input, input_check)?;
+                    let mut output_lanes = Vec::with_capacity(48);
+                    for channel_index in 0..3 {
+                        for sample_index in 0..16 {
+                            output_lanes.push(input_lanes[sample_index * 3 + channel_index] & 0xFF);
                         }
                     }
-                    v
+                    output_lanes
                 }
                 PackedIntegerUnaryOperation::Interleave3U8x16 => {
-                    let src: [u64; 48] = self.packed_input_u64_lanes(input, input_check)?;
-                    let mut v = Vec::with_capacity(48);
-                    for i in 0..16 {
-                        for c in 0..3 {
-                            v.push(src[c * 16 + i] & 0xFF);
+                    let input_lanes: [u64; 48] = self.packed_input_u64_lanes(input, input_check)?;
+                    let mut output_lanes = Vec::with_capacity(48);
+                    for sample_index in 0..16 {
+                        for channel_index in 0..3 {
+                            output_lanes
+                                .push(input_lanes[channel_index * 16 + sample_index] & 0xFF);
                         }
                     }
-                    v
+                    output_lanes
                 }
                 PackedIntegerUnaryOperation::Deinterleave4U8x16 => {
-                    let src: [u64; 64] = self.packed_input_u64_lanes(input, input_check)?;
-                    let mut v = Vec::with_capacity(64);
-                    for c in 0..4 {
-                        for i in 0..16 {
-                            v.push(src[i * 4 + c] & 0xFF);
+                    let input_lanes: [u64; 64] = self.packed_input_u64_lanes(input, input_check)?;
+                    let mut output_lanes = Vec::with_capacity(64);
+                    for channel_index in 0..4 {
+                        for sample_index in 0..16 {
+                            output_lanes.push(input_lanes[sample_index * 4 + channel_index] & 0xFF);
                         }
                     }
-                    v
+                    output_lanes
                 }
                 PackedIntegerUnaryOperation::Interleave4U8x16 => {
-                    let src: [u64; 64] = self.packed_input_u64_lanes(input, input_check)?;
-                    let mut v = Vec::with_capacity(64);
-                    for i in 0..16 {
-                        for c in 0..4 {
-                            v.push(src[c * 16 + i] & 0xFF);
+                    let input_lanes: [u64; 64] = self.packed_input_u64_lanes(input, input_check)?;
+                    let mut output_lanes = Vec::with_capacity(64);
+                    for sample_index in 0..16 {
+                        for channel_index in 0..4 {
+                            output_lanes
+                                .push(input_lanes[channel_index * 16 + sample_index] & 0xFF);
                         }
                     }
-                    v
+                    output_lanes
                 }
                 PackedIntegerUnaryOperation::Interleave4U8x8 => {
-                    let src: [u64; 32] = self.packed_input_u64_lanes(input, input_check)?;
-                    let mut v = Vec::with_capacity(32);
-                    for i in 0..8 {
-                        for c in 0..4 {
-                            v.push(src[c * 8 + i] & 0xFF);
+                    let input_lanes: [u64; 32] = self.packed_input_u64_lanes(input, input_check)?;
+                    let mut output_lanes = Vec::with_capacity(32);
+                    for sample_index in 0..8 {
+                        for channel_index in 0..4 {
+                            output_lanes.push(input_lanes[channel_index * 8 + sample_index] & 0xFF);
                         }
                     }
-                    v
+                    output_lanes
                 }
                 _ => unreachable!(),
             };
-            let count = out_vals.len() as u64;
-            let elements = out_vals.into_iter().map(|v| {
+            let count = result_lanes.len() as u64;
+            let elements = result_lanes.into_iter().map(|lane_value| {
                 Ok(TerminalScalarValue::Integer {
                     scalar_type: result_int,
-                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(v)),
+                    value: semantic_vocabulary::IntegerValue::Unsigned(u128::from(lane_value)),
                 })
             });
             let snapshot = TerminalScalarArrayValue::collect(
