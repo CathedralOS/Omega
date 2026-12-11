@@ -32,13 +32,13 @@ pub(super) fn admit(
     check(module, formal.structural_type, value)
 }
 
-fn integer(ty: IntegerType, value: &Value) -> Option<IntegerValue> {
+fn integer(integer_type: IntegerType, value: &Value) -> Option<IntegerValue> {
     let Value::Int(bits) = value else { return None };
-    let n = match ty.sign() {
+    let integer_value = match integer_type.sign() {
         IntegerSign::Signed => IntegerValue::Signed(i128::from(*bits)),
         IntegerSign::Unsigned => IntegerValue::Unsigned(u128::from(*bits as u64)),
     };
-    ty.admits(n).then_some(n)
+    integer_type.admits(integer_value).then_some(integer_value)
 }
 
 fn check(module: &TerminalModule, ty: StructuralTypeId, value: &Value) -> Result<(), String> {
