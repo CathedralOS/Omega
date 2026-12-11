@@ -1,0 +1,410 @@
+/*
+    Normalized declared contract clause assembly, crash-route bucket
+    coalescing (unconditional subsumes guarded routes per cause), and
+    canonical clause sorting (`proofs/contract_structure.rs`).
+*/
+
+public const CLAUSE_REQUIRES: u8 = 0u8;
+public const CLAUSE_ENSURES: u8 = 1u8;
+public const CLAUSE_ENSURES_CASE: u8 = 2u8;
+public const CLAUSE_CRASHES: u8 = 3u8;
+
+public data RawContractRow [copy] {
+    kind: u8;
+    cause_or_data: u32;
+    case_id: u32;
+    fact_start: u32;
+    fact_len: u32;
+}
+
+public data RawFactRow [copy] {
+    fact_id: u32;
+    is_boolean_true: bool;
+}
+
+public data DeclaredClauseRow [copy] {
+    kind: u8;
+    cause_or_data: u32;
+    case_id: u32;
+    has_fact: bool;
+    fact_id: u32;
+}
+
+public data CrashBucketRow [copy] {
+    cause: u32;
+    unconditional: bool;
+    route_count: u64;
+}
+
+/*
+    Check whether any fact in `facts[start..start+len]` is a literal `true`
+    crash route (`is_true_crash_route`).
+*/
+machine has_true_route_loop(
+    facts: @[RawFactRow],
+    start: u64,
+    len: u64,
+    idx: u64
+) -> bool
+    requires start <= facts.length
+    requires len <= facts.length - start
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match facts[start + idx].is_boolean_true {
+                true -> true,
+                false -> has_true_route_loop(facts, start, len, idx + 1u64)
+            }
+    }
+}
+
+machine find_crash_bucket_loop(
+    buckets: @[CrashBucketRow],
+    bucket_len: u64,
+    cause: u32,
+    idx: u64
+) -> u64
+    requires bucket_len <= buckets.length
+    requires idx <= bucket_len
+    terminates by bucket_len - idx
+{
+    match idx < bucket_len {
+        false -> bucket_len,
+        true ->
+            match buckets[idx].cause == cause {
+                true -> idx,
+                false -> find_crash_bucket_loop(buckets, bucket_len, cause, idx + 1u64)
+            }
+    }
+}
+
+/*
+    Canonical ordering of `DeclaredClauseRow` matching `DeclaredContractClause: Ord`.
+*/
+public machine clause_less_than(
+    a: DeclaredClauseRow,
+    b: DeclaredClauseRow
+) -> bool {
+    match a.kind != b.kind {
+        true -> a.kind < b.kind,
+        false ->
+            match a.cause_or_data != b.cause_or_data {
+                true -> a.cause_or_data < b.cause_or_data,
+                false ->
+                    match a.case_id != b.case_id {
+                        true -> a.case_id < b.case_id,
+                        false ->
+                            match a.has_fact != b.has_fact {
+                                true -> !a.has_fact,
+                                false -> a.fact_id < b.fact_id
+                            }
+                    }
+            }
+    }
+}
+
+public machine clause_equal(
+    a: DeclaredClauseRow,
+    b: DeclaredClauseRow
+) -> bool {
+    a.kind == b.kind && a.cause_or_data == b.cause_or_data && a.case_id == b.case_id && a.has_fact == b.has_fact && a.fact_id == b.fact_id
+}
+
+machine clause_exists_loop(
+    clauses: @[DeclaredClauseRow],
+    len: u64,
+    target: DeclaredClauseRow,
+    idx: u64
+) -> bool
+    requires len <= clauses.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> false,
+        true ->
+            match clause_equal(clauses[idx], target) {
+                true -> true,
+                false -> clause_exists_loop(clauses, len, target, idx + 1u64)
+            }
+    }
+}
+
+machine append_contract_facts_loop(
+    facts: @[RawFactRow],
+    start: u64,
+    len: u64,
+    idx: u64,
+    kind: u8,
+    cause_or_data: u32,
+    case_id: u32,
+    dedup: bool,
+    out: @mutable [DeclaredClauseRow],
+    written: u64
+) -> u64
+    requires start <= facts.length
+    requires len <= facts.length - start
+    requires idx <= len
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> written,
+        true -> {
+            let clause: DeclaredClauseRow = DeclaredClauseRow {
+                kind: kind,
+                cause_or_data: cause_or_data,
+                case_id: case_id,
+                has_fact: true,
+                fact_id: facts[start + idx].fact_id
+            };
+            let skip: bool = dedup && clause_exists_loop(out, written, clause, 0u64);
+            match skip {
+                true -> append_contract_facts_loop(facts, start, len, idx + 1u64, kind, cause_or_data, case_id, dedup, out, written),
+                false ->
+                    match written < out.length {
+                        false -> written,
+                        true -> {
+                            out[written] = clause;
+                            append_contract_facts_loop(facts, start, len, idx + 1u64, kind, cause_or_data, case_id, dedup, out, written + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+/*
+    Scan contracts once to mark crash buckets that become unconditional
+    (empty fact span or literal `true` crash route).
+*/
+machine mark_crash_buckets_loop(
+    contracts: @[RawContractRow],
+    contract_len: u64,
+    facts: @[RawFactRow],
+    include_crashes: bool,
+    idx: u64,
+    buckets: @mutable [CrashBucketRow],
+    bucket_len: u64
+) -> u64
+    requires contract_len <= contracts.length
+    requires idx <= contract_len
+    requires bucket_len <= buckets.length
+    ensures result <= buckets.length
+    terminates by contract_len - idx
+{
+    match idx < contract_len {
+        false -> bucket_len,
+        true -> {
+            let row: RawContractRow = contracts[idx];
+            match row.kind == CLAUSE_CRASHES && include_crashes {
+                false -> mark_crash_buckets_loop(contracts, contract_len, facts, include_crashes, idx + 1u64, buckets, bucket_len),
+                true -> {
+                    let start: u64 = row.fact_start as u64;
+                    let flen: u64 = row.fact_len as u64;
+                    let is_uncond: bool = match flen == 0u64 {
+                        true -> true,
+                        false ->
+                            match start <= facts.length && flen <= facts.length - start {
+                                true -> has_true_route_loop(facts, start, flen, 0u64),
+                                false -> false
+                            }
+                    };
+                    let pos: u64 = find_crash_bucket_loop(buckets, bucket_len, row.cause_or_data, 0u64);
+                    match pos < bucket_len {
+                        true -> {
+                            let existing: CrashBucketRow = buckets[pos];
+                            buckets[pos] = CrashBucketRow {
+                                cause: existing.cause,
+                                unconditional: existing.unconditional || is_uncond,
+                                route_count: existing.route_count +% flen
+                            };
+                            mark_crash_buckets_loop(contracts, contract_len, facts, include_crashes, idx + 1u64, buckets, bucket_len)
+                        },
+                        false ->
+                            match bucket_len < buckets.length {
+                                false -> mark_crash_buckets_loop(contracts, contract_len, facts, include_crashes, idx + 1u64, buckets, bucket_len),
+                                true -> {
+                                    buckets[bucket_len] = CrashBucketRow {
+                                        cause: row.cause_or_data,
+                                        unconditional: is_uncond,
+                                        route_count: flen
+                                    };
+                                    mark_crash_buckets_loop(contracts, contract_len, facts, include_crashes, idx + 1u64, buckets, bucket_len + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_contracts_loop(
+    contracts: @[RawContractRow],
+    contract_len: u64,
+    facts: @[RawFactRow],
+    buckets: @[CrashBucketRow],
+    bucket_len: u64,
+    include_crashes: bool,
+    idx: u64,
+    out: @mutable [DeclaredClauseRow],
+    written: u64
+) -> u64
+    requires contract_len <= contracts.length
+    requires bucket_len <= buckets.length
+    requires idx <= contract_len
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by contract_len - idx
+{
+    match idx < contract_len {
+        false -> written,
+        true -> {
+            let row: RawContractRow = contracts[idx];
+            let start: u64 = row.fact_start as u64;
+            let flen: u64 = row.fact_len as u64;
+            match row.kind == CLAUSE_CRASHES {
+                false -> {
+                    let next_w: u64 = match start <= facts.length && flen <= facts.length - start {
+                        true -> append_contract_facts_loop(facts, start, flen, 0u64, row.kind, row.cause_or_data, row.case_id, false, out, written),
+                        false -> written
+                    };
+                    emit_contracts_loop(contracts, contract_len, facts, buckets, bucket_len, include_crashes, idx + 1u64, out, next_w)
+                },
+                true ->
+                    match !include_crashes {
+                        true -> emit_contracts_loop(contracts, contract_len, facts, buckets, bucket_len, include_crashes, idx + 1u64, out, written),
+                        false -> {
+                            let bpos: u64 = find_crash_bucket_loop(buckets, bucket_len, row.cause_or_data, 0u64);
+                            let is_uncond: bool = match bpos < bucket_len {
+                                true -> buckets[bpos].unconditional,
+                                false -> false
+                            };
+                            let next_w: u64 = match is_uncond {
+                                true -> written,
+                                false ->
+                                    match start <= facts.length && flen <= facts.length - start {
+                                        true ->
+                                            append_contract_facts_loop(facts, start, flen, 0u64, CLAUSE_CRASHES, row.cause_or_data, 0u32, true, out, written),
+                                        false -> written
+                                    }
+                            };
+                            emit_contracts_loop(contracts, contract_len, facts, buckets, bucket_len, include_crashes, idx + 1u64, out, next_w)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine emit_unconditional_crashes_loop(
+    buckets: @[CrashBucketRow],
+    bucket_len: u64,
+    idx: u64,
+    out: @mutable [DeclaredClauseRow],
+    written: u64
+) -> u64
+    requires bucket_len <= buckets.length
+    requires idx <= bucket_len
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by bucket_len - idx
+{
+    match idx < bucket_len {
+        false -> written,
+        true -> {
+            let b: CrashBucketRow = buckets[idx];
+            match b.unconditional && written < out.length {
+                true -> {
+                    out[written] = DeclaredClauseRow {
+                        kind: CLAUSE_CRASHES,
+                        cause_or_data: b.cause,
+                        case_id: 0u32,
+                        has_fact: false,
+                        fact_id: 0u32
+                    };
+                    emit_unconditional_crashes_loop(buckets, bucket_len, idx + 1u64, out, written + 1u64)
+                },
+                false -> emit_unconditional_crashes_loop(buckets, bucket_len, idx + 1u64, out, written)
+            }
+        }
+    }
+}
+
+/*
+    Insertion sort `out[0..len]` into canonical `DeclaredClauseRow` order.
+*/
+machine insert_clause_step(
+    out: @mutable [DeclaredClauseRow],
+    pos: u64,
+    key: DeclaredClauseRow
+)
+    requires pos < out.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            out[0u64] = key;
+        },
+        false -> {
+            let prev: DeclaredClauseRow = out[pos - 1u64];
+            match clause_less_than(key, prev) {
+                true -> {
+                    out[pos] = prev;
+                    insert_clause_step(out, pos - 1u64, key)
+                },
+                false -> {
+                    out[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine sort_clauses_loop(
+    out: @mutable [DeclaredClauseRow],
+    len: u64,
+    idx: u64
+)
+    requires len <= out.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx < len {
+        false -> {
+        },
+        true -> {
+            let key: DeclaredClauseRow = out[idx];
+            insert_clause_step(out, idx, key);
+            sort_clauses_loop(out, len, idx + 1u64)
+        }
+    }
+}
+
+public machine normalize_declared_contracts(
+    contracts: @[RawContractRow],
+    contract_len: u64,
+    facts: @[RawFactRow],
+    include_crashes: bool,
+    buckets: @mutable [CrashBucketRow],
+    out: @mutable [DeclaredClauseRow]
+) -> u64
+    requires contract_len <= contracts.length
+    ensures result <= out.length
+{
+    let bucket_len: u64 = mark_crash_buckets_loop(contracts, contract_len, facts, include_crashes, 0u64, buckets, 0u64);
+    let after_guarded: u64 = emit_contracts_loop(contracts, contract_len, facts, buckets, bucket_len, include_crashes, 0u64, out, 0u64);
+    let total: u64 = emit_unconditional_crashes_loop(buckets, bucket_len, 0u64, out, after_guarded);
+    match total > 1u64 {
+        true -> {
+            sort_clauses_loop(out, total, 1u64);
+            total
+        },
+        false -> total
+    }
+}
