@@ -322,7 +322,7 @@ fn project_type_reference<'scope>(
 ) -> AppliedTypeReference<'scope> {
     let mut visible = substitutions.len();
     let mut visible_scopes = scope_starts.len();
-    if reference.is_valid() {
+    if visible != 0 && reference.is_valid() {
         while let TypeReferenceNode::Named { symbol, .. } =
             program.type_reference_table.type_reference(reference)
         {
@@ -339,6 +339,9 @@ fn project_type_reference<'scope>(
                 .saturating_sub(1);
             visible = scope_starts.get(visible_scopes).copied().unwrap_or(0);
             reference = *replacement;
+            if visible == 0 || !reference.is_valid() {
+                break;
+            }
         }
     }
     AppliedTypeReference {
@@ -497,6 +500,19 @@ impl<'program> AppliedTraitScope<'program> {
         conformance: &super::Conformance,
     ) -> Option<Self> {
         let declaration = program.trait_definition_by_symbol(conformance.trait_symbol)?;
+        let arguments = program.type_reference_handles(conformance.arguments);
+        if conformance.trait_lifetime_arguments.is_empty() {
+            return Self::new(
+                program,
+                declaration,
+                TraitApplicationArguments {
+                    lexical_owner: conformance.symbol,
+                    enclosing_data_applications: &[],
+                    arguments,
+                    lifetimes: &[],
+                },
+            );
+        }
         let lifetimes = conformance
             .trait_lifetime_arguments
             .iter()
@@ -513,7 +529,7 @@ impl<'program> AppliedTraitScope<'program> {
             TraitApplicationArguments {
                 lexical_owner: conformance.symbol,
                 enclosing_data_applications: &[],
-                arguments: program.type_reference_handles(conformance.arguments),
+                arguments,
                 lifetimes: &lifetimes,
             },
         )
@@ -527,6 +543,19 @@ impl<'program> AppliedTraitScope<'program> {
         let declaration = program.trait_definition_by_symbol(conformance.symbol)?;
         let owner = program.lifetime_declaration_owner(machine.symbol);
         let original = program.machine_by_symbol(owner)?;
+        let arguments = program.type_reference_handles(conformance.arguments);
+        if conformance.trait_lifetime_arguments.is_empty() {
+            return Self::new(
+                program,
+                declaration,
+                TraitApplicationArguments {
+                    lexical_owner: owner,
+                    enclosing_data_applications: &[],
+                    arguments,
+                    lifetimes: &[],
+                },
+            );
+        }
         let lifetimes = conformance
             .trait_lifetime_arguments
             .iter()
@@ -543,7 +572,7 @@ impl<'program> AppliedTraitScope<'program> {
             TraitApplicationArguments {
                 lexical_owner: owner,
                 enclosing_data_applications: &[],
-                arguments: program.type_reference_handles(conformance.arguments),
+                arguments,
                 lifetimes: &lifetimes,
             },
         )
@@ -560,12 +589,13 @@ impl<'program> AppliedTraitScope<'program> {
         {
             return None;
         }
+        let frame_count = application.enclosing_data_applications.len() + 1;
         let mut scope = Self {
             declaration,
-            substitutions: Vec::new(),
-            substitution_scope_starts: Vec::new(),
+            substitutions: Vec::with_capacity(parameters.len()),
+            substitution_scope_starts: Vec::with_capacity(frame_count),
             argument_owner: application.lexical_owner,
-            region_scopes: Vec::new(),
+            region_scopes: Vec::with_capacity(frame_count),
         };
         for reference in application.enclosing_data_applications {
             enclosing::append_data_application(program, *reference, &mut scope)?;
@@ -881,41 +911,46 @@ impl<'program> AppliedTraitScope<'program> {
                 )
                 .and_then(|identity| program.type_identity_text(identity))
                 .ok_or("applied implementation argument needs closed source preparation")?;
-                let mut same_owner = program
-                    .captured_machine_applications
-                    .iter()
-                    .filter(|(_, capture)| {
-                        capture.conformance_application.declaration == selected.symbol
-                            && capture.conformance_application.identity_encoding.as_ref()
-                                == encoding.as_bytes()
-                            && program
-                                .expression_table
-                                .static_machine_application(capture.binding_application())
-                                .lexical_owner
-                                == self.argument_owner
-                    })
-                    .map(|(handle, _)| handle);
-                let handle = if let Some(first) = same_owner.next() {
-                    if same_owner.next().is_some() {
-                        return Err(
-                            "applied implementation argument has competing prepared bodies",
-                        );
+                let encoding_bytes = encoding.as_bytes();
+                let mut same_owner: Option<
+                    arena::Handle<crate::source_state::CapturedMachineApplication>,
+                > = None;
+                let mut any_match: Option<
+                    arena::Handle<crate::source_state::CapturedMachineApplication>,
+                > = None;
+                let mut any_ambiguous = false;
+                for (handle, capture) in program.captured_machine_applications.iter() {
+                    if capture.conformance_application.declaration != selected.symbol
+                        || capture.conformance_application.identity_encoding.as_ref()
+                            != encoding_bytes
+                    {
+                        continue;
                     }
+                    if program
+                        .expression_table
+                        .static_machine_application(capture.binding_application())
+                        .lexical_owner
+                        == self.argument_owner
+                    {
+                        if same_owner.is_some() {
+                            return Err(
+                                "applied implementation argument has competing prepared bodies",
+                            );
+                        }
+                        same_owner = Some(handle);
+                    }
+                    if any_match.is_some() {
+                        any_ambiguous = true;
+                    } else {
+                        any_match = Some(handle);
+                    }
+                }
+                let handle = if let Some(first) = same_owner {
                     first
                 } else {
-                    let mut matching = program
-                        .captured_machine_applications
-                        .iter()
-                        .filter(|(_, capture)| {
-                            capture.conformance_application.declaration == selected.symbol
-                                && capture.conformance_application.identity_encoding.as_ref()
-                                    == encoding.as_bytes()
-                        })
-                        .map(|(handle, _)| handle);
-                    let first = matching
-                        .next()
+                    let first = any_match
                         .ok_or("applied implementation argument needs closed source preparation")?;
-                    if matching.next().is_some() {
+                    if any_ambiguous {
                         return Err(
                             "applied implementation argument has competing prepared bodies",
                         );
@@ -981,6 +1016,9 @@ impl<'program> AppliedTraitScope<'program> {
         program: &'program TypedTrees,
         declaration: SymbolHandle,
     ) -> Option<Self> {
+        if self.declaration.requires.is_empty() && self.declaration.refines.is_none() {
+            return (self.declaration.symbol == declaration).then(|| self.clone());
+        }
         let mut selected: Option<Self> = None;
         let mut ambiguous = false;
         self.visit(program, &mut |scope| {
@@ -1147,12 +1185,17 @@ impl<'program> AppliedTraitScope<'program> {
     }
 
     fn preceded_by(mut self, outer: &Self) -> Self {
-        let mut substitutions = outer.substitutions.clone();
-        self.substitution_scope_starts = outer.substitution_scope_starts.clone();
-        self.substitution_scope_starts.push(substitutions.len());
+        let mut substitutions =
+            Vec::with_capacity(outer.substitutions.len() + self.substitutions.len());
+        substitutions.extend_from_slice(&outer.substitutions);
+        let mut scope_starts = Vec::with_capacity(outer.substitution_scope_starts.len() + 1);
+        scope_starts.extend_from_slice(&outer.substitution_scope_starts);
+        scope_starts.push(substitutions.len());
         substitutions.append(&mut self.substitutions);
         self.substitutions = substitutions;
-        let mut regions = outer.region_scopes.clone();
+        self.substitution_scope_starts = scope_starts;
+        let mut regions = Vec::with_capacity(outer.region_scopes.len() + self.region_scopes.len());
+        regions.extend_from_slice(&outer.region_scopes);
         regions.append(&mut self.region_scopes);
         self.region_scopes = regions;
         self.argument_owner = outer.argument_owner;
@@ -1167,11 +1210,15 @@ impl<'program> AppliedTraitScope<'program> {
         if parents.len() != self.declaration.requires.len() {
             return Err("applied trait lost its complete parent declaration span");
         }
-        parents
-            .iter()
-            .chain(self.declaration.refines.iter())
-            .map(|parent| self.parent_scope(program, parent))
-            .collect()
+        if parents.is_empty() && self.declaration.refines.is_none() {
+            return Ok(Vec::new());
+        }
+        let mut result =
+            Vec::with_capacity(parents.len() + usize::from(self.declaration.refines.is_some()));
+        for parent in parents.iter().chain(self.declaration.refines.iter()) {
+            result.push(self.parent_scope(program, parent)?);
+        }
+        Ok(result)
     }
 
     /// The base application of a transparent refinement, in this scope.

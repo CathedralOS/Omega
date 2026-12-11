@@ -1,0 +1,356 @@
+// Pure-Omega port of typed-trees applied trait scope substitution projection,
+// frame boundary partitioning, single-pass captured implementation selection,
+// and refinement-chain conformance walks.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/trait_definition/applications/applications.rs`
+
+public const INVALID_ID: u64 = 0u64;
+
+public const CAPTURE_MISSING: u8 = 0u8;
+public const CAPTURE_UNIQUE: u8 = 1u8;
+public const CAPTURE_AMBIGUOUS: u8 = 2u8;
+
+public data SubstitutionEntry [copy] {
+    binder: u64;
+    replacement_ref: u64;
+}
+
+public data TypeRefEntry [copy] {
+    is_named: bool;
+    symbol: u64;
+}
+
+public data ProjectedTypeRef [copy] {
+    reference: u64;
+    visible_substitutions: u64;
+    visible_scopes: u64;
+}
+
+public data CapturedCandidate [copy] {
+    handle: u64;
+    declaration: u64;
+    encoding_hash: u64;
+    lexical_owner: u64;
+}
+
+public data CaptureSelection [copy] {
+    status: u8;
+    handle: u64;
+}
+
+machine upper_bound_u64(
+    values: @[u64],
+    target: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= values.length
+    requires len <= values.length - lo
+    ensures result <= values.length
+    reaches none
+    terminates by len
+{
+    match len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            let rem: u64 = len - half;
+            match half < len && half <= values.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match values[mid] <= target {
+                        true ->
+                            match rem >= 1u64 {
+                                false -> lo,
+                                true -> {
+                                    let right_lo: u64 = mid + 1u64;
+                                    let right_len: u64 = rem - 1u64;
+                                    match right_lo <= values.length && right_len <= values.length - right_lo {
+                                        true -> upper_bound_u64(values, target, right_lo, right_len),
+                                        false -> lo
+                                    }
+                                }
+                            },
+                        false -> upper_bound_u64(values, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Reverse scan for the latest matching binder in `substitutions[..limit]`.
+// Returns `substitutions.length` when not found, or the matching ordinal `< limit`.
+machine find_last_binder(
+    substitutions: @[SubstitutionEntry],
+    limit: u64,
+    target_binder: u64
+) -> u64
+    requires limit <= substitutions.length
+    ensures result <= substitutions.length
+    reaches none
+    terminates by limit
+{
+    match limit == 0u64 {
+        true -> substitutions.length,
+        false -> {
+            let idx: u64 = limit - 1u64;
+            match substitutions[idx].binder == target_binder {
+                true -> idx,
+                false -> find_last_binder(substitutions, idx, target_binder)
+            }
+        }
+    }
+}
+
+// 1:1 port of `project_type_reference` with empty-substitutions fast path.
+machine project_step(
+    type_refs: @[TypeRefEntry],
+    reference: u64,
+    substitutions: @[SubstitutionEntry],
+    scope_starts: @[u64],
+    visible: u64,
+    visible_scopes: u64,
+    fuel: u64
+) -> ProjectedTypeRef
+    requires visible <= substitutions.length
+    requires visible_scopes <= scope_starts.length
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u64 || visible == 0u64 || reference == INVALID_ID || reference >= type_refs.length {
+        true -> ProjectedTypeRef {
+                reference: reference,
+                visible_substitutions: visible,
+                visible_scopes: visible_scopes
+            },
+        false -> {
+            let node: TypeRefEntry = type_refs[reference];
+            match !node.is_named {
+                true -> ProjectedTypeRef {
+                        reference: reference,
+                        visible_substitutions: visible,
+                        visible_scopes: visible_scopes
+                    },
+                false -> {
+                    let ordinal: u64 = find_last_binder(substitutions, visible, node.symbol);
+                    match ordinal >= visible {
+                        true -> ProjectedTypeRef {
+                                reference: reference,
+                                visible_substitutions: visible,
+                                visible_scopes: visible_scopes
+                            },
+                        false -> {
+                            let replacement: u64 = substitutions[ordinal].replacement_ref;
+                            let part: u64 = upper_bound_u64(scope_starts, ordinal, 0u64, visible_scopes);
+                            let next_scopes: u64 = match part > 0u64 {
+                                true -> part - 1u64,
+                                false -> 0u64
+                            };
+                            let next_visible: u64 = match next_scopes < scope_starts.length {
+                                true ->
+                                    match scope_starts[next_scopes] <= substitutions.length {
+                                        true -> scope_starts[next_scopes],
+                                        false -> 0u64
+                                    },
+                                false -> 0u64
+                            };
+                            project_step(type_refs, replacement, substitutions, scope_starts, next_visible, next_scopes, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine project_type_reference(
+    type_refs: @[TypeRefEntry],
+    reference: u64,
+    substitutions: @[SubstitutionEntry],
+    scope_starts: @[u64]
+) -> ProjectedTypeRef
+    reaches none
+{
+    match substitutions.length == 0u64 || reference == INVALID_ID {
+        true -> ProjectedTypeRef {
+                reference: reference,
+                visible_substitutions: substitutions.length,
+                visible_scopes: scope_starts.length
+            },
+        false -> project_step(type_refs, reference, substitutions, scope_starts, substitutions.length, scope_starts.length, 64u64)
+    }
+}
+
+// Single-pass capture selection mirroring `named_implementation_argument`:
+// prefers a unique capture with matching `lexical_owner`, otherwise falls
+// back to a unique capture matching `(declaration, encoding_hash)`.
+machine select_capture_step(
+    candidates: @[CapturedCandidate],
+    idx: u64,
+    declaration: u64,
+    encoding_hash: u64,
+    argument_owner: u64,
+    same_count: u64,
+    same_handle: u64,
+    any_count: u64,
+    any_handle: u64
+) -> CaptureSelection
+    requires idx <= candidates.length
+    reaches none
+    terminates by candidates.length - idx
+{
+    match idx == candidates.length {
+        true ->
+            match same_count > 1u64 {
+                true -> CaptureSelection { status: CAPTURE_AMBIGUOUS, handle: INVALID_ID },
+                false ->
+                    match same_count == 1u64 {
+                        true -> CaptureSelection { status: CAPTURE_UNIQUE, handle: same_handle },
+                        false ->
+                            match any_count == 1u64 {
+                                true -> CaptureSelection { status: CAPTURE_UNIQUE, handle: any_handle },
+                                false ->
+                                    match any_count > 1u64 {
+                                        true -> CaptureSelection { status: CAPTURE_AMBIGUOUS, handle: INVALID_ID },
+                                        false -> CaptureSelection { status: CAPTURE_MISSING, handle: INVALID_ID }
+                                    }
+                            }
+                    }
+            },
+        false -> {
+            let row: CapturedCandidate = candidates[idx];
+            match row.declaration == declaration && row.encoding_hash == encoding_hash {
+                false -> select_capture_step(candidates, idx + 1u64, declaration, encoding_hash, argument_owner, same_count, same_handle, any_count, any_handle),
+                true -> {
+                    let next_any_count: u64 = match any_count < 2u64 {
+                        true -> any_count + 1u64,
+                        false -> 2u64
+                    };
+                    let next_any_handle: u64 = match any_count == 0u64 {
+                        true -> row.handle,
+                        false -> any_handle
+                    };
+                    match row.lexical_owner == argument_owner {
+                        true -> {
+                            let next_same_count: u64 = match same_count < 2u64 {
+                                true -> same_count + 1u64,
+                                false -> 2u64
+                            };
+                            let next_same_handle: u64 = match same_count == 0u64 {
+                                true -> row.handle,
+                                false -> same_handle
+                            };
+                            select_capture_step(
+                                candidates,
+                                idx + 1u64,
+                                declaration,
+                                encoding_hash,
+                                argument_owner,
+                                next_same_count,
+                                next_same_handle,
+                                next_any_count,
+                                next_any_handle
+                            )
+                        },
+                        false ->
+                            select_capture_step(
+                                candidates,
+                                idx + 1u64,
+                                declaration,
+                                encoding_hash,
+                                argument_owner,
+                                same_count,
+                                same_handle,
+                                next_any_count,
+                                next_any_handle
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine select_captured_implementation(
+    candidates: @[CapturedCandidate],
+    declaration: u64,
+    encoding_hash: u64,
+    argument_owner: u64
+) -> CaptureSelection
+    reaches none
+{
+    select_capture_step(candidates, 0u64, declaration, encoding_hash, argument_owner, 0u64, INVALID_ID, 0u64, INVALID_ID)
+}
+
+// Refinement-chain walk with cycle protection (`conforms_through_refinement`).
+machine contains_u64(
+    items: @[u64],
+    len: u64,
+    needle: u64,
+    idx: u64
+) -> bool
+    requires len <= items.length
+    requires idx <= len
+    reaches none
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false ->
+            match items[idx] == needle {
+                true -> true,
+                false -> contains_u64(items, len, needle, idx + 1u64)
+            }
+    }
+}
+
+machine refinement_walk_step(
+    target_trait: u64,
+    current_bound: u64,
+    refines_parent: @[u64],
+    visited: @mutable [u64],
+    visited_len: u64,
+    fuel: u64
+) -> bool
+    requires visited_len <= visited.length
+    reaches none
+    terminates by fuel
+{
+    match fuel == 0u64 || current_bound >= refines_parent.length {
+        true -> false,
+        false ->
+            match contains_u64(visited, visited_len, current_bound, 0u64) {
+                true -> false,
+                false ->
+                    match current_bound == target_trait {
+                        true -> true,
+                        false ->
+                            match visited_len == visited.length {
+                                true -> false,
+                                false -> {
+                                    visited[visited_len] = current_bound;
+                                    let next_bound: u64 = refines_parent[current_bound];
+                                    match next_bound == INVALID_ID {
+                                        true -> false,
+                                        false -> refinement_walk_step(target_trait, next_bound, refines_parent, visited, visited_len + 1u64, fuel - 1u64)
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+public machine conforms_through_refinement(
+    target_trait: u64,
+    bound: u64,
+    refines_parent: @[u64],
+    visited: @mutable [u64]
+) -> bool
+    reaches none
+{
+    refinement_walk_step(target_trait, bound, refines_parent, visited, 0u64, 64u64)
+}

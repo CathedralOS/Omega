@@ -1,0 +1,105 @@
+use applied_trait_scopes.omg as scopes;
+
+public trait AppliedTraitScopesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_project_type_reference_chained_frames()
+    satisfies AppliedTraitScopesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Type refs:
+    // 0: invalid sentinel
+    // 1: Named(binder 10) -> replaced by ref 2 in inner frame 1
+    // 2: Named(binder 20) -> replaced by ref 3 in outer frame 0
+    // 3: Concrete (non-named)
+    let type_refs: [|scopes|::TypeRefEntry; 4] = [
+        |scopes|::TypeRefEntry { is_named: false, symbol: 0u64 },
+        |scopes|::TypeRefEntry { is_named: true, symbol: 10u64 },
+        |scopes|::TypeRefEntry { is_named: true, symbol: 20u64 },
+        |scopes|::TypeRefEntry { is_named: false, symbol: 99u64 }
+    ];
+    let substitutions: [|scopes|::SubstitutionEntry; 2] = [
+        |scopes|::SubstitutionEntry { binder: 20u64, replacement_ref: 3u64 },
+        |scopes|::SubstitutionEntry { binder: 10u64, replacement_ref: 2u64 }
+    ];
+    let scope_starts: [u64; 2] = [0u64, 1u64];
+
+    let projected: |scopes|::ProjectedTypeRef = |scopes|::project_type_reference(@type_refs[..], 1u64, @substitutions[..], @scope_starts[..]);
+    require_true(projected.reference == 3u64);
+    require_true(projected.visible_substitutions == 0u64);
+    require_true(projected.visible_scopes == 0u64);
+
+    // Empty substitutions fast path preserves reference unchanged.
+    let empty_subs: [|scopes|::SubstitutionEntry; 0] = [];
+    let empty_starts: [u64; 0] = [];
+    let unchanged: |scopes|::ProjectedTypeRef = |scopes|::project_type_reference(@type_refs[..], 1u64, @empty_subs[..], @empty_starts[..]);
+    require_true(unchanged.reference == 1u64);
+}
+
+machine test_capture_selection_and_refinement_walk()
+    satisfies AppliedTraitScopesTests::run
+    crashes? Trap
+    terminates?
+{
+    let candidates: [|scopes|::CapturedCandidate; 3] = [
+        |scopes|::CapturedCandidate {
+            handle: 11u64,
+            declaration: 5u64,
+            encoding_hash: 777u64,
+            lexical_owner: 100u64
+        },
+        |scopes|::CapturedCandidate {
+            handle: 12u64,
+            declaration: 5u64,
+            encoding_hash: 777u64,
+            lexical_owner: 200u64
+        },
+        |scopes|::CapturedCandidate {
+            handle: 13u64,
+            declaration: 6u64,
+            encoding_hash: 888u64,
+            lexical_owner: 300u64
+        }
+    ];
+
+    // Prefers unique same-owner capture even when another owner also matches.
+    let owner_hit: |scopes|::CaptureSelection = |scopes|::select_captured_implementation(@candidates[..], 5u64, 777u64, 200u64);
+    require_true(owner_hit.status == |scopes|::CAPTURE_UNIQUE && owner_hit.handle == 12u64);
+
+    // Different owner with two matching captures reports ambiguous.
+    let ambiguous: |scopes|::CaptureSelection = |scopes|::select_captured_implementation(@candidates[..], 5u64, 777u64, 999u64);
+    require_true(ambiguous.status == |scopes|::CAPTURE_AMBIGUOUS);
+
+    // Fallback to unique cross-owner capture.
+    let fallback: |scopes|::CaptureSelection = |scopes|::select_captured_implementation(@candidates[..], 6u64, 888u64, 999u64);
+    require_true(fallback.status == |scopes|::CAPTURE_UNIQUE && fallback.handle == 13u64);
+
+    // Missing capture.
+    let missing: |scopes|::CaptureSelection = |scopes|::select_captured_implementation(@candidates[..], 9u64, 123u64, 100u64);
+    require_true(missing.status == |scopes|::CAPTURE_MISSING);
+
+    // Refinement chain: 3 -> 2 -> 1 -> 0 (invalid); cycle 4 -> 5 -> 4.
+    let refines_parent: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 5u64, 4u64];
+    mutable visited: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    require_true(|scopes|::conforms_through_refinement(1u64, 3u64, @refines_parent[..], @mutable visited[..]));
+    require_true(!|scopes|::conforms_through_refinement(1u64, 4u64, @refines_parent[..], @mutable visited[..]));
+}
