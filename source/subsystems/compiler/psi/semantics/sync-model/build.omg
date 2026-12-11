@@ -1,0 +1,8 @@
+use sync_model_test.omg as smtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "sync_model" };
+    _ = builder.tests.group::<|smtest|::SyncModelTests::run>();
+}

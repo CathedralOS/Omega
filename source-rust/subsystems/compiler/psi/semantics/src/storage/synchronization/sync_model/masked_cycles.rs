@@ -28,6 +28,9 @@ pub(in crate::storage::synchronization) fn masked_subgraph_is_acyclic(
     reachable: &[bool],
     edges: &[MaskedCfgEdge],
 ) -> bool {
+    if block_count == 0 || edges.is_empty() {
+        return true;
+    }
     let mut offsets = vec![0usize; block_count + 1];
     let mut edge_total = 0usize;
     for edge in edges {
@@ -42,6 +45,9 @@ pub(in crate::storage::synchronization) fn masked_subgraph_is_acyclic(
         }
         offsets[edge.from + 1] += 1;
         edge_total += 1;
+    }
+    if edge_total == 0 {
+        return true;
     }
     for i in 0..block_count {
         offsets[i + 1] += offsets[i];
