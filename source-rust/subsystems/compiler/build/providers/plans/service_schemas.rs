@@ -148,22 +148,27 @@ impl ServiceSchema {
         }
     }
 
-    fn calling_matches(
-        &self,
+    fn calling_matches_with_scratch<'a>(
+        &'a self,
         requirement: ProviderIdentityId,
-        other: &Self,
+        other: &'a Self,
         other_requirement: ProviderIdentityId,
         agreement: CallingAgreement,
+        left_buffer: &mut Vec<&'a ServiceCallingApplication>,
+        right_buffer: &mut Vec<&'a ServiceCallingApplication>,
     ) -> bool {
         if self.calling_applications.is_empty() && other.calling_applications.is_empty() {
             return true;
         }
-        let left = self.calling_for_requirement(requirement);
-        let right = other.calling_for_requirement(other_requirement);
-        left.len() == right.len()
-            && left.iter().zip(&right).all(|(left, right)| {
-                left.abi == right.abi && left.plan.agrees_with(&right.plan, agreement)
-            })
+        self.calling_for_requirement_into(requirement, left_buffer);
+        other.calling_for_requirement_into(other_requirement, right_buffer);
+        left_buffer.len() == right_buffer.len()
+            && left_buffer
+                .iter()
+                .zip(right_buffer.iter())
+                .all(|(left, right)| {
+                    left.abi == right.abi && left.plan.agrees_with(&right.plan, agreement)
+                })
     }
 
     pub fn identity_text(&self, identity: ProviderIdentityId) -> &str {
@@ -239,21 +244,30 @@ impl ServiceSchema {
 
 impl PartialEq for ServiceSchema {
     fn eq(&self, other: &Self) -> bool {
-        self.declaration == other.declaration
-            && self.calling_applications.len() == other.calling_applications.len()
-            && self
-                .declaration
-                .methods
-                .iter()
-                .zip(&other.declaration.methods)
-                .all(|(left, right)| {
-                    self.calling_matches(
-                        left.requirement_identity,
-                        other,
-                        right.requirement_identity,
-                        CallingAgreement::ExactApplication,
-                    )
-                })
+        if self.calling_applications.len() != other.calling_applications.len()
+            || self.declaration != other.declaration
+        {
+            return false;
+        }
+        if self.calling_applications.is_empty() {
+            return true;
+        }
+        let mut left_buffer = Vec::new();
+        let mut right_buffer = Vec::new();
+        self.declaration
+            .methods
+            .iter()
+            .zip(&other.declaration.methods)
+            .all(|(left, right)| {
+                self.calling_matches_with_scratch(
+                    left.requirement_identity,
+                    other,
+                    right.requirement_identity,
+                    CallingAgreement::ExactApplication,
+                    &mut left_buffer,
+                    &mut right_buffer,
+                )
+            })
     }
 }
 impl Eq for ServiceSchema {}
@@ -297,11 +311,16 @@ impl ServiceSchema {
         other_application: &ServiceReceiverApplication,
         agreement: CallingAgreement,
     ) -> bool {
-        application.eq_in(
+        if !application.eq_in(
             &self.declaration.identities,
             other_application,
             &other.declaration.identities,
-        ) && application.requirement_identities.iter().all(|identity| {
+        ) {
+            return false;
+        }
+        let mut left_buffer = Vec::new();
+        let mut right_buffer = Vec::new();
+        application.requirement_identities.iter().all(|identity| {
             let Some(method) = self
                 .declaration
                 .methods
@@ -315,11 +334,13 @@ impl ServiceSchema {
                     &self.declaration.identities,
                     other_method,
                     &other.declaration.identities,
-                ) && self.calling_matches(
+                ) && self.calling_matches_with_scratch(
                     method.requirement_identity,
                     other,
                     other_method.requirement_identity,
                     agreement,
+                    &mut left_buffer,
+                    &mut right_buffer,
                 )
             })
         })
