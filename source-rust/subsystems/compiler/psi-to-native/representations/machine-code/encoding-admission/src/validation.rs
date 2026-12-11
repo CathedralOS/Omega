@@ -69,13 +69,18 @@ use crate::OptimizedSelectedFormEncodingError as Error;
 use crate::normalized_foreign_call_record;
 use crate::{counts_of, for_each_row, frame_address};
 
-macro_rules! decoded_row_footprint {
-    ($decoded:expr, $map:expr) => {{
+macro_rules! admit_decoded_row {
+    ($decoded:expr, $map:expr, $instruction:expr, $machine:expr, $bytes_len:expr, $retained:expr) => {{
         let decoded = $decoded.map_err($map)?;
-        decoded_footprint(
-            &decoded.footprint().register_reads,
-            &decoded.footprint().register_writes,
-            &decoded.footprint().encoded,
+        let fp = decoded.footprint();
+        admit_decoded_parts(
+            $instruction,
+            $machine,
+            $bytes_len,
+            $retained,
+            &fp.register_reads,
+            &fp.register_writes,
+            &fp.encoded,
         )
     }};
 }
@@ -217,7 +222,7 @@ pub fn validate_row(
                 return Err(Error::ArtifactMismatch);
             }
             let (bytes, footprint) = encoded_row(row, encoded)?;
-            let decoded = if architecture == Architecture::Aarch64 {
+            if architecture == Architecture::Aarch64 {
                 let encoded = if matches!(kind, SelectedInstructionKind::HostedWriteByteI32 { .. })
                 {
                     isa_aarch64::validate_aarch64_selected_hosted_write_byte_form(
@@ -276,7 +281,14 @@ pub fn validate_row(
                         bytes,
                     )
                 };
-                decoded_row_footprint!(encoded, Error::Aarch64)
+                admit_decoded_row!(
+                    encoded,
+                    Error::Aarch64,
+                    selected.id,
+                    machine,
+                    bytes.len(),
+                    footprint
+                )
             } else {
                 let encoded = if matches!(kind, SelectedInstructionKind::HostedWriteByteI32 { .. })
                 {
@@ -334,10 +346,15 @@ pub fn validate_row(
                         bytes,
                     )
                 };
-                decoded_row_footprint!(encoded, Error::X86_64)
-            };
-            admit_decoded_footprint(selected.id, machine, bytes.len(), footprint, &decoded)?;
-            Ok(())
+                admit_decoded_row!(
+                    encoded,
+                    Error::X86_64,
+                    selected.id,
+                    machine,
+                    bytes.len(),
+                    footprint
+                )
+            }
         }
         kind @ (selected_instructions::selected_call_pattern!(..)) => {
             if row.address.is_some() {
@@ -413,18 +430,18 @@ pub fn validate_row(
             if !matched {
                 return Err(Error::ArtifactMismatch);
             }
-            let retagged = SelectedFormEncodingRow {
-                state: SelectedFormEncodingState::Encoded,
-                ..row.clone()
+            let Some((bytes, footprint)) = encoded.encoded(row) else {
+                return Err(Error::ArtifactMismatch);
             };
-            validate_baseline(
+            validate_baseline_encoded(
                 target,
                 selected.id,
                 kind,
                 machine,
                 physical,
-                &retagged,
-                encoded,
+                row.address.is_some(),
+                bytes,
+                footprint,
             )
         }
         kind => validate_baseline(target, selected.id, kind, machine, physical, row, encoded),
@@ -587,8 +604,34 @@ fn validate_baseline(
         return Err(Error::ArtifactMismatch);
     }
     let (bytes, footprint) = encoded_row(row, encoded)?;
+    validate_baseline_encoded(
+        target,
+        instruction,
+        kind,
+        machine,
+        physical,
+        false,
+        bytes,
+        footprint,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn validate_baseline_encoded(
+    target: NativeTarget,
+    instruction: SelectedInstructionId,
+    kind: SelectedInstructionKind,
+    machine: &PostAllocationMachineInstruction,
+    physical: &ValidatedPhysicalRegisterModel,
+    has_address: bool,
+    bytes: &[u8],
+    footprint: &SelectedFormDecodedFootprint,
+) -> Result<(), Error> {
+    if has_address {
+        return Err(Error::ArtifactMismatch);
+    }
     let views = operand_views(machine);
-    let decoded = match target.architecture {
+    match target.architecture {
         Architecture::X86_64 => {
             let decoded = if kind == SelectedInstructionKind::HostedExitProcessI32 {
                 isa_x86_64::validate_x86_64_selected_hosted_exit_process_form(
@@ -608,7 +651,14 @@ fn validate_baseline(
                     bytes,
                 )
             };
-            decoded_row_footprint!(decoded, |_| { Error::ArtifactMismatch })
+            admit_decoded_row!(
+                decoded,
+                |_| Error::ArtifactMismatch,
+                instruction,
+                machine,
+                bytes.len(),
+                footprint
+            )
         }
         Architecture::Aarch64 => {
             let decoded = if kind == SelectedInstructionKind::HostedExitProcessI32 {
@@ -629,38 +679,17 @@ fn validate_baseline(
                     bytes,
                 )
             };
-            decoded_row_footprint!(decoded, |_| { Error::ArtifactMismatch })
+            admit_decoded_row!(
+                decoded,
+                |_| Error::ArtifactMismatch,
+                instruction,
+                machine,
+                bytes.len(),
+                footprint
+            )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
-    };
-    admit_decoded_footprint(instruction, machine, bytes.len(), footprint, &decoded)?;
-    Ok(())
-}
-
-fn decoded_footprint(
-    reads: &[RegisterViewId],
-    writes: &[RegisterViewId],
-    encoded: &MachineEncodedEffects,
-) -> SelectedFormDecodedFootprint {
-    SelectedFormDecodedFootprint {
-        register_reads: reads.to_vec(),
-        register_writes: writes.to_vec(),
-        implicit_defs: encoded.implicit_unit_defs.clone(),
-        implicit_clobbers: encoded.implicit_unit_clobbers.clone(),
-        encoded: encoded.clone(),
+        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
     }
-}
-
-fn validate_machine_footprint(
-    instruction: SelectedInstructionId,
-    machine: &PostAllocationMachineInstruction,
-    decoded: &SelectedFormDecodedFootprint,
-) -> Result<(), Error> {
-    validate_external_operands(instruction, machine, decoded)?;
-    if decoded.encoded != machine.alternative.encoded {
-        return Err(Error::ImplicitFootprintMismatch(instruction));
-    }
-    Ok(())
 }
 
 fn encoded_row<'a>(
@@ -673,41 +702,103 @@ fn encoded_row<'a>(
     encoded.encoded(row).ok_or(Error::ArtifactMismatch)
 }
 
-fn admit_decoded_footprint(
+fn external_operands_match(
+    machine: &PostAllocationMachineInstruction,
+    operands: &[u16],
+    actual: &[RegisterViewId],
+) -> bool {
+    operands.len() == actual.len()
+        && operands.iter().zip(actual).all(|(&operand, &view)| {
+            machine
+                .operand_footprint(operand)
+                .is_some_and(|row| row.view == view)
+        })
+}
+
+fn all_external_operands_resolve(
+    machine: &PostAllocationMachineInstruction,
+    effects: &MachineEncodedEffects,
+) -> Result<(), Error> {
+    let ok = effects
+        .external_operand_reads
+        .iter()
+        .chain(&effects.external_operand_writes)
+        .all(|&operand| machine.operand_footprint(operand).is_some());
+    if !ok {
+        return Err(Error::OperandFootprintMismatch(machine.instruction));
+    }
+    Ok(())
+}
+
+fn retained_matches_parts(
+    retained: &SelectedFormDecodedFootprint,
+    register_reads: &[RegisterViewId],
+    register_writes: &[RegisterViewId],
+    effects: &MachineEncodedEffects,
+) -> bool {
+    retained.register_reads == register_reads
+        && retained.register_writes == register_writes
+        && retained.implicit_defs == effects.implicit_unit_defs
+        && retained.implicit_clobbers == effects.implicit_unit_clobbers
+        && &retained.encoded == effects
+}
+
+fn retained_matches_effects(
+    machine: &PostAllocationMachineInstruction,
+    retained: &SelectedFormDecodedFootprint,
+    effects: &MachineEncodedEffects,
+) -> bool {
+    external_operands_match(
+        machine,
+        &effects.external_operand_reads,
+        &retained.register_reads,
+    ) && external_operands_match(
+        machine,
+        &effects.external_operand_writes,
+        &retained.register_writes,
+    ) && retained.implicit_defs == effects.implicit_unit_defs
+        && retained.implicit_clobbers == effects.implicit_unit_clobbers
+        && &retained.encoded == effects
+}
+
+fn admit_decoded_parts(
     instruction: SelectedInstructionId,
     machine: &PostAllocationMachineInstruction,
     bytes: usize,
     retained: &SelectedFormDecodedFootprint,
-    decoded: &SelectedFormDecodedFootprint,
+    register_reads: &[RegisterViewId],
+    register_writes: &[RegisterViewId],
+    effects: &MachineEncodedEffects,
 ) -> Result<(), Error> {
-    validate_machine_footprint(instruction, machine, decoded)?;
+    if !external_operands_match(machine, &effects.external_operand_reads, register_reads)
+        || !external_operands_match(machine, &effects.external_operand_writes, register_writes)
+    {
+        return Err(Error::OperandFootprintMismatch(instruction));
+    }
+    if effects != &machine.alternative.encoded {
+        return Err(Error::ImplicitFootprintMismatch(instruction));
+    }
     validate_size(instruction, machine.alternative.size, bytes)?;
-    if retained != decoded {
+    if !retained_matches_parts(retained, register_reads, register_writes, effects) {
         return Err(Error::ArtifactMismatch);
     }
     Ok(())
 }
 
-fn decoded_effects_footprint(
-    machine: &PostAllocationMachineInstruction,
-    effects: &MachineEncodedEffects,
-) -> Result<SelectedFormDecodedFootprint, Error> {
-    Ok(decoded_footprint(
-        &views_for_effects(machine, effects, true)?,
-        &views_for_effects(machine, effects, false)?,
-        effects,
-    ))
-}
-
-fn validate_external_operands(
+fn admit_decoded_effects(
     instruction: SelectedInstructionId,
     machine: &PostAllocationMachineInstruction,
-    decoded: &SelectedFormDecodedFootprint,
+    bytes: usize,
+    retained: &SelectedFormDecodedFootprint,
+    effects: &MachineEncodedEffects,
 ) -> Result<(), Error> {
-    if decoded.register_reads != views_for_effects(machine, &decoded.encoded, true)?
-        || decoded.register_writes != views_for_effects(machine, &decoded.encoded, false)?
-    {
-        return Err(Error::OperandFootprintMismatch(instruction));
+    all_external_operands_resolve(machine, effects)?;
+    if effects != &machine.alternative.encoded {
+        return Err(Error::ImplicitFootprintMismatch(instruction));
+    }
+    validate_size(instruction, machine.alternative.size, bytes)?;
+    if !retained_matches_effects(machine, retained, effects) {
+        return Err(Error::ArtifactMismatch);
     }
     Ok(())
 }
@@ -747,24 +838,6 @@ fn operand_accesses(machine: &PostAllocationMachineInstruction) -> Vec<RegisterO
         .collect()
 }
 
-fn views_for_effects(
-    machine: &PostAllocationMachineInstruction,
-    effects: &MachineEncodedEffects,
-    reads: bool,
-) -> Result<Vec<RegisterViewId>, Error> {
-    let resolve = |operand: u16| machine.operand_footprint(operand).map(|row| row.view);
-    let operands = if reads {
-        &effects.external_operand_reads
-    } else {
-        &effects.external_operand_writes
-    };
-    operands
-        .iter()
-        .map(|operand| resolve(*operand))
-        .collect::<Option<Vec<_>>>()
-        .ok_or(Error::OperandFootprintMismatch(machine.instruction))
-}
-
 fn validate_scalar_call(
     target: NativeTarget,
     instruction: SelectedInstructionId,
@@ -801,11 +874,13 @@ fn validate_scalar_call(
             .map_err(Error::X86_64ScalarCall)?,
             Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
         };
-        let decoded = decoded_effects_footprint(machine, &effects)?;
-        if bytes != expected_bytes || footprint != &decoded {
+        all_external_operands_resolve(machine, &effects)?;
+        if bytes != expected_bytes || !retained_matches_effects(machine, footprint, &effects) {
             return Err(Error::ArtifactMismatch);
         }
-        validate_machine_footprint(instruction, machine, &decoded)?;
+        if effects != machine.alternative.encoded {
+            return Err(Error::ImplicitFootprintMismatch(instruction));
+        }
         validate_size(instruction, machine.alternative.size, bytes.len())?;
         return Ok(());
     }
@@ -821,7 +896,7 @@ fn validate_scalar_call(
         return Err(Error::ArtifactMismatch);
     }
     let views = operand_views(machine);
-    let decoded = match target.architecture {
+    match target.architecture {
         Architecture::X86_64 => {
             let target_kind = match fixup.kind {
                 SelectedFormInternalMachineFixupKind::X86Relative32FromNextInstructionToInternalMachineV1 => {
@@ -851,7 +926,13 @@ fn validate_scalar_call(
                 },
             )
             .map_err(|_| Error::ArtifactMismatch)?;
-            decoded_effects_footprint(machine, validated.effects())?
+            admit_decoded_effects(
+                instruction,
+                machine,
+                bytes.len(),
+                footprint,
+                validated.effects(),
+            )
         }
         Architecture::Aarch64 => {
             let target_kind = match fixup.kind {
@@ -882,12 +963,16 @@ fn validate_scalar_call(
                 },
             )
             .map_err(|_| Error::ArtifactMismatch)?;
-            decoded_effects_footprint(machine, validated.effects())?
+            admit_decoded_effects(
+                instruction,
+                machine,
+                bytes.len(),
+                footprint,
+                validated.effects(),
+            )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
-    };
-    admit_decoded_footprint(instruction, machine, bytes.len(), footprint, &decoded)?;
-    Ok(())
+        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -913,8 +998,8 @@ fn validate_normalized_foreign_call(
         }
         let (bytes, retained) = encoded.encoded(row).ok_or(Error::ArtifactMismatch)?;
         let accesses = operand_accesses(machine);
-        let decoded = match target.architecture {
-            Architecture::X86_64 => decoded_row_footprint!(
+        return match target.architecture {
+            Architecture::X86_64 => admit_decoded_row!(
                 isa_x86_64::validate_x86_64_selected_table_call_form(
                     record,
                     machine.alternative.key,
@@ -922,9 +1007,13 @@ fn validate_normalized_foreign_call(
                     &accesses,
                     bytes,
                 ),
-                Error::X86_64
+                Error::X86_64,
+                instruction,
+                machine,
+                bytes.len(),
+                retained
             ),
-            Architecture::Aarch64 => decoded_row_footprint!(
+            Architecture::Aarch64 => admit_decoded_row!(
                 isa_aarch64::validate_aarch64_selected_table_call_form(
                     record,
                     machine.alternative.key,
@@ -932,12 +1021,14 @@ fn validate_normalized_foreign_call(
                     &accesses,
                     bytes,
                 ),
-                Error::Aarch64
+                Error::Aarch64,
+                instruction,
+                machine,
+                bytes.len(),
+                retained
             ),
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
+            Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
         };
-        admit_decoded_footprint(instruction, machine, bytes.len(), retained, &decoded)?;
-        return Ok(());
     }
     if let Some(binding) = record.call.binding.system_call() {
         let (bytes, footprint) = encoded_row(row, encoded)?;
@@ -946,8 +1037,8 @@ fn validate_normalized_foreign_call(
         }
         let views = operand_views(machine);
         let accesses = operand_accesses(machine);
-        let decoded = match target.architecture {
-            Architecture::X86_64 => decoded_row_footprint!(
+        return match target.architecture {
+            Architecture::X86_64 => admit_decoded_row!(
                 isa_x86_64::validate_x86_64_selected_system_call_form(
                     target,
                     physical,
@@ -958,9 +1049,13 @@ fn validate_normalized_foreign_call(
                     binding.number,
                     bytes,
                 ),
-                |_| Error::ArtifactMismatch
+                |_| Error::ArtifactMismatch,
+                instruction,
+                machine,
+                bytes.len(),
+                footprint
             ),
-            Architecture::Aarch64 => decoded_row_footprint!(
+            Architecture::Aarch64 => admit_decoded_row!(
                 isa_aarch64::validate_aarch64_selected_system_call_form(
                     target,
                     physical,
@@ -971,12 +1066,14 @@ fn validate_normalized_foreign_call(
                     binding.number,
                     bytes,
                 ),
-                |_| Error::ArtifactMismatch
+                |_| Error::ArtifactMismatch,
+                instruction,
+                machine,
+                bytes.len(),
+                footprint
             ),
-            Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
+            Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
         };
-        admit_decoded_footprint(instruction, machine, bytes.len(), footprint, &decoded)?;
-        return Ok(());
     }
     let SelectedFormEncodingState::UnresolvedNormalizedForeignCall { fixup } = &row.state else {
         return Err(Error::ArtifactMismatch);
@@ -1002,7 +1099,7 @@ fn validate_normalized_foreign_call(
     }
     let views = operand_views(machine);
     let accesses = operand_accesses(machine);
-    let decoded = match target.architecture {
+    match target.architecture {
         Architecture::X86_64 => {
             let target_kind = match fixup.kind {
                 SelectedFormNormalizedForeignCallFixupKind::X86Relative32FromNextInstructionToNormalizedForeignImportV1 => {
@@ -1039,7 +1136,13 @@ fn validate_normalized_foreign_call(
                 record,
             )
             .map_err(|_| Error::ArtifactMismatch)?;
-            decoded_effects_footprint(machine, validated.effects())?
+            admit_decoded_effects(
+                instruction,
+                machine,
+                bytes.len(),
+                footprint,
+                validated.effects(),
+            )
         }
         Architecture::Aarch64 => {
             let target_kind = match fixup.kind {
@@ -1077,12 +1180,16 @@ fn validate_normalized_foreign_call(
                 record,
             )
             .map_err(|_| Error::ArtifactMismatch)?;
-            decoded_effects_footprint(machine, validated.effects())?
+            admit_decoded_effects(
+                instruction,
+                machine,
+                bytes.len(),
+                footprint,
+                validated.effects(),
+            )
         }
-        Architecture::Wasm32 | Architecture::Wasm64 => return Err(Error::ArtifactMismatch),
-    };
-    admit_decoded_footprint(instruction, machine, bytes.len(), footprint, &decoded)?;
-    Ok(())
+        Architecture::Wasm32 | Architecture::Wasm64 => Err(Error::ArtifactMismatch),
+    }
 }
 
 fn x86_64_callback_replay(

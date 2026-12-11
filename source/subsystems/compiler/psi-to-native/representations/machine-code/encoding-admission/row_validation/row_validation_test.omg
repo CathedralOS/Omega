@@ -1,0 +1,149 @@
+use row_validation.omg as rv;
+
+public trait RowValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_decoded_parts_admission_and_address_matching()
+    satisfies RowValidationTests::run
+    crashes? Trap
+{
+    let slots: [|rv|::MachineOperandSlot; 2] = [
+        |rv|::MachineOperandSlot { operand_id: 0u64, view_id: 10u64 },
+        |rv|::MachineOperandSlot { operand_id: 1u64, view_id: 20u64 }
+    ];
+    let eff_reads: [u64; 1] = [0u64];
+    let eff_writes: [u64; 1] = [1u64];
+    let dec_reads: [u64; 1] = [10u64];
+    let dec_writes: [u64; 1] = [20u64];
+    let bad_reads: [u64; 1] = [99u64];
+    let summary: |rv|::DecodedFootprintSummary = |rv|::DecodedFootprintSummary {
+        implicit_defs_hash: 11u64,
+        implicit_clobbers_hash: 22u64,
+        encoded_effects_hash: 33u64
+    };
+    let size_spec: |rv|::SizeKnowledge = |rv|::SizeKnowledge {
+        kind: |rv|::SIZE_ENCODER_RESOLVED,
+        exact_or_min_bytes: 4u64,
+        has_max_bytes: true,
+        max_bytes: 12u64
+    };
+
+    assert_true(|rv|::admit_decoded_parts(
+        @slots[..],
+        @eff_reads[..],
+        @eff_writes[..],
+        @dec_reads[..],
+        @dec_writes[..],
+        @dec_reads[..],
+        @dec_writes[..],
+        33u64,
+        size_spec,
+        8u64,
+        summary,
+        summary
+    ) == |rv|::STATUS_OK);
+
+    // Operand mismatch precedes implicit/size/artifact errors
+    assert_true(|rv|::admit_decoded_parts(
+        @slots[..],
+        @eff_reads[..],
+        @eff_writes[..],
+        @bad_reads[..],
+        @dec_writes[..],
+        @dec_reads[..],
+        @dec_writes[..],
+        999u64,
+        size_spec,
+        99u64,
+        summary,
+        summary
+    ) == |rv|::ERR_OPERAND_FOOTPRINT_MISMATCH);
+
+    // Out-of-range size fails with SIZE_DECLARATION_MISMATCH
+    assert_true(|rv|::admit_decoded_parts(
+        @slots[..],
+        @eff_reads[..],
+        @eff_writes[..],
+        @dec_reads[..],
+        @dec_writes[..],
+        @dec_reads[..],
+        @dec_writes[..],
+        33u64,
+        size_spec,
+        16u64,
+        summary,
+        summary
+    ) == |rv|::ERR_SIZE_DECLARATION_MISMATCH);
+
+    let inst_spec: |rv|::InstructionAddressSpec = |rv|::InstructionAddressSpec {
+        inst_kind: |rv|::KIND_LOAD_INDEXED,
+        byte_offset: 16i64,
+        byte_size: 8u64,
+        scale: 8u64,
+        mem_on_left: false,
+        form_id: 0u64,
+        contract_id: 0u64
+    };
+    let addr_ok: |rv|::AddressOperationSpec = |rv|::AddressOperationSpec {
+        op_kind: |rv|::ADDR_LOAD_INDEXED,
+        base_operand: 0u64,
+        index_operand: 1u64,
+        byte_offset: 16i64,
+        byte_size: 8u64,
+        scale: 8u64,
+        mem_on_left: false,
+        form_id: 0u64,
+        contract_id: 0u64,
+        is_ordinary_semantic: false
+    };
+    assert_true(|rv|::admits_address_operation(inst_spec, addr_ok));
+}
+
+public machine test_row_state_counts_and_integrity_roots()
+    satisfies RowValidationTests::run
+    crashes? Trap
+{
+    let states: [u64; 6] = [
+        |rv|::STATE_ENCODED,
+        |rv|::STATE_ENCODED,
+        |rv|::STATE_DEFERRED_CONTROL,
+        |rv|::STATE_UNRESOLVED_INTERNAL_CALL,
+        |rv|::STATE_UNRESOLVED_FOREIGN_CALL,
+        |rv|::STATE_UNRESOLVED_IMAGE_ADDRESS
+    ];
+    let counts: |rv|::RowStateCounts = |rv|::counts_of(@states[..]);
+    assert_true(counts.status == |rv|::STATUS_OK && counts.ordinary_encoded == 2u64 && counts.ordinary_deferred_control == 1u64 && counts.ordinary_encoded_call_templates == 2u64
+        && counts.ordinary_deferred_internal_control == 1u64 && counts.ordinary_internal_fixups == 1u64 && counts.ordinary_normalized_foreign_import_fixups == 1u64
+        && counts.ordinary_image_address_fixups == 1u64);
+
+    let roots_ok: |rv|::EncodedIntegrityRoots = |rv|::EncodedIntegrityRoots {
+        checked_encoding_matches: true,
+        encoding_machine: 10u64,
+        context_plan: 10u64,
+        encoding_frame_matches: true,
+        frame_post_alloc: 10u64,
+        frame_env: 20u64,
+        context_env: 20u64,
+        frame_phys: 30u64,
+        context_phys: 30u64,
+        frame_target: 40u64,
+        context_target: 40u64
+    };
+    assert_true(|rv|::validate_encoded_integrity(roots_ok) == |rv|::STATUS_OK);
+}
