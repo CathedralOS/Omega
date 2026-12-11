@@ -6,26 +6,72 @@ use crate::source_state::declarations::operator;
 use operator::spellings::{OperandType, operator_matches_operands_with_indexed_collection};
 use symbols::SymbolHandle;
 
+const STACK_OPERAND_CAPACITY: usize = 4;
+
+fn with_operand_types<R>(
+    operand_types: &[Option<TypeReferenceHandle>],
+    f: impl FnOnce(&[OperandType]) -> R,
+) -> R {
+    if operand_types.len() <= STACK_OPERAND_CAPACITY {
+        let mut stack = [OperandType::Unknown; STACK_OPERAND_CAPACITY];
+        for (slot, reference) in stack.iter_mut().zip(operand_types.iter().copied()) {
+            *slot = OperandType::from_reference(reference);
+        }
+        f(&stack[..operand_types.len()])
+    } else {
+        let heap = operand_types
+            .iter()
+            .copied()
+            .map(OperandType::from_reference)
+            .collect::<Vec<_>>();
+        f(&heap)
+    }
+}
+
+fn has_indexed_spelling_for_operands(
+    program: &TypedTrees,
+    spelling: OperatorSpelling,
+    operand_types: &[Option<TypeReferenceHandle>],
+    use_site: source_text::SourceSpan,
+) -> bool {
+    if !matches!(spelling, OperatorSpelling::Index | OperatorSpelling::Range) {
+        return false;
+    }
+    let candidates = resolve_spelling(program, spelling, None, use_site);
+    if candidates.is_empty() {
+        return false;
+    }
+    with_operand_types(operand_types, |operands| {
+        candidates.into_iter().any(|candidate| {
+            !super::spellings::is_sealed_collection_operator(program, candidate.operator)
+                && operator_matches_operands_with_indexed_collection(
+                    program,
+                    candidate.operator,
+                    operands,
+                    true,
+                )
+        })
+    })
+}
+
 pub fn builtin_index_read_is_spelled(
     program: &TypedTrees,
     machine_symbol: SymbolHandle,
     expression: crate::source_state::expression::ExpressionHandle,
     operand_types: &[Option<TypeReferenceHandle>],
 ) -> bool {
-    resolve_indexed_spelling_for_operands(
+    !has_indexed_spelling_for_operands(
         program,
         OperatorSpelling::Index,
         operand_types,
         program.expression_table.source_span(expression),
+    ) && super::spellings::has_builtin_spelled_expression_meaning(
+        program,
+        machine_symbol,
+        expression,
+        OperatorSpelling::Index,
+        operand_types,
     )
-    .is_empty()
-        && super::spellings::has_builtin_spelled_expression_meaning(
-            program,
-            machine_symbol,
-            expression,
-            OperatorSpelling::Index,
-            operand_types,
-        )
 }
 
 pub fn resolve_indexed_spelling_for_operands<'program>(
@@ -37,23 +83,22 @@ pub fn resolve_indexed_spelling_for_operands<'program>(
     if !matches!(spelling, OperatorSpelling::Index | OperatorSpelling::Range) {
         return Vec::new();
     }
-    let operand_types = operand_types
-        .iter()
-        .copied()
-        .map(OperandType::from_reference)
-        .collect::<Vec<_>>();
-    resolve_spelling(program, spelling, None, use_site)
-        .into_iter()
-        .filter(|candidate| {
+    let mut candidates = resolve_spelling(program, spelling, None, use_site);
+    if candidates.is_empty() {
+        return candidates;
+    }
+    with_operand_types(operand_types, |operands| {
+        candidates.retain(|candidate| {
             !super::spellings::is_sealed_collection_operator(program, candidate.operator)
                 && operator_matches_operands_with_indexed_collection(
                     program,
                     candidate.operator,
-                    &operand_types,
+                    operands,
                     true,
                 )
-        })
-        .collect()
+        });
+    });
+    candidates
 }
 
 pub(crate) fn shared_collection_elements(

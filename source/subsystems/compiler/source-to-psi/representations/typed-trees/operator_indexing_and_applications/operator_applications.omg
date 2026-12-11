@@ -1,0 +1,358 @@
+/*
+    Closed boundary operator application argument assembly and explicit
+    workstack boundary-type validation (`operator/applications.rs`).
+*/
+
+use operator_indexing.omg as ix;
+
+public const SYMBOL_KIND_OTHER: u8 = 0u8;
+public const SYMBOL_KIND_BUILTIN_TYPE: u8 = 1u8;
+public const SYMBOL_KIND_DATA: u8 = 2u8;
+
+public const PARAM_KIND_TYPE: u8 = 0u8;
+public const PARAM_KIND_CONST: u8 = 1u8;
+public const PARAM_KIND_VALUE: u8 = 2u8;
+public const PARAM_KIND_OTHER: u8 = 3u8;
+
+public const ARG_KIND_TYPE: u8 = 0u8;
+public const ARG_KIND_CONST: u8 = 1u8;
+
+public const INVALID_COUNT: u64 = 18446744073709551615u64;
+
+public data SymbolRow [copy] {
+    kind: u8;
+}
+
+public data TypeParameterRow [copy] {
+    symbol: u32;
+    kind: u8;
+    carrier_type: u32;
+}
+
+public data TypeBindingRow [copy] {
+    symbol: u32;
+    type_reference: u32;
+}
+
+public data ConstBindingRow [copy] {
+    symbol: u32;
+    value_id: u64;
+}
+
+public data ClosedOperatorApplicationArg [copy] {
+    kind: u8;
+    binder_symbol: u32;
+    type_reference: u32;
+    value_id: u64;
+}
+
+machine closed_boundary_nominal(
+    symbols: @[SymbolRow],
+    symbol: u32,
+    is_const_atom_or_int: bool
+) -> bool {
+    match is_const_atom_or_int {
+        true -> true,
+        false -> {
+            let idx: u64 = symbol as u64;
+            match symbol == |ix|::INVALID_HANDLE || idx >= symbols.length {
+                true -> false,
+                false -> {
+                    let kind: u8 = symbols[idx].kind;
+                    kind == SYMBOL_KIND_BUILTIN_TYPE || kind == SYMBOL_KIND_DATA
+                }
+            }
+        }
+    }
+}
+
+machine push_generic_args_loop(
+    generic_args: @[u32],
+    start: u64,
+    remaining: u64,
+    work: @mutable [u32],
+    top: u64
+) -> u64
+    requires top <= work.length
+    ensures result <= work.length
+    terminates by remaining
+{
+    match remaining == 0u64 || start >= generic_args.length || top == work.length {
+        true -> top,
+        false -> {
+            work[top] = generic_args[start];
+            push_generic_args_loop(generic_args, start + 1u64, remaining - 1u64, work, top + 1u64)
+        }
+    }
+}
+
+machine closed_boundary_workloop(
+    nodes: @[|ix|::TypeRefNode],
+    symbols: @[SymbolRow],
+    generic_args: @[u32],
+    work: @mutable [u32],
+    top: u64,
+    budget: u64
+) -> bool
+    requires top <= work.length
+    terminates by budget
+{
+    match top == 0u64 {
+        true -> true,
+        false ->
+            match budget == 0u64 {
+                true -> false,
+                false -> {
+                    let next_top: u64 = top - 1u64;
+                    let handle: u32 = work[next_top];
+                    let idx: u64 = handle as u64;
+                    match handle == |ix|::INVALID_HANDLE || idx >= nodes.length {
+                        true -> false,
+                        false -> {
+                            let node: |ix|::TypeRefNode = nodes[idx];
+                            match node.tag == |ix|::TAG_UNIT {
+                                true -> closed_boundary_workloop(nodes, symbols, generic_args, work, next_top, budget - 1u64),
+                                false ->
+                                    match node.tag == |ix|::TAG_NAMED {
+                                        true ->
+                                            match closed_boundary_nominal(symbols, node.symbol, node.is_const_atom_or_int) {
+                                                true -> closed_boundary_workloop(nodes, symbols, generic_args, work, next_top, budget - 1u64),
+                                                false -> false
+                                            },
+                                        false ->
+                                            match node.tag == |ix|::TAG_REFERENCE {
+                                                true ->
+                                                    match node.has_lifetime {
+                                                        true -> false,
+                                                        false -> {
+                                                            work[next_top] = node.child;
+                                                            closed_boundary_workloop(nodes, symbols, generic_args, work, top, budget - 1u64)
+                                                        }
+                                                    },
+                                                false ->
+                                                    match node.tag == |ix|::TAG_FIXED_ARRAY {
+                                                        true ->
+                                                            match node.has_closed_length {
+                                                                false -> false,
+                                                                true -> {
+                                                                    work[next_top] = node.child;
+                                                                    closed_boundary_workloop(nodes, symbols, generic_args, work, top, budget - 1u64)
+                                                                }
+                                                            },
+                                                        false ->
+                                                            match node.tag == |ix|::TAG_SLICE {
+                                                                true -> {
+                                                                    work[next_top] = node.child;
+                                                                    closed_boundary_workloop(nodes, symbols, generic_args, work, top, budget - 1u64)
+                                                                },
+                                                                false ->
+                                                                    match node.tag == |ix|::TAG_GENERIC {
+                                                                        false -> false,
+                                                                        true ->
+                                                                            match node.has_lifetime || !closed_boundary_nominal(
+                                                                                    symbols,
+                                                                                    node.symbol,
+                                                                                    node.is_const_atom_or_int
+                                                                                ) {
+                                                                                true -> false,
+                                                                                false -> {
+                                                                                    let args_len: u64 = node.args_len as u64;
+                                                                                    let args_start: u64 = node.args_start as u64;
+                                                                                    match args_len > work.length - next_top || args_start > generic_args.length
+                                                                                            || args_len > generic_args.length - args_start {
+                                                                                        true -> false,
+                                                                                        false -> {
+                                                                                            let pushed_top: u64 = push_generic_args_loop(
+                                                                                                generic_args,
+                                                                                                args_start,
+                                                                                                args_len,
+                                                                                                work,
+                                                                                                next_top
+                                                                                            );
+                                                                                            closed_boundary_workloop(
+                                                                                                nodes,
+                                                                                                symbols,
+                                                                                                generic_args,
+                                                                                                work,
+                                                                                                pushed_top,
+                                                                                                budget - 1u64
+                                                                                            )
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine closed_boundary_application_type(
+    nodes: @[|ix|::TypeRefNode],
+    symbols: @[SymbolRow],
+    generic_args: @[u32],
+    type_reference: u32,
+    work: @mutable [u32]
+) -> bool {
+    match work.length == 0u64 || type_reference == |ix|::INVALID_HANDLE {
+        true -> false,
+        false -> {
+            work[0u64] = type_reference;
+            closed_boundary_workloop(nodes, symbols, generic_args, work, 1u64, 64u64)
+        }
+    }
+}
+
+machine find_type_binding(
+    bindings: @[TypeBindingRow],
+    symbol: u32,
+    idx: u64
+) -> u32
+    requires idx <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx == bindings.length {
+        true -> |ix|::INVALID_HANDLE,
+        false -> {
+            let row: TypeBindingRow = bindings[idx];
+            match row.symbol == symbol {
+                true -> row.type_reference,
+                false -> find_type_binding(bindings, symbol, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine find_const_binding_index(
+    bindings: @[ConstBindingRow],
+    symbol: u32,
+    idx: u64
+) -> u64
+    requires idx <= bindings.length
+    ensures result <= bindings.length
+    terminates by bindings.length - idx
+{
+    match idx == bindings.length {
+        true -> bindings.length,
+        false ->
+            match bindings[idx].symbol == symbol {
+                true -> idx,
+                false -> find_const_binding_index(bindings, symbol, idx + 1u64)
+            }
+    }
+}
+
+public machine parameters_are_closed_call_kinds(
+    params: @[TypeParameterRow],
+    idx: u64
+) -> bool
+    requires idx <= params.length
+    terminates by params.length - idx
+{
+    match idx == params.length {
+        true -> true,
+        false -> {
+            let kind: u8 = params[idx].kind;
+            match kind == PARAM_KIND_TYPE || kind == PARAM_KIND_CONST {
+                false -> false,
+                true -> parameters_are_closed_call_kinds(params, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine closed_operand_arguments_loop(
+    nodes: @[|ix|::TypeRefNode],
+    symbols: @[SymbolRow],
+    generic_args: @[u32],
+    params: @[TypeParameterRow],
+    type_bindings: @[TypeBindingRow],
+    const_bindings: @[ConstBindingRow],
+    idx: u64,
+    work: @mutable [u32],
+    out: @mutable [ClosedOperatorApplicationArg]
+) -> u64
+    requires idx <= params.length
+    requires params.length <= out.length
+    terminates by params.length - idx
+{
+    match idx == params.length {
+        true -> params.length,
+        false -> {
+            let param: TypeParameterRow = params[idx];
+            match param.kind == PARAM_KIND_TYPE {
+                true -> {
+                    let bound: u32 = find_type_binding(type_bindings, param.symbol, 0u64);
+                    match bound == |ix|::INVALID_HANDLE || !closed_boundary_application_type(nodes, symbols, generic_args, bound, work) {
+                        true -> INVALID_COUNT,
+                        false -> {
+                            out[idx] = ClosedOperatorApplicationArg {
+                                kind: ARG_KIND_TYPE,
+                                binder_symbol: param.symbol,
+                                type_reference: bound,
+                                value_id: 0u64
+                            };
+                            closed_operand_arguments_loop(nodes, symbols, generic_args, params, type_bindings, const_bindings, idx + 1u64, work, out)
+                        }
+                    }
+                },
+                false ->
+                    match param.kind == PARAM_KIND_CONST || param.kind == PARAM_KIND_VALUE {
+                        false -> INVALID_COUNT,
+                        true ->
+                            match closed_boundary_application_type(nodes, symbols, generic_args, param.carrier_type, work) {
+                                false -> INVALID_COUNT,
+                                true -> {
+                                    let cidx: u64 = find_const_binding_index(const_bindings, param.symbol, 0u64);
+                                    match cidx == const_bindings.length {
+                                        true -> INVALID_COUNT,
+                                        false -> {
+                                            out[idx] = ClosedOperatorApplicationArg {
+                                                kind: ARG_KIND_CONST,
+                                                binder_symbol: param.symbol,
+                                                type_reference: param.carrier_type,
+                                                value_id: const_bindings[cidx].value_id
+                                            };
+                                            closed_operand_arguments_loop(
+                                                nodes,
+                                                symbols,
+                                                generic_args,
+                                                params,
+                                                type_bindings,
+                                                const_bindings,
+                                                idx + 1u64,
+                                                work,
+                                                out
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine closed_operand_arguments(
+    nodes: @[|ix|::TypeRefNode],
+    symbols: @[SymbolRow],
+    generic_args: @[u32],
+    params: @[TypeParameterRow],
+    type_bindings: @[TypeBindingRow],
+    const_bindings: @[ConstBindingRow],
+    work: @mutable [u32],
+    out: @mutable [ClosedOperatorApplicationArg]
+) -> u64 {
+    match params.length > out.length {
+        true -> INVALID_COUNT,
+        false -> closed_operand_arguments_loop(nodes, symbols, generic_args, params, type_bindings, const_bindings, 0u64, work, out)
+    }
+}
