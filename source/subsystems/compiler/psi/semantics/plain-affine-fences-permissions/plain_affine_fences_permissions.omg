@@ -1,0 +1,577 @@
+// Plain-affine restoration-window call fences and type permission / disposition checks.
+// Mirrors source-rust/subsystems/compiler/psi/semantics/src/storage/plain_affine/{fences.rs, permissions.rs}.
+
+public const FENCE_NONE: u64 = 0u64;
+public const FENCE_CALLBACK: u64 = 1u64;
+public const FENCE_SERVICE_REACH: u64 = 2u64;
+public const FENCE_UNKNOWN_ACCESS: u64 = 3u64;
+public const FENCE_SUSPENSION: u64 = 4u64;
+
+public const ACCESS_OWNED: u64 = 0u64;
+public const ACCESS_SHARED_BORROW: u64 = 1u64;
+public const ACCESS_MUTABLE_BORROW: u64 = 2u64;
+
+public const MULT_UNRESTRICTED: u64 = 0u64;
+public const MULT_AFFINE: u64 = 1u64;
+public const MULT_LINEAR: u64 = 2u64;
+
+public const SHAPE_PLAIN_SCALAR: u64 = 0u64;
+public const SHAPE_CALLABLE_SCALAR: u64 = 1u64;
+public const SHAPE_OPAQUE_OR_PARAM: u64 = 2u64;
+public const SHAPE_SHARED_REF: u64 = 3u64;
+public const SHAPE_MUT_REF_OR_VIEW: u64 = 4u64;
+public const SHAPE_FIXED_ARRAY: u64 = 5u64;
+public const SHAPE_RECORD_SUM_MIXED: u64 = 6u64;
+public const SHAPE_BYTE_OR_ATOMIC: u64 = 7u64;
+
+public data BoundaryContractRow [copy] {
+    has_checked_and_envelope: bool;
+    has_invocations_or_sync_entries: bool;
+    has_service_reach: bool;
+    may_suspend: bool;
+}
+
+public data BodylessContractRow [copy] {
+    synchronous_entries_open_or_nonempty: bool;
+    has_callable_scalar_formal: bool;
+    has_callable_structural_formal: bool;
+    service_reach_open_or_nonempty: bool;
+    suspension_open_or_may_suspend: bool;
+}
+
+public data CallEdgeRow [copy] {
+    caller: u64;
+    callee: u64;
+}
+
+public data TypePermNodeRow [copy] {
+    shape_kind: u64;
+    multiplicity: u64;
+    is_copyable: bool;
+    owns_linear_claim: bool;
+    no_code_affine_cleanup: bool;
+    descriptor_cleanup: bool;
+    has_nominal_cleanup: bool;
+    nominal_cleanup_valid: bool;
+    is_type_parameter: bool;
+    fixed_array_literal_len: bool;
+    // For Reference / View / FixedArray: child type slot.
+    child_slot: u64;
+    // For Record / Sum / Mixed: range of field edges.
+    field_start: u64;
+    field_len: u64;
+}
+
+public data TypePermFieldRow [copy] {
+    is_erased: bool;
+    is_callable_scalar: bool;
+    has_structural_child: bool;
+    child_slot: u64;
+}
+
+// --- Call fences (fences.rs) ---
+
+public machine judge_boundary_requirement(
+    row: BoundaryContractRow
+) -> u64 {
+    match row.has_checked_and_envelope {
+        false -> FENCE_UNKNOWN_ACCESS,
+        true ->
+            match row.has_invocations_or_sync_entries {
+                true -> FENCE_CALLBACK,
+                false ->
+                    match row.has_service_reach {
+                        true -> FENCE_SERVICE_REACH,
+                        false ->
+                            match row.may_suspend {
+                                true -> FENCE_SUSPENSION,
+                                false -> FENCE_NONE
+                            }
+                    }
+            }
+    }
+}
+
+public machine judge_bodyless_machine(
+    row: BodylessContractRow
+) -> u64 {
+    match row.synchronous_entries_open_or_nonempty || row.has_callable_scalar_formal || row.has_callable_structural_formal {
+        true -> FENCE_CALLBACK,
+        false ->
+            match row.service_reach_open_or_nonempty {
+                true -> FENCE_SERVICE_REACH,
+                false ->
+                    match row.suspension_open_or_may_suspend {
+                        true -> FENCE_SUSPENSION,
+                        false -> FENCE_NONE
+                    }
+            }
+    }
+}
+
+machine clear_bool_loop(
+    buf: @mutable [bool],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = false;
+            clear_bool_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+machine clear_u64_loop(
+    buf: @mutable [u64],
+    idx: u64
+)
+    requires idx <= buf.length
+    terminates by buf.length - idx
+{
+    match idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = 0u64;
+            clear_u64_loop(buf, idx + 1u64)
+        }
+    }
+}
+
+data PushFieldsResult [copy] {
+    found_callable: bool;
+    stack_len: u64;
+}
+
+machine scan_callable_fields_loop(
+    fields: @[TypePermFieldRow],
+    idx: u64,
+    end: u64,
+    pending: @mutable [u64],
+    stack_len: u64
+) -> PushFieldsResult
+    requires idx <= end && end <= fields.length && stack_len <= pending.length
+    ensures result.stack_len <= pending.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> PushFieldsResult { found_callable: false, stack_len: stack_len },
+        true -> {
+            let f: TypePermFieldRow = fields[idx];
+            match f.is_callable_scalar {
+                true -> PushFieldsResult { found_callable: true, stack_len: stack_len },
+                false ->
+                    match f.has_structural_child && stack_len < pending.length {
+                        true -> {
+                            pending[stack_len] = f.child_slot;
+                            scan_callable_fields_loop(fields, idx + 1u64, end, pending, stack_len + 1u64)
+                        },
+                        false -> scan_callable_fields_loop(fields, idx + 1u64, end, pending, stack_len)
+                    }
+            }
+        }
+    }
+}
+
+machine callable_formal_dfs_loop(
+    nodes: @[TypePermNodeRow],
+    fields: @[TypePermFieldRow],
+    visited: @mutable [bool],
+    pending: @mutable [u64],
+    stack_len: u64,
+    fuel: u64
+) -> bool
+    requires stack_len <= pending.length
+    terminates by fuel
+{
+    match stack_len == 0u64 {
+        true -> false,
+        false ->
+            match fuel == 0u64 {
+                true -> true,
+                false -> {
+                    let top: u64 = stack_len - 1u64;
+                    let cur: u64 = pending[top];
+                    match cur < nodes.length && cur < visited.length {
+                        false -> true,
+                        true ->
+                            match visited[cur] {
+                                true -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, fuel - 1u64),
+                                false -> {
+                                    visited[cur] = true;
+                                    let node: TypePermNodeRow = nodes[cur];
+                                    match node.shape_kind {
+                                        0u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, fuel - 1u64),
+                                        1u64 -> true,
+                                        2u64 -> true,
+                                        7u64 -> callable_formal_dfs_loop(nodes, fields, visited, pending, top, fuel - 1u64),
+                                        6u64 ->
+                                            match node.field_start <= fields.length && node.field_len <= fields.length - node.field_start {
+                                                false -> true,
+                                                true -> {
+                                                    let scan: PushFieldsResult = scan_callable_fields_loop(
+                                                        fields,
+                                                        node.field_start,
+                                                        node.field_start + node.field_len,
+                                                        pending,
+                                                        top
+                                                    );
+                                                    match scan.found_callable {
+                                                        true -> true,
+                                                        false -> callable_formal_dfs_loop(nodes, fields, visited, pending, scan.stack_len, fuel - 1u64)
+                                                    }
+                                                }
+                                            },
+                                        _ -> {
+                                            pending[top] = node.child_slot;
+                                            callable_formal_dfs_loop(nodes, fields, visited, pending, stack_len, fuel - 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine seed_formals_loop(
+    formal_types: @[u64],
+    idx: u64,
+    pending: @mutable [u64],
+    stack_len: u64
+) -> u64
+    requires idx <= formal_types.length && stack_len <= pending.length
+    ensures result <= pending.length
+    terminates by formal_types.length - idx
+{
+    match idx < formal_types.length && stack_len < pending.length {
+        false -> stack_len,
+        true -> {
+            pending[stack_len] = formal_types[idx];
+            seed_formals_loop(formal_types, idx + 1u64, pending, stack_len + 1u64)
+        }
+    }
+}
+
+public machine any_structural_formal_may_hold_callable(
+    nodes: @[TypePermNodeRow],
+    fields: @[TypePermFieldRow],
+    formal_types: @[u64],
+    visited: @mutable [bool],
+    pending: @mutable [u64],
+    fuel: u64
+) -> bool {
+    match formal_types.length == 0u64 {
+        true -> false,
+        false -> {
+            clear_bool_loop(visited, 0u64);
+            let seeded: u64 = seed_formals_loop(formal_types, 0u64, pending, 0u64);
+            callable_formal_dfs_loop(nodes, fields, visited, pending, seeded, fuel)
+        }
+    }
+}
+
+machine seed_fenced_machines_loop(
+    local_fences: @[u64],
+    idx: u64,
+    fences_out: @mutable [u64],
+    pending: @mutable [u64],
+    stack_len: u64
+) -> u64
+    requires idx <= local_fences.length && stack_len <= pending.length
+    ensures result <= pending.length
+    terminates by local_fences.length - idx
+{
+    match idx < local_fences.length && idx < fences_out.length {
+        false -> stack_len,
+        true -> {
+            let f: u64 = local_fences[idx];
+            fences_out[idx] = f;
+            match f != FENCE_NONE && stack_len < pending.length {
+                true -> {
+                    pending[stack_len] = idx;
+                    seed_fenced_machines_loop(local_fences, idx + 1u64, fences_out, pending, stack_len + 1u64)
+                },
+                false -> seed_fenced_machines_loop(local_fences, idx + 1u64, fences_out, pending, stack_len)
+            }
+        }
+    }
+}
+
+machine spread_fence_to_callers_loop(
+    edges: @[CallEdgeRow],
+    idx: u64,
+    callee: u64,
+    fence: u64,
+    fences_out: @mutable [u64],
+    pending: @mutable [u64],
+    stack_len: u64
+) -> u64
+    requires idx <= edges.length && stack_len <= pending.length
+    ensures result <= pending.length
+    terminates by edges.length - idx
+{
+    match idx < edges.length {
+        false -> stack_len,
+        true -> {
+            let e: CallEdgeRow = edges[idx];
+            match e.callee == callee && e.caller < fences_out.length && fences_out[e.caller] == FENCE_NONE {
+                false -> spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len),
+                true -> {
+                    fences_out[e.caller] = fence;
+                    match stack_len < pending.length {
+                        true -> {
+                            pending[stack_len] = e.caller;
+                            spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len + 1u64)
+                        },
+                        false -> spread_fence_to_callers_loop(edges, idx + 1u64, callee, fence, fences_out, pending, stack_len)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine propagate_fences_worklist_loop(
+    edges: @[CallEdgeRow],
+    fences_out: @mutable [u64],
+    pending: @mutable [u64],
+    stack_len: u64,
+    fuel: u64
+)
+    requires stack_len <= pending.length
+    terminates by fuel
+{
+    match stack_len == 0u64 || fuel == 0u64 {
+        true -> {
+        },
+        false -> {
+            let top: u64 = stack_len - 1u64;
+            let callee: u64 = pending[top];
+            match callee < fences_out.length {
+                false -> {
+                },
+                true -> {
+                    let fence: u64 = fences_out[callee];
+                    let next_len: u64 = spread_fence_to_callers_loop(edges, 0u64, callee, fence, fences_out, pending, top);
+                    propagate_fences_worklist_loop(edges, fences_out, pending, next_len, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine propagate_machine_fences(
+    local_fences: @[u64],
+    edges: @[CallEdgeRow],
+    fences_out: @mutable [u64],
+    pending: @mutable [u64],
+    fuel: u64
+) {
+    clear_u64_loop(fences_out, 0u64);
+    let seeded: u64 = seed_fenced_machines_loop(local_fences, 0u64, fences_out, pending, 0u64);
+    match seeded == 0u64 || edges.length == 0u64 {
+        true -> {
+        },
+        false -> propagate_fences_worklist_loop(edges, fences_out, pending, seeded, fuel)
+    }
+}
+
+// --- Permissions & disposition (permissions.rs) ---
+
+public machine declared_multiplicity(
+    type_multiplicity: u64,
+    access: u64
+) -> u64 {
+    match access != ACCESS_OWNED {
+        true -> MULT_UNRESTRICTED,
+        false -> type_multiplicity
+    }
+}
+
+public machine required_parameter_is_affine(
+    is_block_parameter: bool,
+    access: u64,
+    multiplicity: u64,
+    is_copyable: bool,
+    shape_kind: u64
+) -> bool {
+    is_block_parameter && access == ACCESS_OWNED && multiplicity == MULT_AFFINE && is_copyable && shape_kind == SHAPE_SHARED_REF
+}
+
+machine parent_perm_violates_child(
+    parent: TypePermNodeRow,
+    child: TypePermNodeRow
+) -> bool {
+    (parent.is_copyable && !child.is_copyable) || (parent.no_code_affine_cleanup && (!child.no_code_affine_cleanup || child.multiplicity == MULT_LINEAR))
+        || (parent.descriptor_cleanup && !child.descriptor_cleanup)
+}
+
+machine validate_field_perms_loop(
+    nodes: @[TypePermNodeRow],
+    fields: @[TypePermFieldRow],
+    parent: TypePermNodeRow,
+    idx: u64,
+    end: u64
+) -> bool
+    requires idx <= end && end <= fields.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> true,
+        true -> {
+            let f: TypePermFieldRow = fields[idx];
+            match f.has_structural_child {
+                false -> validate_field_perms_loop(nodes, fields, parent, idx + 1u64, end),
+                true ->
+                    match f.child_slot < nodes.length {
+                        false -> false,
+                        true ->
+                            match parent_perm_violates_child(parent, nodes[f.child_slot]) {
+                                true -> false,
+                                false -> validate_field_perms_loop(nodes, fields, parent, idx + 1u64, end)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine validate_type_perms_loop(
+    nodes: @[TypePermNodeRow],
+    fields: @[TypePermFieldRow],
+    idx: u64
+) -> bool
+    requires idx <= nodes.length
+    terminates by nodes.length - idx
+{
+    match idx < nodes.length {
+        false -> true,
+        true -> {
+            let node: TypePermNodeRow = nodes[idx];
+            let ok: bool = match node.shape_kind == SHAPE_FIXED_ARRAY {
+                true ->
+                    match node.child_slot < nodes.length {
+                        false -> false,
+                        true -> !parent_perm_violates_child(node, nodes[node.child_slot])
+                    },
+                false ->
+                    match node.shape_kind == SHAPE_RECORD_SUM_MIXED {
+                        false -> true,
+                        true ->
+                            match node.field_start <= fields.length && node.field_len <= fields.length - node.field_start {
+                                false -> false,
+                                true -> validate_field_perms_loop(nodes, fields, node, node.field_start, node.field_start + node.field_len)
+                            }
+                    }
+            };
+            match ok {
+                false -> false,
+                true -> validate_type_perms_loop(nodes, fields, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_type_permissions(
+    nodes: @[TypePermNodeRow],
+    fields: @[TypePermFieldRow]
+) -> bool {
+    validate_type_perms_loop(nodes, fields, 0u64)
+}
+
+// Disposition status: 0 = uncomputed, 1 = false, 2 = true.
+machine eval_record_disposition_loop(
+    nodes: @[TypePermNodeRow],
+    fields: @[TypePermFieldRow],
+    disp_rows: @[u64],
+    idx: u64,
+    end: u64,
+    nontrivial: bool
+) -> bool
+    requires idx <= end && end <= fields.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> nontrivial,
+        true -> {
+            let f: TypePermFieldRow = fields[idx];
+            match f.is_erased {
+                true -> false,
+                false ->
+                    match f.has_structural_child {
+                        false -> eval_record_disposition_loop(nodes, fields, disp_rows, idx + 1u64, end, nontrivial),
+                        true ->
+                            match f.child_slot < nodes.length && f.child_slot < disp_rows.length {
+                                false -> false,
+                                true -> {
+                                    let child: TypePermNodeRow = nodes[f.child_slot];
+                                    let child_nontrivial: bool = child.has_nominal_cleanup || !child.no_code_affine_cleanup || !child.descriptor_cleanup;
+                                    match disp_rows[f.child_slot] == 2u64 {
+                                        false -> false,
+                                        true -> eval_record_disposition_loop(nodes, fields, disp_rows, idx + 1u64, end, nontrivial || child_nontrivial)
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Assumes nodes are ordered bottom-up (children before parents) or computes in pass order for DAGs.
+public machine evaluate_node_disposition(
+    nodes: @[TypePermNodeRow],
+    fields: @[TypePermFieldRow],
+    disp_rows: @[u64],
+    slot: u64
+) -> bool {
+    match slot < nodes.length {
+        false -> false,
+        true -> {
+            let d: TypePermNodeRow = nodes[slot];
+            match d.is_copyable && d.has_nominal_cleanup {
+                true -> false,
+                false ->
+                    match d.has_nominal_cleanup {
+                        true -> d.nominal_cleanup_valid,
+                        false ->
+                            match !d.owns_linear_claim && d.shape_kind == SHAPE_FIXED_ARRAY && d.fixed_array_literal_len {
+                                true -> d.child_slot < disp_rows.length && disp_rows[d.child_slot] == 2u64,
+                                false ->
+                                    match d.multiplicity == MULT_LINEAR || d.owns_linear_claim {
+                                        true -> false,
+                                        false ->
+                                            match d.is_type_parameter {
+                                                true -> true,
+                                                false ->
+                                                    match d.no_code_affine_cleanup && d.descriptor_cleanup {
+                                                        true -> true,
+                                                        false ->
+                                                            match d.shape_kind == SHAPE_RECORD_SUM_MIXED && d.field_start <= fields.length && d.field_len <= fields.length - d.field_start {
+                                                                false -> false,
+                                                                true ->
+                                                                    eval_record_disposition_loop(
+                                                                        nodes,
+                                                                        fields,
+                                                                        disp_rows,
+                                                                        d.field_start,
+                                                                        d.field_start + d.field_len,
+                                                                        false
+                                                                    )
+                                                            }
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
