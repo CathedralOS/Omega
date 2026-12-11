@@ -1,0 +1,457 @@
+// Verification suite for Native Stage 03 runtime split (`admission`, `rewrite`,
+// and `before_use`).
+
+use admission.omg as ad;
+use rewrite_and_before_use.omg as rw;
+
+public trait Stage03RuntimeSplitTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// Test 1: Post-def split admission validates scalar/float copy rows and rejects structural/address values.
+public machine test_def_split_admission_payload_and_structural_rejection()
+    satisfies Stage03RuntimeSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
+        available: true,
+        valid_use_def_pair: true,
+        use_class: 1u64,
+        def_class: 1u64,
+        clean_operands: true,
+        clean_effects: true
+    };
+    let copy_f64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
+        available: true,
+        valid_use_def_pair: true,
+        use_class: 2u64,
+        def_class: 2u64,
+        clean_operands: true,
+        clean_effects: true
+    };
+    let float_victim: |ad|::VictimSpec = |ad|::VictimSpec {
+        vreg: 4u64,
+        origin_is_instr_result: true,
+        source_value: 10u64,
+        scalar_kind: |ad|::SCALAR_FLOAT,
+        int_bits: 64u64,
+        int_is_address: false,
+        reg_class: 2u64,
+        has_entry_fixed_view: false,
+        valid_def_site: true,
+        has_fixed_def: true
+    };
+    let operands: [|ad|::SplitOperandRow; 2] = [
+        |ad|::SplitOperandRow {
+            block_idx: 0u64,
+            instr_idx: 1u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_DEF,
+            has_fixed_view: true,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 2u64
+        },
+        |ad|::SplitOperandRow {
+            block_idx: 1u64,
+            instr_idx: 0u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 2u64
+        }
+    ];
+    let edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 1u64, argument_vreg: 4u64, parameter_vreg: 9u64, semantic_value: 10u64, semantic_scalar_kind: |ad|::SCALAR_FLOAT }];
+    let no_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 0u64, vreg: 99u64 }];
+    // 2x2 dominance matrix: block 0 dominates 0 and 1; block 1 dominates 1.
+    let dom: [bool; 4] = [true, true, false, true];
+    mutable use_blocks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let ok: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+        float_victim,
+        copy_i64,
+        copy_f64,
+        @operands[..],
+        @edges[..],
+        @no_refs[..],
+        2u64,
+        @dom[..],
+        8u64,
+        20u64,
+        15u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(ok.status == |ad|::SPLIT_OK && ok.copy_kind == |ad|::COPY_FLOAT64 && ok.use_count == 2u64 && ok.use_blocks_len == 1u64 && use_blocks[0u64] == 1u64);
+
+    // Structural reference to victim fails closed with ERR_UNSUPPORTED_USE.
+    let hit_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 1u64, vreg: 4u64 }];
+    let struct_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+        float_victim,
+        copy_i64,
+        copy_f64,
+        @operands[..],
+        @edges[..],
+        @hit_refs[..],
+        2u64,
+        @dom[..],
+        8u64,
+        20u64,
+        15u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(struct_bad.status == |ad|::ERR_UNSUPPORTED_USE);
+
+    // Address integer payload is rejected with ERR_UNSUPPORTED_VALUE.
+    let addr_victim: |ad|::VictimSpec = |ad|::VictimSpec {
+        vreg: 4u64,
+        origin_is_instr_result: true,
+        source_value: 10u64,
+        scalar_kind: |ad|::SCALAR_INT,
+        int_bits: 64u64,
+        int_is_address: true,
+        reg_class: 1u64,
+        has_entry_fixed_view: false,
+        valid_def_site: true,
+        has_fixed_def: true
+    };
+    let addr_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+        addr_victim,
+        copy_i64,
+        copy_f64,
+        @operands[..],
+        @edges[..],
+        @no_refs[..],
+        2u64,
+        @dom[..],
+        8u64,
+        20u64,
+        15u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(addr_bad.status == |ad|::ERR_UNSUPPORTED_VALUE);
+}
+
+// Test 2: Dominance check and edge-parameter rejection enforce split soundness.
+public machine test_def_split_dominance_and_edge_parameter_rejection()
+    satisfies Stage03RuntimeSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
+        available: true,
+        valid_use_def_pair: true,
+        use_class: 1u64,
+        def_class: 1u64,
+        clean_operands: true,
+        clean_effects: true
+    };
+    let victim: |ad|::VictimSpec = |ad|::VictimSpec {
+        vreg: 3u64,
+        origin_is_instr_result: true,
+        source_value: 7u64,
+        scalar_kind: |ad|::SCALAR_INT,
+        int_bits: 64u64,
+        int_is_address: false,
+        reg_class: 1u64,
+        has_entry_fixed_view: false,
+        valid_def_site: true,
+        has_fixed_def: true
+    };
+    let operands: [|ad|::SplitOperandRow; 2] = [
+        |ad|::SplitOperandRow {
+            block_idx: 1u64,
+            instr_idx: 0u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 3u64,
+            access: |ad|::ACCESS_DEF,
+            has_fixed_view: true,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        },
+        |ad|::SplitOperandRow {
+            block_idx: 0u64,
+            instr_idx: 0u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 3u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        }
+    ];
+    let no_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 0u64, argument_vreg: 99u64, parameter_vreg: 98u64, semantic_value: 0u64, semantic_scalar_kind: 0u64 }];
+    let no_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 0u64, vreg: 99u64 }];
+    // Block 1 does NOT dominate block 0 -> ERR_UNSUPPORTED_USE!
+    let dom: [bool; 4] = [true, true, false, true];
+    mutable use_blocks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+
+    let undom: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+        victim,
+        copy_i64,
+        copy_i64,
+        @operands[..],
+        @no_edges[..],
+        @no_refs[..],
+        2u64,
+        @dom[..],
+        8u64,
+        10u64,
+        11u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(undom.status == |ad|::ERR_UNSUPPORTED_USE);
+
+    // Edge binding naming victim as destination `parameter_vreg` -> ERR_UNSUPPORTED_USE!
+    let bad_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 1u64, argument_vreg: 1u64, parameter_vreg: 3u64, semantic_value: 7u64, semantic_scalar_kind: |ad|::SCALAR_INT }];
+    let dom_all: [bool; 4] = [true, true, true, true];
+    let param_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
+        victim,
+        copy_i64,
+        copy_i64,
+        @operands[..],
+        @bad_edges[..],
+        @no_refs[..],
+        2u64,
+        @dom_all[..],
+        8u64,
+        10u64,
+        11u64,
+        @mutable use_blocks[..]
+    );
+    assert_true(param_bad.status == |ad|::ERR_UNSUPPORTED_USE);
+}
+
+// Test 3: Post-def rewrite updates dominated uses & edge bindings and shifts only settlements > def_idx.
+public machine test_def_split_rewrite_and_settlement_shift()
+    satisfies Stage03RuntimeSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    let admitted: |ad|::SplitAdmissionResult = |ad|::SplitAdmissionResult {
+        status: |ad|::SPLIT_OK,
+        copy_kind: |ad|::COPY_I64,
+        def_block_idx: 0u64,
+        def_instr_idx: 1u64,
+        use_count: 3u64,
+        use_blocks_len: 2u64,
+        fresh_instr_id: 20u64,
+        fresh_vreg_id: 15u64
+    };
+    let use_blocks: [u64; 2] = [0u64, 1u64];
+    mutable operands: [|ad|::SplitOperandRow; 3] = [
+        // Def at (0, 1) -> MUST STAY vreg 4!
+        |ad|::SplitOperandRow {
+            block_idx: 0u64,
+            instr_idx: 1u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_DEF,
+            has_fixed_view: true,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        },
+        // Use in def block at (0, 3) -> rewritten to 15
+        |ad|::SplitOperandRow {
+            block_idx: 0u64,
+            instr_idx: 3u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        },
+        // Terminator use in block 1 -> rewritten to 15
+        |ad|::SplitOperandRow {
+            block_idx: 1u64,
+            instr_idx: 0u64,
+            is_terminator: true,
+            operand_slot: 0u64,
+            vreg: 4u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: false,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        }
+    ];
+    mutable edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 1u64, argument_vreg: 4u64, parameter_vreg: 9u64, semantic_value: 10u64, semantic_scalar_kind: |ad|::SCALAR_INT }];
+    mutable settlements: [|rw|::SettlementRow; 3] = [
+        // At def_idx (1) -> NOT shifted (strict > 1)
+        |rw|::SettlementRow { block_idx: 0u64, instruction_index: 1u64 },
+        // After def_idx (2) -> shifted to 3
+        |rw|::SettlementRow { block_idx: 0u64, instruction_index: 2u64 },
+        // Other block (1) -> untouched
+        |rw|::SettlementRow { block_idx: 1u64, instruction_index: 2u64 }
+    ];
+
+    let summary: |rw|::RewriteSummary = |rw|::apply_def_split_rewrite(
+        admitted,
+        4u64,
+        @use_blocks[..],
+        @mutable operands[..],
+        @mutable edges[..],
+        @mutable settlements[..]
+    );
+    assert_true(summary.rewritten_operands == 2u64 && summary.rewritten_edges == 1u64 && summary.copy_insert_index == 2u64 && summary.shifted_settlements == 1u64);
+    assert_true(operands[0u64].vreg == 4u64 && operands[1u64].vreg == 15u64 && operands[2u64].vreg == 15u64);
+    assert_true(edges[0u64].argument_vreg == 15u64);
+    assert_true(settlements[0u64].instruction_index == 1u64 && settlements[1u64].instruction_index == 3u64 && settlements[2u64].instruction_index == 2u64);
+}
+
+// Test 4: Before-fixed-use split rebinds single use, shifts settlements >= insertion, and rejects tied operands.
+public machine test_before_fixed_use_split_and_tied_rejection()
+    satisfies Stage03RuntimeSplitTests::run
+    crashes? Trap
+    terminates?
+{
+    let copy_i64: |ad|::CopyRowSpec = |ad|::CopyRowSpec {
+        available: true,
+        valid_use_def_pair: true,
+        use_class: 1u64,
+        def_class: 1u64,
+        clean_operands: true,
+        clean_effects: true
+    };
+    let victim: |ad|::VictimSpec = |ad|::VictimSpec {
+        vreg: 5u64,
+        origin_is_instr_result: true,
+        source_value: 12u64,
+        scalar_kind: |ad|::SCALAR_INT,
+        int_bits: 64u64,
+        int_is_address: false,
+        reg_class: 1u64,
+        has_entry_fixed_view: false,
+        valid_def_site: true,
+        has_fixed_def: false
+    };
+    let block_ok: [bool; 2] = [false, true];
+    mutable operands: [|ad|::SplitOperandRow; 2] = [
+        // Block 0 is non-source/non-op -> skipped!
+        |ad|::SplitOperandRow {
+            block_idx: 0u64,
+            instr_idx: 1u64,
+            is_terminator: false,
+            operand_slot: 0u64,
+            vreg: 5u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: true,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        },
+        // Block 1 instr 2 slot 1 -> chosen!
+        |ad|::SplitOperandRow {
+            block_idx: 1u64,
+            instr_idx: 2u64,
+            is_terminator: false,
+            operand_slot: 1u64,
+            vreg: 5u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: true,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        }
+    ];
+    mutable settlements: [|rw|::SettlementRow; 2] = [
+        |rw|::SettlementRow { block_idx: 1u64, instruction_index: 1u64 },
+        // At insertion index 2 -> shifted to 3 (>= 2)!
+        |rw|::SettlementRow { block_idx: 1u64, instruction_index: 2u64 }
+    ];
+    let res: |rw|::BeforeUseResult = |rw|::split_before_fixed_use(
+        victim,
+        copy_i64,
+        copy_i64,
+        @block_ok[..],
+        @mutable operands[..],
+        @mutable settlements[..],
+        30u64,
+        21u64
+    );
+    assert_true(res.status == |ad|::SPLIT_OK && res.block_idx == 1u64 && res.instruction_idx == 2u64 && res.shifted_settlements == 1u64);
+    assert_true(operands[0u64].vreg == 5u64 && operands[1u64].vreg == 21u64);
+    assert_true(settlements[0u64].instruction_index == 1u64 && settlements[1u64].instruction_index == 3u64);
+
+    // Instruction with another operand tied to slot 1 refuses with ERR_UNSUPPORTED_USE!
+    mutable tied_ops: [|ad|::SplitOperandRow; 2] = [
+        |ad|::SplitOperandRow {
+            block_idx: 1u64,
+            instr_idx: 2u64,
+            is_terminator: false,
+            operand_slot: 1u64,
+            vreg: 5u64,
+            access: |ad|::ACCESS_USE,
+            has_fixed_view: true,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false,
+            reg_class: 1u64
+        },
+        |ad|::SplitOperandRow {
+            block_idx: 1u64,
+            instr_idx: 2u64,
+            is_terminator: false,
+            operand_slot: 2u64,
+            vreg: 8u64,
+            access: |ad|::ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: true,
+            tied_to_slot: 1u64,
+            early_clobber: false,
+            reg_class: 1u64
+        }
+    ];
+    let tied_res: |rw|::BeforeUseResult = |rw|::split_before_fixed_use(
+        victim,
+        copy_i64,
+        copy_i64,
+        @block_ok[..],
+        @mutable tied_ops[..],
+        @mutable settlements[..],
+        31u64,
+        22u64
+    );
+    assert_true(tied_res.status == |ad|::ERR_UNSUPPORTED_USE);
+}

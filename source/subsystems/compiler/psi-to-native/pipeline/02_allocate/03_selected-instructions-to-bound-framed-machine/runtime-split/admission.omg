@@ -1,0 +1,426 @@
+// Native Stage 03 runtime split admission: scalar/float copy-row verification,
+// fixed-definition checks, use/edge/structural scanning, and dominance checks.
+//
+// 1:1 port of source-rust/.../03_selected-instructions-to-bound-framed-machine/
+// src/allocation/recovery/runtime_spill_and_split/runtime_split/admission.rs.
+
+public const SPLIT_OK: u64 = 0u64;
+public const ERR_UNSUPPORTED_VALUE: u64 = 1u64;
+public const ERR_UNSUPPORTED_USE: u64 = 2u64;
+public const ERR_BUDGET_EXCEEDED: u64 = 3u64;
+
+public const SCALAR_INT: u64 = 0u64;
+public const SCALAR_BOOL: u64 = 1u64;
+public const SCALAR_CALLABLE: u64 = 2u64;
+public const SCALAR_FLOAT: u64 = 3u64;
+
+public const ACCESS_USE: u64 = 0u64;
+public const ACCESS_DEF: u64 = 1u64;
+public const ACCESS_USE_DEF: u64 = 2u64;
+
+public const COPY_I64: u64 = 1u64;
+public const COPY_FLOAT64: u64 = 2u64;
+
+public const U64_MAX: u64 = 18446744073709551615u64;
+
+public data CopyRowSpec [copy] {
+    available: bool;
+    valid_use_def_pair: bool;
+    use_class: u64;
+    def_class: u64;
+    clean_operands: bool;
+    clean_effects: bool;
+}
+
+public data VictimSpec [copy] {
+    vreg: u64;
+    origin_is_instr_result: bool;
+    source_value: u64;
+    scalar_kind: u64;
+    int_bits: u64;
+    int_is_address: bool;
+    reg_class: u64;
+    has_entry_fixed_view: bool;
+    valid_def_site: bool;
+    has_fixed_def: bool;
+}
+
+public data SplitOperandRow [copy] {
+    block_idx: u64;
+    instr_idx: u64;
+    is_terminator: bool;
+    operand_slot: u64;
+    vreg: u64;
+    access: u64;
+    has_fixed_view: bool;
+    has_tied_to: bool;
+    tied_to_slot: u64;
+    early_clobber: bool;
+    reg_class: u64;
+}
+
+public data EdgeBindingRow [copy] {
+    block_idx: u64;
+    argument_vreg: u64;
+    parameter_vreg: u64;
+    semantic_value: u64;
+    semantic_scalar_kind: u64;
+}
+
+public data StructuralRefRow [copy] {
+    block_idx: u64;
+    vreg: u64;
+}
+
+public data SplitAdmissionResult [copy] {
+    status: u64;
+    copy_kind: u64;
+    def_block_idx: u64;
+    def_instr_idx: u64;
+    use_count: u64;
+    use_blocks_len: u64;
+    fresh_instr_id: u64;
+    fresh_vreg_id: u64;
+}
+
+public machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= U64_MAX - b {
+        true -> a + b,
+        false -> U64_MAX
+    }
+}
+
+public machine copy_row_supports_class(
+    row: CopyRowSpec,
+    reg_class: u64
+) -> bool {
+    row.available && row.valid_use_def_pair && row.use_class == reg_class && row.def_class == reg_class && row.clean_operands && row.clean_effects
+}
+
+public machine rebindable_use(
+    op: SplitOperandRow,
+    victim_class: u64
+) -> bool {
+    op.access == ACCESS_USE && !op.has_tied_to && !op.early_clobber && op.reg_class == victim_class
+}
+
+machine split_err(
+    status: u64
+) -> SplitAdmissionResult {
+    SplitAdmissionResult {
+        status: status,
+        copy_kind: 0u64,
+        def_block_idx: 0u64,
+        def_instr_idx: 0u64,
+        use_count: 0u64,
+        use_blocks_len: 0u64,
+        fresh_instr_id: 0u64,
+        fresh_vreg_id: 0u64
+    }
+}
+
+// Finds the first non-Use operand naming `victim.vreg` (returns `operands.length` if absent).
+machine find_def_operand_step(
+    operands: @[SplitOperandRow],
+    vreg: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < operands.length {
+        false -> operands.length,
+        true -> {
+            let op: SplitOperandRow = operands[idx];
+            match !op.is_terminator && op.vreg == vreg && op.access != ACCESS_USE {
+                true -> idx,
+                false -> find_def_operand_step(operands, vreg, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Counts how many operands on `(block_idx, instr_idx)` name `vreg` (must be exactly 1).
+machine count_instr_naming_step(
+    operands: @[SplitOperandRow],
+    block_idx: u64,
+    instr_idx: u64,
+    vreg: u64,
+    idx: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match idx < operands.length {
+        false -> acc,
+        true -> {
+            let op: SplitOperandRow = operands[idx];
+            let next_acc: u64 = match !op.is_terminator && op.block_idx == block_idx && op.instr_idx == instr_idx && op.vreg == vreg {
+                true -> sat_add_u64(acc, 1u64),
+                false -> acc
+            };
+            count_instr_naming_step(operands, block_idx, instr_idx, vreg, idx + 1u64, next_acc)
+        }
+    }
+}
+
+// Short-circuit check for any structural transport naming `vreg`.
+machine names_structurally_step(
+    refs: @[StructuralRefRow],
+    vreg: u64,
+    idx: u64
+) -> bool
+    terminates?
+{
+    match idx < refs.length {
+        false -> false,
+        true ->
+            match refs[idx].vreg == vreg {
+                true -> true,
+                false -> names_structurally_step(refs, vreg, idx + 1u64)
+            }
+    }
+}
+
+machine record_use_block_step(
+    use_blocks: @mutable [u64],
+    len: u64,
+    block_idx: u64,
+    idx: u64
+) -> u64
+    terminates?
+{
+    match idx < len && idx < use_blocks.length {
+        true ->
+            match use_blocks[idx] == block_idx {
+                true -> len,
+                false -> record_use_block_step(use_blocks, len, block_idx, idx + 1u64)
+            },
+        false ->
+            match len < use_blocks.length {
+                true -> {
+                    use_blocks[len] = block_idx;
+                    len + 1u64
+                },
+                false -> len
+            }
+    }
+}
+
+data UseScanResult [copy] {
+    ok: bool;
+    uses: u64;
+    use_blocks_len: u64;
+}
+
+machine scan_operand_uses_step(
+    operands: @[SplitOperandRow],
+    idx: u64,
+    victim: VictimSpec,
+    def_block: u64,
+    def_instr: u64,
+    use_blocks: @mutable [u64],
+    use_blocks_len: u64,
+    uses: u64
+) -> UseScanResult
+    terminates?
+{
+    match idx < operands.length {
+        false -> UseScanResult { ok: true, uses: uses, use_blocks_len: use_blocks_len },
+        true -> {
+            let op: SplitOperandRow = operands[idx];
+            match op.vreg != victim.vreg {
+                true -> scan_operand_uses_step(operands, idx + 1u64, victim, def_block, def_instr, use_blocks, use_blocks_len, uses),
+                false ->
+                    match !op.is_terminator && op.block_idx == def_block && op.instr_idx == def_instr {
+                        true -> scan_operand_uses_step(operands, idx + 1u64, victim, def_block, def_instr, use_blocks, use_blocks_len, uses),
+                        false -> {
+                            let after_def: bool = op.is_terminator || op.block_idx != def_block || op.instr_idx > def_instr;
+                            match !after_def || !rebindable_use(op, victim.reg_class) {
+                                true -> UseScanResult { ok: false, uses: uses, use_blocks_len: use_blocks_len },
+                                false -> {
+                                    let next_ub: u64 = record_use_block_step(use_blocks, use_blocks_len, op.block_idx, 0u64);
+                                    scan_operand_uses_step(operands, idx + 1u64, victim, def_block, def_instr, use_blocks, next_ub, sat_add_u64(uses, 1u64))
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine scan_edge_uses_step(
+    edges: @[EdgeBindingRow],
+    idx: u64,
+    victim: VictimSpec,
+    use_blocks: @mutable [u64],
+    use_blocks_len: u64,
+    uses: u64
+) -> UseScanResult
+    terminates?
+{
+    match idx < edges.length {
+        false -> UseScanResult { ok: true, uses: uses, use_blocks_len: use_blocks_len },
+        true -> {
+            let e: EdgeBindingRow = edges[idx];
+            match e.parameter_vreg == victim.vreg {
+                true -> UseScanResult { ok: false, uses: uses, use_blocks_len: use_blocks_len },
+                false ->
+                    match e.argument_vreg != victim.vreg {
+                        true -> scan_edge_uses_step(edges, idx + 1u64, victim, use_blocks, use_blocks_len, uses),
+                        false ->
+                            match e.semantic_value != victim.source_value || e.semantic_scalar_kind != victim.scalar_kind {
+                                true -> UseScanResult { ok: false, uses: uses, use_blocks_len: use_blocks_len },
+                                false -> {
+                                    let next_ub: u64 = record_use_block_step(use_blocks, use_blocks_len, e.block_idx, 0u64);
+                                    scan_edge_uses_step(edges, idx + 1u64, victim, use_blocks, next_ub, sat_add_u64(uses, 1u64))
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Checks `dominates[def_block * num_blocks + use_block]` for every recorded use block.
+machine verify_dominated_uses_step(
+    use_blocks: @[u64],
+    use_blocks_len: u64,
+    idx: u64,
+    def_block: u64,
+    num_blocks: u64,
+    dom_matrix: @[bool]
+) -> bool
+    terminates?
+{
+    match idx < use_blocks_len && idx < use_blocks.length {
+        false -> true,
+        true -> {
+            let ub: u64 = use_blocks[idx];
+            let dom_ok: bool = match def_block < num_blocks && ub < num_blocks && num_blocks <= 1024u64 {
+                true -> {
+                    let pos: u64 = def_block * num_blocks + ub;
+                    pos < dom_matrix.length && dom_matrix[pos]
+                },
+                false -> false
+            };
+            match dom_ok {
+                false -> false,
+                true -> verify_dominated_uses_step(use_blocks, use_blocks_len, idx + 1u64, def_block, num_blocks, dom_matrix)
+            }
+        }
+    }
+}
+
+// Admits a post-definition runtime split for `victim`.
+public machine admit_def_split(
+    victim: VictimSpec,
+    copy_i64: CopyRowSpec,
+    copy_f64: CopyRowSpec,
+    operands: @[SplitOperandRow],
+    edges: @[EdgeBindingRow],
+    structural_refs: @[StructuralRefRow],
+    num_blocks: u64,
+    dom_matrix: @[bool],
+    max_use_budget: u64,
+    next_instr_id: u64,
+    next_vreg_id: u64,
+    out_use_blocks: @mutable [u64]
+) -> SplitAdmissionResult
+    terminates?
+{
+    let payload_ok: bool = match victim.scalar_kind == SCALAR_CALLABLE || victim.scalar_kind == SCALAR_BOOL {
+        true -> copy_row_supports_class(copy_i64, victim.reg_class),
+        false ->
+            match victim.scalar_kind == SCALAR_FLOAT {
+                true -> copy_row_supports_class(copy_f64, victim.reg_class),
+                false -> !victim.int_is_address && victim.int_bits >= 1u64 && victim.int_bits <= 64u64 && copy_row_supports_class(copy_i64, victim.reg_class)
+            }
+    };
+    let copy_kind: u64 = match victim.scalar_kind == SCALAR_FLOAT {
+        true -> COPY_FLOAT64,
+        false -> COPY_I64
+    };
+    match !victim.origin_is_instr_result || !payload_ok || victim.has_entry_fixed_view || !victim.valid_def_site || !victim.has_fixed_def {
+        true -> split_err(ERR_UNSUPPORTED_VALUE),
+        false -> {
+            let def_op_idx: u64 = find_def_operand_step(operands, victim.vreg, 0u64);
+            match def_op_idx < operands.length {
+                false -> split_err(ERR_UNSUPPORTED_VALUE),
+                true -> {
+                    let def_op: SplitOperandRow = operands[def_op_idx];
+                    let naming: u64 = count_instr_naming_step(operands, def_op.block_idx, def_op.instr_idx, victim.vreg, 0u64, 0u64);
+                    match naming != 1u64 || def_op.access != ACCESS_DEF || !def_op.has_fixed_view || def_op.has_tied_to || def_op.early_clobber
+                            || def_op.reg_class != victim.reg_class {
+                        true -> split_err(ERR_UNSUPPORTED_VALUE),
+                        false ->
+                            match names_structurally_step(structural_refs, victim.vreg, 0u64) {
+                                true -> split_err(ERR_UNSUPPORTED_USE),
+                                false -> {
+                                    let op_scan: UseScanResult = scan_operand_uses_step(
+                                        operands,
+                                        0u64,
+                                        victim,
+                                        def_op.block_idx,
+                                        def_op.instr_idx,
+                                        out_use_blocks,
+                                        0u64,
+                                        0u64
+                                    );
+                                    match !op_scan.ok {
+                                        true -> split_err(ERR_UNSUPPORTED_USE),
+                                        false -> {
+                                            let edge_scan: UseScanResult = scan_edge_uses_step(
+                                                edges,
+                                                0u64,
+                                                victim,
+                                                out_use_blocks,
+                                                op_scan.use_blocks_len,
+                                                op_scan.uses
+                                            );
+                                            match !edge_scan.ok {
+                                                true -> split_err(ERR_UNSUPPORTED_USE),
+                                                false ->
+                                                    match edge_scan.uses == 0u64 {
+                                                        true -> split_err(ERR_UNSUPPORTED_VALUE),
+                                                        false ->
+                                                            match edge_scan.uses > max_use_budget {
+                                                                true -> split_err(ERR_BUDGET_EXCEEDED),
+                                                                false ->
+                                                                    match !verify_dominated_uses_step(
+                                                                            out_use_blocks,
+                                                                            edge_scan.use_blocks_len,
+                                                                            0u64,
+                                                                            def_op.block_idx,
+                                                                            num_blocks,
+                                                                            dom_matrix
+                                                                        ) {
+                                                                        true -> split_err(ERR_UNSUPPORTED_USE),
+                                                                        false ->
+                                                                            SplitAdmissionResult {
+                                                                                status: SPLIT_OK,
+                                                                                copy_kind: copy_kind,
+                                                                                def_block_idx: def_op.block_idx,
+                                                                                def_instr_idx: def_op.instr_idx,
+                                                                                use_count: edge_scan.uses,
+                                                                                use_blocks_len: edge_scan.use_blocks_len,
+                                                                                fresh_instr_id: next_instr_id,
+                                                                                fresh_vreg_id: next_vreg_id
+                                                                            }
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
