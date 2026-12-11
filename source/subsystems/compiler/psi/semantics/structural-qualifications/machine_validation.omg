@@ -56,7 +56,8 @@ public machine displayed_list_contains_loop(
     target: DisplayedDomain,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= list.length
+    terminates by list.length - idx
 {
     transition (idx >= count || idx >= list.length) {
         true -> false,
@@ -77,7 +78,8 @@ public machine count_added_loop(
     idx: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires idx <= shown.length
+    terminates by shown.length - idx
 {
     transition (idx >= shown_count || idx >= shown.length) {
         true -> acc,
@@ -102,7 +104,8 @@ public machine any_removed_loop(
     shown_count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= held.length
+    terminates by held.length - idx
 {
     transition (idx >= held_count || idx >= held.length) {
         true -> false,
@@ -124,7 +127,8 @@ public machine any_removed_has_access_rules_loop(
     shown_count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= held.length
+    terminates by held.length - idx
 {
     transition (idx >= held_count || idx >= held.length) {
         true -> false,
@@ -159,7 +163,8 @@ public machine validate_added_domains_loop(
     authorized_count: u64,
     idx: u64
 ) -> u8
-    terminates?
+    requires idx <= shown.length
+    terminates by shown.length - idx
 {
     transition (idx >= shown_count || idx >= shown.length) {
         true -> CHANGE_OK,
@@ -275,7 +280,8 @@ public machine added_contains_domain_loop(
     target_domain: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= shown.length
+    terminates by shown.length - idx
 {
     transition (idx >= shown_count || idx >= shown.length) {
         true -> false,
@@ -298,7 +304,8 @@ public machine any_extra_establishment_loop(
     established_count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= established_domains.length
+    terminates by established_domains.length - idx
 {
     transition (idx >= established_count || idx >= established_domains.length) {
         true -> false,
@@ -325,9 +332,7 @@ public machine validate_change(
     established_count: u64,
     authorized_domains: @[u64],
     authorized_count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (!projected_unchanged) {
         true -> CHANGE_PROJECTED_CHANGED,
         false -> {
@@ -404,7 +409,8 @@ public machine byte_change_judgment_loop(
     has_byte: bool,
     established: bool
 ) -> ByteJudgmentResult
-    terminates?
+    requires idx <= shown.length
+    terminates by shown.length - idx
 {
     transition (idx >= shown_count || idx >= shown.length) {
         true -> ByteJudgmentResult { has_byte_domain: has_byte, established: established },
@@ -475,9 +481,7 @@ public machine byte_change_judgment(
     shown: @[DisplayedDomain],
     shown_count: u64,
     supplied_mask: u64
-) -> ByteJudgmentResult
-    terminates?
-{
+) -> ByteJudgmentResult {
     byte_change_judgment_loop(domains, domain_count, required_masks, held, held_count, shown, shown_count, supplied_mask, 0u64, false, true)
 }
 
@@ -487,7 +491,8 @@ public machine find_provisional_loop(
     place: u64,
     idx: u64
 ) -> u64
-    terminates?
+    requires idx <= provisional.length
+    terminates by provisional.length - idx
 {
     transition (idx >= count || idx >= provisional.length) {
         true -> count,
@@ -508,7 +513,8 @@ public machine validate_provisional_uses_loop(
     delivered: @mutable [bool],
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= uses.length
+    terminates by uses.length - idx
 {
     transition (idx >= use_count || idx >= uses.length) {
         true -> true,
@@ -542,7 +548,8 @@ public machine all_delivered_loop(
     count: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= delivered.length
+    terminates by delivered.length - idx
 {
     transition (idx >= count || idx >= delivered.length) {
         true -> true,
@@ -561,9 +568,7 @@ public machine validate_provisional_uses(
     uses: @[StorageUseRow],
     use_count: u64,
     delivered: @mutable [bool]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (prov_count == 0u64) {
         true -> true,
         false -> {
