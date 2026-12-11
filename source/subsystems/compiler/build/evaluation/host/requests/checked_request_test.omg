@@ -16,8 +16,7 @@ public trait CheckedBuildRequestTests {
         m: @mutable |pw_cod|::PsiModule,
         st: @mutable |pw_cod|::PsiExecState
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public data CheckedBuildRequestTestFn = machine(
@@ -26,11 +25,10 @@ public data CheckedBuildRequestTestFn = machine(
     cs: @mutable |cst|::CheckState,
     m: @mutable |pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState
-) crashes? Trap terminates?;
+) crashes? Trap;
 
 public machine with_request_arenas<const Test: CheckedBuildRequestTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable prog: |pops|::ProgramArena;
     mutable ir: |psi|::TerminalMachine;
@@ -100,9 +98,7 @@ machine checked_validation_branch(
     cs: @mutable |cst|::CheckState,
     m: @mutable |pw_cod|::PsiModule,
     capture: @mutable |source_custody|::SourceFile
-)
-    terminates?
-{
+) {
     |parity|::reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
     build_source_rows(prog, capture);
     let gate: u64 = |parity|::add_c(ir, |psi|::TY_BOOL, 1);
@@ -132,7 +128,6 @@ machine checked_build_request_dispatch(
 )
     satisfies CheckedBuildRequestTests::run
     crashes? Trap
-    terminates?
 {
     mutable capture: |source_custody|::SourceFile;
     checked_validation_branch(prog, ir, cs, m, @mutable capture);
@@ -186,7 +181,6 @@ machine portable_module_clears_build_bindings(
 )
     satisfies CheckedBuildRequestTests::run
     crashes? Trap
-    terminates?
 {
     mutable capture: |source_custody|::SourceFile;
     checked_validation_branch(prog, ir, cs, m, @mutable capture);
@@ -214,7 +208,6 @@ machine checked_path_request_publication(
 )
     satisfies CheckedBuildRequestTests::run
     crashes? Trap
-    terminates?
 {
     |parity|::reset_clean(prog, ir, cs, m, 1, |psi|::TY_UNIT);
     mutable capture: |source_custody|::SourceFile;
