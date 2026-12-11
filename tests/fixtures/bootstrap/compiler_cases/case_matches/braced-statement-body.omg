@@ -3,7 +3,7 @@ machine main()->u8 {
     let chosen:Choice = Choice::Item { code:42 };
     match chosen {
         Choice::Empty -> 7,
-        Choice::Item { code } -> {
+        Choice::Item { code } -> { /* arm-local statements */
             let retained:u8 = code;
             retained
         },

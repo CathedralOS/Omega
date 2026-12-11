@@ -69,6 +69,13 @@ A separate seed-built parser accepted the complete earlier WASI file and
 reproduced the preview-2 file's cursor on the unchanged source. The same
 parser accepted all 57 subsequent captured files that the ordinary Alpha plan
 selected (668,817 source bytes). These per-file checks exercised parsing.
+The corrected parser then accepted the full preview-2 source in 35 CPU seconds.
+All 24 surrounding case-match controls passed on the seed-built native constructor.
+The braced payload and fallback result control produced 1,414 bytes of Alpha tape
+(`81968a4833e3df128f18ecac65969b89c58731ba44831f8738a2318c1057999a`),
+which exited 42 on the Linux seed and the Alpha reference. An unselected boolean
+result in a `u8` match was rejected. A reached named arm containing a local
+statement reported Incomplete at its opening brace.
 Only another complete constructor invocation can establish generation one.
 
 The hosted CLI selects `source/application/main.omg` through

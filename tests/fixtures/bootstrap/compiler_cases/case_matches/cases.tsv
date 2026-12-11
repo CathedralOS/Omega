@@ -20,5 +20,5 @@ use-after-arm	refuse	1
 unselected-wrong-type	refuse	1
 affine-subject	refuse	2
 braced-results	exit	42
-braced-wrong-result	refuse	1
-braced-statement-body	refuse	2
+braced-wrong-result	refuse	1	0	false
+braced-statement-body	refuse	2	0	{ /* arm-local statements */
