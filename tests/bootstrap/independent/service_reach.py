@@ -437,8 +437,8 @@ def rooted_application_cases():
     yield trial('build-duplicate-target', called[:-1] + hosted + b'}')
     yield trial('build-unknown-target', called.replace(b'linux_x86_64', b'unknown_target'))
     yield trial('build-unresolved-hosted-provider', called.replace(hosted, hosted.replace(b'NativeProcessExit', b'Missing')))
-    yield trial('build-ill-typed-unreached-helper', called.replace(b'configure(builder);', b'').replace(
-        hosted, hosted.replace(b'NativeProcessExit', b'Missing')))
+    yield trial('build-unissued-provider-designator', called.replace(b'configure(builder);', b'').replace(
+        hosted, hosted.replace(b'NativeProcessExit', b'Missing')), outcome=42)
 
     def successor(path):
         return (b'machine build(builder: @mutable BuildPlan) { builder.product = '
