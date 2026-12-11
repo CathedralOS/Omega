@@ -64,8 +64,9 @@ pub fn check_integer_cast_chain_witness(
     let mut current_type = root_type;
     let mut carriers = Vec::with_capacity(witness.definition_axioms.len() + 1);
     carriers.push(root_type);
-    let mut values: Vec<&ScalarTerm> = Vec::with_capacity(witness.definition_axioms.len() + 1);
-    values.push(current);
+    let mut seen_inline = [0_u64; 16];
+    let mut seen_inline_len = 0_usize;
+    let mut seen_overflow = Vec::new();
     for &index in &witness.definition_axioms {
         let proposition = checked_axiom(context, semantic_axioms, index)?;
         let Proposition::Equal(next, definition) = proposition else {
@@ -111,7 +112,11 @@ pub fn check_integer_cast_chain_witness(
                 target: *target_type,
             });
         }
-        if values.contains(&next) || witness.root.any_value_id(|root_id| root_id == *next_id) {
+        let next_raw = next_id.get();
+        if seen_inline[..seen_inline_len].contains(&next_raw)
+            || seen_overflow.contains(&next_raw)
+            || witness.root.any_value_id(|root_id| root_id == *next_id)
+        {
             return Err(IntegerCastChainWitnessError::CyclicValue(index));
         }
         // A parameter width has no interval to narrow by: its values
@@ -141,7 +146,12 @@ pub fn check_integer_cast_chain_witness(
         current = next;
         current_type = *target_type;
         carriers.push(*target_type);
-        values.push(current);
+        if seen_inline_len < seen_inline.len() {
+            seen_inline[seen_inline_len] = next_raw;
+            seen_inline_len += 1;
+        } else {
+            seen_overflow.push(next_raw);
+        }
     }
     if current != &witness.target {
         return Err(IntegerCastChainWitnessError::TargetMismatch);

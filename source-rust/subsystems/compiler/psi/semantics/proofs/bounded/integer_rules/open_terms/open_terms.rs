@@ -275,17 +275,18 @@ pub fn integer_subject_offset(
     }
     check_integer_math_term_size(term, term).ok()?;
     let form = Normalizer::default().normalize(term).ok()?;
-    let (offset, (monomial, coefficient)) = match form.as_slice() {
-        [(m0, c0), (m1, c1)] if m0.is_empty() => (c0.clone(), (m1, c1)),
-        [(m0, c0)] if !m0.is_empty() => (BigInt::zero(), (m0, c0)),
+    let (offset_ref, (monomial, coefficient)) = match form.as_slice() {
+        [(m0, c0), (m1, c1)] if m0.is_empty() => (Some(c0), (m1, c1)),
+        [(m0, c0)] if !m0.is_empty() => (None, (m0, c0)),
         _ => return None,
     };
-    if *coefficient != BigInt::from_u64(1) || monomial.len() != 1 {
+    if coefficient.to_u64() != Some(1) || monomial.len() != 1 {
         return None;
     }
     let (IntegerMathTerm::MathValue { value, source_type }, 1) = &monomial[0] else {
         return None;
     };
+    let offset = offset_ref.cloned().unwrap_or_else(BigInt::zero);
     Some((*value, *source_type, offset))
 }
 
@@ -349,7 +350,15 @@ pub(crate) fn constant_difference_ordering(
     left: &IntegerMathTerm,
     right: &IntegerMathTerm,
 ) -> Result<Option<Ordering>, ClosedIntegerEvaluationError> {
-    Ok(constant_difference(left, right)?.map(|difference| difference.cmp(&BigInt::zero())))
+    Ok(constant_difference(left, right)?.map(|difference| {
+        if difference.is_zero() {
+            Ordering::Equal
+        } else if difference.is_negative() {
+            Ordering::Less
+        } else {
+            Ordering::Greater
+        }
+    }))
 }
 
 #[cfg(test)]
