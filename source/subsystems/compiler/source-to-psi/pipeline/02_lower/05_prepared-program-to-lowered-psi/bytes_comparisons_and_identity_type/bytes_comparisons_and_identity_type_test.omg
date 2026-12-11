@@ -1,0 +1,298 @@
+use bytes_and_comparisons.omg as bc;
+use identity_type.omg as it;
+
+public trait Stage05BytesComparisonsAndIdentityTypeTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_ok(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_byte_predicate_subject_and_float_cmp()
+    satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
+    crashes? Trap
+    terminates?
+{
+    let shared_view: |bc|::ByteSubjectInput = |bc|::ByteSubjectInput {
+        is_borrow_expr: false,
+        borrow_is_shared: false,
+        has_whole_observation_subject: true,
+        has_storage_projection: true,
+        is_record_value: true,
+        is_shared_borrowed_slot: false,
+        storage_shape: |bc|::SHAPE_SHARED_BYTE_VIEW,
+        array_is_readable: false
+    };
+    require_ok(|bc|::validate_byte_predicate_subject(shared_view) == |bc|::STATUS_OK);
+
+    let partial_range: |bc|::ByteSubjectInput = |bc|::ByteSubjectInput {
+        is_borrow_expr: true,
+        borrow_is_shared: true,
+        has_whole_observation_subject: false,
+        has_storage_projection: true,
+        is_record_value: true,
+        is_shared_borrowed_slot: false,
+        storage_shape: |bc|::SHAPE_FIXED_U8_ARRAY,
+        array_is_readable: true
+    };
+    require_ok(|bc|::validate_byte_predicate_subject(partial_range) == |bc|::STATUS_UNSERVED);
+
+    let mut_borrow: |bc|::ByteSubjectInput = |bc|::ByteSubjectInput {
+        is_borrow_expr: true,
+        borrow_is_shared: false,
+        has_whole_observation_subject: true,
+        has_storage_projection: true,
+        is_record_value: true,
+        is_shared_borrowed_slot: false,
+        storage_shape: |bc|::SHAPE_FIXED_U8_ARRAY,
+        array_is_readable: true
+    };
+    require_ok(|bc|::validate_byte_predicate_subject(mut_borrow) == |bc|::STATUS_VIOLATION);
+
+    let ok_cmp: |bc|::NumericComparisonInput = |bc|::NumericComparisonInput {
+        is_float_op_intrinsic: true,
+        has_special_call_flags: false,
+        has_numeric_meaning: true,
+        has_float_signature: true,
+        arg_count: 2u64,
+        left_matches_plain_operand: true,
+        right_matches_plain_operand: true
+    };
+    require_ok(|bc|::validate_numeric_comparison_call(ok_cmp) == |bc|::STATUS_OK);
+
+    let qualified_cmp: |bc|::NumericComparisonInput = |bc|::NumericComparisonInput {
+        is_float_op_intrinsic: true,
+        has_special_call_flags: false,
+        has_numeric_meaning: true,
+        has_float_signature: true,
+        arg_count: 2u64,
+        left_matches_plain_operand: false,
+        right_matches_plain_operand: true
+    };
+    require_ok(|bc|::validate_numeric_comparison_call(qualified_cmp) == |bc|::STATUS_VIOLATION);
+}
+
+public machine test_mathematical_and_rational_classifiers()
+    satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
+    crashes? Trap
+    terminates?
+{
+    let nodes: [|bc|::ClauseExprRow; 6] = [
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_UNARY,
+            left_or_operand: 1u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_EMBED_OR_INT_MATH,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_BINARY_ADD_SUB_MUL,
+            left_or_operand: 3u64,
+            right_idx: 4u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_OTHER,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_BINARY_DIVIDE,
+            left_or_operand: 3u64,
+            right_idx: 3u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        },
+        |bc|::ClauseExprRow {
+            kind: |bc|::EXPR_UNSUFFIXED_FLOAT,
+            left_or_operand: 0u64,
+            right_idx: 0u64,
+            arm_start: 0u64,
+            arm_len: 0u64
+        }
+    ];
+    let arms: [u64; 1] = [0u64];
+
+    // Unary -> embed hits zero-stack fast path.
+    let m_fast: |bc|::ClassifyResult = |bc|::classify_mathematical_expr(@nodes[..], @arms[..], 0u64);
+    require_ok(m_fast.matched && !m_fast.used_stack);
+
+    // Leaf other hits zero-stack fast path returning false.
+    let r_leaf: |bc|::ClassifyResult = |bc|::classify_rational_expr(@nodes[..], @arms[..], 3u64);
+    require_ok(!r_leaf.matched && !r_leaf.used_stack);
+
+    // Unsuffixed float at root hits zero-stack fast path returning true.
+    let r_flt: |bc|::ClassifyResult = |bc|::classify_rational_expr(@nodes[..], @arms[..], 5u64);
+    require_ok(r_flt.matched && !r_flt.used_stack);
+
+    // Add containing Divide uses inline stack and returns true.
+    let r_div: |bc|::ClassifyResult = |bc|::classify_rational_expr(@nodes[..], @arms[..], 2u64);
+    require_ok(r_div.matched && r_div.used_stack);
+}
+
+public machine test_identity_type_application_checks()
+    satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
+    crashes? Trap
+    terminates?
+{
+    // 0: Box<Item>, 1: Item, 2: T (type param), 3: Slice (unsupported), 4: Box<T>, 5: Box<Slice>
+    let refs: [|it|::TypeRefRow; 6] = [
+        |it|::TypeRefRow {
+            kind: |it|::TYREF_GENERIC,
+            symbol: 10u64,
+            symbol_valid: true,
+            is_type_param: false,
+            has_data_def: true,
+            def_lifetime_count: 0u64,
+            def_type_param_count: 1u64,
+            def_all_params_are_type: true,
+            lifetime_arg_count: 0u64,
+            arg_start: 0u64,
+            arg_len: 1u64
+        },
+        |it|::TypeRefRow {
+            kind: |it|::TYREF_NAMED,
+            symbol: 20u64,
+            symbol_valid: true,
+            is_type_param: false,
+            has_data_def: true,
+            def_lifetime_count: 0u64,
+            def_type_param_count: 0u64,
+            def_all_params_are_type: true,
+            lifetime_arg_count: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |it|::TypeRefRow {
+            kind: |it|::TYREF_NAMED,
+            symbol: 30u64,
+            symbol_valid: true,
+            is_type_param: true,
+            has_data_def: false,
+            def_lifetime_count: 0u64,
+            def_type_param_count: 0u64,
+            def_all_params_are_type: true,
+            lifetime_arg_count: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |it|::TypeRefRow {
+            kind: |it|::TYREF_UNSUPPORTED,
+            symbol: 0u64,
+            symbol_valid: true,
+            is_type_param: false,
+            has_data_def: false,
+            def_lifetime_count: 0u64,
+            def_type_param_count: 0u64,
+            def_all_params_are_type: true,
+            lifetime_arg_count: 0u64,
+            arg_start: 0u64,
+            arg_len: 0u64
+        },
+        |it|::TypeRefRow {
+            kind: |it|::TYREF_GENERIC,
+            symbol: 10u64,
+            symbol_valid: true,
+            is_type_param: false,
+            has_data_def: true,
+            def_lifetime_count: 0u64,
+            def_type_param_count: 1u64,
+            def_all_params_are_type: true,
+            lifetime_arg_count: 0u64,
+            arg_start: 1u64,
+            arg_len: 1u64
+        },
+        |it|::TypeRefRow {
+            kind: |it|::TYREF_GENERIC,
+            symbol: 10u64,
+            symbol_valid: true,
+            is_type_param: false,
+            has_data_def: true,
+            def_lifetime_count: 0u64,
+            def_type_param_count: 1u64,
+            def_all_params_are_type: true,
+            lifetime_arg_count: 0u64,
+            arg_start: 2u64,
+            arg_len: 1u64
+        }
+    ];
+    let arg_refs: [u64; 3] = [1u64, 2u64, 3u64];
+    let empty_scope: [u64; 1] = [999u64];
+    let bindings: [|it|::BindingRow; 1] = [|it|::BindingRow { parameter: 30u64, is_type_binding: true }];
+    let empty_bindings: [|it|::BindingRow; 1] = [|it|::BindingRow { parameter: 999u64, is_type_binding: false }];
+    let sel_item: [|it|::SelectionSpanRow; 1] = [|it|::SelectionSpanRow { source_id: 1u64, start: 15u64, end: 19u64, symbol: 20u64 }];
+    let empty_sel: [|it|::SelectionSpanRow; 0] = [];
+
+    // Named root Item with empty selections hits zero-stack fast path.
+    let named_ok: |it|::IdentityTypeCheckResult = |it|::check_identity_type_application(
+        @refs[..],
+        @arg_refs[..],
+        1u64,
+        @empty_scope[..],
+        @empty_bindings[..],
+        1u64,
+        30u64,
+        14u64,
+        @empty_sel[..]
+    );
+    require_ok(named_ok.status == |bc|::STATUS_OK && !named_ok.used_stack);
+
+    // Box<Item> with matching nested selection succeeds.
+    let box_ok: |it|::IdentityTypeCheckResult = |it|::check_identity_type_application(
+        @refs[..],
+        @arg_refs[..],
+        0u64,
+        @empty_scope[..],
+        @empty_bindings[..],
+        1u64,
+        30u64,
+        14u64,
+        @sel_item[..]
+    );
+    require_ok(box_ok.status == |bc|::STATUS_OK && box_ok.consumed_selections == 1u64);
+
+    // Box<T> with T in bindings succeeds; without T refuses as Foreign.
+    require_ok(|it|::check_identity_type_application(@refs[..], @arg_refs[..], 4u64, @empty_scope[..], @bindings[..], 1u64, 30u64, 14u64, @empty_sel[..]).status == |bc|::STATUS_OK);
+    require_ok(|it|::check_identity_type_application(@refs[..], @arg_refs[..], 4u64, @empty_scope[..], @empty_bindings[..], 1u64, 30u64, 14u64, @empty_sel[..]).status == |bc|::STATUS_FOREIGN);
+
+    // Box<Slice> refuses as Unserved.
+    require_ok(|it|::check_identity_type_application(@refs[..], @arg_refs[..], 5u64, @empty_scope[..], @empty_bindings[..], 1u64, 30u64, 14u64, @empty_sel[..]).status == |bc|::STATUS_UNSERVED);
+}
+
+public machine test_identity_template_substitution_gate()
+    satisfies Stage05BytesComparisonsAndIdentityTypeTests::run
+    crashes? Trap
+    terminates?
+{
+    let bindings: [|it|::BindingRow; 2] = [
+        |it|::BindingRow { parameter: 50u64, is_type_binding: true },
+        |it|::BindingRow { parameter: 51u64, is_type_binding: false }
+    ];
+    require_ok(|it|::identity_template_should_substitute(true, false, 0u64, @bindings[..]));
+    require_ok(|it|::identity_template_should_substitute(false, true, 50u64, @bindings[..]));
+    require_ok(!|it|::identity_template_should_substitute(false, true, 51u64, @bindings[..]));
+    require_ok(!|it|::identity_template_should_substitute(false, false, 50u64, @bindings[..]));
+}
