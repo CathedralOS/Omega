@@ -26,9 +26,7 @@ machine reset_clean_ir(
     decl_id: u64,
     ret_ty: u16,
     addr_bytes: u8
-)
-    terminates?
-{
+) {
     |psi|::reset_terminal_machine(ir);
     |psi|::set_machine_address_bytes(ir, addr_bytes);
     ir.decl_id = decl_id;
@@ -43,9 +41,7 @@ machine push_simple_val(
     ir: @mutable |psi|::TerminalMachine,
     kind: u8,
     ty: u16
-) -> u64
-    terminates?
-{
+) -> u64 {
     let nxt: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1,
         _ -> 1
@@ -57,9 +53,7 @@ machine add_const_i(
     ir: @mutable |psi|::TerminalMachine,
     ty: u16,
     imm: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let v: u64 = push_simple_val(ir, |psi|::VAL_CONST_INT, ty);
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_CONST_INT, type_id: ty, dst: v, arg0: 0, arg1: 0, imm: imm, src_tok: 0 }, 0);
     v
@@ -69,9 +63,7 @@ machine finish_single_block(
     ir: @mutable |psi|::TerminalMachine,
     term_op: u8,
     arg0: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let rt: u16 = ir.ret_type;
     let ti: u64 = |psi|::push_inst(ir, |psi|::Inst { op: term_op, type_id: rt, dst: 0, arg0: arg0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     let bid: u64 = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ti, term_inst: ti }, 0);
@@ -83,9 +75,7 @@ machine build_helper_add40_ir(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     addr_bytes: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     reset_clean_ir(ir, cs, 10, |psi|::TY_U32, addr_bytes);
     let pid: u64 = |psi|::push_place(
         ir,
@@ -118,9 +108,7 @@ machine build_main_call_helper_ir(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     addr_bytes: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     reset_clean_ir(ir, cs, 11, |psi|::TY_U32, addr_bytes);
     let v2: u64 = add_const_i(ir, |psi|::TY_U32, 2);
     let ca: u64 = |psi|::push_call_arg(ir, v2, 0);
@@ -133,9 +121,7 @@ machine build_main_call_helper_ir(
 // --- Group 1: Foundation (`TY_ADDRESS` 4B vs 8B & Growable OutputView > 64 KiB) ---
 machine test_g1_foundation(
     ir: @mutable |psi|::TerminalMachine
-) -> bool
-    terminates?
-{
+) -> bool {
     let sz4: u64 = |psi|::scalar_byte_size_for(|psi|::TY_ADDRESS, 4);
     let sz8: u64 = |psi|::scalar_byte_size_for(|psi|::TY_ADDRESS, 8);
     let sz_def: u64 = |psi|::scalar_byte_size(|psi|::TY_ADDRESS);
@@ -218,7 +204,7 @@ machine test_g1_foundation(
         rem: u64,
         byte_v: u8
     ) -> bool
-        terminates?
+        terminates by rem
     {
         transition rem > 0 {
             true ->
@@ -239,9 +225,7 @@ machine test_g2_admit_pos_neg(
     wprog: @mutable |tp|::WasmProgramTable,
     ws: @mutable |wasm_lower|::WasmLowerWorkspace,
     body_b: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     // 1. Positive twin: arithmetic + SIMD + atomics + FixedActivation admitted on all 5 Wasm targets
     reset_clean_ir(ir, cs, 1, |psi|::TY_U32, 4);
     let v0: u64 = add_const_i(ir, |psi|::TY_U32, 1);
@@ -324,9 +308,7 @@ machine test_g3_cfg_relooper(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     cfg: @mutable |reloop|::WasmCfgPlan
-) -> bool
-    terminates?
-{
+) -> bool {
     // 1. Structured diamond: B1 -> (B2, B3) -> B4(return)
     reset_clean_ir(ir, cs, 20, |psi|::TY_U32, 4);
     let c1: u64 = add_const_i(ir, |psi|::TY_BOOL, 1);
@@ -378,9 +360,7 @@ public machine emit_multi_machine_sample_for_target(
     art_kind: u8,
     out_len: @mutable u64,
     wit_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult
-    terminates?
-{
+) -> |wasm_val|::WasmValidateResult {
     let ab: u8 = |tp|::target_addr_bytes(target);
     |drv|::wasm_begin_program(wprog, target, art_kind);
     let ok_h: bool = build_helper_add40_ir(ir, cs, ab) && |drv|::wasm_admit_and_lower_body(target, prog, ir, cs, false, wprog, ws, body_b);
@@ -411,9 +391,7 @@ machine bytes_have_substr(
     b: @[u8],
     blen: u64,
     sub: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition blen <= b.length && blen <= 65536 && sub.length <= blen {
         true -> scan(b, blen - sub.length, sub, 0),
         _ -> false
@@ -424,27 +402,18 @@ machine bytes_have_substr(
         sub: @[u8],
         i: u64
     ) -> bool
-        requires lim <= 65536, lim <= b.length, sub.length <= b.length
-        terminates?
+        requires lim <= 65536, lim <= b.length, sub.length <= b.length, i <= 65536
+        terminates by 65536u64 - i
     {
         transition i <= lim && i < 65536 {
-            true -> step_scan(b, lim, sub, i),
+            true -> {
+                let hit: bool = i <= b.length && sub.length <= b.length - i && eq_at(b, sub, i, 0);
+                transition hit {
+                    true -> true,
+                    _ -> scan(b, lim, sub, i + 1)
+                }
+            },
             _ -> false
-        }
-        machine step_scan(
-            b: @[u8],
-            lim: u64,
-            sub: @[u8],
-            i: u64
-        ) -> bool
-            requires lim <= 65536, lim <= b.length, sub.length <= b.length, i < 65536, i <= lim
-            terminates?
-        {
-            let hit: bool = i <= b.length && sub.length <= b.length - i && eq_at(b, sub, i, 0);
-            transition hit {
-                true -> true,
-                _ -> scan(b, lim, sub, i + 1)
-            }
         }
     }
     machine eq_at(
@@ -453,26 +422,17 @@ machine bytes_have_substr(
         pos: u64,
         k: u64
     ) -> bool
-        requires pos <= b.length, sub.length <= b.length - pos
-        terminates?
+        requires pos <= b.length, sub.length <= b.length - pos, k <= sub.length
+        terminates by sub.length - k
     {
         transition k < sub.length {
-            true -> step_e(b, sub, pos, k),
+            true -> {
+                transition b[pos + k] == sub[k] {
+                    true -> eq_at(b, sub, pos, k + 1),
+                    _ -> false
+                }
+            },
             _ -> true
-        }
-    }
-    machine step_e(
-        b: @[u8],
-        sub: @[u8],
-        pos: u64,
-        k: u64
-    ) -> bool
-        requires pos <= b.length, sub.length <= b.length - pos, k < sub.length
-        terminates?
-    {
-        transition b[pos + k] == sub[k] {
-            true -> eq_at(b, sub, pos, k + 1),
-            _ -> false
         }
     }
 }
@@ -491,9 +451,7 @@ machine test_g4_all_5_profiles(
     core_b: @mutable [u8],
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable olen: u64 = 0;
     mutable wlen: u64 = 0;
 
@@ -643,9 +601,7 @@ machine test_g5_simd_atomics_wasi_features(
     core_b: @mutable [u8],
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     |drv|::wasm_begin_program(wprog, |tp|::TARGET_WASM64_WASI, |tp|::WASM_KIND_APP);
     let ok_h: bool = build_helper_add40_ir(ir, cs, 8) && |drv|::wasm_admit_and_lower_body(|tp|::TARGET_WASM64_WASI, prog, ir, cs, false, wprog, ws, body_b);
     reset_clean_ir(ir, cs, 30, |psi|::TY_U32, 8);
@@ -736,9 +692,7 @@ machine test_g6_validator_neg(
     core_b: @mutable [u8],
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable bad1: [u8; 8] = [0, 97, 115, 0, 1, 0, 0, 0];
     let r1: |wasm_val|::WasmValidateResult = |wasm_val|::validate_core_wasm_binary(@bad1[..], 0, 8, false, false);
 
@@ -828,9 +782,7 @@ public machine emit_float_sample_to_buf(
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats,
     out_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult
-    terminates?
-{
+) -> |wasm_val|::WasmValidateResult {
     let ab: u8 = |tp|::target_addr_bytes(target_id);
     |drv|::wasm_begin_program(wprog, target_id, |tp|::WASM_KIND_APP);
     reset_clean_ir(ir, cs, 60, |psi|::TY_U32, ab);
@@ -1018,9 +970,7 @@ machine test_g7_ieee_float_ops(
     core_b: @mutable [u8],
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable l32: u64 = 0;
     let r32: |wasm_val|::WasmValidateResult = emit_float_sample_to_buf(
         |tp|::TARGET_WASM32_FREESTANDING,
@@ -1079,9 +1029,7 @@ public machine emit_act_coro_sample_to_buf(
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats,
     out_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult
-    terminates?
-{
+) -> |wasm_val|::WasmValidateResult {
     let ab: u8 = |tp|::target_addr_bytes(target_id);
     |drv|::wasm_begin_program(wprog, target_id, |tp|::WASM_KIND_APP);
 
@@ -1224,9 +1172,7 @@ machine test_g8_fixed_activation_coro(
     core_b: @mutable [u8],
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable l32: u64 = 0;
     let r32: |wasm_val|::WasmValidateResult = emit_act_coro_sample_to_buf(
         |tp|::TARGET_WASM32_FREESTANDING,
@@ -1289,9 +1235,7 @@ public machine emit_slice_wire_bits_sample_to_buf(
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats,
     out_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult
-    terminates?
-{
+) -> |wasm_val|::WasmValidateResult {
     let ab: u8 = |tp|::target_addr_bytes(target_id);
     |drv|::wasm_begin_program(wprog, target_id, |tp|::WASM_KIND_APP);
 
@@ -1598,9 +1542,7 @@ machine test_g9_ops_slice_bits_wire_refusal(
     core_b: @mutable [u8],
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable l32: u64 = 0;
     let r32: |wasm_val|::WasmValidateResult = emit_slice_wire_bits_sample_to_buf(
         |tp|::TARGET_WASM32_FREESTANDING,
@@ -1665,9 +1607,7 @@ public machine emit_wasi_writeline_sample_to_buf(
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats,
     out_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult
-    terminates?
-{
+) -> |wasm_val|::WasmValidateResult {
     let ab: u8 = |tp|::target_addr_bytes(target_id);
     |drv|::wasm_begin_program(wprog, target_id, |tp|::WASM_KIND_APP);
     reset_clean_ir(ir, cs, 80, |psi|::TY_UNIT, ab);
@@ -1759,9 +1699,7 @@ public machine emit_p2_lib_12params_to_buf(
     stats: @mutable |pir|::PipelineStats,
     out_len: @mutable u64,
     wit_len: @mutable u64
-) -> |wasm_val|::WasmValidateResult
-    terminates?
-{
+) -> |wasm_val|::WasmValidateResult {
     |drv|::wasm_begin_program(wprog, |tp|::TARGET_WASM32_WASI_P2, |tp|::WASM_KIND_LIBRARY);
     reset_clean_ir(ir, cs, 81, |psi|::TY_U32, 4);
     _ = push_12_u32_params(ir, 0);
@@ -1793,7 +1731,8 @@ public machine emit_p2_lib_12params_to_buf(
         ir: @mutable |psi|::TerminalMachine,
         k: u64
     ) -> bool
-        terminates?
+        requires k <= 12
+        terminates by 12u64 - k
     {
         transition k < 12 {
             true -> {
@@ -1834,9 +1773,7 @@ machine test_g10_io_cabi_shadow_comp_wit(
     core_b: @mutable [u8],
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     // 1. WASI P1 write_line on wasm32_wasi and wasm64_wasi
     mutable l32: u64 = 0;
     let rw32: |wasm_val|::WasmValidateResult = emit_wasi_writeline_sample_to_buf(
@@ -1922,9 +1859,7 @@ machine test_g10_io_cabi_shadow_comp_wit(
 
 // --- Group 11: Strict Validator Negative Twins (UTF-8, Elem/Data truncation, Code stack/block, Component secs) ---
 machine test_g11_validator_neg_twins(
-) -> bool
-    terminates?
-{
+) -> bool {
     // 1. Invalid UTF-8 in export name (`0xFF`) -> VERR_BAD_EXPORT
     // Module header (8B) + Type sec 1 (4B: cnt=1, func 0->0) + Func sec 3 (2B: cnt=1, t=0)
     // + Export sec 7 (cnt=1, len=1, 0xFF, kind=0, idx=0) + Code sec 10 (cnt=1, sz=2, lcnt=0, 0x0B)
@@ -2032,9 +1967,7 @@ public machine emit_over_64k_to_buf(
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats,
     out_v: @mutable |slab|::OutputView
-) -> |wasm_val|::WasmValidateResult
-    terminates?
-{
+) -> |wasm_val|::WasmValidateResult {
     |drv|::wasm_begin_program(wprog, |tp|::TARGET_WASM32_FREESTANDING, |tp|::WASM_KIND_APP);
     reset_clean_ir(ir, cs, 90, |psi|::TY_U32, 4);
     let v_ret: u64 = add_const_i(ir, |psi|::TY_U32, 77);
@@ -2082,9 +2015,7 @@ machine test_g12_output_view_over_64k(
     core_b: @mutable [u8],
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable big_data_b: [u8; 66000];
     mutable init_b: [u8; 16384];
     mutable grow_b: [u8; 73728];
@@ -2124,9 +2055,7 @@ public machine run_all_diag(
     core_b: @mutable [u8],
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition test_g1_foundation(ir) {
         false -> 1,
         _ -> g2(prog, ir, cs, wprog, ws, cfg, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2145,9 +2074,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g2_admit_pos_neg(prog, ir, cs, wprog, ws, body_b) {
             false -> 2,
             _ -> g3(prog, ir, cs, wprog, ws, cfg, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2167,9 +2094,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g3_cfg_relooper(ir, cs, cfg) {
             false -> 3,
             _ -> g4(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2188,9 +2113,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g4_all_5_profiles(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 4,
             _ -> g5(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2209,9 +2132,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g5_simd_atomics_wasi_features(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 5,
             _ -> g6(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2230,9 +2151,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g6_validator_neg(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 6,
             _ -> g7(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2251,9 +2170,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g7_ieee_float_ops(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 7,
             _ -> g8(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2272,9 +2189,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g8_fixed_activation_coro(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 8,
             _ -> g9(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2293,9 +2208,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g9_ops_slice_bits_wire_refusal(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 9,
             _ -> g10(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2314,9 +2227,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g10_io_cabi_shadow_comp_wit(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats) {
             false -> 10,
             _ -> g11(prog, ir, cs, wprog, ws, body_b, data_b, out_b, scr_b, core_b, wit_b, stats)
@@ -2335,9 +2246,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g11_validator_neg_twins() {
             false -> 11,
             _ -> g12(prog, ir, cs, wprog, ws, body_b, scr_b, core_b, wit_b, stats)
@@ -2354,9 +2263,7 @@ public machine run_all_diag(
         core_b: @mutable [u8],
         wit_b: @mutable [u8],
         stats: @mutable |pir|::PipelineStats
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition test_g12_output_view_over_64k(prog, ir, cs, wprog, ws, body_b, scr_b, core_b, wit_b, stats) {
             false -> 12,
             _ -> 0
@@ -2365,9 +2272,7 @@ public machine run_all_diag(
 }
 
 public machine run_all(
-) -> bool
-    terminates?
-{
+) -> bool {
     mutable prog: |pops|::ProgramArena;
     mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
