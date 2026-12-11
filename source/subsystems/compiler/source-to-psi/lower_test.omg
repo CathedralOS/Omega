@@ -2115,6 +2115,26 @@ machine lower_selected_const_index_leaf(
     require_true(missing.val_id == 0 && !ir.ok);
 }
 
+machine lower_selected_extent_expression(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable checker: |cst|::CheckState;
+    let arithmetic: @[u8] = "machine limit() -> u64 { 2u64 + 2u64 } data Row { bytes: [u8;limit()]; } const SIZE: u64 = size_of::<Row>(); machine correct() -> u64 ensures result == 4u64 { SIZE } machine prefix() -> u64 ensures result == 2u64 { SIZE }";
+    require_true(|index|::scan_file(arithmetic, ts, prog));
+    require_true(lower_plain(arithmetic, prog, mono, 4, ts, ir) && |chk|::check_machine(prog, ir, @mutable checker));
+    require_true(lower_plain(arithmetic, prog, mono, 5, ts, ir) && !|chk|::check_machine(prog, ir, @mutable checker));
+    let zero: @[u8] = "machine limit() -> u64 { 4u64 - 4u64 } data Row { bytes: [u8;limit()]; } const SIZE: u64 = size_of::<Row>(); machine correct() -> u64 ensures result == 0u64 { SIZE }";
+    require_true(|index|::scan_file(zero, ts, prog));
+    require_true(lower_plain(zero, prog, mono, 4, ts, ir) && |chk|::check_machine(prog, ir, @mutable checker));
+}
+
 machine lower_contract_nested_fixed_extent(
     ts: @mutable |lex|::TokenStream,
     prog: @mutable |pops|::ProgramArena,
