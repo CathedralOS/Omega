@@ -5,6 +5,8 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use representations/mono.omg;
+use representations/mono_core.omg as mcor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_core.omg as icor;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_types.omg as ityp;
 use pipeline/00_ingest/01_token-stream-to-parsed-program/index_contracts.omg as icon;
@@ -936,9 +938,65 @@ public machine resolve_field_tid(
     ) -> u16
         terminates?
     {
-        let bty: u16 = |ityp|::resolve_base_tid(src, prog, start, len, max_did);
+        let indexed: u16 = |ityp|::resolve_base_tid(src, prog, start, len, max_did);
+        let bty: u16 = concrete_field_type(src, prog, indexed, start, len);
         transition bty > 0 && st.depth <= 8 {
             true -> unwrap_loop(src, prog, bty, st.depth, max_did, st),
+            _ -> 0
+        }
+    }
+    machine concrete_field_type(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        indexed: u16,
+        start: u64,
+        len: u64
+    ) -> u16
+        terminates?
+    {
+        let type_index: u64 = indexed as u64;
+        let declaration: u64 = match type_index > 0 && type_index < |arena|::MAX_TYPES {
+            true -> {
+                let ty: |ptab|::TypeEntry = prog.types[type_index];
+                match ty.kind == |arena|::TYK_RECORD || ty.kind == |arena|::TYK_SUM {
+                    true -> ty.decl_id,
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        };
+        let is_template: bool = match declaration > 0 && declaration <= prog.decl_count && declaration < |arena|::MAX_DECLS {
+            true -> (prog.decls[declaration].flags & |arena|::FLAG_GENERIC_TEMPLATE) != 0,
+            _ -> false
+        };
+        transition is_template {
+            true -> specialize_field(src, prog, declaration, start, len),
+            _ -> indexed
+        }
+    }
+    machine specialize_field(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        template: u64,
+        start: u64,
+        len: u64
+    ) -> u16
+        terminates?
+    {
+        mutable specializations: |mcor|::MonoTable;
+        |mono|::reset_mono(@mutable specializations);
+        let empty: |mcor|::TypeSubst = |mono|::empty_subst();
+        let owner_file: u64 = prog.mods.active_fid;
+        let resolved: |mcor|::ResolvedType = |mono|::resolve_type_mono(src, prog, @mutable specializations, start, len, @empty, 0);
+        prog.mods.active_fid = owner_file;
+        let retained: bool = |mcor|::retain_applied_data_layouts(prog, @specializations);
+        let concrete: u64 = |psi|::data_decl_id(resolved.type_id);
+        let row: u64 = match resolved.ok && |psi|::is_data_type(resolved.type_id) {
+            true -> |mcor|::indexed_data_layout(prog, concrete),
+            _ -> 0
+        };
+        match retained && row > 0 && row < |arena|::MAX_TYPES && prog.applied_data_layouts[row].template == template {
+            true -> prog.applied_data_layouts[row].type_index,
             _ -> 0
         }
     }

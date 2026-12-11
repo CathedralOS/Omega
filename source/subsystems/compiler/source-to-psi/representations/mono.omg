@@ -413,7 +413,7 @@ machine tws_step_app_args(
         requires did < |arena|::MAX_DECLS
         terminates?
     {
-        let hit: u64 = |mcor|::lookup_mono(mono, did, @child_sub);
+        let hit: u64 = |mcor|::lookup_applied_mono(src, prog, mono, did, @child_sub, depth);
         transition {
             hit > 0 && hit < |mcor|::MAX_MONOS -> return_hit(prog, mono, stk, hit),
             depth >= |mcor|::MAX_MONO_DEPTH -> |mcor|::tws_fail(mono, stk, |arena|::CHK_MONO_DEPTH, prog.decls[did].name_start),
@@ -4534,7 +4534,7 @@ public machine instantiate_decl(
         requires template_id < |arena|::MAX_DECLS
         terminates?
     {
-        let hit: u64 = |mcor|::lookup_mono(mono, template_id, subst);
+        let hit: u64 = |mcor|::lookup_applied_mono(src, prog, mono, template_id, subst, depth);
         transition {
             hit > 0 && hit < |mcor|::MAX_MONOS -> read_hit(mono, hit),
             depth >= |mcor|::MAX_MONO_DEPTH -> fail_z(mono, |arena|::CHK_MONO_DEPTH, prog.decls[template_id].name_start),
@@ -4577,7 +4577,7 @@ public machine instantiate_decl(
         terminates?
     {
         mutable eff_sub: |mcor|::TypeSubst = refine_placeholder_type_eqs(src, prog, mono, template_id, subst, depth);
-        let hit2: u64 = |mcor|::lookup_mono(mono, template_id, @eff_sub);
+        let hit2: u64 = |mcor|::lookup_applied_mono(src, prog, mono, template_id, @eff_sub, depth);
         let ok_b: bool = hit2 == 0 && |mcor|::check_gparam_bounds(prog, mono, template_id, @eff_sub);
         let ok_eq: bool = ok_b && check_type_eq_reqs(src, prog, mono, template_id, @eff_sub, depth);
         let kind: u8 = prog.decls[template_id].kind;

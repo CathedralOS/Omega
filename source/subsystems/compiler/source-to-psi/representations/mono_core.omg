@@ -2515,6 +2515,325 @@ data EffAgg [copy] {
     has_cb: bool;
 }
 
+machine write_mono_slots(
+    mono: @mutable MonoTable,
+    base: u64,
+    subst: @TypeSubst,
+    k: u64
+)
+    requires base <= 2032
+    terminates?
+{
+    transition k < 16 && base + k < 2048 {
+        true -> step_w(mono, base, subst, k),
+        _ -> {
+        }
+    }
+    machine step_w(
+        mono: @mutable MonoTable,
+        base: u64,
+        subst: @TypeSubst,
+        k: u64
+    )
+        requires base <= 2032, k < 16, base + k < 2048
+        terminates?
+    {
+        mono.arg_kinds[base + k] = subst.arg_kinds[k];
+        mono.arg_types[base + k] = subst.arg_types[k];
+        mono.arg_consts[base + k] = subst.arg_consts[k];
+        transition {
+            _ -> write_mono_slots(mono, base, subst, k + 1)
+        }
+    }
+}
+machine record_mono(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    mono: @mutable MonoTable,
+    template_id: u64,
+    new_did: u64,
+    new_mid: u64,
+    subst: @TypeSubst,
+    depth: u64
+) -> AllocMonoRes
+    requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < MAX_MONOS
+    terminates?
+{
+    let base: u64 = new_mid * 16;
+    let h: u64 = hash_mono_key(template_id, subst);
+    let name_h: u64 = |arena|::fnv1a_span(src, prog.decls[template_id].name_start, prog.decls[template_id].name_len);
+    mono.mono_count = new_mid;
+    mono.template_decl[new_mid] = template_id;
+    mono.arg_count[new_mid] = subst.arg_count;
+    write_mono_slots(mono, base, subst, 0);
+    mono.concrete_decl[new_mid] = new_did;
+    mono.concrete_ty[new_mid] = 0;
+    mono.mangle_hash[new_mid] = |arena|::fnv1a_mix_u64(name_h, h);
+    mono.state [new_mid] = MONO_PENDING;
+    mono.depth[new_mid] = match depth < 255 {
+        true -> depth as u8,
+        _ -> 255
+    };
+    let ins_ok: bool = insert_mono_bucket(mono, new_mid, h);
+    AllocMonoRes { new_did: new_did, new_mid: new_mid, ok: ins_ok }
+}
+
+machine applied_data_row(
+    prog: @|pops|::ProgramArena,
+    template: u64,
+    subst: @TypeSubst,
+    hash: u64
+) -> u64
+    terminates?
+{
+    find(prog, template, subst, hash, 1)
+    machine find(
+        prog: @|pops|::ProgramArena,
+        template: u64,
+        subst: @TypeSubst,
+        hash: u64,
+        row: u64
+    ) -> u64
+        terminates?
+    {
+        transition row <= prog.applied_data_layout_count && row < |arena|::MAX_TYPES {
+            true -> {
+                let hit: bool = prog.applied_data_layouts[row].key_hash == hash && prog.applied_data_layouts[row].template == template && prog.applied_data_layouts[row].argument_count == subst.arg_count
+                    && equal_arguments(@prog.applied_data_layouts[row], subst, 0);
+                transition hit {
+                    true -> row,
+                    _ -> find(prog, template, subst, hash, row + 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+    machine equal_arguments(
+        layout: @|ptab|::AppliedDataLayout,
+        subst: @TypeSubst,
+        i: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            i >= (subst.arg_count as u64) -> true,
+            i < 16 -> {
+                let same: bool = layout.argument_kinds[i] == subst.arg_kinds[i] && layout.argument_types[i] == subst.arg_types[i] && layout.argument_values[i] == subst.arg_consts[i];
+                transition same {
+                    true -> equal_arguments(layout, subst, i + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+// Layout indexing and individual machines can use different specialization
+// tables. The concrete declaration keeps its argument tuple for both passes.
+public machine indexed_data_layout(
+    prog: @|pops|::ProgramArena,
+    declaration: u64
+) -> u64
+    terminates?
+{
+    walk(prog, declaration, 1)
+    machine walk(
+        prog: @|pops|::ProgramArena,
+        declaration: u64,
+        row: u64
+    ) -> u64
+        terminates?
+    {
+        transition row <= prog.applied_data_layout_count && row < |arena|::MAX_TYPES {
+            true -> {
+                transition prog.applied_data_layouts[row].declaration == declaration {
+                    true -> row,
+                    _ -> walk(prog, declaration, row + 1)
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
+public machine concrete_data_subst(
+    prog: @|pops|::ProgramArena,
+    mono: @MonoTable,
+    declaration: u64
+) -> TypeSubst
+    terminates?
+{
+    transition declaration > 0 && declaration <= prog.decl_count && declaration < |arena|::MAX_DECLS {
+        true -> {
+            let decl: |ptab|::Decl = prog.decls[declaration];
+            let mid: u64 = decl.mono_id;
+            transition {
+                decl.mono_origin_decl == 0 -> empty_subst(),
+                mid > 0 && mid <= mono.mono_count && mid < MAX_MONOS && mono.concrete_decl[mid] == declaration && mono.template_decl[mid] == decl.mono_origin_decl ->
+                    load_subst(mono, mid),
+                _ -> read_indexed(prog, declaration, decl.mono_origin_decl)
+            }
+        },
+        _ -> empty_subst()
+    }
+    machine read_indexed(
+        prog: @|pops|::ProgramArena,
+        declaration: u64,
+        template: u64
+    ) -> TypeSubst
+        terminates?
+    {
+        let row: u64 = indexed_data_layout(prog, declaration);
+        transition row > 0 && row < |arena|::MAX_TYPES && prog.applied_data_layouts[row].template == template {
+            true -> {
+                let layout: |ptab|::AppliedDataLayout = prog.applied_data_layouts[row];
+                TypeSubst {
+                    template_decl: template,
+                    arg_count: layout.argument_count,
+                    arg_kinds: layout.argument_kinds,
+                    arg_types: layout.argument_types,
+                    arg_consts: layout.argument_values
+                }
+            },
+            _ -> empty_subst()
+        }
+    }
+}
+
+public machine retain_applied_data_layouts(
+    prog: @mutable |pops|::ProgramArena,
+    mono: @MonoTable
+) -> bool
+    terminates?
+{
+    visit(prog, mono, 1)
+    machine visit(
+        prog: @mutable |pops|::ProgramArena,
+        mono: @MonoTable,
+        mid: u64
+    ) -> bool
+        terminates?
+    {
+        transition mid <= mono.mono_count && mid < MAX_MONOS {
+            true -> {
+                let did: u64 = mono.concrete_decl[mid];
+                let tid: u64 = mono.concrete_ty[mid] as u64;
+                let closed: bool = mono.state [mid] == MONO_DONE && did > 0 && did <= prog.decl_count && did < |arena|::MAX_DECLS && tid > 0 && tid <= prog.type_count
+                    && tid < |arena|::MAX_TYPES && prog.types[tid].decl_id == did && prog.decls[did].kind == |arena|::DECL_DATA && prog.decls[did].mono_origin_decl == mono.template_decl[mid]
+                    && mono.template_decl[mid] > 0;
+                let saved: bool = match closed {
+                    true -> {
+                        let subst: TypeSubst = load_subst(mono, mid);
+                        retain(prog, @subst, did, mono.concrete_ty[mid])
+                    },
+                    _ -> true
+                };
+                transition saved {
+                    true -> visit(prog, mono, mid + 1),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+    machine retain(
+        prog: @mutable |pops|::ProgramArena,
+        subst: @TypeSubst,
+        did: u64,
+        tid: u16
+    ) -> bool
+        terminates?
+    {
+        let hash: u64 = hash_mono_key(subst.template_decl, subst);
+        let old: u64 = applied_data_row(prog, subst.template_decl, subst, hash);
+        let count: u64 = prog.applied_data_layout_count;
+        transition {
+            old > 0 && old < |arena|::MAX_TYPES -> (prog.applied_data_layouts[old].declaration == did && prog.applied_data_layouts[old].type_index == tid),
+            count < |arena|::MAX_TYPES - 1 -> {
+                let next: u64 = count + 1;
+                prog.applied_data_layouts[next] = |ptab|::AppliedDataLayout {
+                    template: subst.template_decl,
+                    argument_count: subst.arg_count,
+                    argument_kinds: subst.arg_kinds,
+                    argument_types: subst.arg_types,
+                    argument_values: subst.arg_consts,
+                    key_hash: hash,
+                    declaration: did,
+                    type_index: tid
+                };
+                prog.applied_data_layout_count = next;
+                true
+            },
+            _ -> false
+        }
+    }
+}
+
+// Rejoin an indexed physical type to this machine's specialization table so
+// field and argument types refer to the same concrete declaration.
+public machine lookup_applied_mono(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable MonoTable,
+    template: u64,
+    subst: @TypeSubst,
+    depth: u64
+) -> u64
+    terminates?
+{
+    let active: u64 = lookup_mono(mono, template, subst);
+    let is_data: bool = template > 0 && template <= prog.decl_count && template < |arena|::MAX_DECLS && prog.decls[template].kind == |arena|::DECL_DATA;
+    let row: u64 = match active == 0 && is_data && prog.applied_data_layout_count > 0 {
+        true -> applied_data_row(prog, template, subst, hash_mono_key(template, subst)),
+        _ -> 0
+    };
+    transition {
+        active > 0 -> active,
+        row > 0 && row < |arena|::MAX_TYPES && template < |arena|::MAX_DECLS && mono.mono_count < MAX_MONOS - 1 -> {
+            let layout: |ptab|::AppliedDataLayout = prog.applied_data_layouts[row];
+            let did: u64 = layout.declaration;
+            let tid: u64 = layout.type_index as u64;
+            restore(src, prog, mono, template, subst, depth, did, tid)
+        },
+        _ -> 0
+    }
+    machine restore(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable MonoTable,
+        template: u64,
+        subst: @TypeSubst,
+        depth: u64,
+        did: u64,
+        tid: u64
+    ) -> u64
+        requires mono.mono_count < MAX_MONOS - 1
+        terminates?
+    {
+        let mid: u64 = mono.mono_count + 1;
+        transition did > 0 && did < |arena|::MAX_DECLS && did <= prog.decl_count && tid > 0 && tid < |arena|::MAX_TYPES && tid <= prog.type_count
+                && template < |arena|::MAX_DECLS && mid < MAX_MONOS {
+            true -> {
+                let live: bool = prog.decls[did].mono_origin_decl == template && prog.types[tid].decl_id == did;
+                let restored: bool = match live {
+                    true -> record_mono(src, prog, mono, template, did, mid, subst, depth).ok,
+                    _ -> false
+                };
+                transition restored {
+                    true -> {
+                        mono.concrete_ty[mid] = tid as u16;
+                        mono.state [mid] = MONO_DONE;
+                        mid
+                    },
+                    _ -> 0
+                }
+            },
+            _ -> 0
+        }
+    }
+}
+
 public machine alloc_mono_decl(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -2614,71 +2933,9 @@ public machine alloc_mono_decl(
             }
         };
         transition pushed && new_did < |arena|::MAX_DECLS && new_mid < MAX_MONOS {
-            true -> write_mono(src, prog, mono, template_id, new_did, new_mid, subst, depth),
+            true -> record_mono(src, prog, mono, template_id, new_did, new_mid, subst, depth),
             _ -> AllocMonoRes { new_did: 0, new_mid: 0, ok: false }
         }
-    }
-    machine write_mono_slots(
-        mono: @mutable MonoTable,
-        base: u64,
-        subst: @TypeSubst,
-        k: u64
-    )
-        requires base <= 2032
-        terminates?
-    {
-        transition k < 16 && base + k < 2048 {
-            true -> step_w(mono, base, subst, k),
-            _ -> {
-            }
-        }
-        machine step_w(
-            mono: @mutable MonoTable,
-            base: u64,
-            subst: @TypeSubst,
-            k: u64
-        )
-            requires base <= 2032, k < 16, base + k < 2048
-            terminates?
-        {
-            mono.arg_kinds[base + k] = subst.arg_kinds[k];
-            mono.arg_types[base + k] = subst.arg_types[k];
-            mono.arg_consts[base + k] = subst.arg_consts[k];
-            transition {
-                _ -> write_mono_slots(mono, base, subst, k + 1)
-            }
-        }
-    }
-    machine write_mono(
-        src: @[u8],
-        prog: @|pops|::ProgramArena,
-        mono: @mutable MonoTable,
-        template_id: u64,
-        new_did: u64,
-        new_mid: u64,
-        subst: @TypeSubst,
-        depth: u64
-    ) -> AllocMonoRes
-        requires template_id < |arena|::MAX_DECLS, new_did < |arena|::MAX_DECLS, new_mid < MAX_MONOS
-        terminates?
-    {
-        let base: u64 = new_mid * 16;
-        let h: u64 = hash_mono_key(template_id, subst);
-        let name_h: u64 = |arena|::fnv1a_span(src, prog.decls[template_id].name_start, prog.decls[template_id].name_len);
-        mono.mono_count = new_mid;
-        mono.template_decl[new_mid] = template_id;
-        mono.arg_count[new_mid] = subst.arg_count;
-        write_mono_slots(mono, base, subst, 0);
-        mono.concrete_decl[new_mid] = new_did;
-        mono.concrete_ty[new_mid] = 0;
-        mono.mangle_hash[new_mid] = |arena|::fnv1a_mix_u64(name_h, h);
-        mono.state [new_mid] = MONO_PENDING;
-        mono.depth[new_mid] = match depth < 255 {
-            true -> depth as u8,
-            _ -> 255
-        };
-        let ins_ok: bool = insert_mono_bucket(mono, new_mid, h);
-        AllocMonoRes { new_did: new_did, new_mid: new_mid, ok: ins_ok }
     }
     machine specialize_mono_effects(
         prog: @mutable |pops|::ProgramArena,
@@ -5012,24 +5269,23 @@ public machine compare_one_trait_arg_tws(
             terminates?
         {
             let orig: u64 = prog.decls[cdid].mono_origin_decl;
-            let mid: u64 = prog.decls[cdid].mono_id;
+            let actual: TypeSubst = concrete_data_subst(prog, mono, cdid);
             let s: u64 = trim_start(src, s0, e0);
             let e: u64 = trim_end(src, s, e0);
             let lt: u64 = match s < e && e <= src.length {
                 true -> find_top_byte(src, s, e, 60),
                 _ -> e
             };
-            transition orig > 0 && orig < |arena|::MAX_DECLS && mid > 0 && mid <= mono.mono_count && e <= src.length && lt < e && lt + 1 < e && src[e - 1] == 62 {
-                true -> chk_mono_name(src, prog, mono, orig, mid, s, lt, e, app_sub),
+            transition orig > 0 && orig < |arena|::MAX_DECLS && actual.template_decl == orig && e <= src.length && lt < e && lt + 1 < e && src[e - 1] == 62 {
+                true -> chk_mono_name(src, prog, orig, @actual, s, lt, e, app_sub),
                 _ -> false
             }
         }
         machine chk_mono_name(
             src: @[u8],
             prog: @mutable |pops|::ProgramArena,
-            mono: @MonoTable,
             orig: u64,
-            mid: u64,
+            actual: @TypeSubst,
             s: u64,
             lt: u64,
             e: u64,
@@ -5049,8 +5305,7 @@ public machine compare_one_trait_arg_tws(
             };
             transition named_did == orig {
                 true -> {
-                    let msub: TypeSubst = load_subst(mono, mid);
-                    walk_margs(src, prog, lt + 1, e - 1, app_sub, @msub, 0)
+                    walk_margs(src, prog, lt + 1, e - 1, app_sub, actual, 0)
                 },
                 _ -> false
             }
@@ -5769,9 +6024,9 @@ public machine unify_type_span(
         requires actual_did < |arena|::MAX_DECLS, args_s <= args_e, args_e <= src.length
         terminates?
     {
-        let mid: u64 = prog.decls[actual_did].mono_id;
-        transition mid > 0 && mid <= mono.mono_count && mid < MAX_MONOS {
-            true -> walk_args(src, prog, mono, callee_did, args_s, args_e, mid, 0, out_subst, ust),
+        let actual: TypeSubst = concrete_data_subst(prog, mono, actual_did);
+        transition actual.template_decl > 0 {
+            true -> walk_args(src, prog, @actual, callee_did, args_s, args_e, 0, out_subst, ust),
             _ -> false
         }
     }
@@ -5779,21 +6034,20 @@ public machine unify_type_span(
     machine walk_args(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        mono: @MonoTable,
+        actual: @TypeSubst,
         callee_did: u64,
         cur: u64,
         end: u64,
-        mid: u64,
         k: u64,
         out_subst: @mutable TypeSubst,
         ust: @mutable UnifyState
     ) -> bool
-        requires end <= src.length, mid < MAX_MONOS
+        requires end <= src.length
         terminates?
     {
         let s: u64 = trim_start(src, cur, end);
-        transition s < end && k < (mono.arg_count[mid] as u64) && k < 16 {
-            true -> step_arg(src, prog, mono, callee_did, s, end, mid, k, out_subst, ust),
+        transition s < end && k < (actual.arg_count as u64) && k < 16 {
+            true -> step_arg(src, prog, actual, callee_did, s, end, k, out_subst, ust),
             _ -> true
         }
     }
@@ -5801,16 +6055,15 @@ public machine unify_type_span(
     machine step_arg(
         src: @[u8],
         prog: @|pops|::ProgramArena,
-        mono: @MonoTable,
+        actual: @TypeSubst,
         callee_did: u64,
         s: u64,
         end: u64,
-        mid: u64,
         k: u64,
         out_subst: @mutable TypeSubst,
         ust: @mutable UnifyState
     ) -> bool
-        requires s < end, end <= src.length, mid < MAX_MONOS, k < 16
+        requires s < end, end <= src.length, k < 16
         terminates?
     {
         let comma: u64 = find_top_byte(src, s, end, 44);
@@ -5819,18 +6072,17 @@ public machine unify_type_span(
             true -> comma + 1,
             _ -> end
         };
-        let base: u64 = mid * 16 + k;
-        let ak: u8 = mono.arg_kinds[base];
+        let ak: u8 = actual.arg_kinds[k];
         let al: u64 = match ae > s {
             true -> ae - s,
             _ -> 0
         };
         let ok: bool = match ak == |arena|::GPARAM_CONST {
-            true -> unify_const_arg(src, prog, callee_did, s, al, mono.arg_consts[base], out_subst, ust),
-            _ -> unify_leaf_type(src, prog, callee_did, s, al, mono.arg_types[base], out_subst, ust)
+            true -> unify_const_arg(src, prog, callee_did, s, al, actual.arg_consts[k], out_subst, ust),
+            _ -> unify_leaf_type(src, prog, callee_did, s, al, actual.arg_types[k], out_subst, ust)
         };
         transition ok {
-            true -> walk_args(src, prog, mono, callee_did, next_c, end, mid, k + 1, out_subst, ust),
+            true -> walk_args(src, prog, actual, callee_did, next_c, end, k + 1, out_subst, ust),
             _ -> false
         }
     }
