@@ -6707,17 +6707,22 @@ machine OmegaScalarCompiler::fixed_array_row(@mutable self, kind: i32) -> i32 {
     }
 }
 
-// Rows below 16384 refer to local array syntax. A field declared in another
-// unit uses its checked metadata, with no name lookup in the caller.
+// Pooled Build signatures have local syntax rows below 65536. Rows at and
+// above 65536 still include synthetic shapes. In a per-file Product directory,
+// rows at and above 16384 select its retained array shape.
+machine OmegaScalarCompiler::uses_stored_array_shape(@mutable self, row: i32) -> i32 {
+    return (row >= 16384) && ((self.parser.build_type_pool_active == 0) || (row >= 65536));
+}
+
 machine OmegaScalarCompiler::array_element_kind(@mutable self, source: @[u8], array: i32) -> i32 {
-    transition array >= 16384 {
+    transition self.uses_stored_array_shape(array) {
         true -> return self.construction.arrays[array - 16384].element
         _ -> return self.scalar_type(source, self.parser.type_references[array].payload0)
     }
 }
 
 machine OmegaScalarCompiler::array_count(@mutable self, source: @[u8], array: i32) -> i32 {
-    transition array >= 16384 {
+    transition self.uses_stored_array_shape(array) {
         true -> return self.construction.arrays[array - 16384].count
         _ -> length_span(self.parser.type_references[array])
     }

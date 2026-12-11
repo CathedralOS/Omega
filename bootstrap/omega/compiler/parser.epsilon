@@ -45,6 +45,8 @@ machine OmegaParser::ordinary_name_token(@mutable self) -> i32 {
 // Only live row counts confer access to parser storage. The sealed source set
 // and its package graph survive a reset between construction units.
 machine OmegaParser::reset_syntax(@mutable self) {
+    self.build_type_pool_active = 0;
+    self.unit_first_type_reference = 0;
     self.root_count = 0;
     self.const_count = 0;
     self.parsing_const = 0;
@@ -305,6 +307,7 @@ machine OmegaParser::parse_unit_set(@mutable self, source: @[u8], defer_free_bod
     self.defer_free_bodies = defer_free_bodies;
     self.streaming = 0;
     self.reset_syntax();
+    self.build_type_pool_active = defer_free_bodies;
     transition self.sources.valid(source) {
         1 -> unit(0)
         _ -> invalid_source_set()
@@ -451,7 +454,16 @@ machine OmegaParser::mark_data_scope(@mutable self, coordinate: i32) {
     machine mark() { self.first_scoped_data_type = coordinate; }
 }
 
+// Keep the ordinary per-file type budget when a Build holds earlier files'
+// signatures. Only Build lookups retain the additional source-anchored rows.
+machine OmegaParser::type_rows_fit(@mutable self, needed: i32) -> i32 {
+    return (needed >= 0) && (needed <= 16384) &&
+        (self.type_reference_count - self.unit_first_type_reference <= 16384 - needed) &&
+        (self.type_reference_count <= 65536 - needed);
+}
+
 machine OmegaParser::append_unit(@mutable self, source: @[u8], unit_start: i32) {
+    self.unit_first_type_reference = self.build_type_pool_active * self.type_reference_count;
     self.cursor = unit_start;
     self.item_start = unit_start;
     self.parsing_const = 0;
@@ -4229,9 +4241,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> scan_semantic(0) }
     }
     machine callable_alias_type(signature: i32) {
-        transition self.type_reference_count < 16384 {
+        transition self.type_rows_fit(1) {
             true -> retain_callable_type(signature)
-            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.type_reference_count + 1)
+            _ -> type_rows_exhausted(1)
         }
     }
     machine retain_callable_type(signature: i32) {
@@ -9306,7 +9318,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         let owner_type: i32 = self.applied_call_owner();
         transition owner_type >= 0 {
             true -> enter_applied_struct_literal(owner_type, 1)
-            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.type_reference_count + 1)
+            _ -> type_rows_exhausted(1)
         }
     }
     machine applied_member_struct_literal() {
@@ -9379,7 +9391,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.call_owner_type = self.applied_call_owner();
         transition self.call_owner_type >= 0 {
             true -> after_double_colon(214)
-            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.type_reference_count + 1)
+            _ -> type_rows_exhausted(1)
         }
     }
     machine applied_member_name() {
@@ -12602,7 +12614,7 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
     machine static_parameter_capacity() {
         transition self.static_parameter_count < 16384 {
             true -> retain_static_parameter_name()
-            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.type_reference_count + 1)
+            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.static_parameter_count + 1)
         }
     }
     machine retain_static_parameter_name() {
@@ -13636,9 +13648,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         }
     }
     machine type_constructor_space() {
-        transition self.type_reference_count < 16384 {
+        transition self.type_rows_fit(1) {
             true -> type_constructor(self.type_reference_count)
-            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.type_reference_count + 1)
+            _ -> type_rows_exhausted(1)
         }
     }
     machine type_constructor(base: i32) {
@@ -15417,9 +15429,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         transition true { true -> application_space(OmegaTypeReferenceKind::Applied) }
     }
     machine application_space(kind: OmegaTypeReferenceKind) {
-        transition self.type_reference_count < 16384 {
+        transition self.type_rows_fit(1) {
             true -> apply_argument(self.type_reference_count, kind)
-            _ -> resource_failure(OmegaParserResource::TypeNodes, 16384, self.type_reference_count + 1)
+            _ -> type_rows_exhausted(1)
         }
     }
     machine apply_argument(index: i32, kind: OmegaTypeReferenceKind) {
@@ -15964,15 +15976,9 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         member_end: i32,
         next_cursor: i32
     ) {
-        transition (self.type_required_nodes >= 0) &&
-            (self.type_required_nodes <= 16384) &&
-            (self.type_reference_count <= 16384 - self.type_required_nodes) {
+        transition self.type_rows_fit(self.type_required_nodes) {
             true -> begin_retain_type_tree(member_end, next_cursor)
-            _ -> resource_failure(
-                OmegaParserResource::TypeNodes,
-                16384,
-                self.type_reference_count + self.type_required_nodes
-            )
+            _ -> type_rows_exhausted(self.type_required_nodes)
         }
     }
 
@@ -16448,6 +16454,13 @@ machine OmegaParser::read_unit_grammar(@mutable self, source: @[u8], goal: Omega
         self.diagnostic_end = end;
     }
 
+    machine type_rows_exhausted(needed: i32) {
+        let local: i32 = self.type_reference_count - self.unit_first_type_reference + needed;
+        transition local > 16384 {
+            true -> resource_failure(OmegaParserResource::TypeNodes, 16384, local)
+            _ -> resource_failure(OmegaParserResource::TypeNodes, 65536, self.type_reference_count + needed)
+        }
+    }
     machine resource_failure(
         kind: OmegaParserResource,
         limit: i32,

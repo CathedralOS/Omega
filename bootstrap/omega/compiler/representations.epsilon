@@ -1668,7 +1668,7 @@ data OmegaParser {
     requirements: [OmegaRequirementSyntax; 16384];
     machine_items: [OmegaMachineSyntax; 4096];
     machine_states: [OmegaMachineStateSyntax; 4096];
-    machine_parameters: [OmegaMachineParameterSyntax; 16384];
+    machine_parameters: [OmegaMachineParameterSyntax; 65536];
     reach_operands: [OmegaReachOperand; 16384];
     reach_operand_count: i32;
     machine_first_reach_operand: i32;
@@ -1711,13 +1711,14 @@ data OmegaParser {
     suspended_continuation: i32;
     data_members: [OmegaDataMemberSyntax; 16384];
     data_fields: [OmegaDataFieldSyntax; 16384];
-    // Every payload field owns at least one type-reference row. The shared
-    // 16,384-row type-reference bound therefore fails before this equal-sized
-    // arena can.
-    data_payload_fields: [OmegaDataFieldSyntax; 16384];
+    // Every machine parameter and payload field owns at least one type row.
+    // Their sparse backing tables cover the same pooled Build row interval.
+    data_payload_fields: [OmegaDataFieldSyntax; 65536];
     data_cases: [OmegaDataCaseSyntax; 16384];
     type_domains: [OmegaTypeDomainSyntax; 16384];
-    type_references: [OmegaTypeReferenceSyntax; 16384];
+    // A Build can retain distinct, source-anchored type rows across files.
+    // Row 65536 starts the scalar checker's reserved array metadata.
+    type_references: [OmegaTypeReferenceSyntax; 65536];
     type_array_first: i32;
     type_array_frames: [OmegaTypeArrayFrame; 128];
     suspended_expression_frames: [OmegaSuspendedExpressionFrame; 128];
@@ -1771,6 +1772,8 @@ data OmegaParser {
     data_case_count: i32;
     type_domain_count: i32;
     type_reference_count: i32;
+    build_type_pool_active: i32;
+    unit_first_type_reference: i32;
     cursor: i32;
     item_start: i32;
     first_member: i32;

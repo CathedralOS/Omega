@@ -294,6 +294,46 @@ parsing after the last retained semicolon. The ordinary resolver checks the
 whole file, including aliases on either side of that point. The cache holds
 up to 8,192 imports and 32,768 member spans across the request. Once it fills,
 the parser reads the remaining source on each visit.
+Build lookup retains up to 65,536 type references across its demanded Product
+files and the authored Build. Each file can contribute at most 16,384. Type
+rows keep their original spans and indices, including references between
+nodes in a nested type. During Build lookup, fixed array types below row
+65,536 retrieve their element type and length from the parser. Row 65,536
+starts the reserved synthetic array shapes. Product compilation still uses
+its separate per-file directory for cross-file array shapes.
+
+The 357-file construction input at `a675929dc4bc` exposed this boundary.
+The system Build demanded 246 files. The 220 before unit 315 contributed
+16,280 type references. Parsing `upper: f32` in `clamp_f32` then requested
+row 16,385 at source arena byte 3,116,192. That file alone uses 130 rows.
+A two-file control with 8,192 and 8,194 rows resolves its last type as
+`[u16; 42]`. Combining those declarations in one file returns a capacity
+refusal when the last array requests rows 16,385 and 16,386.
+
+The [type-row control](../../../tests/bootstrap/independent/build_type_rows.epsilon)
+checks both allocation bounds and the source of each array shape. From the
+repository root, set `evaluator_dir` to the output directory of
+[`deployment_evaluator.py`](../../../tests/bootstrap/independent/epsilon/deployment_evaluator.py).
+Use its matching checked Delta closure and seed-built executable:
+
+```sh
+work=$(mktemp -d)
+mbx xtask source-closure bootstrap/omega/compiler/omega_compiler.epsilon.sources "$work/compiler.epsilon"
+PYTHONPATH=tests/bootstrap python3 - "$work" "$evaluator_dir" <<'PYTHON'
+from pathlib import Path
+import sys
+from conformance.vectors import epsilon_request
+
+work, evaluator = map(Path, sys.argv[1:])
+source = (work / "compiler.epsilon").read_bytes()
+source += Path("tests/bootstrap/independent/build_type_rows.epsilon").read_bytes()
+request = epsilon_request((evaluator / "epsilon.delta").read_bytes(), source, b"")
+(work / "check.eereq").write_bytes(request)
+PYTHON
+"$evaluator_dir/deployed-evaluator" < "$work/check.eereq" > "$work/observation"
+printf '\000\000\000\000\000' | cmp - "$work/observation"
+```
+
 The parser admits at most 16,384 parameters in one file. A multi-file request
 can exceed that total. Machine roots keep permanent argument slots across
 files, and nested machines reuse the remaining slots while their file is
