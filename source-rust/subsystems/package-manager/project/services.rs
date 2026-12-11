@@ -69,11 +69,11 @@ impl SourceServices<'_, '_, '_> {
         ordinal: usize,
     ) -> Result<usize, CompileFailure> {
         let key = (purpose, ordinal);
-        if let Ok(pos) = self
+        if let Ok(prepared_request_index) = self
             .requests
             .binary_search_by_key(&key, |(entry, _)| *entry)
         {
-            return Ok(self.requests[pos].1.settled);
+            return Ok(self.requests[prepared_request_index].1.settled);
         }
         let (backing, alias) = issued
             .iter()
@@ -96,7 +96,9 @@ impl SourceServices<'_, '_, '_> {
             .map(|binding| {
                 self.host
                     .frozen_library(binding.library())
-                    .map(|index| self.host.settled[index].source.clone())
+                    .map(|settled_source_index| {
+                        self.host.settled[settled_source_index].source.clone()
+                    })
             })
             .transpose()?;
         let selected = self
@@ -116,21 +118,23 @@ impl SourceServices<'_, '_, '_> {
                 self.host.select_workspace(workspace).map_err(failure)?
             }
         };
-        let index = self
+        let settled_source_index = self
             .host
             .settle_dependency(&child, purpose, backing, alias)?;
         let prepared = PreparedRequest {
-            settled: index,
+            settled: settled_source_index,
             acquisition: child,
         };
         match self
             .requests
             .binary_search_by_key(&key, |(entry, _)| *entry)
         {
-            Ok(pos) => self.requests[pos].1 = prepared,
-            Err(insert_pos) => self.requests.insert(insert_pos, (key, prepared)),
+            Ok(prepared_request_index) => self.requests[prepared_request_index].1 = prepared,
+            Err(request_insertion_index) => self
+                .requests
+                .insert(request_insertion_index, (key, prepared)),
         }
-        Ok(index)
+        Ok(settled_source_index)
     }
 }
 
@@ -361,21 +365,26 @@ impl SourceHost<'_, '_> {
         alias: Option<&str>,
     ) -> Result<usize, PackageCommandError> {
         self.acquisitions.admit_build_descent(&self.active, child)?;
-        if let Some(i) = self
+        if let Some(settled_source_index) = self
             .settled
             .iter()
             .position(|settled| settled.source.same_source(child))
         {
-            child.verify_reused_capture(&self.settled[i].source)?;
-            if let Some(registration) = self.settled[i]
+            child.verify_reused_capture(&self.settled[settled_source_index].source)?;
+            if let Some(registration) = self.settled[settled_source_index]
                 .registrations
                 .iter()
                 .find(|r| r.matches(backing))
             {
                 super::require_programs(&registration.required_programs, &backing.programs)?;
-                if let Some(key) = self.settled[i].bundled_store_key {
-                    let children = self.settled[i].transitive_bundled_children.clone();
-                    let name = self.settled[i].declaration.package_name().to_owned();
+                if let Some(key) = self.settled[settled_source_index].bundled_store_key {
+                    let children = self.settled[settled_source_index]
+                        .transitive_bundled_children
+                        .clone();
+                    let name = self.settled[settled_source_index]
+                        .declaration
+                        .package_name()
+                        .to_owned();
                     if let Some(frame) = self.active_bundled_children.last_mut() {
                         for gc in children {
                             if !frame
@@ -394,7 +403,7 @@ impl SourceHost<'_, '_> {
                         }
                     }
                 }
-                return Ok(i);
+                return Ok(settled_source_index);
             }
             // An incoming library already holds the resolved Product and its
             // frozen dependency closure, so forwarding it skips running its Build.
@@ -614,20 +623,24 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
         activation: &TerminalBuildActivation,
         request: &BuildDependencyPreparation,
     ) -> Result<ProductQueryDependency, CompileFailure> {
-        let i = self.dependency(
+        let settled_source_index = self.dependency(
             activation.requests(),
             request.purpose,
             request.request_ordinal,
         )?;
-        let settled = &self.host.settled[i];
+        let settled = &self.host.settled[settled_source_index];
         let (alias, max_reach) = registered_uses(activation, request.purpose)
             .nth(request.request_ordinal)
             .ok_or_else(|| refused("Build preparation names no issued dependency"))?;
         let alias = alias
             .unwrap_or_else(|| settled.declaration.package_name())
             .to_owned();
-        self.host
-            .library_input(i, request.purpose, alias, max_reach.clone())
+        self.host.library_input(
+            settled_source_index,
+            request.purpose,
+            alias,
+            max_reach.clone(),
+        )
     }
 
     fn query_dependencies(
@@ -639,8 +652,9 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
         registered_uses(activation, purpose)
             .enumerate()
             .map(|(ordinal, (alias, max_reach))| {
-                let i = self.dependency(activation.requests(), purpose, ordinal)?;
-                let settled = &self.host.settled[i];
+                let settled_source_index =
+                    self.dependency(activation.requests(), purpose, ordinal)?;
+                let settled = &self.host.settled[settled_source_index];
                 Ok(ProductQueryDependency {
                     max_reach: max_reach.clone(),
                     alias: alias
@@ -807,7 +821,9 @@ impl DependencyProducts {
         self.completed_index
             .binary_search_by_key(&key, |(entry, _)| *entry)
             .ok()
-            .map(|pos| &self.completed[self.completed_index[pos].1])
+            .map(|completed_index_position| {
+                &self.completed[self.completed_index[completed_index_position].1]
+            })
     }
 
     fn record_completed(
@@ -817,7 +833,7 @@ impl DependencyProducts {
         deployment: target::TargetProfile,
         handoff: PackageBuildHandoff,
     ) -> usize {
-        let row = self.completed.len();
+        let completed_dependency_index = self.completed.len();
         self.completed.push(CompletedDependency {
             handoff,
             supplier: None,
@@ -827,10 +843,15 @@ impl DependencyProducts {
             .completed_index
             .binary_search_by_key(&key, |(entry, _)| *entry)
         {
-            Ok(pos) => self.completed_index[pos].1 = row,
-            Err(insert_pos) => self.completed_index.insert(insert_pos, (key, row)),
+            Ok(completed_index_position) => {
+                self.completed_index[completed_index_position].1 = completed_dependency_index
+            }
+            Err(completed_index_insertion_position) => self.completed_index.insert(
+                completed_index_insertion_position,
+                (key, completed_dependency_index),
+            ),
         }
-        row
+        completed_dependency_index
     }
 
     /// Waits for every opened Product in opening order so the first refusal

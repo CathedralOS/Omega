@@ -206,7 +206,7 @@ pub(super) fn restore_bundled_into_host(
         record.evaluated.clone(),
         record.inputs.clone(),
     );
-    let idx = host.remember_settled(SettledSource {
+    let restored_source_index = host.remember_settled(SettledSource {
         registrations: vec![SettledRegistration {
             network: backing.network.clone(),
             granted_programs: backing.programs.clone(),
@@ -233,7 +233,10 @@ pub(super) fn restore_bundled_into_host(
         }
         let child_name = match child.root_request() {
             PackageRootSourceRequest::Bundled { name } => name.as_str().to_owned(),
-            _ => host.settled[idx].declaration.package_name().to_owned(),
+            _ => host.settled[restored_source_index]
+                .declaration
+                .package_name()
+                .to_owned(),
         };
         if !frame.iter().any(|existing| existing.store_key == key) {
             frame.push(StoredBundledChild {
@@ -243,7 +246,7 @@ pub(super) fn restore_bundled_into_host(
             });
         }
     }
-    Ok(Some(idx))
+    Ok(Some(restored_source_index))
 }
 
 pub(super) fn compute_bundled_store_key(
