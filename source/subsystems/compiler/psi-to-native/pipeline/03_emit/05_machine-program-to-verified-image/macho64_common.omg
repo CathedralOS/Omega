@@ -5302,9 +5302,7 @@ public machine write_macho64_stream_entry_stub(
     main_off: u64,
     img: @mutable |slab|::ImageView,
     b: @mutable [u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     let align_ok: bool = lay.is_x86_64 || (main_off & 3) == 0;
     transition lay.ok && main_off < lay.code_len && main_off <= MACHO64_MAX_STREAM_CODE && align_ok && img.cap >= 16 && b.length >= 16 {
         true -> do_stub(lay.is_x86_64, main_off, img, b),
@@ -5317,7 +5315,6 @@ public machine write_macho64_stream_entry_stub(
         b: @mutable [u8]
     ) -> u64
         requires main_off <= MACHO64_MAX_STREAM_CODE
-        terminates?
     {
         let ok: bool = match is_x64 {
             true ->
