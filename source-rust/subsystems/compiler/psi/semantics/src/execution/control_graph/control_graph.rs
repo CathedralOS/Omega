@@ -7,7 +7,9 @@ mod dominance;
 mod required_invocation;
 
 pub use dominance::{DominanceInterval, dominance_forest, immediate_dominators};
-pub use required_invocation::{InvocationOnReturn, invocation_on_return};
+pub use required_invocation::{
+    InvocationOnReturn, invocation_on_return, normal_return_possible_through_direct_calls,
+};
 
 use arena::NumericId;
 use semantic_vocabulary::CycleComponentId;
