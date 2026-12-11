@@ -191,12 +191,58 @@ optimizer mask unchanged. The Build-scope instance of
 remained because `product.omg` registered that supplier separately and
 used a deferred service designator.
 
+To compare requester-local issuance against the ordinary graph, retain the
+ordinary test-group events in the replay above and run the scoped observer:
+
+```sh
+python3 tests/bootstrap/independent/replay_hosted_build.py "$revision" "$work/ordinary" \
+  --plan-runner "$plan_runner" --omega omega --test-group-requests --dependency-reach
+python3 tests/bootstrap/independent/hosted_requests.py "$work/ordinary" "$work/issued" \
+  --evaluator "$epsilon_evaluator"
+```
+
+The observer keeps every original package, dependency edge and Build file. Its
+nine Product files supply the entry, fixture namespace and service declarations
+used by the requesting Builds. It executes the root's preparing stage through
+the ordinary constructor sequence and runs the original successor and the
+ordinary package Build bodies. For each issuing package the comparison matches
+its reached path or bundled-source registration to the supplier's captured root
+and checks the resulting edge against the ordinary handoff. The JSON report
+retains the originating Build's group count, optimization tags and the owning
+source coordinate for every service in a dependency ceiling. At
+`f1d28572a87d` the ten ordinary package Builds executed 90 statements and
+issued 17 Product registrations and 43 test-group requests. The root
+accounted for 18 groups and ten optimization selections. Fifteen service
+occurrences across two registrations matched the ordinary per-edge counts.
+For the root, the ordinary compiler recorded twelve checked service
+identities. For `compiler_source_to_psi` it recorded two checked identities
+and the deferred Product path `|vmem|::OsPageMemory`. The scoped observer can
+locate that service in `system/virtual_memory.omg`. Its report preserves the
+ordinary deferred path alongside the source coordinate. The ordinary ceiling
+reports matched byte for byte (SHA-256
+`dda2fd0b282da3bbb9ed4bc2a58dd905158c4594df93ab505f6135a7f42cfbb6`).
+The system package's platform provider installation and the final Product declaration join remain
+separate checks.
+
 The comparison also emits `selected-product.bin` using captured ordinal order.
 For each Product instance it checks the requester, path and source digest,
 remaps the entry ordinal, and keeps all 12 packages, 17 edges, 13 Build
 sources and requester-local Build selections. The Build observations use the complete
 Git checkout and the complete frozen deployment, respectively. The projected packet describes their
 **output** and supplies a source-capacity comparison only.
+
+The bundled system Build explains one concrete difference between the two
+customers. Its 125,567 bytes are identical at `a675929dc4bc` and
+`f1d28572a87d`. The seed-origin Build demand walk on the construction packet
+selected 246 source files. All 246 have identical bytes in the 643-unit
+hosted capture. The 425-unit projection retains 199 of them. The remaining
+47 total 503,035 bytes, and 21 are explicit imports of `system/build.omg`.
+Removing just `system/bindings/console_process_posix.omg` from a full sibling
+source tree and its selected installation caused the ordinary Linux planner
+to return `MissingBuildImport` at `system/build.omg:76:5`. The complete
+sibling produced the same 18 root test-group requests. A replay that must
+execute supplier Builds therefore needs inputs beyond the root's final
+Product source roster.
 
 | Frozen handoff at `f1d28572a87d` | Source instances | Bytes |
 | --- | ---: | ---: |
