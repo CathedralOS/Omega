@@ -172,7 +172,7 @@ impl Operand {
             ));
         }
         let mut closed_value = None;
-        let mut normalized_argument = argument.clone();
+        let mut normalized_argument: Option<StaticMachineArgument> = None;
         let (identity, value) = match kind {
             TypeParameterKind::Type => {
                 let reference = named_type(program, argument, supplying_owner)?;
@@ -327,15 +327,16 @@ impl Operand {
                     )
                 } else {
                     let scalar = closed_scalar(program, resolved_type, argument)?;
-                    let mut bare_scalar = None;
-                    let mut open_expression = None;
-                    let identity = match scalar {
+                    let (identity, reference) = match scalar {
                         Scalar::Closed(value) => {
                             let identity = Identity::Scalar(value.spelled());
                             let has_domains = program
                                 .constant_domain_qualifications(resolved_type)
                                 .is_some_and(|domains| !domains.is_empty());
-                            bare_scalar = Some(value.clone());
+                            let expression = value.insert_expression(program)?;
+                            let reference = program
+                                .type_reference_table
+                                .insert(TypeReferenceNode::ConstExpression(expression));
                             closed_value = Some(if has_domains {
                                 Value::QualifiedScalar {
                                     carrier: resolved_type,
@@ -344,7 +345,7 @@ impl Operand {
                             } else {
                                 value
                             });
-                            identity
+                            (identity, reference)
                         }
                         // A `const` parameter requires a static value in the caller. A
                         // caller's non-`const` value parameter may be runtime
@@ -364,23 +365,16 @@ impl Operand {
                                 program.symbols.name(symbol),
                             )));
                         }
-                        Scalar::Parameter(symbol) => Identity::Declaration(symbol),
-                        Scalar::OpenExpression(reference) => {
-                            open_expression = Some(reference);
-                            Identity::Type(program.normalized_type_identity(reference))
+                        Scalar::Parameter(symbol) => {
+                            let reference = program
+                                .static_operand_type_reference(argument)
+                                .map_err(unserved)?;
+                            (Identity::Declaration(symbol), reference)
                         }
-                    };
-                    let reference = if let Some(value) = &bare_scalar {
-                        let expression = value.insert_expression(program)?;
-                        program
-                            .type_reference_table
-                            .insert(TypeReferenceNode::ConstExpression(expression))
-                    } else if let Some(reference) = open_expression {
-                        reference
-                    } else {
-                        program
-                            .static_operand_type_reference(argument)
-                            .map_err(unserved)?
+                        Scalar::OpenExpression(reference) => (
+                            Identity::Type(program.normalized_type_identity(reference)),
+                            reference,
+                        ),
                     };
                     (identity, StaticMachineBindingValue::Const(reference))
                 }
@@ -414,7 +408,7 @@ impl Operand {
                 } else {
                     Identity::Declaration(chosen)
                 };
-                normalized_argument = resolved_arg.clone();
+                normalized_argument = Some(resolved_arg.clone());
                 (identity, StaticMachineBindingValue::Machine(resolved_arg))
             }
             TypeParameterKind::Machine { .. } => {
@@ -434,7 +428,7 @@ impl Operand {
         Ok(Self {
             parameter,
             identity,
-            argument: normalized_argument,
+            argument: normalized_argument.unwrap_or_else(|| argument.clone()),
             value,
             closed_value,
         })
@@ -633,8 +627,11 @@ impl Operand {
         if operands.is_empty() {
             return Ok(());
         }
-        let mut unified_lifetimes = explicit_lifetimes.to_vec();
-        if explicit_lifetimes.is_empty() {
+        let mut inferred_lifetimes: Vec<
+            crate::source_state::static_applications::StaticMachineLifetimeBinding,
+        > = Vec::new();
+        let unified_lifetimes = if explicit_lifetimes.is_empty() {
+            let mut any_static_record = false;
             for (index, operand) in operands.iter().enumerate() {
                 let binder = Self::find_operand_parameter(parameters, index, operand.parameter)?;
                 let TypeParameterKind::Const { type_reference } = binder.kind else {
@@ -644,6 +641,7 @@ impl Operand {
                 let Some(raw_required) = program.static_record_schema(type_reference, owner) else {
                     continue;
                 };
+                any_static_record = true;
                 let inferred = if let Some(conformance) =
                     applied_implementation(program, &operand.argument)
                     && !program.implementation_is_closed_value(conformance.symbol)
@@ -706,7 +704,7 @@ impl Operand {
                     ) else {
                         continue;
                     };
-                    if let Some(existing) = unified_lifetimes
+                    if let Some(existing) = inferred_lifetimes
                         .iter()
                         .find(|existing| existing.parameter == binding.parameter)
                     {
@@ -724,24 +722,30 @@ impl Operand {
                             )));
                         }
                     } else {
-                        unified_lifetimes.push(binding);
+                        inferred_lifetimes.push(binding);
                     }
                 }
             }
-        }
+            if !any_static_record {
+                return Ok(());
+            }
+            inferred_lifetimes.as_slice()
+        } else {
+            explicit_lifetimes
+        };
         for (index, operand) in operands.iter().enumerate() {
             let binder = Self::find_operand_parameter(parameters, index, operand.parameter)?;
             let TypeParameterKind::Const { type_reference } = binder.kind else {
                 continue;
             };
             let owner = program.symbols.get(operand.parameter).parent;
-            if program
-                .static_record_schema(type_reference, owner)
-                .is_none()
-            {
-                continue;
-            }
             if bindings.is_none() {
+                if program
+                    .static_record_schema(type_reference, owner)
+                    .is_none()
+                {
+                    continue;
+                }
                 bindings = Some(Self::operand_type_bindings(program, operands)?);
             }
             let resolved_bindings = bindings.as_deref().unwrap_or(&[]);
@@ -765,7 +769,7 @@ impl Operand {
                     supplying_owner,
                     &raw_required,
                     resolved_bindings,
-                    &unified_lifetimes,
+                    unified_lifetimes,
                 )?;
             } else {
                 let required = raw_required
@@ -774,7 +778,7 @@ impl Operand {
                         owner,
                         supplying_owner,
                         resolved_bindings,
-                        &unified_lifetimes,
+                        unified_lifetimes,
                     )
                     .ok_or(unserved(
                         "a static record binder needs its call's static arguments",
@@ -1582,10 +1586,20 @@ fn bound_arguments_match(
             .collect::<Vec<_>>()
     };
     for (&bound, &written) in bound.iter().zip(written) {
-        let applied = program
-            .substitute_type_parameters(bound, owner, &substitutions)
-            .map_err(unserved)?;
-        if program.normalized_type_identity(applied) != program.normalized_type_identity(written) {
+        if substitutions.is_empty() && bound == written {
+            continue;
+        }
+        let applied = if substitutions.is_empty() {
+            bound
+        } else {
+            program
+                .substitute_type_parameters(bound, owner, &substitutions)
+                .map_err(unserved)?
+        };
+        if applied != written
+            && program.normalized_type_identity(applied)
+                != program.normalized_type_identity(written)
+        {
             return Ok(false);
         }
     }
@@ -1678,8 +1692,8 @@ pub fn infer_owner_lifetime_bindings<'program>(
         if req_region.declaration != owner_declaration {
             return Some(());
         }
-        let formal = lifetime_parameter_name(program, req_region)?.clone();
-        let argument = lifetime_parameter_name(program, act_region)?.clone();
+        let formal = lifetime_parameter_name(program, req_region)?;
+        let argument = lifetime_parameter_name(program, act_region)?;
         if lifetime_parameter_identity(program, supplying_owner, argument.as_str())
             != Some(act_region)
         {
@@ -1695,8 +1709,8 @@ pub fn infer_owner_lifetime_bindings<'program>(
             req_region,
             act_region,
             StaticMachineLifetimeBinding {
-                parameter: formal,
-                argument,
+                parameter: formal.clone(),
+                argument: argument.clone(),
             },
         ));
         Some(())
@@ -2004,8 +2018,9 @@ fn require_applied_implementation_schema<'program>(
     } else {
         explicit_lifetimes
     };
+    let instantiated_required;
     let required = if !earlier_bindings.is_empty() || !lifetime_bindings.is_empty() {
-        raw_required
+        instantiated_required = raw_required
             .clone()
             .under_invocation(
                 program,
@@ -2021,19 +2036,20 @@ fn require_applied_implementation_schema<'program>(
                     conformance_symbol,
                     raw_required,
                 ))
-            })?
+            })?;
+        &instantiated_required
     } else {
-        raw_required.clone()
+        raw_required
     };
     if actual
-        .matched_schema_scope(program, &required, true)
+        .matched_schema_scope(program, required, true)
         .is_none()
     {
         return Err(Stop::Rejected(conformance_schema_mismatch_message(
             program,
             parameter,
             conformance_symbol,
-            &required,
+            required,
         )));
     }
     Ok(())

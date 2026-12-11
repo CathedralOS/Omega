@@ -526,3 +526,95 @@ public machine gate_requirement_preparation(
             }
     }
 }
+
+public data OwnerLifetimeRecordResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+machine find_req_region_step(
+    req_regions: @[u64],
+    count: u64,
+    index: u64,
+    target: u64
+) -> u64
+    requires count <= req_regions.length
+    requires req_regions.length <= 1000000u64
+    requires index <= count
+    ensures result <= count
+    terminates?
+{
+    match index == count {
+        true -> count,
+        false ->
+            match req_regions[index] == target {
+                true -> index,
+                false -> find_req_region_step(req_regions, count, index + 1u64, target)
+            }
+    }
+}
+
+// 1:1 port of `record_match` inside `infer_owner_lifetime_bindings`:
+// ignores non-owner regions, validates supplier region identity before insertion,
+// deduplicates matching pairs, and rejects conflicting actual regions.
+public machine record_inferred_owner_lifetime_match(
+    owner_declaration: u64,
+    req_decl: u64,
+    req_region: u64,
+    act_region: u64,
+    supplier_matches_actual: bool,
+    bound_req: @mutable [u64],
+    bound_act: @mutable [u64],
+    count: u64
+) -> OwnerLifetimeRecordResult
+    requires bound_req.length <= 1000000u64
+    requires bound_act.length == bound_req.length
+    requires count <= bound_req.length
+    terminates?
+{
+    match req_decl != owner_declaration {
+        true -> OwnerLifetimeRecordResult { status: BIND_OK, count: count },
+        false ->
+            match !supplier_matches_actual {
+                true -> OwnerLifetimeRecordResult { status: BIND_REJECTED_LIFETIME_CONFLICT, count: count },
+                false -> {
+                    let existing: u64 = find_req_region_step(@bound_req[..], count, 0u64, req_region);
+                    match existing < count {
+                        true ->
+                            match bound_act[existing] == act_region {
+                                true -> OwnerLifetimeRecordResult { status: BIND_OK, count: count },
+                                false -> OwnerLifetimeRecordResult { status: BIND_REJECTED_LIFETIME_CONFLICT, count: count }
+                            },
+                        false ->
+                            match count < bound_req.length {
+                                true -> {
+                                    bound_req[count] = req_region;
+                                    bound_act[count] = act_region;
+                                    OwnerLifetimeRecordResult { status: BIND_OK, count: count + 1u64 }
+                                },
+                                false -> OwnerLifetimeRecordResult { status: BIND_REJECTED_LIFETIME_CONFLICT, count: count }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine needs_applied_schema_instantiation(
+    earlier_binding_count: u64,
+    lifetime_binding_count: u64
+) -> bool
+    reaches none
+{
+    earlier_binding_count > 0u64 || lifetime_binding_count > 0u64
+}
+
+public machine bound_argument_needs_substitution(
+    substitution_count: u64,
+    bound_ref: u64,
+    written_ref: u64
+) -> bool
+    reaches none
+{
+    substitution_count > 0u64 || bound_ref != written_ref
+}
