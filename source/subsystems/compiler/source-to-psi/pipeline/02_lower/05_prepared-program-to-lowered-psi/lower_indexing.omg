@@ -2815,9 +2815,44 @@ machine lower_contract_plain_leaf(
         transition {
             slot > 0 && template < |arena|::MAX_DECLS && rval_sub.template_decl == template -> try_rval_gparam(src, prog, i, pos, slot, exp_ty, rval_sub, ir),
             slot > 0 && origin > 0 && local_cid > 0 && local_cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, local_cid, exp_ty, pos, ir),
+            slot > 0 && origin > 0 && origin < |arena|::MAX_DECLS -> lower_retained_const_argument(src, prog, i, pos, owner_did, origin, slot, exp_ty, ir),
             slot > 0 -> |lcor|::err_expr_d(ir, 112, pos),
             cid > 0 && cid < |arena|::MAX_DECLS -> emit_c(src, prog, i + 1, cid, exp_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
+        }
+    }
+    machine lower_retained_const_argument(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        token_index: u64,
+        position: u64,
+        declaration: u64,
+        template: u64,
+        parameter_slot: u64,
+        expected_type: u16,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        requires token_index < |lex|::TOK_LAST, template < |arena|::MAX_DECLS
+        terminates?
+    {
+        let layout_row: u64 = |mcor|::indexed_data_layout(prog, declaration);
+        transition layout_row > 0 && layout_row < |arena|::MAX_TYPES && prog.applied_data_layouts[layout_row].template == template && parameter_slot > 0
+                && parameter_slot <= 16 {
+            true -> {
+                let layout: |ptab|::AppliedDataLayout = prog.applied_data_layouts[layout_row];
+                let substitution: |mcor|::TypeSubst = |mcor|::TypeSubst {
+                    template_decl: template,
+                    arg_count: layout.argument_count,
+                    arg_kinds: layout.argument_kinds,
+                    arg_types: layout.argument_types,
+                    arg_consts: layout.argument_values
+                };
+                match substitution.arg_kinds[parameter_slot - 1] == |arena|::GPARAM_CONST {
+                    true -> try_rval_gparam(src, prog, token_index, position, parameter_slot, expected_type, @substitution, ir),
+                    _ -> |lcor|::err_expr_d(ir, 112, position)
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 112, position)
         }
     }
     machine const_param_slot(

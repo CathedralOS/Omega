@@ -2135,3 +2135,32 @@ machine lower_contract_nested_fixed_extent(
     let invalid_did: u64 = find_last_machine_did(prog);
     require_true(lower_plain(@invalid[..], prog, mono, invalid_did, ts, ir) && ir.ok && !|chk|::check_machine(prog, ir, @mutable cs));
 }
+
+machine lower_contract_unsigned_width_comparison(
+    tokens: @mutable |lex|::TokenStream,
+    program: @mutable |pops|::ProgramArena,
+    monomorphizations: @mutable |mcor|::MonoTable,
+    machine_ir: @mutable |psi|::TerminalMachine
+)
+    satisfies LowerTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable check_state: |cst|::CheckState;
+    let valid: [u8; 105] = "machine twice(count: u64) -> u16 requires count <= 100 ensures result == count * 2 { (count * 2) as u16 }";
+    let invalid: [u8; 105] = "machine twice(count: u64) -> u16 requires count <= 100 ensures result == count * 2 { (count * 3) as u16 }";
+    require_true(|index|::scan_file(@valid[..], tokens, program));
+    let valid_declaration: u64 = find_last_machine_did(program);
+    require_true(lower_plain(@valid[..], program, monomorphizations, valid_declaration, tokens, machine_ir) && machine_ir.ok && |chk|::check_machine(
+        program,
+        machine_ir,
+        @mutable check_state
+    ));
+    require_true(|index|::scan_file(@invalid[..], tokens, program));
+    let invalid_declaration: u64 = find_last_machine_did(program);
+    require_true(lower_plain(@invalid[..], program, monomorphizations, invalid_declaration, tokens, machine_ir) && machine_ir.ok && !|chk|::check_machine(
+        program,
+        machine_ir,
+        @mutable check_state
+    ));
+}
