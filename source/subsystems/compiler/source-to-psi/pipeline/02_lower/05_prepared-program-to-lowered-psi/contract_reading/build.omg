@@ -1,0 +1,8 @@
+use contract_reading_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_contract_reading" };
+    _ = builder.tests.group::<|tests|::Stage05ContractReadingTests::run>();
+}

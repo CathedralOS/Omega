@@ -1,0 +1,461 @@
+// Stage 05 contract clause reading, connective flattening, guarded-false
+// fast paths, and foundation type checks (mirroring read/clauses/contracts/reading.rs).
+
+public const EXPR_LEAF: u64 = 0u64;
+public const EXPR_BINARY: u64 = 1u64;
+public const EXPR_UNARY_NOT: u64 = 2u64;
+public const EXPR_NAMED_CASE: u64 = 3u64;
+
+public const OP_AND: u64 = 1u64;
+public const OP_OR: u64 = 2u64;
+public const OP_CASE_MEMBERSHIP: u64 = 3u64;
+public const OP_EQUAL: u64 = 4u64;
+public const OP_NOT_EQUAL: u64 = 5u64;
+public const OP_LESS: u64 = 6u64;
+
+public const FOUNDATION_BOX: u64 = 1u64;
+public const FOUNDATION_SQUASH: u64 = 2u64;
+public const FOUNDATION_OTHER: u64 = 0u64;
+
+public const SORT_NONE: u64 = 0u64;
+public const SORT_STRICT: u64 = 1u64;
+public const SORT_TYPE: u64 = 2u64;
+
+public const READ_OK: u64 = 0u64;
+public const READ_VIOLATION: u64 = 1u64;
+public const READ_FOREIGN: u64 = 2u64;
+public const READ_UNSUPPORTED: u64 = 3u64;
+
+public data ClauseExpr [copy] {
+    kind: u64;
+    op: u64;
+    left: u64;
+    right: u64;
+    guarded_false: bool;
+    static_true: bool;
+}
+
+public data AppliedArgBinding [copy] {
+    frame: u64;
+    param: u64;
+    arg_expr: u64;
+}
+
+public data ArgLookupResult [copy] {
+    found: bool;
+    frame: u64;
+    arg_expr: u64;
+}
+
+public data FlattenResult [copy] {
+    ok: bool;
+    out_len: u64;
+}
+
+public data DisjunctivePlanResult [copy] {
+    status: u64;
+    enclosing_pushes: u64;
+    disjunct_count: u64;
+}
+
+public data ConjunctivePlanResult [copy] {
+    folded: bool;
+    folded_truth: bool;
+    folded_expr: u64;
+    left_reused: bool;
+}
+
+public data FoundationCheckResult [copy] {
+    status: u64;
+    inner_expected_sort: u64;
+    emits_boxed: bool;
+}
+
+public data OwnerResult [copy] {
+    status: u64;
+    owner: u64;
+}
+
+// Mirrors reading.rs::contract_operator_owner.
+public machine contract_operator_owner(
+    scope_owner: u64,
+    has_subject: bool,
+    bare_fields: bool,
+    subject_is_record: bool,
+    record_decl_valid: bool,
+    record_decl: u64
+) -> OwnerResult {
+    match has_subject && bare_fields {
+        false -> OwnerResult { status: READ_OK, owner: scope_owner },
+        true ->
+            match subject_is_record && record_decl_valid {
+                true -> OwnerResult { status: READ_OK, owner: record_decl },
+                false -> OwnerResult { status: READ_FOREIGN, owner: 0u64 }
+            }
+    }
+}
+
+machine is_clause_predicate_loop(
+    exprs: @[ClauseExpr],
+    stack: @mutable [u64],
+    sp: u64
+) -> bool
+    requires stack.length <= 64u64
+    requires sp <= stack.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> false,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let idx: u64 = stack[next_sp];
+            match idx < exprs.length {
+                false -> is_clause_predicate_loop(exprs, stack, next_sp),
+                true -> {
+                    let node: ClauseExpr = exprs[idx];
+                    match node.kind {
+                        1u64 ->
+                            match node.op {
+                                1u64 -> true,
+                                2u64 -> true,
+                                3u64 -> true,
+                                4u64 ->
+                                    match node.right < exprs.length && exprs[node.right].kind == EXPR_NAMED_CASE {
+                                        true -> true,
+                                        false ->
+                                            match next_sp + 2u64 <= stack.length {
+                                                false -> false,
+                                                true -> {
+                                                    stack[next_sp] = node.right;
+                                                    stack[next_sp + 1u64] = node.left;
+                                                    is_clause_predicate_loop(exprs, stack, next_sp + 2u64)
+                                                }
+                                            }
+                                    },
+                                5u64 ->
+                                    match next_sp + 2u64 <= stack.length {
+                                        false -> false,
+                                        true -> {
+                                            stack[next_sp] = node.right;
+                                            stack[next_sp + 1u64] = node.left;
+                                            is_clause_predicate_loop(exprs, stack, next_sp + 2u64)
+                                        }
+                                    },
+                                _ -> is_clause_predicate_loop(exprs, stack, next_sp)
+                            },
+                        2u64 -> {
+                            stack[next_sp] = node.left;
+                            is_clause_predicate_loop(exprs, stack, sp)
+                        },
+                        _ -> is_clause_predicate_loop(exprs, stack, next_sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors reading.rs::is_clause_predicate with an explicit inline stack.
+public machine is_clause_predicate(
+    exprs: @[ClauseExpr],
+    root: u64,
+    stack: @mutable [u64]
+) -> bool
+    requires stack.length <= 64u64
+    terminates?
+{
+    match root < exprs.length && stack.length > 0u64 {
+        false -> false,
+        true -> {
+            stack[0u64] = root;
+            is_clause_predicate_loop(exprs, stack, 1u64)
+        }
+    }
+}
+
+machine has_guarded_false_loop(
+    exprs: @[ClauseExpr],
+    connective: u64,
+    stack: @mutable [u64],
+    sp: u64
+) -> bool
+    requires stack.length <= 64u64
+    requires sp <= stack.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> false,
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let idx: u64 = stack[next_sp];
+            match idx < exprs.length {
+                false -> has_guarded_false_loop(exprs, connective, stack, next_sp),
+                true -> {
+                    let node: ClauseExpr = exprs[idx];
+                    match node.kind == EXPR_BINARY && node.op == connective {
+                        true ->
+                            match next_sp + 2u64 <= stack.length {
+                                false -> false,
+                                true -> {
+                                    stack[next_sp] = node.right;
+                                    stack[next_sp + 1u64] = node.left;
+                                    has_guarded_false_loop(exprs, connective, stack, next_sp + 2u64)
+                                }
+                            },
+                        false ->
+                            match node.guarded_false {
+                                true -> true,
+                                false -> has_guarded_false_loop(exprs, connective, stack, next_sp)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Zero-allocation pre-filter for BinaryOperator::Or guarded_false checks.
+public machine has_guarded_false_disjunct(
+    exprs: @[ClauseExpr],
+    root: u64,
+    stack: @mutable [u64]
+) -> bool
+    requires stack.length <= 64u64
+    terminates?
+{
+    match root < exprs.length && stack.length > 0u64 {
+        false -> false,
+        true -> {
+            stack[0u64] = root;
+            has_guarded_false_loop(exprs, OP_OR, stack, 1u64)
+        }
+    }
+}
+
+machine connective_parts_loop(
+    exprs: @[ClauseExpr],
+    connective: u64,
+    stack: @mutable [u64],
+    sp: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> FlattenResult
+    requires stack.length <= 64u64
+    requires sp <= stack.length
+    requires out_len <= out.length
+    ensures result.out_len <= out.length
+    terminates?
+{
+    match sp == 0u64 {
+        true -> FlattenResult { ok: true, out_len: out_len },
+        false -> {
+            let next_sp: u64 = sp - 1u64;
+            let idx: u64 = stack[next_sp];
+            match idx < exprs.length {
+                true -> {
+                    let node: ClauseExpr = exprs[idx];
+                    match node.kind == EXPR_BINARY && node.op == connective {
+                        true ->
+                            match next_sp + 2u64 <= stack.length {
+                                false -> FlattenResult { ok: false, out_len: out_len },
+                                true -> {
+                                    stack[next_sp] = node.right;
+                                    stack[next_sp + 1u64] = node.left;
+                                    connective_parts_loop(exprs, connective, stack, next_sp + 2u64, out, out_len)
+                                }
+                            },
+                        false ->
+                            match out_len < out.length {
+                                false -> FlattenResult { ok: false, out_len: out_len },
+                                true -> {
+                                    out[out_len] = idx;
+                                    connective_parts_loop(exprs, connective, stack, next_sp, out, out_len + 1u64)
+                                }
+                            }
+                    }
+                },
+                false ->
+                    match out_len < out.length {
+                        false -> FlattenResult { ok: false, out_len: out_len },
+                        true -> {
+                            out[out_len] = idx;
+                            connective_parts_loop(exprs, connective, stack, next_sp, out, out_len + 1u64)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors reading.rs::connective_parts in exact left-to-right source order.
+public machine connective_parts(
+    exprs: @[ClauseExpr],
+    root: u64,
+    connective: u64,
+    stack: @mutable [u64],
+    out: @mutable [u64]
+) -> FlattenResult
+    requires stack.length <= 64u64
+    ensures result.out_len <= out.length
+    terminates?
+{
+    match stack.length > 0u64 {
+        false -> FlattenResult { ok: false, out_len: 0u64 },
+        true -> {
+            stack[0u64] = root;
+            connective_parts_loop(exprs, connective, stack, 1u64, out, 0u64)
+        }
+    }
+}
+
+// Mirrors reading.rs::disjunctive_clause: skips pushing negated(clause) on the final operand.
+public machine plan_disjunctive_clause(
+    operand_count: u64,
+    flattened_total: u64
+) -> DisjunctivePlanResult {
+    let pushes: u64 = match operand_count > 0u64 {
+        true -> operand_count - 1u64,
+        false -> 0u64
+    };
+    DisjunctivePlanResult {
+        status: READ_OK,
+        enclosing_pushes: pushes,
+        disjunct_count: flattened_total
+    }
+}
+
+// Mirrors reading.rs::read_clause BinaryOperator::And guard folding & left reuse.
+public machine plan_conjunctive_clause(
+    exprs: @[ClauseExpr],
+    root: u64,
+    has_subject: bool,
+    left_is_conjunction: bool
+) -> ConjunctivePlanResult {
+    match root < exprs.length {
+        false -> ConjunctivePlanResult {
+                folded: false,
+                folded_truth: false,
+                folded_expr: 0u64,
+                left_reused: false
+            },
+        true -> {
+            let node: ClauseExpr = exprs[root];
+            match !has_subject && node.guarded_false {
+                true -> ConjunctivePlanResult {
+                        folded: true,
+                        folded_truth: false,
+                        folded_expr: 0u64,
+                        left_reused: false
+                    },
+                false ->
+                    match node.left < exprs.length && exprs[node.left].static_true {
+                        true -> ConjunctivePlanResult {
+                                folded: true,
+                                folded_truth: true,
+                                folded_expr: node.right,
+                                left_reused: false
+                            },
+                        false ->
+                            match node.right < exprs.length && exprs[node.right].static_true {
+                                true -> ConjunctivePlanResult {
+                                        folded: true,
+                                        folded_truth: true,
+                                        folded_expr: node.left,
+                                        left_reused: false
+                                    },
+                                false -> ConjunctivePlanResult {
+                                        folded: false,
+                                        folded_truth: false,
+                                        folded_expr: 0u64,
+                                        left_reused: left_is_conjunction
+                                    }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine lookup_arg_loop(
+    bindings: @[AppliedArgBinding],
+    param: u64,
+    idx: u64
+) -> ArgLookupResult
+    requires idx <= bindings.length
+    terminates?
+{
+    match idx < bindings.length {
+        false -> ArgLookupResult { found: false, frame: 0u64, arg_expr: 0u64 },
+        true -> {
+            let b: AppliedArgBinding = bindings[idx];
+            match b.param == param {
+                true -> ArgLookupResult { found: true, frame: b.frame, arg_expr: b.arg_expr },
+                false -> lookup_arg_loop(bindings, param, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors reading.rs::proposition_argument.
+public machine proposition_argument(
+    bindings: @[AppliedArgBinding],
+    param: u64
+) -> ArgLookupResult
+    terminates?
+{
+    lookup_arg_loop(bindings, param, 0u64)
+}
+
+// Mirrors reading.rs::foundation_type_clause sort & arity verification.
+public machine check_foundation_type_clause(
+    constructor: u64,
+    expected_sort: u64,
+    arg_count: u64,
+    has_const_expr: bool
+) -> FoundationCheckResult {
+    match constructor == FOUNDATION_BOX || constructor == FOUNDATION_SQUASH {
+        true -> {
+            let domain_sort: u64 = match constructor == FOUNDATION_BOX {
+                true -> SORT_STRICT,
+                false -> SORT_TYPE
+            };
+            let result_sort: u64 = match constructor == FOUNDATION_BOX {
+                true -> SORT_TYPE,
+                false -> SORT_STRICT
+            };
+            match expected_sort != SORT_NONE && expected_sort != result_sort {
+                true -> FoundationCheckResult {
+                        status: READ_VIOLATION,
+                        inner_expected_sort: SORT_NONE,
+                        emits_boxed: false
+                    },
+                false ->
+                    match arg_count != 1u64 {
+                        true -> FoundationCheckResult {
+                                status: READ_VIOLATION,
+                                inner_expected_sort: SORT_NONE,
+                                emits_boxed: false
+                            },
+                        false -> FoundationCheckResult {
+                                status: READ_OK,
+                                inner_expected_sort: domain_sort,
+                                emits_boxed: constructor == FOUNDATION_BOX
+                            }
+                    }
+            }
+        },
+        false ->
+            match expected_sort != SORT_NONE && has_const_expr {
+                true -> FoundationCheckResult {
+                        status: READ_OK,
+                        inner_expected_sort: expected_sort,
+                        emits_boxed: false
+                    },
+                false -> FoundationCheckResult {
+                        status: READ_VIOLATION,
+                        inner_expected_sort: SORT_NONE,
+                        emits_boxed: false
+                    }
+            }
+    }
+}
