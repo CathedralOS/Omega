@@ -3394,6 +3394,254 @@ machine resolve_sat_callable(
     }
 }
 
+// Resolve a closed scalar callable without changing the contract comparison.
+machine scalar_callable_matches(
+    src: @[u8],
+    prog: @|pops|::ProgramArena,
+    alias: u64,
+    did: u64
+) -> bool
+    terminates?
+{
+    transition alias > 0 && alias < |arena|::MAX_DECLS && did > 0 && did < |arena|::MAX_DECLS {
+        true -> check_signature(src, prog, alias, did),
+        _ -> false
+    }
+    machine check_signature(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        alias: u64,
+        did: u64
+    ) -> bool
+        requires alias < |arena|::MAX_DECLS, did < |arena|::MAX_DECLS
+        terminates?
+    {
+        let expected: |ptab|::Decl = prog.decls[alias];
+        let actual: |ptab|::Decl = prog.decls[did];
+        let want: u16 = scalar_result(src, expected);
+        let got: u16 = scalar_result(src, actual);
+        expected.kind == |arena|::DECL_CALLABLE_ALIAS && expected.gparam_count == 0 && actual.kind == |arena|::DECL_MACHINE && want != |fir|::TY_NONE
+            && actual.parent_decl == 0 && (prog.decl_proof_flags[did] & |arena|::FLAG_IS_THEOREM) == 0 && want == got && expected.param_count == actual.param_count
+            && same_params(src, prog, expected.first_param, actual.first_param, expected.param_count, 0) && |mcor|::check_callable_contract_compat(
+            src,
+            prog,
+            alias,
+            did
+        )
+    }
+    machine scalar_result(
+        src: @[u8],
+        d: |ptab|::Decl
+    ) -> u16
+        terminates?
+    {
+        let ty: u16 = match d.ret_type_len > 0 {
+            true -> |mcor|::resolve_fast_builtin(src, d.ret_type_start, d.ret_type_len),
+            _ -> |fir|::TY_UNIT
+        };
+        match ty == |fir|::TY_UNIT || |fir|::int_bit_width(ty) > 0 {
+            true -> ty,
+            _ -> |fir|::TY_NONE
+        }
+    }
+    machine same_params(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        want: u64,
+        got: u64,
+        count: u64,
+        k: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            k == count -> true,
+            k < count && k < 32 && want > 0 && want < |arena|::MAX_PARAMS && got > 0 && got < |arena|::MAX_PARAMS && want + k < |arena|::MAX_PARAMS && got + k < |arena|::MAX_PARAMS ->
+                check_param(src, prog, want, got, count, k),
+            _ -> false
+        }
+    }
+    machine check_param(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        want: u64,
+        got: u64,
+        count: u64,
+        k: u64
+    ) -> bool
+        requires want < |arena|::MAX_PARAMS, got < |arena|::MAX_PARAMS, k < 32, want + k < |arena|::MAX_PARAMS, got + k < |arena|::MAX_PARAMS
+        terminates?
+    {
+        let a: |ptab|::Param = prog.params[want + k];
+        let b: |ptab|::Param = prog.params[got + k];
+        let at: u16 = |mcor|::resolve_fast_builtin(src, a.type_start, a.type_len);
+        let bt: u16 = |mcor|::resolve_fast_builtin(src, b.type_start, b.type_len);
+        transition |fir|::int_bit_width(at) > 0 && at == bt && prog.param_flags[want + k] == prog.param_flags[got + k] {
+            true -> same_params(src, prog, want, got, count, k + 1),
+            _ -> false
+        }
+    }
+}
+
+// Function-valued generic arguments carry the instantiated declaration, so
+// different closed tuples retain different call targets and contracts.
+machine instantiate_callable_application(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    template: u64,
+    args_s: u64,
+    args_e: u64,
+    expected_alias: u64,
+    enclosing: @|mcor|::TypeSubst,
+    depth: u64
+) -> u64
+    terminates?
+{
+    let count: u64 = |mcor|::count_non_lt_gparams(prog, template);
+    transition {
+        template > 0 && template < |arena|::MAX_DECLS && count > 0 && count <= 16 && args_s <= args_e && args_e <= src.length && depth < |mcor|::MAX_MONO_DEPTH - 1 ->
+            solve(src, prog, mono, template, args_s, args_e, count, expected_alias, enclosing, depth),
+        _ -> 0
+    }
+    machine solve(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        template: u64,
+        args_s: u64,
+        args_e: u64,
+        count: u64,
+        expected_alias: u64,
+        enclosing: @|mcor|::TypeSubst,
+        depth: u64
+    ) -> u64
+        requires template < |arena|::MAX_DECLS, args_s <= args_e, args_e <= src.length, count <= 16, depth < |mcor|::MAX_MONO_DEPTH - 1
+        terminates?
+    {
+        mutable sub: |mcor|::TypeSubst = |mcor|::empty_subst();
+        sub.template_decl = template;
+        sub.arg_count = count as u8;
+        let ok: bool = walk(src, prog, mono, template, args_s, args_e, enclosing, depth, 0, count, @mutable sub);
+        let did: u64 = match ok {
+            true -> instantiate_decl(src, prog, mono, template, @sub, depth + 1),
+            _ -> 0
+        };
+        match scalar_callable_matches(src, prog, expected_alias, did) {
+            true -> did,
+            _ -> 0
+        }
+    }
+    machine walk(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        template: u64,
+        cur: u64,
+        end: u64,
+        enclosing: @|mcor|::TypeSubst,
+        depth: u64,
+        k: u64,
+        count: u64,
+        sub: @mutable |mcor|::TypeSubst
+    ) -> bool
+        requires template < |arena|::MAX_DECLS, end <= src.length, count <= 16
+        terminates?
+    {
+        let start: u64 = |mcor|::trim_start(src, cur, end);
+        transition {
+            start == end -> (k == count),
+            start < end && k < count && k < 16 -> step(src, prog, mono, template, start, end, enclosing, depth, k, count, sub),
+            _ -> false
+        }
+    }
+    machine step(
+        src: @[u8],
+        prog: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        template: u64,
+        start: u64,
+        end: u64,
+        enclosing: @|mcor|::TypeSubst,
+        depth: u64,
+        k: u64,
+        count: u64,
+        sub: @mutable |mcor|::TypeSubst
+    ) -> bool
+        requires template < |arena|::MAX_DECLS, start < end, end <= src.length, k < 16, count <= 16
+        terminates?
+    {
+        let comma: u64 = |mcor|::find_top_byte(src, start, end, 44);
+        let stop: u64 = |mcor|::trim_end(src, start, comma);
+        let len: u64 = match stop > start {
+            true -> stop - start,
+            _ -> 0
+        };
+        let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, template, k);
+        let ok: bool = match {
+            len > 0 && gp.kind == |arena|::GPARAM_TYPE -> {
+                let rt: |mcor|::ResolvedType = resolve_type_mono(src, prog, mono, start, len, enclosing, depth);
+                match rt.ok && |fir|::int_bit_width(rt.type_id) > 0 {
+                    true -> {
+                        sub.arg_kinds[k] = gp.kind;
+                        sub.arg_types[k] = rt.type_id;
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            len > 0 && gp.kind == |arena|::GPARAM_CALLABLE -> {
+                let forwarded: u64 = bound_callable_target(src, prog, enclosing, start, len);
+                let fid: u64 = prog.mods.active_fid;
+                let target: u64 = match forwarded > 0 {
+                    true -> forwarded,
+                    _ -> |arena|::lookup_decl_scoped(src, prog, 0, fid, |arena|::DECL_MACHINE, false, start, len)
+                };
+                let declaration_file: u64 = prog.decls[template].file_id;
+                let q: |ptab|::QualNameSpan = |arena|::split_file_qual_span(src, gp.trait_args_start, gp.trait_args_len);
+                let alias: u64 = match {
+                    gp.trait_decl_id > 0 -> gp.trait_decl_id,
+                    q.is_qual ->
+                        |arena|::lookup_qualified_decl_in_file(
+                            src,
+                            prog,
+                            declaration_file,
+                            q.alias_s,
+                            q.alias_l,
+                            q.name_s,
+                            q.name_l,
+                            |arena|::DECL_CALLABLE_ALIAS
+                        ),
+                    _ ->
+                        |arena|::lookup_decl_scoped(src, prog, 0, declaration_file, |arena|::DECL_CALLABLE_ALIAS, false, gp.trait_args_start, gp.trait_args_len)
+                };
+                match target > 0 && target < |arena|::MAX_DECLS && |mcor|::count_non_lt_gparams(prog, target) == 0 && scalar_callable_matches(
+                        src,
+                        prog,
+                        alias,
+                        target
+                    ) {
+                    true -> {
+                        sub.arg_kinds[k] = gp.kind;
+                        sub.arg_consts[k] = target;
+                        true
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        };
+        let next: u64 = match comma < end {
+            true -> comma + 1,
+            _ -> end
+        };
+        transition ok {
+            true -> walk(src, prog, mono, template, next, end, enclosing, depth, k + 1, count, sub),
+            _ -> false
+        }
+    }
+}
+
 machine parse_one_explicit_garg(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -3587,10 +3835,33 @@ machine parse_one_explicit_garg(
             true -> qn.name_l,
             _ -> a_l
         };
-        let has_sat_cc: bool = fwd_did == 0 && find_colon2_top_mono(src, rest_s, rest_l) > 0;
+        let end: u64 = match rest_s <= src.length && rest_l <= src.length - rest_s {
+            true -> rest_s + rest_l,
+            _ -> 0
+        };
+        let angle: u64 = |mcor|::find_top_byte(src, rest_s, end, 60);
+        let colon: u64 = find_colon2_top_mono(src, rest_s, rest_l);
+        let applied: bool = fwd_did == 0 && rest_s < angle && angle < end && end <= src.length && angle + 1 < end && src[end - 1] == 62 && (colon == 0
+            || (angle >= 2 && colon == angle - 2));
+        let name_end: u64 = match applied && colon > 0 {
+            true -> colon,
+            _ -> angle
+        };
+        let name_len: u64 = match name_end > rest_s {
+            true -> name_end - rest_s,
+            _ -> 0
+        };
+        let has_sat_cc: bool = fwd_did == 0 && !applied && colon > 0;
         let req_alias: u64 = resolve_callable_alias_did(src, prog, gp);
         let raw_mdid: u64 = match {
             fwd_did > 0 -> fwd_did,
+            applied && name_len > 0 && angle + 1 <= end - 1 -> {
+                let target: u64 = match qn.is_qual {
+                    true -> |arena|::lookup_qualified_decl_in_file(src, prog, afid, qn.alias_s, qn.alias_l, rest_s, name_len, |arena|::DECL_MACHINE),
+                    _ -> |arena|::lookup_decl_scoped(src, prog, 0, afid, |arena|::DECL_MACHINE, false, rest_s, name_len)
+                };
+                instantiate_callable_application(src, prog, mono, target, angle + 1, end - 1, req_alias, cur_subst, depth)
+            },
             has_sat_cc ->
                 resolve_sat_callable(
                     src,
