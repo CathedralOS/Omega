@@ -1,0 +1,427 @@
+use call_identity_and_retarget.omg;
+use static_arguments_and_inference.omg;
+
+public trait Stage02CallSelectionAndInferenceTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Call declaration-source resolution across evidence methods, trait states, and implicit machine entries.
+public machine test_call_declaration_source_resolution()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+    terminates?
+{
+    // Symbol 0: Trait declaration (direct source 10)
+    // Symbol 1: Trait requirement state (parent 0, provenance source 20)
+    // Symbol 2: Local evidence child pointing to requirement symbol 1 (direct source on 1 is false, provenance only -> actually let's give symbol 1 direct source 20!)
+    // Symbol 3: Machine declaration (direct source 30)
+    // Symbol 4: Implicit entry state of machine 3 (no direct source, is_owning_machine_entry = true -> resolves to 30)
+    // Symbol 5: Non-entry state of machine 3 (no direct source, is_owning_machine_entry = false -> rejected)
+    mutable symbols: [|call_identity_and_retarget|::CallIdentitySymbolRow; 6];
+    symbols[0u64] = |call_identity_and_retarget|::CallIdentitySymbolRow {
+        symbol_kind: |call_identity_and_retarget|::SYMBOL_KIND_TRAIT,
+        parent_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        has_direct_source: true,
+        direct_source_id: 10u32,
+        has_provenance_source: true,
+        provenance_source_id: 10u32,
+        has_evidence_requirement: false,
+        evidence_requirement_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        is_owning_machine_entry: false
+    };
+    symbols[1u64] = |call_identity_and_retarget|::CallIdentitySymbolRow {
+        symbol_kind: |call_identity_and_retarget|::SYMBOL_KIND_STATE,
+        parent_symbol: 0u32,
+        has_direct_source: true,
+        direct_source_id: 20u32,
+        has_provenance_source: true,
+        provenance_source_id: 25u32,
+        has_evidence_requirement: false,
+        evidence_requirement_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        is_owning_machine_entry: false
+    };
+    symbols[2u64] = |call_identity_and_retarget|::CallIdentitySymbolRow {
+        symbol_kind: |call_identity_and_retarget|::SYMBOL_KIND_STATE,
+        parent_symbol: 0u32,
+        has_direct_source: false,
+        direct_source_id: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        has_provenance_source: false,
+        provenance_source_id: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        has_evidence_requirement: true,
+        evidence_requirement_symbol: 1u32,
+        is_owning_machine_entry: false
+    };
+    symbols[3u64] = |call_identity_and_retarget|::CallIdentitySymbolRow {
+        symbol_kind: |call_identity_and_retarget|::SYMBOL_KIND_MACHINE,
+        parent_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        has_direct_source: true,
+        direct_source_id: 30u32,
+        has_provenance_source: true,
+        provenance_source_id: 30u32,
+        has_evidence_requirement: false,
+        evidence_requirement_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        is_owning_machine_entry: false
+    };
+    symbols[4u64] = |call_identity_and_retarget|::CallIdentitySymbolRow {
+        symbol_kind: |call_identity_and_retarget|::SYMBOL_KIND_STATE,
+        parent_symbol: 3u32,
+        has_direct_source: false,
+        direct_source_id: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        has_provenance_source: false,
+        provenance_source_id: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        has_evidence_requirement: false,
+        evidence_requirement_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        is_owning_machine_entry: true
+    };
+    symbols[5u64] = |call_identity_and_retarget|::CallIdentitySymbolRow {
+        symbol_kind: |call_identity_and_retarget|::SYMBOL_KIND_STATE,
+        parent_symbol: 3u32,
+        has_direct_source: false,
+        direct_source_id: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        has_provenance_source: false,
+        provenance_source_id: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        has_evidence_requirement: false,
+        evidence_requirement_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        is_owning_machine_entry: false
+    };
+
+    let evidence_result: |call_identity_and_retarget|::DeclarationSourceResult = |call_identity_and_retarget|::selected_declaration_source(@symbols[..], 2u32);
+    assert_equal_u32(evidence_result.outcome_kind, |call_identity_and_retarget|::CALL_SOURCE_OK);
+    assert_equal_u32(evidence_result.source_id, 20u32);
+
+    let trait_state_result: |call_identity_and_retarget|::DeclarationSourceResult = |call_identity_and_retarget|::selected_declaration_source(
+        @symbols[..],
+        1u32
+    );
+    assert_equal_u32(trait_state_result.outcome_kind, |call_identity_and_retarget|::CALL_SOURCE_OK);
+    assert_equal_u32(trait_state_result.source_id, 25u32);
+
+    let entry_result: |call_identity_and_retarget|::DeclarationSourceResult = |call_identity_and_retarget|::selected_declaration_source(@symbols[..], 4u32);
+    assert_equal_u32(entry_result.outcome_kind, |call_identity_and_retarget|::CALL_SOURCE_OK);
+    assert_equal_u32(entry_result.source_id, 30u32);
+
+    let non_entry_result: |call_identity_and_retarget|::DeclarationSourceResult = |call_identity_and_retarget|::selected_declaration_source(@symbols[..], 5u32);
+    assert_equal_u32(non_entry_result.outcome_kind, |call_identity_and_retarget|::CALL_SOURCE_NOT_OWNING_ENTRY);
+}
+
+// 2. Body call retargeting across contracts, statements, transitions, and expression DAGs.
+public machine test_retarget_machine_calls_with_sparse_visited_bitset()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable declaration_expressions: [u32; 1];
+    declaration_expressions[0u64] = 0u32;
+
+    // Expression 0: Call(target 100 -> retargets to 200, arg [1])
+    // Expression 1: Call(target 100, has_requirement_application = true -> NOT retargeted!)
+    mutable expressions: [|call_identity_and_retarget|::ExpressionRetargetRow; 2];
+    expressions[0u64] = |call_identity_and_retarget|::ExpressionRetargetRow {
+        expression_kind: |call_identity_and_retarget|::EXPRESSION_KIND_CALL,
+        target_symbol: 100u32,
+        receiver_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        receiver_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        member_name_hash: 999u64,
+        has_requirement_application: false,
+        first_child_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        second_child_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        argument_start: 0u32,
+        argument_count: 1u32,
+        block_statement_start: 0u32,
+        block_statement_count: 0u32
+    };
+    expressions[1u64] = |call_identity_and_retarget|::ExpressionRetargetRow {
+        expression_kind: |call_identity_and_retarget|::EXPRESSION_KIND_CALL,
+        target_symbol: 100u32,
+        receiver_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        receiver_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        member_name_hash: 999u64,
+        has_requirement_application: true,
+        first_child_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        second_child_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        argument_start: 0u32,
+        argument_count: 0u32,
+        block_statement_start: 0u32,
+        block_statement_count: 0u32
+    };
+    mutable argument_expressions: [u32; 1];
+    argument_expressions[0u64] = 1u32;
+
+    mutable transitions: [|call_identity_and_retarget|::TransitionRetargetRow; 1];
+    transitions[0u64] = |call_identity_and_retarget|::TransitionRetargetRow {
+        is_named: true,
+        symbol: 100u32,
+        head_symbol: 100u32,
+        receiver_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        member_name_hash: 999u64,
+        local_receiver: true,
+        argument_count: 0u32,
+        argument_start: 0u32
+    };
+
+    mutable statements: [|call_identity_and_retarget|::StatementRetargetRow; 2];
+    statements[0u64] = |call_identity_and_retarget|::StatementRetargetRow {
+        statement_kind: |call_identity_and_retarget|::STATEMENT_KIND_CALL,
+        target_symbol: 100u32,
+        receiver_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        member_name_hash: 999u64,
+        local_receiver: true,
+        argument_count: 0u32,
+        primary_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        secondary_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        transition_target_index: |call_identity_and_retarget|::CALL_SELECTION_ABSENT
+    };
+    statements[1u64] = |call_identity_and_retarget|::StatementRetargetRow {
+        statement_kind: |call_identity_and_retarget|::STATEMENT_KIND_TRANSITION,
+        target_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        receiver_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        member_name_hash: 0u64,
+        local_receiver: false,
+        argument_count: 0u32,
+        primary_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        secondary_expression: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        transition_target_index: 0u32
+    };
+
+    mutable rules: [|call_identity_and_retarget|::RetargetRuleRow; 1];
+    rules[0u64] = |call_identity_and_retarget|::RetargetRuleRow {
+        match_target_symbol: 100u32,
+        match_receiver_symbol: |call_identity_and_retarget|::CALL_SELECTION_ABSENT,
+        match_member_name_hash: 999u64,
+        require_local_receiver: true,
+        replacement_symbol: 200u32
+    };
+    mutable visited_words: [u64; 1];
+    mutable touched_words: [u32; 4];
+    mutable expression_stack: [u32; 8];
+
+    let summary: |call_identity_and_retarget|::RetargetWalkSummary = |call_identity_and_retarget|::retarget_machine_calls(
+        @declaration_expressions[..],
+        0u64,
+        2u64,
+        @mutable statements[..],
+        @mutable transitions[..],
+        @mutable expressions[..],
+        @argument_expressions[..],
+        @rules[..],
+        @mutable visited_words[..],
+        @mutable touched_words[..],
+        @mutable expression_stack[..]
+    );
+    assert_equal_u32(summary.visited_expression_count, 2u32);
+    assert_equal_u32(summary.retargeted_site_count, 3u32);
+    assert_equal_u32(expressions[0u64].target_symbol, 200u32);
+    assert_equal_u32(expressions[1u64].target_symbol, 100u32);
+    assert_equal_u32(statements[0u64].target_symbol, 200u32);
+    assert_equal_u32(transitions[0u64].symbol, 200u32);
+    assert_equal_u32(transitions[0u64].head_symbol, 200u32);
+}
+
+// 3. Binary-searched conformance member catalog binding, visibility refusal, and cycle refusal.
+public machine test_static_member_catalog_binding_and_cycle_refusal()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable catalog: [|static_arguments_and_inference|::ConformanceMemberCatalogRow; 3];
+    catalog[0u64] = |static_arguments_and_inference|::ConformanceMemberCatalogRow {
+        owner_symbol: 10u32,
+        member_name_hash: 100u64,
+        realization_machine_symbol: 500u32,
+        realization_entry_symbol: 501u32,
+        is_complete: true,
+        is_ambiguous: false,
+        is_visible_from_use: true
+    };
+    catalog[1u64] = |static_arguments_and_inference|::ConformanceMemberCatalogRow {
+        owner_symbol: 10u32,
+        member_name_hash: 200u64,
+        realization_machine_symbol: 510u32,
+        realization_entry_symbol: 511u32,
+        is_complete: true,
+        is_ambiguous: true,
+        is_visible_from_use: true
+    };
+    catalog[2u64] = |static_arguments_and_inference|::ConformanceMemberCatalogRow {
+        owner_symbol: 20u32,
+        member_name_hash: 100u64,
+        realization_machine_symbol: 520u32,
+        realization_entry_symbol: 521u32,
+        is_complete: true,
+        is_ambiguous: false,
+        is_visible_from_use: false
+    };
+
+    mutable operands: [|static_arguments_and_inference|::StaticOperandNode; 3];
+    operands[0u64] = |static_arguments_and_inference|::StaticOperandNode {
+        existing_symbol: |static_arguments_and_inference|::STATIC_SELECTION_ABSENT,
+        has_type_or_const_or_projection: false,
+        owner_conformance_symbol: 10u32,
+        member_name_hash: 100u64,
+        is_source_backed: true,
+        applied_member_node: |static_arguments_and_inference|::STATIC_SELECTION_ABSENT
+    };
+    // Node 1 -> Node 2 -> Node 1 cycle.
+    operands[1u64] = |static_arguments_and_inference|::StaticOperandNode {
+        existing_symbol: 10u32,
+        has_type_or_const_or_projection: false,
+        owner_conformance_symbol: |static_arguments_and_inference|::STATIC_SELECTION_ABSENT,
+        member_name_hash: 0u64,
+        is_source_backed: false,
+        applied_member_node: 2u32
+    };
+    operands[2u64] = |static_arguments_and_inference|::StaticOperandNode {
+        existing_symbol: 10u32,
+        has_type_or_const_or_projection: false,
+        owner_conformance_symbol: |static_arguments_and_inference|::STATIC_SELECTION_ABSENT,
+        member_name_hash: 0u64,
+        is_source_backed: false,
+        applied_member_node: 1u32
+    };
+    mutable active_bitmap: [u64; 1];
+    mutable resolved_entries: [u32; 4];
+
+    let ok_bind: |static_arguments_and_inference|::StaticArgumentBindResult = |static_arguments_and_inference|::bind_static_operand_chain(
+        @catalog[..],
+        @mutable operands[..],
+        0u32,
+        @mutable active_bitmap[..],
+        @mutable resolved_entries[..]
+    );
+    assert_equal_u32(ok_bind.status, |static_arguments_and_inference|::STATIC_BIND_OK);
+    assert_equal_u32(ok_bind.resolved_source_backed_count, 1u32);
+    assert_equal_u32(operands[0u64].existing_symbol, 501u32);
+    assert_equal_u32(resolved_entries[0u64], 501u32);
+
+    let cycle_bind: |static_arguments_and_inference|::StaticArgumentBindResult = |static_arguments_and_inference|::bind_static_operand_chain(
+        @catalog[..],
+        @mutable operands[..],
+        1u32,
+        @mutable active_bitmap[..],
+        @mutable resolved_entries[..]
+    );
+    assert_equal_u32(cycle_bind.status, |static_arguments_and_inference|::STATIC_BIND_CYCLIC_GRAPH);
+    assert_equal_u32(cycle_bind.failing_node_index, 1u32);
+
+    let ambiguous: |static_arguments_and_inference|::ConformanceMemberLookupResult = |static_arguments_and_inference|::lookup_conformance_member(
+        @catalog[..],
+        10u32,
+        200u64
+    );
+    assert_equal_u32(ambiguous.status, |static_arguments_and_inference|::MEMBER_LOOKUP_AMBIGUOUS);
+}
+
+// 4. Multi-hop callable parameter inference, conflict detection, and cycle refusal.
+public machine test_callable_parameter_worklist_inference_and_conflict_detection()
+    satisfies Stage02CallSelectionAndInferenceTests::run
+    crashes? Trap
+    terminates?
+{
+    // Parameter 0: originating Nominal(trait 100, req 500)
+    // Parameter 1: Inferred (forwarded to 0)
+    // Parameter 2: Inferred (forwarded to 1 -> resolves on round 2)
+    mutable parameters: [|static_arguments_and_inference|::CallableParameterContractRow; 3];
+    parameters[0u64] = |static_arguments_and_inference|::CallableParameterContractRow {
+        contract_kind: |static_arguments_and_inference|::CONTRACT_KIND_NOMINAL,
+        nominal_trait_symbol: 100u32,
+        nominal_requirement_symbol: 500u32,
+        nominal_arguments_hash: 77u64,
+        structural_shape_hash: 0u64,
+        nested_parameter_start: 0u32,
+        nested_parameter_count: 0u32
+    };
+    parameters[1u64] = |static_arguments_and_inference|::CallableParameterContractRow {
+        contract_kind: |static_arguments_and_inference|::CONTRACT_KIND_INFERRED,
+        nominal_trait_symbol: 0u32,
+        nominal_requirement_symbol: 0u32,
+        nominal_arguments_hash: 0u64,
+        structural_shape_hash: 0u64,
+        nested_parameter_start: 0u32,
+        nested_parameter_count: 0u32
+    };
+    parameters[2u64] = |static_arguments_and_inference|::CallableParameterContractRow {
+        contract_kind: |static_arguments_and_inference|::CONTRACT_KIND_INFERRED,
+        nominal_trait_symbol: 0u32,
+        nominal_requirement_symbol: 0u32,
+        nominal_arguments_hash: 0u64,
+        structural_shape_hash: 0u64,
+        nested_parameter_start: 0u32,
+        nested_parameter_count: 0u32
+    };
+    mutable nested_indices: [u32; 1];
+    mutable uses: [|static_arguments_and_inference|::CallableForwardingUseRow; 2];
+    // Listed in reverse topological order to test multi-round propagation.
+    uses[0u64] = |static_arguments_and_inference|::CallableForwardingUseRow {
+        receiving_parameter_index: 1u32,
+        forwarded_parameter_index: 2u32,
+        substituted_arguments_hash: 77u64
+    };
+    uses[1u64] = |static_arguments_and_inference|::CallableForwardingUseRow {
+        receiving_parameter_index: 0u32,
+        forwarded_parameter_index: 1u32,
+        substituted_arguments_hash: 77u64
+    };
+    mutable visited_bitmap: [u64; 1];
+    mutable visit_stack: [u32; 8];
+
+    let ok_summary: |static_arguments_and_inference|::CallableInferenceSummary = |static_arguments_and_inference|::infer_callable_parameters(
+        @mutable parameters[..],
+        @nested_indices[..],
+        @uses[..],
+        @mutable visited_bitmap[..],
+        @mutable visit_stack[..]
+    );
+    assert_equal_u32(ok_summary.outcome_kind, |static_arguments_and_inference|::INFERENCE_OK);
+    assert_equal_u32(ok_summary.resolved_count, 2u32);
+    assert_equal_u32(parameters[2u64].contract_kind, |static_arguments_and_inference|::CONTRACT_KIND_NOMINAL);
+    assert_equal_u32(parameters[2u64].nominal_requirement_symbol, 500u32);
+
+    // Origin-free forwarding cycle (0 <-> 1) refuses as unresolved.
+    mutable cyclic_parameters: [|static_arguments_and_inference|::CallableParameterContractRow; 2];
+    cyclic_parameters[0u64] = |static_arguments_and_inference|::CallableParameterContractRow {
+        contract_kind: |static_arguments_and_inference|::CONTRACT_KIND_INFERRED,
+        nominal_trait_symbol: 0u32,
+        nominal_requirement_symbol: 0u32,
+        nominal_arguments_hash: 0u64,
+        structural_shape_hash: 0u64,
+        nested_parameter_start: 0u32,
+        nested_parameter_count: 0u32
+    };
+    cyclic_parameters[1u64] = cyclic_parameters[0u64];
+    mutable cyclic_uses: [|static_arguments_and_inference|::CallableForwardingUseRow; 2];
+    cyclic_uses[0u64] = |static_arguments_and_inference|::CallableForwardingUseRow {
+        receiving_parameter_index: 0u32,
+        forwarded_parameter_index: 1u32,
+        substituted_arguments_hash: 1u64
+    };
+    cyclic_uses[1u64] = |static_arguments_and_inference|::CallableForwardingUseRow {
+        receiving_parameter_index: 1u32,
+        forwarded_parameter_index: 0u32,
+        substituted_arguments_hash: 1u64
+    };
+    let cycle_summary: |static_arguments_and_inference|::CallableInferenceSummary = |static_arguments_and_inference|::infer_callable_parameters(
+        @mutable cyclic_parameters[..],
+        @nested_indices[..],
+        @cyclic_uses[..],
+        @mutable visited_bitmap[..],
+        @mutable visit_stack[..]
+    );
+    assert_equal_u32(cycle_summary.outcome_kind, |static_arguments_and_inference|::INFERENCE_UNRESOLVED_CYCLE_OR_MISSING_ORIGIN);
+}

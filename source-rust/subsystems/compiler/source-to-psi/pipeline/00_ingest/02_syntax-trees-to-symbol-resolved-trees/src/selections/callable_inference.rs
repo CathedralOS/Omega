@@ -133,12 +133,21 @@ pub(crate) fn infer(
 
     let mut dependents = vec![Vec::new(); parameters.inferred.len()];
     let mut ready = Vec::new();
+    let mut pending_visit = Vec::new();
+    let mut pending_seen = arena::HandleSet::new();
+    let mut pending_out = Vec::new();
     for (index, usage) in uses.iter().enumerate() {
-        let pending = pending_contract_parameters(program, usage.receiving);
-        if pending.is_empty() {
+        collect_pending_contract_parameters(
+            program,
+            usage.receiving,
+            &mut pending_visit,
+            &mut pending_seen,
+            &mut pending_out,
+        );
+        if pending_out.is_empty() {
             ready.push(index);
         } else {
-            for source in pending {
+            for &source in &pending_out {
                 dependents[source.arena_index() as usize].push(index);
             }
         }
@@ -151,7 +160,12 @@ pub(crate) fn infer(
     while cursor < ready.len() {
         let usage = &uses[ready[cursor]];
         cursor += 1;
-        if !pending_contract_parameters(program, usage.receiving).is_empty() {
+        if has_pending_contract_parameter(
+            program,
+            usage.receiving,
+            &mut pending_visit,
+            &mut pending_seen,
+        ) {
             continue;
         }
         let receiving = program
@@ -271,18 +285,21 @@ pub(crate) fn infer(
     }
 }
 
-fn pending_contract_parameters(
+fn collect_pending_contract_parameters(
     program: &SymbolResolvedTrees,
     parameter: Handle<TypeParameter>,
-) -> Vec<Handle<TypeParameter>> {
-    let mut pending = Vec::new();
-    let mut visit = vec![parameter];
-    let mut seen = Vec::new();
+    visit: &mut Vec<Handle<TypeParameter>>,
+    seen: &mut arena::HandleSet<TypeParameter>,
+    pending: &mut Vec<Handle<TypeParameter>>,
+) {
+    visit.clear();
+    seen.clear();
+    pending.clear();
+    visit.push(parameter);
     while let Some(handle) = visit.pop() {
-        if seen.contains(&handle) {
+        if !seen.insert(handle) {
             continue;
         }
-        seen.push(handle);
         match &program
             .tables
             .declarations
@@ -299,7 +316,38 @@ fn pending_contract_parameters(
             _ => {}
         }
     }
-    pending
+}
+
+fn has_pending_contract_parameter(
+    program: &SymbolResolvedTrees,
+    parameter: Handle<TypeParameter>,
+    visit: &mut Vec<Handle<TypeParameter>>,
+    seen: &mut arena::HandleSet<TypeParameter>,
+) -> bool {
+    visit.clear();
+    seen.clear();
+    visit.push(parameter);
+    while let Some(handle) = visit.pop() {
+        if !seen.insert(handle) {
+            continue;
+        }
+        match &program
+            .tables
+            .declarations
+            .data_type_parameters
+            .get(handle)
+            .kind
+        {
+            TypeParameterKind::Machine {
+                contract: MachineParameterContract::Inferred,
+            } => return true,
+            TypeParameterKind::Machine {
+                contract: MachineParameterContract::Structural(signature),
+            } => visit.extend(signature.type_parameters.handles()),
+            _ => {}
+        }
+    }
+    false
 }
 
 fn infer_structural(
@@ -510,14 +558,12 @@ fn combine_structural_signatures(
     };
     if existing.lifetime_parameters.len() != incoming.lifetime_parameters.len()
         || existing.type_parameters.count() != incoming.type_parameters.count()
+        || existing.parameters.count() != incoming.parameters.count()
     {
         return Err(incompatible_shape());
     }
     let existing_params = program.state_parameters(existing.parameters).to_vec();
     let incoming_params = program.state_parameters(incoming.parameters).to_vec();
-    if existing_params.len() != incoming_params.len() {
-        return Err(incompatible_shape());
-    }
     for (left, right) in existing_params.iter().zip(incoming_params.iter()) {
         if left.is_const != right.is_const
             || left.is_mutable != right.is_mutable
