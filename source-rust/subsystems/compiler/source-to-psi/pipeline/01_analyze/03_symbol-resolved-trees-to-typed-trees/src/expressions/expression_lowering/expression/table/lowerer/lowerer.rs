@@ -67,37 +67,97 @@ pub(crate) struct ExpressionTableLowerer<'program, 'target> {
 }
 
 const INLINE_LOWERED_EXPRESSION_LIMIT: usize = 16;
+const EMPTY_EXPRESSION_BUCKET: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
+struct LoweredExpressionEntry {
+    source: resolved::expression::ExpressionHandle,
+    fact_position: bool,
+    lowered: typed::expression::ExpressionHandle,
+}
 
 enum LoweredExpressionIndex {
     Inline {
-        entries: [(
-            resolved::expression::ExpressionHandle,
-            bool,
-            typed::expression::ExpressionHandle,
-        ); INLINE_LOWERED_EXPRESSION_LIMIT],
+        entries: [LoweredExpressionEntry; INLINE_LOWERED_EXPRESSION_LIMIT],
         len: usize,
     },
     Indexed {
-        by_source: arena::HandleKeyMap<
-            (resolved::expression::ExpressionHandle, bool),
-            typed::expression::ExpressionHandle,
-        >,
-        by_lowered: arena::HandleKeyMap<
-            typed::expression::ExpressionHandle,
-            resolved::expression::ExpressionHandle,
-        >,
+        entries: Vec<LoweredExpressionEntry>,
+        source_buckets: Vec<u32>,
+        lowered_buckets: Vec<u32>,
     },
 }
 
 impl LoweredExpressionIndex {
     fn new() -> Self {
         Self::Inline {
-            entries: [(
-                resolved::expression::ExpressionHandle::invalid(),
-                false,
-                typed::expression::ExpressionHandle::invalid(),
-            ); INLINE_LOWERED_EXPRESSION_LIMIT],
+            entries: [LoweredExpressionEntry {
+                source: resolved::expression::ExpressionHandle::invalid(),
+                fact_position: false,
+                lowered: typed::expression::ExpressionHandle::invalid(),
+            }; INLINE_LOWERED_EXPRESSION_LIMIT],
             len: 0,
+        }
+    }
+
+    fn hash_source_key(
+        source: resolved::expression::ExpressionHandle,
+        fact_position: bool,
+    ) -> usize {
+        let packed = (source.arena_index() as u64) | ((source.generation() as u64) << 32);
+        let mixed = packed.wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ (u64::from(fact_position).wrapping_mul(0xc2b2_ae3d_27d4_eb4f));
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn hash_lowered_key(lowered: typed::expression::ExpressionHandle) -> usize {
+        let packed = (lowered.arena_index() as u64) | ((lowered.generation() as u64) << 32);
+        let mixed = packed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        (mixed ^ (mixed >> 32)) as usize
+    }
+
+    fn insert_source_bucket_if_absent(
+        entries: &[LoweredExpressionEntry],
+        source_buckets: &mut [u32],
+        source: resolved::expression::ExpressionHandle,
+        fact_position: bool,
+        entry_slot: u32,
+    ) {
+        let bucket_mask = source_buckets.len() - 1;
+        let mut bucket_index = Self::hash_source_key(source, fact_position) & bucket_mask;
+        loop {
+            let existing_slot = source_buckets[bucket_index];
+            if existing_slot == EMPTY_EXPRESSION_BUCKET {
+                source_buckets[bucket_index] = entry_slot;
+                return;
+            }
+            let existing = entries[existing_slot as usize];
+            if existing.source == source && existing.fact_position == fact_position {
+                return;
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
+        }
+    }
+
+    fn insert_lowered_bucket_overwrite(
+        entries: &[LoweredExpressionEntry],
+        lowered_buckets: &mut [u32],
+        lowered: typed::expression::ExpressionHandle,
+        entry_slot: u32,
+    ) {
+        let bucket_mask = lowered_buckets.len() - 1;
+        let mut bucket_index = Self::hash_lowered_key(lowered) & bucket_mask;
+        loop {
+            let existing_slot = lowered_buckets[bucket_index];
+            if existing_slot == EMPTY_EXPRESSION_BUCKET {
+                lowered_buckets[bucket_index] = entry_slot;
+                return;
+            }
+            if entries[existing_slot as usize].lowered == lowered {
+                lowered_buckets[bucket_index] = entry_slot;
+                return;
+            }
+            bucket_index = (bucket_index + 1) & bucket_mask;
         }
     }
 
@@ -109,11 +169,28 @@ impl LoweredExpressionIndex {
         match self {
             Self::Inline { entries, len } => entries[..*len]
                 .iter()
-                .find(|(candidate, candidate_fp, _)| {
-                    *candidate == source && *candidate_fp == fact_position
-                })
-                .map(|(_, _, lowered)| *lowered),
-            Self::Indexed { by_source, .. } => by_source.get(&(source, fact_position)).copied(),
+                .find(|entry| entry.source == source && entry.fact_position == fact_position)
+                .map(|entry| entry.lowered),
+            Self::Indexed {
+                entries,
+                source_buckets,
+                ..
+            } => {
+                let bucket_mask = source_buckets.len() - 1;
+                let mut bucket_index = Self::hash_source_key(source, fact_position) & bucket_mask;
+                for _ in 0..source_buckets.len() {
+                    let entry_slot = source_buckets[bucket_index];
+                    if entry_slot == EMPTY_EXPRESSION_BUCKET {
+                        return None;
+                    }
+                    let entry = entries[entry_slot as usize];
+                    if entry.source == source && entry.fact_position == fact_position {
+                        return Some(entry.lowered);
+                    }
+                    bucket_index = (bucket_index + 1) & bucket_mask;
+                }
+                None
+            }
         }
     }
 
@@ -133,9 +210,28 @@ impl LoweredExpressionIndex {
             Self::Inline { entries, len } => entries[..*len]
                 .iter()
                 .rev()
-                .find(|(_, _, handle)| *handle == lowered)
-                .map(|(source, _, _)| *source),
-            Self::Indexed { by_lowered, .. } => by_lowered.get(&lowered).copied(),
+                .find(|entry| entry.lowered == lowered)
+                .map(|entry| entry.source),
+            Self::Indexed {
+                entries,
+                lowered_buckets,
+                ..
+            } => {
+                let bucket_mask = lowered_buckets.len() - 1;
+                let mut bucket_index = Self::hash_lowered_key(lowered) & bucket_mask;
+                for _ in 0..lowered_buckets.len() {
+                    let entry_slot = lowered_buckets[bucket_index];
+                    if entry_slot == EMPTY_EXPRESSION_BUCKET {
+                        return None;
+                    }
+                    let entry = entries[entry_slot as usize];
+                    if entry.lowered == lowered {
+                        return Some(entry.source);
+                    }
+                    bucket_index = (bucket_index + 1) & bucket_mask;
+                }
+                None
+            }
         }
     }
 
@@ -145,40 +241,96 @@ impl LoweredExpressionIndex {
         fact_position: bool,
         lowered: typed::expression::ExpressionHandle,
     ) {
+        let new_entry = LoweredExpressionEntry {
+            source,
+            fact_position,
+            lowered,
+        };
         match self {
             Self::Inline { entries, len } => {
                 if *len < INLINE_LOWERED_EXPRESSION_LIMIT {
-                    entries[*len] = (source, fact_position, lowered);
+                    entries[*len] = new_entry;
                     *len += 1;
                     return;
                 }
-                let mut by_source = arena::HandleKeyMap::with_capacity_and_hasher(
-                    INLINE_LOWERED_EXPRESSION_LIMIT * 2,
-                    arena::BuildIndexHasher,
-                );
-                let mut by_lowered = arena::HandleKeyMap::with_capacity_and_hasher(
-                    INLINE_LOWERED_EXPRESSION_LIMIT * 2,
-                    arena::BuildIndexHasher,
-                );
-                for &(existing_source, existing_fp, existing_lowered) in entries.iter() {
-                    by_source
-                        .entry((existing_source, existing_fp))
-                        .or_insert(existing_lowered);
-                    by_lowered.insert(existing_lowered, existing_source);
+                let initial_bucket_capacity =
+                    (INLINE_LOWERED_EXPRESSION_LIMIT * 4).next_power_of_two();
+                let mut indexed_entries = Vec::with_capacity(INLINE_LOWERED_EXPRESSION_LIMIT * 2);
+                indexed_entries.extend_from_slice(entries);
+                indexed_entries.push(new_entry);
+                let mut source_buckets = vec![EMPTY_EXPRESSION_BUCKET; initial_bucket_capacity];
+                let mut lowered_buckets = vec![EMPTY_EXPRESSION_BUCKET; initial_bucket_capacity];
+                for (entry_index, entry) in indexed_entries.iter().enumerate() {
+                    let entry_slot =
+                        u32::try_from(entry_index).expect("LoweredExpressionIndex entry overflow");
+                    Self::insert_source_bucket_if_absent(
+                        &indexed_entries,
+                        &mut source_buckets,
+                        entry.source,
+                        entry.fact_position,
+                        entry_slot,
+                    );
+                    Self::insert_lowered_bucket_overwrite(
+                        &indexed_entries,
+                        &mut lowered_buckets,
+                        entry.lowered,
+                        entry_slot,
+                    );
                 }
-                by_source.entry((source, fact_position)).or_insert(lowered);
-                by_lowered.insert(lowered, source);
                 *self = Self::Indexed {
-                    by_source,
-                    by_lowered,
+                    entries: indexed_entries,
+                    source_buckets,
+                    lowered_buckets,
                 };
             }
             Self::Indexed {
-                by_source,
-                by_lowered,
+                entries,
+                source_buckets,
+                lowered_buckets,
             } => {
-                by_source.entry((source, fact_position)).or_insert(lowered);
-                by_lowered.insert(lowered, source);
+                let next_entry_count = entries.len() + 1;
+                if next_entry_count * 10 > source_buckets.len() * 7 {
+                    let next_bucket_capacity = source_buckets.len() * 2;
+                    let mut next_source_buckets =
+                        vec![EMPTY_EXPRESSION_BUCKET; next_bucket_capacity];
+                    let mut next_lowered_buckets =
+                        vec![EMPTY_EXPRESSION_BUCKET; next_bucket_capacity];
+                    for (entry_index, entry) in entries.iter().enumerate() {
+                        let entry_slot = u32::try_from(entry_index)
+                            .expect("LoweredExpressionIndex entry overflow");
+                        Self::insert_source_bucket_if_absent(
+                            entries,
+                            &mut next_source_buckets,
+                            entry.source,
+                            entry.fact_position,
+                            entry_slot,
+                        );
+                        Self::insert_lowered_bucket_overwrite(
+                            entries,
+                            &mut next_lowered_buckets,
+                            entry.lowered,
+                            entry_slot,
+                        );
+                    }
+                    *source_buckets = next_source_buckets;
+                    *lowered_buckets = next_lowered_buckets;
+                }
+                let entry_slot =
+                    u32::try_from(entries.len()).expect("LoweredExpressionIndex entry overflow");
+                entries.push(new_entry);
+                Self::insert_source_bucket_if_absent(
+                    entries,
+                    source_buckets,
+                    source,
+                    fact_position,
+                    entry_slot,
+                );
+                Self::insert_lowered_bucket_overwrite(
+                    entries,
+                    lowered_buckets,
+                    lowered,
+                    entry_slot,
+                );
             }
         }
     }
@@ -2479,5 +2631,71 @@ fn lower_unary_operator(
         resolved::expression::UnaryOperator::LogicalNot => {
             typed::expression::UnaryOperator::LogicalNot
         }
+    }
+}
+
+#[cfg(test)]
+mod lowered_expression_index_tests {
+    use super::{LoweredExpressionIndex, resolved, typed};
+
+    fn resolved_handle(
+        arena_index: u32,
+        generation: u32,
+    ) -> resolved::expression::ExpressionHandle {
+        resolved::expression::ExpressionHandle::from_parts(arena_index, generation)
+    }
+
+    fn typed_handle(arena_index: u32, generation: u32) -> typed::expression::ExpressionHandle {
+        typed::expression::ExpressionHandle::from_parts(arena_index, generation)
+    }
+
+    #[test]
+    fn inline_and_indexed_spill_preserve_keep_first_source_and_last_wins_lowered() {
+        let mut index = LoweredExpressionIndex::new();
+        let src_zero = resolved_handle(1, 1);
+        let src_one = resolved_handle(2, 1);
+        let low_zero = typed_handle(100, 1);
+        let low_dup = typed_handle(101, 1);
+
+        // Keep-first for `(source, fact_position)` and last-wins for `lowered`.
+        index.insert(src_zero, false, low_zero);
+        index.insert(src_zero, false, low_dup);
+        index.insert(src_zero, true, low_dup);
+        index.insert(src_one, false, low_zero);
+
+        assert_eq!(index.get(src_zero, false), Some(low_zero));
+        assert_eq!(index.get(src_zero, true), Some(low_dup));
+        assert_eq!(index.last_source_for_lowered(low_zero), Some(src_one));
+        assert_eq!(index.last_source_for_lowered(low_dup), Some(src_zero));
+
+        // Spill past inline limit (16) and trigger rehash past initial 64-bucket table.
+        for offset in 0..80u32 {
+            let source = resolved_handle(10 + offset, 1);
+            let lowered = typed_handle(200 + offset, 1);
+            index.insert(source, offset % 2 == 0, lowered);
+        }
+        // Re-verify pre-spill semantics survived spillover and rehash identically.
+        assert_eq!(index.get(src_zero, false), Some(low_zero));
+        assert_eq!(index.get(src_zero, true), Some(low_dup));
+        assert_eq!(index.last_source_for_lowered(low_zero), Some(src_one));
+        assert_eq!(index.last_source_for_lowered(low_dup), Some(src_zero));
+
+        // Post-spill duplicate source keeps first; shared lowered updates to latest source.
+        let late_source = resolved_handle(500, 2);
+        index.insert(resolved_handle(10, 1), true, typed_handle(999, 1));
+        index.insert(late_source, false, typed_handle(200, 1));
+        assert_eq!(
+            index.get(resolved_handle(10, 1), true),
+            Some(typed_handle(200, 1))
+        );
+        assert_eq!(
+            index.last_source_for_lowered(typed_handle(200, 1)),
+            Some(late_source)
+        );
+        assert_eq!(
+            index.last_source_for_lowered(typed_handle(999, 1)),
+            Some(resolved_handle(10, 1))
+        );
+        assert!(!index.contains(resolved_handle(500, 1), false));
     }
 }

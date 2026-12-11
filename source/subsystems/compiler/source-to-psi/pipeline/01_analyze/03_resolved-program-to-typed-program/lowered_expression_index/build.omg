@@ -1,0 +1,8 @@
+use lowered_expression_index_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_lowered_expression_index" };
+    _ = builder.tests.group::<|lowered_expression_index_test|::LoweredExpressionIndexTests::run, |lowered_expression_index_test|::with_lowered_expression_workspace>();
+}
