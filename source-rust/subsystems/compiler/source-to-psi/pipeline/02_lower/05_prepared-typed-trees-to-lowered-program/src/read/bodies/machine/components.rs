@@ -132,7 +132,10 @@ impl<'t> Program<'t> {
                 Unserved::Machine("generic map body needs its complete eligible telescope"),
             ));
         }
-        Ok(enclosing.into_iter().chain(own).collect())
+        let mut combined = Vec::with_capacity(enclosing.len() + own.len());
+        combined.extend(enclosing);
+        combined.extend(own);
+        Ok(combined)
     }
 
     pub(super) fn generic_scope(
@@ -141,11 +144,14 @@ impl<'t> Program<'t> {
         machine: &'t Machine,
     ) -> Checked<Vec<(SymbolHandle, ValueType)>> {
         let parameters = self.generic_parameters(id, machine)?;
+        if parameters.is_empty() {
+            return Ok(Vec::new());
+        }
         if !self.mathematical {
             return Ok(crate::read::type_parameters::rigid_type_scope(parameters));
         }
         let named_law = self.in_named_law(machine);
-        let mut scope = Vec::new();
+        let mut scope = Vec::with_capacity(parameters.len());
         for parameter in parameters {
             use crate::source_state::data::TypeParameterKind;
             let carrier = match parameter.kind {
@@ -285,31 +291,51 @@ impl<'t> Program<'t> {
         if private_helpers.is_empty() {
             return Ok((private, private_helpers));
         }
-        let mut targets = Vec::with_capacity(private_helpers.len() * 2);
-        for id in &private_helpers {
-            let symbol = *terminal_check_tables::row(&self.symbols, *id, *id, Construct::Machine)?;
-            targets.push(symbol);
-            let (_, state) = self.declaration(*id, symbol)?;
-            targets.push(state.symbol);
-        }
         let invalid = || foreign(diagnostic, "private input use with an invalid symbol");
-        if targets.iter().any(|symbol| !symbol.is_valid()) {
-            return Err(invalid());
-        }
         // A conformance witness checks only one implementation's refinement of
         // its requirement; sibling implementations that also call the same
         // private helper are checked in the main closure (which still enforces
         // `referenced_outside`) and in their own witnesses.
-        if witness_subjects.is_some() || private_helpers.is_empty() {
-            private_helpers.sort_unstable();
-            private_helpers.dedup();
+        if witness_subjects.is_some() {
+            let mut any_invalid = false;
+            for id in &private_helpers {
+                let symbol =
+                    *terminal_check_tables::row(&self.symbols, *id, *id, Construct::Machine)?;
+                let (_, state) = self.declaration(*id, symbol)?;
+                if !symbol.is_valid() || !state.symbol.is_valid() {
+                    any_invalid = true;
+                }
+            }
+            if any_invalid {
+                return Err(invalid());
+            }
+            if !private_helpers.windows(2).all(|pair| pair[0] < pair[1]) {
+                private_helpers.sort_unstable();
+                private_helpers.dedup();
+            }
             return Ok((private, private_helpers));
+        }
+        let mut targets = Vec::with_capacity(private_helpers.len() * 2);
+        let mut any_invalid = false;
+        for id in &private_helpers {
+            let symbol = *terminal_check_tables::row(&self.symbols, *id, *id, Construct::Machine)?;
+            let (_, state) = self.declaration(*id, symbol)?;
+            if !symbol.is_valid() || !state.symbol.is_valid() {
+                any_invalid = true;
+            }
+            targets.push(symbol);
+            targets.push(state.symbol);
+        }
+        if any_invalid {
+            return Err(invalid());
         }
         let sym_key = |symbol: SymbolHandle| (symbol.generation(), symbol.arena_index());
         let mut lowered_root_keys: Vec<(u32, u32)> =
             self.symbols.values().copied().map(sym_key).collect();
-        lowered_root_keys.sort_unstable();
-        lowered_root_keys.dedup();
+        if lowered_root_keys.len() > 1 {
+            lowered_root_keys.sort_unstable();
+            lowered_root_keys.dedup();
+        }
         let has_root =
             |symbol: SymbolHandle| lowered_root_keys.binary_search(&sym_key(symbol)).is_ok();
         let mut lowered_symbols: Vec<SymbolHandle> = self.symbols.values().copied().collect();
@@ -344,6 +370,13 @@ impl<'t> Program<'t> {
             crate::declare::references::DeclarationReferences::targets_referenced_outside(
                 self.typed, &targets, &lowered,
             );
+        if referenced_outside.is_empty() {
+            if !private_helpers.windows(2).all(|pair| pair[0] < pair[1]) {
+                private_helpers.sort_unstable();
+                private_helpers.dedup();
+            }
+            return Ok((private, private_helpers));
+        }
         private_helpers.retain(|id| {
             let symbol = *self.symbols.get(*id).expect("candidate was read above");
             let state = self
@@ -354,8 +387,10 @@ impl<'t> Program<'t> {
                 .iter()
                 .all(|symbol| referenced_outside.binary_search(&sym_key(*symbol)).is_err())
         });
-        private_helpers.sort_unstable();
-        private_helpers.dedup();
+        if !private_helpers.windows(2).all(|pair| pair[0] < pair[1]) {
+            private_helpers.sort_unstable();
+            private_helpers.dedup();
+        }
         private.retain(|id| private_helpers.binary_search(id).is_ok());
         Ok((private, private_helpers))
     }
@@ -415,8 +450,8 @@ impl<'t> Program<'t> {
             if !local_subject && !dependency_helper {
                 continue;
             }
-            if crate::template_of(self.typed, symbol).is_some()
-                || !machine.satisfies.is_empty()
+            if !machine.satisfies.is_empty()
+                || crate::template_of(self.typed, symbol).is_some()
                 || self
                     .typed
                     .owned_conformance_realization(self.typed.lifetime_declaration_owner(symbol))
