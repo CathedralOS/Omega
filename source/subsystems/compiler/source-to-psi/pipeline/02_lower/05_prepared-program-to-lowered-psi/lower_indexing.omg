@@ -8,6 +8,10 @@ use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 
+// Private to lowering. Resolve the declaration in the same target environment as
+// runtime constants before the machine reaches the checker.
+public const PENDING_LAYOUT_CONSTANT: u8 = 255;
+
 // A substituted clause belongs to its declaration, even when the caller and
 // the active source file are different.
 public machine contract_file(
@@ -2966,7 +2970,18 @@ machine lower_contract_plain_leaf(
         requires cid < |arena|::MAX_DECLS
         terminates?
     {
-        |lcor|::emit_declared_constant(src, prog.decls[cid], exp_ty, next_i, pos, 112, ir)
+        let declaration: |ptab|::Decl = prog.decls[cid];
+        let retained_u64: bool = declaration.alias_type_len > 0 && |lcor|::resolve_builtin_type(src, declaration.ret_type_start, declaration.ret_type_len) == |psi|::TY_U64;
+        transition retained_u64 && (exp_ty == |psi|::TY_NONE || exp_ty == |psi|::TY_U64) {
+            true -> {
+                let value: u64 = |lcor|::emit_val_inst_local(PENDING_LAYOUT_CONSTANT, |psi|::TY_U64, cid, 0, 0, pos, ir);
+                match value > 0 {
+                    true -> |lcor|::ExprResult { val_id: value, type_id: |psi|::TY_U64, next_tok: next_i },
+                    false -> |lcor|::err_expr_d(ir, 112, pos)
+                }
+            },
+            false -> |lcor|::emit_declared_constant(src, declaration, exp_ty, next_i, pos, 112, ir)
+        }
     }
 }
 
@@ -7765,9 +7780,9 @@ public machine lower_core_integer_query(
     terminates?
 {
     let width: u64 = |psi|::int_bit_width(carrier);
-    let result_type: u16 = match query {
-        INTEGER_QUERY_WIDTH -> |psi|::TY_U64,
-        INTEGER_QUERY_SIGNED -> |psi|::TY_BOOL,
+    let result_type: u16 = match {
+        query == INTEGER_QUERY_WIDTH -> |psi|::TY_U64,
+        query == INTEGER_QUERY_SIGNED -> |psi|::TY_BOOL,
         _ -> carrier
     };
     transition {
@@ -7790,14 +7805,14 @@ public machine lower_core_integer_query(
     {
         let signed: bool = |psi|::is_signed_type(carrier);
         let negative: bool = query == INTEGER_QUERY_MINIMUM && signed;
-        let magnitude: u64 = match query {
-            INTEGER_QUERY_WIDTH -> width,
-            INTEGER_QUERY_SIGNED ->
+        let magnitude: u64 = match {
+            query == INTEGER_QUERY_WIDTH -> width,
+            query == INTEGER_QUERY_SIGNED ->
                 match signed {
                     true -> 1,
                     false -> 0
                 },
-            INTEGER_QUERY_MINIMUM ->
+            query == INTEGER_QUERY_MINIMUM ->
                 match signed {
                     true -> 1u64 << (width - 1),
                     false -> 0

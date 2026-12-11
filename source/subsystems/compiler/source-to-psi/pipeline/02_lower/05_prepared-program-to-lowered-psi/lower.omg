@@ -13,6 +13,8 @@ use pipeline/02_lower/05_prepared-program-to-lowered-psi/plan_eval.omg as peval;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_alias.omg as lali;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_indexing.omg as lidx;
+use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_data_init.omg as ldin;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_casts_borrow.omg as lcst;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_calls.omg as lcal;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_path_calls.omg as lpth;
@@ -886,6 +888,117 @@ machine seed_params(
 
 // --- Entry points ---
 
+machine materialize_contract_observations(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    providers: @|ptab|::ProviderTable,
+    instruction_index: u64,
+    body: @mutable |psi|::TerminalMachine
+) -> bool
+    terminates?
+{
+    transition instruction_index <= body.inst_count && instruction_index < |psi|::MAX_INSTS {
+        true -> {
+            let instruction: |psi|::Inst = body.insts[instruction_index];
+            let flags: u8 = body.inst_flags[instruction_index];
+            let resolved: bool = match {
+                instruction.op == |lidx|::PENDING_LAYOUT_CONSTANT ->
+                    materialize_constant(source, program, mono, providers, instruction, instruction_index, body),
+                instruction.op == |psi|::OP_CALL && instruction.imm == 0 && (flags & (|psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION)) == (|psi|::INST_ERASED | |psi|::INST_CONTRACT_OBSERVATION) -> {
+                    fold_closed_call(source, program, providers, instruction, instruction_index, body);
+                    true
+                },
+                _ -> true
+            };
+            transition resolved {
+                true -> materialize_contract_observations(source, program, mono, providers, instruction_index + 1, body),
+                false -> false
+            }
+        },
+        false -> true
+    }
+
+    machine materialize_constant(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        providers: @|ptab|::ProviderTable,
+        instruction: |psi|::Inst,
+        instruction_index: u64,
+        body: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires instruction_index < |psi|::MAX_INSTS
+        terminates?
+    {
+        let declaration_id: u64 = instruction.arg0;
+        let value_id: u64 = instruction.dst;
+        transition declaration_id > 0 && declaration_id < |arena|::MAX_DECLS && value_id > 0 && value_id < |psi|::MAX_VALS {
+            true -> {
+                let declaration: |ptab|::Decl = program.decls[declaration_id];
+                let folded: |lprt|::LayoutInitializer = |lprt|::evaluate_layout_constant(source, program, mono, providers, declaration);
+                transition !folded.found || folded.value.ok {
+                    true -> {
+                        let value: u64 = match folded.found {
+                            true -> folded.value.val,
+                            false -> declaration.const_val
+                        };
+                        write_literal(body, instruction_index, value_id, value);
+                        true
+                    },
+                    false -> |psi|::fail_machine_diagnostic(body, 164, instruction.src_tok)
+                }
+            },
+            false -> |psi|::fail_machine_diagnostic(body, 164, instruction.src_tok)
+        }
+    }
+
+    machine fold_closed_call(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        providers: @|ptab|::ProviderTable,
+        instruction: |psi|::Inst,
+        instruction_index: u64,
+        body: @mutable |psi|::TerminalMachine
+    )
+        requires instruction_index < |psi|::MAX_INSTS
+        terminates?
+    {
+        let value_id: u64 = instruction.dst;
+        let result_type: u16 = instruction.type_id;
+        let width: u64 = |psi|::int_bit_width(result_type);
+        match value_id > 0 && value_id < |psi|::MAX_VALS && width > 0 && |lcor|::is_int_type(result_type) && !|psi|::is_signed_type(result_type)
+                && |psi|::type_domain_mask(program, result_type) == 0 && body.inst_contract[instruction_index] == 0 {
+            true -> {
+                let evaluated: |mcor|::ConstEvalRes = |ldin|::evaluate_closed_integer_observation(source, program, providers, instruction.arg0, result_type);
+                match evaluated.ok {
+                    true -> write_literal(body, instruction_index, value_id, evaluated.val),
+                    false -> {
+                    }
+                }
+            },
+            false -> {
+            }
+        }
+    }
+
+    machine write_literal(
+        body: @mutable |psi|::TerminalMachine,
+        instruction: u64,
+        value: u64,
+        magnitude: u64
+    )
+        requires instruction < |psi|::MAX_INSTS, value < |psi|::MAX_VALS
+        terminates?
+    {
+        body.insts[instruction].op = |psi|::OP_CONST_INT;
+        body.insts[instruction].arg0 = 0;
+        body.insts[instruction].arg1 = 0;
+        body.insts[instruction].imm = magnitude;
+        body.vals[value].kind = |psi|::VAL_CONST_INT;
+    }
+}
+
 machine lower_machine_core(
     src: @[u8],
     prog: @mutable |pops|::ProgramArena,
@@ -997,7 +1110,7 @@ machine lower_machine_core(
                 let shared_subject: bool = ir.place_count > 0 && ir.places[1].kind == |psi|::PLACE_PARAM && ir.places[1].type_id == |psi|::TY_BORROW;
                 let lowered: bool = match content_body && !shared_subject {
                     true -> |psi|::fail_machine_kind(ir, |arena|::CHK_CONTENT_PROJECTION, d.name_start),
-                    _ -> lex_body(src, prog, mono, prov, d.body_start, d.body_len, ts, ir)
+                    _ -> lex_body(src, prog, mono, prov, d.body_start, d.body_len, ts, ir) && materialize_contract_observations(src, prog, mono, prov, 1, ir)
                 };
                 transition lowered && content_body {
                     true -> verify_content_instructions(prog, ir, 1, d.name_start),
