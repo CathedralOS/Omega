@@ -1,0 +1,95 @@
+use proof_scope_wire.omg as psw;
+
+public trait ProofScopeWireTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_reference_spans_and_bounded_counts()
+    satisfies ProofScopeWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+    mutable out: [u32; 4];
+
+    // Empty reference span fast path.
+    let empty: [u32; 0] = [];
+    let w0: |psw|::WireCursor = |psw|::encode_reference_span(@mutable buf[..], 0u64, @empty[..]);
+    assert_true(w0.code == |psw|::OK && w0.offset == 4u64);
+    let d0: |psw|::DecodeRefSpanResult = |psw|::decode_reference_span(@buf[..], 0u64, @mutable out[..]);
+    assert_true(d0.code == |psw|::OK && d0.count == 0u32 && d0.offset == 4u64);
+
+    // Non-empty reference span round-trips cleanly.
+    let ids: [u32; 3] = [1u32, 4u32, 9u32];
+    let w1: |psw|::WireCursor = |psw|::encode_reference_span(@mutable buf[..], 4u64, @ids[..]);
+    assert_true(w1.code == |psw|::OK && w1.offset == 20u64);
+    let d1: |psw|::DecodeRefSpanResult = |psw|::decode_reference_span(@buf[..], 4u64, @mutable out[..]);
+    assert_true(d1.code == |psw|::OK && d1.count == 3u32 && d1.offset == 20u64 && out[0u64] == 1u32 && out[1u64] == 4u32 && out[2u64] == 9u32);
+
+    // Oversized count rejected upfront by bounded_count(4).
+    _ = |psw|::write_u32_le(@mutable buf[..], 56u64, 5u32);
+    assert_true(|psw|::decode_reference_span(@buf[..], 56u64, @mutable out[..]).code == |psw|::ERR_UNEXPECTED_END);
+}
+
+public machine test_recursive_calls_bindings_and_plan_headers()
+    satisfies ProofScopeWireTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // Declaration tags and AuthorityRequest presence checks.
+    assert_true(|psw|::validate_declaration_tag(0u8) == |psw|::ERR_ABSENT_DECLARATION);
+    assert_true(|psw|::validate_declaration_tag(|psw|::TAG_DECL_OPERATOR) == |psw|::OK);
+    assert_true(|psw|::validate_declaration_tag(5u8) == |psw|::ERR_INVALID_TAG);
+    assert_true(|psw|::validate_authority_request_presence(false, true) == |psw|::ERR_ABSENT_REQUESTER);
+    assert_true(|psw|::validate_authority_request_presence(true, false) == |psw|::ERR_ABSENT_OWNER);
+    assert_true(|psw|::validate_authority_request_presence(true, true) == |psw|::OK);
+
+    // RecursiveCall 12-byte LE round-trip.
+    let rc: |psw|::RecursiveCall = |psw|::RecursiveCall { caller: 3u32, call_ordinal: 1u32, callee: 7u32 };
+    let wr: |psw|::WireCursor = |psw|::encode_recursive_call(@mutable buf[..], 0u64, rc);
+    assert_true(wr.code == |psw|::OK && wr.offset == 12u64);
+    let dr: |psw|::DecodeRecursiveCall = |psw|::decode_recursive_call(@buf[..], 0u64);
+    assert_true(dr.code == |psw|::OK && dr.offset == 12u64 && dr.value.caller == 3u32 && dr.value.callee == 7u32);
+
+    // StaticBindingRowHeader with bounded arg_count.
+    let sb: |psw|::StaticBindingRowHeader = |psw|::StaticBindingRowHeader { parameter: 5u32, selected: 3u32, arg_count: 1u32 };
+    let ws: |psw|::WireCursor = |psw|::encode_static_binding_row_header(@mutable buf[..], 12u64, sb);
+    assert_true(ws.code == |psw|::OK && ws.offset == 24u64);
+    let ds: |psw|::DecodeStaticBindingRowHeader = |psw|::decode_static_binding_row_header(@buf[..], 12u64);
+    assert_true(ds.code == |psw|::OK && ds.value.parameter == 5u32 && ds.value.selected == 3u32 && ds.value.arg_count == 1u32);
+
+    // PlanFlags with bounded machine_count (17 bytes min per machine): count=1 fits in remaining 34 bytes.
+    let pf: |psw|::PlanFlags = |psw|::PlanFlags {
+        has_obligations: true,
+        unscoped_recipe: false,
+        machine_count: 1u32
+    };
+    let wp: |psw|::WireCursor = |psw|::encode_plan_flags(@mutable buf[..], 24u64, pf);
+    assert_true(wp.code == |psw|::OK && wp.offset == 30u64);
+    let dp: |psw|::DecodePlanFlags = |psw|::decode_plan_flags(@buf[..], 24u64);
+    assert_true(dp.code == |psw|::OK && dp.value.has_obligations && !dp.value.unscoped_recipe && dp.value.machine_count == 1u32);
+
+    // Oversized machine_count rejected upfront.
+    let pf_big: |psw|::PlanFlags = |psw|::PlanFlags {
+        has_obligations: true,
+        unscoped_recipe: false,
+        machine_count: 10u32
+    };
+    _ = |psw|::encode_plan_flags(@mutable buf[..], 24u64, pf_big);
+    assert_true(|psw|::decode_plan_flags(@buf[..], 24u64).code == |psw|::ERR_UNEXPECTED_END);
+}

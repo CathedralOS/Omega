@@ -1,5 +1,5 @@
 use super::super::super::super::CodecError;
-use super::super::super::super::wire::{Reader, Writer, bounded_count, decode_counted};
+use super::super::super::super::wire::{Reader, Writer, bounded_count};
 use super::super::super::super::wire_fields::{
     Custody, Field, Flag, Index, List, MachineDeclaration, Optional, ProviderPackage, ResultField,
     Strings, Text, U32, wire_record,
@@ -37,7 +37,8 @@ impl Field<usize> for UsizeCount {
         writer.len("callable type parameters", *value)
     }
     fn read(reader: &mut Reader<'_>) -> Result<usize, CodecError> {
-        Ok(reader.count()? as usize)
+        usize::try_from(reader.count()?)
+            .map_err(|_| CodecError::CollectionTooLong("callable type parameters"))
     }
 }
 
@@ -119,7 +120,20 @@ fn read_references(
     reader: &mut Reader<'_>,
     rows: &mut Arena<ProofDeclarationId>,
 ) -> Result<HandleSpan<ProofDeclarationId>, CodecError> {
-    Ok(rows.insert_many(List::<DeclId>::read(reader)?))
+    // Each `ProofDeclarationId` occupies 4 bytes; fast-path empty spans without
+    // allocating an intermediate `Vec`.
+    let count = bounded_count(reader, 4)?;
+    if count == 0 {
+        return Ok(HandleSpan::default());
+    }
+    let mut entries = Vec::new();
+    entries
+        .try_reserve_exact(count)
+        .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+    for _ in 0..count {
+        entries.push(DeclId::read(reader)?);
+    }
+    Ok(rows.insert_many(entries))
 }
 
 pub(crate) fn encode(writer: &mut Writer, scope: &ProofApplicationScope) -> Result<(), CodecError> {
@@ -302,7 +316,7 @@ fn read_bindings(
 
 pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, CodecError> {
     let mut result = ProofApplicationScope::default();
-    for _ in 0..reader.count()? {
+    for _ in 0..bounded_count(reader, 5)? {
         let declaration = match reader.u8()? {
             1 => ProofScopeDeclaration::Nominal(Index::read(reader)?),
             2 => ProofScopeDeclaration::Callable(MachineDeclaration::read(reader)?),
@@ -314,12 +328,12 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
         };
         result.declarations.insert(declaration);
     }
-    for _ in 0..reader.count()? {
+    for _ in 0..bounded_count(reader, 16)? {
         result
             .callable_headers
             .insert(CallableHeader::read(reader)?);
     }
-    for _ in 0..reader.count()? {
+    for _ in 0..bounded_count(reader, 13)? {
         result.callables.insert(ProofCallableAssociation::Callable {
             declaration: DeclId::read(reader)?,
             callable: super::super::callable_wire::decode_callable(reader)?,
@@ -328,7 +342,7 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
     let plan = &mut result.plan;
     plan.has_obligations = reader.boolean()?;
     plan.unscoped_recipe = reader.boolean()?;
-    for _ in 0..reader.count()? {
+    for _ in 0..bounded_count(reader, 17)? {
         let machine = DeclId::read(reader)?;
         let states = read_references(reader, &mut plan.symbols)?;
         let binders = read_references(reader, &mut plan.symbols)?;
@@ -342,7 +356,7 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
             product_selected,
         });
     }
-    for _ in 0..reader.count()? {
+    for _ in 0..bounded_count(reader, 12)? {
         let declaration = DeclId::read(reader)?;
         let dependencies = read_references(reader, &mut plan.symbols)?;
         let signatures = read_references(reader, &mut plan.symbols)?;
@@ -355,23 +369,32 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
     }
     plan.declarations = read_references(reader, &mut plan.symbols)?;
     plan.obligation_owners = read_references(reader, &mut plan.symbols)?;
-    for _ in 0..reader.count()? {
+    for _ in 0..bounded_count(reader, 8)? {
         plan.provider_candidates
             .insert((DeclId::read(reader)?, DeclId::read(reader)?));
     }
     let graph = &mut result.calls;
-    for _ in 0..reader.count()? {
+    for _ in 0..bounded_count(reader, 12)? {
         let machine = DeclId::read(reader)?;
-        let calls = decode_counted(reader, |reader| {
-            Ok(ProofApplicationCall {
-                binder: DeclId::read(reader)?,
-                callee: DeclId::read(reader)?,
-                state: DeclId::read(reader)?,
-                operator: DeclId::read(reader)?,
-                arguments: read_bindings(reader, graph)?,
-            })
-        })?;
-        let calls = graph.calls.insert_many(calls);
+        let call_count = bounded_count(reader, 16)?;
+        let calls = if call_count == 0 {
+            HandleSpan::default()
+        } else {
+            let mut decoded_calls = Vec::new();
+            decoded_calls
+                .try_reserve_exact(call_count)
+                .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+            for _ in 0..call_count {
+                decoded_calls.push(ProofApplicationCall {
+                    binder: DeclId::read(reader)?,
+                    callee: DeclId::read(reader)?,
+                    state: DeclId::read(reader)?,
+                    operator: DeclId::read(reader)?,
+                    arguments: read_bindings(reader, graph)?,
+                });
+            }
+            graph.calls.insert_many(decoded_calls)
+        };
         let cleanup = read_references(reader, &mut graph.cleanup)?;
         graph.insert_machine(ProofCallMachine {
             machine,
@@ -380,17 +403,27 @@ pub(crate) fn decode(reader: &mut Reader<'_>) -> Result<ProofApplicationScope, C
         });
     }
     graph.index_machines();
-    let component_count = reader.count()?;
-    for _ in 0..reader.count()? {
+    let component_count = bounded_count(reader, 8)?;
+    for _ in 0..bounded_count(reader, 4)? {
         result
             .pending_evaluation_conditions
             .insert(DeclId::read(reader)?);
     }
     for _ in 0..component_count {
         let members = read_references(reader, &mut result.recursive_members)?;
-        let calls = result
-            .recursive_calls
-            .insert_many(List::<RecursiveCall>::read(reader)?);
+        let call_count = bounded_count(reader, 12)?;
+        let calls = if call_count == 0 {
+            HandleSpan::default()
+        } else {
+            let mut decoded_calls = Vec::new();
+            decoded_calls
+                .try_reserve_exact(call_count)
+                .map_err(|_| CodecError::CollectionTooLong("counted list"))?;
+            for _ in 0..call_count {
+                decoded_calls.push(RecursiveCall::read(reader)?);
+            }
+            result.recursive_calls.insert_many(decoded_calls)
+        };
         result
             .recursive_components
             .insert(ProofCheckedRecursiveComponent { members, calls });
