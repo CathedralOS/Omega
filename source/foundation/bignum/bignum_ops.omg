@@ -14,9 +14,7 @@ data Mul64Pair [copy] {
 machine u64_wrap_add(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
     let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
     let sw: u64 in |numeric_policy|::Wrapping = aw + bw;
@@ -28,7 +26,6 @@ machine u64_wrap_shl(
     s: u64
 ) -> u64
     requires s < 64
-    terminates?
 {
     let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
     let rw: u64 in |numeric_policy|::Wrapping = aw << (s as u8);
@@ -38,9 +35,7 @@ machine u64_wrap_shl(
 machine u64_mul_wide(
     a: u64,
     b: u64
-) -> Mul64Pair
-    terminates?
-{
+) -> Mul64Pair {
     let a_lo: u64 = a & 4294967295u64;
     let a_hi: u64 = a >> 32;
     let b_lo: u64 = b & 4294967295u64;
@@ -63,9 +58,7 @@ machine u64_mul_wide(
 public machine bi_shr_bits(
     a: |bn|::BigInt,
     bits: u64
-) -> |bn|::BigInt
-    terminates?
-{
+) -> |bn|::BigInt {
     transition a.overflow != 0 {
         true -> |bn|::bi_overflow(),
         _ -> check_zero(a, bits)
@@ -74,9 +67,7 @@ public machine bi_shr_bits(
     machine check_zero(
         a: |bn|::BigInt,
         bits: u64
-    ) -> |bn|::BigInt
-        terminates?
-    {
+    ) -> |bn|::BigInt {
         transition a.len == 0 || bits == 0 {
             true -> a,
             _ -> run_shr(a, bits)
@@ -86,9 +77,7 @@ public machine bi_shr_bits(
     machine run_shr(
         a: |bn|::BigInt,
         bits: u64
-    ) -> |bn|::BigInt
-        terminates?
-    {
+    ) -> |bn|::BigInt {
         let ws: u64 = bits / 64;
         let bs: u64 = bits % 64;
         let la: u64 = match (a.len as u64) <= 16 {
@@ -112,7 +101,6 @@ public machine bi_shr_bits(
         la: u64
     ) -> |bn|::BigInt
         requires la <= 16 && ws < la && bs < 64
-        terminates?
     {
         let mag: |bn|::BigInt = |bn|::bi_shr_bits_mag(a, bits_from(ws, bs));
         mutable signed: |bn|::BigInt = mag;
@@ -145,7 +133,7 @@ public machine bi_shr_bits(
         i: u64
     ) -> bool
         requires ws < 16 && i <= ws
-        terminates?
+        terminates by ws - i
     {
         transition i < ws {
             true ->
@@ -179,9 +167,7 @@ public machine bi_bitwise(
     a: |bn|::BigInt,
     b: |bn|::BigInt,
     op: u8
-) -> |bn|::BigInt
-    terminates?
-{
+) -> |bn|::BigInt {
     transition a.overflow != 0 || b.overflow != 0 {
         true -> |bn|::bi_overflow(),
         _ -> run_bitwise(a, b, op)
@@ -191,9 +177,7 @@ public machine bi_bitwise(
         a: |bn|::BigInt,
         b: |bn|::BigInt,
         op: u8
-    ) -> |bn|::BigInt
-        terminates?
-    {
+    ) -> |bn|::BigInt {
         let la: u64 = match (a.len as u64) <= 16 {
             true -> a.len as u64,
             _ -> 16
@@ -234,7 +218,6 @@ public machine bi_bitwise(
         final_carry: bool
     ) -> |bn|::BigInt
         requires wc <= 16
-        terminates?
     {
         mutable r: |bn|::BigInt = r0;
         let len_out: u64 = match final_carry && wc < 16 {
@@ -265,7 +248,6 @@ public machine bi_bitwise(
         next_carry: @mutable bool
     ) -> u64
         requires pos < 16
-        terminates?
     {
         let w: u64 = match pos < (val.len as u64) {
             true -> val.limbs[pos],
@@ -300,7 +282,7 @@ public machine bi_bitwise(
         rc: bool
     ) -> bool
         requires wc >= 1 && wc <= 16 && i <= wc
-        terminates?
+        terminates by 2 * (wc - i) + 1
     {
         transition i < wc {
             true -> step_word(a, b, op, r, i, wc, lc, rc),
@@ -322,7 +304,7 @@ public machine bi_bitwise(
         rc: bool
     ) -> bool
         requires wc >= 1 && wc <= 16 && i < wc
-        terminates?
+        terminates by 2 * (wc - i)
     {
         mutable next_lc: bool = false;
         mutable next_rc: bool = false;
@@ -344,7 +326,7 @@ public machine bi_bitwise(
         carry: bool
     ) -> bool
         requires wc <= 16 && i <= wc
-        terminates?
+        terminates by wc - i
     {
         transition i < wc {
             true -> {
@@ -368,9 +350,7 @@ public machine bi_mul_add_u64(
     a: |bn|::BigInt,
     factor: u64,
     addend: u64
-) -> |bn|::BigInt
-    terminates?
-{
+) -> |bn|::BigInt {
     transition a.overflow != 0 {
         true -> |bn|::bi_overflow(),
         _ -> check_zero(a, factor, addend)
@@ -380,9 +360,7 @@ public machine bi_mul_add_u64(
         a: |bn|::BigInt,
         factor: u64,
         addend: u64
-    ) -> |bn|::BigInt
-        terminates?
-    {
+    ) -> |bn|::BigInt {
         transition factor == 0 {
             true -> |bn|::bi_from_u64(addend),
             _ -> run_mul_add(a, factor, addend)
@@ -393,9 +371,7 @@ public machine bi_mul_add_u64(
         a: |bn|::BigInt,
         factor: u64,
         addend: u64
-    ) -> |bn|::BigInt
-        terminates?
-    {
+    ) -> |bn|::BigInt {
         mutable r: |bn|::BigInt = |bn|::bi_zero();
         let la: u64 = match (a.len as u64) <= 16 {
             true -> a.len as u64,
@@ -422,7 +398,6 @@ public machine bi_mul_add_u64(
         carry: u64
     ) -> |bn|::BigInt
         requires idx < 16
-        terminates?
     {
         mutable r: |bn|::BigInt = r0;
         r.limbs[idx] = carry;
@@ -440,7 +415,7 @@ public machine bi_mul_add_u64(
         carry: u64
     ) -> u64
         requires la <= 16 && i <= la
-        terminates?
+        terminates by la - i
     {
         transition i < la {
             true -> {
@@ -463,9 +438,7 @@ public machine bi_mul_add_u64(
 public machine bi_div_rem_1e9(
     a: |bn|::BigInt,
     rem_out: @mutable u64
-) -> |bn|::BigInt
-    terminates?
-{
+) -> |bn|::BigInt {
     transition a.overflow != 0 || a.len == 0 {
         true -> {
             $rem_out = 0;
@@ -477,9 +450,7 @@ public machine bi_div_rem_1e9(
     machine run_div(
         a: |bn|::BigInt,
         rem_out: @mutable u64
-    ) -> |bn|::BigInt
-        terminates?
-    {
+    ) -> |bn|::BigInt {
         mutable q: |bn|::BigInt = |bn|::bi_zero();
         let la: u64 = match (a.len as u64) <= 16 {
             true -> a.len as u64,
@@ -500,7 +471,7 @@ public machine bi_div_rem_1e9(
     ) -> u64
         requires n <= 16 && rem < 1000000000u64
         ensures result < 1000000000u64
-        terminates?
+        terminates by n
     {
         transition n > 0 {
             true -> {
@@ -526,9 +497,7 @@ public machine bi_div_rem_1e9(
 // with a direct single-limb table fast path for `0..=19`.
 public machine bi_pow10(
     exp: u64
-) -> |bn|::BigInt
-    terminates?
-{
+) -> |bn|::BigInt {
     transition exp > 308 {
         true -> |bn|::bi_overflow(),
         _ -> check_small(exp)
@@ -538,7 +507,6 @@ public machine bi_pow10(
         e: u64
     ) -> |bn|::BigInt
         requires e <= 308
-        terminates?
     {
         let table: [u64; 20] = [
             1u64,
@@ -564,18 +532,19 @@ public machine bi_pow10(
         ];
         transition e < 20 {
             true -> |bn|::bi_from_u64(table[e]),
-            _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10), e)
+            _ -> loop_pow(|bn|::bi_one(), |bn|::bi_from_u64(10), e, 10)
         }
     }
 
     machine loop_pow(
         res: |bn|::BigInt,
         base: |bn|::BigInt,
-        e: u64
+        e: u64,
+        fuel: u64
     ) -> |bn|::BigInt
-        terminates?
+        terminates by fuel
     {
-        transition e == 0 || res.overflow != 0 || base.overflow != 0 {
+        transition e == 0 || fuel == 0 || res.overflow != 0 || base.overflow != 0 {
             true ->
                 match res.overflow != 0 || base.overflow != 0 {
                     true -> |bn|::bi_overflow(),
@@ -591,7 +560,7 @@ public machine bi_pow10(
                     true -> |bn|::bi_mul(base, base),
                     _ -> base
                 };
-                loop_pow(next_res, next_base, next_e)
+                loop_pow(next_res, next_base, next_e, fuel - 1)
             }
         }
     }

@@ -14,8 +14,8 @@ mod magnitudes;
 mod tests;
 
 use magnitudes::{
-    add_magnitudes, cmp_magnitudes, div_rem_magnitudes, divide_by_limb_in_place,
-    mul_add_u64_in_place, mul_magnitudes, sub_magnitudes,
+    add_magnitudes, cmp_magnitudes, cmp_shifted_magnitudes, div_rem_magnitudes,
+    divide_by_limb_in_place, mul_add_u64_in_place, mul_magnitudes, sub_magnitudes,
 };
 use std::cmp::Ordering;
 use std::fmt;
@@ -195,6 +195,9 @@ impl BigInt {
     /// Arithmetic right shift of the exact signed value, without constructing a
     /// power-of-two divisor. A fixed carrier separately validates the count.
     pub fn shr_bits(&self, bits: usize) -> Self {
+        if bits == 0 {
+            return self.clone();
+        }
         let word_shift = bits / 64;
         let bit_shift = bits % 64;
         if word_shift >= self.magnitude.len() {
@@ -434,14 +437,10 @@ impl BigInt {
             return self.abs();
         }
         if self.magnitude.len() == 1 && other.magnitude.len() == 1 {
-            let mut dividend_limb = self.magnitude[0];
-            let mut divisor_limb = other.magnitude[0];
-            while divisor_limb != 0 {
-                let remainder_limb = dividend_limb % divisor_limb;
-                dividend_limb = divisor_limb;
-                divisor_limb = remainder_limb;
-            }
-            return Self::from_u64(dividend_limb);
+            return Self::from_u64(gcd_u64(self.magnitude[0], other.magnitude[0]));
+        }
+        if let (Some(left), Some(right)) = (self.magnitude_u128(), other.magnitude_u128()) {
+            return Self::from_u128(gcd_u128(left, right));
         }
         if let Some(bits) = other.power_of_two_exponent() {
             return Self::from_u64(1).shl_bits(bits.min(self.trailing_zero_bits()));
@@ -453,14 +452,11 @@ impl BigInt {
         let mut divisor = other.abs();
         while !divisor.is_zero() {
             if dividend.magnitude.len() == 1 && divisor.magnitude.len() == 1 {
-                let mut dividend_limb = dividend.magnitude[0];
-                let mut divisor_limb = divisor.magnitude[0];
-                while divisor_limb != 0 {
-                    let remainder_limb = dividend_limb % divisor_limb;
-                    dividend_limb = divisor_limb;
-                    divisor_limb = remainder_limb;
-                }
-                return Self::from_u64(dividend_limb);
+                return Self::from_u64(gcd_u64(dividend.magnitude[0], divisor.magnitude[0]));
+            }
+            if let (Some(left), Some(right)) = (dividend.magnitude_u128(), divisor.magnitude_u128())
+            {
+                return Self::from_u128(gcd_u128(left, right));
             }
             let (_, mut remainder) = dividend.div_rem(&divisor).expect("divisor is nonzero");
             remainder.negative = false;
@@ -481,10 +477,24 @@ impl BigInt {
         if digits.is_empty() {
             return None;
         }
+        let base_u64 = u64::from(base);
+        let max_scale = u64::MAX / base_u64;
         let mut magnitude: Vec<u64> = Vec::new();
+        let mut chunk_value = 0u64;
+        let mut chunk_scale = 1u64;
         for character in digits.chars() {
             let digit = character.to_digit(base)?;
-            mul_add_u64_in_place(&mut magnitude, u64::from(base), u64::from(digit));
+            if chunk_scale > max_scale {
+                mul_add_u64_in_place(&mut magnitude, chunk_scale, chunk_value);
+                chunk_value = u64::from(digit);
+                chunk_scale = base_u64;
+            } else {
+                chunk_value = chunk_value * base_u64 + u64::from(digit);
+                chunk_scale *= base_u64;
+            }
+        }
+        if chunk_scale != 1 {
+            mul_add_u64_in_place(&mut magnitude, chunk_scale, chunk_value);
         }
         Some(
             Self {
@@ -508,6 +518,23 @@ impl BigInt {
 
     fn from_decimal_parts(negative: bool, whole: &str, fraction: &str) -> Option<Self> {
         let total_digits = whole.len() + fraction.len();
+        if total_digits <= 19 {
+            let mut value = 0u64;
+            for &byte in whole.as_bytes().iter().chain(fraction.as_bytes()) {
+                if !byte.is_ascii_digit() {
+                    return None;
+                }
+                value = value * 10 + u64::from(byte - b'0');
+            }
+            return Some(if value == 0 {
+                Self::zero()
+            } else {
+                Self {
+                    negative,
+                    magnitude: vec![value],
+                }
+            });
+        }
         let mut magnitude: Vec<u64> = Vec::with_capacity((total_digits / 19) + 1);
         for digits in [whole, fraction] {
             for chunk in DecimalChunks::new(digits) {
@@ -610,6 +637,9 @@ impl fmt::Display for BigInt {
         }
         if self.negative {
             formatter.write_str("-")?;
+        }
+        if let [limb] = self.magnitude.as_slice() {
+            return write!(formatter, "{limb}");
         }
         const DECIMAL_CHUNK_BASE: u64 = 10_000_000_000_000_000_000;
         let mut decimal_chunks: Vec<u64> = Vec::with_capacity(self.magnitude.len() + 1);
@@ -911,7 +941,13 @@ impl BigRational {
             return sign;
         }
 
-        let numerator = self.numerator.abs();
+        let owned_numerator;
+        let numerator = if self.numerator.negative {
+            owned_numerator = self.numerator.abs();
+            &owned_numerator
+        } else {
+            &self.numerator
+        };
         let denominator = &self.denominator;
         let bias = (1i32 << (exponent_bits - 1)) - 1;
         let minimum_exponent = 1 - bias;
@@ -920,17 +956,27 @@ impl BigRational {
 
         let mut exponent = numerator.bit_length() as i32 - denominator.bit_length() as i32;
         if exponent >= 0 {
-            if numerator < denominator.shl_bits(exponent as usize) {
+            if cmp_shifted_magnitudes(
+                &numerator.magnitude,
+                &denominator.magnitude,
+                exponent as usize,
+            ) == Ordering::Less
+            {
                 exponent -= 1;
             }
-        } else if numerator.shl_bits(exponent.unsigned_abs() as usize) < *denominator {
+        } else if cmp_shifted_magnitudes(
+            &denominator.magnitude,
+            &numerator.magnitude,
+            exponent.unsigned_abs() as usize,
+        ) == Ordering::Greater
+        {
             exponent -= 1;
         }
 
         let (mut significand, subnormal) = if exponent < minimum_exponent {
             (
                 rounded_scaled_quotient(
-                    &numerator,
+                    numerator,
                     denominator,
                     (fraction_bits as i32 - minimum_exponent) as isize,
                     self.is_negative(),
@@ -941,7 +987,7 @@ impl BigRational {
         } else {
             (
                 rounded_scaled_quotient(
-                    &numerator,
+                    numerator,
                     denominator,
                     (precision as i32 - 1 - exponent) as isize,
                     self.is_negative(),
@@ -1212,25 +1258,28 @@ impl ExactFloat {
                 exponent_field as i32 - bias - fraction_bits as i32,
             )
         };
-        let mut numerator = BigInt::from_u64(significand);
-        if negative {
-            numerator = numerator.negate();
-        }
         let (numerator, denominator) = if binary_exponent >= 0 {
-            (
-                numerator.shl_bits(binary_exponent as usize),
-                BigInt::from_u64(1),
-            )
+            let mut numerator = BigInt::from_u64(significand).shl_bits(binary_exponent as usize);
+            numerator.negative = negative;
+            (numerator, BigInt::from_u64(1))
         } else {
-            (
-                numerator,
-                BigInt::from_u64(1).shl_bits(binary_exponent.unsigned_abs() as usize),
-            )
+            let shift = binary_exponent.unsigned_abs() as usize;
+            let cancel = (significand.trailing_zeros() as usize).min(shift);
+            let mut numerator = BigInt::from_u64(significand >> cancel);
+            numerator.negative = negative;
+            let remaining_shift = shift - cancel;
+            let denominator = if remaining_shift == 0 {
+                BigInt::from_u64(1)
+            } else {
+                BigInt::from_u64(1).shl_bits(remaining_shift)
+            };
+            (numerator, denominator)
         };
-        Self::Finite(
-            BigRational::new(numerator, denominator)
-                .expect("an IEEE finite value has a positive denominator"),
-        )
+        Self::Finite(BigRational {
+            numerator,
+            denominator,
+            negative_zero: false,
+        })
     }
 }
 
@@ -1295,11 +1344,18 @@ pub(crate) fn rounded_scaled_quotient(
         .div_rem(scaled_denominator)
         .expect("rational denominator is nonzero");
     let mut quotient = quotient.to_u64().expect("IEEE significand fits in one u64");
-    let twice_remainder = remainder.add(&remainder);
     let increment = match rounding {
         IeeeRounding::NearestTiesToEven => {
-            twice_remainder > *scaled_denominator
-                || (twice_remainder == *scaled_denominator && quotient & 1 == 1)
+            if remainder.is_zero() {
+                false
+            } else {
+                match cmp_shifted_magnitudes(&scaled_denominator.magnitude, &remainder.magnitude, 1)
+                {
+                    Ordering::Less => true,
+                    Ordering::Equal => quotient & 1 == 1,
+                    Ordering::Greater => false,
+                }
+            }
         }
         IeeeRounding::TowardZero => false,
         IeeeRounding::TowardPositive => !negative && !remainder.is_zero(),
@@ -1318,6 +1374,24 @@ pub(crate) fn rounding_overflows_to_infinity(negative: bool, rounding: IeeeRound
         IeeeRounding::TowardPositive => !negative,
         IeeeRounding::TowardNegative => negative,
     }
+}
+
+fn gcd_u64(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    a
+}
+
+fn gcd_u128(mut a: u128, mut b: u128) -> u128 {
+    while b != 0 {
+        let remainder = a % b;
+        a = b;
+        b = remainder;
+    }
+    a
 }
 
 pub(crate) struct DecimalChunks<'text> {
