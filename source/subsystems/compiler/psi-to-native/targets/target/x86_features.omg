@@ -143,21 +143,19 @@ public machine x86_set_from_feature(
 
 public machine x86_set_from_slice(
     features: @[u8]
-) -> X86FeatureSet
-    terminates?
-{
+) -> X86FeatureSet {
     walk(features, 0u64, 0u32)
 
     machine walk(
         features: @[u8],
-        i: u64,
+        feature_index: u64,
         bits: u32
     ) -> X86FeatureSet
-        requires i <= features.length
-        terminates?
+        requires feature_index <= features.length
+        terminates by features.length - feature_index
     {
-        transition i < features.length {
-            true -> walk(features, i + 1u64, bits | x86_feature_bit(features[i])),
+        transition feature_index < features.length {
+            true -> walk(features, feature_index + 1u64, bits | x86_feature_bit(features[feature_index])),
             _ -> X86FeatureSet { bits: bits }
         }
     }
@@ -292,9 +290,7 @@ machine hash_profile_and_two_features(
     profile: u8,
     f0: u8,
     f1: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, schema);
     |dde|::dde_bytes(enc, |tp|::profile_identity(profile));
     |dde|::dde_u64(enc, 2u64);
@@ -306,9 +302,7 @@ machine hash_profile_and_two_features(
 public machine x86_requirement_scalar_fma(
     enc: @mutable |dde|::DomainDigestEncoder,
     profile: u8
-) -> X86FeatureRequirement
-    terminates?
-{
+) -> X86FeatureRequirement {
     transition profile_is_x86_64(profile) {
         true -> {
             let id: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-feature-requirement.v1", profile, X86_FEAT_AVX, X86_FEAT_FMA3);
@@ -331,9 +325,7 @@ public machine x86_requirement_scalar_fma(
 public machine x86_requirement_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     req: @X86FeatureRequirement
-) -> bool
-    terminates?
-{
+) -> bool {
     transition req.valid && req.features[0u64] == X86_FEAT_AVX && req.features[1u64] == X86_FEAT_FMA3 {
         true -> {
             let expected: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-feature-requirement.v1", req.profile, req.features[0u64], req.features[1u64]);
@@ -347,9 +339,7 @@ public machine x86_deployment_scalar_fma(
     enc: @mutable |dde|::DomainDigestEncoder,
     profile: u8,
     features: @[u8]
-) -> X86DeploymentFeatures
-    terminates?
-{
+) -> X86DeploymentFeatures {
     transition !profile_is_x86_64(profile) {
         true -> X86DeploymentFeatures {
                 error: X86_FMA_ERR_UNSUPPORTED_PROFILE,
@@ -383,9 +373,7 @@ public machine x86_deployment_scalar_fma(
 public machine x86_deployment_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     dep: @X86DeploymentFeatures
-) -> bool
-    terminates?
-{
+) -> bool {
     transition dep.error == X86_FMA_OK && dep.features[0u64] == X86_FEAT_AVX && dep.features[1u64] == X86_FEAT_FMA3 {
         true -> {
             let expected: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-deployment-features.v1", dep.profile, dep.features[0u64], dep.features[1u64]);
@@ -420,9 +408,7 @@ machine differential_identity(
     op2: u64,
     fused: u64,
     unfused: u64
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, "omega.x86-scalar-fma-differential.v1");
     |dde|::dde_byte(enc, slot);
     |dde|::dde_u64(enc, op0);
@@ -441,9 +427,7 @@ public machine x86_differential_receipt_admit(
     op2: u64,
     fused: u64,
     unfused: u64
-) -> X86ScalarFmaDifferentialReceipt
-    terminates?
-{
+) -> X86ScalarFmaDifferentialReceipt {
     transition differential_vector_matches(slot, op0, op1, op2, fused, unfused) {
         true -> {
             let id: [u8; 32] = differential_identity(enc, slot, op0, op1, op2, fused, unfused);
@@ -471,9 +455,7 @@ public machine x86_differential_receipt_admit(
 public machine x86_differential_receipt_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     receipt: @X86ScalarFmaDifferentialReceipt
-) -> bool
-    terminates?
-{
+) -> bool {
     transition receipt.error == X86_FMA_OK {
         true -> {
             let expected: X86ScalarFmaDifferentialReceipt = x86_differential_receipt_admit(
@@ -497,9 +479,7 @@ machine provider_identity(
     dep: @X86DeploymentFeatures,
     r32: @X86ScalarFmaDifferentialReceipt,
     r64: @X86ScalarFmaDifferentialReceipt
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, "omega.x86-scalar-fma-provider.v1");
     |dde|::dde_raw(enc, @req.identity[..]);
     |dde|::dde_raw(enc, @dep.identity[..]);
@@ -539,9 +519,7 @@ public machine x86_fma_provider_admit(
     dep: X86DeploymentFeatures,
     r32: X86ScalarFmaDifferentialReceipt,
     r64: X86ScalarFmaDifferentialReceipt
-) -> AdmittedX86ScalarFmaProvider
-    terminates?
-{
+) -> AdmittedX86ScalarFmaProvider {
     let req_ok: bool = x86_requirement_has_canonical_identity(enc, @req);
     let dep_ok: bool = x86_deployment_has_canonical_identity(enc, @dep);
     transition !req_ok || !dep_ok {
@@ -582,9 +560,7 @@ public machine x86_fma_provider_from_deployment_claim(
     enc: @mutable |dde|::DomainDigestEncoder,
     profile: u8,
     features: @[u8]
-) -> AdmittedX86ScalarFmaProvider
-    terminates?
-{
+) -> AdmittedX86ScalarFmaProvider {
     let req: X86FeatureRequirement = x86_requirement_scalar_fma(enc, profile);
     let dep: X86DeploymentFeatures = x86_deployment_scalar_fma(enc, profile, features);
     let r32: X86ScalarFmaDifferentialReceipt = x86_differential_receipt_admit(
@@ -619,9 +595,7 @@ public machine x86_fma_provider_from_deployment_claim(
 public machine x86_fma_provider_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     provider: @AdmittedX86ScalarFmaProvider
-) -> bool
-    terminates?
-{
+) -> bool {
     transition provider.error == X86_FMA_OK {
         true -> {
             let expected: AdmittedX86ScalarFmaProvider = x86_fma_provider_admit(
@@ -642,9 +616,7 @@ public machine x86_fma_provider_admits(
     provider: @AdmittedX86ScalarFmaProvider,
     req: @X86FeatureRequirement,
     slot: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition slot == X86_SLOT_BINARY32 || slot == X86_SLOT_BINARY64 {
         true -> {
             transition x86_fma_provider_has_canonical_identity(enc, provider) {

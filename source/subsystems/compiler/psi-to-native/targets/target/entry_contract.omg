@@ -93,9 +93,7 @@ public machine entry_contract_digest_for_source(
     enc: @mutable |dde|::DomainDigestEncoder,
     pkg: u8,
     source_bytes: @[u8]
-) -> EntryContractDigest
-    terminates?
-{
+) -> EntryContractDigest {
     let manifest: @[u8] = entry_pkg_manifest_identity(pkg);
     let rel: @[u8] = entry_pkg_relative_source(pkg);
     transition manifest.length == 0u64 {
@@ -112,9 +110,7 @@ public machine verify_entry_contract_digest(
     pkg: u8,
     source_bytes: @[u8],
     published: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     let expected: EntryContractDigest = entry_contract_digest_for_source(enc, pkg, source_bytes);
     expected.valid && |af|::digest32_eq(@expected.bytes, published)
 }

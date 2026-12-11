@@ -69,9 +69,7 @@ public machine subject_name(
 public machine close_address_model(
     enc: @mutable |dde|::DomainDigestEncoder,
     profile: u8
-) -> TargetAddressModel
-    terminates?
-{
+) -> TargetAddressModel {
     let bits_opt: |tp|::OptU32 = |tp|::profile_address_bits(profile);
     transition bits_opt.some && (bits_opt.value == 32u32 || bits_opt.value == 64u32) {
         true -> {
@@ -103,9 +101,7 @@ public machine close_address_model(
 machine observation_report_identity(
     subject: @[u8],
     profile: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     let ver_bytes: [u8; 4] = |cb|::u32_to_le_bytes(PROJECTION_SEMANTICS_VERSION);
     mutable hash: |cf|::CompatFnv1a = |cf|::cf_new();
     |cf|::cf_bytes(@mutable hash, "omega.target-semantics.observation-application.v1");
@@ -120,9 +116,7 @@ machine observation_commitment(
     enc: @mutable |dde|::DomainDigestEncoder,
     subject: @[u8],
     profile: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let ver_bytes: [u8; 4] = |cb|::u32_to_le_bytes(PROJECTION_SEMANTICS_VERSION);
     |dde|::dde_init(enc, "");
     |dde|::dde_bytes(enc, "omega.target-semantics.observation-application.v1");
@@ -138,9 +132,7 @@ machine closed_report_identity(
     available_bytes: u64,
     required_alignment: u64,
     reserve_bytes: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let app_b: [u8; 8] = |cb|::u64_to_le_bytes(app_report_id);
     let avail_b: [u8; 8] = |cb|::u64_to_le_bytes(available_bytes);
     let align_b: [u8; 8] = |cb|::u64_to_le_bytes(required_alignment);
@@ -160,9 +152,7 @@ machine closed_commitment(
     available_bytes: u64,
     required_alignment: u64,
     reserve_bytes: u64
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     let avail_b: [u8; 8] = |cb|::u64_to_le_bytes(available_bytes);
     let align_b: [u8; 8] = |cb|::u64_to_le_bytes(required_alignment);
     let res_b: [u8; 8] = |cb|::u64_to_le_bytes(reserve_bytes);
@@ -178,9 +168,7 @@ machine closed_commitment(
 public machine guaranteed_entry_stack_uefi_x64(
     enc: @mutable |dde|::DomainDigestEncoder,
     selected_profile: u8
-) -> SymbolicTargetObservationApplication
-    terminates?
-{
+) -> SymbolicTargetObservationApplication {
     transition selected_profile != |tp|::PROFILE_UEFI_X64 {
         true ->
             SymbolicTargetObservationApplication {
@@ -214,9 +202,7 @@ public machine guaranteed_entry_stack_uefi_x64(
 public machine close_guaranteed_entry_stack_uefi_x64(
     enc: @mutable |dde|::DomainDigestEncoder,
     selected_profile: u8
-) -> TargetEntryStackGuarantee
-    terminates?
-{
+) -> TargetEntryStackGuarantee {
     let app: SymbolicTargetObservationApplication = guaranteed_entry_stack_uefi_x64(enc, selected_profile);
     transition !app.ok {
         true ->
@@ -283,9 +269,7 @@ public machine guarantee_admits_demand(
 public machine application_eq(
     a: @SymbolicTargetObservationApplication,
     b: @SymbolicTargetObservationApplication
-) -> bool
-    terminates?
-{
+) -> bool {
     a.ok == b.ok && a.projection_id == b.projection_id && a.subject_id == b.subject_id && a.projection_semantics_version == b.projection_semantics_version
         && a.selected_profile == b.selected_profile && a.required_profile == b.required_profile && a.non_authoritative_compatibility_report_identity == b.non_authoritative_compatibility_report_identity
         && |af|::digest32_eq(@a.compatibility_commitment, @b.compatibility_commitment)
@@ -294,9 +278,7 @@ public machine application_eq(
 public machine application_matches_exact_uefi_x64(
     enc: @mutable |dde|::DomainDigestEncoder,
     app: @SymbolicTargetObservationApplication
-) -> bool
-    terminates?
-{
+) -> bool {
     let expected: SymbolicTargetObservationApplication = guaranteed_entry_stack_uefi_x64(enc, |tp|::PROFILE_UEFI_X64);
     expected.ok && application_eq(app, @expected)
 }
@@ -304,9 +286,7 @@ public machine application_matches_exact_uefi_x64(
 public machine guarantee_matches_exact_uefi_x64(
     enc: @mutable |dde|::DomainDigestEncoder,
     guarantee: @TargetEntryStackGuarantee
-) -> bool
-    terminates?
-{
+) -> bool {
     let expected: TargetEntryStackGuarantee = close_guaranteed_entry_stack_uefi_x64(enc, |tp|::PROFILE_UEFI_X64);
     expected.ok && guarantee.ok && application_eq(@guarantee.application, @expected.application) && guarantee.guaranteed_available_bytes == expected.guaranteed_available_bytes
         && guarantee.required_alignment == expected.required_alignment && guarantee.admission_reserve_bytes == expected.admission_reserve_bytes

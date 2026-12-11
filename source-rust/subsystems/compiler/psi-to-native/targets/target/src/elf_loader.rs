@@ -7,6 +7,7 @@ Linux target environment's glibc psABI default when no override is configured.
 
 use crate::TargetProfile;
 use crate::compatibility_fingerprint::Fnv1a;
+use std::borrow::Cow;
 use std::fmt;
 
 pub const ELF_INTERPRETER_TARGET_PROFILES: [TargetProfile; 2] =
@@ -36,7 +37,7 @@ pub fn declared_elf_interpreter_default(
     target: TargetProfile,
 ) -> Option<NormalizedElfInterpreterPlan> {
     declared_elf_interpreter_default_path(target).map(|path| {
-        normalize_elf_interpreter_plan(path.to_vec(), target)
+        normalize_elf_interpreter_plan_cow(Cow::Borrowed(path), target)
             .expect("a declared target-environment loader is a valid interpreter plan")
     })
 }
@@ -44,7 +45,7 @@ pub fn declared_elf_interpreter_default(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NormalizedElfInterpreterPlan {
     target: TargetProfile,
-    interpreter_path: Vec<u8>,
+    interpreter_path: Cow<'static, [u8]>,
     non_authoritative_compatibility_fingerprint: u64,
 }
 
@@ -94,6 +95,13 @@ impl std::error::Error for ElfInterpreterPlanValidationError {}
 
 pub fn normalize_elf_interpreter_plan(
     interpreter_path: Vec<u8>,
+    target: TargetProfile,
+) -> Result<NormalizedElfInterpreterPlan, ElfInterpreterPlanValidationError> {
+    normalize_elf_interpreter_plan_cow(Cow::Owned(interpreter_path), target)
+}
+
+fn normalize_elf_interpreter_plan_cow(
+    interpreter_path: Cow<'static, [u8]>,
     target: TargetProfile,
 ) -> Result<NormalizedElfInterpreterPlan, ElfInterpreterPlanValidationError> {
     if !ELF_INTERPRETER_TARGET_PROFILES.contains(&target) {

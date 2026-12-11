@@ -7,10 +7,28 @@ by our canonical `TargetProfile::ALL` catalog.
 
 use crate::TargetProfile;
 use diagnostics::Diagnostic;
+use std::fmt;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, Eq)]
 pub struct ExplicitTargetSet {
-    profiles: Box<[TargetProfile]>,
+    len: u8,
+    profiles: [TargetProfile; TargetProfile::ALL.len()],
+}
+
+impl fmt::Debug for ExplicitTargetSet {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("ExplicitTargetSet")
+            .field("profiles", &self.profiles())
+            .finish()
+    }
+}
+
+impl PartialEq for ExplicitTargetSet {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.profiles() == other.profiles()
+    }
 }
 
 impl ExplicitTargetSet {
@@ -48,19 +66,23 @@ impl ExplicitTargetSet {
             return Err(diagnostics);
         }
 
-        let mut profiles = Vec::with_capacity(requested_mask.count_ones() as usize);
+        let mut profiles = [TargetProfile::LinuxArm64; TargetProfile::ALL.len()];
+        let mut profile_count = 0usize;
         for profile in TargetProfile::ALL {
             if (requested_mask & (1u32 << profile.identity_tag())) != 0 {
-                profiles.push(profile);
+                profiles[profile_count] = profile;
+                profile_count += 1;
             }
         }
         Ok(Self {
-            profiles: profiles.into_boxed_slice(),
+            len: profile_count as u8,
+            profiles,
         })
     }
 
+    #[inline]
     pub const fn profiles(&self) -> &[TargetProfile] {
-        &self.profiles
+        self.profiles.split_at(self.len as usize).0
     }
 }
 

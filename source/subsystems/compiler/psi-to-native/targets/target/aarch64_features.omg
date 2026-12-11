@@ -32,23 +32,21 @@ public data Aarch64FeatureRequirement [copy] {
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     walk(a, b, 0u64)
 
     machine walk(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+        left: @[u8; 32],
+        right: @[u8; 32],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                transition a[i] == b[i] {
-                    true -> walk(a, b, i + 1u64),
+                transition left[byte_index] == right[byte_index] {
+                    true -> walk(left, right, byte_index + 1u64),
                     _ -> false
                 }
             },
@@ -144,21 +142,19 @@ public machine aarch64_set_from_feature(
 
 public machine aarch64_set_from_slice(
     features: @[u8]
-) -> Aarch64FeatureSet
-    terminates?
-{
+) -> Aarch64FeatureSet {
     walk(features, 0u64, 0u32)
 
     machine walk(
         features: @[u8],
-        i: u64,
+        feature_index: u64,
         bits: u32
     ) -> Aarch64FeatureSet
-        requires i <= features.length
-        terminates?
+        requires feature_index <= features.length
+        terminates by features.length - feature_index
     {
-        transition i < features.length {
-            true -> walk(features, i + 1u64, bits | aarch64_feature_bit(features[i])),
+        transition feature_index < features.length {
+            true -> walk(features, feature_index + 1u64, bits | aarch64_feature_bit(features[feature_index])),
             _ -> Aarch64FeatureSet { bits: bits }
         }
     }
@@ -221,26 +217,24 @@ public machine aarch64_set_missing_for(
 
 public machine aarch64_set_count(
     set: Aarch64FeatureSet
-) -> u64
-    terminates?
-{
+) -> u64 {
     count_loop(set, 0u64, 0u64)
 
     machine count_loop(
         set: Aarch64FeatureSet,
-        i: u64,
+        feature_index: u64,
         acc: u64
     ) -> u64
-        requires i <= 5u64, acc <= i
-        terminates?
+        requires feature_index <= 5u64, acc <= feature_index
+        terminates by 5u64 - feature_index
     {
-        transition i < 5u64 {
+        transition feature_index < 5u64 {
             true -> {
-                let inc: u64 = match aarch64_set_contains(set, AARCH64_ALL_FEATURES[i]) {
+                let inc: u64 = match aarch64_set_contains(set, AARCH64_ALL_FEATURES[feature_index]) {
                     true -> 1u64,
                     _ -> 0u64
                 };
-                count_loop(set, i + 1u64, acc + inc)
+                count_loop(set, feature_index + 1u64, acc + inc)
             },
             _ -> acc
         }
@@ -251,9 +245,7 @@ machine aarch64_requirement_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     profile: u8,
     features: Aarch64FeatureSet
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |dde|::dde_init(enc, "omega.aarch64-feature-requirement.v1");
     |dde|::dde_bytes(enc, |tp|::profile_identity(profile));
     |dde|::dde_u64(enc, aarch64_set_count(features));
@@ -263,16 +255,16 @@ machine aarch64_requirement_identity(
     machine feed_features(
         enc: @mutable |dde|::DomainDigestEncoder,
         features: Aarch64FeatureSet,
-        i: u64
+        feature_index: u64
     )
-        requires i <= 5u64
-        terminates?
+        requires feature_index <= 5u64
+        terminates by 5u64 - feature_index
     {
-        transition i < 5u64 {
+        transition feature_index < 5u64 {
             true -> {
-                let tag: u8 = AARCH64_ALL_FEATURES[i];
+                let tag: u8 = AARCH64_ALL_FEATURES[feature_index];
                 maybe_feed(enc, features, tag);
-                feed_features(enc, features, i + 1u64)
+                feed_features(enc, features, feature_index + 1u64)
             },
             _ -> {
             }
@@ -283,9 +275,7 @@ machine aarch64_requirement_identity(
         enc: @mutable |dde|::DomainDigestEncoder,
         features: Aarch64FeatureSet,
         tag: u8
-    )
-        terminates?
-    {
+    ) {
         transition aarch64_set_contains(features, tag) {
             true -> |dde|::dde_byte(enc, tag),
             _ -> {
@@ -304,9 +294,7 @@ public machine aarch64_requirement_for_profile(
     enc: @mutable |dde|::DomainDigestEncoder,
     profile: u8,
     features: Aarch64FeatureSet
-) -> Aarch64FeatureRequirement
-    terminates?
-{
+) -> Aarch64FeatureRequirement {
     transition profile_is_aarch64(profile) {
         true -> {
             let canonical: Aarch64FeatureSet = aarch64_set_with_implied(features);
@@ -330,9 +318,7 @@ public machine aarch64_requirement_for_profile(
 public machine aarch64_requirement_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     req: @Aarch64FeatureRequirement
-) -> bool
-    terminates?
-{
+) -> bool {
     transition req.valid && profile_is_aarch64(req.profile) {
         true -> {
             let implied: Aarch64FeatureSet = aarch64_set_with_implied(req.features);

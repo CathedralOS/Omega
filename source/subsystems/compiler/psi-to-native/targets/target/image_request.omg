@@ -34,9 +34,7 @@ public machine settle_application_metadata(
     subsystem: u16,
     has_authored_id: bool,
     authored_id: @[u8]
-) -> ImageMetadataSettlement
-    terminates?
-{
+) -> ImageMetadataSettlement {
     transition request_kind == IMAGE_REQ_DIRECT {
         true -> {
             transition requested_subsystem != subsystem {
