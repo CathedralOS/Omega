@@ -27,26 +27,43 @@ impl<T: Default> OrderedRootArena<T> {
         value
     }
 
+    #[inline]
     pub fn len(&self) -> usize {
         self.roots.len()
     }
 
+    #[inline]
     pub fn is_empty(&self) -> bool {
         self.roots.is_empty()
     }
 
+    #[inline]
     pub fn first(&self) -> Option<&T> {
-        self.iter().next()
+        self.handles
+            .span_or_empty(self.roots)
+            .first()
+            .map(|&handle| self.storage.get(handle))
     }
 
+    #[inline]
+    pub fn last(&self) -> Option<&T> {
+        self.handles
+            .span_or_empty(self.roots)
+            .last()
+            .map(|&handle| self.storage.get(handle))
+    }
+
+    #[inline]
     pub fn get(&self, handle: Handle<T>) -> &T {
         self.storage.get(handle)
     }
 
+    #[inline]
     pub fn contains(&self, handle: Handle<T>) -> bool {
         self.handles.span_or_empty(self.roots).contains(&handle)
     }
 
+    #[inline]
     pub fn iter(&self) -> OrderedRootArenaIter<'_, T> {
         OrderedRootArenaIter {
             storage: &self.storage,
@@ -206,6 +223,13 @@ impl<T: Default> DoubleEndedIterator for OrderedRootArenaIter<'_, T> {
 
         Some(self.storage.get(*handle))
     }
+
+    #[inline]
+    fn nth_back(&mut self, skip_count: usize) -> Option<Self::Item> {
+        let handle = self.handles.nth_back(skip_count)?;
+
+        Some(self.storage.get(*handle))
+    }
 }
 
 impl<T: Default> ExactSizeIterator for OrderedRootArenaIter<'_, T> {
@@ -242,14 +266,35 @@ impl<T: Default + record_storage::Record + 'static> record_storage::Record for O
                 .handles
                 .span(result.roots)
                 .ok_or_else(|| input.error("ordered roots have no live roster"))?;
-            let mut seen = crate::HandleSet::with_capacity(roots.len());
-            for &root in roots {
+            // Fast path: API-constructed rosters (`push` + `retain`) have strictly
+            // ascending `arena_index()`, proving uniqueness without allocating a
+            // `HandleSet`. Fall back to `HandleSet` only when a root is out of order.
+            let mut prev_index = 0u32;
+            for (index, &root) in roots.iter().enumerate() {
                 if !result.storage.is_valid(root) {
                     return Err(input.error("ordered root does not name live declaration storage"));
                 }
+                let arena_index = root.arena_index();
+                if arena_index > prev_index {
+                    prev_index = arena_index;
+                    continue;
+                }
+                let mut seen = crate::HandleSet::with_capacity(roots.len());
+                seen.extend(roots[..index].iter().copied());
                 if !seen.insert(root) {
                     return Err(input.error("ordered roots repeat a declaration"));
                 }
+                for &tail_root in &roots[index + 1..] {
+                    if !result.storage.is_valid(tail_root) {
+                        return Err(
+                            input.error("ordered root does not name live declaration storage")
+                        );
+                    }
+                    if !seen.insert(tail_root) {
+                        return Err(input.error("ordered roots repeat a declaration"));
+                    }
+                }
+                break;
             }
             Ok(result)
         })
@@ -268,12 +313,15 @@ mod tests {
         }
         let fork = arena.clone();
 
-        // ExactSizeIterator + DoubleEndedIterator + nth
+        // ExactSizeIterator + DoubleEndedIterator + nth/nth_back + first/last.
+        assert_eq!(arena.first(), Some(&0));
+        assert_eq!(arena.last(), Some(&23));
         let mut iter = arena.iter();
         assert_eq!(iter.len(), 24);
         assert_eq!(iter.next_back(), Some(&23));
+        assert_eq!(iter.nth_back(2), Some(&20));
         assert_eq!(iter.nth(2), Some(&2));
-        assert_eq!(iter.len(), 20);
+        assert_eq!(iter.len(), 17);
 
         // Tail-only drop takes prefix fast path without disturbing fork.
         let mut visited = 0usize;
@@ -307,6 +355,45 @@ mod tests {
         // Dropping every root empties cleanly without allocating a handle span.
         arena.retain(|_| false);
         assert!(arena.is_empty());
+        assert_eq!(arena.first(), None);
+        assert_eq!(arena.last(), None);
         assert_eq!(arena.iter().len(), 0);
+    }
+
+    #[test]
+    fn record_decode_accepts_out_of_order_roots_and_rejects_duplicates() {
+        let limits = record_storage::RecordLimits::default();
+        let mut storage = RetainedArena::<u32>::new();
+        let h0 = storage.append(10);
+        let h1 = storage.append(20);
+        let h2 = storage.append(30);
+
+        let mut ooo_handles = RetainedArena::<Handle<u32>>::new();
+        let ooo_span = ooo_handles.insert_many([h2, h0, h1]);
+        let ooo_arena = OrderedRootArena {
+            handles: ooo_handles,
+            roots: ooo_span,
+            storage: storage.clone(),
+            revision: RevisionStamp::unstamped(),
+        };
+        let ooo_bytes = record_storage::encode(&ooo_arena, limits).unwrap();
+        let decoded: OrderedRootArena<u32> = record_storage::decode(&ooo_bytes, limits).unwrap();
+        assert_eq!(
+            decoded.iter().copied().collect::<Vec<_>>(),
+            vec![30, 10, 20]
+        );
+        assert_eq!(decoded.first(), Some(&30));
+        assert_eq!(decoded.last(), Some(&20));
+
+        let mut dup_handles = RetainedArena::<Handle<u32>>::new();
+        let dup_span = dup_handles.insert_many([h0, h2, h1, h2]);
+        let dup_arena = OrderedRootArena {
+            handles: dup_handles,
+            roots: dup_span,
+            storage,
+            revision: RevisionStamp::unstamped(),
+        };
+        let dup_bytes = record_storage::encode(&dup_arena, limits).unwrap();
+        assert!(record_storage::decode::<OrderedRootArena<u32>>(&dup_bytes, limits).is_err());
     }
 }

@@ -262,20 +262,73 @@ public machine ordered_roots_retain_flags(
     }
 }
 
-// Validates that every root resolves to a live slot and no root is repeated
-// (O(n) via `HandleSet`, avoiding sort + extra buffer).
+// Validates that every root resolves to a live slot and no root is repeated.
+// Strictly ascending `arena_index` rosters validate in one pass without
+// touching `seen`; out-of-order rosters fall back to O(n) `HandleSet` checks.
 public machine ordered_roots_validate(
     arena: @OrderedRootArena,
     seen: @mutable |hs|::HandleSet
 ) -> bool {
-    |hs|::hset_reset(seen);
     let root_count: u64 = match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
         true -> arena.root_len,
         _ -> |sa|::ARENA_MAX_SLOTS
     };
-    check(arena, seen, 0u64, root_count)
+    check_ascending(arena, seen, 0u64, 0u32, root_count)
 
-    machine check(
+    machine check_ascending(
+        arena: @OrderedRootArena,
+        seen: @mutable |hs|::HandleSet,
+        root_index: u64,
+        prev_index: u32,
+        root_count: u64
+    ) -> bool
+        requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
+        terminates by root_count - root_index
+    {
+        transition root_index < root_count {
+            true -> {
+                let root_handle: |h|::Handle = arena.roots[root_index];
+                match |sa|::slot_arena_is_valid(@arena.slots, root_handle) {
+                    true ->
+                        match root_handle.arena_index > prev_index {
+                            true -> check_ascending(arena, seen, root_index + 1u64, root_handle.arena_index, root_count),
+                            _ -> {
+                                |hs|::hset_reset(seen);
+                                match backfill(arena, seen, 0u64, root_index) {
+                                    true -> check_with_set(arena, seen, root_index, root_count),
+                                    _ -> false
+                                }
+                            }
+                        },
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine backfill(
+        arena: @OrderedRootArena,
+        seen: @mutable |hs|::HandleSet,
+        idx: u64,
+        end: u64
+    ) -> bool
+        requires idx <= end && end <= |sa|::ARENA_MAX_SLOTS
+        terminates by end - idx
+    {
+        transition idx < end {
+            true -> {
+                let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(seen, arena.roots[idx]);
+                match inserted.ok && inserted.inserted {
+                    true -> backfill(arena, seen, idx + 1u64, end),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine check_with_set(
         arena: @OrderedRootArena,
         seen: @mutable |hs|::HandleSet,
         root_index: u64,
@@ -289,7 +342,7 @@ public machine ordered_roots_validate(
                 let root_handle: |h|::Handle = arena.roots[root_index];
                 let inserted: |hs|::HandleInsertResult = |hs|::hset_insert(seen, root_handle);
                 match |sa|::slot_arena_is_valid(@arena.slots, root_handle) && inserted.ok && inserted.inserted {
-                    true -> check(arena, seen, root_index + 1u64, root_count),
+                    true -> check_with_set(arena, seen, root_index + 1u64, root_count),
                     _ -> false
                 }
             },

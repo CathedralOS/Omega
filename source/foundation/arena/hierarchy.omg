@@ -208,8 +208,16 @@ public machine hierarchy_child_at(
     }
 }
 
+data LinkCheckResult [copy] {
+    ok: bool;
+    strictly_top_down: bool;
+}
+
 // Validates live parent handles, live child spans, child->parent backpointer
 // agreement, and acyclicity across all live rows using caller-provided scratch.
+// When every live node has either no parent or a strictly earlier parent slot
+// (`parent.arena_index < self.arena_index`), acyclicity holds immediately
+// without touching `state_scratch` or `chain_scratch`.
 public machine hierarchy_validate(
     hier: @HierarchyArena,
     parents_scratch: @mutable [u32],
@@ -225,8 +233,13 @@ public machine hierarchy_validate(
                 true -> hier.slots.len,
                 _ -> |sa|::ARENA_MAX_SLOTS
             };
-            match check_links(hier, parents_scratch, 0u64, slot_count) {
-                true -> |sa|::hierarchy_parents_acyclic(@parents_scratch[0u64..slot_count], state_scratch, chain_scratch),
+            let links_res: LinkCheckResult = check_links(hier, parents_scratch, 0u64, slot_count, true);
+            match links_res.ok {
+                true ->
+                    match links_res.strictly_top_down {
+                        true -> true,
+                        _ -> |sa|::hierarchy_parents_acyclic(@parents_scratch[0u64..slot_count], state_scratch, chain_scratch)
+                    },
                 _ -> false
             }
         }
@@ -236,8 +249,9 @@ public machine hierarchy_validate(
         hierarchy: @HierarchyArena,
         parents_scratch: @mutable [u32],
         slot_index: u64,
-        slot_count: u64
-    ) -> bool
+        slot_count: u64,
+        strictly_top_down: bool
+    ) -> LinkCheckResult
         requires slot_index <= slot_count && slot_count <= |sa|::ARENA_MAX_SLOTS && |sa|::ARENA_MAX_SLOTS <= parents_scratch.length
         terminates by slot_count - slot_index
     {
@@ -250,16 +264,18 @@ public machine hierarchy_validate(
                 match !live {
                     true -> {
                         parents_scratch[slot_index] = 0u32;
-                        check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count)
+                        check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count, strictly_top_down)
                     },
                     _ -> {
                         let generation: u32 = match hierarchy.slots.implicit_slot_metadata {
                             true -> hierarchy.slots.fresh_generation,
                             _ -> hierarchy.slots.generations[slot_index]
                         };
-                        let self_handle: |h|::Handle = |h|::handle_from_parts((slot_index + 1u64) as u32, generation);
+                        let self_index: u32 = (slot_index + 1u64) as u32;
+                        let self_handle: |h|::Handle = |h|::handle_from_parts(self_index, generation);
                         let parent_handle: |h|::Handle = hierarchy.links[slot_index].parent;
-                        let parent_ok: bool = match |h|::handle_is_valid(parent_handle) {
+                        let parent_valid: bool = |h|::handle_is_valid(parent_handle);
+                        let parent_ok: bool = match parent_valid {
                             true -> |sa|::slot_arena_is_valid(@hierarchy.slots, parent_handle),
                             _ -> true
                         };
@@ -271,14 +287,15 @@ public machine hierarchy_validate(
                         match parent_ok && children_ok {
                             true -> {
                                 parents_scratch[slot_index] = parent_handle.arena_index;
-                                check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count)
+                                let next_top_down: bool = strictly_top_down && (!parent_valid || parent_handle.arena_index < self_index);
+                                check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count, next_top_down)
                             },
-                            _ -> false
+                            _ -> LinkCheckResult { ok: false, strictly_top_down: false }
                         }
                     }
                 }
             },
-            _ -> true
+            _ -> LinkCheckResult { ok: true, strictly_top_down: strictly_top_down }
         }
     }
 
