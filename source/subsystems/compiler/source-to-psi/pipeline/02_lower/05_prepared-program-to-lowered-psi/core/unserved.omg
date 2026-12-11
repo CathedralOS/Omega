@@ -1,0 +1,129 @@
+// Stage 05 lowering refusal vocabulary and deferred polymorphic callback
+// witness records.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/unserved.rs` 1:1.
+
+public const FAMILY_MACHINE: u8 = 0u8;
+public const FAMILY_PARAMETER: u8 = 1u8;
+public const FAMILY_TYPE: u8 = 2u8;
+public const FAMILY_CONTRACT: u8 = 3u8;
+public const FAMILY_STATEMENT: u8 = 4u8;
+public const FAMILY_EXPRESSION: u8 = 5u8;
+public const FAMILY_CALL: u8 = 6u8;
+public const FAMILY_TRANSITION: u8 = 7u8;
+public const FAMILY_TYPING: u8 = 8u8;
+public const FAMILY_COMPLETION: u8 = 9u8;
+public const FAMILY_DECLARATION: u8 = 10u8;
+
+public const REASON_UNSUPPORTED: u8 = 0u8;
+public const REASON_VIOLATION: u8 = 1u8;
+
+public const CONSTRUCT_MACHINE: u8 = 0u8;
+public const CONSTRUCT_BLOCK: u8 = 1u8;
+public const CONSTRUCT_OPERATION: u8 = 2u8;
+public const CONSTRUCT_TERMINATOR: u8 = 3u8;
+public const CONSTRUCT_CONTRACT: u8 = 4u8;
+public const CONSTRUCT_TYPE: u8 = 5u8;
+public const CONSTRUCT_CALL: u8 = 6u8;
+
+// Deferred polymorphic callback supplied to a closed specialization.
+public data CallbackWitness [copy] {
+    parameter: u32;
+    application: u32;
+    lexical_owner: u32;
+    has_requirement_target: bool;
+    requirement_target: u32;
+}
+
+public data SourceSpan [copy] {
+    source_id: u32;
+    start: u32;
+    end: u32;
+}
+
+public data RefusalRecord [copy] {
+    reason: u8;
+    machine_id: u32;
+    construct: u8;
+    family: u8;
+    detail_code: u32;
+    has_span: bool;
+    span: SourceSpan;
+}
+
+public machine empty_span(
+) -> SourceSpan {
+    SourceSpan { source_id: 0u32, start: 0u32, end: 0u32 }
+}
+
+public machine callback_witness(
+    parameter: u32,
+    application: u32,
+    lexical_owner: u32,
+    has_requirement_target: bool,
+    requirement_target: u32
+) -> CallbackWitness {
+    CallbackWitness {
+        parameter: parameter,
+        application: application,
+        lexical_owner: lexical_owner,
+        has_requirement_target: has_requirement_target,
+        requirement_target: requirement_target
+    }
+}
+
+// Unsupported refusal: the route cannot judge this construct yet, so it never
+// publishes a rejection verdict and carries no violation span.
+public machine refuse(
+    machine_id: u32,
+    construct: u8,
+    family: u8,
+    detail_code: u32
+) -> RefusalRecord {
+    RefusalRecord {
+        reason: REASON_UNSUPPORTED,
+        machine_id: machine_id,
+        construct: construct,
+        family: family,
+        detail_code: detail_code,
+        has_span: false,
+        span: empty_span()
+    }
+}
+
+// Violation refusal: the program breaks a language rule at `span` and the
+// route publishes it as a rejection of the program.
+public machine reject(
+    machine_id: u32,
+    has_span: bool,
+    span: SourceSpan,
+    rule_code: u32
+) -> RefusalRecord {
+    RefusalRecord {
+        reason: REASON_VIOLATION,
+        machine_id: machine_id,
+        construct: CONSTRUCT_MACHINE,
+        family: FAMILY_DECLARATION,
+        detail_code: rule_code,
+        has_span: has_span,
+        span: span
+    }
+}
+
+public machine is_unsupported(
+    record: RefusalRecord
+) -> bool {
+    record.reason == REASON_UNSUPPORTED
+}
+
+public machine is_violation(
+    record: RefusalRecord
+) -> bool {
+    record.reason == REASON_VIOLATION
+}
+
+public machine is_valid_family(
+    family: u8
+) -> bool {
+    family <= FAMILY_DECLARATION
+}

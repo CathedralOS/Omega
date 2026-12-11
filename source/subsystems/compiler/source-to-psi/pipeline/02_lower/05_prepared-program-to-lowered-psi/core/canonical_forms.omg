@@ -1,0 +1,183 @@
+// Stage 05 canonical contract clause helpers: associated clause canonical
+// ordering/deduplication, equality operand normalization, and lowered float
+// meaning source validation.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/canonical.rs` 1:1.
+
+public const REPEATED_DEDUP: u8 = 0u8;
+public const REPEATED_REFUSE: u8 = 1u8;
+
+public const CANON_OK: u8 = 0u8;
+public const CANON_ERR_DUPLICATE: u8 = 1u8;
+public const CANON_ERR_MISSING_VALUE: u8 = 2u8;
+public const CANON_ERR_TYPE_OR_RIGID: u8 = 3u8;
+public const CANON_ERR_NON_EXECUTABLE_ORIGIN: u8 = 4u8;
+public const CANON_ERR_INVALID_SOURCE_KIND: u8 = 5u8;
+
+public const VALUE_ORIGIN_MACHINE_PARAM: u8 = 0u8;
+public const VALUE_ORIGIN_BLOCK_PARAM: u8 = 1u8;
+public const VALUE_ORIGIN_OPERATION: u8 = 2u8;
+public const VALUE_ORIGIN_MACHINE_RESULT: u8 = 3u8;
+public const VALUE_ORIGIN_STORAGE_CONTENT: u8 = 4u8;
+public const VALUE_ORIGIN_STORAGE_CASE: u8 = 5u8;
+
+public const FLOAT_SOURCE_LITERAL: u8 = 0u8;
+public const FLOAT_SOURCE_VALUE: u8 = 1u8;
+public const FLOAT_SOURCE_OTHER: u8 = 2u8;
+
+public data AssociatedClause [copy] {
+    order_key: u64;
+    proposition_id: u32;
+    associated_id: u32;
+}
+
+public data CanonicalClausesResult [copy] {
+    status: u8;
+    out_len: u64;
+}
+
+public data LoweredValueRow [copy] {
+    scalar_type: u32;
+    origin: u8;
+    is_rigid: bool;
+}
+
+public data OrderedPair [copy] {
+    left: u64;
+    right: u64;
+}
+
+// Canonicalizes an equality operand pair so `Equal(a, b)` has a single order
+// after formal substitution.
+public machine canonicalize_equality_pair(
+    left: u64,
+    right: u64
+) -> OrderedPair {
+    match left <= right {
+        true -> OrderedPair { left: left, right: right },
+        false -> OrderedPair { left: right, right: left }
+    }
+}
+
+machine insert_at(
+    clauses: @mutable [AssociatedClause],
+    j: u64,
+    current: AssociatedClause
+)
+    requires j < clauses.length
+    terminates by j
+{
+    transition j > 0u64 {
+        true -> {
+            let prev: AssociatedClause = clauses[j - 1u64];
+            match prev.order_key > current.order_key {
+                true -> {
+                    clauses[j] = prev;
+                    insert_at(clauses, j - 1u64, current)
+                },
+                false -> {
+                    clauses[j] = current;
+                }
+            }
+        },
+        _ -> {
+            clauses[0] = current;
+        }
+    }
+}
+
+// Sorts associated clauses stably by `order_key` in place, refusing duplicate
+// keys under `REPEATED_REFUSE` and deduplicating adjacent equal keys (keeping
+// the first associated payload) under `REPEATED_DEDUP`.
+public machine canonicalize_associated_clauses(
+    clauses: @mutable [AssociatedClause],
+    count: u64,
+    repeated: u8
+) -> CanonicalClausesResult
+    requires count <= clauses.length
+{
+    match count <= 1u64 {
+        true -> CanonicalClausesResult { status: CANON_OK, out_len: count },
+        false -> sort_outer(clauses, count, repeated, 1u64)
+    }
+
+    machine sort_outer(
+        clauses: @mutable [AssociatedClause],
+        count: u64,
+        repeated: u8,
+        i: u64
+    ) -> CanonicalClausesResult
+        requires count <= clauses.length && count >= 2u64 && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let current: AssociatedClause = clauses[i];
+                insert_at(clauses, i, current);
+                sort_outer(clauses, count, repeated, i + 1u64)
+            },
+            _ -> compact(clauses, count, repeated, 1u64, 1u64)
+        }
+    }
+
+    machine compact(
+        clauses: @mutable [AssociatedClause],
+        count: u64,
+        repeated: u8,
+        read: u64,
+        write: u64
+    ) -> CanonicalClausesResult
+        requires count <= clauses.length && count >= 2u64 && read <= count && write >= 1u64 && write <= read
+        terminates by count - read
+    {
+        transition read < count {
+            true -> {
+                let item: AssociatedClause = clauses[read];
+                let prev: AssociatedClause = clauses[write - 1u64];
+                match item.order_key == prev.order_key {
+                    true ->
+                        match repeated == REPEATED_REFUSE {
+                            true -> CanonicalClausesResult { status: CANON_ERR_DUPLICATE, out_len: 0u64 },
+                            false -> compact(clauses, count, repeated, read + 1u64, write)
+                        },
+                    false -> {
+                        clauses[write] = item;
+                        compact(clauses, count, repeated, read + 1u64, write + 1u64)
+                    }
+                }
+            },
+            _ -> CanonicalClausesResult { status: CANON_OK, out_len: write }
+        }
+    }
+}
+
+// Validates a restated float-meaning source against the lowered value table.
+// Matches `LoweredSources::float_meaning_source` 1:1.
+public machine check_float_meaning_source(
+    source_kind: u8,
+    value_id: u64,
+    expected_scalar_type: u32,
+    values: @[LoweredValueRow]
+) -> u8 {
+    match source_kind {
+        0u8 -> CANON_OK,
+        1u8 ->
+            match value_id >= 1u64 && value_id <= values.length {
+                false -> CANON_ERR_MISSING_VALUE,
+                true -> {
+                    let row: LoweredValueRow = values[value_id - 1u64];
+                    match row.scalar_type != expected_scalar_type || row.is_rigid {
+                        true -> CANON_ERR_TYPE_OR_RIGID,
+                        false ->
+                            match row.origin {
+                                0u8 -> CANON_OK,
+                                1u8 -> CANON_OK,
+                                2u8 -> CANON_OK,
+                                _ -> CANON_ERR_NON_EXECUTABLE_ORIGIN
+                            }
+                    }
+                }
+            },
+        _ -> CANON_ERR_INVALID_SOURCE_KIND
+    }
+}

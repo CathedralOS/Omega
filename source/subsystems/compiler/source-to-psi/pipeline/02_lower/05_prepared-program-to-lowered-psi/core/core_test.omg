@@ -1,0 +1,378 @@
+use policy.omg as pol;
+use unserved.omg as uns;
+use canonical_forms.omg as canon;
+
+public trait Stage05LoweringCoreTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_policy_suffixes_and_operations()
+    satisfies Stage05LoweringCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|pol|::suffix(|pol|::DOMAIN_EXACT) == |pol|::SUFFIX_UNWRITTEN);
+    require_true(|pol|::suffix(|pol|::DOMAIN_WRAPPING) == |pol|::SUFFIX_TOTAL_WRAPPING);
+    require_true(|pol|::suffix(|pol|::DOMAIN_SATURATING) == |pol|::SUFFIX_TOTAL_SATURATING);
+    require_true(|pol|::suffix(|pol|::DOMAIN_TRAPPING) == |pol|::SUFFIX_TRAPPING);
+
+    require_true(|pol|::suffixed(|pol|::BINOP_ADD) == |pol|::STRICT_ADD);
+    require_true(|pol|::suffixed(|pol|::BINOP_MODULO) == |pol|::STRICT_REMAINDER);
+    require_true(|pol|::suffixed(|pol|::BINOP_SHIFT_LEFT) == |pol|::STRICT_SHIFT_LEFT);
+    require_true(|pol|::suffixed(|pol|::BINOP_SHIFT_RIGHT) == |pol|::STRICT_SHIFT_RIGHT);
+    require_true(|pol|::suffixed(|pol|::BINOP_LESS) == |pol|::STRICT_NONE);
+    require_true(|pol|::suffixed(|pol|::BINOP_BITWISE_XOR) == |pol|::STRICT_NONE);
+
+    require_true(|pol|::shifts(|pol|::STRICT_SHIFT_LEFT));
+    require_true(|pol|::shifts(|pol|::STRICT_SHIFT_RIGHT));
+    require_true(!|pol|::shifts(|pol|::STRICT_ADD));
+
+    require_true(|pol|::bitwise_not_admitted(true, false, 0u32));
+    require_true(!|pol|::bitwise_not_admitted(true, true, 0u32));
+    require_true(!|pol|::bitwise_not_admitted(true, false, 1u32));
+    require_true(!|pol|::bitwise_not_admitted(false, false, 0u32));
+
+    // Total operations vs proof-bearing/trapping operations.
+    require_true(|pol|::total_operation(|pol|::STRICT_ADD, |pol|::POLICY_WRAPPING) == |pol|::TOTAL_OP_WRAPPING_ADD);
+    require_true(|pol|::total_operation(|pol|::STRICT_MULTIPLY, |pol|::POLICY_SATURATING) == |pol|::TOTAL_OP_SATURATING_MULTIPLY);
+    require_true(|pol|::total_operation(|pol|::STRICT_SHIFT_LEFT, |pol|::POLICY_WRAPPING) == |pol|::TOTAL_OP_WRAPPING_SHIFT_LEFT);
+    require_true(|pol|::total_operation(|pol|::STRICT_SHIFT_LEFT, |pol|::POLICY_SATURATING) == |pol|::TOTAL_OP_NONE);
+    require_true(|pol|::total_operation(|pol|::STRICT_DIVIDE, |pol|::POLICY_WRAPPING) == |pol|::TOTAL_OP_NONE);
+    require_true(|pol|::total_operation(|pol|::STRICT_ADD, |pol|::POLICY_TRAPPING) == |pol|::TOTAL_OP_NONE);
+
+    // Contract term classification.
+    require_true(|pol|::contract_term_kind(|pol|::STRICT_ADD, true, |pol|::POLICY_WRAPPING) == |pol|::TERM_WRAPPING_ADD);
+    require_true(|pol|::contract_term_kind(|pol|::STRICT_DIVIDE, true, |pol|::POLICY_SATURATING) == |pol|::TERM_SATURATING_DIVIDE);
+    require_true(|pol|::contract_term_kind(|pol|::STRICT_SHIFT_LEFT, true, |pol|::POLICY_SATURATING) == |pol|::TERM_SATURATING_SHIFT_LEFT_DAG);
+    require_true(|pol|::contract_term_kind(|pol|::STRICT_SHIFT_RIGHT, true, |pol|::POLICY_SATURATING) == |pol|::TERM_EXACT_SHIFT_RIGHT);
+    require_true(|pol|::contract_term_kind(|pol|::STRICT_LESS, true, |pol|::POLICY_WRAPPING) == |pol|::TERM_NONE);
+}
+
+machine signed_to_bits(
+    value: i64,
+    bits: u64
+) -> u64
+    requires bits >= 1u64 && bits <= 32u64
+    requires value >= -2147483648i64 && value <= 2147483647i64
+{
+    let mask: u64 = (1u64 << bits) - 1u64;
+    match value >= 0i64 {
+        true -> (value as u64) & mask,
+        false -> {
+            let mag: u64 = (0i64 - value) as u64;
+            (0u64 -% mag) & mask
+        }
+    }
+}
+
+machine clamp_unsigned(
+    value: u64,
+    count: u64,
+    bits: u64
+) -> u64
+    requires bits >= 1u64 && bits <= 32u64
+    requires count < bits
+    requires value <= 4294967295u64
+{
+    let limit: u64 = (1u64 << bits) - 1u64;
+    let shifted: u64 = value << count;
+    match shifted > limit {
+        true -> limit,
+        false -> shifted
+    }
+}
+
+machine clamp_signed_bits(
+    value: i64,
+    count: u64,
+    bits: u64
+) -> u64
+    requires bits >= 1u64 && bits <= 32u64
+    requires count < bits
+    requires value >= -2147483648i64 && value <= 2147483647i64
+{
+    let half: i64 = (1u64 << (bits - 1u64)) as i64;
+    let low: i64 = 0i64 - half;
+    let high: i64 = half - 1i64;
+    let shifted: i64 = value <<% count;
+    // Detect whether exact mathematical `value * 2^count` exceeds [low, high].
+    let clamped: i64 = match value >= 0i64 {
+        true -> {
+            let max_in: i64 = high >> count;
+            match value > max_in {
+                true -> high,
+                false -> shifted
+            }
+        },
+        false -> {
+            let min_in: i64 = low >> count;
+            match value < min_in {
+                true -> low,
+                false -> shifted
+            }
+        }
+    };
+    match clamped >= -2147483648i64 && clamped <= 2147483647i64 {
+        true -> signed_to_bits(clamped, bits),
+        false -> 0u64
+    }
+}
+
+machine check_unsigned_counts(
+    bits: u64,
+    value: u64,
+    count: u64,
+    nodes: @[|pol|::ShiftDagNode],
+    plan: |pol|::SaturatingShiftPlan
+)
+    requires bits >= 1u64 && bits <= 32u64
+    requires count <= bits
+    requires value <= 4294967295u64
+    requires nodes.length >= 16u64
+    requires (plan.node_count as u64) <= 14u64
+    requires (plan.result_slot as u64) < 16u64
+    crashes? Trap
+    terminates by bits - count
+{
+    transition count < bits {
+        true -> {
+            let got: u64 = |pol|::eval_saturating_shift_left_dag(false, bits, value, count, nodes, plan);
+            let expected: u64 = clamp_unsigned(value, count, bits);
+            require_true(got == expected);
+            check_unsigned_counts(bits, value, count + 1u64, nodes, plan)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine check_unsigned_width(
+    bits: u64,
+    nodes: @[|pol|::ShiftDagNode],
+    plan: |pol|::SaturatingShiftPlan
+)
+    requires bits >= 1u64 && bits <= 32u64
+    requires nodes.length >= 16u64
+    requires (plan.node_count as u64) <= 14u64
+    requires (plan.result_slot as u64) < 16u64
+    crashes? Trap
+{
+    let max_u: u64 = (1u64 << bits) - 1u64;
+    check_unsigned_counts(bits, 0u64, 0u64, nodes, plan);
+    check_unsigned_counts(bits, 1u64, 0u64, nodes, plan);
+    check_unsigned_counts(bits, max_u >> 1u64, 0u64, nodes, plan);
+    check_unsigned_counts(bits, max_u, 0u64, nodes, plan);
+    check_unsigned_counts(bits, max_u & 7u64, 0u64, nodes, plan);
+}
+
+machine check_signed_counts(
+    bits: u64,
+    value: i64,
+    count: u64,
+    nodes: @[|pol|::ShiftDagNode],
+    plan: |pol|::SaturatingShiftPlan
+)
+    requires bits >= 1u64 && bits <= 32u64
+    requires count <= bits
+    requires value >= -2147483648i64 && value <= 2147483647i64
+    requires nodes.length >= 16u64
+    requires (plan.node_count as u64) <= 14u64
+    requires (plan.result_slot as u64) < 16u64
+    crashes? Trap
+    terminates by bits - count
+{
+    transition count < bits {
+        true -> {
+            let raw_bits: u64 = signed_to_bits(value, bits);
+            let got: u64 = |pol|::eval_saturating_shift_left_dag(true, bits, raw_bits, count, nodes, plan);
+            let expected: u64 = clamp_signed_bits(value, count, bits);
+            require_true(got == expected);
+            check_signed_counts(bits, value, count + 1u64, nodes, plan)
+        },
+        _ -> {
+        }
+    }
+}
+
+machine check_signed_sample(
+    bits: u64,
+    low: i64,
+    high: i64,
+    value: i64,
+    nodes: @[|pol|::ShiftDagNode],
+    plan: |pol|::SaturatingShiftPlan
+)
+    requires bits >= 1u64 && bits <= 32u64
+    requires low >= -2147483648i64 && high <= 2147483647i64
+    requires nodes.length >= 16u64
+    requires (plan.node_count as u64) <= 14u64
+    requires (plan.result_slot as u64) < 16u64
+    crashes? Trap
+{
+    match value >= low && value <= high {
+        true -> check_signed_counts(bits, value, 0u64, nodes, plan),
+        false -> {
+        }
+    }
+}
+
+machine check_signed_width(
+    bits: u64,
+    nodes: @[|pol|::ShiftDagNode],
+    plan: |pol|::SaturatingShiftPlan
+)
+    requires bits >= 1u64 && bits <= 32u64
+    requires nodes.length >= 16u64
+    requires (plan.node_count as u64) <= 14u64
+    requires (plan.result_slot as u64) < 16u64
+    crashes? Trap
+{
+    let half: i64 = (1u64 << (bits - 1u64)) as i64;
+    let low: i64 = 0i64 - half;
+    let high: i64 = half - 1i64;
+    check_signed_sample(bits, low, high, low, nodes, plan);
+    check_signed_sample(bits, low, high, low + 1i64, nodes, plan);
+    check_signed_sample(bits, low, high, 0i64, nodes, plan);
+    check_signed_sample(bits, low, high, high, nodes, plan);
+    check_signed_sample(bits, low, high, -1i64, nodes, plan);
+}
+
+public machine test_saturating_shift_left_dag_matches_clamping()
+    satisfies Stage05LoweringCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let z: |pol|::ShiftDagNode = |pol|::empty_shift_node();
+    mutable nodes: [|pol|::ShiftDagNode; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
+
+    // Unsigned 1, 8, 13, 32-bit checks.
+    let u_plan: |pol|::SaturatingShiftPlan = |pol|::build_saturating_shift_left_dag(false, @mutable nodes[..]);
+    require_true(u_plan.node_count == 13u8 && u_plan.result_slot == 14u8);
+    check_unsigned_width(1u64, @nodes[..], u_plan);
+    check_unsigned_width(8u64, @nodes[..], u_plan);
+    check_unsigned_width(13u64, @nodes[..], u_plan);
+    check_unsigned_width(32u64, @nodes[..], u_plan);
+
+    // Signed 1, 8, 13, 32-bit checks.
+    let s_plan: |pol|::SaturatingShiftPlan = |pol|::build_saturating_shift_left_dag(true, @mutable nodes[..]);
+    require_true(s_plan.node_count == 14u8 && s_plan.result_slot == 15u8);
+    check_signed_width(1u64, @nodes[..], s_plan);
+    check_signed_width(8u64, @nodes[..], s_plan);
+    check_signed_width(13u64, @nodes[..], s_plan);
+    check_signed_width(32u64, @nodes[..], s_plan);
+}
+
+public machine test_unserved_refusal_and_callback_witness()
+    satisfies Stage05LoweringCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let witness: |uns|::CallbackWitness = |uns|::callback_witness(10u32, 20u32, 30u32, true, 40u32);
+    require_true(witness.parameter == 10u32 && witness.has_requirement_target && witness.requirement_target == 40u32);
+
+    let r_unsup: |uns|::RefusalRecord = |uns|::refuse(7u32, |uns|::CONSTRUCT_OPERATION, |uns|::FAMILY_EXPRESSION, 99u32);
+    require_true(|uns|::is_unsupported(r_unsup));
+    require_true(!|uns|::is_violation(r_unsup));
+    require_true(!r_unsup.has_span);
+    require_true(|uns|::is_valid_family(r_unsup.family));
+
+    let span: |uns|::SourceSpan = |uns|::SourceSpan { source_id: 2u32, start: 12u32, end: 18u32 };
+    let r_viol: |uns|::RefusalRecord = |uns|::reject(7u32, true, span, 42u32);
+    require_true(|uns|::is_violation(r_viol));
+    require_true(!|uns|::is_unsupported(r_viol));
+    require_true(r_viol.has_span && r_viol.span.start == 12u32 && r_viol.span.end == 18u32);
+}
+
+public machine test_canonical_clauses_and_float_sources()
+    satisfies Stage05LoweringCoreTests::run
+    crashes? Trap
+    terminates?
+{
+    let pair: |canon|::OrderedPair = |canon|::canonicalize_equality_pair(8u64, 3u64);
+    require_true(pair.left == 3u64 && pair.right == 8u64);
+
+    // Dedup keeps first associated_id for duplicate keys.
+    mutable clauses: [|canon|::AssociatedClause; 4] = [
+        |canon|::AssociatedClause {
+            order_key: 30u64,
+            proposition_id: 1u32,
+            associated_id: 100u32
+        },
+        |canon|::AssociatedClause {
+            order_key: 10u64,
+            proposition_id: 2u32,
+            associated_id: 200u32
+        },
+        |canon|::AssociatedClause {
+            order_key: 30u64,
+            proposition_id: 3u32,
+            associated_id: 300u32
+        },
+        |canon|::AssociatedClause {
+            order_key: 20u64,
+            proposition_id: 4u32,
+            associated_id: 400u32
+        }
+    ];
+    let deduped: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses(@mutable clauses[..], 4u64, |canon|::REPEATED_DEDUP);
+    require_true(deduped.status == |canon|::CANON_OK && deduped.out_len == 3u64);
+    require_true(clauses[0].order_key == 10u64 && clauses[1].order_key == 20u64 && clauses[2].order_key == 30u64);
+    require_true(clauses[2].associated_id == 100u32);
+
+    // Refuse mode rejects duplicate keys.
+    mutable dup_clauses: [|canon|::AssociatedClause; 3] = [
+        |canon|::AssociatedClause { order_key: 5u64, proposition_id: 1u32, associated_id: 1u32 },
+        |canon|::AssociatedClause { order_key: 2u64, proposition_id: 2u32, associated_id: 2u32 },
+        |canon|::AssociatedClause { order_key: 5u64, proposition_id: 3u32, associated_id: 3u32 }
+    ];
+    let refused: |canon|::CanonicalClausesResult = |canon|::canonicalize_associated_clauses(@mutable dup_clauses[..], 3u64, |canon|::REPEATED_REFUSE);
+    require_true(refused.status == |canon|::CANON_ERR_DUPLICATE);
+
+    // Float meaning source validation against lowered value rows.
+    let rows: [|canon|::LoweredValueRow; 4] = [
+        |canon|::LoweredValueRow {
+            scalar_type: 64u32,
+            origin: |canon|::VALUE_ORIGIN_MACHINE_PARAM,
+            is_rigid: false
+        },
+        |canon|::LoweredValueRow {
+            scalar_type: 32u32,
+            origin: |canon|::VALUE_ORIGIN_OPERATION,
+            is_rigid: false
+        },
+        |canon|::LoweredValueRow {
+            scalar_type: 64u32,
+            origin: |canon|::VALUE_ORIGIN_MACHINE_RESULT,
+            is_rigid: false
+        },
+        |canon|::LoweredValueRow {
+            scalar_type: 64u32,
+            origin: |canon|::VALUE_ORIGIN_BLOCK_PARAM,
+            is_rigid: true
+        }
+    ];
+    require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_LITERAL, 0u64, 64u32, @rows[..]) == |canon|::CANON_OK);
+    require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_VALUE, 1u64, 64u32, @rows[..]) == |canon|::CANON_OK);
+    require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_VALUE, 5u64, 64u32, @rows[..]) == |canon|::CANON_ERR_MISSING_VALUE);
+    require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_VALUE, 2u64, 64u32, @rows[..]) == |canon|::CANON_ERR_TYPE_OR_RIGID);
+    require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_VALUE, 4u64, 64u32, @rows[..]) == |canon|::CANON_ERR_TYPE_OR_RIGID);
+    require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_VALUE, 3u64, 64u32, @rows[..]) == |canon|::CANON_ERR_NON_EXECUTABLE_ORIGIN);
+    require_true(|canon|::check_float_meaning_source(|canon|::FLOAT_SOURCE_OTHER, 1u64, 64u32, @rows[..]) == |canon|::CANON_ERR_INVALID_SOURCE_KIND);
+}
