@@ -1,0 +1,417 @@
+// Stage 02 data-member namespace collision rejection and public-interface
+// visibility validation.
+// Mirrors member_namespaces.rs and public_interfaces.rs in 02_syntax-trees-to-symbol-resolved-trees.
+
+public const NAMESPACE_ABSENT: u32 = 4294967295u32;
+
+public const MEMBER_KIND_CASE: u32 = 0u32;
+public const MEMBER_KIND_NESTED_DATA: u32 = 1u32;
+public const MEMBER_KIND_ATTACHED_DOMAIN: u32 = 2u32;
+
+public const INTERFACE_TYPE_NAMED: u32 = 0u32;
+public const INTERFACE_TYPE_GENERIC: u32 = 1u32;
+public const INTERFACE_TYPE_REFERENCE: u32 = 2u32;
+public const INTERFACE_TYPE_FIXED_ARRAY: u32 = 3u32;
+public const INTERFACE_TYPE_SLICE: u32 = 4u32;
+public const INTERFACE_TYPE_CONSTRAINED: u32 = 5u32;
+public const INTERFACE_TYPE_ALIAS_USE: u32 = 6u32;
+public const INTERFACE_TYPE_OPAQUE: u32 = 7u32;
+
+public data DataMemberEntryRow [copy] {
+    owner_symbol: u32;
+    member_name_hash: u64;
+    member_kind: u32;
+    source_start: u32;
+}
+
+public data MemberCollisionDiagnostic [copy] {
+    owner_symbol: u32;
+    member_name_hash: u64;
+    earlier_kind: u32;
+    later_kind: u32;
+    later_source_start: u32;
+}
+
+public data PublicInterfaceTypeNode [copy] {
+    node_kind: u32;
+    symbol: u32;
+    primary_child_node: u32;
+    argument_start: u32;
+    argument_count: u32;
+}
+
+public data PublicInterfaceSymbolCustody [copy] {
+    has_source: bool;
+    package_id: u32;
+}
+
+public data PublicInterfaceRootRow [copy] {
+    owner_symbol: u32;
+    owner_package_id: u32;
+    root_type_node: u32;
+}
+
+public data PrivateExposureDiagnostic [copy] {
+    owner_symbol: u32;
+    exposed_private_symbol: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine member_comes_before(
+    left: DataMemberEntryRow,
+    right: DataMemberEntryRow
+) -> bool {
+    match left.owner_symbol != right.owner_symbol {
+        true -> left.owner_symbol < right.owner_symbol,
+        false ->
+            match left.member_name_hash != right.member_name_hash {
+                true -> left.member_name_hash < right.member_name_hash,
+                false -> left.source_start < right.source_start
+            }
+    }
+}
+
+// Mirrors member_namespaces.rs::reject_member_collisions.
+// Sorts member entries by `(owner_symbol, member_name_hash, source_start)` and
+// emits one collision diagnostic per adjacent duplicate within the same owner.
+public machine reject_member_collisions(
+    members: @mutable [DataMemberEntryRow],
+    collisions_out: @mutable [MemberCollisionDiagnostic]
+) -> u32
+    terminates?
+{
+    let total_members: u64 = members.length;
+    transition total_members <= 1u64 {
+        true -> 0u32,
+        false -> {
+            insertion_sort_members(members, 1u64, total_members);
+            scan_adjacent_collisions(members, 1u64, total_members, collisions_out, 0u64)
+        }
+    }
+
+    machine shift_insert(
+        table: @mutable [DataMemberEntryRow],
+        position: u64,
+        candidate: DataMemberEntryRow
+    )
+        terminates?
+    {
+        transition position == 0u64 || position >= table.length {
+            true -> {
+                match position < table.length {
+                    true -> {
+                        table[position] = candidate;
+                    },
+                    false -> {
+                    }
+                };
+            },
+            false -> {
+                let previous_slot: u64 = position - 1u64;
+                let previous: DataMemberEntryRow = table[previous_slot];
+                transition member_comes_before(candidate, previous) {
+                    true -> {
+                        table[position] = previous;
+                        shift_insert(table, previous_slot, candidate)
+                    },
+                    false -> {
+                        table[position] = candidate;
+                    }
+                }
+            }
+        }
+    }
+
+    machine insertion_sort_members(
+        table: @mutable [DataMemberEntryRow],
+        current_index: u64,
+        total_count: u64
+    )
+        terminates?
+    {
+        transition current_index >= total_count || current_index >= table.length {
+            true -> {
+            },
+            false -> {
+                let candidate: DataMemberEntryRow = table[current_index];
+                shift_insert(table, current_index, candidate);
+                insertion_sort_members(table, current_index +% 1u64, total_count)
+            }
+        }
+    }
+
+    machine scan_adjacent_collisions(
+        table: @[DataMemberEntryRow],
+        current_index: u64,
+        total_count: u64,
+        output: @mutable [MemberCollisionDiagnostic],
+        collision_count: u64
+    ) -> u32
+        terminates?
+    {
+        transition current_index == 0u64 || current_index >= total_count || current_index >= table.length {
+            true -> clamp_u64_to_u32(collision_count),
+            false -> {
+                let previous: DataMemberEntryRow = table[current_index - 1u64];
+                let current: DataMemberEntryRow = table[current_index];
+                let collides: bool = previous.owner_symbol == current.owner_symbol && previous.member_name_hash == current.member_name_hash;
+                let next_count: u64 = match collides && collision_count < output.length {
+                    true -> {
+                        output[collision_count] = MemberCollisionDiagnostic {
+                            owner_symbol: current.owner_symbol,
+                            member_name_hash: current.member_name_hash,
+                            earlier_kind: previous.member_kind,
+                            later_kind: current.member_kind,
+                            later_source_start: current.source_start
+                        };
+                        collision_count +% 1u64
+                    },
+                    false -> collision_count
+                };
+                scan_adjacent_collisions(table, current_index +% 1u64, total_count, output, next_count)
+            }
+        }
+    }
+}
+
+machine bitmap_has_any_bit(
+    bitmap: @[u64],
+    word_index: u64
+) -> bool
+    terminates?
+{
+    transition word_index >= bitmap.length {
+        true -> false,
+        false -> {
+            transition bitmap[word_index] != 0u64 {
+                true -> true,
+                false -> bitmap_has_any_bit(bitmap, word_index +% 1u64)
+            }
+        }
+    }
+}
+
+machine bitmap_contains_symbol(
+    bitmap: @[u64],
+    symbol: u32
+) -> bool {
+    let slot: u64 = symbol as u64;
+    let word_index: u64 = slot >> 6u64;
+    let bit_mask: u64 = 1u64 << (slot & 63u64);
+    match symbol == NAMESPACE_ABSENT || word_index >= bitmap.length {
+        true -> false,
+        false -> (bitmap[word_index] & bit_mask) != 0u64
+    }
+}
+
+// Mirrors public_interfaces.rs::reject_private_types_in_public_signatures.
+// Fast-skips immediately when `private_symbol_bitmap` is empty and walks
+// public interface type roots iteratively with zero per-type Vec allocations.
+public machine reject_private_types_in_public_signatures(
+    private_symbol_bitmap: @[u64],
+    symbol_custody: @[PublicInterfaceSymbolCustody],
+    type_nodes: @[PublicInterfaceTypeNode],
+    child_argument_nodes: @[u32],
+    public_roots: @[PublicInterfaceRootRow],
+    work_stack: @mutable [u32],
+    exposures_out: @mutable [PrivateExposureDiagnostic]
+) -> u32
+    terminates?
+{
+    let has_private_declarations: bool = bitmap_has_any_bit(private_symbol_bitmap, 0u64);
+    transition !has_private_declarations {
+        true -> 0u32,
+        false -> root_loop(private_symbol_bitmap, symbol_custody, type_nodes, child_argument_nodes, public_roots, 0u64, work_stack, exposures_out, 0u64)
+    }
+
+    machine record_if_same_package_private(
+        private_bitmap: @[u64],
+        custody_table: @[PublicInterfaceSymbolCustody],
+        owner_symbol: u32,
+        owner_package_id: u32,
+        candidate_symbol: u32,
+        output: @mutable [PrivateExposureDiagnostic],
+        exposure_count: u64
+    ) -> u64 {
+        let is_private: bool = bitmap_contains_symbol(private_bitmap, candidate_symbol);
+        match !is_private {
+            true -> exposure_count,
+            false -> {
+                let custody_slot: u64 = candidate_symbol as u64;
+                let same_package: bool = custody_slot < custody_table.length && custody_table[custody_slot].has_source && custody_table[custody_slot].package_id == owner_package_id;
+                match same_package && exposure_count < output.length {
+                    true -> {
+                        output[exposure_count] = PrivateExposureDiagnostic {
+                            owner_symbol: owner_symbol,
+                            exposed_private_symbol: candidate_symbol
+                        };
+                        exposure_count +% 1u64
+                    },
+                    false -> exposure_count
+                }
+            }
+        }
+    }
+
+    machine push_arguments(
+        arguments: @[u32],
+        argument_index: u64,
+        argument_end: u64,
+        stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition argument_index >= argument_end || argument_index >= arguments.length {
+            true -> stack_depth,
+            false -> {
+                let next_depth: u64 = match stack_depth < stack.length {
+                    true -> {
+                        stack[stack_depth] = arguments[argument_index];
+                        stack_depth +% 1u64
+                    },
+                    false -> stack_depth
+                };
+                push_arguments(arguments, argument_index +% 1u64, argument_end, stack, next_depth)
+            }
+        }
+    }
+
+    machine walk_type_stack(
+        private_bitmap: @[u64],
+        custody_table: @[PublicInterfaceSymbolCustody],
+        nodes: @[PublicInterfaceTypeNode],
+        arguments: @[u32],
+        owner_symbol: u32,
+        owner_package_id: u32,
+        stack: @mutable [u32],
+        stack_depth: u64,
+        output: @mutable [PrivateExposureDiagnostic],
+        exposure_count: u64
+    ) -> u64
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> exposure_count,
+            false -> {
+                let top_slot: u64 = stack_depth - 1u64;
+                transition top_slot >= stack.length {
+                    true -> exposure_count,
+                    false -> {
+                        let node_index: u32 = stack[top_slot];
+                        let node_slot: u64 = node_index as u64;
+                        transition node_index == NAMESPACE_ABSENT || node_slot >= nodes.length {
+                            true ->
+                                walk_type_stack(
+                                    private_bitmap,
+                                    custody_table,
+                                    nodes,
+                                    arguments,
+                                    owner_symbol,
+                                    owner_package_id,
+                                    stack,
+                                    top_slot,
+                                    output,
+                                    exposure_count
+                                ),
+                            false -> {
+                                let node: PublicInterfaceTypeNode = nodes[node_slot];
+                                let next_exposures: u64 = match node.node_kind == INTERFACE_TYPE_NAMED || node.node_kind == INTERFACE_TYPE_GENERIC {
+                                    true ->
+                                        record_if_same_package_private(
+                                            private_bitmap,
+                                            custody_table,
+                                            owner_symbol,
+                                            owner_package_id,
+                                            node.symbol,
+                                            output,
+                                            exposure_count
+                                        ),
+                                    false -> exposure_count
+                                };
+                                let next_depth: u64 = match node.node_kind == INTERFACE_TYPE_GENERIC {
+                                    true -> {
+                                        let argument_start: u64 = node.argument_start as u64;
+                                        let argument_end: u64 = argument_start +% (node.argument_count as u64);
+                                        push_arguments(arguments, argument_start, argument_end, stack, top_slot)
+                                    },
+                                    false -> {
+                                        let has_single_child: bool = node.node_kind == INTERFACE_TYPE_REFERENCE || node.node_kind == INTERFACE_TYPE_FIXED_ARRAY
+                                            || node.node_kind == INTERFACE_TYPE_SLICE || node.node_kind == INTERFACE_TYPE_CONSTRAINED || node.node_kind == INTERFACE_TYPE_ALIAS_USE;
+                                        match has_single_child && node.primary_child_node != NAMESPACE_ABSENT && top_slot < stack.length {
+                                            true -> {
+                                                stack[top_slot] = node.primary_child_node;
+                                                top_slot +% 1u64
+                                            },
+                                            false -> top_slot
+                                        }
+                                    }
+                                };
+                                walk_type_stack(
+                                    private_bitmap,
+                                    custody_table,
+                                    nodes,
+                                    arguments,
+                                    owner_symbol,
+                                    owner_package_id,
+                                    stack,
+                                    next_depth,
+                                    output,
+                                    next_exposures
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine root_loop(
+        private_bitmap: @[u64],
+        custody_table: @[PublicInterfaceSymbolCustody],
+        nodes: @[PublicInterfaceTypeNode],
+        arguments: @[u32],
+        roots: @[PublicInterfaceRootRow],
+        root_index: u64,
+        stack: @mutable [u32],
+        output: @mutable [PrivateExposureDiagnostic],
+        exposure_count: u64
+    ) -> u32
+        terminates?
+    {
+        transition root_index >= roots.length {
+            true -> clamp_u64_to_u32(exposure_count),
+            false -> {
+                let root: PublicInterfaceRootRow = roots[root_index];
+                let next_exposures: u64 = match root.root_type_node == NAMESPACE_ABSENT || stack.length == 0u64 {
+                    true -> exposure_count,
+                    false -> {
+                        stack[0u64] = root.root_type_node;
+                        walk_type_stack(
+                            private_bitmap,
+                            custody_table,
+                            nodes,
+                            arguments,
+                            root.owner_symbol,
+                            root.owner_package_id,
+                            stack,
+                            1u64,
+                            output,
+                            exposure_count
+                        )
+                    }
+                };
+                root_loop(private_bitmap, custody_table, nodes, arguments, roots, root_index +% 1u64, stack, output, next_exposures)
+            }
+        }
+    }
+}

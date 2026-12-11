@@ -1,0 +1,297 @@
+use evidence_and_imports.omg;
+use member_and_public_namespaces.omg;
+
+public trait Stage02NamespaceValidationTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Member namespace collision detection preserves source order across cases, nested data, and attached domains.
+public machine test_member_namespace_collision_detection()
+    satisfies Stage02NamespaceValidationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable members: [|member_and_public_namespaces|::DataMemberEntryRow; 4];
+    // Attached domain `Signal::Ready` (start 40) collides with earlier `case Ready` (start 10) on owner 5.
+    // Distinct owner 6 with same name `Ready` does NOT collide.
+    members[0u64] = |member_and_public_namespaces|::DataMemberEntryRow {
+        owner_symbol: 5u32,
+        member_name_hash: 777u64,
+        member_kind: |member_and_public_namespaces|::MEMBER_KIND_ATTACHED_DOMAIN,
+        source_start: 40u32
+    };
+    members[1u64] = |member_and_public_namespaces|::DataMemberEntryRow {
+        owner_symbol: 6u32,
+        member_name_hash: 777u64,
+        member_kind: |member_and_public_namespaces|::MEMBER_KIND_CASE,
+        source_start: 5u32
+    };
+    members[2u64] = |member_and_public_namespaces|::DataMemberEntryRow {
+        owner_symbol: 5u32,
+        member_name_hash: 777u64,
+        member_kind: |member_and_public_namespaces|::MEMBER_KIND_CASE,
+        source_start: 10u32
+    };
+    members[3u64] = |member_and_public_namespaces|::DataMemberEntryRow {
+        owner_symbol: 5u32,
+        member_name_hash: 888u64,
+        member_kind: |member_and_public_namespaces|::MEMBER_KIND_NESTED_DATA,
+        source_start: 20u32
+    };
+    mutable collisions: [|member_and_public_namespaces|::MemberCollisionDiagnostic; 4];
+
+    let count: u32 = |member_and_public_namespaces|::reject_member_collisions(@mutable members[..], @mutable collisions[..]);
+    assert_equal_u32(count, 1u32);
+    assert_equal_u32(collisions[0u64].owner_symbol, 5u32);
+    assert_equal_u32(collisions[0u64].earlier_kind, |member_and_public_namespaces|::MEMBER_KIND_CASE);
+    assert_equal_u32(collisions[0u64].later_kind, |member_and_public_namespaces|::MEMBER_KIND_ATTACHED_DOMAIN);
+    assert_equal_u32(collisions[0u64].later_source_start, 40u32);
+}
+
+// 2. Public-interface private exposure detection across generic arguments and empty-private fast skip.
+public machine test_public_interface_private_exposure_and_empty_fast_skip()
+    satisfies Stage02NamespaceValidationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Symbol 1: public generic Box (package 1)
+    // Symbol 2: private Secret (package 1) -- bit 2 set in private bitmap
+    // Symbol 3: private ForeignSecret (package 2) -- bit 3 set in private bitmap, different package -> ignored
+    mutable custody: [|member_and_public_namespaces|::PublicInterfaceSymbolCustody; 4];
+    custody[1u64] = |member_and_public_namespaces|::PublicInterfaceSymbolCustody { has_source: true, package_id: 1u32 };
+    custody[2u64] = |member_and_public_namespaces|::PublicInterfaceSymbolCustody { has_source: true, package_id: 1u32 };
+    custody[3u64] = |member_and_public_namespaces|::PublicInterfaceSymbolCustody { has_source: true, package_id: 2u32 };
+
+    // Node 0: Generic Box<Secret, ForeignSecret> (args [node 1, node 2])
+    // Node 1: Named Secret (symbol 2)
+    // Node 2: Named ForeignSecret (symbol 3)
+    mutable nodes: [|member_and_public_namespaces|::PublicInterfaceTypeNode; 3];
+    nodes[0u64] = |member_and_public_namespaces|::PublicInterfaceTypeNode {
+        node_kind: |member_and_public_namespaces|::INTERFACE_TYPE_GENERIC,
+        symbol: 1u32,
+        primary_child_node: |member_and_public_namespaces|::NAMESPACE_ABSENT,
+        argument_start: 0u32,
+        argument_count: 2u32
+    };
+    nodes[1u64] = |member_and_public_namespaces|::PublicInterfaceTypeNode {
+        node_kind: |member_and_public_namespaces|::INTERFACE_TYPE_NAMED,
+        symbol: 2u32,
+        primary_child_node: |member_and_public_namespaces|::NAMESPACE_ABSENT,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    nodes[2u64] = |member_and_public_namespaces|::PublicInterfaceTypeNode {
+        node_kind: |member_and_public_namespaces|::INTERFACE_TYPE_NAMED,
+        symbol: 3u32,
+        primary_child_node: |member_and_public_namespaces|::NAMESPACE_ABSENT,
+        argument_start: 0u32,
+        argument_count: 0u32
+    };
+    mutable child_arguments: [u32; 2];
+    child_arguments[0u64] = 1u32;
+    child_arguments[1u64] = 2u32;
+
+    mutable roots: [|member_and_public_namespaces|::PublicInterfaceRootRow; 1];
+    roots[0u64] = |member_and_public_namespaces|::PublicInterfaceRootRow {
+        owner_symbol: 90u32,
+        owner_package_id: 1u32,
+        root_type_node: 0u32
+    };
+    mutable private_bitmap: [u64; 1];
+    private_bitmap[0u64] = (1u64 << 2u64) | (1u64 << 3u64);
+    mutable work_stack: [u32; 8];
+    mutable exposures: [|member_and_public_namespaces|::PrivateExposureDiagnostic; 4];
+
+    let found: u32 = |member_and_public_namespaces|::reject_private_types_in_public_signatures(
+        @private_bitmap[..],
+        @custody[..],
+        @nodes[..],
+        @child_arguments[..],
+        @roots[..],
+        @mutable work_stack[..],
+        @mutable exposures[..]
+    );
+    assert_equal_u32(found, 1u32);
+    assert_equal_u32(exposures[0u64].owner_symbol, 90u32);
+    assert_equal_u32(exposures[0u64].exposed_private_symbol, 2u32);
+
+    // Empty private bitmap fast-skips cleanly with 0 exposures.
+    private_bitmap[0u64] = 0u64;
+    let skipped: u32 = |member_and_public_namespaces|::reject_private_types_in_public_signatures(
+        @private_bitmap[..],
+        @custody[..],
+        @nodes[..],
+        @child_arguments[..],
+        @roots[..],
+        @mutable work_stack[..],
+        @mutable exposures[..]
+    );
+    assert_equal_u32(skipped, 0u32);
+}
+
+// 3. Machine entry selection prefers leaf-named state over implicit `entry` and filters Build imports.
+public machine test_machine_entry_selection_and_build_import_filtering()
+    satisfies Stage02NamespaceValidationTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable states: [|evidence_and_imports|::MachineStateNameRow; 2];
+    states[0u64] = |evidence_and_imports|::MachineStateNameRow { state_symbol: 10u32, state_name_hash: 100u64 };
+    states[1u64] = |evidence_and_imports|::MachineStateNameRow { state_symbol: 20u32, state_name_hash: 200u64 };
+
+    // Named state (hash 200) takes precedence over implicit `entry` (hash 100).
+    let named_entry: u32 = |evidence_and_imports|::select_machine_entry_state(@states[..], 200u64, 100u64);
+    assert_equal_u32(named_entry, 20u32);
+
+    // Missing named state falls back to implicit `entry` (hash 100).
+    let implicit_entry: u32 = |evidence_and_imports|::select_machine_entry_state(@states[..], 300u64, 100u64);
+    assert_equal_u32(implicit_entry, 10u32);
+
+    // Build scope skips non-code imports; code imports register in Build scope.
+    assert_equal_bool(|evidence_and_imports|::should_register_file_import(true, false, true), false);
+    assert_equal_bool(|evidence_and_imports|::should_register_file_import(true, true, true), true);
+    assert_equal_bool(|evidence_and_imports|::should_register_file_import(false, true, false), false);
+}
+
+// 4. Evidence requirement closure in diamond inheritance and binder child alignment.
+public machine test_evidence_requirement_closure_and_child_alignment()
+    satisfies Stage02NamespaceValidationTests::run
+    crashes? Trap
+    terminates?
+{
+    // Trait 0 (Child) refines Trait 1 (Base) and requires Trait 2 (Extra); both 1 and 2 require Trait 3 (Root).
+    mutable traits: [|evidence_and_imports|::EvidenceTraitNode; 4];
+    traits[0u64] = |evidence_and_imports|::EvidenceTraitNode {
+        requirement_start: 0u32,
+        requirement_count: 1u32,
+        refines_trait_index: 1u32,
+        parent_edge_start: 0u32,
+        parent_edge_count: 1u32
+    };
+    traits[1u64] = |evidence_and_imports|::EvidenceTraitNode {
+        requirement_start: 1u32,
+        requirement_count: 1u32,
+        refines_trait_index: |evidence_and_imports|::EVIDENCE_ABSENT,
+        parent_edge_start: 1u32,
+        parent_edge_count: 1u32
+    };
+    traits[2u64] = |evidence_and_imports|::EvidenceTraitNode {
+        requirement_start: 2u32,
+        requirement_count: 1u32,
+        refines_trait_index: |evidence_and_imports|::EVIDENCE_ABSENT,
+        parent_edge_start: 2u32,
+        parent_edge_count: 1u32
+    };
+    traits[3u64] = |evidence_and_imports|::EvidenceTraitNode {
+        requirement_start: 3u32,
+        requirement_count: 1u32,
+        refines_trait_index: |evidence_and_imports|::EVIDENCE_ABSENT,
+        parent_edge_start: 3u32,
+        parent_edge_count: 0u32
+    };
+    mutable requirements: [|evidence_and_imports|::EvidenceRequirementRow; 4];
+    requirements[0u64] = |evidence_and_imports|::EvidenceRequirementRow { requirement_symbol: 500u32, name_hash: 10u64 };
+    requirements[1u64] = |evidence_and_imports|::EvidenceRequirementRow { requirement_symbol: 501u32, name_hash: 20u64 };
+    requirements[2u64] = |evidence_and_imports|::EvidenceRequirementRow { requirement_symbol: 502u32, name_hash: 30u64 };
+    requirements[3u64] = |evidence_and_imports|::EvidenceRequirementRow { requirement_symbol: 503u32, name_hash: 40u64 };
+    mutable parent_edges: [u32; 3];
+    parent_edges[0u64] = 2u32;
+    parent_edges[1u64] = 3u32;
+    parent_edges[2u64] = 3u32;
+    mutable visited: [u64; 1];
+    mutable work_stack: [u32; 8];
+    mutable ordered: [|evidence_and_imports|::EvidenceRequirementRow; 8];
+
+    let count: u32 = |evidence_and_imports|::collect_evidence_requirements(
+        0u32,
+        @traits[..],
+        @requirements[..],
+        @parent_edges[..],
+        @mutable visited[..],
+        @mutable work_stack[..],
+        @mutable ordered[..]
+    );
+    // Exact pre-order: Child(500), Base(501), Root(503), Extra(502) -- Root visited once!
+    assert_equal_u32(count, 4u32);
+    assert_equal_u32(ordered[0u64].requirement_symbol, 500u32);
+    assert_equal_u32(ordered[1u64].requirement_symbol, 501u32);
+    assert_equal_u32(ordered[2u64].requirement_symbol, 503u32);
+    assert_equal_u32(ordered[3u64].requirement_symbol, 502u32);
+
+    mutable children: [|evidence_and_imports|::BinderChildRow; 4];
+    children[0u64] = |evidence_and_imports|::BinderChildRow {
+        child_symbol: 900u32,
+        child_kind: |evidence_and_imports|::BINDER_CHILD_KIND_STATE,
+        child_name_hash: 10u64
+    };
+    children[1u64] = |evidence_and_imports|::BinderChildRow {
+        child_symbol: 901u32,
+        child_kind: |evidence_and_imports|::BINDER_CHILD_KIND_STATE,
+        child_name_hash: 20u64
+    };
+    children[2u64] = |evidence_and_imports|::BinderChildRow {
+        child_symbol: 902u32,
+        child_kind: |evidence_and_imports|::BINDER_CHILD_KIND_STATE,
+        child_name_hash: 40u64
+    };
+    children[3u64] = |evidence_and_imports|::BinderChildRow {
+        child_symbol: 903u32,
+        child_kind: |evidence_and_imports|::BINDER_CHILD_KIND_STATE,
+        child_name_hash: 30u64
+    };
+
+    let aligned: |evidence_and_imports|::EvidenceAlignmentResult = |evidence_and_imports|::align_evidence_child_to_requirement(
+        @children[..],
+        @ordered[..],
+        4u64,
+        902u32
+    );
+    assert_equal_u32(aligned.status, |evidence_and_imports|::EVIDENCE_ALIGN_OK);
+    assert_equal_u32(aligned.public_requirement_symbol, 503u32);
+
+    // Mismatched child name hash refuses as disagreement.
+    children[2u64] = |evidence_and_imports|::BinderChildRow {
+        child_symbol: 902u32,
+        child_kind: |evidence_and_imports|::BINDER_CHILD_KIND_STATE,
+        child_name_hash: 999u64
+    };
+    let disagreed: |evidence_and_imports|::EvidenceAlignmentResult = |evidence_and_imports|::align_evidence_child_to_requirement(
+        @children[..],
+        @ordered[..],
+        4u64,
+        902u32
+    );
+    assert_equal_u32(disagreed.status, |evidence_and_imports|::EVIDENCE_ALIGN_DISAGREES);
+}
