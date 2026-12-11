@@ -1127,37 +1127,46 @@ fn run_pillar_prism(
     let mut workloads = Vec::new();
     let mut exact_count = 0usize;
 
-    for c in &cases {
-        let out_file = stage.join(format!("out_{}.{}", c.op, c.out_ext));
-        let iters_s = c.iters.to_string();
-        let in_s = c.in_path.to_string_lossy().into_owned();
-        let out_s = out_file.to_string_lossy().into_owned();
-        let res = run_tsv_exe_runs(&omega_exe, &[c.op, &iters_s, &in_s, &out_s], n_runs)?;
-        let sample = res
+    for case in &cases {
+        let out_file = stage.join(format!("out_{}.{}", case.op, case.out_ext));
+        let iterations_argument = case.iters.to_string();
+        let input_path_argument = case.in_path.to_string_lossy().into_owned();
+        let output_path_argument = out_file.to_string_lossy().into_owned();
+        let samples = run_tsv_exe_runs(
+            &omega_exe,
+            &[
+                case.op,
+                &iterations_argument,
+                &input_path_argument,
+                &output_path_argument,
+            ],
+            n_runs,
+        )?;
+        let sample = samples
             .first()
-            .ok_or_else(|| format!("prism `{}` produced no TSV output", c.op))?;
+            .ok_or_else(|| format!("prism `{}` produced no TSV output", case.op))?;
 
         // Verify correctness against FFmpeg / source fixture!
-        let verify_tag = match c.op {
+        let verify_tag = match case.op {
             "png_enc" => {
-                let rt = stage.join("rt_png.rgba");
-                let st = Command::new(&ffmpeg)
+                let round_trip_path = stage.join("rt_png.rgba");
+                let ffmpeg_status = Command::new(&ffmpeg)
                     .stdin(Stdio::null())
                     .args([
                         "-y",
                         "-v",
                         "error",
                         "-i",
-                        &out_s,
+                        &output_path_argument,
                         "-pix_fmt",
                         "rgba",
                         "-f",
                         "rawvideo",
-                        rt.to_str().unwrap(),
+                        round_trip_path.to_str().unwrap(),
                     ])
                     .status()
                     .map_err(|e| format!("ffmpeg roundtrip png: {e}"))?;
-                if !st.success() || digest(&rt)? != rgba_sha {
+                if !ffmpeg_status.success() || digest(&round_trip_path)? != rgba_sha {
                     return Err("omega_prism png_enc roundtrip SHA mismatch".to_owned());
                 }
                 exact_count += 1;
@@ -1165,30 +1174,33 @@ fn run_pillar_prism(
             }
             "png_dec" | "webp_dec" => {
                 if digest(&out_file)? != rgba_sha {
-                    return Err(format!("omega_prism {} SHA mismatch vs source RGBA", c.op));
+                    return Err(format!(
+                        "omega_prism {} SHA mismatch vs source RGBA",
+                        case.op
+                    ));
                 }
                 exact_count += 1;
                 "BIT-EXACT"
             }
             "flac_enc" => {
-                let rt = stage.join("rt_flac.pcm");
-                let st = Command::new(&ffmpeg)
+                let round_trip_path = stage.join("rt_flac.pcm");
+                let ffmpeg_status = Command::new(&ffmpeg)
                     .stdin(Stdio::null())
                     .args([
                         "-y",
                         "-v",
                         "error",
                         "-i",
-                        &out_s,
+                        &output_path_argument,
                         "-f",
                         "s16le",
                         "-acodec",
                         "pcm_s16le",
-                        rt.to_str().unwrap(),
+                        round_trip_path.to_str().unwrap(),
                     ])
                     .status()
                     .map_err(|e| format!("ffmpeg roundtrip flac: {e}"))?;
-                if !st.success() || digest(&rt)? != pcm_sha {
+                if !ffmpeg_status.success() || digest(&round_trip_path)? != pcm_sha {
                     return Err("omega_prism flac_enc roundtrip SHA mismatch".to_owned());
                 }
                 exact_count += 1;
@@ -1208,12 +1220,12 @@ fn run_pillar_prism(
         };
 
         let om_rate = (sample.bytes as f64 / (1024.0 * 1024.0)) / (sample.elapsed_ns as f64 / 1e9);
-        let ff_rate = (c.ff_total_bytes as f64 / (1024.0 * 1024.0)) / (c.ff_ns as f64 / 1e9);
-        let om_per_frame_ms = (sample.elapsed_ns as f64 / 1e6) / (c.iters as f64);
-        let ff_per_frame_ms = (c.ff_ns as f64 / 1e6) / (c.ff_iters as f64);
+        let ff_rate = (case.ff_total_bytes as f64 / (1024.0 * 1024.0)) / (case.ff_ns as f64 / 1e9);
+        let om_per_frame_ms = (sample.elapsed_ns as f64 / 1e6) / (case.iters as f64);
+        let ff_per_frame_ms = (case.ff_ns as f64 / 1e6) / (case.ff_iters as f64);
         println!(
             "  {:<12} Omega {:>8.1} MiB/s ({:>6.2} ms/fr) | FFmpeg {:>8.1} MiB/s ({:>6.2} ms/fr) | {:.2}x [{verify_tag}]",
-            c.op,
+            case.op,
             om_rate,
             om_per_frame_ms,
             ff_rate,
@@ -1221,8 +1233,8 @@ fn run_pillar_prism(
             om_rate / ff_rate.max(1e-9)
         );
         workloads.push(json!({
-            "name": c.op,
-            "label": c.label,
+            "name": case.op,
+            "label": case.label,
             "unit": "MiB/s",
             "omega_rate": round1(om_rate),
             "rust_rate": round1(ff_rate),
