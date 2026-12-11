@@ -74,32 +74,30 @@ public machine plan_init(
 public machine plan_push_symbols(
     plan: @mutable ProofApplicationPlan,
     items: @[u32]
-) -> SymSpan
-    terminates?
-{
+) -> SymSpan {
     let start: u64 = plan.symbol_count;
     match start <= MAX_SYMBOLS && items.length <= MAX_SYMBOLS - start {
         true -> {
-            copy_syms(plan, items, start, 0u64);
+            copy_symbols(plan, items, start, 0u64);
             plan.symbol_count = start + items.length;
             SymSpan { start: start as u32, len: items.length as u32 }
         },
         _ -> span_empty()
     }
 
-    machine copy_syms(
+    machine copy_symbols(
         plan: @mutable ProofApplicationPlan,
         items: @[u32],
         start: u64,
-        i: u64
+        element_index: u64
     )
-        requires start <= MAX_SYMBOLS && items.length <= MAX_SYMBOLS - start && i <= items.length
-        terminates?
+        requires start <= MAX_SYMBOLS && items.length <= MAX_SYMBOLS - start && element_index <= items.length
+        terminates by items.length - element_index
     {
-        match i < items.length {
+        transition element_index < items.length {
             true -> {
-                plan.symbols[start + i] = items[i];
-                copy_syms(plan, items, start, i + 1u64)
+                plan.symbols[start + element_index] = items[element_index];
+                copy_symbols(plan, items, start, element_index + 1u64)
             },
             _ -> {
             }
@@ -111,12 +109,12 @@ public machine plan_add_machine(
     plan: @mutable ProofApplicationPlan,
     row: ProofApplicationMachine
 ) -> u64 {
-    let idx: u64 = plan.machine_count;
-    match idx < MAX_MACHINES {
+    let machine_index: u64 = plan.machine_count;
+    match machine_index < MAX_MACHINES {
         true -> {
-            plan.machines[idx] = row;
-            plan.machine_count = idx + 1u64;
-            idx
+            plan.machines[machine_index] = row;
+            plan.machine_count = machine_index + 1u64;
+            machine_index
         },
         _ -> MAX_MACHINES
     }
@@ -124,12 +122,12 @@ public machine plan_add_machine(
 
 public machine plan_set_product_selected(
     plan: @mutable ProofApplicationPlan,
-    idx: u64,
+    machine_index: u64,
     selected: bool
 ) {
-    match idx < plan.machine_count && idx < MAX_MACHINES {
+    match machine_index < plan.machine_count && machine_index < MAX_MACHINES {
         true -> {
-            plan.machines[idx].product_selected = selected;
+            plan.machines[machine_index].product_selected = selected;
         },
         _ -> {
         }
@@ -140,11 +138,11 @@ public machine plan_add_decl_deps(
     plan: @mutable ProofApplicationPlan,
     row: ProofDeclarationDependencies
 ) -> bool {
-    let idx: u64 = plan.decl_dep_count;
-    match idx < MAX_DECL_DEPS {
+    let dependency_index: u64 = plan.decl_dep_count;
+    match dependency_index < MAX_DECL_DEPS {
         true -> {
-            plan.decl_deps[idx] = row;
-            plan.decl_dep_count = idx + 1u64;
+            plan.decl_deps[dependency_index] = row;
+            plan.decl_dep_count = dependency_index + 1u64;
             true
         },
         _ -> false
@@ -153,33 +151,31 @@ public machine plan_add_decl_deps(
 
 machine sym_span_contains(
     symbols: @[u32],
-    sp: SymSpan,
+    symbol_span: SymSpan,
     target: u32
-) -> bool
-    terminates?
-{
-    let start: u64 = sp.start as u64;
-    let len: u64 = sp.len as u64;
-    match start <= symbols.length && len <= symbols.length - start {
-        true -> scan(symbols, start, len, target, 0u64),
+) -> bool {
+    let start: u64 = symbol_span.start as u64;
+    let span_length: u64 = symbol_span.len as u64;
+    match start <= symbols.length && span_length <= symbols.length - start {
+        true -> scan(symbols, start, span_length, target, 0u64),
         _ -> false
     }
 
     machine scan(
         symbols: @[u32],
         start: u64,
-        len: u64,
+        span_length: u64,
         target: u32,
-        i: u64
+        element_index: u64
     ) -> bool
-        requires start <= symbols.length && len <= symbols.length - start && i <= len
-        terminates?
+        requires start <= symbols.length && span_length <= symbols.length - start && element_index <= span_length
+        terminates by span_length - element_index
     {
-        match i < len {
+        transition element_index < span_length {
             true ->
-                match symbols[start + i] == target {
+                match symbols[start + element_index] == target {
                     true -> true,
-                    _ -> scan(symbols, start, len, target, i + 1u64)
+                    _ -> scan(symbols, start, span_length, target, element_index + 1u64)
                 },
             _ -> false
         }
@@ -189,9 +185,7 @@ machine sym_span_contains(
 public machine plan_called_machine_idx(
     plan: @ProofApplicationPlan,
     symbol: u32
-) -> u64
-    terminates?
-{
+) -> u64 {
     let count: u64 = plan.machine_count;
     match count <= MAX_MACHINES {
         true -> {
@@ -208,17 +202,17 @@ public machine plan_called_machine_idx(
         plan: @ProofApplicationPlan,
         symbol: u32,
         count: u64,
-        i: u64
+        machine_index: u64
     ) -> u64
-        requires count <= MAX_MACHINES && i <= count
-        terminates?
+        requires count <= MAX_MACHINES && machine_index <= count
+        terminates by count - machine_index
     {
-        match i < count {
+        transition machine_index < count {
             true -> {
-                let row: ProofApplicationMachine = plan.machines[i];
+                let row: ProofApplicationMachine = plan.machines[machine_index];
                 match row.product_selected && row.machine_id == symbol {
-                    true -> i,
-                    _ -> find_direct(plan, symbol, count, i + 1u64)
+                    true -> machine_index,
+                    _ -> find_direct(plan, symbol, count, machine_index + 1u64)
                 }
             },
             _ -> MAX_MACHINES
@@ -229,17 +223,17 @@ public machine plan_called_machine_idx(
         plan: @ProofApplicationPlan,
         symbol: u32,
         count: u64,
-        i: u64
+        machine_index: u64
     ) -> u64
-        requires count <= MAX_MACHINES && i <= count
-        terminates?
+        requires count <= MAX_MACHINES && machine_index <= count
+        terminates by count - machine_index
     {
-        match i < count {
+        transition machine_index < count {
             true -> {
-                let row: ProofApplicationMachine = plan.machines[i];
+                let row: ProofApplicationMachine = plan.machines[machine_index];
                 match row.product_selected && sym_span_contains(@plan.symbols[..], row.states, symbol) {
-                    true -> i,
-                    _ -> find_by_state(plan, symbol, count, i + 1u64)
+                    true -> machine_index,
+                    _ -> find_by_state(plan, symbol, count, machine_index + 1u64)
                 }
             },
             _ -> MAX_MACHINES
@@ -255,12 +249,10 @@ public data OptDecl [copy] {
 public machine plan_callable(
     plan: @ProofApplicationPlan,
     symbol: u32
-) -> OptDecl
-    terminates?
-{
-    let idx: u64 = plan_called_machine_idx(plan, symbol);
-    match idx < plan.machine_count && idx < MAX_MACHINES {
-        true -> OptDecl { found: true, decl: plan.machines[idx].machine_id },
+) -> OptDecl {
+    let machine_index: u64 = plan_called_machine_idx(plan, symbol);
+    match machine_index < plan.machine_count && machine_index < MAX_MACHINES {
+        true -> OptDecl { found: true, decl: plan.machines[machine_index].machine_id },
         _ -> OptDecl { found: false, decl: 0u32 }
     }
 }
@@ -269,32 +261,104 @@ public machine plan_callable(
 
 machine slice_contains_u32(
     items: @[u32],
-    len: u64,
+    item_count: u64,
     target: u32
-) -> bool
-    terminates?
-{
-    match len <= items.length {
-        true -> scan(items, len, target, 0u64),
+) -> bool {
+    match item_count <= items.length {
+        true -> scan(items, item_count, target, 0u64),
         _ -> false
     }
 
     machine scan(
         items: @[u32],
-        len: u64,
+        item_count: u64,
         target: u32,
-        i: u64
+        element_index: u64
     ) -> bool
-        requires len <= items.length && i <= len
-        terminates?
+        requires item_count <= items.length && element_index <= item_count
+        terminates by item_count - element_index
     {
-        match i < len {
+        transition element_index < item_count {
             true ->
-                match items[i] == target {
+                match items[element_index] == target {
                     true -> true,
-                    _ -> scan(items, len, target, i + 1u64)
+                    _ -> scan(items, item_count, target, element_index + 1u64)
                 },
             _ -> false
+        }
+    }
+}
+
+public machine decl_deps_sorted_by_declaration(
+    plan: @ProofApplicationPlan,
+    row_count: u64
+) -> bool {
+    match row_count <= MAX_DECL_DEPS {
+        false -> false,
+        _ -> {
+            transition row_count > 1u64 {
+                true -> check_order(plan, row_count, 1u64),
+                _ -> true
+            }
+        }
+    }
+
+    machine check_order(
+        plan: @ProofApplicationPlan,
+        row_count: u64,
+        row_index: u64
+    ) -> bool
+        requires row_count <= MAX_DECL_DEPS && row_index >= 1u64 && row_index <= row_count
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            true ->
+                match plan.decl_deps[row_index - 1u64].declaration <= plan.decl_deps[row_index].declaration {
+                    true -> check_order(plan, row_count, row_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine lower_bound_decl_dep_row(
+    rows: @[ProofDeclarationDependencies],
+    row_count: u64,
+    declaration: u32
+) -> u64
+    requires row_count <= rows.length
+    ensures result <= row_count
+{
+    binary_search(rows, row_count, declaration, 0u64, row_count)
+
+    machine binary_search(
+        rows: @[ProofDeclarationDependencies],
+        row_count: u64,
+        declaration: u32,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires row_count <= rows.length && low_index <= row_count && remaining_span <= row_count - low_index
+        ensures result <= row_count
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= row_count - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        match rows[middle_index].declaration < declaration {
+                            true -> binary_search(rows, row_count, declaration, middle_index + 1u64, tail_span - 1u64),
+                            _ -> binary_search(rows, row_count, declaration, low_index, half_span)
+                        }
+                    },
+                    _ -> low_index
+                }
+            },
+            _ -> low_index
         }
     }
 }
@@ -304,70 +368,108 @@ public machine plan_declaration_dependencies(
     seeds: @[u32],
     out: @mutable [u32]
 ) -> u64
-    terminates?
+    ensures result <= out.length
 {
-    let seeded: u64 = seed_loop(seeds, out, 0u64, 0u64);
-    bfs_loop(plan, out, 0u64, seeded)
+    let seeded_count: u64 = seed_loop(seeds, out, 0u64, 0u64);
+    match plan.decl_dep_count == 0u64 || seeded_count == 0u64 || plan.decl_dep_count > MAX_DECL_DEPS {
+        true -> seeded_count,
+        _ -> {
+            let rows_sorted: bool = decl_deps_sorted_by_declaration(plan, plan.decl_dep_count);
+            bfs_loop(plan, plan.decl_dep_count, rows_sorted, out, 0u64, seeded_count)
+        }
+    }
 
     machine seed_loop(
         seeds: @[u32],
         out: @mutable [u32],
-        i: u64,
-        len: u64
+        seed_index: u64,
+        written_count: u64
     ) -> u64
-        requires i <= seeds.length && len <= out.length
+        requires seed_index <= seeds.length && written_count <= out.length
         ensures result <= out.length
-        terminates?
+        terminates by seeds.length - seed_index
     {
-        match i < seeds.length && len < out.length {
-            true -> {
-                out[len] = seeds[i];
-                seed_loop(seeds, out, i + 1u64, len + 1u64)
-            },
-            _ -> len
+        transition seed_index < seeds.length {
+            true ->
+                match written_count < out.length {
+                    true -> {
+                        out[written_count] = seeds[seed_index];
+                        seed_loop(seeds, out, seed_index + 1u64, written_count + 1u64)
+                    },
+                    _ -> written_count
+                },
+            _ -> written_count
         }
     }
 
     machine append_dep_span(
         plan: @ProofApplicationPlan,
-        sp: SymSpan,
+        dependency_span: SymSpan,
         out: @mutable [u32],
-        len: u64
+        written_count: u64
     ) -> u64
-        requires len <= out.length
-        terminates?
+        requires written_count <= out.length
+        ensures result <= out.length
     {
-        let start: u64 = sp.start as u64;
-        let slen: u64 = sp.len as u64;
-        match start <= MAX_SYMBOLS && slen <= MAX_SYMBOLS - start {
-            true -> loop_span(plan, start, slen, out, 0u64, len),
-            _ -> len
+        let start: u64 = dependency_span.start as u64;
+        let span_length: u64 = dependency_span.len as u64;
+        match start <= MAX_SYMBOLS && span_length <= MAX_SYMBOLS - start {
+            true -> loop_span(plan, start, span_length, out, 0u64, written_count),
+            _ -> written_count
         }
 
         machine loop_span(
             plan: @ProofApplicationPlan,
             start: u64,
-            slen: u64,
+            span_length: u64,
             out: @mutable [u32],
-            i: u64,
-            len: u64
+            element_index: u64,
+            written_count: u64
         ) -> u64
-            requires start <= MAX_SYMBOLS && slen <= MAX_SYMBOLS - start && i <= slen && len <= out.length
-            terminates?
+            requires start <= MAX_SYMBOLS && span_length <= MAX_SYMBOLS - start && element_index <= span_length && written_count <= out.length
+            ensures result <= out.length
+            terminates by span_length - element_index
         {
-            match i < slen {
+            transition element_index < span_length {
                 true -> {
-                    let dep: u32 = plan.symbols[start + i];
-                    match !slice_contains_u32(out, len, dep) && len < out.length {
+                    let dependency: u32 = plan.symbols[start + element_index];
+                    match !slice_contains_u32(out, written_count, dependency) && written_count < out.length {
                         true -> {
-                            out[len] = dep;
-                            loop_span(plan, start, slen, out, i + 1u64, len + 1u64)
+                            out[written_count] = dependency;
+                            loop_span(plan, start, span_length, out, element_index + 1u64, written_count + 1u64)
                         },
-                        _ -> loop_span(plan, start, slen, out, i + 1u64, len)
+                        _ -> loop_span(plan, start, span_length, out, element_index + 1u64, written_count)
                     }
                 },
-                _ -> len
+                _ -> written_count
             }
+        }
+    }
+
+    machine scan_sorted_rows_for_owner(
+        plan: @ProofApplicationPlan,
+        owner: u32,
+        out: @mutable [u32],
+        row_count: u64,
+        row_index: u64,
+        written_count: u64
+    ) -> u64
+        requires row_count <= MAX_DECL_DEPS && row_index <= row_count && written_count <= out.length
+        ensures result <= out.length
+        terminates by row_count - row_index
+    {
+        transition row_index < row_count {
+            true -> {
+                let row: ProofDeclarationDependencies = plan.decl_deps[row_index];
+                match row.declaration == owner {
+                    true -> {
+                        let next_count: u64 = append_dep_span(plan, row.dependencies, out, written_count);
+                        scan_sorted_rows_for_owner(plan, owner, out, row_count, row_index + 1u64, next_count)
+                    },
+                    _ -> written_count
+                }
+            },
+            _ -> written_count
         }
     }
 
@@ -376,47 +478,54 @@ public machine plan_declaration_dependencies(
         owner: u32,
         out: @mutable [u32],
         row_count: u64,
-        r: u64,
-        len: u64
+        row_index: u64,
+        written_count: u64
     ) -> u64
-        requires row_count <= MAX_DECL_DEPS && r <= row_count && len <= out.length
-        terminates?
+        requires row_count <= MAX_DECL_DEPS && row_index <= row_count && written_count <= out.length
+        ensures result <= out.length
+        terminates by row_count - row_index
     {
-        match r < row_count {
+        transition row_index < row_count {
             true -> {
-                let row: ProofDeclarationDependencies = plan.decl_deps[r];
-                let next_len: u64 = match row.declaration == owner {
-                    true -> append_dep_span(plan, row.dependencies, out, len),
-                    _ -> len
+                let row: ProofDeclarationDependencies = plan.decl_deps[row_index];
+                let next_count: u64 = match row.declaration == owner {
+                    true -> append_dep_span(plan, row.dependencies, out, written_count),
+                    _ -> written_count
                 };
-                match next_len <= out.length {
-                    true -> scan_rows_for_owner(plan, owner, out, row_count, r + 1u64, next_len),
-                    _ -> len
-                }
+                scan_rows_for_owner(plan, owner, out, row_count, row_index + 1u64, next_count)
             },
-            _ -> len
+            _ -> written_count
         }
     }
 
     machine bfs_loop(
         plan: @ProofApplicationPlan,
+        row_count: u64,
+        rows_sorted: bool,
         out: @mutable [u32],
-        next_idx: u64,
-        len: u64
+        next_index: u64,
+        written_count: u64
     ) -> u64
-        requires next_idx <= len && len <= out.length
-        terminates?
+        requires row_count <= MAX_DECL_DEPS && next_index <= written_count && written_count <= out.length
+        ensures result <= out.length
+        terminates by out.length - next_index
     {
-        match next_idx < len && plan.decl_dep_count <= MAX_DECL_DEPS {
+        transition next_index < written_count {
             true -> {
-                let owner: u32 = out[next_idx];
-                let new_len: u64 = scan_rows_for_owner(plan, owner, out, plan.decl_dep_count, 0u64, len);
-                match next_idx + 1u64 <= new_len && new_len <= out.length {
-                    true -> bfs_loop(plan, out, next_idx + 1u64, new_len),
-                    _ -> len
+                let owner: u32 = out[next_index];
+                let new_count: u64 = match rows_sorted {
+                    true -> {
+                        let start_row: u64 = lower_bound_decl_dep_row(@plan.decl_deps[..], row_count, owner);
+                        scan_sorted_rows_for_owner(plan, owner, out, row_count, start_row, written_count)
+                    },
+                    _ -> scan_rows_for_owner(plan, owner, out, row_count, 0u64, written_count)
+                };
+                match next_index + 1u64 <= new_count {
+                    true -> bfs_loop(plan, row_count, rows_sorted, out, next_index + 1u64, new_count),
+                    _ -> written_count
                 }
             },
-            _ -> len
+            _ -> written_count
         }
     }
 }
@@ -424,49 +533,54 @@ public machine plan_declaration_dependencies(
 machine retain_signatures(
     plan: @ProofApplicationPlan,
     out: @mutable [u32],
-    len: u64
+    initial_count: u64
 ) -> u64
-    requires len <= out.length
-    terminates?
+    requires initial_count <= out.length
+    ensures result <= out.length
 {
-    match plan.decl_dep_count <= MAX_DECL_DEPS {
-        true -> row_loop(plan, out, plan.decl_dep_count, 0u64, len),
-        _ -> len
+    match plan.decl_dep_count == 0u64 || initial_count == 0u64 || plan.decl_dep_count > MAX_DECL_DEPS {
+        true -> initial_count,
+        _ -> row_loop(plan, out, plan.decl_dep_count, 0u64, initial_count)
     }
 
     machine append_all(
         plan: @ProofApplicationPlan,
-        sp: SymSpan,
+        signature_span: SymSpan,
         out: @mutable [u32],
-        len: u64
+        written_count: u64
     ) -> u64
-        requires len <= out.length
-        terminates?
+        requires written_count <= out.length
+        ensures result <= out.length
     {
-        let start: u64 = sp.start as u64;
-        let slen: u64 = sp.len as u64;
-        match start <= MAX_SYMBOLS && slen <= MAX_SYMBOLS - start {
-            true -> copy_loop(plan, start, slen, out, 0u64, len),
-            _ -> len
+        let start: u64 = signature_span.start as u64;
+        let span_length: u64 = signature_span.len as u64;
+        match start <= MAX_SYMBOLS && span_length <= MAX_SYMBOLS - start {
+            true -> copy_loop(plan, start, span_length, out, 0u64, written_count),
+            _ -> written_count
         }
 
         machine copy_loop(
             plan: @ProofApplicationPlan,
             start: u64,
-            slen: u64,
+            span_length: u64,
             out: @mutable [u32],
-            i: u64,
-            len: u64
+            element_index: u64,
+            written_count: u64
         ) -> u64
-            requires start <= MAX_SYMBOLS && slen <= MAX_SYMBOLS - start && i <= slen && len <= out.length
-            terminates?
+            requires start <= MAX_SYMBOLS && span_length <= MAX_SYMBOLS - start && element_index <= span_length && written_count <= out.length
+            ensures result <= out.length
+            terminates by span_length - element_index
         {
-            match i < slen && len < out.length {
-                true -> {
-                    out[len] = plan.symbols[start + i];
-                    copy_loop(plan, start, slen, out, i + 1u64, len + 1u64)
-                },
-                _ -> len
+            transition element_index < span_length {
+                true ->
+                    match written_count < out.length {
+                        true -> {
+                            out[written_count] = plan.symbols[start + element_index];
+                            copy_loop(plan, start, span_length, out, element_index + 1u64, written_count + 1u64)
+                        },
+                        _ -> written_count
+                    },
+                _ -> written_count
             }
         }
     }
@@ -475,25 +589,23 @@ machine retain_signatures(
         plan: @ProofApplicationPlan,
         out: @mutable [u32],
         row_count: u64,
-        r: u64,
-        len: u64
+        row_index: u64,
+        written_count: u64
     ) -> u64
-        requires row_count <= MAX_DECL_DEPS && r <= row_count && len <= out.length
-        terminates?
+        requires row_count <= MAX_DECL_DEPS && row_index <= row_count && written_count <= out.length
+        ensures result <= out.length
+        terminates by row_count - row_index
     {
-        match r < row_count {
+        transition row_index < row_count {
             true -> {
-                let row: ProofDeclarationDependencies = plan.decl_deps[r];
-                let next_len: u64 = match slice_contains_u32(out, len, row.declaration) {
-                    true -> append_all(plan, row.signatures, out, len),
-                    _ -> len
+                let row: ProofDeclarationDependencies = plan.decl_deps[row_index];
+                let next_count: u64 = match slice_contains_u32(out, written_count, row.declaration) {
+                    true -> append_all(plan, row.signatures, out, written_count),
+                    _ -> written_count
                 };
-                match next_len <= out.length {
-                    true -> row_loop(plan, out, row_count, r + 1u64, next_len),
-                    _ -> len
-                }
+                row_loop(plan, out, row_count, row_index + 1u64, next_count)
             },
-            _ -> len
+            _ -> written_count
         }
     }
 }
@@ -503,13 +615,10 @@ public machine plan_declaration_closure(
     seeds: @[u32],
     out: @mutable [u32]
 ) -> u64
-    terminates?
+    ensures result <= out.length
 {
-    let n: u64 = plan_declaration_dependencies(plan, seeds, out);
-    match n <= out.length {
-        true -> retain_signatures(plan, out, n),
-        _ -> 0u64
-    }
+    let dependency_count: u64 = plan_declaration_dependencies(plan, seeds, out);
+    retain_signatures(plan, out, dependency_count)
 }
 
 public machine plan_declaration_membership(
@@ -517,42 +626,35 @@ public machine plan_declaration_membership(
     machines: @[u32],
     out: @mutable [u32]
 ) -> u64
-    terminates?
+    ensures result <= out.length
 {
-    let n: u64 = plan_declaration_dependencies(plan, machines, out);
-    match n <= out.length {
-        true -> {
-            let kept: u64 = filter_out_machines(machines, out, n, 0u64, 0u64);
-            match kept <= out.length {
-                true -> retain_signatures(plan, out, kept),
-                _ -> kept
-            }
-        },
-        _ -> 0u64
-    }
+    let dependency_count: u64 = plan_declaration_dependencies(plan, machines, out);
+    let kept_count: u64 = filter_out_machines(machines, out, dependency_count, 0u64, 0u64);
+    retain_signatures(plan, out, kept_count)
 
     machine filter_out_machines(
         machines: @[u32],
         out: @mutable [u32],
-        n: u64,
-        r: u64,
-        w: u64
+        total_count: u64,
+        read_index: u64,
+        write_index: u64
     ) -> u64
-        requires n <= out.length && r <= n && w <= r
-        terminates?
+        requires total_count <= out.length && read_index <= total_count && write_index <= read_index
+        ensures result <= out.length
+        terminates by total_count - read_index
     {
-        match r < n {
+        transition read_index < total_count {
             true -> {
-                let v: u32 = out[r];
-                match !slice_contains_u32(machines, machines.length, v) {
+                let declaration: u32 = out[read_index];
+                match !slice_contains_u32(machines, machines.length, declaration) {
                     true -> {
-                        out[w] = v;
-                        filter_out_machines(machines, out, n, r + 1u64, w + 1u64)
+                        out[write_index] = declaration;
+                        filter_out_machines(machines, out, total_count, read_index + 1u64, write_index + 1u64)
                     },
-                    _ -> filter_out_machines(machines, out, n, r + 1u64, w)
+                    _ -> filter_out_machines(machines, out, total_count, read_index + 1u64, write_index)
                 }
             },
-            _ -> w
+            _ -> write_index
         }
     }
 }
