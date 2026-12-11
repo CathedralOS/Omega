@@ -85,11 +85,18 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
     }
 
     pub fn contains(&self, required: &Self) -> bool {
+        if required.0.is_empty() {
+            return true;
+        }
         if required.0.len() > self.0.len() {
             return false;
         }
         let mut superset_index = 0usize;
+        let mut remaining_required = required.0.len();
         for &required_identity in &required.0 {
+            if self.0.len() - superset_index < remaining_required {
+                return false;
+            }
             while superset_index < self.0.len() && self.0[superset_index] < required_identity {
                 superset_index += 1;
             }
@@ -97,6 +104,7 @@ impl<Id: Copy + Ord> NormalizedIdentitySet<Id> {
                 return false;
             }
             superset_index += 1;
+            remaining_required -= 1;
         }
         true
     }

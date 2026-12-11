@@ -71,7 +71,7 @@ machine bytes_equal_loop(
 ) -> bool
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates?
+    terminates by left.length - byte_index
 {
     match byte_index < left.length {
         true ->
@@ -86,9 +86,7 @@ machine bytes_equal_loop(
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match left.length == right.length {
         true -> bytes_equal_loop(left, right, 0u64),
         false -> false
@@ -99,9 +97,7 @@ public machine select_windows_network_operation(
     is_windows_target: bool,
     library_name: @[u8],
     export_name: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let ws2: [u8; 10] = [
         119u8,
         115u8,
@@ -287,9 +283,7 @@ public machine select_windows_network_operation(
 
 public machine windows_network_contract_shape(
     operation: u8
-) -> WindowsContractShape
-    terminates?
-{
+) -> WindowsContractShape {
     match operation == WINDOWS_NET_OP_WSA_STARTUP {
         true -> WindowsContractShape {
                 is_valid: true,
@@ -419,9 +413,7 @@ public machine windows_network_contract_shape(
 
 public machine windows_gui_contract_shape(
     operation: u8
-) -> WindowsContractShape
-    terminates?
-{
+) -> WindowsContractShape {
     match operation == WINDOWS_GUI_OP_CREATE_WINDOW_EX_A {
         true -> WindowsContractShape {
                 is_valid: true,
@@ -542,9 +534,7 @@ public machine windows_gui_contract_shape(
 public machine satisfies_structural_layout_requirement(
     requirement: StructuralLayoutRequirement,
     observed: StructuralArgumentObservation
-) -> bool
-    terminates?
-{
+) -> bool {
     observed.access == requirement.access && observed.byte_size >= requirement.minimum_byte_size && (!requirement.requires_exact_size || observed.byte_size == requirement.minimum_byte_size)
 }
 
@@ -555,7 +545,7 @@ machine verify_layout_requirements_loop(
 ) -> bool
     requires requirements.length == observations.length
     requires argument_index <= requirements.length
-    terminates?
+    terminates by requirements.length - argument_index
 {
     match argument_index < requirements.length {
         true ->
@@ -570,9 +560,7 @@ machine verify_layout_requirements_loop(
 public machine verify_structural_layout_requirements(
     requirements: @[StructuralLayoutRequirement],
     observations: @[StructuralArgumentObservation]
-) -> bool
-    terminates?
-{
+) -> bool {
     match requirements.length == observations.length {
         true -> verify_layout_requirements_loop(requirements, observations, 0u64),
         false -> false

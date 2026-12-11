@@ -86,7 +86,7 @@ machine acquire_guest_descriptor_scan(
     requires scan_index <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
-    terminates?
+    terminates by table_state.active_length - scan_index
 {
     match scan_index < table_state.active_length {
         true ->
@@ -148,7 +148,6 @@ public machine acquire_guest_descriptor(
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
-    terminates?
 {
     acquire_guest_descriptor_scan(slots, table_state, native_descriptor, table_state.first_free_slot)
 }
@@ -162,7 +161,6 @@ public machine close_guest_descriptor_succeeded(
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.active_length <= slots.length
     ensures result.first_free_slot <= result.active_length
-    terminates?
 {
     match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
         true -> {
@@ -191,7 +189,6 @@ public machine mark_guest_descriptor_uncertain(
     guest_descriptor: i64
 )
     requires active_length <= slots.length
-    terminates?
 {
     match guest_descriptor >= FIRST_GUEST_DESCRIPTOR {
         true -> {
@@ -221,7 +218,6 @@ public machine resolve_guest_descriptor_argument(
     allows_current_directory: bool
 ) -> GuestDescriptorResolveResult
     requires active_length <= slots.length
-    terminates?
 {
     match guest_descriptor >= 0i64 && guest_descriptor <= 2i64 {
         true -> GuestDescriptorResolveResult {
@@ -267,27 +263,21 @@ public machine resolve_guest_descriptor_argument(
 
 public machine validate_open_without_mode_flags(
     flags_value: i64
-) -> bool
-    terminates?
-{
+) -> bool {
     (flags_value & DARWIN_O_CREAT_FLAG) == 0i64
 }
 
 public machine is_modeled_standard_stream_call(
     is_descriptor_io: bool,
     first_argument_descriptor: i64
-) -> bool
-    terminates?
-{
+) -> bool {
     is_descriptor_io && first_argument_descriptor >= 0i64 && first_argument_descriptor <= 2i64
 }
 
 public machine is_path_argument_selected(
     path_argument_mask: u64,
     argument_index: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match argument_index < 64u64 {
         true -> ((path_argument_mask >> argument_index) & 1u64) != 0u64,
         false -> false
@@ -299,7 +289,7 @@ machine scan_for_nul_byte_loop(
     byte_index: u64
 ) -> bool
     requires byte_index <= captured_bytes.length
-    terminates?
+    terminates by captured_bytes.length - byte_index
 {
     match byte_index < captured_bytes.length {
         true ->
@@ -315,9 +305,7 @@ public machine validate_path_argument_terminated(
     path_argument_mask: u64,
     argument_index: u64,
     captured_bytes: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match is_path_argument_selected(path_argument_mask, argument_index) {
         true -> scan_for_nul_byte_loop(captured_bytes, 0u64),
         false -> true
@@ -326,9 +314,7 @@ public machine validate_path_argument_terminated(
 
 public machine resolve_windows_standard_handle(
     standard_handle_code: i64
-) -> WindowsStandardHandleResult
-    terminates?
-{
+) -> WindowsStandardHandleResult {
     match standard_handle_code == WINDOWS_STD_INPUT_HANDLE {
         true -> WindowsStandardHandleResult {
                 sentinel_handle: SENTINEL_HANDLE_STDIN,
@@ -359,9 +345,7 @@ public machine validate_windows_read_file_request(
     sentinel_handle: i64,
     overlapped_address: u64,
     byte_count: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match overlapped_address != 0u64 {
         true -> WINDOWS_IO_REJECT_OVERLAPPED,
         false ->
@@ -380,9 +364,7 @@ public machine validate_windows_write_file_request(
     sentinel_handle: i64,
     overlapped_address: u64,
     byte_count: u64
-) -> WindowsWriteRequestDecision
-    terminates?
-{
+) -> WindowsWriteRequestDecision {
     match overlapped_address != 0u64 {
         true -> WindowsWriteRequestDecision {
                 status: WINDOWS_IO_REJECT_OVERLAPPED,
@@ -433,9 +415,7 @@ public machine validate_windows_write_file_request(
 
 public machine classify_windows_read_io_error(
     error_kind: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     match error_kind == IO_ERROR_KIND_BROKEN_PIPE {
         true -> WINDOWS_ERROR_BROKEN_PIPE,
         false -> WINDOWS_ERROR_ACCESS_DENIED

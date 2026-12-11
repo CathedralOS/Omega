@@ -54,9 +54,7 @@ public data CmdlineReadResult [copy] {
 public machine validate_descriptor_transfer_count(
     abi: u8,
     byte_count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match abi == DESCRIPTOR_ABI_LINUX_KERNEL || abi == DESCRIPTOR_ABI_LINUX_LIBC {
         true -> byte_count <= LINUX_VFS_MAX_TRANSFER_BYTES,
         false -> true
@@ -68,9 +66,7 @@ public machine resolve_descriptor_input_error_status(
     is_linux_host: bool,
     has_raw_errno: bool,
     raw_errno: i64
-) -> InputErrorStatusResult
-    terminates?
-{
+) -> InputErrorStatusResult {
     match abi == DESCRIPTOR_ABI_WINDOWS_CRT || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM {
         true -> InputErrorStatusResult { is_admitted: true, status_code: -1i64 },
         false ->
@@ -92,7 +88,7 @@ machine argument_needs_windows_quotes_loop(
 ) -> bool
     requires byte_count <= argument.length
     requires byte_index <= byte_count
-    terminates?
+    terminates by byte_count - byte_index
 {
     match byte_index == byte_count {
         true -> false,
@@ -113,7 +109,7 @@ machine write_repeated_byte_loop(
     remaining_count: u64
 ) -> WindowsQuoteResult
     requires output_offset <= output.length
-    terminates?
+    terminates by remaining_count
 {
     match remaining_count == 0u64 {
         true -> WindowsQuoteResult { status: QUOTE_STATUS_OK, next_output_offset: output_offset },
@@ -141,7 +137,7 @@ machine copy_raw_argument_loop(
     requires byte_count <= argument.length
     requires byte_index <= byte_count
     requires output_offset <= output.length
-    terminates?
+    terminates by byte_count - byte_index
 {
     match byte_index == byte_count {
         true -> WindowsQuoteResult { status: QUOTE_STATUS_OK, next_output_offset: output_offset },
@@ -170,7 +166,7 @@ machine quote_windows_argument_loop(
     requires byte_count <= argument.length
     requires byte_index <= byte_count
     requires output_offset <= output.length
-    terminates?
+    terminates by byte_count - byte_index
 {
     match byte_index == byte_count {
         true ->
@@ -260,9 +256,7 @@ public machine format_windows_argument_quoted(
     argument: @[u8],
     output: @mutable [u8],
     output_offset: u64
-) -> WindowsQuoteResult
-    terminates?
-{
+) -> WindowsQuoteResult {
     match output_offset > output.length {
         true -> WindowsQuoteResult {
                 status: QUOTE_STATUS_BUFFER_TOO_SMALL,
@@ -294,9 +288,7 @@ public machine compute_windows_copy_slice(
     unit_bytes: u64,
     line_byte_length: u64,
     max_units: i64
-) -> WindowsCopySliceResult
-    terminates?
-{
+) -> WindowsCopySliceResult {
     let valid_unit: bool = (unit_bytes == 1u64) || (unit_bytes == 2u64);
     match !valid_unit || max_units <= 0i64 || source_address < base_address {
         true -> WindowsCopySliceResult {
@@ -354,7 +346,7 @@ machine find_closed_cmdline_slot_loop(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates?
+    terminates by slot_count - slot_index
 {
     match slot_index == slot_count {
         true -> slot_count,
@@ -369,9 +361,7 @@ machine find_closed_cmdline_slot_loop(
 public machine linux_cmdline_open_slot(
     slots: @mutable [ModeledCmdlineSlot],
     slot_count: u64
-) -> CmdlineOpenResult
-    terminates?
-{
+) -> CmdlineOpenResult {
     match slot_count > slots.length || slot_count > 1000000u64 {
         true -> CmdlineOpenResult { succeeded: false, file_descriptor: -1i64 },
         false -> {
@@ -396,9 +386,7 @@ public machine linux_cmdline_read_slice(
     file_descriptor: i64,
     payload_length: u64,
     requested_bytes: u64
-) -> CmdlineReadResult
-    terminates?
-{
+) -> CmdlineReadResult {
     match slot_count > slots.length || file_descriptor < FIRST_LINUX_CMDLINE_FD {
         true -> CmdlineReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
         false -> {

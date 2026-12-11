@@ -48,7 +48,6 @@ public machine translate_windows_guest_handle(
     guest_handle: i64
 ) -> WindowsHandleTranslateResult
     requires active_length <= slots.length
-    terminates?
 {
     match guest_handle == 0i64 {
         true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_OK, native_handle: 0i64 },
@@ -90,7 +89,7 @@ machine acquire_windows_handle_scan(
     requires scan_index <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
-    terminates?
+    terminates by table_state.active_length - scan_index
 {
     match scan_index < table_state.active_length {
         true ->
@@ -146,7 +145,6 @@ public machine acquire_windows_guest_handle(
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
-    terminates?
 {
     match native_handle == 0i64 || native_handle == -1i64 {
         true -> WindowsHandleAcquireResult {
@@ -167,7 +165,6 @@ public machine close_windows_handle_succeeded(
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.active_length <= slots.length
     ensures result.first_free_slot <= result.active_length
-    terminates?
 {
     match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
         true -> {
@@ -196,7 +193,6 @@ public machine mark_windows_handle_uncertain(
     guest_handle: i64
 )
     requires active_length <= slots.length
-    terminates?
 {
     match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
         true -> {
@@ -220,9 +216,7 @@ public machine validate_open_relative_attributes(
     attributes_flags: u32,
     security_descriptor_address: u64,
     quality_of_service_address: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     record_length == 48u32 && root_guest_handle != 0i64 && root_guest_handle != -1i64 && attributes_flags == 4096u32 && security_descriptor_address == 0u64
         && quality_of_service_address == 0u64
 }
@@ -230,9 +224,7 @@ public machine validate_open_relative_attributes(
 public machine validate_open_relative_unicode(
     name_byte_length: u16,
     name_byte_capacity: u16
-) -> UnicodeLengthResult
-    terminates?
-{
+) -> UnicodeLengthResult {
     match name_byte_length > 0u16 && name_byte_length <= 8190u16 && (name_byte_length & 1u16) == 0u16 && name_byte_capacity == 8192u16 {
         true -> UnicodeLengthResult {
                 is_valid: true,
@@ -246,9 +238,7 @@ public machine validate_open_relative_operands(
     desired_access: u32,
     share_access: u32,
     open_options: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     (desired_access == 1114240u32 || desired_access == 1114241u32) && share_access == 7u32 && open_options == 2113568u32
 }
 
@@ -257,7 +247,7 @@ machine scan_wide_nul_loop(
     pair_offset: u64
 ) -> bool
     requires pair_offset <= raw_bytes.length
-    terminates?
+    terminates by raw_bytes.length - pair_offset
 {
     match pair_offset < raw_bytes.length {
         true -> {
@@ -277,9 +267,7 @@ machine scan_wide_nul_loop(
 
 public machine validate_wide_path_terminated(
     raw_bytes: @[u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     match (raw_bytes.length & 1u64) == 0u64 {
         true -> scan_wide_nul_loop(raw_bytes, 0u64),
         false -> false

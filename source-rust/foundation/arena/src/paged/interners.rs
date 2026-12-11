@@ -126,10 +126,14 @@ impl OwnedTextInterner {
     // its storage later, but those slots never enter the fork's numbering.
     // New texts use a private storage, not a copy of the retained prefix.
     pub fn intern(&self, text: &str) -> usize {
-        if let Some(slot) = self.prefix_slot(text) {
+        let tag = text_tag(text);
+        if let Some(slot) = self.prefix_slot_with_tag(text, tag) {
             return slot;
         }
-        self.prefix_len + self.local.intern(text, u32::MAX as usize - self.prefix_len)
+        self.prefix_len
+            + self
+                .local
+                .intern_with_tag(text, tag, u32::MAX as usize - self.prefix_len)
     }
 
     pub fn text(&self, slot: usize) -> Option<&str> {
@@ -144,16 +148,20 @@ impl OwnedTextInterner {
         prefix.storage.text(slot - prefix.start)
     }
 
-    fn prefix_slot(&self, text: &str) -> Option<usize> {
+    fn prefix_slot_with_tag(&self, text: &str, tag: u32) -> Option<usize> {
         self.prefixes.iter().find_map(|prefix| {
-            let slot = prefix.storage.slot(text)?;
+            let slot = prefix.storage.slot_with_tag(text, tag)?;
             (slot < prefix.end - prefix.start).then_some(prefix.start + slot)
         })
     }
 
     pub fn slot(&self, text: &str) -> Option<usize> {
-        self.prefix_slot(text)
-            .or_else(|| self.local.slot(text).map(|slot| self.prefix_len + slot))
+        let tag = text_tag(text);
+        self.prefix_slot_with_tag(text, tag).or_else(|| {
+            self.local
+                .slot_with_tag(text, tag)
+                .map(|slot| self.prefix_len + slot)
+        })
     }
 
     pub fn len(&self) -> usize {
@@ -173,8 +181,12 @@ impl OwnedTextInterner {
 }
 
 impl TextInternerStorage {
+    #[cfg(test)]
     pub(super) fn intern(&self, text: &str, capacity: usize) -> usize {
-        let tag = text_tag(text);
+        self.intern_with_tag(text, text_tag(text), capacity)
+    }
+
+    pub(super) fn intern_with_tag(&self, text: &str, tag: u32, capacity: usize) -> usize {
         if let Probe::Found(text_slot) = self.current_index().probe(tag, text, self) {
             return text_slot;
         }
@@ -230,11 +242,17 @@ impl TextInternerStorage {
             .map(AsRef::as_ref)
     }
 
+    #[cfg(test)]
     pub fn slot(&self, text: &str) -> Option<usize> {
-        let tag = text_tag(text);
+        self.slot_with_tag(text, text_tag(text))
+    }
+
+    pub(super) fn slot_with_tag(&self, text: &str, tag: u32) -> Option<usize> {
         loop {
             let generation = self.generation.load(Ordering::Acquire);
-            if let Probe::Found(slot) = self.index(generation).probe(tag, text, self) {
+            if let Some(index) = self.indexes[generation].get()
+                && let Probe::Found(slot) = index.probe(tag, text, self)
+            {
                 return Some(slot);
             }
             if self.generation.load(Ordering::Acquire) == generation {

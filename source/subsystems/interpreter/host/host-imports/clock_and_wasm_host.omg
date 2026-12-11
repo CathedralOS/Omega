@@ -93,9 +93,7 @@ public data CabiBumpResult [copy] {
 public machine clock_selector_is_valid(
     namespace: u8,
     selector_bits: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match selector_bits == 0u64 {
         true -> true,
         false ->
@@ -114,9 +112,7 @@ public machine read_clock_snapshot(
     state: ClockSnapshotState,
     namespace: u8,
     selector_bits: u64
-) -> ClockReadingResult
-    terminates?
-{
+) -> ClockReadingResult {
     match clock_selector_is_valid(namespace, selector_bits) {
         false -> ClockReadingResult { status: CLOCK_STATUS_INVALID_SELECTOR, nanoseconds: 0u64 },
         true ->
@@ -133,9 +129,7 @@ public machine read_clock_snapshot(
 public machine advance_clock_with_wait(
     state: @mutable ClockSnapshotState,
     wait_nanoseconds: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match state.has_wait_ceiling && wait_nanoseconds > state.remaining_wait_nanoseconds {
         true -> CLOCK_STATUS_CEILING_EXCEEDED,
         false -> {
@@ -165,7 +159,7 @@ machine checked_mul_u64_loop(
     right: u64,
     accumulator: u64
 ) -> u64
-    terminates?
+    terminates by right
 {
     match right == 0u64 {
         true -> accumulator,
@@ -198,9 +192,7 @@ public machine decode_nanosleep_timespec(
     namespace: u8,
     seconds: i64,
     nanoseconds: i64
-) -> TimespecDurationResult
-    terminates?
-{
+) -> TimespecDurationResult {
     let invalid_fields: bool = (seconds < 0i64) || (nanoseconds < 0i64) || (nanoseconds >= 1000000000i64);
     match invalid_fields {
         true ->
@@ -249,9 +241,7 @@ public machine decode_nanosleep_timespec(
 
 public machine unix_nanoseconds_to_windows_filetime(
     unix_nanoseconds: u64
-) -> ClockReadingResult
-    terminates?
-{
+) -> ClockReadingResult {
     let intervals_since_unix: u64 = unix_nanoseconds / 100u64;
     ClockReadingResult {
         status: CLOCK_STATUS_OK,
@@ -261,9 +251,7 @@ public machine unix_nanoseconds_to_windows_filetime(
 
 public machine windows_sleep_milliseconds_to_nanoseconds(
     milliseconds: u64
-) -> SleepDurationResult
-    terminates?
-{
+) -> SleepDurationResult {
     match milliseconds == WINDOWS_SLEEP_INFINITE {
         true -> SleepDurationResult {
                 status: SLEEP_STATUS_INFINITE_REJECTED,
@@ -285,9 +273,7 @@ public machine cabi_bump_allocate(
     cursor: u64,
     byte_length: u64,
     requested_alignment: u64
-) -> CabiBumpResult
-    terminates?
-{
+) -> CabiBumpResult {
     let alignment: u64 = match requested_alignment == 0u64 {
         true -> 1u64,
         false -> requested_alignment
@@ -329,20 +315,36 @@ machine find_cabi_span_upper_bound_loop(
     spans: @[CabiAllocationSpan],
     low_index: u64,
     high_index: u64,
+    remaining: u64,
     target_address: u64
 ) -> u64
     requires high_index <= spans.length
     requires low_index <= high_index
-    terminates?
+    requires remaining == high_index - low_index
+    terminates by remaining
 {
     match low_index == high_index {
         true -> low_index,
         false -> {
             let span: u64 = high_index - low_index;
-            let mid_index: u64 = low_index + (span / 2u64);
+            let half: u64 = span / 2u64;
+            let mid_index: u64 = low_index + half;
             match spans[mid_index].base_address <= target_address {
-                true -> find_cabi_span_upper_bound_loop(spans, mid_index + 1u64, high_index, target_address),
-                false -> find_cabi_span_upper_bound_loop(spans, low_index, mid_index, target_address)
+                true -> {
+                    let next_low: u64 = mid_index + 1u64;
+                    let next_rem: u64 = high_index - next_low;
+                    match next_rem < remaining {
+                        true -> find_cabi_span_upper_bound_loop(spans, next_low, high_index, next_rem, target_address),
+                        false -> low_index
+                    }
+                },
+                false -> {
+                    let next_rem: u64 = mid_index - low_index;
+                    match next_rem < remaining {
+                        true -> find_cabi_span_upper_bound_loop(spans, low_index, mid_index, next_rem, target_address),
+                        false -> low_index
+                    }
+                }
             }
         }
     }
@@ -353,13 +355,11 @@ public machine find_cabi_span_for_range(
     span_count: u64,
     address: u64,
     byte_length: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match span_count > spans.length || byte_length >(18446744073709551615u64 - address) {
         true -> CABI_SPAN_NOT_FOUND,
         false -> {
-            let upper_index: u64 = find_cabi_span_upper_bound_loop(spans, 0u64, span_count, address);
+            let upper_index: u64 = find_cabi_span_upper_bound_loop(spans, 0u64, span_count, span_count, address);
             match upper_index == 0u64 || upper_index > span_count {
                 true -> CABI_SPAN_NOT_FOUND,
                 false -> {
@@ -384,9 +384,7 @@ public machine decide_wasm_atomic_wait(
     current_word: u64,
     expected_word: u64,
     timeout_nanoseconds: i64
-) -> i32
-    terminates?
-{
+) -> i32 {
     match current_word != expected_word {
         true -> WASM_WAIT_NOT_EQUAL,
         false ->
@@ -399,9 +397,7 @@ public machine decide_wasm_atomic_wait(
 
 public machine map_linux_errno_to_wasi(
     raw_errno: i64
-) -> i32
-    terminates?
-{
+) -> i32 {
     let absolute_code: u64 = match raw_errno < 0i64 {
         true ->
             match raw_errno == -9223372036854775807i64 - 1i64 {

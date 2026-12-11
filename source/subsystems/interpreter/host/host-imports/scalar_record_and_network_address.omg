@@ -76,9 +76,7 @@ public machine classify_c_word_scalar(
     has_known_width: bool,
     bit_width: u16,
     is_address: bool
-) -> u8
-    terminates?
-{
+) -> u8 {
     match scalar_kind == SCALAR_KIND_INTEGER {
         true ->
             match has_known_width && bit_width == 64u16 && !is_address {
@@ -97,9 +95,7 @@ public machine has_c_scalar_storage(
     storage_spec: AuthoredFieldStorageSpec,
     expected_byte_offset: u64,
     expected_scalar_tag: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     match storage_spec.storage_form == STORAGE_FORM_NONE {
         true -> true,
         false ->
@@ -120,7 +116,7 @@ machine validate_c_word_fields_loop(
     field_index: u64
 ) -> bool
     requires field_index <= field_geometries.length
-    terminates?
+    terminates by field_geometries.length - field_index
 {
     match field_index < field_geometries.length {
         true -> {
@@ -146,9 +142,7 @@ public machine validate_c_word_record_geometry(
     field_geometries: @[NativeWordFieldGeometry],
     record_byte_size: u64,
     record_alignment: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     match field_geometries.length <= 8191u64 && record_alignment == 8u16 {
         true ->
             match record_byte_size == field_geometries.length * 8u64 {
@@ -169,9 +163,7 @@ public machine validate_strtol_reference_output(
     referent_is_integer: bool,
     referent_bit_width: u16,
     referent_is_address: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     let input_valid: bool = input_access == ACCESS_SHARED_BORROW || input_access == ACCESS_MUTABLE_BORROW;
     let output_valid: bool = output_access == ACCESS_MUTABLE_BORROW;
     let endpoint_access_admitted: bool = endpoint_access == ACCESS_SHARED_BORROW || endpoint_access == ACCESS_MUTABLE_BORROW || endpoint_access == ACCESS_WRITE_ONLY_BORROW;
@@ -190,7 +182,6 @@ public machine mint_opaque_address_occurrence(
 ) -> MintOccurrenceResult
     requires active_length <= slots.length
     ensures result.next_length <= slots.length
-    terminates?
 {
     match active_length < slots.length && active_length < MAX_U64_VALUE {
         true -> {
@@ -217,9 +208,7 @@ public machine mint_opaque_address_occurrence(
 
 public machine decode_opaque_address_ordinal(
     opaque_identity: u64
-) -> OrdinalDecodeResult
-    terminates?
-{
+) -> OrdinalDecodeResult {
     match opaque_identity == 0u64 {
         true -> OrdinalDecodeResult { is_valid: false, ordinal: 0u64 },
         false -> OrdinalDecodeResult { is_valid: true, ordinal: MAX_U64_VALUE - opaque_identity }
@@ -234,7 +223,6 @@ public machine resolve_opaque_address_occurrence(
     expected_multiplicity: u8
 ) -> AddressLookupResult
     requires active_length <= slots.length
-    terminates?
 {
     let decoded: OrdinalDecodeResult = decode_opaque_address_ordinal(opaque_identity);
     match decoded.is_valid && decoded.ordinal < active_length {

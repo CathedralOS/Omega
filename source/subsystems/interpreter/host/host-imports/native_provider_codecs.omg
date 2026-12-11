@@ -40,7 +40,7 @@ machine verify_sorted_intervals_loop(
 ) -> u8
     requires interval_count <= sorted_intervals.length
     requires interval_index <= interval_count
-    terminates?
+    terminates by interval_count - interval_index
 {
     match interval_index < interval_count {
         false -> INTERVAL_STATUS_OK,
@@ -78,7 +78,6 @@ public machine verify_sorted_storage_intervals_disjoint(
     layout_byte_size: u64
 ) -> u8
     requires interval_count <= sorted_intervals.length
-    terminates?
 {
     match layout_byte_size == 0u64 {
         true -> INTERVAL_STATUS_INVALID_OR_OUT_OF_BOUNDS,
@@ -111,7 +110,7 @@ machine verify_placements_strictly_sorted_loop(
 ) -> bool
     requires last_pair_index < placements.length
     requires placement_index <= last_pair_index
-    terminates?
+    terminates by last_pair_index - placement_index
 {
     match placement_index < last_pair_index {
         false -> true,
@@ -129,12 +128,14 @@ machine binary_search_placement_loop(
     sorted_placements: @[FieldPlacementEntry],
     target_path_key: u64,
     low_index: u64,
-    high_index: u64
+    high_index: u64,
+    remaining: u64
 ) -> PlacementLookup
     requires high_index <= sorted_placements.length
     requires low_index <= high_index
+    requires remaining == high_index - low_index
     ensures !result.found || result.placement_index < high_index
-    terminates?
+    terminates by remaining
 {
     match low_index < high_index {
         false -> PlacementLookup { found: false, placement_index: 0u64 },
@@ -146,8 +147,21 @@ machine binary_search_placement_loop(
                 true -> PlacementLookup { found: true, placement_index: middle_index },
                 false ->
                     match middle_key < target_path_key {
-                        true -> binary_search_placement_loop(sorted_placements, target_path_key, middle_index + 1u64, high_index),
-                        false -> binary_search_placement_loop(sorted_placements, target_path_key, low_index, middle_index)
+                        true -> {
+                            let next_low: u64 = middle_index + 1u64;
+                            let next_rem: u64 = high_index - next_low;
+                            match next_rem < remaining {
+                                true -> binary_search_placement_loop(sorted_placements, target_path_key, next_low, high_index, next_rem),
+                                false -> PlacementLookup { found: false, placement_index: 0u64 }
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = middle_index - low_index;
+                            match next_rem < remaining {
+                                true -> binary_search_placement_loop(sorted_placements, target_path_key, low_index, middle_index, next_rem),
+                                false -> PlacementLookup { found: false, placement_index: 0u64 }
+                            }
+                        }
                     }
             }
         }
@@ -164,13 +178,13 @@ machine match_semantic_requests_loop(
     requires request_count <= requests.length
     requires request_index <= request_count
     requires placement_count <= sorted_placements.length
-    terminates?
+    terminates by request_count - request_index
 {
     match request_index < request_count {
         false -> PLACEMENT_MATCH_OK,
         true -> {
             let request: SemanticFieldRequest = requests[request_index];
-            let lookup: PlacementLookup = binary_search_placement_loop(sorted_placements, request.canonical_path_key, 0u64, placement_count);
+            let lookup: PlacementLookup = binary_search_placement_loop(sorted_placements, request.canonical_path_key, 0u64, placement_count, placement_count);
             match lookup.found {
                 false -> PLACEMENT_MATCH_MISSING_PATH,
                 true ->
@@ -191,7 +205,6 @@ public machine match_sorted_field_placements(
 ) -> u8
     requires request_count <= requests.length
     requires placement_count <= sorted_placements.length
-    terminates?
 {
     match request_count != placement_count {
         true -> PLACEMENT_MATCH_COUNT_MISMATCH,
@@ -223,7 +236,7 @@ machine verify_service_owners_match_loop(
 ) -> u8
     requires member_count <= reached_members.length
     requires member_index <= member_count
-    terminates?
+    terminates by member_count - member_index
 {
     match member_index < member_count {
         false -> SERVICE_REACH_OK,
@@ -246,7 +259,6 @@ public machine validate_native_service_reach(
     reached_member_count: u64
 ) -> u8
     requires reached_member_count <= reached_closure_members.length
-    terminates?
 {
     match additional_service_count == 0u64 {
         true -> SERVICE_REACH_OK,

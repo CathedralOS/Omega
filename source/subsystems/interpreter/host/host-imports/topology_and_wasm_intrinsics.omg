@@ -36,7 +36,6 @@ public machine evaluate_darwin_sysconf(
     logical_cpu_count: i64
 ) -> i64
     requires logical_cpu_count >= 1i64
-    terminates?
 {
     match sysconf_name == DARWIN_SC_NPROCESSORS_ONLN {
         true -> logical_cpu_count,
@@ -49,7 +48,6 @@ public machine evaluate_linux_sysconf(
     logical_cpu_count: i64
 ) -> i64
     requires logical_cpu_count >= 1i64
-    terminates?
 {
     match sysconf_name == LINUX_SC_NPROCESSORS_ONLN {
         true -> logical_cpu_count,
@@ -72,9 +70,7 @@ public machine evaluate_linux_sysconf(
 public machine validate_darwin_qos_class_self(
     qos_class: u64,
     relative_priority: i64
-) -> i32
-    terminates?
-{
+) -> i32 {
     let class_valid: bool = qos_class == QOS_CLASS_USER_INTERACTIVE || qos_class == QOS_CLASS_USER_INITIATED || qos_class == QOS_CLASS_DEFAULT
         || qos_class == QOS_CLASS_UTILITY || qos_class == QOS_CLASS_BACKGROUND || qos_class == QOS_CLASS_UNSPECIFIED;
     let priority_valid: bool = relative_priority >= -15i64 && relative_priority <= 0i64;
@@ -88,9 +84,7 @@ public machine validate_sysctl_read_only_request(
     new_pointer_address: u64,
     new_byte_length: u64,
     output_capacity_bytes: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     new_pointer_address == 0u64 && new_byte_length == 0u64 && output_capacity_bytes >= 8u64
 }
 
@@ -101,7 +95,7 @@ machine zero_bytes_loop(
 )
     requires end_offset <= buffer.length
     requires byte_index <= end_offset
-    terminates?
+    terminates by end_offset - byte_index
 {
     match byte_index < end_offset {
         true -> {
@@ -116,9 +110,7 @@ machine zero_bytes_loop(
 public machine encode_windows_system_info(
     output_buffer: @mutable [u8],
     logical_cpu_count: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     match output_buffer.length >= 48u64 {
         true -> {
             zero_bytes_loop(output_buffer, 48u64, 0u64);
@@ -140,9 +132,7 @@ public machine evaluate_wasm_atomic_wait(
     current_word: u64,
     expected_word: u64,
     timeout_nanoseconds: i64
-) -> WasmAtomicWaitDecision
-    terminates?
-{
+) -> WasmAtomicWaitDecision {
     match current_word != expected_word {
         true -> WasmAtomicWaitDecision {
                 outcome: WASM_WAIT_OUTCOME_NOT_EQUAL,

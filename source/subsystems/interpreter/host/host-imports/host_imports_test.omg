@@ -16,8 +16,7 @@ use wasi_preview2_codecs.omg as wp2;
 
 public trait InterpreterHostImportsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -38,7 +37,6 @@ machine require_true(
 public machine test_native_word_envelope_and_scalar_extents()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // Record 0 -> Field 0 (offset 0) -> Integer 1 (4 bytes, align 4).
     let shapes: [|nio|::BoundaryShapeNode; 3] = [
@@ -105,7 +103,6 @@ public machine test_native_word_envelope_and_scalar_extents()
 public machine test_c_string_length_descriptor_mode_and_buffered_streams()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     let cells: [|nio|::SortedByteCell; 4] = [
         |nio|::SortedByteCell {
@@ -152,7 +149,6 @@ public machine test_c_string_length_descriptor_mode_and_buffered_streams()
 public machine test_native_provider_interval_sweep_placements_and_service_reach()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     let disjoint_intervals: [|npc|::StorageByteInterval; 3] = [
         |npc|::StorageByteInterval { start_offset: 0u64, byte_length: 4u64 },
@@ -237,7 +233,6 @@ public machine test_native_provider_interval_sweep_placements_and_service_reach(
 public machine test_native_provider_record_shapes_leases_and_repetition_offsets()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // Sorted public child intervals: zero-sized children allowed, overlaps rejected.
     let valid_children: [|nps|::PublicChildInterval; 3] = [
@@ -370,7 +365,6 @@ public machine test_native_provider_record_shapes_leases_and_repetition_offsets(
 public machine test_clock_environment_and_wasm_host_runtime()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Clock selector namespaces and snapshot reading/wait ceilings.
     require_true(|cwh|::clock_selector_is_valid(|cwh|::CLOCK_NAMESPACE_DARWIN, 6u64));
@@ -432,7 +426,6 @@ public machine test_clock_environment_and_wasm_host_runtime()
 public machine test_program_launch_headers_paths_timeouts_and_staging()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Executable image headers: ELF, Mach-O, and PE (x64 exe vs DLL rejection).
     let elf_header: [u8; 4] = [127u8, 69u8, 76u8, 70u8];
@@ -509,7 +502,6 @@ public machine test_program_launch_headers_paths_timeouts_and_staging()
 public machine test_descriptor_io_and_process_cmdline_encoding()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Descriptor transfer count ceilings & input error errno policy.
     require_true(|dip|::validate_descriptor_transfer_count(|dip|::DESCRIPTOR_ABI_LINUX_KERNEL, |dip|::LINUX_VFS_MAX_TRANSFER_BYTES));
@@ -559,7 +551,6 @@ public machine test_descriptor_io_and_process_cmdline_encoding()
 public machine test_filesystem_guest_descriptors_and_windows_stdio()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Guest descriptor table: POSIX lowest-FD reuse, uncertain tombstones, standard stream guard, AT_FDCWD.
     mutable slots: [|fsio|::GuestDescriptorSlot; 4] = [
@@ -668,7 +659,6 @@ public machine test_filesystem_guest_descriptors_and_windows_stdio()
 public machine test_scalar_record_strtol_and_opaque_network_addresses()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. C 64-bit word-record scalar classification & authored storage checks.
     require_true(|srna|::classify_c_word_scalar(|srna|::SCALAR_KIND_INTEGER, true, 64u16, false) == |srna|::WORD_CLASS_INTEGER);
@@ -863,7 +853,6 @@ public machine test_scalar_record_strtol_and_opaque_network_addresses()
 public machine test_windows_network_and_gui_contracts()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     let ws2: [u8; 10] = [
         119u8,
@@ -969,7 +958,6 @@ public machine test_windows_network_and_gui_contracts()
 public machine test_topology_queries_and_wasm_atomic_wait()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Darwin & Linux sysconf queries.
     require_true(|twi|::evaluate_darwin_sysconf(|twi|::DARWIN_SC_NPROCESSORS_ONLN, 12i64) == 12i64);
@@ -1011,7 +999,6 @@ public machine test_topology_queries_and_wasm_atomic_wait()
 public machine test_windows_filesystem_handles_and_nt_open_relative()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     mutable slots: [|wfh|::WindowsHandleSlot; 4] = [
         |wfh|::WindowsHandleSlot { state: |wfh|::HANDLE_SLOT_EMPTY, native_handle: 0i64 },
@@ -1065,7 +1052,6 @@ public machine test_windows_filesystem_handles_and_nt_open_relative()
 public machine test_linux_static_elf_stack_and_owned_provider_lookup()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Build and validate a 2-argument Linux static ELF initial stack image:
     //    args = ["prog" (4), "hi" (2)] -> header = 32 bytes, strings = "prog\0hi\0" (8 bytes), total = 40 bytes.
@@ -1125,7 +1111,6 @@ public machine test_linux_static_elf_stack_and_owned_provider_lookup()
 public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Entry schema routing & Linux CLI signature / staging budget checks.
     require_true(|hee|::admit_hosted_entry_schema(|hee|::ENTRY_SCHEMA_LINUX_CLI_APPLICATION, 0u64) == |hee|::ENTRY_STATUS_OK_LINUX_CLI);
@@ -1280,7 +1265,6 @@ public machine test_hosted_entry_ram_recipes_containment_and_cohort_admission()
 public machine test_wasi_filesystem_codecs_and_preview1_packing()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Linux stat -> WASI filestat translation & 64-byte wire encoding.
     mutable linux_stat: [u8; 144];
@@ -1361,7 +1345,6 @@ public machine test_wasi_filesystem_codecs_and_preview1_packing()
 public machine test_wasi_preview2_codecs_and_cabi_packing()
     satisfies InterpreterHostImportsTests::run
     crashes? Trap
-    terminates?
 {
     // 1. Errno & filetype mapping.
     require_true(|wp2|::translate_wasi_errno_to_preview2(|wp2|::WASI_EACCES) == 0u32);

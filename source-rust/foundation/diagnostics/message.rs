@@ -61,8 +61,9 @@ where
     T: 'item,
     R: Borrow<str>,
 {
-    let mut joined_text = String::new();
-    for (item_index, item) in items.into_iter().enumerate() {
+    let items = items.into_iter();
+    let mut joined_text = String::with_capacity(items.size_hint().0.saturating_mul(8));
+    for (item_index, item) in items.enumerate() {
         if item_index > 0 {
             joined_text.push_str(separator);
         }
@@ -90,8 +91,11 @@ where
     I: IntoIterator<Item = &'item T>,
     T: 'item,
 {
-    let mut bracketed_names = String::from("[");
-    for (item_index, item) in items.into_iter().enumerate() {
+    let items = items.into_iter();
+    let mut bracketed_names =
+        String::with_capacity(items.size_hint().0.saturating_mul(8).saturating_add(2));
+    bracketed_names.push('[');
+    for (item_index, item) in items.enumerate() {
         if item_index > 0 {
             bracketed_names.push_str(", ");
         }
