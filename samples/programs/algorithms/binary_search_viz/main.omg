@@ -63,10 +63,11 @@ machine main(main: @mutable Main) terminates? blocks? reaches |process_exit|::Pr
         transition main.lo <= main.hi { true -> blocks? mid_calc(main), _ -> not_found(main) }
     }
     machine mid_calc(main: @mutable Main) terminates? blocks? {
-        // The min/max clamps are the identity for the search's real values
-        // (lo in [0,31], hi in [-1,30] whenever this state runs) while giving
-        // the fold provable bounds, so the midpoint math is Exact -- no domain.
-        main.mid = (|math|::min_i32(|math|::max_i32(main.lo, 0), 31) + |math|::min_i32(|math|::max_i32(main.hi, 0 - 1), 30)) / 2;
+        // Each clamp preserves the search endpoint and publishes its range
+        // before the Exact midpoint arithmetic.
+        let lower: i32 = |math|::clamp_i32(main.lo, 0, 31);
+        let upper: i32 = |math|::clamp_i32(main.hi, 0 - 1, 30);
+        main.mid = (lower + upper) / 2;
         transition main.mid >= 0 && main.mid < 31 { true -> blocks? render_init(main), _ -> bad(main) }
     }
 
