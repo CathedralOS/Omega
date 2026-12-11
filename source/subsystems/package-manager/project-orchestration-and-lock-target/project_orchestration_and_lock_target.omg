@@ -1,0 +1,547 @@
+/*
+Project Build product selection/gating and `PackageLock` / `PackageLockTarget`
+structural validation.
+
+1:1 port of:
+  - `project/project.rs` (`PackageReviewBuilds::product` unique settled-build lookup,
+    `open_products_with` root declaration/open-purpose gating, canonical target
+    dedup, and shared-product fast-path eligibility)
+  - `lockfile/lockfile.rs` (`PackageLockTarget::validate` catalog/occurrence/
+    semantic-binding/profile/decision invariants and `PackageLock::validate`
+    ordering, graph-agreement, and overflow-checked limit bounds)
+
+Zero `terminates?`: every traversal and binary search uses a proved
+`terminates by` bound.
+*/
+public const PURPOSE_PRODUCT: u8 = 0;
+public const PURPOSE_BUILD: u8 = 1;
+
+// Unique settled build match status (`project.rs::PackageReviewBuilds::product`)
+public const BUILD_MATCH_OK: u8 = 0;
+public const BUILD_MATCH_NONE: u8 = 1;
+public const BUILD_MATCH_MULTIPLE: u8 = 2;
+
+// Open purpose & declaration kinds (`project.rs::open_products_with`)
+public const OPEN_PRODUCT: u8 = 0;
+public const OPEN_CHECK: u8 = 1;
+public const OPEN_MEMBER: u8 = 2;
+
+public const DECL_NONE: u8 = 0;
+public const DECL_WORKSPACE: u8 = 1;
+public const DECL_PACKAGE: u8 = 2;
+public const DECL_APPLICATION: u8 = 3;
+public const DECL_SHARED_LIBRARY: u8 = 4;
+
+public const ROOT_DECL_OK_PRODUCT: u8 = 0;
+public const ROOT_DECL_OK_CATALOG: u8 = 1;
+public const ROOT_DECL_ERR_MEMBER_CATALOG: u8 = 2;
+public const ROOT_DECL_ERR_PRODUCT_CATALOG: u8 = 3;
+public const ROOT_DECL_ERR_MEMBER_ANONYMOUS: u8 = 4;
+
+// Lock validation error codes (`lockfile.rs::PackageLockError`)
+public const LOCK_OK: u8 = 0;
+public const LOCK_ERR_WORKSPACE_ROOT_INPUT: u8 = 1;
+public const LOCK_ERR_MULTIPLE_BUILD_ENTRIES: u8 = 2;
+public const LOCK_ERR_OCCURRENCE_COVERAGE: u8 = 3;
+public const LOCK_ERR_SOURCE_COVERAGE: u8 = 4;
+public const LOCK_ERR_EXECUTION_PROFILE_MISMATCH: u8 = 5;
+public const LOCK_ERR_TARGET_MISMATCH: u8 = 6;
+public const LOCK_ERR_DECISION_SOURCE_MISMATCH: u8 = 7;
+public const LOCK_ERR_EMPTY_TARGETS: u8 = 8;
+public const LOCK_ERR_COUNT_LIMIT_EXCEEDED: u8 = 9;
+public const LOCK_ERR_TARGET_ORDER: u8 = 10;
+public const LOCK_ERR_SOURCE_GRAPH_MISMATCH: u8 = 11;
+
+public data SettledBuildTag [copy] {
+    root_id: u64;
+    source_inputs_id: u64;
+}
+
+public data BuildMatchResult [copy] {
+    status: u8;
+    index: u64;
+}
+
+public data CatalogDependencyTag [copy] {
+    is_member: bool;
+    has_preparation: bool;
+}
+
+public data RosterOccurrence [copy] {
+    package_id: u64;
+    purpose: u8;
+}
+
+public data LockOccurrenceRow [copy] {
+    package_id: u64;
+    purpose: u8;
+    target_id: u64;
+    has_exec_profile: bool;
+    exec_profile_id: u64;
+    semantic_binding_pkg_id: u64;
+    has_semantic_binding: bool;
+}
+
+public data LockTargetSummary [copy] {
+    target_id: u64;
+    source_graph_id: u64;
+    package_count: u64;
+    authored_and_dep_requests: u64;
+    decision_count: u64;
+}
+
+public data LockLimits [copy] {
+    max_targets: u64;
+    max_packages: u64;
+    max_requests: u64;
+    max_decisions: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+// =========================================================================
+// 1. Project orchestration checks (`project/project.rs`)
+// =========================================================================
+
+machine find_unique_build_loop(
+    builds: @[SettledBuildTag],
+    root_id: u64,
+    source_inputs_id: u64,
+    idx: u64,
+    found_count: u64,
+    found_idx: u64
+) -> BuildMatchResult
+    requires idx <= builds.length, found_count <= 2
+    terminates by builds.length - idx
+{
+    transition idx < builds.length {
+        true -> {
+            let b: SettledBuildTag = builds[idx];
+            match b.root_id == root_id && b.source_inputs_id == source_inputs_id {
+                true ->
+                    match found_count == 0 {
+                        true -> find_unique_build_loop(builds, root_id, source_inputs_id, idx + 1, 1, idx),
+                        false -> BuildMatchResult { status: BUILD_MATCH_MULTIPLE, index: 0 }
+                    },
+                false -> find_unique_build_loop(builds, root_id, source_inputs_id, idx + 1, found_count, found_idx)
+            }
+        },
+        false ->
+            match found_count == 1 {
+                true -> BuildMatchResult { status: BUILD_MATCH_OK, index: found_idx },
+                false -> BuildMatchResult { status: BUILD_MATCH_NONE, index: 0 }
+            }
+    }
+}
+
+public machine find_unique_settled_build(
+    builds: @[SettledBuildTag],
+    root_id: u64,
+    source_inputs_id: u64
+) -> BuildMatchResult {
+    find_unique_build_loop(builds, root_id, source_inputs_id, 0, 0, 0)
+}
+
+public machine admit_root_declaration_kind(
+    open_purpose: u8,
+    decl_kind: u8
+) -> u8 {
+    match decl_kind == DECL_WORKSPACE {
+        true ->
+            match open_purpose == OPEN_CHECK {
+                true -> ROOT_DECL_OK_CATALOG,
+                false ->
+                    match open_purpose == OPEN_MEMBER {
+                        true -> ROOT_DECL_ERR_MEMBER_CATALOG,
+                        false -> ROOT_DECL_ERR_PRODUCT_CATALOG
+                    }
+            },
+        false ->
+            match decl_kind == DECL_NONE && open_purpose == OPEN_MEMBER {
+                true -> ROOT_DECL_ERR_MEMBER_ANONYMOUS,
+                false -> ROOT_DECL_OK_PRODUCT
+            }
+    }
+}
+
+public machine can_open_shared_product(
+    has_dep_validation: bool,
+    required_dep_instances_len: u64,
+    all_decisions_none: bool
+) -> bool {
+    !has_dep_validation && required_dep_instances_len == 0 && all_decisions_none
+}
+
+machine insert_sorted_unique_u64_shift(
+    out: @mutable [u64],
+    val: u64,
+    idx: u64
+) -> u64
+    requires idx < out.length
+    terminates by idx
+{
+    transition idx > 0 {
+        true -> {
+            let prev: u64 = out[idx - 1];
+            match prev > val {
+                true -> {
+                    out[idx] = prev;
+                    insert_sorted_unique_u64_shift(out, val, idx - 1)
+                },
+                false -> {
+                    out[idx] = val;
+                    idx
+                }
+            }
+        },
+        false -> {
+            out[0] = val;
+            0
+        }
+    }
+}
+
+machine u64_bsearch(
+    sorted: @[u64],
+    len: u64,
+    target: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> LookupResult
+    requires len <= sorted.length, hi <= len, lo <= hi
+    terminates by rem
+{
+    transition lo < hi && rem > 0 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition lo <= mid && mid < hi {
+                true -> {
+                    let v: u64 = sorted[mid];
+                    match v == target {
+                        true -> LookupResult { found: true, index: mid },
+                        false ->
+                            match v < target {
+                                true -> u64_bsearch(sorted, len, target, mid + 1, hi, rem - 1),
+                                false -> u64_bsearch(sorted, len, target, lo, mid, rem - 1)
+                            }
+                    }
+                },
+                false -> LookupResult { found: false, index: 0 }
+            }
+        },
+        false -> LookupResult { found: false, index: 0 }
+    }
+}
+
+machine canonicalize_targets_loop(
+    profiles: @[u64],
+    idx: u64,
+    out: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= profiles.length, out_len <= out.length
+    ensures result <= out.length
+    terminates by profiles.length - idx
+{
+    transition idx < profiles.length {
+        true -> {
+            let p: u64 = profiles[idx];
+            let lk: LookupResult = u64_bsearch(out, out_len, p, 0, out_len, out_len);
+            match lk.found {
+                true -> canonicalize_targets_loop(profiles, idx + 1, out, out_len),
+                false -> {
+                    transition out_len < out.length {
+                        true -> {
+                            let _pos: u64 = insert_sorted_unique_u64_shift(out, p, out_len);
+                            canonicalize_targets_loop(profiles, idx + 1, out, out_len + 1)
+                        },
+                        false -> out_len
+                    }
+                }
+            }
+        },
+        false -> out_len
+    }
+}
+
+public machine canonicalize_target_profiles(
+    profiles: @[u64],
+    out: @mutable [u64]
+) -> u64 {
+    transition profiles.length == 0 {
+        true -> 0,
+        false -> {
+            transition profiles.length == 1 {
+                true -> {
+                    transition out.length >= 1 {
+                        true -> {
+                            out[0] = profiles[0];
+                            1
+                        },
+                        false -> 0
+                    }
+                },
+                false -> canonicalize_targets_loop(profiles, 0, out, 0)
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. `PackageLockTarget::validate` & `PackageLock::validate` (`lockfile.rs`)
+// =========================================================================
+
+machine validate_catalogs_loop(
+    catalogs: @[CatalogDependencyTag],
+    idx: u64,
+    has_prep: bool
+) -> u8
+    requires idx <= catalogs.length
+    terminates by catalogs.length - idx
+{
+    transition idx < catalogs.length {
+        true -> {
+            let c: CatalogDependencyTag = catalogs[idx];
+            match !c.is_member {
+                true -> LOCK_ERR_WORKSPACE_ROOT_INPUT,
+                false -> validate_catalogs_loop(catalogs, idx + 1, has_prep || c.has_preparation)
+            }
+        },
+        false ->
+            match has_prep {
+                true -> LOCK_ERR_MULTIPLE_BUILD_ENTRIES,
+                false -> LOCK_OK
+            }
+    }
+}
+
+machine validate_occurrences_loop(
+    roster: @[RosterOccurrence],
+    occurrences: @[LockOccurrenceRow],
+    sorted_source_ids: @[u64],
+    target_profile: u64,
+    expected_has_exec: bool,
+    expected_exec_profile: u64,
+    idx: u64
+) -> u8
+    requires roster.length == occurrences.length, idx <= roster.length
+    terminates by roster.length - idx
+{
+    transition idx < roster.length {
+        true -> {
+            let r: RosterOccurrence = roster[idx];
+            let o: LockOccurrenceRow = occurrences[idx];
+            match o.package_id != r.package_id || o.purpose != r.purpose {
+                true -> LOCK_ERR_OCCURRENCE_COVERAGE,
+                false -> {
+                    let binding_ok: bool = match o.has_semantic_binding {
+                        true ->
+                            u64_bsearch(
+                                sorted_source_ids,
+                                sorted_source_ids.length,
+                                o.semantic_binding_pkg_id,
+                                0,
+                                sorted_source_ids.length,
+                                sorted_source_ids.length
+                            ).found,
+                        false -> true
+                    };
+                    match !binding_ok {
+                        true -> LOCK_ERR_SOURCE_COVERAGE,
+                        false -> {
+                            let exec_ok: bool = o.has_exec_profile == expected_has_exec && (!expected_has_exec || o.exec_profile_id == expected_exec_profile);
+                            match !exec_ok {
+                                true -> LOCK_ERR_EXECUTION_PROFILE_MISMATCH,
+                                false ->
+                                    match r.purpose == PURPOSE_PRODUCT && o.target_id != target_profile {
+                                        true -> LOCK_ERR_TARGET_MISMATCH,
+                                        false ->
+                                            validate_occurrences_loop(
+                                                roster,
+                                                occurrences,
+                                                sorted_source_ids,
+                                                target_profile,
+                                                expected_has_exec,
+                                                expected_exec_profile,
+                                                idx + 1
+                                            )
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        false -> LOCK_OK
+    }
+}
+
+public machine validate_lock_target(
+    catalogs: @[CatalogDependencyTag],
+    roster: @[RosterOccurrence],
+    occurrences: @[LockOccurrenceRow],
+    sorted_source_ids: @[u64],
+    target_profile: u64,
+    decision_subject_fingerprint: u64,
+    source_fingerprint: u64
+) -> u8 {
+    let cat_status: u8 = validate_catalogs_loop(catalogs, 0, false);
+    match cat_status != LOCK_OK {
+        true -> cat_status,
+        false -> {
+            transition occurrences.length != roster.length {
+                true -> LOCK_ERR_OCCURRENCE_COVERAGE,
+                false -> {
+                    transition occurrences.length == 0 {
+                        true ->
+                            match decision_subject_fingerprint != source_fingerprint {
+                                true -> LOCK_ERR_DECISION_SOURCE_MISMATCH,
+                                false -> LOCK_OK
+                            },
+                        false -> {
+                            let first: LockOccurrenceRow = occurrences[0];
+                            let occ_status: u8 = validate_occurrences_loop(
+                                roster,
+                                occurrences,
+                                sorted_source_ids,
+                                target_profile,
+                                first.has_exec_profile,
+                                first.exec_profile_id,
+                                0
+                            );
+                            match occ_status != LOCK_OK {
+                                true -> occ_status,
+                                false ->
+                                    match decision_subject_fingerprint != source_fingerprint {
+                                        true -> LOCK_ERR_DECISION_SOURCE_MISMATCH,
+                                        false -> LOCK_OK
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine is_target_order_bad(
+    targets: @[LockTargetSummary],
+    idx: u64,
+    cur_id: u64
+) -> bool
+    requires idx < targets.length
+{
+    transition idx > 0 {
+        true -> {
+            targets[idx - 1].target_id >= cur_id
+        },
+        false -> false
+    }
+}
+
+machine validate_lock_targets_loop(
+    targets: @[LockTargetSummary],
+    limits: LockLimits,
+    first_graph_id: u64,
+    per_target_requests: u64,
+    idx: u64,
+    acc_pkgs: u64,
+    acc_reqs: u64,
+    acc_decs: u64
+) -> u8
+    requires idx <= targets.length, acc_pkgs <= limits.max_packages, acc_reqs <= limits.max_requests, acc_decs <= limits.max_decisions
+    terminates by targets.length - idx
+{
+    transition idx < targets.length {
+        true -> {
+            let t: LockTargetSummary = targets[idx];
+            match is_target_order_bad(targets, idx, t.target_id) {
+                true -> LOCK_ERR_TARGET_ORDER,
+                false ->
+                    match idx > 0 && t.source_graph_id != first_graph_id {
+                        true -> LOCK_ERR_SOURCE_GRAPH_MISMATCH,
+                        false -> {
+                            transition t.package_count <= limits.max_packages - acc_pkgs && per_target_requests <= limits.max_requests - acc_reqs
+                                    && t.decision_count <= limits.max_decisions - acc_decs {
+                                true ->
+                                    validate_lock_targets_loop(
+                                        targets,
+                                        limits,
+                                        first_graph_id,
+                                        per_target_requests,
+                                        idx + 1,
+                                        acc_pkgs + t.package_count,
+                                        acc_reqs + per_target_requests,
+                                        acc_decs + t.decision_count
+                                    ),
+                                false -> LOCK_ERR_COUNT_LIMIT_EXCEEDED
+                            }
+                        }
+                    }
+            }
+        },
+        false -> LOCK_OK
+    }
+}
+
+public machine validate_package_lock(
+    targets: @[LockTargetSummary],
+    limits: LockLimits
+) -> u8 {
+    transition targets.length == 0 {
+        true -> LOCK_ERR_EMPTY_TARGETS,
+        false -> {
+            transition targets.length > limits.max_targets {
+                true -> LOCK_ERR_COUNT_LIMIT_EXCEEDED,
+                false -> {
+                    let first: LockTargetSummary = targets[0];
+                    validate_lock_targets_loop(targets, limits, first.source_graph_id, first.authored_and_dep_requests, 0, 0, 0, 0)
+                }
+            }
+        }
+    }
+}
+
+machine find_lock_target_bsearch(
+    targets: @[LockTargetSummary],
+    target_id: u64,
+    lo: u64,
+    hi: u64,
+    rem: u64
+) -> LookupResult
+    requires hi <= targets.length, lo <= hi
+    terminates by rem
+{
+    transition lo < hi && rem > 0 {
+        true -> {
+            let mid: u64 = lo + (hi - lo) / 2;
+            transition lo <= mid && mid < hi {
+                true -> {
+                    let v: u64 = targets[mid].target_id;
+                    match v == target_id {
+                        true -> LookupResult { found: true, index: mid },
+                        false ->
+                            match v < target_id {
+                                true -> find_lock_target_bsearch(targets, target_id, mid + 1, hi, rem - 1),
+                                false -> find_lock_target_bsearch(targets, target_id, lo, mid, rem - 1)
+                            }
+                    }
+                },
+                false -> LookupResult { found: false, index: 0 }
+            }
+        },
+        false -> LookupResult { found: false, index: 0 }
+    }
+}
+
+public machine find_lock_target(
+    targets: @[LockTargetSummary],
+    target_id: u64
+) -> LookupResult {
+    find_lock_target_bsearch(targets, target_id, 0, targets.length, targets.length)
+}

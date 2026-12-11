@@ -1,0 +1,8 @@
+use project_orchestration_and_lock_target_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "pm_project_orchestration_and_lock_target" };
+    _ = builder.tests.group::<|test|::ProjectOrchestrationAndLockTargetTests::run, |test|::with_bufs>();
+}
