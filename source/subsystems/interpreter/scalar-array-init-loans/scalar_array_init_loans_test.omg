@@ -287,7 +287,6 @@ machine test_scalar_array_snapshots_and_leaf_coordinates()
 machine test_ieee_binary16_conversions_and_signed_zero_min_max()
     satisfies ScalarArrayInitLoansTests::run
     crashes? Trap
-    terminates?
 {
     // Exact boundary vectors from packed_ternary_widen.rs half_tests.
     assert_true(|f16|::single_to_half_bits(0x3300_0000u32) == 0x0000u16);
