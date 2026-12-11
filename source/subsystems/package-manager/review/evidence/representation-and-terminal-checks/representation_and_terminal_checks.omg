@@ -1,0 +1,746 @@
+// Port of representation policy/target validation and terminal permission checks
+// from `source-rust/subsystems/package-manager/review/evidence/src/record/representation/`
+// and `src/record/package/terminal_permissions.rs`.
+
+public const CHECK_OK: u8 = 0u8;
+public const CHECK_ERR_UNREALIZABLE_HOST_POINTER: u8 = 1u8;
+public const CHECK_ERR_TARGET_COORDINATE_MISMATCH: u8 = 2u8;
+public const CHECK_ERR_UNORDERED_ROWS: u8 = 3u8;
+public const CHECK_ERR_FOREIGN_DECLARATION_OWNER: u8 = 4u8;
+public const CHECK_ERR_OMITTED_OWNED_OPAQUE: u8 = 5u8;
+public const CHECK_ERR_PRODUCER_SURFACE_INCONSISTENT: u8 = 6u8;
+public const CHECK_ERR_SELECTION_INCONSISTENT: u8 = 7u8;
+public const CHECK_ERR_SELECTION_PRODUCER_MISMATCH: u8 = 8u8;
+public const CHECK_ERR_DEMAND_COVERAGE_MISMATCH: u8 = 9u8;
+public const CHECK_ERR_DEMAND_MISSING_SELECTION: u8 = 10u8;
+public const CHECK_ERR_DEMAND_MEANING_MISMATCH: u8 = 11u8;
+public const CHECK_ERR_EMPTY_TERMINAL_PERMISSIONS: u8 = 12u8;
+public const CHECK_ERR_DETACHED_TERMINAL_PERMISSION: u8 = 13u8;
+
+public const PROFILE_CROSS_PLATFORM_CLI: u8 = 0u8;
+public const PROFILE_LOCAL_UNCHECKED: u8 = 1u8;
+public const PROFILE_LINUX_X86_64: u8 = 2u8;
+public const PROFILE_LINUX_AARCH64: u8 = 3u8;
+public const PROFILE_MACOS_AARCH64: u8 = 4u8;
+public const PROFILE_MACOS_X86_64: u8 = 5u8;
+public const PROFILE_WINDOWS_X86_64: u8 = 6u8;
+public const PROFILE_WINDOWS_AARCH64: u8 = 7u8;
+public const PROFILE_WASM32_MODULE: u8 = 8u8;
+public const PROFILE_WASM32_COMPONENT: u8 = 9u8;
+
+public const ARCH_AARCH64: u8 = 0u8;
+public const ARCH_X86_64: u8 = 1u8;
+public const ARCH_WASM32: u8 = 2u8;
+public const ARCH_WASM64: u8 = 3u8;
+
+public const OBJECT_ELF: u8 = 0u8;
+public const OBJECT_MACHO: u8 = 1u8;
+public const OBJECT_COFF: u8 = 2u8;
+public const OBJECT_WASM_MODULE: u8 = 3u8;
+public const OBJECT_WASM_COMPONENT: u8 = 4u8;
+
+public const AUTHORITY_OTHER: u8 = 0u8;
+public const AUTHORITY_HOST_NETWORK_STACK: u8 = 1u8;
+public const AUTHORITY_OFF_MACHINE_NETWORK_TRANSMIT: u8 = 2u8;
+
+const LINEAR_METHOD_LOOKUP_LIMIT: u64 = 16u64;
+
+public data RepresentationTarget [copy] {
+    profile: u8;
+    architecture: u8;
+    object_format: u8;
+    pointer_size: u16;
+    pointer_alignment: u16;
+}
+
+public data RepresentationDeclaration [copy] {
+    owner_package: u64;
+    declaration_identity: u64;
+}
+
+public data ProducerAvailabilityRow [copy] {
+    conformance_identity: u64;
+    conformance_owner: u64;
+    opaque_owner: u64;
+    opaque_identity: u64;
+    carrier_identity: u64;
+    trait_identity: u64;
+    trait_argument_count: u16;
+    lifetime_argument_count: u16;
+    requirement_count: u16;
+    trait_arguments_digest: u64;
+}
+
+public data SelectedAvailabilityRow [copy] {
+    opaque_owner: u64;
+    opaque_identity: u64;
+    carrier_identity: u64;
+    selection_owner: u64;
+    application_declaration: u64;
+    trait_identity: u64;
+    trait_argument_count: u16;
+    lifetime_argument_count: u16;
+    trait_lifetime_argument_count: u16;
+    row_count: u16;
+    trait_arguments_digest: u64;
+    meaning_digest: u64;
+}
+
+public data RepresentationDemandRow [copy] {
+    calling_application_key: u64;
+    calling_target_digest: u64;
+    calling_opaque_use_count: u64;
+    opaque_identity: u64;
+    use_opaque_identity: u64;
+    use_carrier_identity: u64;
+    use_selection_owner: u64;
+    use_application_declaration: u64;
+    use_meaning_digest: u64;
+}
+
+public data OpaqueOccurrenceKey [copy] {
+    role_ordinal: u64;
+    path_digest: u64;
+}
+
+machine is_power_of_two_u16(
+    value: u16
+) -> bool {
+    value > 0u16 && (value & (value - 1u16)) == 0u16
+}
+
+public machine validate_representation_target(
+    target: RepresentationTarget
+) -> u8 {
+    match target.profile == PROFILE_CROSS_PLATFORM_CLI || target.profile == PROFILE_LOCAL_UNCHECKED {
+        true ->
+            match target.pointer_alignment > 0u16 && is_power_of_two_u16(target.pointer_alignment) && target.pointer_size > 0u16 && (target.pointer_size % target.pointer_alignment) == 0u16 {
+                true -> CHECK_OK,
+                _ -> CHECK_ERR_UNREALIZABLE_HOST_POINTER
+            },
+        _ -> check_fixed_profile(target)
+    }
+
+    machine check_fixed_profile(
+        target: RepresentationTarget
+    ) -> u8 {
+        match target.profile {
+            2u8 -> expect_coordinates(target, ARCH_X86_64, OBJECT_ELF, 8u16, 8u16),
+            3u8 -> expect_coordinates(target, ARCH_AARCH64, OBJECT_ELF, 8u16, 8u16),
+            4u8 -> expect_coordinates(target, ARCH_AARCH64, OBJECT_MACHO, 8u16, 8u16),
+            5u8 -> expect_coordinates(target, ARCH_X86_64, OBJECT_MACHO, 8u16, 8u16),
+            6u8 -> expect_coordinates(target, ARCH_X86_64, OBJECT_COFF, 8u16, 8u16),
+            7u8 -> expect_coordinates(target, ARCH_AARCH64, OBJECT_COFF, 8u16, 8u16),
+            8u8 -> expect_coordinates(target, ARCH_WASM32, OBJECT_WASM_MODULE, 4u16, 4u16),
+            9u8 -> expect_coordinates(target, ARCH_WASM32, OBJECT_WASM_COMPONENT, 4u16, 4u16),
+            _ -> CHECK_ERR_TARGET_COORDINATE_MISMATCH
+        }
+    }
+
+    machine expect_coordinates(
+        target: RepresentationTarget,
+        expected_architecture: u8,
+        expected_object_format: u8,
+        expected_pointer_size: u16,
+        expected_pointer_alignment: u16
+    ) -> u8 {
+        match target.architecture == expected_architecture && target.object_format == expected_object_format && target.pointer_size == expected_pointer_size
+                && target.pointer_alignment == expected_pointer_alignment {
+            true -> CHECK_OK,
+            _ -> CHECK_ERR_TARGET_COORDINATE_MISMATCH
+        }
+    }
+}
+
+machine contains_sorted_declaration_identity(
+    declarations: @[RepresentationDeclaration],
+    target_identity: u64
+) -> bool {
+    binary_search(declarations, target_identity, 0u64, declarations.length)
+
+    machine binary_search(
+        declarations: @[RepresentationDeclaration],
+        target_identity: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> bool
+        requires low_index <= declarations.length && remaining_span <= declarations.length - low_index
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= declarations.length - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_identity: u64 = declarations[middle_index].declaration_identity;
+                        match current_identity == target_identity {
+                            true -> true,
+                            _ ->
+                                match current_identity < target_identity {
+                                    true -> binary_search(declarations, target_identity, middle_index + 1u64, tail_span - 1u64),
+                                    _ -> binary_search(declarations, target_identity, low_index, half_span)
+                                }
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine find_producer_by_conformance(
+    producers: @[ProducerAvailabilityRow],
+    conformance_identity: u64
+) -> u64
+    ensures result <= producers.length
+{
+    binary_search(producers, conformance_identity, 0u64, producers.length)
+
+    machine binary_search(
+        producers: @[ProducerAvailabilityRow],
+        conformance_identity: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires low_index <= producers.length && remaining_span <= producers.length - low_index
+        ensures result <= producers.length
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= producers.length - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_identity: u64 = producers[middle_index].conformance_identity;
+                        match current_identity == conformance_identity {
+                            true -> middle_index,
+                            _ ->
+                                match current_identity < conformance_identity {
+                                    true -> binary_search(producers, conformance_identity, middle_index + 1u64, tail_span - 1u64),
+                                    _ -> binary_search(producers, conformance_identity, low_index, half_span)
+                                }
+                        }
+                    },
+                    _ -> producers.length
+                }
+            },
+            _ -> producers.length
+        }
+    }
+}
+
+machine find_selection_by_opaque(
+    selections: @[SelectedAvailabilityRow],
+    opaque_identity: u64
+) -> u64
+    ensures result <= selections.length
+{
+    binary_search(selections, opaque_identity, 0u64, selections.length)
+
+    machine binary_search(
+        selections: @[SelectedAvailabilityRow],
+        opaque_identity: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> u64
+        requires low_index <= selections.length && remaining_span <= selections.length - low_index
+        ensures result <= selections.length
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= selections.length - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_identity: u64 = selections[middle_index].opaque_identity;
+                        match current_identity == opaque_identity {
+                            true -> middle_index,
+                            _ ->
+                                match current_identity < opaque_identity {
+                                    true -> binary_search(selections, opaque_identity, middle_index + 1u64, tail_span - 1u64),
+                                    _ -> binary_search(selections, opaque_identity, low_index, half_span)
+                                }
+                        }
+                    },
+                    _ -> selections.length
+                }
+            },
+            _ -> selections.length
+        }
+    }
+}
+
+public machine validate_representation_policy(
+    package_identity: u64,
+    target: RepresentationTarget,
+    target_digest: u64,
+    declarations: @[RepresentationDeclaration],
+    producers: @[ProducerAvailabilityRow],
+    selections: @[SelectedAvailabilityRow],
+    demands: @[RepresentationDemandRow]
+) -> u8 {
+    let target_status: u8 = validate_representation_target(target);
+    match target_status != CHECK_OK {
+        true -> target_status,
+        _ -> {
+            let declaration_status: u8 = check_declarations(package_identity, declarations, 0u64);
+            match declaration_status != CHECK_OK {
+                true -> declaration_status,
+                _ -> {
+                    let producer_status: u8 = check_producers(package_identity, declarations, producers, 0u64);
+                    match producer_status != CHECK_OK {
+                        true -> producer_status,
+                        _ -> {
+                            let selection_status: u8 = check_selections(package_identity, declarations, producers, selections, 0u64);
+                            match selection_status != CHECK_OK {
+                                true -> selection_status,
+                                _ -> check_demand_groups(target_digest, selections, demands, 0u64, demands.length)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_declarations(
+        package_identity: u64,
+        declarations: @[RepresentationDeclaration],
+        declaration_index: u64
+    ) -> u8
+        requires declaration_index <= declarations.length
+        terminates by declarations.length - declaration_index
+    {
+        transition declaration_index < declarations.length {
+            true -> {
+                let row: RepresentationDeclaration = declarations[declaration_index];
+                let ordered_ok: bool = match declaration_index == 0u64 {
+                    true -> true,
+                    _ -> declarations[declaration_index - 1u64].declaration_identity < row.declaration_identity
+                };
+                match !ordered_ok {
+                    true -> CHECK_ERR_UNORDERED_ROWS,
+                    _ ->
+                        match row.owner_package != package_identity {
+                            true -> CHECK_ERR_FOREIGN_DECLARATION_OWNER,
+                            _ -> check_declarations(package_identity, declarations, declaration_index + 1u64)
+                        }
+                }
+            },
+            _ -> CHECK_OK
+        }
+    }
+
+    machine check_owned_opaque(
+        package_identity: u64,
+        declarations: @[RepresentationDeclaration],
+        opaque_owner: u64,
+        opaque_identity: u64
+    ) -> bool {
+        match opaque_owner == package_identity {
+            true -> contains_sorted_declaration_identity(declarations, opaque_identity),
+            _ -> true
+        }
+    }
+
+    machine check_producers(
+        package_identity: u64,
+        declarations: @[RepresentationDeclaration],
+        producers: @[ProducerAvailabilityRow],
+        producer_index: u64
+    ) -> u8
+        requires producer_index <= producers.length
+        terminates by producers.length - producer_index
+    {
+        transition producer_index < producers.length {
+            true -> {
+                let row: ProducerAvailabilityRow = producers[producer_index];
+                let ordered_ok: bool = match producer_index == 0u64 {
+                    true -> true,
+                    _ -> producers[producer_index - 1u64].conformance_identity < row.conformance_identity
+                };
+                match !ordered_ok {
+                    true -> CHECK_ERR_UNORDERED_ROWS,
+                    _ ->
+                        match !check_owned_opaque(package_identity, declarations, row.opaque_owner, row.opaque_identity) {
+                            true -> CHECK_ERR_OMITTED_OWNED_OPAQUE,
+                            _ ->
+                                match row.conformance_owner != package_identity || row.trait_argument_count != 2u16 || row.lifetime_argument_count != 0u16
+                                        || row.requirement_count != 0u16 {
+                                    true -> CHECK_ERR_PRODUCER_SURFACE_INCONSISTENT,
+                                    _ -> check_producers(package_identity, declarations, producers, producer_index + 1u64)
+                                }
+                        }
+                }
+            },
+            _ -> CHECK_OK
+        }
+    }
+
+    machine check_selections(
+        package_identity: u64,
+        declarations: @[RepresentationDeclaration],
+        producers: @[ProducerAvailabilityRow],
+        selections: @[SelectedAvailabilityRow],
+        selection_index: u64
+    ) -> u8
+        requires selection_index <= selections.length
+        terminates by selections.length - selection_index
+    {
+        transition selection_index < selections.length {
+            true -> {
+                let row: SelectedAvailabilityRow = selections[selection_index];
+                let ordered_ok: bool = match selection_index == 0u64 {
+                    true -> true,
+                    _ -> selections[selection_index - 1u64].opaque_identity < row.opaque_identity
+                };
+                match !ordered_ok {
+                    true -> CHECK_ERR_UNORDERED_ROWS,
+                    _ ->
+                        match !check_owned_opaque(package_identity, declarations, row.opaque_owner, row.opaque_identity) {
+                            true -> CHECK_ERR_OMITTED_OWNED_OPAQUE,
+                            _ ->
+                                match row.selection_owner != package_identity || row.lifetime_argument_count != 0u16 || row.trait_lifetime_argument_count != 0u16
+                                        || row.trait_argument_count != 2u16 || row.row_count != 0u16 {
+                                    true -> CHECK_ERR_SELECTION_INCONSISTENT,
+                                    _ -> {
+                                        let producer_slot: u64 = find_producer_by_conformance(producers, row.application_declaration);
+                                        let matches_producer: bool = match producer_slot < producers.length {
+                                            true -> {
+                                                let producer: ProducerAvailabilityRow = producers[producer_slot];
+                                                producer.opaque_identity == row.opaque_identity && producer.carrier_identity == row.carrier_identity
+                                                    && producer.trait_identity == row.trait_identity && producer.trait_arguments_digest == row.trait_arguments_digest
+                                            },
+                                            _ -> true
+                                        };
+                                        match !matches_producer {
+                                            true -> CHECK_ERR_SELECTION_PRODUCER_MISMATCH,
+                                            _ -> check_selections(package_identity, declarations, producers, selections, selection_index + 1u64)
+                                        }
+                                    }
+                                }
+                        }
+                }
+            },
+            _ -> CHECK_OK
+        }
+    }
+
+    machine count_calling_group(
+        demands: @[RepresentationDemandRow],
+        start_index: u64,
+        available_count: u64,
+        group_count: u64,
+        calling_key: u64
+    ) -> u64
+        requires start_index <= demands.length
+        requires available_count == demands.length - start_index
+        requires group_count <= available_count
+        ensures result <= available_count
+        terminates by available_count - group_count
+    {
+        transition group_count < available_count {
+            true ->
+                match demands[start_index + group_count].calling_application_key == calling_key {
+                    true -> count_calling_group(demands, start_index, available_count, group_count + 1u64, calling_key),
+                    _ -> group_count
+                },
+            _ -> group_count
+        }
+    }
+
+    machine check_demand_group_rows(
+        selections: @[SelectedAvailabilityRow],
+        demands: @[RepresentationDemandRow],
+        group_start: u64,
+        group_length: u64,
+        offset_index: u64
+    ) -> u8
+        requires group_start <= demands.length && group_length <= demands.length - group_start && offset_index <= group_length
+        terminates by group_length - offset_index
+    {
+        transition offset_index < group_length {
+            true -> {
+                let row_index: u64 = group_start + offset_index;
+                let row: RepresentationDemandRow = demands[row_index];
+                let ordered_ok: bool = match offset_index == 0u64 {
+                    true -> true,
+                    _ -> demands[row_index - 1u64].opaque_identity < row.opaque_identity
+                };
+                match !ordered_ok {
+                    true -> CHECK_ERR_UNORDERED_ROWS,
+                    _ ->
+                        match row.opaque_identity != row.use_opaque_identity {
+                            true -> CHECK_ERR_DEMAND_COVERAGE_MISMATCH,
+                            _ -> {
+                                let selection_slot: u64 = find_selection_by_opaque(selections, row.opaque_identity);
+                                match selection_slot >= selections.length {
+                                    true -> CHECK_ERR_DEMAND_MISSING_SELECTION,
+                                    _ -> {
+                                        let selection: SelectedAvailabilityRow = selections[selection_slot];
+                                        let meaning_ok: bool = row.use_carrier_identity == selection.carrier_identity && row.use_selection_owner == selection.selection_owner
+                                            && row.use_application_declaration == selection.application_declaration && row.use_meaning_digest == selection.meaning_digest;
+                                        match !meaning_ok {
+                                            true -> CHECK_ERR_DEMAND_MEANING_MISMATCH,
+                                            _ -> check_demand_group_rows(selections, demands, group_start, group_length, offset_index + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> CHECK_OK
+        }
+    }
+
+    machine check_demand_groups(
+        target_digest: u64,
+        selections: @[SelectedAvailabilityRow],
+        demands: @[RepresentationDemandRow],
+        group_start: u64,
+        remaining_count: u64
+    ) -> u8
+        requires group_start <= demands.length && remaining_count == demands.length - group_start
+        terminates by remaining_count
+    {
+        transition remaining_count > 0u64 && group_start < demands.length {
+            true -> {
+                let first_row: RepresentationDemandRow = demands[group_start];
+                let group_ordered_ok: bool = match group_start == 0u64 {
+                    true -> true,
+                    _ -> demands[group_start - 1u64].calling_application_key < first_row.calling_application_key
+                };
+                match !group_ordered_ok {
+                    true -> CHECK_ERR_UNORDERED_ROWS,
+                    _ -> {
+                        let group_length: u64 = count_calling_group(demands, group_start, remaining_count, 0u64, first_row.calling_application_key);
+                        match first_row.calling_target_digest != target_digest || group_length != first_row.calling_opaque_use_count {
+                            true -> CHECK_ERR_DEMAND_COVERAGE_MISMATCH,
+                            _ -> {
+                                let group_status: u8 = check_demand_group_rows(selections, demands, group_start, group_length, 0u64);
+                                match group_status != CHECK_OK {
+                                    true -> group_status,
+                                    _ ->
+                                        match group_length > 0u64 && group_length <= remaining_count {
+                                            true ->
+                                                check_demand_groups(
+                                                    target_digest,
+                                                    selections,
+                                                    demands,
+                                                    group_start + group_length,
+                                                    remaining_count - group_length
+                                                ),
+                                            _ -> CHECK_ERR_DEMAND_COVERAGE_MISMATCH
+                                        }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> CHECK_OK
+        }
+    }
+}
+
+public machine has_network_authority(
+    authority_classes: @[u8]
+) -> bool {
+    scan(authority_classes, 0u64)
+
+    machine scan(
+        authority_classes: @[u8],
+        class_index: u64
+    ) -> bool
+        requires class_index <= authority_classes.length
+        terminates by authority_classes.length - class_index
+    {
+        transition class_index < authority_classes.length {
+            true -> {
+                let authority_class: u8 = authority_classes[class_index];
+                match authority_class == AUTHORITY_HOST_NETWORK_STACK || authority_class == AUTHORITY_OFF_MACHINE_NETWORK_TRANSMIT {
+                    true -> true,
+                    _ -> scan(authority_classes, class_index + 1u64)
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine u64_slice_is_sorted(
+    values: @[u64]
+) -> bool {
+    transition values.length > 1u64 {
+        true -> check_order(values, 1u64),
+        _ -> true
+    }
+
+    machine check_order(
+        values: @[u64],
+        value_index: u64
+    ) -> bool
+        requires value_index >= 1u64 && value_index <= values.length
+        terminates by values.length - value_index
+    {
+        transition value_index < values.length {
+            true ->
+                match values[value_index - 1u64] <= values[value_index] {
+                    true -> check_order(values, value_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine u64_slice_contains_sorted(
+    values: @[u64],
+    target: u64
+) -> bool {
+    binary_search(values, target, 0u64, values.length)
+
+    machine binary_search(
+        values: @[u64],
+        target: u64,
+        low_index: u64,
+        remaining_span: u64
+    ) -> bool
+        requires low_index <= values.length && remaining_span <= values.length - low_index
+        terminates by remaining_span
+    {
+        transition remaining_span > 0u64 {
+            true -> {
+                let half_span: u64 = remaining_span / 2u64;
+                let tail_span: u64 = remaining_span - half_span;
+                match half_span < remaining_span && half_span <= values.length - low_index && tail_span >= 1u64 {
+                    true -> {
+                        let middle_index: u64 = low_index + half_span;
+                        let current_value: u64 = values[middle_index];
+                        match current_value == target {
+                            true -> true,
+                            _ ->
+                                match current_value < target {
+                                    true -> binary_search(values, target, middle_index + 1u64, tail_span - 1u64),
+                                    _ -> binary_search(values, target, low_index, half_span)
+                                }
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+}
+
+machine u64_slice_contains_linear(
+    values: @[u64],
+    target: u64
+) -> bool {
+    scan(values, target, 0u64)
+
+    machine scan(
+        values: @[u64],
+        target: u64,
+        value_index: u64
+    ) -> bool
+        requires value_index <= values.length
+        terminates by values.length - value_index
+    {
+        transition value_index < values.length {
+            true ->
+                match values[value_index] == target {
+                    true -> true,
+                    _ -> scan(values, target, value_index + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+public machine validate_terminal_service_permissions(
+    method_requirements: @[u64],
+    permission_requirements: @[u64]
+) -> u8 {
+    match permission_requirements.length == 0u64 {
+        true -> CHECK_ERR_EMPTY_TERMINAL_PERMISSIONS,
+        _ -> {
+            let use_binary_search: bool = method_requirements.length > LINEAR_METHOD_LOOKUP_LIMIT && u64_slice_is_sorted(method_requirements);
+            check_permissions(method_requirements, permission_requirements, use_binary_search, 0u64)
+        }
+    }
+
+    machine check_permissions(
+        method_requirements: @[u64],
+        permission_requirements: @[u64],
+        use_binary_search: bool,
+        permission_index: u64
+    ) -> u8
+        requires permission_index <= permission_requirements.length
+        terminates by permission_requirements.length - permission_index
+    {
+        transition permission_index < permission_requirements.length {
+            true -> {
+                let requirement: u64 = permission_requirements[permission_index];
+                let ordered_ok: bool = match permission_index == 0u64 {
+                    true -> true,
+                    _ -> permission_requirements[permission_index - 1u64] < requirement
+                };
+                match !ordered_ok {
+                    true -> CHECK_ERR_UNORDERED_ROWS,
+                    _ -> {
+                        let matched: bool = match use_binary_search {
+                            true -> u64_slice_contains_sorted(method_requirements, requirement),
+                            _ -> u64_slice_contains_linear(method_requirements, requirement)
+                        };
+                        match !matched {
+                            true -> CHECK_ERR_DETACHED_TERMINAL_PERMISSION,
+                            _ -> check_permissions(method_requirements, permission_requirements, use_binary_search, permission_index + 1u64)
+                        }
+                    }
+                }
+            },
+            _ -> CHECK_OK
+        }
+    }
+}
+
+public machine opaque_occurrences_strictly_ascending(
+    occurrences: @[OpaqueOccurrenceKey]
+) -> bool {
+    transition occurrences.length > 1u64 {
+        true -> check_order(occurrences, 1u64),
+        _ -> true
+    }
+
+    machine check_order(
+        occurrences: @[OpaqueOccurrenceKey],
+        occurrence_index: u64
+    ) -> bool
+        requires occurrence_index >= 1u64 && occurrence_index <= occurrences.length
+        terminates by occurrences.length - occurrence_index
+    {
+        transition occurrence_index < occurrences.length {
+            true -> {
+                let prior: OpaqueOccurrenceKey = occurrences[occurrence_index - 1u64];
+                let current: OpaqueOccurrenceKey = occurrences[occurrence_index];
+                let strictly_greater: bool = prior.role_ordinal < current.role_ordinal || (prior.role_ordinal == current.role_ordinal && prior.path_digest < current.path_digest);
+                match strictly_greater {
+                    true -> check_order(occurrences, occurrence_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}

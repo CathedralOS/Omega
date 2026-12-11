@@ -1,0 +1,207 @@
+// Unit tests for `review_evidence_representation_and_terminal_checks`.
+
+use representation_and_terminal_checks.omg as checks;
+
+public trait RepresentationAndTerminalChecksTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> pass(),
+        _ -> fail()
+    }
+
+    machine pass() {
+    }
+
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_representation_target_profiles_and_host_geometry()
+    satisfies RepresentationAndTerminalChecksTests::run
+    crashes? Trap
+{
+    let linux_target: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
+        profile: |checks|::PROFILE_LINUX_X86_64,
+        architecture: |checks|::ARCH_X86_64,
+        object_format: |checks|::OBJECT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    require_true(|checks|::validate_representation_target(linux_target) == |checks|::CHECK_OK);
+
+    let mismatched_target: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
+        profile: |checks|::PROFILE_LINUX_X86_64,
+        architecture: |checks|::ARCH_AARCH64,
+        object_format: |checks|::OBJECT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    require_true(|checks|::validate_representation_target(mismatched_target) == |checks|::CHECK_ERR_TARGET_COORDINATE_MISMATCH);
+
+    let host_ok: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
+        profile: |checks|::PROFILE_CROSS_PLATFORM_CLI,
+        architecture: |checks|::ARCH_X86_64,
+        object_format: |checks|::OBJECT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 4u16
+    };
+    require_true(|checks|::validate_representation_target(host_ok) == |checks|::CHECK_OK);
+
+    let host_bad_align: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
+        profile: |checks|::PROFILE_LOCAL_UNCHECKED,
+        architecture: |checks|::ARCH_X86_64,
+        object_format: |checks|::OBJECT_ELF,
+        pointer_size: 8u16,
+        pointer_alignment: 6u16
+    };
+    require_true(|checks|::validate_representation_target(host_bad_align) == |checks|::CHECK_ERR_UNREALIZABLE_HOST_POINTER);
+}
+
+public machine test_representation_policy_availability_selections_and_demands()
+    satisfies RepresentationAndTerminalChecksTests::run
+    crashes? Trap
+{
+    let target: |checks|::RepresentationTarget = |checks|::RepresentationTarget {
+        profile: |checks|::PROFILE_MACOS_AARCH64,
+        architecture: |checks|::ARCH_AARCH64,
+        object_format: |checks|::OBJECT_MACHO,
+        pointer_size: 8u16,
+        pointer_alignment: 8u16
+    };
+    let declarations: [|checks|::RepresentationDeclaration; 2] = [
+        |checks|::RepresentationDeclaration { owner_package: 7u64, declaration_identity: 100u64 },
+        |checks|::RepresentationDeclaration { owner_package: 7u64, declaration_identity: 200u64 }
+    ];
+    let producers: [|checks|::ProducerAvailabilityRow; 1] = [|checks|::ProducerAvailabilityRow { conformance_identity: 500u64, conformance_owner: 7u64, opaque_owner: 7u64, opaque_identity: 100u64, carrier_identity: 900u64, trait_identity: 40u64, trait_argument_count: 2u16, lifetime_argument_count: 0u16, requirement_count: 0u16, trait_arguments_digest: 777u64 }];
+    let selections: [|checks|::SelectedAvailabilityRow; 2] = [
+        |checks|::SelectedAvailabilityRow {
+            opaque_owner: 7u64,
+            opaque_identity: 100u64,
+            carrier_identity: 900u64,
+            selection_owner: 7u64,
+            application_declaration: 500u64,
+            trait_identity: 40u64,
+            trait_argument_count: 2u16,
+            lifetime_argument_count: 0u16,
+            trait_lifetime_argument_count: 0u16,
+            row_count: 0u16,
+            trait_arguments_digest: 777u64,
+            meaning_digest: 888u64
+        },
+        |checks|::SelectedAvailabilityRow {
+            opaque_owner: 7u64,
+            opaque_identity: 200u64,
+            carrier_identity: 901u64,
+            selection_owner: 7u64,
+            application_declaration: 501u64,
+            trait_identity: 41u64,
+            trait_argument_count: 2u16,
+            lifetime_argument_count: 0u16,
+            trait_lifetime_argument_count: 0u16,
+            row_count: 0u16,
+            trait_arguments_digest: 778u64,
+            meaning_digest: 889u64
+        }
+    ];
+    let demands: [|checks|::RepresentationDemandRow; 2] = [
+        |checks|::RepresentationDemandRow {
+            calling_application_key: 10u64,
+            calling_target_digest: 99u64,
+            calling_opaque_use_count: 2u64,
+            opaque_identity: 100u64,
+            use_opaque_identity: 100u64,
+            use_carrier_identity: 900u64,
+            use_selection_owner: 7u64,
+            use_application_declaration: 500u64,
+            use_meaning_digest: 888u64
+        },
+        |checks|::RepresentationDemandRow {
+            calling_application_key: 10u64,
+            calling_target_digest: 99u64,
+            calling_opaque_use_count: 2u64,
+            opaque_identity: 200u64,
+            use_opaque_identity: 200u64,
+            use_carrier_identity: 901u64,
+            use_selection_owner: 7u64,
+            use_application_declaration: 501u64,
+            use_meaning_digest: 889u64
+        }
+    ];
+    require_true(|checks|::validate_representation_policy(7u64, target, 99u64, @declarations[..], @producers[..], @selections[..], @demands[..]) == |checks|::CHECK_OK);
+
+    // Negative twin: demand disagreeing on selected meaning digest is refused.
+    mutable bad_demands: [|checks|::RepresentationDemandRow; 2] = demands;
+    bad_demands[1u64].use_meaning_digest = 123u64;
+    require_true(|checks|::validate_representation_policy(7u64, target, 99u64, @declarations[..], @producers[..], @selections[..], @bad_demands[..]) == |checks|::CHECK_ERR_DEMAND_MEANING_MISMATCH);
+
+    // Negative twin: selection disagreeing with producer surface carrier is refused.
+    mutable bad_selections: [|checks|::SelectedAvailabilityRow; 2] = selections;
+    bad_selections[0u64].carrier_identity = 999u64;
+    require_true(|checks|::validate_representation_policy(7u64, target, 99u64, @declarations[..], @producers[..], @bad_selections[..], @demands[..]) == |checks|::CHECK_ERR_SELECTION_PRODUCER_MISMATCH);
+}
+
+public machine test_terminal_service_permissions_and_opaque_occurrence_order()
+    satisfies RepresentationAndTerminalChecksTests::run
+    crashes? Trap
+{
+    let safe_classes: [u8; 2] = [|checks|::AUTHORITY_OTHER, |checks|::AUTHORITY_OTHER];
+    let net_classes: [u8; 2] = [
+        |checks|::AUTHORITY_OTHER,
+        |checks|::AUTHORITY_HOST_NETWORK_STACK
+    ];
+    require_true(!|checks|::has_network_authority(@safe_classes[..]));
+    require_true(|checks|::has_network_authority(@net_classes[..]));
+
+    // >16 sorted method requirements take the binary-search path.
+    let sorted_methods: [u64; 18] = [
+        10u64,
+        20u64,
+        30u64,
+        40u64,
+        50u64,
+        60u64,
+        70u64,
+        80u64,
+        90u64,
+        100u64,
+        110u64,
+        120u64,
+        130u64,
+        140u64,
+        150u64,
+        160u64,
+        170u64,
+        180u64
+    ];
+    let valid_permissions: [u64; 3] = [10u64, 90u64, 180u64];
+    let detached_permissions: [u64; 2] = [10u64, 95u64];
+    let empty_permissions: [u64; 0] = [];
+    require_true(|checks|::validate_terminal_service_permissions(@sorted_methods[..], @valid_permissions[..]) == |checks|::CHECK_OK);
+    require_true(|checks|::validate_terminal_service_permissions(@sorted_methods[..], @detached_permissions[..]) == |checks|::CHECK_ERR_DETACHED_TERMINAL_PERMISSION);
+    require_true(|checks|::validate_terminal_service_permissions(@sorted_methods[..], @empty_permissions[..]) == |checks|::CHECK_ERR_EMPTY_TERMINAL_PERMISSIONS);
+
+    // Strictly-ascending opaque occurrence fast path.
+    let ascending: [|checks|::OpaqueOccurrenceKey; 3] = [
+        |checks|::OpaqueOccurrenceKey { role_ordinal: 0u64, path_digest: 1u64 },
+        |checks|::OpaqueOccurrenceKey { role_ordinal: 0u64, path_digest: 2u64 },
+        |checks|::OpaqueOccurrenceKey { role_ordinal: 1u64, path_digest: 0u64 }
+    ];
+    let duplicate: [|checks|::OpaqueOccurrenceKey; 3] = [
+        |checks|::OpaqueOccurrenceKey { role_ordinal: 0u64, path_digest: 1u64 },
+        |checks|::OpaqueOccurrenceKey { role_ordinal: 0u64, path_digest: 1u64 },
+        |checks|::OpaqueOccurrenceKey { role_ordinal: 1u64, path_digest: 0u64 }
+    ];
+    require_true(|checks|::opaque_occurrences_strictly_ascending(@ascending[..]));
+    require_true(!|checks|::opaque_occurrences_strictly_ascending(@duplicate[..]));
+}
