@@ -374,30 +374,64 @@ public machine validate_dangerous_capabilities_and_slack(
     dangerous_capabilities: @[DangerousCapabilityRow],
     slack_uses: @[AuthoritySlackRow]
 ) -> u8 {
-    let capability_status: u8 = check_capabilities(service_audits, exposed_services, dangerous_capabilities, 0u64);
+    let capability_status: u8 = check_capabilities(service_audits, exposed_services, dangerous_capabilities, 0u64, 0u64);
     match capability_status != BASELINE_OK {
         true -> capability_status,
         _ -> check_slack(dangerous_capabilities, slack_uses, 0u64)
+    }
+
+    machine advance_audit_cursor(
+        service_audits: @[u64],
+        target_service: u64,
+        audit_cursor: u64
+    ) -> u64
+        requires audit_cursor <= service_audits.length
+        ensures result <= service_audits.length
+        terminates by service_audits.length - audit_cursor
+    {
+        transition audit_cursor < service_audits.length {
+            true ->
+                match service_audits[audit_cursor] < target_service {
+                    true -> advance_audit_cursor(service_audits, target_service, audit_cursor + 1u64),
+                    _ -> audit_cursor
+                },
+            _ -> audit_cursor
+        }
     }
 
     machine check_capabilities(
         service_audits: @[u64],
         exposed_services: @[u64],
         dangerous_capabilities: @[DangerousCapabilityRow],
-        capability_index: u64
+        capability_index: u64,
+        audit_cursor: u64
     ) -> u8
-        requires capability_index <= dangerous_capabilities.length
+        requires capability_index <= dangerous_capabilities.length && audit_cursor <= service_audits.length
         terminates by dangerous_capabilities.length - capability_index
     {
         transition capability_index < dangerous_capabilities.length {
             true -> {
                 let row: DangerousCapabilityRow = dangerous_capabilities[capability_index];
-                match row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && !contains_sorted_u64(service_audits, row.service_identity) {
+                let next_audit_cursor: u64 = match row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT {
+                    true -> advance_audit_cursor(service_audits, row.service_identity, audit_cursor),
+                    _ -> audit_cursor
+                };
+                let missing_audit: bool = row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && (next_audit_cursor >= service_audits.length
+                    || service_audits[next_audit_cursor] != row.service_identity);
+                match missing_audit {
                     true -> BASELINE_ERROR_UNREGISTERED_CONSUMER_AUDIT,
                     _ ->
                         match !contains_sorted_u64(exposed_services, row.service_identity) {
                             true -> BASELINE_ERROR_UNEXPOSED_DANGEROUS_CAPABILITY,
-                            _ -> check_capabilities(service_audits, exposed_services, dangerous_capabilities, capability_index + 1u64)
+                            _ -> {
+                                let advanced_audit_cursor: u64 = match row.authority_class == DANGEROUS_CLASS_CONSUMER_AUDIT && next_audit_cursor < service_audits.length {
+                                    true -> {
+                                        next_audit_cursor + 1u64
+                                    },
+                                    _ -> next_audit_cursor
+                                };
+                                check_capabilities(service_audits, exposed_services, dangerous_capabilities, capability_index + 1u64, advanced_audit_cursor)
+                            }
                         }
                 }
             },

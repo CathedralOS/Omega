@@ -58,8 +58,17 @@ impl PackagePolicyRepresentation {
 
     fn validate_selections(&self) -> Result<(), &'static str> {
         ordered_by(&self.selected_availability, |a, b| a.opaque.cmp(&b.opaque))?;
+        let mut declaration_cursor = 0usize;
         for selection in &self.selected_availability {
-            self.validate_owned_opaque(&selection.opaque)?;
+            selection.opaque.validate_resolved()?;
+            if selection.opaque.owner == PackageReviewNominalOwner::Package(self.package) {
+                let Ok(offset) =
+                    self.declarations[declaration_cursor..].binary_search(&selection.opaque)
+                else {
+                    return Err("representation policy omits its own opaque declaration");
+                };
+                declaration_cursor += offset + 1;
+            }
             selection.carrier.validate_resolved()?;
             let application = &selection.application;
             application.declaration.validate_resolved()?;
@@ -74,10 +83,10 @@ impl PackagePolicyRepresentation {
                     "representation selection has an inconsistent owner or closed interface",
                 );
             }
-            if let Ok(index) = self.producer_availability.binary_search_by(|candidate| {
+            if let Ok(producer_index) = self.producer_availability.binary_search_by(|candidate| {
                 candidate.conformance.identity.cmp(&application.declaration)
             }) {
-                let candidate = &self.producer_availability[index];
+                let candidate = &self.producer_availability[producer_index];
                 if candidate.opaque != selection.opaque
                     || candidate.carrier != selection.carrier
                     || candidate.conformance.interface.trait_identity != application.trait_identity
@@ -96,7 +105,7 @@ impl PackagePolicyRepresentation {
         ordered_by(&self.demands, |a, b| a.compare_application(b))?;
         let mut remaining = self.demands.as_slice();
         while let Some(first) = remaining.first() {
-            let count = remaining
+            let count = 1 + remaining[1..]
                 .iter()
                 .take_while(|demand| first.compare_calling_application(demand).is_eq())
                 .count();
@@ -106,6 +115,7 @@ impl PackagePolicyRepresentation {
             if calling.target != self.target || group.len() != calling.opaque_uses.len() {
                 return Err("representation demand target or complete opaque-use coverage differs");
             }
+            let mut selection_cursor = 0usize;
             for (group_index, (demand, use_)) in group.iter().zip(&calling.opaque_uses).enumerate()
             {
                 if (group_index > 0 && demand.calling != *calling) || demand.opaque != use_.opaque {
@@ -113,11 +123,12 @@ impl PackagePolicyRepresentation {
                         "representation demands disagree on their shared calling application",
                     );
                 }
-                let index = self
-                    .selected_availability
+                let offset = self.selected_availability[selection_cursor..]
                     .binary_search_by(|selection| selection.opaque.cmp(&demand.opaque))
                     .map_err(|_| "representation demand has no selected availability")?;
-                let selection = &self.selected_availability[index];
+                let selection_index = selection_cursor + offset;
+                selection_cursor = selection_index + 1;
+                let selection = &self.selected_availability[selection_index];
                 if use_.carrier != selection.carrier
                     || use_.selection_owner != selection.selection_owner
                     || use_.application != selection.application

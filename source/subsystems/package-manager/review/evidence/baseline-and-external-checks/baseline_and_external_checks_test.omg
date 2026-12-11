@@ -111,9 +111,9 @@ public machine test_dangerous_capabilities_slack_and_carried_types()
     satisfies BaselineAndExternalChecksTests::run
     crashes? Trap
 {
-    let audits: [u64; 1] = [400u64];
-    let exposed: [u64; 2] = [300u64, 400u64];
-    let capabilities: [|checks|::DangerousCapabilityRow; 2] = [
+    let audits: [u64; 2] = [400u64, 500u64];
+    let exposed: [u64; 3] = [300u64, 400u64, 500u64];
+    let capabilities: [|checks|::DangerousCapabilityRow; 3] = [
         |checks|::DangerousCapabilityRow {
             authority_class: |checks|::DANGEROUS_CLASS_PHYSICAL,
             service_identity: 300u64
@@ -121,10 +121,16 @@ public machine test_dangerous_capabilities_slack_and_carried_types()
         |checks|::DangerousCapabilityRow {
             authority_class: |checks|::DANGEROUS_CLASS_CONSUMER_AUDIT,
             service_identity: 400u64
+        },
+        |checks|::DangerousCapabilityRow {
+            authority_class: |checks|::DANGEROUS_CLASS_CONSUMER_AUDIT,
+            service_identity: 500u64
         }
     ];
     let slack_ok: [|checks|::AuthoritySlackRow; 1] = [|checks|::AuthoritySlackRow { authority_class: |checks|::DANGEROUS_CLASS_PHYSICAL, service_identity: 300u64, declared_contains_service: true, realized_contains_service: false }];
     require_true(|checks|::validate_dangerous_capabilities_and_slack(@audits[..], @exposed[..], @capabilities[..], @slack_ok[..]) == |checks|::BASELINE_OK);
+    // Negative twin: missing second consumer audit is rejected by monotonic audit cursor.
+    require_true(|checks|::validate_dangerous_capabilities_and_slack(@audits[0u64..1u64], @exposed[..], @capabilities[..], @slack_ok[..]) == |checks|::BASELINE_ERROR_UNREGISTERED_CONSUMER_AUDIT);
 
     let slack_bad: [|checks|::AuthoritySlackRow; 1] = [|checks|::AuthoritySlackRow { authority_class: |checks|::DANGEROUS_CLASS_PHYSICAL, service_identity: 300u64, declared_contains_service: true, realized_contains_service: true }];
     require_true(|checks|::validate_dangerous_capabilities_and_slack(@audits[..], @exposed[..], @capabilities[..], @slack_bad[..]) == |checks|::BASELINE_ERROR_SLACK_REACH_MISMATCH);
