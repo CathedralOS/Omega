@@ -11,6 +11,11 @@ use semantic_vocabulary::PlaceId;
 use std::cell::OnceCell;
 use terminal_psi::StructuralMultiplicity;
 
+fn has_runtime_index(path: &[StructuralPathSegment]) -> bool {
+    path.iter()
+        .any(|step| matches!(step, StructuralPathSegment::RuntimeIndex { .. }))
+}
+
 pub(super) fn same_storage_at(
     module: &TerminalModule,
     machine: &TerminalMachine,
@@ -22,6 +27,9 @@ pub(super) fn same_storage_at(
     let anchor = &opened.subject;
     if anchor.place == place && crate::structural_paths_select_same_location(&anchor.path, path) {
         return true;
+    }
+    if has_runtime_index(&anchor.path) || has_runtime_index(path) {
+        return false;
     }
     with_history(module, machine, operation, opened.record, |history| {
         history
@@ -45,6 +53,8 @@ pub(super) fn observed_witness(
     if !module
         .structural_type(row.record)
         .is_some_and(|ty| ty.multiplicity == StructuralMultiplicity::Unrestricted)
+        || has_runtime_index(&original.subject.path)
+        || has_runtime_index(&row.subject.path)
     {
         return false;
     }
@@ -53,6 +63,9 @@ pub(super) fn observed_witness(
     };
     with_history(module, machine, operation, row.record, |history| {
         let earlier = history.ancestry(original.subject.place, &original.subject.path, at);
+        if earlier.is_empty() {
+            return false;
+        }
         let current_value = history.ancestry(row.subject.place, &row.subject.path, history.now);
         history.related(&earlier, &current_value, current != anchor.0)
     })
@@ -71,11 +84,16 @@ pub(super) fn copies_value_at(
     if !module
         .structural_type(opened.record)
         .is_some_and(|ty| ty.multiplicity == StructuralMultiplicity::Unrestricted)
+        || has_runtime_index(&opened.subject.path)
+        || has_runtime_index(path)
     {
         return false;
     }
     with_history(module, machine, operation, opened.record, |history| {
         let left = history.ancestry(opened.subject.place, &opened.subject.path, history.now);
+        if left.is_empty() {
+            return false;
+        }
         let right = history.ancestry(place, path, history.now);
         history.related(&left, &right, true)
     })
@@ -140,10 +158,7 @@ impl StorageHistory<'_> {
     ) -> Option<Observation> {
         // The spelling of a runtime selector does not prove what an earlier
         // reference captured. Only one resolved static address can match.
-        if path
-            .iter()
-            .any(|step| matches!(step, StructuralPathSegment::RuntimeIndex { .. }))
-        {
+        if has_runtime_index(path) {
             return None;
         }
         let root = self.machine.structural_place_type(place)?;

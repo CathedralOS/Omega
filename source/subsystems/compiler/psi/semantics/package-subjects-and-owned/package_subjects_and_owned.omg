@@ -1,0 +1,495 @@
+// 1:1 Omega port of `supply/packages/{subjects.rs, owned.rs}`:
+// - `same_storage_at`: direct location match, runtime-index pre-rejection,
+//   and resolved captured-home comparison.
+// - `ancestry_related`: copy-ancestry chain collection with cycle stopping,
+//   `requires_copy` home-distinctness rule, and `same_value` (equal site,
+//   mutual unchanged between, or common unchanged Parameter / OperationResult
+//   origin).
+// - `classify_owned_write` & `trace_owned_origin`: single-source reaching
+//   definition chain across Opening producers, CallMachine mutable-borrow
+//   whole-place args, MoveStructuralValue, and StoreStructuralField into
+//   EstablishStructuralLocal homes with `(place, cut)` cycle detection.
+
+public const PLACE_OTHER: u64 = 0u64;
+public const PLACE_PARAM: u64 = 1u64;
+public const PLACE_OP_RESULT: u64 = 2u64;
+
+public const WRITE_NONE: u64 = 0u64;
+public const WRITE_OPENING: u64 = 1u64;
+public const WRITE_MOVE: u64 = 2u64;
+
+public const OP_OTHER: u64 = 0u64;
+public const OP_CALL_MACHINE: u64 = 1u64;
+public const OP_MOVE_VALUE: u64 = 2u64;
+public const OP_STORE_FIELD: u64 = 3u64;
+
+public const ACCESS_SHARED: u64 = 0u64;
+public const ACCESS_MUTABLE: u64 = 1u64;
+public const ACCESS_OWNED: u64 = 2u64;
+
+public data Observation [copy] {
+    valid: bool;
+    home_id: u64;
+    at_site: u64;
+    // Storage home kind for non-dominating branch-local common-origin fallback.
+    home_kind: u64;
+    // Bitmask of sites `s` (0..31) reachable with unchanged home from `at_site` -> `s`.
+    unchanged_to_mask: u64;
+    // Whether `at_site` still sees the entry/producer value unchanged.
+    unchanged_from_origin: bool;
+    // Optional copy-source node index in the observation table (16 => none).
+    copied_from_idx: u64;
+}
+
+public data OwnedWriteSpec [copy] {
+    op_kind: u64;
+    is_owner_opening_producer: bool;
+    opening_index: u64;
+    producer_op: u64;
+    // For CallMachine: mutable borrow & empty path
+    call_mut_whole_place: bool;
+    call_arg_place: u64;
+    // For Move / Store:
+    dest_place: u64;
+    dest_type: u64;
+    dest_is_established_local: bool;
+    store_has_field: bool;
+    store_path_empty: bool;
+    input_place: u64;
+    input_type: u64;
+    input_access: u64;
+    input_path_empty: bool;
+}
+
+public data WriteSource [copy] {
+    kind: u64;
+    // WRITE_OPENING -> opening_index; WRITE_MOVE -> input_place
+    a: u64;
+    // WRITE_OPENING -> producer_op; WRITE_MOVE -> 0
+    b: u64;
+}
+
+public data ReachLink [copy] {
+    // Number of reaching sources (must be == 1 to follow).
+    source_count: u64;
+    src_kind: u64;
+    // WRITE_OPENING -> opening_index / producer_op; WRITE_MOVE -> next_place / next_cut
+    a: u64;
+    b: u64;
+}
+
+public data OwnedOriginResult [copy] {
+    found: bool;
+    opening_index: u64;
+    producer_op: u64;
+    steps: u64;
+}
+
+machine mask_has(
+    mask: u64,
+    idx: u64
+) -> bool {
+    transition (idx < 64u64) {
+        true -> {
+            (mask & (1u64 << idx)) != 0u64
+        },
+        false -> false
+    }
+}
+
+public machine same_storage_at(
+    anchor_place: u64,
+    anchor_same_path: bool,
+    anchor_has_rt_index: bool,
+    cand_place: u64,
+    cand_has_rt_index: bool,
+    anchor_obs_valid: bool,
+    anchor_home: u64,
+    cand_obs_valid: bool,
+    cand_home: u64
+) -> bool {
+    transition (anchor_place == cand_place && anchor_same_path) {
+        true -> true,
+        false -> {
+            // Runtime-index pre-check matching Rust backport.
+            transition (anchor_has_rt_index || cand_has_rt_index) {
+                true -> false,
+                false -> {
+                    anchor_obs_valid && cand_obs_valid && anchor_home == cand_home
+                }
+            }
+        }
+    }
+}
+
+public machine same_observed_value(
+    a: Observation,
+    b: Observation
+) -> bool {
+    transition (!a.valid || !b.valid || a.home_id != b.home_id) {
+        true -> false,
+        false -> {
+            transition (a.at_site == b.at_site) {
+                true -> true,
+                false -> {
+                    let direct_unchanged: bool = mask_has(a.unchanged_to_mask, b.at_site) || mask_has(b.unchanged_to_mask, a.at_site);
+                    transition (direct_unchanged) {
+                        true -> true,
+                        false -> {
+                            let origin_eligible: bool = a.home_kind == PLACE_PARAM || a.home_kind == PLACE_OP_RESULT;
+                            origin_eligible && a.unchanged_from_origin && b.unchanged_from_origin
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine chain_contains(
+    obs: @[Observation; 16],
+    chain: @[u64; 8],
+    len: u64,
+    cand_idx: u64,
+    pos: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (pos < len && pos < 8u64 && cand_idx < 16u64) {
+                false -> false,
+                true -> {
+                    let prev_idx: u64 = chain[pos];
+                    transition (prev_idx < 16u64) {
+                        false -> false,
+                        true -> {
+                            let prev: Observation = obs[prev_idx];
+                            let cand: Observation = obs[cand_idx];
+                            transition (prev.home_id == cand.home_id && prev.at_site == cand.at_site) {
+                                true -> true,
+                                false -> {
+                                    chain_contains(obs, chain, len, cand_idx, pos + 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine build_ancestry_loop(
+    obs: @[Observation; 16],
+    cur_idx: u64,
+    chain: @mutable [u64; 8],
+    len: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> len,
+        false -> {
+            transition (cur_idx < 16u64 && len < 8u64) {
+                false -> len,
+                true -> {
+                    let o: Observation = obs[cur_idx];
+                    transition (!o.valid) {
+                        true -> len,
+                        false -> {
+                            transition (chain_contains(obs, chain, len, cur_idx, 0u64, 8u64)) {
+                                true -> len,
+                                false -> {
+                                    chain[len] = cur_idx;
+                                    build_ancestry_loop(obs, o.copied_from_idx, chain, len + 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_pair_inner(
+    obs: @[Observation; 16],
+    a: Observation,
+    right: @[u64; 8],
+    right_len: u64,
+    rj: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (rj < right_len && rj < 8u64) {
+                false -> false,
+                true -> {
+                    let ridx: u64 = right[rj];
+                    transition (ridx < 16u64) {
+                        false -> false,
+                        true -> {
+                            transition (same_observed_value(a, obs[ridx])) {
+                                true -> true,
+                                false -> {
+                                    any_pair_inner(obs, a, right, right_len, rj + 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine any_pair_outer(
+    obs: @[Observation; 16],
+    left: @[u64; 8],
+    left_len: u64,
+    right: @[u64; 8],
+    right_len: u64,
+    li: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (li < left_len && li < 8u64) {
+                false -> false,
+                true -> {
+                    let lidx: u64 = left[li];
+                    transition (lidx < 16u64) {
+                        false -> false,
+                        true -> {
+                            transition (any_pair_inner(obs, obs[lidx], right, right_len, 0u64, 8u64)) {
+                                true -> true,
+                                false -> {
+                                    any_pair_outer(obs, left, left_len, right, right_len, li + 1u64, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine ancestry_related(
+    obs: @[Observation; 16],
+    is_unrestricted_record: bool,
+    left_has_rt_index: bool,
+    right_has_rt_index: bool,
+    left_start_idx: u64,
+    right_start_idx: u64,
+    requires_copy: bool
+) -> bool {
+    transition (!is_unrestricted_record || left_has_rt_index || right_has_rt_index) {
+        true -> false,
+        false -> {
+            mutable left_chain: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+            let left_len: u64 = build_ancestry_loop(obs, left_start_idx, @mutable left_chain, 0u64, 9u64);
+            // Short-circuit before building right ancestry (matching Rust backport).
+            transition (left_len == 0u64) {
+                true -> false,
+                false -> {
+                    mutable right_chain: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+                    let right_len: u64 = build_ancestry_loop(obs, right_start_idx, @mutable right_chain, 0u64, 9u64);
+                    transition (right_len == 0u64) {
+                        true -> false,
+                        false -> {
+                            let l0_idx: u64 = left_chain[0u64];
+                            let r0_idx: u64 = right_chain[0u64];
+                            transition (l0_idx < 16u64 && r0_idx < 16u64) {
+                                false -> false,
+                                true -> {
+                                    let same_home_blocked: bool = requires_copy && obs[l0_idx].home_id == obs[r0_idx].home_id;
+                                    transition (same_home_blocked) {
+                                        true -> false,
+                                        false -> {
+                                            any_pair_outer(obs, @left_chain, left_len, @right_chain, right_len, 0u64, 8u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_owned_write(
+    spec: OwnedWriteSpec
+) -> WriteSource {
+    transition (spec.is_owner_opening_producer) {
+        true -> {
+            WriteSource {
+                kind: WRITE_OPENING,
+                a: spec.opening_index,
+                b: spec.producer_op
+            }
+        },
+        false -> {
+            transition (spec.op_kind == OP_CALL_MACHINE) {
+                true -> {
+                    transition (spec.call_mut_whole_place) {
+                        true -> {
+                            WriteSource { kind: WRITE_MOVE, a: spec.call_arg_place, b: 0u64 }
+                        },
+                        false -> {
+                            WriteSource { kind: WRITE_NONE, a: 0u64, b: 0u64 }
+                        }
+                    }
+                },
+                false -> {
+                    let valid_move_or_store: bool = spec.op_kind == OP_MOVE_VALUE || (spec.op_kind == OP_STORE_FIELD && !spec.store_has_field
+                        && spec.store_path_empty && spec.dest_is_established_local);
+                    transition (!valid_move_or_store) {
+                        true -> {
+                            WriteSource { kind: WRITE_NONE, a: 0u64, b: 0u64 }
+                        },
+                        false -> {
+                            let input_ok: bool = spec.input_access == ACCESS_OWNED && spec.input_path_empty && spec.dest_type == spec.input_type;
+                            transition (input_ok) {
+                                true -> {
+                                    WriteSource { kind: WRITE_MOVE, a: spec.input_place, b: 0u64 }
+                                },
+                                false -> {
+                                    WriteSource { kind: WRITE_NONE, a: 0u64, b: 0u64 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine trace_origin_loop(
+    links: @[ReachLink; 16],
+    place: u64,
+    cut: u64,
+    seen_mask: u64,
+    steps: u64,
+    fuel: u64
+) -> OwnedOriginResult
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> {
+            OwnedOriginResult {
+                found: false,
+                opening_index: 0u64,
+                producer_op: 0u64,
+                steps: steps
+            }
+        },
+        false -> {
+            // Encode state (place 0..3, cut 0..3) -> slot = place * 4 + cut in 0..15.
+            transition (place < 4u64 && cut < 4u64 && steps <= 16u64) {
+                false -> {
+                    OwnedOriginResult {
+                        found: false,
+                        opening_index: 0u64,
+                        producer_op: 0u64,
+                        steps: steps
+                    }
+                },
+                true -> {
+                    let slot: u64 = place * 4u64 + cut;
+                    let link: ReachLink = links[slot];
+                    transition (link.source_count != 1u64) {
+                        true -> {
+                            OwnedOriginResult {
+                                found: false,
+                                opening_index: 0u64,
+                                producer_op: 0u64,
+                                steps: steps
+                            }
+                        },
+                        false -> {
+                            transition (link.src_kind == WRITE_OPENING) {
+                                true -> {
+                                    OwnedOriginResult {
+                                        found: true,
+                                        opening_index: link.a,
+                                        producer_op: link.b,
+                                        steps: steps + 1u64
+                                    }
+                                },
+                                false -> {
+                                    let na: u64 = link.a;
+                                    let nb: u64 = link.b;
+                                    transition (link.src_kind == WRITE_MOVE && na < 4u64 && nb < 4u64) {
+                                        false -> {
+                                            OwnedOriginResult {
+                                                found: false,
+                                                opening_index: 0u64,
+                                                producer_op: 0u64,
+                                                steps: steps
+                                            }
+                                        },
+                                        true -> {
+                                            let next_slot: u64 = na * 4u64 + nb;
+                                            let next_bit: u64 = 1u64 << next_slot;
+                                            let cur_bit: u64 = 1u64 << slot;
+                                            let is_cycle: bool = next_slot == slot || ((seen_mask & next_bit) != 0u64);
+                                            transition (is_cycle) {
+                                                true -> {
+                                                    OwnedOriginResult {
+                                                        found: false,
+                                                        opening_index: 0u64,
+                                                        producer_op: 0u64,
+                                                        steps: steps + 1u64
+                                                    }
+                                                },
+                                                false -> {
+                                                    trace_origin_loop(links, na, nb, seen_mask | cur_bit, steps + 1u64, fuel - 1u64)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine trace_owned_origin(
+    origins_non_empty: bool,
+    links: @[ReachLink; 16],
+    start_place: u64,
+    start_cut: u64
+) -> OwnedOriginResult {
+    // Empty-origins fast path matching Rust backport.
+    transition (!origins_non_empty) {
+        true -> {
+            OwnedOriginResult {
+                found: false,
+                opening_index: 0u64,
+                producer_op: 0u64,
+                steps: 0u64
+            }
+        },
+        false -> {
+            trace_origin_loop(links, start_place, start_cut, 0u64, 0u64, 17u64)
+        }
+    }
+}

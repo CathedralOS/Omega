@@ -1,0 +1,283 @@
+use package_subjects_and_owned.omg as pso;
+
+public trait PackageSubjectsAndOwnedTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine empty_obs(
+) -> |pso|::Observation {
+    |pso|::Observation {
+        valid: false,
+        home_id: 0u64,
+        at_site: 0u64,
+        home_kind: |pso|::PLACE_OTHER,
+        unchanged_to_mask: 0u64,
+        unchanged_from_origin: false,
+        copied_from_idx: 16u64
+    }
+}
+
+machine empty_link(
+) -> |pso|::ReachLink {
+    |pso|::ReachLink {
+        source_count: 0u64,
+        src_kind: |pso|::WRITE_NONE,
+        a: 0u64,
+        b: 0u64
+    }
+}
+
+public machine test_same_storage_and_ancestry_relation()
+    satisfies PackageSubjectsAndOwnedTests::run
+    crashes? Trap
+    terminates?
+{
+    // Direct same place + same path succeeds even without history
+    assert_true(|pso|::same_storage_at(5u64, true, false, 5u64, false, false, 0u64, false, 1u64));
+    // Different places with same resolved static home succeed; runtime index fails
+    assert_true(|pso|::same_storage_at(5u64, false, false, 6u64, false, true, 42u64, true, 42u64));
+    assert_true(!|pso|::same_storage_at(5u64, false, true, 6u64, false, true, 42u64, true, 42u64));
+
+    let o0: |pso|::Observation = empty_obs();
+    // Observation graph:
+    // 0: home=10 at site=1 (Parameter, unchanged_from_origin=true)
+    // 1: home=10 at site=2 (Parameter, unchanged_from_origin=true; branch-local sibling of 0)
+    // 2: home=20 at site=3 copied from 1
+    // 3: home=30 at site=4 copied from 3 (self-cycle)
+    let obs: [|pso|::Observation; 16] = [
+        |pso|::Observation {
+            valid: true,
+            home_id: 10u64,
+            at_site: 1u64,
+            home_kind: |pso|::PLACE_PARAM,
+            unchanged_to_mask: 0u64,
+            unchanged_from_origin: true,
+            copied_from_idx: 16u64
+        },
+        |pso|::Observation {
+            valid: true,
+            home_id: 10u64,
+            at_site: 2u64,
+            home_kind: |pso|::PLACE_PARAM,
+            unchanged_to_mask: 0u64,
+            unchanged_from_origin: true,
+            copied_from_idx: 16u64
+        },
+        |pso|::Observation {
+            valid: true,
+            home_id: 20u64,
+            at_site: 3u64,
+            home_kind: |pso|::PLACE_OTHER,
+            unchanged_to_mask: 0u64,
+            unchanged_from_origin: false,
+            copied_from_idx: 1u64
+        },
+        |pso|::Observation {
+            valid: true,
+            home_id: 30u64,
+            at_site: 4u64,
+            home_kind: |pso|::PLACE_OTHER,
+            unchanged_to_mask: 0u64,
+            unchanged_from_origin: false,
+            copied_from_idx: 3u64
+        },
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0,
+        o0
+    ];
+
+    // obs[0] (home 10) vs obs[2] (home 20 -> copied from obs[1] home 10): related with requires_copy=true!
+    assert_true(|pso|::ancestry_related(@obs, true, false, false, 0u64, 2u64, true));
+    // obs[0] vs obs[1] share the same home (10): allowed when requires_copy=false, rejected when requires_copy=true!
+    assert_true(|pso|::ancestry_related(@obs, true, false, false, 0u64, 1u64, false));
+    assert_true(!|pso|::ancestry_related(@obs, true, false, false, 0u64, 1u64, true));
+    // Non-unrestricted record or runtime index -> rejected
+    assert_true(!|pso|::ancestry_related(@obs, false, false, false, 0u64, 2u64, true));
+    assert_true(!|pso|::ancestry_related(@obs, true, true, false, 0u64, 2u64, true));
+    // Self-cycle on unrelated home 30 terminates cleanly and returns false
+    assert_true(!|pso|::ancestry_related(@obs, true, false, false, 0u64, 3u64, true));
+}
+
+public machine test_owned_write_classification()
+    satisfies PackageSubjectsAndOwnedTests::run
+    crashes? Trap
+    terminates?
+{
+    // Owner opening producer wins immediately
+    let w_open: |pso|::WriteSource = |pso|::classify_owned_write(|pso|::OwnedWriteSpec {
+        op_kind: |pso|::OP_OTHER,
+        is_owner_opening_producer: true,
+        opening_index: 3u64,
+        producer_op: 77u64,
+        call_mut_whole_place: false,
+        call_arg_place: 0u64,
+        dest_place: 0u64,
+        dest_type: 0u64,
+        dest_is_established_local: false,
+        store_has_field: false,
+        store_path_empty: true,
+        input_place: 0u64,
+        input_type: 0u64,
+        input_access: |pso|::ACCESS_OWNED,
+        input_path_empty: true
+    });
+    assert_true(w_open.kind == |pso|::WRITE_OPENING && w_open.a == 3u64 && w_open.b == 77u64);
+
+    // CallMachine with whole-place mutable borrow emits self-move
+    let w_call: |pso|::WriteSource = |pso|::classify_owned_write(|pso|::OwnedWriteSpec {
+        op_kind: |pso|::OP_CALL_MACHINE,
+        is_owner_opening_producer: false,
+        opening_index: 0u64,
+        producer_op: 0u64,
+        call_mut_whole_place: true,
+        call_arg_place: 2u64,
+        dest_place: 0u64,
+        dest_type: 0u64,
+        dest_is_established_local: false,
+        store_has_field: false,
+        store_path_empty: true,
+        input_place: 0u64,
+        input_type: 0u64,
+        input_access: |pso|::ACCESS_OWNED,
+        input_path_empty: true
+    });
+    assert_true(w_call.kind == |pso|::WRITE_MOVE && w_call.a == 2u64);
+
+    // StoreStructuralField into established local with Owned same-type input emits Move; type mismatch rejected
+    let w_store_ok: |pso|::WriteSource = |pso|::classify_owned_write(|pso|::OwnedWriteSpec {
+        op_kind: |pso|::OP_STORE_FIELD,
+        is_owner_opening_producer: false,
+        opening_index: 0u64,
+        producer_op: 0u64,
+        call_mut_whole_place: false,
+        call_arg_place: 0u64,
+        dest_place: 1u64,
+        dest_type: 10u64,
+        dest_is_established_local: true,
+        store_has_field: false,
+        store_path_empty: true,
+        input_place: 3u64,
+        input_type: 10u64,
+        input_access: |pso|::ACCESS_OWNED,
+        input_path_empty: true
+    });
+    assert_true(w_store_ok.kind == |pso|::WRITE_MOVE && w_store_ok.a == 3u64);
+
+    let w_store_bad_ty: |pso|::WriteSource = |pso|::classify_owned_write(|pso|::OwnedWriteSpec {
+        op_kind: |pso|::OP_STORE_FIELD,
+        is_owner_opening_producer: false,
+        opening_index: 0u64,
+        producer_op: 0u64,
+        call_mut_whole_place: false,
+        call_arg_place: 0u64,
+        dest_place: 1u64,
+        dest_type: 10u64,
+        dest_is_established_local: true,
+        store_has_field: false,
+        store_path_empty: true,
+        input_place: 3u64,
+        input_type: 11u64,
+        input_access: |pso|::ACCESS_OWNED,
+        input_path_empty: true
+    });
+    assert_true(w_store_bad_ty.kind == |pso|::WRITE_NONE);
+}
+
+public machine test_owned_origin_chain_and_cycle_rejection()
+    satisfies PackageSubjectsAndOwnedTests::run
+    crashes? Trap
+    terminates?
+{
+    let l0: |pso|::ReachLink = empty_link();
+    // Slot = place * 4 + cut:
+    // (place=2, cut=3) [slot 11] -> Move(place=1, cut=2) [slot 6] -> Move(place=0, cut=1) [slot 1] -> Opening(index=5, producer=90)
+    // (place=3, cut=0) [slot 12] -> Move(place=3, cut=1) [slot 13] -> Move(place=3, cut=0) [slot 12] (cycle!)
+    // (place=0, cut=0) [slot 0] -> source_count=2 (ambiguous -> rejected)
+    let links: [|pso|::ReachLink; 16] = [
+        |pso|::ReachLink {
+            source_count: 2u64,
+            src_kind: |pso|::WRITE_OPENING,
+            a: 1u64,
+            b: 2u64
+        },
+        |pso|::ReachLink {
+            source_count: 1u64,
+            src_kind: |pso|::WRITE_OPENING,
+            a: 5u64,
+            b: 90u64
+        },
+        l0,
+        l0,
+        l0,
+        l0,
+        |pso|::ReachLink {
+            source_count: 1u64,
+            src_kind: |pso|::WRITE_MOVE,
+            a: 0u64,
+            b: 1u64
+        },
+        l0,
+        l0,
+        l0,
+        l0,
+        |pso|::ReachLink {
+            source_count: 1u64,
+            src_kind: |pso|::WRITE_MOVE,
+            a: 1u64,
+            b: 2u64
+        },
+        |pso|::ReachLink {
+            source_count: 1u64,
+            src_kind: |pso|::WRITE_MOVE,
+            a: 3u64,
+            b: 1u64
+        },
+        |pso|::ReachLink {
+            source_count: 1u64,
+            src_kind: |pso|::WRITE_MOVE,
+            a: 3u64,
+            b: 0u64
+        },
+        l0,
+        l0
+    ];
+
+    let r_ok: |pso|::OwnedOriginResult = |pso|::trace_owned_origin(true, @links, 2u64, 3u64);
+    assert_true(r_ok.found && r_ok.opening_index == 5u64 && r_ok.producer_op == 90u64 && r_ok.steps == 3u64);
+
+    // Empty origins fast path returns not-found in 0 steps
+    let r_empty: |pso|::OwnedOriginResult = |pso|::trace_owned_origin(false, @links, 2u64, 3u64);
+    assert_true(!r_empty.found && r_empty.steps == 0u64);
+
+    // Cycle and ambiguous multi-source both fail cleanly
+    let r_cyc: |pso|::OwnedOriginResult = |pso|::trace_owned_origin(true, @links, 3u64, 0u64);
+    assert_true(!r_cyc.found && r_cyc.steps == 2u64);
+    let r_ambig: |pso|::OwnedOriginResult = |pso|::trace_owned_origin(true, @links, 0u64, 0u64);
+    assert_true(!r_ambig.found);
+}
