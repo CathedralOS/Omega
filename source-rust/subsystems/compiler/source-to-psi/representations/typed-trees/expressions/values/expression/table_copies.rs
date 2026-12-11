@@ -11,14 +11,70 @@ use crate::source_state::values::expression::{
 };
 use arena::{Handle, HandleSpan};
 
+#[inline]
+fn handle_key<T>(handle: Handle<T>) -> (u32, u32) {
+    (handle.arena_index(), handle.generation())
+}
+
 #[derive(Default)]
 struct CopyGraph {
     expressions: Vec<(ExpressionHandle, ExpressionHandle)>,
+    expression_index: Vec<((u32, u32), ExpressionHandle)>,
     subjects: Vec<(Handle<CompletedValueCapture>, Handle<CompletedValueCapture>)>,
+    subject_index: Vec<((u32, u32), Handle<CompletedValueCapture>)>,
     build_calls: Vec<(
         Handle<super::BuildSelectionCall>,
         Handle<super::BuildSelectionCall>,
     )>,
+}
+
+impl CopyGraph {
+    fn find_expression(&self, original: ExpressionHandle) -> Option<ExpressionHandle> {
+        let key = handle_key(original);
+        self.expression_index
+            .binary_search_by_key(&key, |&(existing, _)| existing)
+            .ok()
+            .map(|position| self.expression_index[position].1)
+    }
+
+    fn record_expression(&mut self, original: ExpressionHandle, copied: ExpressionHandle) {
+        self.expressions.push((original, copied));
+        let key = handle_key(original);
+        match self
+            .expression_index
+            .binary_search_by_key(&key, |&(existing, _)| existing)
+        {
+            Ok(position) => self.expression_index[position].1 = copied,
+            Err(position) => self.expression_index.insert(position, (key, copied)),
+        }
+    }
+
+    fn find_subject(
+        &self,
+        original: Handle<CompletedValueCapture>,
+    ) -> Option<Handle<CompletedValueCapture>> {
+        let key = handle_key(original);
+        self.subject_index
+            .binary_search_by_key(&key, |&(existing, _)| existing)
+            .ok()
+            .map(|position| self.subject_index[position].1)
+    }
+
+    fn record_subject(
+        &mut self,
+        original: Handle<CompletedValueCapture>,
+        copied: Handle<CompletedValueCapture>,
+    ) {
+        self.subjects.push((original, copied));
+        let key = handle_key(original);
+        match self
+            .subject_index
+            .binary_search_by_key(&key, |&(existing, _)| existing)
+        {
+            Ok(position) => self.subject_index[position].1 = copied,
+            Err(position) => self.subject_index.insert(position, (key, copied)),
+        }
+    }
 }
 use symbols::SymbolHandle;
 
@@ -62,21 +118,23 @@ impl ExpressionTable {
         if !request.is_valid() {
             return request;
         }
-        if let Some((_, copied)) = copies
+        let key = handle_key(request);
+        match copies
             .build_calls
-            .iter()
-            .find(|(original, _)| *original == request)
+            .binary_search_by_key(&key, |&(original, _)| handle_key(original))
         {
-            return *copied;
+            Ok(position) => copies.build_calls[position].1,
+            Err(position) => {
+                let original = source
+                    .table(self)
+                    .build_selection_call(request)
+                    .expect("copied Build call keeps its exact operation generation")
+                    .clone();
+                let copied = self.insert_build_selection_call(original);
+                copies.build_calls.insert(position, (request, copied));
+                copied
+            }
         }
-        let original = source
-            .table(self)
-            .build_selection_call(request)
-            .expect("copied Build call keeps its exact operation generation")
-            .clone();
-        let copied = self.insert_build_selection_call(original);
-        copies.build_calls.push((request, copied));
-        copied
     }
 
     pub fn copy_graph(
@@ -325,7 +383,8 @@ impl ExpressionTable {
     ) {
         let symbols = symbols.into();
         let mut visited = Vec::new();
-        self.remap_symbols_in_inner(root, symbols, &mut visited);
+        let mut visited_index = Vec::new();
+        self.remap_symbols_in_inner(root, symbols, &mut visited, &mut visited_index);
     }
 
     pub(crate) fn remap_symbols_in_with_visited(
@@ -334,7 +393,14 @@ impl ExpressionTable {
         symbols: crate::source_state::SymbolRebinding<'_>,
         visited: &mut Vec<ExpressionHandle>,
     ) {
-        self.remap_symbols_in_inner(root, symbols, visited);
+        let mut visited_index = visited
+            .iter()
+            .map(|&handle| handle_key(handle))
+            .collect::<Vec<_>>();
+        if visited_index.len() > 1 {
+            visited_index.sort_unstable();
+        }
+        self.remap_symbols_in_inner(root, symbols, visited, &mut visited_index);
     }
 
     fn remap_symbols_in_inner(
@@ -342,17 +408,32 @@ impl ExpressionTable {
         root: ExpressionHandle,
         symbols: crate::source_state::SymbolRebinding<'_>,
         visited: &mut Vec<ExpressionHandle>,
+        visited_index: &mut Vec<(u32, u32)>,
     ) {
-        if !root.is_valid() || visited.contains(&root) {
+        if !root.is_valid() {
             return;
         }
-        visited.push(root);
-        self.remap_symbols_in_inner(self.materialization_source(root), symbols, visited);
-        if let Some(inputs) = self
+        let root_key = handle_key(root);
+        match visited_index.binary_search(&root_key) {
+            Ok(_) => return,
+            Err(position) => {
+                visited_index.insert(position, root_key);
+                visited.push(root);
+            }
+        }
+        self.remap_symbols_in_inner(
+            self.materialization_source(root),
+            symbols,
+            visited,
+            visited_index,
+        );
+        let span_index = super::source_span_index(root);
+        if self
             .build_selection_inputs
             .0
-            .get_mut(super::source_span_index(root))
-            .and_then(Option::as_mut)
+            .get(span_index)
+            .is_some_and(Option::is_some)
+            && let Some(Some(inputs)) = self.build_selection_inputs.0.get_mut(span_index)
         {
             inputs.lexical_owner = remapped(inputs.lexical_owner, symbols);
             for input in &mut inputs.inputs {
@@ -365,35 +446,162 @@ impl ExpressionTable {
         if !self.executable_domain_tests(root).is_empty() {
             let mut tests = self.executable_domain_tests(root).to_vec();
             for test in &mut tests {
-                self.remap_symbols_in_inner(test.subject, symbols, visited);
+                self.remap_symbols_in_inner(test.subject, symbols, visited, visited_index);
                 test.domain = remapped(test.domain, symbols);
             }
             self.replace_executable_domain_tests(root, tests);
         }
 
-        if matches!(
-            self.expression(root),
+        match self.expression(root) {
             ExpressionNode::SavedSubject(_)
-                | ExpressionNode::TypeExpression(_)
-                | crate::source_state::spelled_literal_expression_pattern!()
-        ) {
-            return;
-        }
-        let node = self.expression(root).clone();
-        match node {
+            | ExpressionNode::TypeExpression(_)
+            | crate::source_state::spelled_literal_expression_pattern!() => return,
             // `remap_statement_symbols` remaps the block's statements.
             ExpressionNode::Block(block) => {
-                self.remap_symbols_in_inner(block.tail, symbols, visited)
+                let tail = block.tail;
+                self.remap_symbols_in_inner(tail, symbols, visited, visited_index);
+                return;
             }
+            ExpressionNode::ArrayLiteral(values) => {
+                let values = *values;
+                if !values.is_empty() {
+                    let children = self.expression_handles(values).to_vec();
+                    for child in children {
+                        self.remap_symbols_in_inner(child, symbols, visited, visited_index);
+                    }
+                }
+                return;
+            }
+            ExpressionNode::Atomic(atomic) => {
+                let atomic = *atomic;
+                for input in atomic.inputs() {
+                    self.remap_symbols_in_inner(input, symbols, visited, visited_index);
+                }
+                self.remap_symbols_in_inner(atomic.result, symbols, visited, visited_index);
+                return;
+            }
+            ExpressionNode::Binary(binary) => {
+                let (left, right) = (binary.left, binary.right);
+                self.remap_symbols_in_inner(left, symbols, visited, visited_index);
+                self.remap_symbols_in_inner(right, symbols, visited, visited_index);
+                return;
+            }
+            ExpressionNode::Cast(cast) => {
+                let value = cast.value;
+                self.remap_symbols_in_inner(value, symbols, visited, visited_index);
+                return;
+            }
+            ExpressionNode::Indexed(indexed) => {
+                let (collection, index) = (indexed.collection, indexed.index);
+                self.remap_symbols_in_inner(collection, symbols, visited, visited_index);
+                self.remap_symbols_in_inner(index, symbols, visited, visited_index);
+                return;
+            }
+            ExpressionNode::Member(member) => {
+                let receiver = member.receiver;
+                let field_remap = match member.selection {
+                    crate::source_state::expression::MemberSelection::Field(symbol) => {
+                        let next = remapped(symbol, symbols);
+                        (next != symbol).then_some(next)
+                    }
+                    _ => None,
+                };
+                self.remap_symbols_in_inner(receiver, symbols, visited, visited_index);
+                if let Some(next_symbol) = field_remap
+                    && let ExpressionNode::Member(member) = self.expression_mut(root)
+                    && let crate::source_state::expression::MemberSelection::Field(symbol) =
+                        &mut member.selection
+                {
+                    *symbol = next_symbol;
+                }
+                return;
+            }
+            ExpressionNode::Borrow(inner) => {
+                let target = inner.target;
+                self.remap_symbols_in_inner(target, symbols, visited, visited_index);
+                return;
+            }
+            ExpressionNode::Name(path) => {
+                let static_application = path.static_application;
+                let head_symbol = path.head_symbol;
+                let symbol = path.symbol;
+                let reserved_result_of = path.reserved_result_of;
+                let member_symbols = path.member_symbols;
+                let name_symbols = if static_application.is_valid() {
+                    symbols.authored()
+                } else {
+                    symbols.execution()
+                };
+                if let Some(mut application) = self.static_member(static_application).cloned() {
+                    self.remap_static_argument_symbols(&mut application, name_symbols);
+                    *self
+                        .static_member_mut(static_application)
+                        .expect("declaration application remains in its owning table") =
+                        application;
+                }
+                let next_head = remapped(head_symbol, name_symbols);
+                let next_symbol = remapped(symbol, name_symbols);
+                let next_reserved = remapped(reserved_result_of, symbols.execution());
+                if next_head != head_symbol
+                    || next_symbol != symbol
+                    || next_reserved != reserved_result_of
+                {
+                    let ExpressionNode::Name(current) = self.expression_mut(root) else {
+                        unreachable!();
+                    };
+                    current.head_symbol = next_head;
+                    current.symbol = next_symbol;
+                    current.reserved_result_of = next_reserved;
+                }
+                for member_symbol in self
+                    .name_path_member_symbols
+                    .span_mut_or_empty(member_symbols)
+                {
+                    *member_symbol = remapped(*member_symbol, name_symbols);
+                }
+                return;
+            }
+            ExpressionNode::Range(range) => {
+                let (start, end) = (range.start, range.end);
+                self.remap_symbols_in_inner(start, symbols, visited, visited_index);
+                self.remap_symbols_in_inner(end, symbols, visited, visited_index);
+                return;
+            }
+            ExpressionNode::StructLiteral(literal) => {
+                let fields = literal.fields;
+                if !fields.is_empty() {
+                    let children: Vec<_> = self
+                        .struct_fields(fields)
+                        .iter()
+                        .map(|field| field.value)
+                        .collect();
+                    for child in children {
+                        self.remap_symbols_in_inner(child, symbols, visited, visited_index);
+                    }
+                }
+                return;
+            }
+            ExpressionNode::Unary(unary) => {
+                let operand = unary.operand;
+                self.remap_symbols_in_inner(operand, symbols, visited, visited_index);
+                return;
+            }
+            ExpressionNode::Match(_)
+            | ExpressionNode::MachineValue(_)
+            | ExpressionNode::Call(_) => {}
+        }
+
+        let node = self.expression(root).clone();
+        match node {
             ExpressionNode::Match(dispatch) => {
                 for subject in self.match_subject_values(dispatch).collect::<Vec<_>>() {
-                    self.remap_symbols_in_inner(subject, symbols, visited);
+                    self.remap_symbols_in_inner(subject, symbols, visited, visited_index);
                 }
                 if !dispatch.arms.is_empty() {
                     let arms = self.match_arms(dispatch.arms).to_vec();
                     for arm in arms {
                         for pattern in self.match_row_dependencies(&arm).collect::<Vec<_>>() {
-                            self.remap_symbols_in_inner(pattern, symbols, visited);
+                            self.remap_symbols_in_inner(pattern, symbols, visited, visited_index);
                         }
                         if !arm.patterns.is_empty() {
                             for component in self.match_patterns(arm.patterns).to_vec() {
@@ -406,32 +614,11 @@ impl ExpressionTable {
                                 }
                             }
                         }
-                        self.remap_symbols_in_inner(arm.value, symbols, visited);
+                        self.remap_symbols_in_inner(arm.value, symbols, visited, visited_index);
                     }
                 }
             }
-            ExpressionNode::SavedSubject(_) => {}
-            ExpressionNode::ArrayLiteral(values) => {
-                if !values.is_empty() {
-                    let children = self.expression_handles(values).to_vec();
-                    for child in children {
-                        self.remap_symbols_in_inner(child, symbols, visited);
-                    }
-                }
-            }
-            ExpressionNode::Atomic(atomic) => {
-                for input in atomic.inputs() {
-                    self.remap_symbols_in_inner(input, symbols, visited);
-                }
-                self.remap_symbols_in_inner(atomic.result, symbols, visited);
-            }
-            ExpressionNode::Binary(binary) => {
-                self.remap_symbols_in_inner(binary.left, symbols, visited);
-                self.remap_symbols_in_inner(binary.right, symbols, visited);
-            }
-            ExpressionNode::Cast(cast) => self.remap_symbols_in_inner(cast.value, symbols, visited),
-            ExpressionNode::MachineValue(value) => {
-                let mut value = value;
+            ExpressionNode::MachineValue(mut value) => {
                 self.remap_static_argument_symbols(&mut value.selected, symbols.execution());
                 self.remap_static_application(value.application, symbols);
                 value.conformance = remapped(value.conformance, symbols);
@@ -446,19 +633,18 @@ impl ExpressionTable {
                     *current = value;
                 }
             }
-            ExpressionNode::Call(call) => {
+            ExpressionNode::Call(mut call) => {
                 if let Some(binding) = call.runtime_call {
-                    self.remap_symbols_in_inner(binding.callee, symbols, visited);
+                    self.remap_symbols_in_inner(binding.callee, symbols, visited, visited_index);
                 }
-                self.remap_symbols_in_inner(call.receiver, symbols, visited);
+                self.remap_symbols_in_inner(call.receiver, symbols, visited, visited_index);
                 self.remap_static_application(call.authored_machine_application, symbols);
                 if !call.arguments.is_empty() {
                     let arguments = self.expression_handles(call.arguments).to_vec();
                     for argument in arguments {
-                        self.remap_symbols_in_inner(argument, symbols, visited);
+                        self.remap_symbols_in_inner(argument, symbols, visited, visited_index);
                     }
                 }
-                let mut call = call;
                 call.target_symbol = remapped(call.target_symbol, symbols);
                 call.callback_result_relation = remapped(call.callback_result_relation, symbols);
                 if let Some(binding) = &mut call.authored_call_binding {
@@ -472,72 +658,7 @@ impl ExpressionTable {
                 });
                 *self.expression_mut(root) = ExpressionNode::Call(call);
             }
-            ExpressionNode::Indexed(indexed) => {
-                self.remap_symbols_in_inner(indexed.collection, symbols, visited);
-                self.remap_symbols_in_inner(indexed.index, symbols, visited);
-            }
-            ExpressionNode::Member(member) => {
-                self.remap_symbols_in_inner(member.receiver, symbols, visited);
-                let ExpressionNode::Member(member) = self.expression_mut(root) else {
-                    unreachable!();
-                };
-                if let crate::source_state::expression::MemberSelection::Field(symbol) =
-                    &mut member.selection
-                {
-                    *symbol = remapped(*symbol, symbols);
-                }
-            }
-            ExpressionNode::Borrow(inner) => {
-                self.remap_symbols_in_inner(inner.target, symbols, visited)
-            }
-            ExpressionNode::Name(path) => {
-                let name_symbols = if path.static_application.is_valid() {
-                    symbols.authored()
-                } else {
-                    symbols.execution()
-                };
-                if let Some(mut application) = self.static_member(path.static_application).cloned()
-                {
-                    self.remap_static_argument_symbols(&mut application, name_symbols);
-                    *self
-                        .static_member_mut(path.static_application)
-                        .expect("declaration application remains in its owning table") =
-                        application;
-                }
-                let ExpressionNode::Name(current) = self.expression_mut(root) else {
-                    unreachable!();
-                };
-                current.head_symbol = remapped(path.head_symbol, name_symbols);
-                current.symbol = remapped(path.symbol, name_symbols);
-                current.reserved_result_of = remapped(path.reserved_result_of, symbols.execution());
-                for member_symbol in self
-                    .name_path_member_symbols
-                    .span_mut_or_empty(path.member_symbols)
-                {
-                    *member_symbol = remapped(*member_symbol, name_symbols);
-                }
-            }
-            ExpressionNode::Range(range) => {
-                self.remap_symbols_in_inner(range.start, symbols, visited);
-                self.remap_symbols_in_inner(range.end, symbols, visited);
-            }
-            ExpressionNode::StructLiteral(literal) => {
-                if !literal.fields.is_empty() {
-                    let children: Vec<_> = self
-                        .struct_fields(literal.fields)
-                        .iter()
-                        .map(|field| field.value)
-                        .collect();
-                    for child in children {
-                        self.remap_symbols_in_inner(child, symbols, visited);
-                    }
-                }
-            }
-            ExpressionNode::Unary(unary) => {
-                self.remap_symbols_in_inner(unary.operand, symbols, visited)
-            }
-            ExpressionNode::TypeExpression(_)
-            | crate::source_state::spelled_literal_expression_pattern!() => {}
+            _ => unreachable!("handled all other variants above"),
         }
     }
 
@@ -639,12 +760,8 @@ impl ExpressionTable {
         if !expression.is_valid() {
             return expression;
         }
-        if let Some((_, copied)) = copies
-            .expressions
-            .iter()
-            .find(|(original, _)| *original == expression)
-        {
-            return *copied;
+        if let Some(copied) = copies.find_expression(expression) {
+            return copied;
         }
         let origin = source.table(self);
         let source_span = origin.source_span(expression);
@@ -725,10 +842,7 @@ impl ExpressionTable {
                 }))
             }
             ExpressionNode::SavedSubject(saved) => {
-                let copied_capture = copies
-                    .subjects
-                    .iter()
-                    .find_map(|(original, copied)| (*original == saved.capture).then_some(*copied));
+                let copied_capture = copies.find_subject(saved.capture);
                 if copied_capture.is_none() && matches!(source, CopySource::Own) {
                     self.insert(ExpressionNode::SavedSubject(saved))
                 } else {
@@ -986,20 +1100,13 @@ impl ExpressionTable {
                 .expect("copied Build input association follows its exact call");
         }
         self.set_pattern_component(copied, component);
-        copies.expressions.push((expression, copied));
+        copies.record_expression(expression, copied);
         let original_plan = match source {
             CopySource::Own => self.resolved_domain_cast(expression).cloned(),
             CopySource::Table(table) => table.resolved_domain_cast(expression).cloned(),
         };
         if let Some(original_plan) = original_plan {
-            let remap_expr = |old: ExpressionHandle| {
-                copies
-                    .expressions
-                    .iter()
-                    .rev()
-                    .find_map(|&(orig, new)| (orig == old).then_some(new))
-                    .unwrap_or(old)
-            };
+            let remap_expr = |old: ExpressionHandle| copies.find_expression(old).unwrap_or(old);
             let remapped = super::ResolvedDomainCast {
                 operand: remap_expr(original_plan.operand),
                 input_type: original_plan.input_type,
@@ -1092,12 +1199,8 @@ impl ExpressionTable {
         if !capture.is_valid() {
             return capture;
         }
-        if let Some((_, copied)) = copies
-            .subjects
-            .iter()
-            .find(|(original, _)| *original == capture)
-        {
-            return *copied;
+        if let Some(copied) = copies.find_subject(capture) {
+            return copied;
         }
         let captured = *source.table(self).value_capture(capture);
         let subject = self.copy_subtree_with_occurrences(source, captured.subject, retain, copies);
@@ -1107,10 +1210,7 @@ impl ExpressionTable {
             let owner = match captured.owner {
                 ValueCaptureOwner::ExpressionArgument { call, position } => {
                     let call = copies
-                        .expressions
-                        .iter()
-                        .find(|(source, _)| *source == call)
-                        .map(|(_, copied)| *copied)
+                        .find_expression(call)
                         .unwrap_or_else(ExpressionHandle::invalid);
                     ValueCaptureOwner::ExpressionArgument { call, position }
                 }
@@ -1124,7 +1224,7 @@ impl ExpressionTable {
             };
             self.insert_call_operand_capture(subject, owner)
         };
-        copies.subjects.push((capture, copied));
+        copies.record_subject(capture, copied);
         copied
     }
 

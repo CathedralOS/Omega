@@ -102,3 +102,60 @@ machine test_correspondence_remap_and_capture_relocation()
 
     require_true(hit_latest == 205u32 && hit_single == 108u32 && miss_keep == 99u32 && rebound == 2u64 && c0 == 77u32 && c1 == 12u32 && c2 == 77u32);
 }
+
+machine test_sorted_copy_index_and_zero_clone_remap()
+    satisfies ExpressionTableCopiesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable index: [|etc|::SortedCopyEntry; 4] = [
+        |etc|::SortedCopyEntry {
+            original: |etc|::HandleKey { index: 0u64, generation: 0u64 },
+            copied: |etc|::HandleKey { index: 0u64, generation: 0u64 }
+        },
+        |etc|::SortedCopyEntry {
+            original: |etc|::HandleKey { index: 0u64, generation: 0u64 },
+            copied: |etc|::HandleKey { index: 0u64, generation: 0u64 }
+        },
+        |etc|::SortedCopyEntry {
+            original: |etc|::HandleKey { index: 0u64, generation: 0u64 },
+            copied: |etc|::HandleKey { index: 0u64, generation: 0u64 }
+        },
+        |etc|::SortedCopyEntry {
+            original: |etc|::HandleKey { index: 0u64, generation: 0u64 },
+            copied: |etc|::HandleKey { index: 0u64, generation: 0u64 }
+        }
+    ];
+    let k1: |etc|::HandleKey = |etc|::HandleKey { index: 12u64, generation: 1u64 };
+    let v1: |etc|::HandleKey = |etc|::HandleKey { index: 112u64, generation: 1u64 };
+    let k2: |etc|::HandleKey = |etc|::HandleKey { index: 4u64, generation: 1u64 };
+    let v2: |etc|::HandleKey = |etc|::HandleKey { index: 104u64, generation: 1u64 };
+    let k3: |etc|::HandleKey = |etc|::HandleKey { index: 12u64, generation: 2u64 };
+    let v3: |etc|::HandleKey = |etc|::HandleKey { index: 212u64, generation: 2u64 };
+
+    let m1: |etc|::CopyLookupResult = |etc|::lookup_sorted_copy(@index[..], 0u64, k1);
+    require_true(!m1.found);
+    let len1: u64 = |etc|::insert_sorted_copy(@mutable index[..], 0u64, k1, v1, m1.insert_position);
+    require_true(len1 == 1u64);
+
+    let m2: |etc|::CopyLookupResult = |etc|::lookup_sorted_copy(@index[..], 1u64, k2);
+    require_true(!m2.found && m2.insert_position == 0u64);
+    let len2: u64 = |etc|::insert_sorted_copy(@mutable index[..], 1u64, k2, v2, m2.insert_position);
+    require_true(len2 == 2u64);
+
+    let m3: |etc|::CopyLookupResult = |etc|::lookup_sorted_copy(@index[..], 2u64, k3);
+    require_true(!m3.found && m3.insert_position == 2u64);
+    let len3: u64 = |etc|::insert_sorted_copy(@mutable index[..], 2u64, k3, v3, m3.insert_position);
+    require_true(len3 == 3u64);
+
+    let h1: |etc|::CopyLookupResult = |etc|::lookup_sorted_copy(@index[..], 3u64, k1);
+    let h2: |etc|::CopyLookupResult = |etc|::lookup_sorted_copy(@index[..], 3u64, k2);
+    let h3: |etc|::CopyLookupResult = |etc|::lookup_sorted_copy(@index[..], 3u64, k3);
+    require_true(h1.found && h1.copied.index == 112u64);
+    require_true(h2.found && h2.copied.index == 104u64);
+    require_true(h3.found && h3.copied.index == 212u64);
+
+    require_true(|etc|::node_remaps_without_node_clone(|etc|::NODE_NAME));
+    require_true(|etc|::node_remaps_without_node_clone(|etc|::NODE_BINARY));
+    require_true(!|etc|::node_remaps_without_node_clone(|etc|::NODE_CALL));
+}
