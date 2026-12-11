@@ -361,31 +361,28 @@ impl Lower<'_> {
         expected: ExpectedArgument,
     ) -> Formed<Closed> {
         self.deeper()?;
-        if !self.graph.operands.is_valid(handle) {
+        let graph = self.graph;
+        if !graph.operands.is_valid(handle) {
             return Err(unserved("a static argument its request does not hold"));
         }
-        let operand = self.graph.operands.get(handle).clone();
+        let operand = graph.operands.get(handle);
         if operand.projection.is_some() {
             return Err(unserved("a projected static argument"));
         }
-        if let Some(literal) = operand.integer {
+        if let Some(literal) = operand.integer.clone() {
             return Ok(Closed::Integer(literal));
         }
         if operand.structural_type.is_valid() {
             return self.ty(operand.structural_type, expected);
         }
-        let names = self.graph.names.span_or_empty(operand.path).to_vec();
+        let names = graph.names.span_or_empty(operand.path);
         let name = names
             .last()
             .ok_or(unserved("an empty static argument path"))?;
         if !operand.application.is_valid() && names.len() == 1 {
             return self.bare_name(name, expected);
         }
-        let path = names
-            .iter()
-            .map(|part| part.text.as_str())
-            .collect::<Vec<_>>()
-            .join("::");
+        let path = join_operand_names(names);
         if expected == ExpectedArgument::Machine {
             if operand.application.is_valid() {
                 return Err(unserved(
@@ -404,19 +401,15 @@ impl Lower<'_> {
             return self.type_application(symbol, name, Vec::new());
         }
         // Applied data written as a path, `Holder<u64>`.
-        let application = self.graph.applications.get(operand.application).clone();
+        let application = graph.applications.get(operand.application);
         if application.member.is_valid() || !application.lifetimes.is_empty() {
             return Err(unserved(
                 "a static argument applied at lifetimes or naming a member",
             ));
         }
         let symbol = self.symbol(name, &path, SymbolKind::Data)?;
-        let inputs = self
-            .graph
-            .static_arguments
-            .span_or_empty(application.arguments)
-            .to_vec();
-        self.applied_arguments(symbol, name, &inputs, Self::argument)
+        let inputs = graph.static_arguments.span_or_empty(application.arguments);
+        self.applied_arguments(symbol, name, inputs, Self::argument)
     }
 
     fn bare_name(
@@ -459,7 +452,19 @@ impl Lower<'_> {
         inputs: &[T],
         read: fn(&mut Self, T, ExpectedArgument) -> Formed<Closed>,
     ) -> Formed<Closed> {
-        let parameters = self.program.declaration_type_parameters(symbol).to_vec();
+        let parameters = self.program.declaration_type_parameters(symbol);
+        if parameters.len() != inputs.len() {
+            return Err(Stop::Rejected(format!(
+                "static type `{}` needs {} arguments, received {}",
+                name.text,
+                parameters.len(),
+                inputs.len()
+            )));
+        }
+        if inputs.is_empty() {
+            return self.type_application(symbol, name, Vec::new());
+        }
+        let parameters = parameters.to_vec();
         let arguments = self.closed_arguments(&parameters, name, inputs, read)?;
         self.type_application(symbol, name, arguments)
     }
@@ -559,18 +564,19 @@ impl Lower<'_> {
         expected: ExpectedArgument,
     ) -> Formed<Closed> {
         self.deeper()?;
-        if !self.graph.types.is_valid(handle) {
+        let graph = self.graph;
+        if !graph.types.is_valid(handle) {
             return Err(unserved("a static type its request does not hold"));
         }
-        match self.graph.types.get(handle).clone() {
+        match graph.types.get(handle) {
             ProductOperandType::Unit => Ok(Closed::Type(
                 self.program
                     .type_reference_table
                     .insert(TypeReferenceNode::Unit),
             )),
             ProductOperandType::Named(name) => {
-                let name = self.graph.names.get(name).clone();
-                self.bare_name(&name, expected)
+                let name = graph.names.get(*name);
+                self.bare_name(name, expected)
             }
             ProductOperandType::Generic {
                 name,
@@ -580,18 +586,19 @@ impl Lower<'_> {
                 if !lifetimes.is_empty() {
                     return Err(unserved("a static type applied at lifetimes"));
                 }
-                let name = self.graph.names.get(name).clone();
-                let symbol = self.symbol(&name, &name.text, SymbolKind::Data)?;
-                let inputs = self.graph.type_arguments.span_or_empty(arguments).to_vec();
-                self.applied_arguments(symbol, &name, &inputs, Self::ty)
+                let name = graph.names.get(*name);
+                let symbol = self.symbol(name, &name.text, SymbolKind::Data)?;
+                let inputs = graph.type_arguments.span_or_empty(*arguments);
+                self.applied_arguments(symbol, name, inputs, Self::ty)
             }
             ProductOperandType::Array { element, length } => {
+                let element = *element;
                 let length = match length {
-                    ProductArrayLength::Literal(length) => length,
+                    ProductArrayLength::Literal(length) => *length,
                     ProductArrayLength::Parameter(name) => {
-                        let name = self.graph.names.get(name).clone();
+                        let name = graph.names.get(*name);
                         let Some(Closed::Integer(literal)) =
-                            self.supplied(&name, ExpectedArgument::Value)?
+                            self.supplied(name, ExpectedArgument::Value)?
                         else {
                             return Err(unserved(
                                 "an array extent that is not a literal or a helper's value",
@@ -619,7 +626,7 @@ impl Lower<'_> {
                 )))
             }
             ProductOperandType::Constrained { base, constraints } => {
-                self.qualified_type(base, constraints)
+                self.qualified_type(*base, *constraints)
             }
             ProductOperandType::CanonicalConst(_)
             | ProductOperandType::ConstExpression(_)
@@ -631,6 +638,21 @@ impl Lower<'_> {
             )),
         }
     }
+}
+
+fn join_operand_names(names: &[ProductOperandName]) -> String {
+    let mut capacity = names.iter().map(|part| part.text.len()).sum::<usize>();
+    if names.len() > 1 {
+        capacity += (names.len() - 1) * 2;
+    }
+    let mut joined = String::with_capacity(capacity);
+    for (index, part) in names.iter().enumerate() {
+        if index > 0 {
+            joined.push_str("::");
+        }
+        joined.push_str(&part.text);
+    }
+    joined
 }
 
 /// The argument a parameter of kind `kind` is given by `closed`, checked
@@ -757,11 +779,11 @@ pub(super) fn form(
     if !graph.operands.is_valid(graph.root) {
         return Err(unserved("an applied operand with no root"));
     }
-    let root = graph.operands.get(graph.root).clone();
+    let root = graph.operands.get(graph.root);
     if !graph.applications.is_valid(root.application) {
         return Err(unserved("an applied operand with no argument list"));
     }
-    let application = graph.applications.get(root.application).clone();
+    let application = graph.applications.get(root.application);
     if !application.lifetimes.is_empty()
         || application.member.is_valid() != (role == ProductOperandRole::TestRequirement)
     {
@@ -788,6 +810,7 @@ pub(super) fn form(
         .product_operand_declaration_role(Some(role), declaration)
         .map_err(unserved)?
         .ok_or(unserved("a Product application with no declaration role"))?;
+    let mut test_owner_symbol = None;
     let (declaration_parameters, lifetimes) = match role {
         ProductOperandRole::TestRequirement => {
             let (owner, requirement) = program
@@ -797,6 +820,7 @@ pub(super) fn form(
             if !requirement.type_parameters.is_empty() || !requirement.lifetime_parameters.is_empty() {
                 return Err(unserved("a test group requirement with open machine parameters"));
             }
+            test_owner_symbol = Some(owner.symbol);
             (owner.type_parameters, owner.lifetime_parameters.len())
         }
         ProductOperandRole::Requirement => program
@@ -838,40 +862,40 @@ pub(super) fn form(
             "an applied slot or provider with lifetime parameters",
         ));
     }
-    let parameters = program
+    let arguments = graph.static_arguments.span_or_empty(application.arguments);
+    let parameter_slice = program
         .data_type_parameters
-        .span_or_empty(declaration_parameters)
-        .to_vec();
-    let arguments = graph
-        .static_arguments
-        .span_or_empty(application.arguments)
-        .to_vec();
-    if parameters.len() != arguments.len() {
+        .span_or_empty(declaration_parameters);
+    if parameter_slice.len() != arguments.len() {
         return Err(Stop::Rejected(format!(
             "`{}` takes {} static argument(s) and this provider choice gives it {}: an application supplies its complete argument tuple",
             operand.path,
-            parameters.len(),
+            parameter_slice.len(),
             arguments.len()
         )));
     }
     let mut closed = Vec::with_capacity(arguments.len());
-    for (parameter, argument) in parameters.iter().zip(arguments) {
-        let mut lower = Lower {
-            program,
-            source,
-            graph,
-            environment,
-            helper: if retained.is_some() {
-                SymbolHandle::invalid()
-            } else {
-                author
-            },
-            selecting_operand: operand.source_span,
-            nodes: 0,
+    if !arguments.is_empty() {
+        let parameters = parameter_slice.to_vec();
+        let helper = if retained.is_some() {
+            SymbolHandle::invalid()
+        } else {
+            author
         };
-        let argument =
-            lower.argument(argument, ExpectedArgument::from_parameter(&parameter.kind))?;
-        closed.push(bound(program, parameter, argument)?);
+        for (parameter, &argument) in parameters.iter().zip(arguments) {
+            let mut lower = Lower {
+                program,
+                source,
+                graph,
+                environment,
+                helper,
+                selecting_operand: operand.source_span,
+                nodes: 0,
+            };
+            let argument =
+                lower.argument(argument, ExpectedArgument::from_parameter(&parameter.kind))?;
+            closed.push(bound(program, parameter, argument)?);
+        }
     }
     let whole = StaticMachineArgument {
         symbol: declaration,
@@ -879,10 +903,14 @@ pub(super) fn form(
         application: Some(Box::new(StaticSymbolApplication {
             member: Handle::invalid(),
             lifetime_arguments: Box::default(),
-            arguments: closed.clone().into_boxed_slice(),
+            arguments: closed.into_boxed_slice(),
         })),
         ..StaticMachineArgument::default()
     };
+    let closed_arguments = whole
+        .application
+        .as_deref()
+        .map_or(&[][..], |application| &application.arguments);
     let mut scope = if role == ProductOperandRole::Requirement {
         let (owner, _) = program
             .trait_machine_signature(declaration)
@@ -890,7 +918,7 @@ pub(super) fn form(
         AppliedTraitScope::abstract_scope(owner).environment()
     } else {
         let unformed = |_| unserved("an application whose arguments have no type form");
-        let references = closed
+        let references = closed_arguments
             .iter()
             .map(|argument| program.static_operand_type_reference_in_scope(argument, author))
             .collect::<Result<Vec<_>, _>>()
@@ -898,14 +926,9 @@ pub(super) fn form(
         let incomplete = unserved("an application with no complete trait scope");
         match role {
             ProductOperandRole::BoundarySubject | ProductOperandRole::TestRequirement => {
-                let definition = if role == ProductOperandRole::TestRequirement {
-                    program
-                        .trait_machine_signature(declaration)
-                        .map(|(owner, _)| owner)
-                } else {
-                    program.trait_definition_by_symbol(declaration)
-                }
-                .ok_or(unserved("a Product application with no declaring trait"))?;
+                let definition = program
+                    .trait_definition_by_symbol(test_owner_symbol.unwrap_or(declaration))
+                    .ok_or(unserved("a Product application with no declaring trait"))?;
                 AppliedTraitScope::new(
                     program,
                     definition,
@@ -942,7 +965,7 @@ pub(super) fn form(
         ProductOperandRole::Requirement | ProductOperandRole::TestRequirement
     );
     let local_arguments = if role == ProductOperandRole::Requirement {
-        closed.as_slice()
+        closed_arguments
     } else {
         &[]
     };
@@ -960,14 +983,7 @@ pub(super) fn form(
         .static_machine_application_mut(supplying);
     retained.binding_declaration = declaration;
     retained.lexical_owner = author;
-    let scope_head = if role == ProductOperandRole::TestRequirement {
-        program
-            .trait_machine_signature(declaration)
-            .map(|(owner, _)| owner.symbol)
-            .ok_or(unserved("a Product application with no declaring trait"))?
-    } else {
-        declaration
-    };
+    let scope_head = test_owner_symbol.unwrap_or(declaration);
     scope.retain_product_head(supplying, author, scope_head);
     if role == ProductOperandRole::BoundarySubject {
         prepare_boundary_requirements(program, &scope, author)?;
@@ -1020,6 +1036,7 @@ fn prepare_boundary_requirements(
 ) -> Formed<()> {
     let mut pending = vec![root.clone()];
     let mut visited = Vec::new();
+    let mut requirements = Vec::new();
     while let Some(environment) = pending.pop() {
         let scope = environment.scope(program).ok_or(unserved(
             "selected service lost its complete trait application",
@@ -1031,16 +1048,17 @@ fn prepare_boundary_requirements(
             Ok(_) => continue,
             Err(slot) => visited.insert(slot, identity),
         }
-        let requirements = program
-            .trait_machine_signatures(scope.declaration)
-            .iter()
-            .filter(|signature| {
-                program
-                    .state_signature_type_parameters(signature)
-                    .is_empty()
-            })
-            .map(|signature| (signature.symbol, signature.name.clone()))
-            .collect::<Vec<_>>();
+        requirements.extend(
+            program
+                .trait_machine_signatures(scope.declaration)
+                .iter()
+                .filter(|signature| {
+                    program
+                        .state_signature_type_parameters(signature)
+                        .is_empty()
+                })
+                .map(|signature| (signature.symbol, signature.name.clone())),
+        );
         pending.extend(
             scope
                 .parent_scopes(program)
@@ -1048,7 +1066,7 @@ fn prepare_boundary_requirements(
                 .into_iter()
                 .map(|parent| parent.environment()),
         );
-        for (requirement, name) in requirements {
+        for (requirement, name) in requirements.drain(..) {
             let application =
                 program
                     .expression_table

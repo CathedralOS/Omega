@@ -1,0 +1,524 @@
+// Pure-Omega port of typed-trees Product operand application formation,
+// parameter kind dispatch, closed argument binding, and boundary requirement
+// parent-graph traversal.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/formation/applications/applications.rs`
+
+public const MAX_STATIC_ARGUMENT_NODES: u64 = 4096u64;
+
+public const PARAM_TYPE: u8 = 0u8;
+public const PARAM_CONST_INT: u8 = 1u8;
+public const PARAM_CONST_BOOL: u8 = 2u8;
+public const PARAM_MACHINE: u8 = 3u8;
+public const PARAM_UNSERVED: u8 = 4u8;
+
+public const EXPECTED_TYPE: u8 = 0u8;
+public const EXPECTED_VALUE: u8 = 1u8;
+public const EXPECTED_MACHINE: u8 = 2u8;
+
+public const ROLE_BOUNDARY_SUBJECT: u8 = 0u8;
+public const ROLE_ROOT_GRANT_SUBJECT: u8 = 1u8;
+public const ROLE_PROVIDER: u8 = 2u8;
+public const ROLE_REQUIREMENT: u8 = 3u8;
+public const ROLE_TEST_REQUIREMENT: u8 = 4u8;
+public const ROLE_OTHER: u8 = 5u8;
+
+public const CLOSED_TYPE: u8 = 0u8;
+public const CLOSED_UNSIGNED_INT: u8 = 1u8;
+public const CLOSED_SIGNED_INT: u8 = 2u8;
+public const CLOSED_BOOL: u8 = 3u8;
+public const CLOSED_MACHINE: u8 = 4u8;
+
+public const OUTCOME_READY: u8 = 0u8;
+public const OUTCOME_REJECTED: u8 = 1u8;
+public const OUTCOME_UNSERVED: u8 = 2u8;
+
+public const WALK_COMPLETE: u8 = 0u8;
+public const WALK_CAPACITY_EXCEEDED: u8 = 1u8;
+
+public data ParameterSpec [copy] {
+    kind: u8;
+    is_signed: bool;
+    bit_width: u64;
+}
+
+public data ClosedArgument [copy] {
+    kind: u8;
+    ref_or_sym: u64;
+    unsigned_val: u64;
+    signed_val: i64;
+    bool_val: bool;
+    stated_width: u64;
+    stated_signed: bool;
+    has_landing: bool;
+}
+
+public data BindOutcome [copy] {
+    status: u8;
+    code: u64;
+    bound_value: u64;
+}
+
+public data FormShapeOutcome [copy] {
+    status: u8;
+    code: u64;
+}
+
+public data GraphWalkOutcome [copy] {
+    status: u8;
+    visited_count: u64;
+    prepared_requirements: u64;
+}
+
+public machine expected_argument_from_parameter(
+    param_kind: u8
+) -> u8
+    reaches none
+{
+    match param_kind == PARAM_TYPE {
+        true -> EXPECTED_TYPE,
+        false ->
+            match param_kind == PARAM_MACHINE {
+                true -> EXPECTED_MACHINE,
+                false -> EXPECTED_VALUE
+            }
+    }
+}
+
+public machine role_allows_application(
+    role: u8
+) -> bool
+    reaches none
+{
+    role <= ROLE_TEST_REQUIREMENT
+}
+
+public machine validate_application_shape(
+    role: u8,
+    has_lifetimes: bool,
+    has_member: bool,
+    declaration_lifetimes: u64,
+    parameter_count: u64,
+    argument_count: u64
+) -> FormShapeOutcome
+    reaches none
+{
+    match role_allows_application(role) {
+        false -> FormShapeOutcome { status: OUTCOME_UNSERVED, code: 1u64 },
+        true -> {
+            let expects_member: bool = role == ROLE_TEST_REQUIREMENT;
+            match has_lifetimes || (has_member != expects_member) {
+                true -> FormShapeOutcome { status: OUTCOME_UNSERVED, code: 2u64 },
+                false ->
+                    match declaration_lifetimes != 0u64 {
+                        true -> FormShapeOutcome { status: OUTCOME_UNSERVED, code: 3u64 },
+                        false ->
+                            match parameter_count != argument_count {
+                                true -> FormShapeOutcome { status: OUTCOME_REJECTED, code: 1u64 },
+                                false -> FormShapeOutcome { status: OUTCOME_READY, code: 0u64 }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine check_node_budget(
+    current_nodes: u64
+) -> bool
+    reaches none
+{
+    current_nodes < MAX_STATIC_ARGUMENT_NODES
+}
+
+machine unsigned_fits_integer(
+    value: u64,
+    is_signed: bool,
+    bit_width: u64
+) -> bool
+    reaches none
+{
+    match is_signed {
+        true ->
+            match bit_width {
+                64u64 -> value <= 9223372036854775807u64,
+                32u64 -> value <= 2147483647u64,
+                16u64 -> value <= 32767u64,
+                8u64 -> value <= 127u64,
+                _ -> false
+            },
+        false ->
+            match bit_width {
+                64u64 -> true,
+                32u64 -> value <= 4294967295u64,
+                16u64 -> value <= 65535u64,
+                8u64 -> value <= 255u64,
+                _ -> false
+            }
+    }
+}
+
+machine signed_fits_integer(
+    value: i64,
+    is_signed: bool,
+    bit_width: u64
+) -> bool
+    reaches none
+{
+    match is_signed {
+        false ->
+            match value < 0i64 {
+                true -> false,
+                false ->
+                    match bit_width {
+                        64u64 -> true,
+                        32u64 -> value <= 4294967295i64,
+                        16u64 -> value <= 65535i64,
+                        8u64 -> value <= 255i64,
+                        _ -> false
+                    }
+            },
+        true ->
+            match bit_width {
+                64u64 -> true,
+                32u64 -> value >= -2147483648i64 && value <= 2147483647i64,
+                16u64 -> value >= -32768i64 && value <= 32767i64,
+                8u64 -> value >= -128i64 && value <= 127i64,
+                _ -> false
+            }
+    }
+}
+
+public machine bind_closed_argument(
+    parameter: ParameterSpec,
+    closed: ClosedArgument
+) -> BindOutcome
+    reaches none
+{
+    match parameter.kind == PARAM_TYPE {
+        true ->
+            match closed.kind == CLOSED_TYPE {
+                true -> BindOutcome {
+                        status: OUTCOME_READY,
+                        code: 0u64,
+                        bound_value: closed.ref_or_sym
+                    },
+                false -> BindOutcome { status: OUTCOME_REJECTED, code: 10u64, bound_value: 0u64 }
+            },
+        false ->
+            match parameter.kind == PARAM_CONST_INT {
+                true -> {
+                    let landing_ok: bool = !closed.has_landing || (closed.stated_width == parameter.bit_width && closed.stated_signed == parameter.is_signed);
+                    match closed.kind == CLOSED_UNSIGNED_INT {
+                        true -> {
+                            let fits: bool = unsigned_fits_integer(closed.unsigned_val, parameter.is_signed, parameter.bit_width);
+                            match fits && landing_ok {
+                                true -> BindOutcome {
+                                        status: OUTCOME_READY,
+                                        code: 0u64,
+                                        bound_value: parameter.bit_width
+                                    },
+                                false -> BindOutcome { status: OUTCOME_REJECTED, code: 20u64, bound_value: 0u64 }
+                            }
+                        },
+                        false ->
+                            match closed.kind == CLOSED_SIGNED_INT {
+                                true -> {
+                                    let fits: bool = signed_fits_integer(closed.signed_val, parameter.is_signed, parameter.bit_width);
+                                    match fits && landing_ok {
+                                        true -> BindOutcome {
+                                                status: OUTCOME_READY,
+                                                code: 0u64,
+                                                bound_value: parameter.bit_width
+                                            },
+                                        false -> BindOutcome { status: OUTCOME_REJECTED, code: 20u64, bound_value: 0u64 }
+                                    }
+                                },
+                                false -> BindOutcome { status: OUTCOME_REJECTED, code: 21u64, bound_value: 0u64 }
+                            }
+                    }
+                },
+                false ->
+                    match parameter.kind == PARAM_CONST_BOOL {
+                        true ->
+                            match closed.kind == CLOSED_BOOL {
+                                true -> {
+                                    let b: u64 = match closed.bool_val {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    BindOutcome { status: OUTCOME_READY, code: 0u64, bound_value: b }
+                                },
+                                false -> BindOutcome { status: OUTCOME_REJECTED, code: 22u64, bound_value: 0u64 }
+                            },
+                        false ->
+                            match parameter.kind == PARAM_MACHINE {
+                                true ->
+                                    match closed.kind == CLOSED_MACHINE {
+                                        true -> BindOutcome {
+                                                status: OUTCOME_READY,
+                                                code: 0u64,
+                                                bound_value: closed.ref_or_sym
+                                            },
+                                        false -> BindOutcome { status: OUTCOME_REJECTED, code: 30u64, bound_value: 0u64 }
+                                    },
+                                false -> BindOutcome { status: OUTCOME_UNSERVED, code: 40u64, bound_value: 0u64 }
+                            }
+                    }
+            }
+    }
+}
+
+machine lower_bound_u64(
+    values: @[u64],
+    target: u64,
+    lo: u64,
+    len: u64
+) -> u64
+    requires lo <= values.length
+    requires len <= values.length - lo
+    ensures result <= values.length
+    reaches none
+    terminates by len
+{
+    match len == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = len / 2u64;
+            let rem: u64 = len - half;
+            match half < len && half <= values.length - lo {
+                false -> lo,
+                true -> {
+                    let mid: u64 = lo + half;
+                    match values[mid] < target {
+                        true ->
+                            match rem >= 1u64 {
+                                false -> lo,
+                                true -> {
+                                    let right_lo: u64 = mid + 1u64;
+                                    let right_len: u64 = rem - 1u64;
+                                    match right_lo <= values.length && right_len <= values.length - right_lo {
+                                        true -> lower_bound_u64(values, target, right_lo, right_len),
+                                        false -> lo
+                                    }
+                                }
+                            },
+                        false -> lower_bound_u64(values, target, lo, half)
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_right_step(
+    values: @mutable [u64],
+    pos: u64,
+    stop: u64
+) -> u64
+    requires stop <= pos
+    requires pos < values.length
+    reaches none
+    terminates by pos
+{
+    match pos == stop {
+        true -> stop,
+        false -> {
+            let prev: u64 = pos - 1u64;
+            values[pos] = values[prev];
+            shift_right_step(values, prev, stop)
+        }
+    }
+}
+
+machine insert_sorted_unique(
+    values: @mutable [u64],
+    len: u64,
+    target: u64
+) -> u64
+    requires len <= values.length
+    requires values.length <= 1000000u64
+    reaches none
+{
+    let cap: u64 = values.length;
+    let slot: u64 = lower_bound_u64(values, target, 0u64, len);
+    match slot < len && values[slot] == target {
+        true -> len,
+        false ->
+            match len == cap {
+                true -> cap + 1u64,
+                false ->
+                    match slot <= len && len < values.length {
+                        true -> {
+                            let _: u64 = shift_right_step(values, len, slot);
+                            values[slot] = target;
+                            len + 1u64
+                        },
+                        false -> len
+                    }
+            }
+    }
+}
+
+machine push_parents_step(
+    parent_targets: @[u64],
+    edge_idx: u64,
+    edge_end: u64,
+    pending: @mutable [u64],
+    pending_len: u64
+) -> u64
+    requires edge_idx <= edge_end
+    requires edge_end <= parent_targets.length
+    requires pending_len <= pending.length
+    requires pending.length <= 1000000u64
+    reaches none
+    terminates by edge_end - edge_idx
+{
+    match edge_idx == edge_end {
+        true -> pending_len,
+        false -> {
+            let cap: u64 = pending.length;
+            match pending_len == cap {
+                true -> cap + 1u64,
+                false -> {
+                    pending[pending_len] = parent_targets[edge_idx];
+                    push_parents_step(parent_targets, edge_idx + 1u64, edge_end, pending, pending_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+machine walk_boundary_step(
+    req_counts: @[u64],
+    parent_starts: @[u64],
+    parent_ends: @[u64],
+    parent_targets: @[u64],
+    pending: @mutable [u64],
+    pending_len: u64,
+    visited: @mutable [u64],
+    visited_len: u64,
+    prepared: u64,
+    fuel: u64
+) -> GraphWalkOutcome
+    requires req_counts.length == parent_starts.length
+    requires parent_starts.length == parent_ends.length
+    requires pending_len <= pending.length
+    requires pending.length <= 1000000u64
+    requires visited_len <= visited.length
+    requires visited.length <= 1000000u64
+    requires prepared <= 100000000u64
+    reaches none
+    terminates by fuel
+{
+    match pending_len == 0u64 || fuel == 0u64 {
+        true -> GraphWalkOutcome {
+                status: WALK_COMPLETE,
+                visited_count: visited_len,
+                prepared_requirements: prepared
+            },
+        false -> {
+            let next_pending: u64 = pending_len - 1u64;
+            let node: u64 = pending[next_pending];
+            match node >= req_counts.length {
+                true ->
+                    walk_boundary_step(
+                        req_counts,
+                        parent_starts,
+                        parent_ends,
+                        parent_targets,
+                        pending,
+                        next_pending,
+                        visited,
+                        visited_len,
+                        prepared,
+                        fuel - 1u64
+                    ),
+                false -> {
+                    let visited_cap: u64 = visited.length;
+                    let new_visited_len: u64 = insert_sorted_unique(visited, visited_len, node);
+                    match new_visited_len > visited_cap {
+                        true -> GraphWalkOutcome {
+                                status: WALK_CAPACITY_EXCEEDED,
+                                visited_count: visited_len,
+                                prepared_requirements: prepared
+                            },
+                        false ->
+                            match new_visited_len == visited_len {
+                                true ->
+                                    walk_boundary_step(
+                                        req_counts,
+                                        parent_starts,
+                                        parent_ends,
+                                        parent_targets,
+                                        pending,
+                                        next_pending,
+                                        visited,
+                                        visited_len,
+                                        prepared,
+                                        fuel - 1u64
+                                    ),
+                                false -> {
+                                    let add_reqs: u64 = req_counts[node];
+                                    let next_prepared: u64 = match add_reqs <= 100000000u64 - prepared {
+                                        true -> prepared + add_reqs,
+                                        false -> 100000000u64
+                                    };
+                                    let start: u64 = parent_starts[node];
+                                    let end_idx: u64 = parent_ends[node];
+                                    let pending_cap: u64 = pending.length;
+                                    let pushed_len: u64 = match start <= end_idx && end_idx <= parent_targets.length {
+                                        true -> push_parents_step(parent_targets, start, end_idx, pending, next_pending),
+                                        false -> next_pending
+                                    };
+                                    match pushed_len > pending_cap {
+                                        true ->
+                                            GraphWalkOutcome {
+                                                status: WALK_CAPACITY_EXCEEDED,
+                                                visited_count: new_visited_len,
+                                                prepared_requirements: next_prepared
+                                            },
+                                        false ->
+                                            walk_boundary_step(
+                                                req_counts,
+                                                parent_starts,
+                                                parent_ends,
+                                                parent_targets,
+                                                pending,
+                                                pushed_len,
+                                                visited,
+                                                new_visited_len,
+                                                next_prepared,
+                                                fuel - 1u64
+                                            )
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine prepare_boundary_requirements_graph(
+    root: u64,
+    req_counts: @[u64],
+    parent_starts: @[u64],
+    parent_ends: @[u64],
+    parent_targets: @[u64],
+    pending: @mutable [u64],
+    visited: @mutable [u64]
+) -> GraphWalkOutcome
+    requires req_counts.length == parent_starts.length
+    requires parent_starts.length == parent_ends.length
+    requires pending.length >= 1u64
+    requires pending.length <= 1000000u64
+    requires visited.length >= 1u64
+    requires visited.length <= 1000000u64
+    reaches none
+{
+    pending[0u64] = root;
+    walk_boundary_step(req_counts, parent_starts, parent_ends, parent_targets, pending, 1u64, visited, 0u64, 0u64, 256u64)
+}
