@@ -2134,6 +2134,47 @@ public machine val_src_recast_uninit(
     }
 }
 
+// The slot of a shared view describes its pointee. Recover the descriptor
+// from the store in this block, leaving the slot's value identity untouched.
+public machine shared_view_binding(
+    ir: @|psi|::TerminalMachine,
+    state: @|cst|::CheckState,
+    place: u64,
+    before: u64
+) -> u64
+    terminates?
+{
+    let first: u64 = |psi|::block_start(ir, before, 1);
+    transition place > 0 && place < |psi|::MAX_PLACES && ir.places[place].kind == |psi|::PLACE_LOCAL && ir.places[place].type_id == |psi|::TY_BORROW
+            && state.place_ver[place] == 1 && first > 0 && before > first && before < |psi|::MAX_INSTS {
+        true -> {
+            let preceding: u64 = before - 1;
+            transition {
+                ir.places[place].mutable_flag == 0 -> find_store(ir, place, first, preceding),
+                ir.places[place].name_len == 0 -> find_store(ir, place, preceding, preceding),
+                _ -> 0
+            }
+        },
+        _ -> 0
+    }
+    machine find_store(
+        ir: @|psi|::TerminalMachine,
+        place: u64,
+        first: u64,
+        instruction_index: u64
+    ) -> u64
+        requires instruction_index < |psi|::MAX_INSTS
+        terminates?
+    {
+        let instruction: |psi|::Inst = ir.insts[instruction_index];
+        transition {
+            instruction.op == |psi|::OP_STORE && instruction.dst == place -> instruction.arg0,
+            instruction_index > first && is_non_mutating_for_place(ir, instruction, place) -> find_store(ir, place, first, instruction_index - 1),
+            _ -> 0
+        }
+    }
+}
+
 public machine is_non_mutating_for_place(
     ir: @|psi|::TerminalMachine,
     ins: |psi|::Inst,
