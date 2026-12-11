@@ -240,8 +240,8 @@ impl Denotation {
                     let (qt, le_pv) = (self.integer_numeral(q)?, self.le_of_eq(expr, vt, bd)?);
                     let fl = self.symmetry(int, expr, vt, bd);
                     let le_vp = self.le_of_eq(vt, expr, fl)?;
-                    let pos = s.literal_value > 0;
-                    let Some(sign) = (if pos {
+                    let literal_is_positive = s.literal_value > 0;
+                    let Some(literal_sign_evidence) = (if literal_is_positive {
                         self.integer_le_numeral(
                             IntegerValue::Signed(1),
                             IntegerValue::Signed(s.literal_value),
@@ -254,26 +254,45 @@ impl Denotation {
                     }) else {
                         return Ok(None);
                     };
-                    let qa = self.int_quot_terms(vt, s.literal_term)?;
-                    let (ub, lb) = if pos { (le_pv, le_vp) } else { (le_vp, le_pv) };
+                    let quotient_application = self.int_quot_terms(vt, s.literal_term)?;
+                    let (upper_bound_input, lower_bound_input) = if literal_is_positive {
+                        (le_pv, le_vp)
+                    } else {
+                        (le_vp, le_pv)
+                    };
                     let upper = self.law(
                         CoreLaw::QuotBound {
                             ty: ity,
                             upper: true,
-                            positive: pos,
+                            positive: literal_is_positive,
                         },
-                        &[s.literal_term, vt, s.next, sign, ub],
+                        &[
+                            s.literal_term,
+                            vt,
+                            s.next,
+                            literal_sign_evidence,
+                            upper_bound_input,
+                        ],
                     )?;
                     let lower = self.law(
                         CoreLaw::QuotBound {
                             ty: ity,
                             upper: false,
-                            positive: pos,
+                            positive: literal_is_positive,
                         },
-                        &[s.literal_term, vt, s.next, sign, lb],
+                        &[
+                            s.literal_term,
+                            vt,
+                            s.next,
+                            literal_sign_evidence,
+                            lower_bound_input,
+                        ],
                     )?;
-                    let to_q = self.law(CoreLaw::LeAntisym, &[s.next, qa, upper, lower])?;
-                    let Some(num) = self.numeral_quotient(
+                    let quotient_bound_equality = self.law(
+                        CoreLaw::LeAntisym,
+                        &[s.next, quotient_application, upper, lower],
+                    )?;
+                    let Some(numeral_quotient_evidence) = self.numeral_quotient(
                         ity,
                         IntegerValue::Signed(val),
                         IntegerValue::Signed(s.literal_value),
@@ -285,7 +304,14 @@ impl Denotation {
                     else {
                         return Ok(None);
                     };
-                    eq = self.transitivity(int, s.next, qa, qt, to_q, num);
+                    eq = self.transitivity(
+                        int,
+                        s.next,
+                        quotient_application,
+                        qt,
+                        quotient_bound_equality,
+                        numeral_quotient_evidence,
+                    );
                     if q.checked_mul(s.literal_value) != Some(val) {
                         let Some(pv) = q.checked_mul(s.literal_value) else {
                             return Ok(None);
