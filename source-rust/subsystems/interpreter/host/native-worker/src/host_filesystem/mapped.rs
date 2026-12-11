@@ -76,9 +76,10 @@ impl Entry {
             }
             Err(error) => return Err(error),
         };
-        let path = CString::new(pinned.as_raw_fd().to_string())?;
+        let mut fd_name_buffer = [0u8; 16];
+        let fd_path_ptr = format_raw_fd_cstr(pinned.as_raw_fd(), &mut fd_name_buffer)?;
         let flags = (flags & !(libc::O_NOFOLLOW | libc::O_CREAT | libc::O_EXCL)) | libc::O_CLOEXEC;
-        let fd = unsafe { libc::openat(fd_directory.as_raw_fd(), path.as_ptr(), flags) };
+        let fd = unsafe { libc::openat(fd_directory.as_raw_fd(), fd_path_ptr, flags) };
         if fd < 0 {
             return Err(io::Error::last_os_error());
         }
@@ -117,6 +118,27 @@ impl Entry {
     }
 }
 
+fn format_raw_fd_cstr(raw_fd: i32, buffer: &mut [u8; 16]) -> io::Result<*const libc::c_char> {
+    let mut remaining = u32::try_from(raw_fd).map_err(|_| io::ErrorKind::InvalidInput)?;
+    if remaining == 0 {
+        buffer[0] = b'0';
+        buffer[1] = 0;
+        return Ok(buffer.as_ptr().cast());
+    }
+    let mut digits = [0u8; 10];
+    let mut count = 0usize;
+    while remaining > 0 {
+        digits[count] = b'0' + (remaining % 10) as u8;
+        remaining /= 10;
+        count += 1;
+    }
+    for index in 0..count {
+        buffer[index] = digits[count - 1 - index];
+    }
+    buffer[count] = 0;
+    Ok(buffer.as_ptr().cast())
+}
+
 impl Filesystem {
     pub(super) fn new(roots: DirectoryMappings) -> io::Result<Self> {
         Ok(Self {
@@ -153,20 +175,19 @@ impl Filesystem {
     fn entry(&self, fs: &LinuxFilesystem, dir: i32, path: &CStr) -> io::Result<Entry> {
         // Absolute guest names ignore the directory argument as in openat(2).
         let bytes = path.to_bytes();
-        let relative;
-        let path = if bytes.starts_with(b"/") {
-            bytes
-        } else {
-            if dir != LINUX_AT_FDCWD {
-                return self.entry_beneath(fs, dir, bytes);
-            }
-            if bytes.is_empty() {
-                return Err(io::ErrorKind::NotFound.into());
-            }
-            relative = [b"/".as_slice(), bytes].concat();
-            &relative
-        };
-        self.absolute_entry(path)
+        if bytes.starts_with(b"/") {
+            return self.absolute_entry(bytes);
+        }
+        if dir != LINUX_AT_FDCWD {
+            return self.entry_beneath(fs, dir, bytes);
+        }
+        if bytes.is_empty() {
+            return Err(io::ErrorKind::NotFound.into());
+        }
+        let mut relative = Vec::with_capacity(bytes.len() + 1);
+        relative.push(b'/');
+        relative.extend_from_slice(bytes);
+        self.absolute_entry_owned(relative)
     }
 
     fn absolute_entry(&self, path: &[u8]) -> io::Result<Entry> {
@@ -178,6 +199,21 @@ impl Filesystem {
             leaf: CString::new(leaf)?,
             mapping: mapping.clone(),
             root: suffix.is_empty(),
+        })
+    }
+
+    fn absolute_entry_owned(&self, guest_path: Vec<u8>) -> io::Result<Entry> {
+        let (mapping, suffix) = self.roots.resolve_entry(&guest_path)?;
+        let (parent, leaf) = mapping.bound_parent(suffix)?;
+        let root = suffix.is_empty();
+        let mapping = mapping.clone();
+        let leaf = CString::new(leaf)?;
+        Ok(Entry {
+            guest_path,
+            parent,
+            leaf,
+            mapping,
+            root,
         })
     }
 
@@ -198,7 +234,11 @@ impl Filesystem {
         if base.len() + name.len() + 1 >= libc::PATH_MAX as usize {
             return Err(io::Error::from_raw_os_error(libc::ENAMETOOLONG));
         }
-        let entry = self.absolute_entry(&[base, b"/", name].concat())?;
+        let mut joined = Vec::with_capacity(base.len() + 1 + name.len());
+        joined.extend_from_slice(base);
+        joined.push(b'/');
+        joined.extend_from_slice(name);
+        let entry = self.absolute_entry_owned(joined)?;
         if entry.root {
             return Err(io::ErrorKind::Unsupported.into());
         }
