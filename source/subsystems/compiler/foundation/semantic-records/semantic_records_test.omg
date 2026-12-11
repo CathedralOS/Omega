@@ -13,6 +13,7 @@ use semantic-records/structural_path_encoding.omg as spe;
 use semantic-records/bit_ranges.omg as br;
 use semantic-records/identity.omg as id;
 use semantic-records/scalars.omg as sc;
+use semantic-records/packed_operations.omg as po;
 use semantic-records/content.omg as cnt;
 use semantic-records/float_meaning_clauses.omg as fm;
 use semantic-records/proof_terms.omg as pt;
@@ -1643,4 +1644,189 @@ public machine test_dependency_reach_sorting_subsets_and_deferred_resolution(
     require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[0..8]));
     require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[58..63]));
     require_true(|reach|::dependency_reach_admits(@resolved_table, @service_pool[..], @service_pool[63..69]));
+}
+
+machine check_packed_int_binary_ops(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    crashes? Trap
+{
+    let bin_plain: |po|::PackedIntegerBinaryOp = |po|::packed_int_binary_plain(|po|::PACKED_INT_BIN_MIN_I32X8);
+    let w_bin_plain: |cb|::WriteResult = |po|::encode_packed_int_binary(bin_plain, @mutable bufs.buf[..], 0u64);
+    require_true(w_bin_plain.ok);
+    require_true(w_bin_plain.next_pos == 1u64);
+    let d_bin_plain: |po|::PackedIntegerBinaryDecodeResult = |po|::decode_packed_int_binary(@bufs.buf[0..1], 0u64);
+    require_true(d_bin_plain.status == |po|::PACKED_OP_OK);
+    require_true(d_bin_plain.next_offset == 1u64);
+    require_true(d_bin_plain.operation.tag == |po|::PACKED_INT_BIN_MIN_I32X8);
+
+    let ok_lanes: [u8; 8] = [0u8, 1u8, 7u8, 8u8, 12u8, 13u8, 14u8, 15u8];
+    let bin_shuffle: |po|::PackedIntegerBinaryOp = |po|::packed_int_binary_shuffle_i16x8(ok_lanes);
+    let w_shuf: |cb|::WriteResult = |po|::encode_packed_int_binary(bin_shuffle, @mutable bufs.buf[..], 0u64);
+    require_true(w_shuf.ok);
+    require_true(w_shuf.next_pos == 9u64);
+    let d_shuf: |po|::PackedIntegerBinaryDecodeResult = |po|::decode_packed_int_binary(@bufs.buf[0..9], 0u64);
+    require_true(d_shuf.status == |po|::PACKED_OP_OK);
+    require_true(d_shuf.next_offset == 9u64);
+    require_true(d_shuf.operation.tag == |po|::PACKED_INT_BIN_SHUFFLE_I16X8);
+    require_true(d_shuf.operation.shuffle_lanes[7] == 15u8);
+    require_true(|po|::decode_packed_int_binary(@bufs.buf[0..8], 0u64).status == |po|::PACKED_OP_ERR_TRUNCATED);
+
+    let bad_lanes: [u8; 8] = [0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 16u8];
+    require_true(|po|::validate_packed_int_binary(|po|::packed_int_binary_shuffle_i16x8(bad_lanes)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
+    bufs.buf[8] = 16u8;
+    require_true(|po|::decode_packed_int_binary(@bufs.buf[0..9], 0u64).status == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
+
+    let align_ok: |po|::PackedIntegerBinaryOp = |po|::packed_int_binary_with_immediate(|po|::PACKED_INT_BIN_ALIGN_RIGHT_BYTES_U8X32, 15u8);
+    let w_align: |cb|::WriteResult = |po|::encode_packed_int_binary(align_ok, @mutable bufs.buf[..], 0u64);
+    require_true(w_align.ok);
+    require_true(w_align.next_pos == 2u64);
+    let d_align: |po|::PackedIntegerBinaryDecodeResult = |po|::decode_packed_int_binary(@bufs.buf[0..2], 0u64);
+    require_true(d_align.status == |po|::PACKED_OP_OK);
+    require_true(d_align.operation.immediate == 15u8);
+    require_true(|po|::validate_packed_int_binary(|po|::packed_int_binary_with_immediate(|po|::PACKED_INT_BIN_ALIGN_RIGHT_BYTES_U8X16, 16u8)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
+    require_true(|po|::validate_packed_int_binary(|po|::packed_int_binary_with_immediate(|po|::PACKED_INT_BIN_ALIGN_RIGHT_BYTES_U8X32, 16u8)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
+
+    let perm_ok: |po|::PackedIntegerBinaryOp = |po|::packed_int_binary_with_immediate(|po|::PACKED_INT_BIN_PERMUTE_2X128_I16X16, 255u8);
+    let w_perm: |cb|::WriteResult = |po|::encode_packed_int_binary(perm_ok, @mutable bufs.buf[..], 0u64);
+    require_true(w_perm.ok);
+    require_true(w_perm.next_pos == 2u64);
+    let d_perm: |po|::PackedIntegerBinaryDecodeResult = |po|::decode_packed_int_binary(@bufs.buf[0..2], 0u64);
+    require_true(d_perm.status == |po|::PACKED_OP_OK);
+    require_true(d_perm.operation.immediate == 255u8);
+    require_true(|po|::validate_packed_int_binary(|po|::packed_int_binary_plain(150u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
+}
+
+machine check_packed_int_unary_ops(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    crashes? Trap
+{
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_LEFT_I16X16, 15u8)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_LEFT_I16X16, 16u8)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8, 31u8)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8, 32u8)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_LEFT_U64X2, 63u8)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_LEFT_U64X2, 64u8)) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(
+        |po|::PACKED_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING,
+        8u8
+    )) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(
+        |po|::PACKED_INT_UNARY_ROUNDING_SHIFT_RIGHT_NARROW_U16X8_TO_U8X8_UNSIGNED_SATURATING,
+        9u8
+    )) == |po|::PACKED_OP_ERR_INVALID_IMMEDIATE);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHUFFLE_U32X4, 255u8)) == |po|::PACKED_OP_OK);
+    require_true(|po|::validate_packed_int_unary(|po|::packed_int_unary_plain(75u8)) == |po|::PACKED_OP_ERR_INVALID_TAG);
+
+    let unary_shift: |po|::PackedIntegerUnaryOp = |po|::packed_int_unary_with_immediate(|po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8, 19u8);
+    let w_unary: |cb|::WriteResult = |po|::encode_packed_int_unary(unary_shift, @mutable bufs.buf[..], 0u64);
+    require_true(w_unary.ok);
+    require_true(w_unary.next_pos == 2u64);
+    let d_unary: |po|::PackedIntegerUnaryDecodeResult = |po|::decode_packed_int_unary(@bufs.buf[0..2], 0u64);
+    require_true(d_unary.status == |po|::PACKED_OP_OK);
+    require_true(d_unary.operation.tag == |po|::PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8);
+    require_true(d_unary.operation.immediate == 19u8);
+    require_true(|po|::decode_packed_int_unary(@bufs.buf[0..1], 0u64).status == |po|::PACKED_OP_ERR_TRUNCATED);
+}
+
+machine check_packed_float_and_bit_ops(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    crashes? Trap
+{
+    let f_shuf: |po|::PackedFloatUnaryOp = |po|::packed_float_unary_shuffle_f32x4(177u8);
+    let w_fshuf: |cb|::WriteResult = |po|::encode_packed_float_unary(f_shuf, @mutable bufs.buf[..], 0u64);
+    require_true(w_fshuf.ok);
+    require_true(w_fshuf.next_pos == 2u64);
+    let d_fshuf: |po|::PackedFloatUnaryDecodeResult = |po|::decode_packed_float_unary(@bufs.buf[0..2], 0u64);
+    require_true(d_fshuf.status == |po|::PACKED_OP_OK);
+    require_true(d_fshuf.operation.control == 177u8);
+    require_true(|po|::decode_packed_float_unary(@bufs.buf[0..1], 0u64).status == |po|::PACKED_OP_ERR_TRUNCATED);
+
+    require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_ADD_F32X4));
+    require_true(|po|::packed_float_binary_tag_is_valid(|po|::PACKED_FLOAT_BINARY_MAX_F32X8));
+    require_true(!|po|::packed_float_binary_tag_is_valid(3u8));
+    require_true(!|po|::packed_float_binary_tag_is_valid(7u8));
+    require_true(!|po|::packed_float_binary_tag_is_valid(25u8));
+
+    require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_FMA_F32X4));
+    require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_FMA_F32X8));
+    require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_FMA_F64X2));
+    require_true(|po|::packed_float_ternary_tag_is_valid(|po|::PACKED_FLOAT_TERNARY_BIT_SELECT_F32X4));
+    require_true(!|po|::packed_float_ternary_tag_is_valid(1u8));
+    require_true(!|po|::packed_float_ternary_tag_is_valid(2u8));
+    require_true(!|po|::packed_float_ternary_tag_is_valid(4u8));
+    require_true(!|po|::packed_float_ternary_tag_is_valid(7u8));
+
+    let w_bit: |cb|::WriteResult = |po|::encode_scalar_bit_op(|po|::SCALAR_BIT_SWAP_BYTES, @mutable bufs.buf[..], 0u64);
+    require_true(w_bit.ok);
+    require_true(w_bit.next_pos == 1u64);
+    let d_bit: |po|::PackedTagDecodeResult = |po|::decode_scalar_bit_op(@bufs.buf[0..1], 0u64);
+    require_true(d_bit.status == |po|::PACKED_OP_OK);
+    require_true(d_bit.tag == |po|::SCALAR_BIT_SWAP_BYTES);
+    require_true(!|po|::scalar_bit_op_tag_is_valid(3u8));
+    require_true(|po|::packed_int_ternary_tag_is_valid(|po|::PACKED_INT_TERNARY_USDOT_ADD_U8_I8X32_TO_I32X8));
+    require_true(!|po|::packed_int_ternary_tag_is_valid(9u8));
+}
+
+machine check_scalar_address_models()
+    crashes? Trap
+{
+    mutable zero_commit: [u8; 32];
+    mutable live_commit: [u8; 32];
+    live_commit[31] = 1u8;
+    let addr_carrier: |sc|::ClosedIntegerType = |sc|::closed_int_supported_address();
+    let fixed_carrier_opt: |sc|::OptClosedIntegerType = |sc|::closed_int_new(|ic|::SIGN_UNSIGNED, 64u16);
+    require_true(fixed_carrier_opt.some);
+
+    let ok_model: |sc|::ScalarAddressModel = |sc|::ScalarAddressModel {
+        carrier: addr_carrier,
+        semantics_version: 1u32,
+        commitment: live_commit
+    };
+    let bad_carrier_model: |sc|::ScalarAddressModel = |sc|::ScalarAddressModel {
+        carrier: fixed_carrier_opt.value,
+        semantics_version: 1u32,
+        commitment: live_commit
+    };
+    let bad_version_model: |sc|::ScalarAddressModel = |sc|::ScalarAddressModel {
+        carrier: addr_carrier,
+        semantics_version: 0u32,
+        commitment: live_commit
+    };
+    let bad_commit_model: |sc|::ScalarAddressModel = |sc|::ScalarAddressModel {
+        carrier: addr_carrier,
+        semantics_version: 1u32,
+        commitment: zero_commit
+    };
+    require_true(|sc|::scalar_address_model_is_mathematical(@ok_model));
+    require_true(!|sc|::scalar_address_model_is_mathematical(@bad_carrier_model));
+    require_true(!|sc|::scalar_address_model_is_mathematical(@bad_version_model));
+    require_true(!|sc|::scalar_address_model_is_mathematical(@bad_commit_model));
+
+    let bool_scalar: |sc|::ScalarTypeDesc = |sc|::ScalarTypeDesc {
+        kind: |sc|::SCALAR_TYPE_BOOLEAN,
+        int_carrier: 0u8,
+        int_sign: 0u8,
+        int_bits: 0u16,
+        float_format: 0u8,
+        callable_contract_id: 0u64
+    };
+    let qualified: |sc|::QualifiedScalarType = |sc|::qualified_scalar_from_scalar(bool_scalar);
+    require_true(qualified.scalar_type.kind == |sc|::SCALAR_TYPE_BOOLEAN);
+    require_true(qualified.qualifications == 0u64);
+    require_true(|sc|::SCALAR_CONDITION_PREREQUISITE != |sc|::SCALAR_CONDITION_RESULT);
+}
+
+public machine test_packed_operations_and_scalar_address_models(
+    bufs: @mutable SemanticRecordsTestBufs
+)
+    satisfies SemanticRecordsTests::run
+    crashes? Trap
+{
+    check_packed_int_binary_ops(bufs);
+    check_packed_int_unary_ops(bufs);
+    check_packed_float_and_bit_ops(bufs);
+    check_scalar_address_models();
 }
