@@ -1,5 +1,8 @@
 // Service surface membership projections, canonical segment ordering, and validation rules.
 // Mirrors `source-rust/subsystems/compiler/psi/interfaces/service-surface/service_surface.rs` 1:1.
+
+use identities.omg as id;
+
 // ServiceMembershipProjection canonical wire tags (Field=1 < Case=2 < FixedIndex=3).
 public const SERVICE_SEG_FIELD: u8 = 1u8;
 public const SERVICE_SEG_CASE: u8 = 2u8;
@@ -27,6 +30,15 @@ public const VALIDATE_OK: u8 = 0u8;
 public const VALIDATE_ERR_SUBJECT: u8 = 1u8;
 public const VALIDATE_ERR_IDENTITY_OR_ORDER: u8 = 2u8;
 
+// Validation outcomes for `ServiceSurface::validate_receiver_applications`.
+public const RECEIVER_OK: u8 = 0u8;
+public const RECEIVER_ERR_ROOT_OWNER: u8 = 1u8;
+public const RECEIVER_ERR_ROOT_REQUIREMENTS: u8 = 2u8;
+public const RECEIVER_ERR_ABSENT_IDENTITY: u8 = 3u8;
+public const RECEIVER_ERR_FOREIGN_REQUIREMENT: u8 = 4u8;
+public const RECEIVER_ERR_UNORDERED_REQUIREMENTS: u8 = 5u8;
+public const RECEIVER_ERR_DUPLICATE_APPLICATION: u8 = 6u8;
+
 public data ServiceMembershipSubject [copy] {
     kind: u8;
     index: u32;
@@ -45,6 +57,20 @@ public data ServiceDomainMembershipView [copy] {
     seg_len: u64;
     domain_start: u64;
     domain_len: u64;
+}
+
+public data ServiceReceiverApplicationView [copy] {
+    application: |id|::ProviderIdentityId;
+    trait_name: |id|::ProviderIdentityId;
+    has_trait_package: bool;
+    trait_package_digest_lo: u64;
+    trait_package_digest_hi: u64;
+    argument_start: u64;
+    argument_len: u64;
+    lifetime_start: u64;
+    lifetime_len: u64;
+    requirement_start: u64;
+    requirement_len: u64;
 }
 
 public data OwnerNameSplit [copy] {
@@ -68,50 +94,49 @@ public machine membership_subject_has_subject(
 
 public machine cmp_bytes(
     pool: @[u8],
-    a_start: u64,
-    a_len: u64,
-    b_start: u64,
-    b_len: u64
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
 ) -> i8
-    requires a_start <= pool.length && a_len <= pool.length - a_start && b_start <= pool.length && b_len <= pool.length - b_start
-    terminates?
+    requires left_start <= pool.length && left_len <= pool.length - left_start && right_start <= pool.length && right_len <= pool.length - right_start
 {
-    scan(pool, a_start, b_start, a_len, b_len, 0u64)
+    scan(pool, left_start, right_start, left_len, right_len, 0u64)
 
     machine scan(
         pool: @[u8],
-        a_start: u64,
-        b_start: u64,
-        a_len: u64,
-        b_len: u64,
-        i: u64
+        left_start: u64,
+        right_start: u64,
+        left_len: u64,
+        right_len: u64,
+        byte_index: u64
     ) -> i8
-        requires a_start <= pool.length
-            && a_len <= pool.length - a_start
-            && b_start <= pool.length
-            && b_len <= pool.length - b_start
-            && i <= a_len
-            && i <= b_len
-        terminates?
+        requires left_start <= pool.length
+            && left_len <= pool.length - left_start
+            && right_start <= pool.length
+            && right_len <= pool.length - right_start
+            && byte_index <= left_len
+            && byte_index <= right_len
+        terminates by left_len - byte_index
     {
-        transition i < a_len && i < b_len {
+        transition byte_index < left_len && byte_index < right_len {
             true -> {
-                let ca: u8 = pool[a_start + i];
-                let cb: u8 = pool[b_start + i];
-                match ca < cb {
+                let left_byte: u8 = pool[left_start + byte_index];
+                let right_byte: u8 = pool[right_start + byte_index];
+                match left_byte < right_byte {
                     true -> ORD_LESS,
                     _ ->
-                        match ca > cb {
+                        match left_byte > right_byte {
                             true -> ORD_GREATER,
-                            _ -> scan(pool, a_start, b_start, a_len, b_len, i + 1u64)
+                            _ -> scan(pool, left_start, right_start, left_len, right_len, byte_index + 1u64)
                         }
                 }
             },
             _ ->
-                match a_len < b_len {
+                match left_len < right_len {
                     true -> ORD_LESS,
                     _ ->
-                        match a_len > b_len {
+                        match left_len > right_len {
                             true -> ORD_GREATER,
                             _ -> ORD_EQUAL
                         }
@@ -121,22 +146,22 @@ public machine cmp_bytes(
 }
 
 public machine cmp_subject(
-    a: ServiceMembershipSubject,
-    b: ServiceMembershipSubject
+    left: ServiceMembershipSubject,
+    right: ServiceMembershipSubject
 ) -> i8 {
-    match a.kind < b.kind {
+    match left.kind < right.kind {
         true -> ORD_LESS,
         _ ->
-            match a.kind > b.kind {
+            match left.kind > right.kind {
                 true -> ORD_GREATER,
                 _ ->
-                    match a.kind == SUBJ_NORMAL_RESULT {
+                    match left.kind == SUBJ_NORMAL_RESULT {
                         true -> ORD_EQUAL,
                         _ ->
-                            match a.index < b.index {
+                            match left.index < right.index {
                                 true -> ORD_LESS,
                                 _ ->
-                                    match a.index > b.index {
+                                    match left.index > right.index {
                                         true -> ORD_GREATER,
                                         _ -> ORD_EQUAL
                                     }
@@ -148,31 +173,30 @@ public machine cmp_subject(
 
 // Service wire order: Field (1) < Case (2) < FixedIndex (3).
 public machine cmp_segment(
-    a: ServiceMembershipSegment,
-    b: ServiceMembershipSegment,
+    left: ServiceMembershipSegment,
+    right: ServiceMembershipSegment,
     names: @[u8]
-) -> i8
-    terminates?
-{
-    match a.kind < b.kind {
+) -> i8 {
+    match left.kind < right.kind {
         true -> ORD_LESS,
         _ ->
-            match a.kind > b.kind {
+            match left.kind > right.kind {
                 true -> ORD_GREATER,
                 _ ->
-                    match a.kind == SERVICE_SEG_FIXED_INDEX {
+                    match left.kind == SERVICE_SEG_FIXED_INDEX {
                         true ->
-                            match a.fixed_index < b.fixed_index {
+                            match left.fixed_index < right.fixed_index {
                                 true -> ORD_LESS,
                                 _ ->
-                                    match a.fixed_index > b.fixed_index {
+                                    match left.fixed_index > right.fixed_index {
                                         true -> ORD_GREATER,
                                         _ -> ORD_EQUAL
                                     }
                             },
                         _ ->
-                            match a.name_start <= names.length && a.name_len <= names.length - a.name_start && b.name_start <= names.length && b.name_len <= names.length - b.name_start {
-                                true -> cmp_bytes(names, a.name_start, a.name_len, b.name_start, b.name_len),
+                            match left.name_start <= names.length && left.name_len <= names.length - left.name_start && right.name_start <= names.length
+                                    && right.name_len <= names.length - right.name_start {
+                                true -> cmp_bytes(names, left.name_start, left.name_len, right.name_start, right.name_len),
                                 _ -> ORD_EQUAL
                             }
                     }
@@ -181,77 +205,71 @@ public machine cmp_segment(
 }
 
 public machine cmp_membership(
-    a: ServiceDomainMembershipView,
-    b: ServiceDomainMembershipView,
-    segs: @[ServiceMembershipSegment],
+    left: ServiceDomainMembershipView,
+    right: ServiceDomainMembershipView,
+    segments: @[ServiceMembershipSegment],
     names: @[u8]
-) -> i8
-    terminates?
-{
-    let sc: i8 = cmp_subject(a.subject, b.subject);
-    match sc != ORD_EQUAL {
-        true -> sc,
-        _ -> cmp_paths(a, b, segs, names)
+) -> i8 {
+    let subject_order: i8 = cmp_subject(left.subject, right.subject);
+    match subject_order != ORD_EQUAL {
+        true -> subject_order,
+        _ -> cmp_paths(left, right, segments, names)
     }
 
     machine cmp_paths(
-        a: ServiceDomainMembershipView,
-        b: ServiceDomainMembershipView,
-        segs: @[ServiceMembershipSegment],
+        left: ServiceDomainMembershipView,
+        right: ServiceDomainMembershipView,
+        segments: @[ServiceMembershipSegment],
         names: @[u8]
-    ) -> i8
-        terminates?
-    {
-        match a.seg_start <= segs.length && a.seg_len <= segs.length - a.seg_start && b.seg_start <= segs.length && b.seg_len <= segs.length - b.seg_start {
+    ) -> i8 {
+        match left.seg_start <= segments.length && left.seg_len <= segments.length - left.seg_start && right.seg_start <= segments.length && right.seg_len <= segments.length - right.seg_start {
             false -> ORD_EQUAL,
-            true -> loop_segs(a, b, segs, names, 0u64)
+            true -> loop_segments(left, right, segments, names, 0u64)
         }
     }
 
-    machine loop_segs(
-        a: ServiceDomainMembershipView,
-        b: ServiceDomainMembershipView,
-        segs: @[ServiceMembershipSegment],
+    machine loop_segments(
+        left: ServiceDomainMembershipView,
+        right: ServiceDomainMembershipView,
+        segments: @[ServiceMembershipSegment],
         names: @[u8],
-        i: u64
+        segment_index: u64
     ) -> i8
-        requires a.seg_start <= segs.length
-            && a.seg_len <= segs.length - a.seg_start
-            && b.seg_start <= segs.length
-            && b.seg_len <= segs.length - b.seg_start
-            && i <= a.seg_len
-            && i <= b.seg_len
-        terminates?
+        requires left.seg_start <= segments.length
+            && left.seg_len <= segments.length - left.seg_start
+            && right.seg_start <= segments.length
+            && right.seg_len <= segments.length - right.seg_start
+            && segment_index <= left.seg_len
+            && segment_index <= right.seg_len
+        terminates by left.seg_len - segment_index
     {
-        transition i < a.seg_len && i < b.seg_len {
+        transition segment_index < left.seg_len && segment_index < right.seg_len {
             true -> {
-                let c: i8 = cmp_segment(segs[a.seg_start + i], segs[b.seg_start + i], names);
-                match c != ORD_EQUAL {
-                    true -> c,
-                    _ -> loop_segs(a, b, segs, names, i + 1u64)
+                let segment_order: i8 = cmp_segment(segments[left.seg_start + segment_index], segments[right.seg_start + segment_index], names);
+                match segment_order != ORD_EQUAL {
+                    true -> segment_order,
+                    _ -> loop_segments(left, right, segments, names, segment_index + 1u64)
                 }
             },
             _ ->
-                match a.seg_len < b.seg_len {
+                match left.seg_len < right.seg_len {
                     true -> ORD_LESS,
                     _ ->
-                        match a.seg_len > b.seg_len {
+                        match left.seg_len > right.seg_len {
                             true -> ORD_GREATER,
-                            _ -> cmp_domains(a, b, names)
+                            _ -> cmp_domains(left, right, names)
                         }
                 }
         }
     }
 
     machine cmp_domains(
-        a: ServiceDomainMembershipView,
-        b: ServiceDomainMembershipView,
+        left: ServiceDomainMembershipView,
+        right: ServiceDomainMembershipView,
         names: @[u8]
-    ) -> i8
-        terminates?
-    {
-        match a.domain_start <= names.length && a.domain_len <= names.length - a.domain_start && b.domain_start <= names.length && b.domain_len <= names.length - b.domain_start {
-            true -> cmp_bytes(names, a.domain_start, a.domain_len, b.domain_start, b.domain_len),
+    ) -> i8 {
+        match left.domain_start <= names.length && left.domain_len <= names.length - left.domain_start && right.domain_start <= names.length && right.domain_len <= names.length - right.domain_start {
+            true -> cmp_bytes(names, left.domain_start, left.domain_len, right.domain_start, right.domain_len),
             _ -> ORD_EQUAL
         }
     }
@@ -259,37 +277,36 @@ public machine cmp_membership(
 
 public machine membership_has_exact_identity(
     entry: ServiceDomainMembershipView,
-    segs: @[ServiceMembershipSegment],
+    segments: @[ServiceMembershipSegment],
     names: @[u8]
-) -> bool
-    terminates?
-{
-    match entry.domain_len > 0u64 && entry.domain_start <= names.length && entry.domain_len <= names.length - entry.domain_start && entry.seg_start <= segs.length
-            && entry.seg_len <= segs.length - entry.seg_start {
+) -> bool {
+    match entry.domain_len > 0u64 && entry.domain_start <= names.length && entry.domain_len <= names.length - entry.domain_start && entry.seg_start <= segments.length
+            && entry.seg_len <= segments.length - entry.seg_start {
         false -> false,
-        true -> check_segs(segs, names, entry.seg_start, entry.seg_len, 0u64)
+        true -> check_segments(segments, names, entry.seg_start, entry.seg_len, 0u64)
     }
 
-    machine check_segs(
-        segs: @[ServiceMembershipSegment],
+    machine check_segments(
+        segments: @[ServiceMembershipSegment],
         names: @[u8],
         start: u64,
-        len: u64,
-        i: u64
+        segment_len: u64,
+        segment_index: u64
     ) -> bool
-        requires start <= segs.length && len <= segs.length - start && i <= len
-        terminates?
+        requires start <= segments.length && segment_len <= segments.length - start && segment_index <= segment_len
+        terminates by segment_len - segment_index
     {
-        transition i < len {
+        transition segment_index < segment_len {
             true -> {
-                let s: ServiceMembershipSegment = segs[start + i];
-                let ok: bool = match s.kind == SERVICE_SEG_FIXED_INDEX {
+                let segment: ServiceMembershipSegment = segments[start + segment_index];
+                let segment_ok: bool = match segment.kind == SERVICE_SEG_FIXED_INDEX {
                     true -> true,
                     _ ->
-                        (s.kind == SERVICE_SEG_FIELD || s.kind == SERVICE_SEG_CASE) && s.name_len > 0u64 && s.name_start <= names.length && s.name_len <= names.length - s.name_start
+                        (segment.kind == SERVICE_SEG_FIELD || segment.kind == SERVICE_SEG_CASE) && segment.name_len > 0u64 && segment.name_start <= names.length
+                            && segment.name_len <= names.length - segment.name_start
                 };
-                match ok {
-                    true -> check_segs(segs, names, start, len, i + 1u64),
+                match segment_ok {
+                    true -> check_segments(segments, names, start, segment_len, segment_index + 1u64),
                     _ -> false
                 }
             },
@@ -303,60 +320,53 @@ public machine membership_has_exact_identity(
 // if any entry lacks an exact identity or entries are not strictly ordered, else `VALIDATE_OK`.
 public machine validate_domain_membership_entries(
     entries: @[ServiceDomainMembershipView],
-    segs: @[ServiceMembershipSegment],
+    segments: @[ServiceMembershipSegment],
     names: @[u8],
     parameter_count: u64,
     has_result: bool
-) -> u8
-    terminates?
-{
-    scan(entries, segs, names, parameter_count, has_result, 0u64, false)
+) -> u8 {
+    scan(entries, segments, names, parameter_count, has_result, 0u64, false)
 
     machine scan(
         entries: @[ServiceDomainMembershipView],
-        segs: @[ServiceMembershipSegment],
+        segments: @[ServiceMembershipSegment],
         names: @[u8],
         parameter_count: u64,
         has_result: bool,
-        i: u64,
-        saw_id_or_order_err: bool
+        entry_index: u64,
+        saw_identity_or_order_error: bool
     ) -> u8
-        requires i <= entries.length
-        terminates?
+        requires entry_index <= entries.length
+        terminates by entries.length - entry_index
     {
-        transition i < entries.length {
-            true -> check_one(entries, segs, names, parameter_count, has_result, i, saw_id_or_order_err),
+        transition entry_index < entries.length {
+            true -> {
+                let current_entry: ServiceDomainMembershipView = entries[entry_index];
+                match membership_subject_has_subject(current_entry.subject, parameter_count, has_result) {
+                    false -> VALIDATE_ERR_SUBJECT,
+                    true -> {
+                        let identity_invalid: bool = !saw_identity_or_order_error && !membership_has_exact_identity(current_entry, segments, names);
+                        let order_invalid: bool = match !saw_identity_or_order_error && !identity_invalid && entry_index > 0u64 {
+                            true -> cmp_membership(entries[entry_index - 1u64], current_entry, segments, names) != ORD_LESS,
+                            _ -> false
+                        };
+                        scan(
+                            entries,
+                            segments,
+                            names,
+                            parameter_count,
+                            has_result,
+                            entry_index + 1u64,
+                            saw_identity_or_order_error || identity_invalid || order_invalid
+                        )
+                    }
+                }
+            },
             _ ->
-                match saw_id_or_order_err {
+                match saw_identity_or_order_error {
                     true -> VALIDATE_ERR_IDENTITY_OR_ORDER,
                     _ -> VALIDATE_OK
                 }
-        }
-    }
-
-    machine check_one(
-        entries: @[ServiceDomainMembershipView],
-        segs: @[ServiceMembershipSegment],
-        names: @[u8],
-        parameter_count: u64,
-        has_result: bool,
-        i: u64,
-        saw_id_or_order_err: bool
-    ) -> u8
-        requires i < entries.length
-        terminates?
-    {
-        let cur: ServiceDomainMembershipView = entries[i];
-        match membership_subject_has_subject(cur.subject, parameter_count, has_result) {
-            false -> VALIDATE_ERR_SUBJECT,
-            true -> {
-                let id_bad: bool = !saw_id_or_order_err && !membership_has_exact_identity(cur, segs, names);
-                let ord_bad: bool = match !saw_id_or_order_err && !id_bad && i > 0u64 {
-                    true -> cmp_membership(entries[i - 1u64], cur, segs, names) != ORD_LESS,
-                    _ -> false
-                };
-                scan(entries, segs, names, parameter_count, has_result, i + 1u64, saw_id_or_order_err || id_bad || ord_bad)
-            }
         }
     }
 }
@@ -364,28 +374,408 @@ public machine validate_domain_membership_entries(
 // Splits `nominated` at the last `"::"` (`rsplit_once("::")`), returning `(owner_end, name_start)`.
 public machine split_nominated_entry_requirement(
     nominated: @[u8]
-) -> OwnerNameSplit
-    terminates?
-{
+) -> OwnerNameSplit {
     match nominated.length < 2u64 {
         true -> OwnerNameSplit { ok: false, owner_end: 0u64, name_start: 0u64 },
         _ -> scan_back(nominated, nominated.length - 1u64)
     }
 
     machine scan_back(
-        s: @[u8],
-        idx: u64
+        text: @[u8],
+        byte_index: u64
     ) -> OwnerNameSplit
-        requires idx < s.length
-        terminates?
+        requires byte_index < text.length
+        terminates by byte_index
     {
-        transition idx > 0u64 {
+        transition byte_index > 0u64 {
             true ->
-                match s[idx] == 58u8 && s[idx - 1u64] == 58u8 {
-                    true -> OwnerNameSplit { ok: true, owner_end: idx - 1u64, name_start: idx + 1u64 },
-                    _ -> scan_back(s, idx - 1u64)
+                match text[byte_index] == 58u8 && text[byte_index - 1u64] == 58u8 {
+                    true -> OwnerNameSplit {
+                            ok: true,
+                            owner_end: byte_index - 1u64,
+                            name_start: byte_index + 1u64
+                        },
+                    _ -> scan_back(text, byte_index - 1u64)
                 },
             _ -> OwnerNameSplit { ok: false, owner_end: 0u64, name_start: 0u64 }
+        }
+    }
+}
+
+machine receiver_id_is_nonempty(
+    table: @|id|::ProviderIdentityTable,
+    identity: |id|::ProviderIdentityId
+) -> bool {
+    |id|::provider_table_span(table, identity).len > 0u64
+}
+
+machine id_span_contains(
+    identity_pool: @[|id|::ProviderIdentityId],
+    start: u64,
+    span_len: u64,
+    target: |id|::ProviderIdentityId
+) -> bool
+    requires start <= identity_pool.length && span_len <= identity_pool.length - start
+{
+    scan(identity_pool, start, span_len, target, 0u64)
+
+    machine scan(
+        identity_pool: @[|id|::ProviderIdentityId],
+        start: u64,
+        span_len: u64,
+        target: |id|::ProviderIdentityId,
+        item_index: u64
+    ) -> bool
+        requires start <= identity_pool.length && span_len <= identity_pool.length - start && item_index <= span_len
+        terminates by span_len - item_index
+    {
+        transition item_index < span_len {
+            true ->
+                match identity_pool[start + item_index].raw == target.raw {
+                    true -> true,
+                    _ -> scan(identity_pool, start, span_len, target, item_index + 1u64)
+                },
+            _ -> false
+        }
+    }
+}
+
+machine id_span_all_nonempty(
+    table: @|id|::ProviderIdentityTable,
+    identity_pool: @[|id|::ProviderIdentityId],
+    start: u64,
+    span_len: u64
+) -> bool {
+    transition start <= identity_pool.length && span_len <= identity_pool.length - start {
+        false -> false,
+        true -> scan(table, identity_pool, start, span_len, 0u64)
+    }
+
+    machine scan(
+        table: @|id|::ProviderIdentityTable,
+        identity_pool: @[|id|::ProviderIdentityId],
+        start: u64,
+        span_len: u64,
+        item_index: u64
+    ) -> bool
+        requires start <= identity_pool.length && span_len <= identity_pool.length - start && item_index <= span_len
+        terminates by span_len - item_index
+    {
+        transition item_index < span_len {
+            true ->
+                match receiver_id_is_nonempty(table, identity_pool[start + item_index]) {
+                    true -> scan(table, identity_pool, start, span_len, item_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine id_span_all_present_in_methods(
+    table: @|id|::ProviderIdentityTable,
+    identity_pool: @[|id|::ProviderIdentityId],
+    start: u64,
+    span_len: u64,
+    method_requirements: @[|id|::ProviderIdentityId]
+) -> bool {
+    transition start <= identity_pool.length && span_len <= identity_pool.length - start {
+        false -> false,
+        true -> scan(table, identity_pool, start, span_len, method_requirements, 0u64)
+    }
+
+    machine scan(
+        table: @|id|::ProviderIdentityTable,
+        identity_pool: @[|id|::ProviderIdentityId],
+        start: u64,
+        span_len: u64,
+        method_requirements: @[|id|::ProviderIdentityId],
+        item_index: u64
+    ) -> bool
+        requires start <= identity_pool.length && span_len <= identity_pool.length - start && item_index <= span_len
+        terminates by span_len - item_index
+    {
+        transition item_index < span_len {
+            true -> {
+                let candidate: |id|::ProviderIdentityId = identity_pool[start + item_index];
+                match receiver_id_is_nonempty(table, candidate) && id_span_contains(method_requirements, 0u64, method_requirements.length, candidate) {
+                    true -> scan(table, identity_pool, start, span_len, method_requirements, item_index + 1u64),
+                    _ -> false
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine id_span_strictly_ordered_by_text(
+    table: @|id|::ProviderIdentityTable,
+    identity_pool: @[|id|::ProviderIdentityId],
+    start: u64,
+    span_len: u64
+) -> bool {
+    transition start <= identity_pool.length && span_len <= identity_pool.length - start {
+        false -> false,
+        true -> {
+            transition span_len <= 1u64 {
+                true -> true,
+                _ -> scan(table, identity_pool, start, span_len, 1u64)
+            }
+        }
+    }
+
+    machine scan(
+        table: @|id|::ProviderIdentityTable,
+        identity_pool: @[|id|::ProviderIdentityId],
+        start: u64,
+        span_len: u64,
+        item_index: u64
+    ) -> bool
+        requires start <= identity_pool.length && span_len <= identity_pool.length - start && item_index >= 1u64 && item_index <= span_len
+        terminates by span_len - item_index
+    {
+        transition item_index < span_len {
+            true -> {
+                let left_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(table, identity_pool[start + item_index - 1u64]);
+                let right_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(table, identity_pool[start + item_index]);
+                transition left_span.start <= table.pool.length && left_span.len <= table.pool.length - left_span.start && right_span.start <= table.pool.length
+                        && right_span.len <= table.pool.length - right_span.start {
+                    false -> false,
+                    true ->
+                        match cmp_bytes(@table.pool[..], left_span.start, left_span.len, right_span.start, right_span.len) == ORD_LESS {
+                            true -> scan(table, identity_pool, start, span_len, item_index + 1u64),
+                            _ -> false
+                        }
+                }
+            },
+            _ -> true
+        }
+    }
+}
+
+machine id_spans_equal(
+    identity_pool: @[|id|::ProviderIdentityId],
+    left_start: u64,
+    left_len: u64,
+    right_start: u64,
+    right_len: u64
+) -> bool {
+    transition left_len != right_len {
+        true -> false,
+        _ -> {
+            transition left_start <= identity_pool.length && left_len <= identity_pool.length - left_start && right_start <= identity_pool.length
+                    && right_len <= identity_pool.length - right_start {
+                false -> false,
+                true -> scan(identity_pool, left_start, right_start, left_len, 0u64)
+            }
+        }
+    }
+
+    machine scan(
+        identity_pool: @[|id|::ProviderIdentityId],
+        left_start: u64,
+        right_start: u64,
+        span_len: u64,
+        item_index: u64
+    ) -> bool
+        requires left_start <= identity_pool.length
+            && span_len <= identity_pool.length - left_start
+            && right_start <= identity_pool.length
+            && span_len <= identity_pool.length - right_start
+            && item_index <= span_len
+        terminates by span_len - item_index
+    {
+        transition item_index < span_len {
+            true ->
+                match identity_pool[left_start + item_index].raw == identity_pool[right_start + item_index].raw {
+                    true -> scan(identity_pool, left_start, right_start, span_len, item_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine receiver_packages_equal(
+    left_has_package: bool,
+    left_digest_lo: u64,
+    left_digest_hi: u64,
+    right_has_package: bool,
+    right_digest_lo: u64,
+    right_digest_hi: u64
+) -> bool {
+    match left_has_package == right_has_package {
+        false -> false,
+        true ->
+            match left_has_package {
+                false -> true,
+                true -> left_digest_lo == right_digest_lo && left_digest_hi == right_digest_hi
+            }
+    }
+}
+
+machine root_covers_all_methods(
+    method_requirements: @[|id|::ProviderIdentityId],
+    identity_pool: @[|id|::ProviderIdentityId],
+    root_req_start: u64,
+    root_req_len: u64
+) -> bool {
+    transition root_req_len != method_requirements.length {
+        true -> false,
+        _ -> {
+            transition root_req_start <= identity_pool.length && root_req_len <= identity_pool.length - root_req_start {
+                false -> false,
+                true -> scan(method_requirements, identity_pool, root_req_start, root_req_len, 0u64)
+            }
+        }
+    }
+
+    machine scan(
+        method_requirements: @[|id|::ProviderIdentityId],
+        identity_pool: @[|id|::ProviderIdentityId],
+        root_req_start: u64,
+        root_req_len: u64,
+        method_index: u64
+    ) -> bool
+        requires root_req_start <= identity_pool.length && root_req_len <= identity_pool.length - root_req_start && method_index <= method_requirements.length
+        terminates by method_requirements.length - method_index
+    {
+        transition method_index < method_requirements.length {
+            true ->
+                match id_span_contains(identity_pool, root_req_start, root_req_len, method_requirements[method_index]) {
+                    true -> scan(method_requirements, identity_pool, root_req_start, root_req_len, method_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
+}
+
+machine has_duplicate_earlier_application(
+    applications: @[ServiceReceiverApplicationView],
+    identity_pool: @[|id|::ProviderIdentityId],
+    target_index: u64,
+    candidate_index: u64
+) -> bool
+    requires target_index < applications.length && candidate_index <= target_index
+    terminates by target_index - candidate_index
+{
+    transition candidate_index < target_index {
+        true -> {
+            let previous: ServiceReceiverApplicationView = applications[candidate_index];
+            let current: ServiceReceiverApplicationView = applications[target_index];
+            let same_owner: bool = receiver_packages_equal(
+                previous.has_trait_package,
+                previous.trait_package_digest_lo,
+                previous.trait_package_digest_hi,
+                current.has_trait_package,
+                current.trait_package_digest_lo,
+                current.trait_package_digest_hi
+            );
+            let same_application: bool = same_owner && previous.trait_name.raw == current.trait_name.raw && id_spans_equal(
+                identity_pool,
+                previous.argument_start,
+                previous.argument_len,
+                current.argument_start,
+                current.argument_len
+            ) && id_spans_equal(identity_pool, previous.lifetime_start, previous.lifetime_len, current.lifetime_start, current.lifetime_len);
+            match same_application {
+                true -> true,
+                _ -> has_duplicate_earlier_application(applications, identity_pool, target_index, candidate_index + 1u64)
+            }
+        },
+        _ -> false
+    }
+}
+
+// Mirrors `ServiceSurface::validate_receiver_applications` 1:1.
+public machine validate_receiver_applications(
+    table: @|id|::ProviderIdentityTable,
+    surface_trait_name: |id|::ProviderIdentityId,
+    surface_has_package: bool,
+    surface_package_lo: u64,
+    surface_package_hi: u64,
+    method_requirements: @[|id|::ProviderIdentityId],
+    applications: @[ServiceReceiverApplicationView],
+    identity_pool: @[|id|::ProviderIdentityId]
+) -> u8 {
+    transition applications.length == 0u64 {
+        true -> RECEIVER_OK,
+        _ -> {
+            let root: ServiceReceiverApplicationView = applications[0u64];
+            let root_package_matches: bool = receiver_packages_equal(
+                root.has_trait_package,
+                root.trait_package_digest_lo,
+                root.trait_package_digest_hi,
+                surface_has_package,
+                surface_package_lo,
+                surface_package_hi
+            );
+            let root_trait_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(table, root.trait_name);
+            let surface_trait_span: |id|::ProviderIdentitySpan = |id|::provider_table_span(table, surface_trait_name);
+            let root_trait_matches: bool = match root_trait_span.start <= table.pool.length && root_trait_span.len <= table.pool.length - root_trait_span.start
+                    && surface_trait_span.start <= table.pool.length && surface_trait_span.len <= table.pool.length - surface_trait_span.start {
+                true -> cmp_bytes(@table.pool[..], root_trait_span.start, root_trait_span.len, surface_trait_span.start, surface_trait_span.len) == ORD_EQUAL,
+                _ -> false
+            };
+            transition !root_package_matches || !root_trait_matches {
+                true -> RECEIVER_ERR_ROOT_OWNER,
+                _ -> {
+                    transition !root_covers_all_methods(method_requirements, identity_pool, root.requirement_start, root.requirement_len) {
+                        true -> RECEIVER_ERR_ROOT_REQUIREMENTS,
+                        _ -> validate_each(table, method_requirements, applications, identity_pool, 0u64)
+                    }
+                }
+            }
+        }
+    }
+
+    machine validate_each(
+        table: @|id|::ProviderIdentityTable,
+        method_requirements: @[|id|::ProviderIdentityId],
+        applications: @[ServiceReceiverApplicationView],
+        identity_pool: @[|id|::ProviderIdentityId],
+        application_index: u64
+    ) -> u8
+        requires application_index <= applications.length
+        terminates by applications.length - application_index
+    {
+        transition application_index < applications.length {
+            true -> {
+                let application: ServiceReceiverApplicationView = applications[application_index];
+                let identities_ok: bool = receiver_id_is_nonempty(table, application.trait_name) && id_span_all_nonempty(
+                    table,
+                    identity_pool,
+                    application.argument_start,
+                    application.argument_len
+                ) && id_span_all_nonempty(table, identity_pool, application.lifetime_start, application.lifetime_len);
+                transition !identities_ok {
+                    true -> RECEIVER_ERR_ABSENT_IDENTITY,
+                    _ -> {
+                        transition !id_span_all_present_in_methods(
+                                table,
+                                identity_pool,
+                                application.requirement_start,
+                                application.requirement_len,
+                                method_requirements
+                            ) {
+                            true -> RECEIVER_ERR_FOREIGN_REQUIREMENT,
+                            _ -> {
+                                transition !id_span_strictly_ordered_by_text(table, identity_pool, application.requirement_start, application.requirement_len) {
+                                    true -> RECEIVER_ERR_UNORDERED_REQUIREMENTS,
+                                    _ -> {
+                                        transition has_duplicate_earlier_application(applications, identity_pool, application_index, 0u64) {
+                                            true -> RECEIVER_ERR_DUPLICATE_APPLICATION,
+                                            _ -> validate_each(table, method_requirements, applications, identity_pool, application_index + 1u64)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> RECEIVER_OK
         }
     }
 }
