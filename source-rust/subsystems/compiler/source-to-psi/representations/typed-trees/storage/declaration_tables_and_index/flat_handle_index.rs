@@ -419,7 +419,6 @@ impl<K, V> FlatKeyMap<K, V> {
         self.entries.len()
     }
 
-    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
@@ -444,6 +443,33 @@ impl<K: Eq + Hash, V> FlatKeyMap<K, V> {
     }
 
     pub(crate) fn get(&self, key: &K) -> Option<&V> {
+        let slot_index = self.find_slot(key)?;
+        let entry_index = self.buckets[slot_index] as usize;
+        Some(&self.entries[entry_index].1)
+    }
+
+    pub(crate) fn get_mut(&mut self, key: &K) -> Option<&mut V> {
+        let slot_index = self.find_slot(key)?;
+        let entry_index = self.buckets[slot_index] as usize;
+        Some(&mut self.entries[entry_index].1)
+    }
+
+    pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
+        let slot_index = self.find_slot(key)?;
+        let entry_index = self.buckets[slot_index] as usize;
+        self.backward_shift_delete(slot_index);
+        let (_, removed_value) = self.entries.swap_remove(entry_index);
+        let moved_from_index = self.entries.len();
+        if entry_index < moved_from_index {
+            let moved_slot = self
+                .find_slot_by_entry_index(moved_from_index as u32, &self.entries[entry_index].0)
+                .expect("moved flat key map entry must exist in buckets");
+            self.buckets[moved_slot] = entry_index as u32;
+        }
+        Some(removed_value)
+    }
+
+    fn find_slot(&self, key: &K) -> Option<usize> {
         if self.buckets.is_empty() {
             return None;
         }
@@ -454,11 +480,47 @@ impl<K: Eq + Hash, V> FlatKeyMap<K, V> {
             if entry_index == EMPTY_BUCKET {
                 return None;
             }
-            let (existing_key, value) = &self.entries[entry_index as usize];
-            if existing_key == key {
-                return Some(value);
+            if &self.entries[entry_index as usize].0 == key {
+                return Some(slot_index);
             }
             slot_index = (slot_index + 1) & bucket_mask;
+        }
+    }
+
+    fn find_slot_by_entry_index(&self, target_entry_index: u32, key: &K) -> Option<usize> {
+        let bucket_mask = self.buckets.len() - 1;
+        let mut slot_index = Self::hash_key(key) & bucket_mask;
+        loop {
+            let entry_index = self.buckets[slot_index];
+            if entry_index == EMPTY_BUCKET {
+                return None;
+            }
+            if entry_index == target_entry_index {
+                return Some(slot_index);
+            }
+            slot_index = (slot_index + 1) & bucket_mask;
+        }
+    }
+
+    fn backward_shift_delete(&mut self, removed_slot_index: usize) {
+        let bucket_mask = self.buckets.len() - 1;
+        let mut hole_slot_index = removed_slot_index;
+        let mut scan_slot_index = (hole_slot_index + 1) & bucket_mask;
+        loop {
+            let candidate_entry_index = self.buckets[scan_slot_index];
+            if candidate_entry_index == EMPTY_BUCKET {
+                self.buckets[hole_slot_index] = EMPTY_BUCKET;
+                return;
+            }
+            let ideal_slot_index =
+                Self::hash_key(&self.entries[candidate_entry_index as usize].0) & bucket_mask;
+            let distance_to_hole = hole_slot_index.wrapping_sub(ideal_slot_index) & bucket_mask;
+            let distance_to_scan = scan_slot_index.wrapping_sub(ideal_slot_index) & bucket_mask;
+            if distance_to_hole < distance_to_scan {
+                self.buckets[hole_slot_index] = candidate_entry_index;
+                hole_slot_index = scan_slot_index;
+            }
+            scan_slot_index = (scan_slot_index + 1) & bucket_mask;
         }
     }
 
@@ -609,5 +671,21 @@ mod tests {
         assert_eq!(value, 777);
         assert_eq!(map.get(&fresh), Some(&777));
         assert_eq!(map.len(), 33);
+        if let Some(slot) = map.get_mut(&fresh) {
+            *slot = 888;
+        }
+        assert_eq!(map.get(&fresh), Some(&888));
+        for key_slot in (1..=32u32).step_by(2) {
+            let key = SymbolHandle::from_parts(key_slot, 1);
+            let expected = if key_slot == 5 { 999 } else { key_slot * 10 };
+            assert_eq!(map.remove(&key), Some(expected));
+            assert_eq!(map.get(&key), None);
+        }
+        for key_slot in (2..=32u32).step_by(2) {
+            let key = SymbolHandle::from_parts(key_slot, 1);
+            assert_eq!(map.get(&key), Some(&(key_slot * 10)));
+        }
+        assert_eq!(map.remove(&fresh), Some(888));
+        assert_eq!(map.len(), 16);
     }
 }

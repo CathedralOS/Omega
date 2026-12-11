@@ -3,8 +3,8 @@
 
 use crate::TypedTrees;
 use crate::data::{DataDefinition, DataField};
+use crate::storage::declaration_tables_and_index::flat_handle_index::FlatKeyMap;
 use crate::types::{TypeReferenceHandle, TypeReferenceNode};
-use arena::HandleKeyMap;
 use symbols::SymbolHandle;
 
 impl TypedTrees {
@@ -60,10 +60,52 @@ impl TypedTrees {
     }
 }
 
+const INLINE_ARGUMENT_SIZING_LIMIT: usize = 64;
+const INLINE_BINDING_LIMIT: usize = 8;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum ArgumentSizingKey {
+    Inline {
+        unsized_bits: u64,
+        argument_count: u8,
+    },
+    Extended(Box<[bool]>),
+}
+
+impl ArgumentSizingKey {
+    const fn empty() -> Self {
+        Self::Inline {
+            unsized_bits: 0,
+            argument_count: 0,
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Inline { argument_count, .. } => *argument_count == 0,
+            Self::Extended(flags) => flags.is_empty(),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::Inline { argument_count, .. } => *argument_count as usize,
+            Self::Extended(flags) => flags.len(),
+        }
+    }
+
+    fn is_argument_unsized(&self, argument_index: usize) -> bool {
+        match self {
+            Self::Inline { unsized_bits, .. } => ((unsized_bits >> argument_index) & 1) != 0,
+            Self::Extended(flags) => flags[argument_index],
+        }
+    }
+}
+
 #[derive(Default)]
 struct StorageCheck {
     active: Vec<SymbolHandle>,
-    complete: HandleKeyMap<(SymbolHandle, Vec<bool>), bool>,
+    complete: FlatKeyMap<(SymbolHandle, ArgumentSizingKey), bool>,
 }
 
 impl StorageCheck {
@@ -89,7 +131,7 @@ impl StorageCheck {
                     {
                         return *unsized_storage;
                     }
-                    return self.nominal(program, *symbol, Vec::new());
+                    return self.nominal(program, *symbol, ArgumentSizingKey::empty());
                 }
                 TypeReferenceNode::Generic {
                     base_symbol,
@@ -102,12 +144,29 @@ impl StorageCheck {
                     {
                         return false;
                     }
-                    let arguments = types
-                        .type_reference_handles(*arguments)
-                        .iter()
-                        .map(|arg| self.unsized_type(program, *arg, bindings))
-                        .collect();
-                    return self.nominal(program, *base_symbol, arguments);
+                    let argument_handles = types.type_reference_handles(*arguments);
+                    let argument_key = if argument_handles.len() <= INLINE_ARGUMENT_SIZING_LIMIT {
+                        let mut unsized_bits = 0u64;
+                        for (argument_index, argument_handle) in argument_handles.iter().enumerate()
+                        {
+                            if self.unsized_type(program, *argument_handle, bindings) {
+                                unsized_bits |= 1u64 << argument_index;
+                            }
+                        }
+                        ArgumentSizingKey::Inline {
+                            unsized_bits,
+                            argument_count: argument_handles.len() as u8,
+                        }
+                    } else {
+                        let flags: Box<[bool]> = argument_handles
+                            .iter()
+                            .map(|argument_handle| {
+                                self.unsized_type(program, *argument_handle, bindings)
+                            })
+                            .collect();
+                        ArgumentSizingKey::Extended(flags)
+                    };
+                    return self.nominal(program, *base_symbol, argument_key);
                 }
             }
         }
@@ -117,7 +176,7 @@ impl StorageCheck {
         &mut self,
         program: &TypedTrees,
         symbol: SymbolHandle,
-        arguments: Vec<bool>,
+        arguments: ArgumentSizingKey,
     ) -> bool {
         let Some(data) = program.unique_data_definition_by_symbol(symbol) else {
             // Builtins, an open type parameter and opaque nominal operands have
@@ -139,15 +198,33 @@ impl StorageCheck {
                 .stored_data_fields(data)
                 .any(|field| self.unsized_type(program, field.type_reference, &[]))
         } else {
-            let bindings: Vec<_> = program
-                .data_type_parameters(data)
-                .iter()
-                .zip(&key.1)
-                .map(|(binder, value)| (binder.symbol, *value))
-                .collect();
-            program
-                .stored_data_fields(data)
-                .any(|field| self.unsized_type(program, field.type_reference, &bindings))
+            let type_parameters = program.data_type_parameters(data);
+            let binding_count = type_parameters.len().min(key.1.len());
+            if binding_count <= INLINE_BINDING_LIMIT {
+                let mut inline_bindings = [(SymbolHandle::invalid(), false); INLINE_BINDING_LIMIT];
+                for (binding_index, binder) in
+                    type_parameters.iter().take(binding_count).enumerate()
+                {
+                    inline_bindings[binding_index] =
+                        (binder.symbol, key.1.is_argument_unsized(binding_index));
+                }
+                let bindings = &inline_bindings[..binding_count];
+                program
+                    .stored_data_fields(data)
+                    .any(|field| self.unsized_type(program, field.type_reference, bindings))
+            } else {
+                let bindings: Vec<_> = type_parameters
+                    .iter()
+                    .take(binding_count)
+                    .enumerate()
+                    .map(|(binding_index, binder)| {
+                        (binder.symbol, key.1.is_argument_unsized(binding_index))
+                    })
+                    .collect();
+                program
+                    .stored_data_fields(data)
+                    .any(|field| self.unsized_type(program, field.type_reference, &bindings))
+            }
         };
         self.active.pop();
         self.complete.insert(key, unsized_storage);

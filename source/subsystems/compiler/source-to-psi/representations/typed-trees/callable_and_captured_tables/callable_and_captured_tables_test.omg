@@ -1,0 +1,584 @@
+use applied_callable_table.omg as callable_table;
+use captured_application_table.omg as captured_table;
+use witness_storage_sizing.omg as witness_sizing;
+
+public trait CallableAndCapturedTablesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> ok(),
+        _ -> fail()
+    }
+    machine ok() {
+    }
+    machine fail()
+        crashes? Trap
+    {
+        crash Trap;
+    }
+}
+
+public machine test_applied_callable_intrusive_groups_and_ordering()
+    satisfies CallableAndCapturedTablesTests::run
+    crashes? Trap
+{
+    let empty_group: |callable_table|::InvocationGroup = |callable_table|::empty_invocation_group();
+    let empty_link: |callable_table|::RowLink = |callable_table|::empty_row_link();
+    let empty_handle: |callable_table|::RowHandle = |callable_table|::invalid_row_handle();
+
+    mutable invocation_heads: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable invocation_groups: [|callable_table|::InvocationGroup; 8] = [
+        empty_group,
+        empty_group,
+        empty_group,
+        empty_group,
+        empty_group,
+        empty_group,
+        empty_group,
+        empty_group
+    ];
+    mutable row_links: [|callable_table|::RowLink; 12] = [
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link,
+        empty_link
+    ];
+    mutable collected: [|callable_table|::RowHandle; 8] = [
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle,
+        empty_handle
+    ];
+
+    let invocation_gen1: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 3u32, generation: 1u32 };
+    let invocation_gen2: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 3u32, generation: 2u32 };
+    let machine_purpose: |callable_table|::InvocationPurpose = |callable_table|::InvocationPurpose {
+        purpose_kind: |callable_table|::PURPOSE_MACHINE_SELECTION,
+        lexical_owner: empty_handle
+    };
+    let callback_purpose: |callable_table|::InvocationPurpose = |callable_table|::InvocationPurpose {
+        purpose_kind: |callable_table|::PURPOSE_STATIC_CALLBACK,
+        lexical_owner: empty_handle
+    };
+
+    let row_five: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 5u32, generation: 1u32 };
+    let row_two: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 2u32, generation: 1u32 };
+    let row_eight: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 8u32, generation: 1u32 };
+    let row_nine: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 9u32, generation: 1u32 };
+    let row_ten: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 10u32, generation: 1u32 };
+
+    // Publish out-of-order rows [5, 2, 8] to invocation_gen1 / machine_purpose.
+    let after_five: |callable_table|::PublishRowOutcome = |callable_table|::publish_invocation_row(
+        @mutable invocation_heads[..],
+        @mutable invocation_groups[..],
+        @mutable row_links[..],
+        0u64,
+        invocation_gen1,
+        machine_purpose,
+        row_five
+    );
+    require_true(after_five.published && after_five.group_count == 1u64);
+    let after_two: |callable_table|::PublishRowOutcome = |callable_table|::publish_invocation_row(
+        @mutable invocation_heads[..],
+        @mutable invocation_groups[..],
+        @mutable row_links[..],
+        after_five.group_count,
+        invocation_gen1,
+        machine_purpose,
+        row_two
+    );
+    require_true(after_two.published && after_two.group_count == 1u64);
+    let after_eight: |callable_table|::PublishRowOutcome = |callable_table|::publish_invocation_row(
+        @mutable invocation_heads[..],
+        @mutable invocation_groups[..],
+        @mutable row_links[..],
+        after_two.group_count,
+        invocation_gen1,
+        machine_purpose,
+        row_eight
+    );
+    require_true(after_eight.published && after_eight.group_count == 1u64);
+
+    // Separate generation and separate purpose sharing the same invocation_heads[3] slot.
+    let after_gen2: |callable_table|::PublishRowOutcome = |callable_table|::publish_invocation_row(
+        @mutable invocation_heads[..],
+        @mutable invocation_groups[..],
+        @mutable row_links[..],
+        after_eight.group_count,
+        invocation_gen2,
+        machine_purpose,
+        row_nine
+    );
+    require_true(after_gen2.published && after_gen2.group_count == 2u64);
+    let after_callback: |callable_table|::PublishRowOutcome = |callable_table|::publish_invocation_row(
+        @mutable invocation_heads[..],
+        @mutable invocation_groups[..],
+        @mutable row_links[..],
+        after_gen2.group_count,
+        invocation_gen1,
+        callback_purpose,
+        row_ten
+    );
+    require_true(after_callback.published && after_callback.group_count == 3u64);
+
+    // Collect invocation_gen1 / machine_purpose and verify strict arena_index ordering [2, 5, 8].
+    let machine_count: u64 = |callable_table|::collect_invocation_rows(
+        @invocation_heads[..],
+        @invocation_groups[..],
+        @row_links[..],
+        invocation_gen1,
+        machine_purpose,
+        @mutable collected[..]
+    );
+    require_true(machine_count == 3u64);
+    require_true(collected[0u64].arena_index == 2u32 && collected[1u64].arena_index == 5u32 && collected[2u64].arena_index == 8u32);
+
+    // Remove middle row 5, then head 2, then tail 8 -> frees group cleanly while leaving gen2 and callback intact.
+    let count_after_remove_five: u64 = |callable_table|::remove_invocation_row(
+        @mutable invocation_heads[..],
+        @mutable invocation_groups[..],
+        @mutable row_links[..],
+        after_callback.group_count,
+        invocation_gen1,
+        machine_purpose,
+        row_five
+    );
+    require_true(count_after_remove_five == 3u64);
+    let after_mid_count: u64 = |callable_table|::collect_invocation_rows(
+        @invocation_heads[..],
+        @invocation_groups[..],
+        @row_links[..],
+        invocation_gen1,
+        machine_purpose,
+        @mutable collected[..]
+    );
+    require_true(after_mid_count == 2u64 && collected[0u64].arena_index == 2u32 && collected[1u64].arena_index == 8u32);
+
+    let count_after_remove_two: u64 = |callable_table|::remove_invocation_row(
+        @mutable invocation_heads[..],
+        @mutable invocation_groups[..],
+        @mutable row_links[..],
+        count_after_remove_five,
+        invocation_gen1,
+        machine_purpose,
+        row_two
+    );
+    let count_after_remove_eight: u64 = |callable_table|::remove_invocation_row(
+        @mutable invocation_heads[..],
+        @mutable invocation_groups[..],
+        @mutable row_links[..],
+        count_after_remove_two,
+        invocation_gen1,
+        machine_purpose,
+        row_eight
+    );
+    require_true(count_after_remove_eight == 2u64);
+    require_true(|callable_table|::collect_invocation_rows(
+        @invocation_heads[..],
+        @invocation_groups[..],
+        @row_links[..],
+        invocation_gen1,
+        machine_purpose,
+        @mutable collected[..]
+    ) == 0u64);
+    require_true(|callable_table|::collect_invocation_rows(
+        @invocation_heads[..],
+        @invocation_groups[..],
+        @row_links[..],
+        invocation_gen2,
+        machine_purpose,
+        @mutable collected[..]
+    ) == 1u64 && collected[0u64].arena_index == 9u32);
+    require_true(|callable_table|::collect_invocation_rows(
+        @invocation_heads[..],
+        @invocation_groups[..],
+        @row_links[..],
+        invocation_gen1,
+        callback_purpose,
+        @mutable collected[..]
+    ) == 1u64 && collected[0u64].arena_index == 10u32);
+}
+
+public machine test_captured_application_table_ordering_and_removal()
+    satisfies CallableAndCapturedTablesTests::run
+    crashes? Trap
+{
+    let empty_entry: |captured_table|::CapturedInstanceEntry = |captured_table|::empty_captured_entry();
+    let empty_ref: |captured_table|::CapturedDeclarationRef = |captured_table|::empty_captured_ref();
+
+    mutable entries: [|captured_table|::CapturedInstanceEntry; 8] = [
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry,
+        empty_entry
+    ];
+    mutable buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable overflow: [|captured_table|::CapturedDeclarationRef; 16] = [
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref,
+        empty_ref
+    ];
+    |captured_table|::clear_captured_buckets(@mutable buckets[..]);
+
+    let first_instance: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 10u32, generation: 1u32 };
+    let second_instance: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 11u32, generation: 1u32 };
+    let app_two: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 2u32, generation: 1u32 };
+    let app_five: |callable_table|::RowHandle = |callable_table|::RowHandle { arena_index: 5u32, generation: 1u32 };
+
+    let ref_five_pos1: |captured_table|::CapturedDeclarationRef = |captured_table|::CapturedDeclarationRef {
+        application_handle: app_five,
+        declaration_position: 1u32
+    };
+    let ref_two_pos0: |captured_table|::CapturedDeclarationRef = |captured_table|::CapturedDeclarationRef {
+        application_handle: app_two,
+        declaration_position: 0u32
+    };
+    let ref_five_pos0: |captured_table|::CapturedDeclarationRef = |captured_table|::CapturedDeclarationRef {
+        application_handle: app_five,
+        declaration_position: 0u32
+    };
+
+    let step_one: |captured_table|::CapturedInsertOutcome = |captured_table|::insert_captured_declaration(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow[..],
+        0u64,
+        0u64,
+        first_instance,
+        ref_five_pos1
+    );
+    let step_two: |captured_table|::CapturedInsertOutcome = |captured_table|::insert_captured_declaration(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow[..],
+        step_one.entry_count,
+        step_one.overflow_used,
+        first_instance,
+        ref_two_pos0
+    );
+    let step_three: |captured_table|::CapturedInsertOutcome = |captured_table|::insert_captured_declaration(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow[..],
+        step_two.entry_count,
+        step_two.overflow_used,
+        first_instance,
+        ref_five_pos0
+    );
+    let step_four: |captured_table|::CapturedInsertOutcome = |captured_table|::insert_captured_declaration(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow[..],
+        step_three.entry_count,
+        step_three.overflow_used,
+        second_instance,
+        ref_two_pos0
+    );
+
+    require_true(step_four.inserted && step_four.entry_count == 2u64);
+    require_true(|captured_table|::count_captured_declarations_for_instance(@entries[..], @buckets[..], step_four.entry_count, first_instance) == 3u64);
+    let first_ordered: |captured_table|::CapturedDeclarationRef = |captured_table|::captured_declaration_at_position(
+        @entries[..],
+        @buckets[..],
+        @overflow[..],
+        step_four.entry_count,
+        first_instance,
+        0u64
+    );
+    let second_ordered: |captured_table|::CapturedDeclarationRef = |captured_table|::captured_declaration_at_position(
+        @entries[..],
+        @buckets[..],
+        @overflow[..],
+        step_four.entry_count,
+        first_instance,
+        1u64
+    );
+    let third_ordered: |captured_table|::CapturedDeclarationRef = |captured_table|::captured_declaration_at_position(
+        @entries[..],
+        @buckets[..],
+        @overflow[..],
+        step_four.entry_count,
+        first_instance,
+        2u64
+    );
+    require_true(first_ordered.application_handle.arena_index == 2u32 && first_ordered.declaration_position == 0u32);
+    require_true(second_ordered.application_handle.arena_index == 5u32 && second_ordered.declaration_position == 0u32);
+    require_true(third_ordered.application_handle.arena_index == 5u32 && third_ordered.declaration_position == 1u32);
+
+    // Removing app_five from first_instance strips BOTH positions 0 and 1, demoting to Single(app_two, 0).
+    let after_strip_five: u64 = |captured_table|::remove_captured_application(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow[..],
+        step_four.entry_count,
+        first_instance,
+        app_five
+    );
+    require_true(after_strip_five == 2u64);
+    require_true(|captured_table|::count_captured_declarations_for_instance(@entries[..], @buckets[..], after_strip_five, first_instance) == 1u64);
+
+    // Removing app_two from first_instance deletes the entry cleanly without breaking second_instance.
+    let after_strip_two: u64 = |captured_table|::remove_captured_application(
+        @mutable entries[..],
+        @mutable buckets[..],
+        @mutable overflow[..],
+        after_strip_five,
+        first_instance,
+        app_two
+    );
+    require_true(after_strip_two == 1u64);
+    require_true(|captured_table|::count_captured_declarations_for_instance(@entries[..], @buckets[..], after_strip_two, first_instance) == 0u64);
+    require_true(|captured_table|::count_captured_declarations_for_instance(@entries[..], @buckets[..], after_strip_two, second_instance) == 1u64);
+}
+
+public machine test_witness_storage_sizing_multi_arg_bitmask_cache_and_cycles()
+    satisfies CallableAndCapturedTablesTests::run
+    crashes? Trap
+{
+    let empty_cache: |witness_sizing|::SizingCacheEntry = |witness_sizing|::empty_sizing_cache_entry();
+
+    // Type nodes:
+    // 0: Unit
+    // 1: Slice
+    // 2: Reference -> Slice (sized!)
+    // 3: FixedArray -> Slice (unsized!)
+    // 4: Named(param_a = 101)
+    // 5: Named(param_b = 102)
+    // 6: Generic Pair(200)<Unit, Unit> -> args [0, 0]
+    // 7: Generic Pair(200)<Unit, Slice> -> args [0, 1]
+    // 8: Named(DirectCycle = 201)
+    // 9: Named(RefCycle = 202)
+    // 10: Reference -> RefCycle (sized!)
+    let type_nodes: [|witness_sizing|::WitnessTypeNode; 11] = [
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_UNIT,
+            inner_type_index: 0u64,
+            symbol_id: 0u32,
+            arguments_start: 0u64,
+            arguments_count: 0u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_SLICE,
+            inner_type_index: 0u64,
+            symbol_id: 0u32,
+            arguments_start: 0u64,
+            arguments_count: 0u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_REFERENCE,
+            inner_type_index: 1u64,
+            symbol_id: 0u32,
+            arguments_start: 0u64,
+            arguments_count: 0u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_FIXED_ARRAY,
+            inner_type_index: 1u64,
+            symbol_id: 0u32,
+            arguments_start: 0u64,
+            arguments_count: 0u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_NAMED,
+            inner_type_index: 0u64,
+            symbol_id: 101u32,
+            arguments_start: 0u64,
+            arguments_count: 0u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_NAMED,
+            inner_type_index: 0u64,
+            symbol_id: 102u32,
+            arguments_start: 0u64,
+            arguments_count: 0u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_GENERIC,
+            inner_type_index: 0u64,
+            symbol_id: 200u32,
+            arguments_start: 0u64,
+            arguments_count: 2u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_GENERIC,
+            inner_type_index: 0u64,
+            symbol_id: 200u32,
+            arguments_start: 2u64,
+            arguments_count: 2u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_NAMED,
+            inner_type_index: 0u64,
+            symbol_id: 201u32,
+            arguments_start: 0u64,
+            arguments_count: 0u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_NAMED,
+            inner_type_index: 0u64,
+            symbol_id: 202u32,
+            arguments_start: 0u64,
+            arguments_count: 0u64
+        },
+        |witness_sizing|::WitnessTypeNode {
+            node_kind: |witness_sizing|::WITNESS_TYPE_REFERENCE,
+            inner_type_index: 9u64,
+            symbol_id: 0u32,
+            arguments_start: 0u64,
+            arguments_count: 0u64
+        }
+    ];
+    let generic_arguments: [u64; 4] = [0u64, 0u64, 0u64, 1u64];
+    let parameter_symbols: [u32; 2] = [101u32, 102u32];
+    // Fields:
+    // Pair(200): [param_a (live), Slice (erased!), param_b (live)]
+    // DirectCycle(201): [Named(201) (live)]
+    // RefCycle(202): [Reference(202) (live)]
+    let fields: [|witness_sizing|::WitnessFieldNode; 5] = [
+        |witness_sizing|::WitnessFieldNode { field_type_index: 4u64, is_erased: false },
+        |witness_sizing|::WitnessFieldNode { field_type_index: 1u64, is_erased: true },
+        |witness_sizing|::WitnessFieldNode { field_type_index: 5u64, is_erased: false },
+        |witness_sizing|::WitnessFieldNode { field_type_index: 8u64, is_erased: false },
+        |witness_sizing|::WitnessFieldNode { field_type_index: 10u64, is_erased: false }
+    ];
+    let definitions: [|witness_sizing|::WitnessDataDefinition; 3] = [
+        |witness_sizing|::WitnessDataDefinition {
+            symbol_id: 200u32,
+            parameters_start: 0u64,
+            parameters_count: 2u64,
+            fields_start: 0u64,
+            fields_count: 3u64
+        },
+        |witness_sizing|::WitnessDataDefinition {
+            symbol_id: 201u32,
+            parameters_start: 0u64,
+            parameters_count: 0u64,
+            fields_start: 3u64,
+            fields_count: 1u64
+        },
+        |witness_sizing|::WitnessDataDefinition {
+            symbol_id: 202u32,
+            parameters_start: 0u64,
+            parameters_count: 0u64,
+            fields_start: 4u64,
+            fields_count: 1u64
+        }
+    ];
+
+    mutable active_symbols: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable cache_entries: [|witness_sizing|::SizingCacheEntry; 8] = [
+        empty_cache,
+        empty_cache,
+        empty_cache,
+        empty_cache,
+        empty_cache,
+        empty_cache,
+        empty_cache,
+        empty_cache
+    ];
+
+    // Primitive & wrapper checks.
+    require_true(!|witness_sizing|::package_witness_is_unsized(
+        @type_nodes[..],
+        @generic_arguments[..],
+        @definitions[..],
+        @parameter_symbols[..],
+        @fields[..],
+        @mutable active_symbols[..],
+        @mutable cache_entries[..],
+        2u64
+    ).is_unsized);
+    require_true(|witness_sizing|::package_witness_is_unsized(
+        @type_nodes[..],
+        @generic_arguments[..],
+        @definitions[..],
+        @parameter_symbols[..],
+        @fields[..],
+        @mutable active_symbols[..],
+        @mutable cache_entries[..],
+        3u64
+    ).is_unsized);
+
+    // Multi-arg generic Pair<Unit, Unit> (sized, ignoring erased Slice field) vs Pair<Unit, Slice> (unsized via bit 1).
+    let pair_sized: |witness_sizing|::SizingQueryOutcome = |witness_sizing|::package_witness_is_unsized(
+        @type_nodes[..],
+        @generic_arguments[..],
+        @definitions[..],
+        @parameter_symbols[..],
+        @fields[..],
+        @mutable active_symbols[..],
+        @mutable cache_entries[..],
+        6u64
+    );
+    require_true(!pair_sized.is_unsized && pair_sized.cache_count == 1u64);
+    let pair_unsized: |witness_sizing|::SizingQueryOutcome = |witness_sizing|::package_witness_is_unsized(
+        @type_nodes[..],
+        @generic_arguments[..],
+        @definitions[..],
+        @parameter_symbols[..],
+        @fields[..],
+        @mutable active_symbols[..],
+        @mutable cache_entries[..],
+        7u64
+    );
+    require_true(pair_unsized.is_unsized && pair_unsized.cache_count == 1u64);
+
+    // Direct inline cycle is unsized; reference-indirected cycle is sized.
+    require_true(|witness_sizing|::package_witness_is_unsized(
+        @type_nodes[..],
+        @generic_arguments[..],
+        @definitions[..],
+        @parameter_symbols[..],
+        @fields[..],
+        @mutable active_symbols[..],
+        @mutable cache_entries[..],
+        8u64
+    ).is_unsized);
+    require_true(!|witness_sizing|::package_witness_is_unsized(
+        @type_nodes[..],
+        @generic_arguments[..],
+        @definitions[..],
+        @parameter_symbols[..],
+        @fields[..],
+        @mutable active_symbols[..],
+        @mutable cache_entries[..],
+        9u64
+    ).is_unsized);
+}

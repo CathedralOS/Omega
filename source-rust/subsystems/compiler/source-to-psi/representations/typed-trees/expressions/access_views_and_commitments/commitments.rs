@@ -1,4 +1,5 @@
 use crate::source_state::{data, types};
+use crate::storage::declaration_tables_and_index::flat_handle_index::FlatKeyMap;
 use arena::HandleSpan;
 
 #[macro_export]
@@ -250,15 +251,66 @@ pub struct StaticRequirementDispatch {
     pub realization_state: symbols::SymbolHandle,
 }
 
+type CapturedDeclarationRef = (arena::Handle<CapturedMachineApplication>, u32);
+
+#[derive(Clone)]
+enum CapturedEntryBucket {
+    Single(CapturedDeclarationRef),
+    // Boxed so the dominant single-entry bucket stays compact inline.
+    #[allow(clippy::box_collection)]
+    Multiple(Box<Vec<CapturedDeclarationRef>>),
+}
+
+impl CapturedEntryBucket {
+    fn as_slice(&self) -> &[CapturedDeclarationRef] {
+        match self {
+            Self::Single(entry) => std::slice::from_ref(entry),
+            Self::Multiple(entries) => entries.as_slice(),
+        }
+    }
+
+    fn insert_ordered(&mut self, entry: CapturedDeclarationRef) {
+        match self {
+            Self::Single(existing) => {
+                if *existing == entry {
+                    return;
+                }
+                let existing_key = (existing.0.arena_index(), existing.1);
+                let new_key = (entry.0.arena_index(), entry.1);
+                let entries = if existing_key < new_key {
+                    vec![*existing, entry]
+                } else {
+                    vec![entry, *existing]
+                };
+                *self = Self::Multiple(Box::new(entries));
+            }
+            Self::Multiple(entries) => insert_captured_entry_ordered(entries, entry),
+        }
+    }
+
+    fn remove_application(&mut self, handle: arena::Handle<CapturedMachineApplication>) -> bool {
+        match self {
+            Self::Single((existing_handle, _)) => *existing_handle == handle,
+            Self::Multiple(entries) => {
+                entries.retain(|&(existing_handle, _)| existing_handle != handle);
+                match entries.len() {
+                    0 => true,
+                    1 => {
+                        let remaining = entries[0];
+                        *self = Self::Single(remaining);
+                        false
+                    }
+                    _ => false,
+                }
+            }
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct CapturedMachineApplicationTable {
     arena: arena::RootedArena<CapturedMachineApplication>,
-    by_instance: std::sync::Arc<
-        arena::HandleKeyMap<
-            symbols::SymbolHandle,
-            Vec<(arena::Handle<CapturedMachineApplication>, u32)>,
-        >,
-    >,
+    by_instance: Option<std::sync::Arc<FlatKeyMap<symbols::SymbolHandle, CapturedEntryBucket>>>,
 }
 
 impl PartialEq for CapturedMachineApplicationTable {
@@ -352,21 +404,20 @@ impl Drop for CapturedMachineApplicationMut<'_> {
 
 impl CapturedMachineApplicationTable {
     pub fn from_rooted_arena(arena: arena::RootedArena<CapturedMachineApplication>) -> Self {
-        let mut by_instance: arena::HandleKeyMap<
-            symbols::SymbolHandle,
-            Vec<(arena::Handle<CapturedMachineApplication>, u32)>,
-        > = arena::HandleKeyMap::default();
+        let mut by_instance: FlatKeyMap<symbols::SymbolHandle, CapturedEntryBucket> =
+            FlatKeyMap::new();
         for (handle, application) in arena.iter() {
             for (position, declaration) in application.declarations.iter().enumerate() {
-                by_instance
-                    .entry(declaration.instance)
-                    .or_default()
-                    .push((handle, position as u32));
+                insert_captured_into_map(
+                    &mut by_instance,
+                    declaration.instance,
+                    (handle, position as u32),
+                );
             }
         }
         Self {
             arena,
-            by_instance: std::sync::Arc::new(by_instance),
+            by_instance: (!by_instance.is_empty()).then(|| std::sync::Arc::new(by_instance)),
         }
     }
 
@@ -378,8 +429,9 @@ impl CapturedMachineApplicationTable {
             return &[];
         }
         self.by_instance
-            .get(&instance)
-            .map(Vec::as_slice)
+            .as_ref()
+            .and_then(|map| map.get(&instance))
+            .map(CapturedEntryBucket::as_slice)
             .unwrap_or(&[])
     }
 
@@ -389,12 +441,12 @@ impl CapturedMachineApplicationTable {
     ) -> arena::Handle<CapturedMachineApplication> {
         let handle = self.arena.insert(application);
         if !self.arena.get(handle).declarations.is_empty() {
-            let map = std::sync::Arc::make_mut(&mut self.by_instance);
+            let map = std::sync::Arc::make_mut(
+                self.by_instance
+                    .get_or_insert_with(|| std::sync::Arc::new(FlatKeyMap::new())),
+            );
             for (position, declaration) in self.arena.get(handle).declarations.iter().enumerate() {
-                insert_captured_entry_ordered(
-                    map.entry(declaration.instance).or_default(),
-                    (handle, position as u32),
-                );
+                insert_captured_into_map(map, declaration.instance, (handle, position as u32));
             }
         }
         handle
@@ -430,15 +482,16 @@ impl CapturedMachineApplicationTable {
             .map(|decl| decl.instance)
             .collect();
         let freed = self.arena.free(handle);
-        if freed && !old_instances.is_empty() {
-            let map = std::sync::Arc::make_mut(&mut self.by_instance);
+        if freed
+            && !old_instances.is_empty()
+            && let Some(arc) = self.by_instance.as_mut()
+        {
+            let map = std::sync::Arc::make_mut(arc);
             for instance in old_instances {
-                if let Some(rows) = map.get_mut(&instance) {
-                    rows.retain(|&(existing, _)| existing != handle);
-                    if rows.is_empty() {
-                        map.remove(&instance);
-                    }
-                }
+                remove_captured_from_map(map, &instance, handle);
+            }
+            if map.is_empty() {
+                self.by_instance = None;
             }
         }
         freed
@@ -449,21 +502,51 @@ impl CapturedMachineApplicationTable {
         handle: arena::Handle<CapturedMachineApplication>,
         old_instances: &[symbols::SymbolHandle],
     ) {
-        let map = std::sync::Arc::make_mut(&mut self.by_instance);
-        for &instance in old_instances {
-            if let Some(rows) = map.get_mut(&instance) {
-                rows.retain(|&(existing, _)| existing != handle);
-                if rows.is_empty() {
-                    map.remove(&instance);
-                }
+        if !old_instances.is_empty()
+            && let Some(arc) = self.by_instance.as_mut()
+        {
+            let map = std::sync::Arc::make_mut(arc);
+            for &instance in old_instances {
+                remove_captured_from_map(map, &instance, handle);
+            }
+            if map.is_empty() {
+                self.by_instance = None;
             }
         }
-        for (position, declaration) in self.arena.get(handle).declarations.iter().enumerate() {
-            insert_captured_entry_ordered(
-                map.entry(declaration.instance).or_default(),
-                (handle, position as u32),
+        if !self.arena.get(handle).declarations.is_empty() {
+            let map = std::sync::Arc::make_mut(
+                self.by_instance
+                    .get_or_insert_with(|| std::sync::Arc::new(FlatKeyMap::new())),
             );
+            for (position, declaration) in self.arena.get(handle).declarations.iter().enumerate() {
+                insert_captured_into_map(map, declaration.instance, (handle, position as u32));
+            }
         }
+    }
+}
+
+fn insert_captured_into_map(
+    map: &mut FlatKeyMap<symbols::SymbolHandle, CapturedEntryBucket>,
+    instance: symbols::SymbolHandle,
+    entry: CapturedDeclarationRef,
+) {
+    if let Some(bucket) = map.get_mut(&instance) {
+        bucket.insert_ordered(entry);
+    } else {
+        map.insert(instance, CapturedEntryBucket::Single(entry));
+    }
+}
+
+fn remove_captured_from_map(
+    map: &mut FlatKeyMap<symbols::SymbolHandle, CapturedEntryBucket>,
+    instance: &symbols::SymbolHandle,
+    handle: arena::Handle<CapturedMachineApplication>,
+) {
+    let should_remove = map
+        .get_mut(instance)
+        .is_some_and(|bucket| bucket.remove_application(handle));
+    if should_remove {
+        map.remove(instance);
     }
 }
 
