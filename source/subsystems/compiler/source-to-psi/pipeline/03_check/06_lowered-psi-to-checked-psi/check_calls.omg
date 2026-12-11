@@ -2260,10 +2260,69 @@ public machine check_call_inst(
         let bty: u16 = |fir|::strip_domains(prog, ins.type_id);
         let is_ref: bool = |fir|::is_borrow_type(bty) || bty == |fir|::TY_SLICE;
         let cid: u64 = ins.arg0;
-        let is_br_data: bool = !is_ref && |fir|::is_data_type(bty) && data_contains_borrow(prog, bty);
+        let is_br_data: bool = !is_ref && |fir|::is_data_type(bty) && (data_contains_borrow(prog, bty) || data_has_lifetime_param(prog, bty));
         transition (is_ref || is_br_data) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && cid > 0 && cid < |arena|::MAX_DECLS {
             true -> resolve_rl(prog, ir, first_a, argc, cid, ins.dst, ins.type_id, is_br_data, cs),
             _ -> 0
+        }
+    }
+
+    machine data_has_lifetime_param(
+        prog: @|pops|::ProgramArena,
+        bty: u16
+    ) -> bool
+        terminates?
+    {
+        let did: u64 = |fir|::data_decl_id(bty);
+        transition did > 0 && did < |arena|::MAX_DECLS {
+            true -> check_decl_lt(prog, did),
+            _ -> false
+        }
+        machine check_decl_lt(
+            prog: @|pops|::ProgramArena,
+            did: u64
+        ) -> bool
+            requires did < |arena|::MAX_DECLS
+            terminates?
+        {
+            let d: |ptab|::Decl = prog.decls[did];
+            let orig: u64 = match d.mono_origin_decl > 0 && d.mono_origin_decl < |arena|::MAX_DECLS {
+                true -> d.mono_origin_decl,
+                _ -> did
+            };
+            has_lt_gp(prog, d.first_gparam, d.gparam_count, 0) || (orig != did && has_lt_gp(
+                prog,
+                prog.decls[orig].first_gparam,
+                prog.decls[orig].gparam_count,
+                0
+            ))
+        }
+        machine has_lt_gp(
+            prog: @|pops|::ProgramArena,
+            start: u64,
+            cnt: u64,
+            i: u64
+        ) -> bool
+            terminates?
+        {
+            transition start < |arena|::MAX_GPARAMS && i < cnt && i < |arena|::MAX_GPARAMS && i < |arena|::MAX_GPARAMS - start {
+                true -> step_lt_gp(prog, start, cnt, i),
+                _ -> false
+            }
+        }
+        machine step_lt_gp(
+            prog: @|pops|::ProgramArena,
+            start: u64,
+            cnt: u64,
+            i: u64
+        ) -> bool
+            requires start < |arena|::MAX_GPARAMS, i < |arena|::MAX_GPARAMS, i < |arena|::MAX_GPARAMS - start
+            terminates?
+        {
+            transition prog.gparams[start + i].kind == |arena|::GPARAM_LIFETIME {
+                true -> true,
+                _ -> has_lt_gp(prog, start, cnt, i + 1)
+            }
         }
     }
 
@@ -2281,8 +2340,18 @@ public machine check_call_inst(
         requires cid < |arena|::MAX_DECLS, dst < |fir|::MAX_VALS
         terminates?
     {
-        let rorig: u8 = prog.decls[cid].ret_lifetime_origin;
-        let rmask0: u16 = prog.ret_lifetime_mask[cid];
+        let orig_cid: u64 = match prog.decls[cid].mono_origin_decl > 0 && prog.decls[cid].mono_origin_decl < |arena|::MAX_DECLS {
+            true -> prog.decls[cid].mono_origin_decl,
+            _ -> cid
+        };
+        let rorig: u8 = match prog.decls[cid].ret_lifetime_origin > 0 {
+            true -> prog.decls[cid].ret_lifetime_origin,
+            _ -> prog.decls[orig_cid].ret_lifetime_origin
+        };
+        let rmask0: u16 = match prog.ret_lifetime_mask[cid] != 0 {
+            true -> prog.ret_lifetime_mask[cid],
+            _ -> prog.ret_lifetime_mask[orig_cid]
+        };
         let base_mask: u16 = match rmask0 != 0 {
             true -> rmask0,
             _ ->
