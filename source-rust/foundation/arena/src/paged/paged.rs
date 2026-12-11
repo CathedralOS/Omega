@@ -360,9 +360,9 @@ impl<T: Default> PagedArenaSet<T> {
         taken.current_generation = self.current_generation.max(generation);
         taken.active_count = pages.iter().map(|(_, page)| page.len()).sum();
         taken.additional_pages = pages;
-        taken.index_page_positions();
+        taken.rebuild_generation_page_indexes();
         self.active_count -= taken.active_count;
-        self.index_page_positions();
+        self.rebuild_generation_page_indexes();
         self.current_generation = restored_current;
         taken
     }
@@ -631,11 +631,11 @@ impl<T: Default> PagedArenaSet<T> {
         if generation == self.first_generation {
             return &mut self.first_page;
         }
-        let position = match self.page_position(generation) {
-            Some(position) => position,
+        let page_index = match self.page_index_for_generation(generation) {
+            Some(page_index) => page_index,
             None => self.insert_page(generation, Arena::with_generation(generation).into()),
         };
-        &mut self.additional_pages[position].1
+        &mut self.additional_pages[page_index].1
     }
 
     fn page(&self, handle: Handle<T>) -> Option<&Arena<T>> {
@@ -651,8 +651,8 @@ impl<T: Default> PagedArenaSet<T> {
         if generation == self.first_generation {
             return Some(&self.first_page);
         }
-        let position = self.page_position(generation)?;
-        Some(&self.additional_pages[position].1)
+        let page_index = self.page_index_for_generation(generation)?;
+        Some(&self.additional_pages[page_index].1)
     }
 
     fn page_for_generation_mut(&mut self, generation: u32) -> Option<&mut Arena<T>> {
@@ -660,28 +660,30 @@ impl<T: Default> PagedArenaSet<T> {
         if generation == self.first_generation {
             return Some(&mut self.first_page);
         }
-        let position = self.page_position(generation)?;
-        Some(&mut self.additional_pages[position].1)
+        let page_index = self.page_index_for_generation(generation)?;
+        Some(&mut self.additional_pages[page_index].1)
     }
 
     #[inline]
-    fn page_position(&self, generation: u32) -> Option<usize> {
-        let offset = generation.checked_sub(self.page_base)?;
-        let position = *self.page_positions.get(usize::try_from(offset).ok()?)?;
-        usize::try_from(position).ok()?.checked_sub(1)
+    fn page_index_for_generation(&self, generation: u32) -> Option<usize> {
+        let generation_offset = generation.checked_sub(self.page_base)?;
+        let one_based_page_index = *self
+            .page_positions
+            .get(usize::try_from(generation_offset).ok()?)?;
+        usize::try_from(one_based_page_index).ok()?.checked_sub(1)
     }
 
-    fn record_page_position(&mut self, generation: u32, position: usize) {
-        let offset = usize::try_from(generation - self.page_base)
+    fn remember_page_index(&mut self, generation: u32, page_index: usize) {
+        let generation_offset = usize::try_from(generation - self.page_base)
             .expect("paged arena generation exceeds usize");
-        if self.page_positions.len() <= offset {
-            self.page_positions.resize(offset + 1, 0);
+        if self.page_positions.len() <= generation_offset {
+            self.page_positions.resize(generation_offset + 1, 0);
         }
-        self.page_positions[offset] =
-            u32::try_from(position + 1).expect("paged arena page roster overflow");
+        self.page_positions[generation_offset] =
+            u32::try_from(page_index + 1).expect("paged arena page roster overflow");
     }
 
-    fn index_page_positions(&mut self) {
+    fn rebuild_generation_page_indexes(&mut self) {
         self.page_positions.clear();
         let Some(&(first_generation, _)) = self.additional_pages.first() else {
             self.page_base = 0;
@@ -689,16 +691,16 @@ impl<T: Default> PagedArenaSet<T> {
         };
         let last_generation = self.additional_pages.last().expect("non-empty pages").0;
         self.page_base = first_generation;
-        let span = usize::try_from(last_generation - first_generation)
+        let generation_count = usize::try_from(last_generation - first_generation)
             .expect("paged arena generation exceeds usize")
             .checked_add(1)
             .expect("paged arena directory exceeds usize");
-        self.page_positions.resize(span, 0);
-        for (position, &(generation, _)) in self.additional_pages.iter().enumerate() {
-            let offset = usize::try_from(generation - first_generation)
+        self.page_positions.resize(generation_count, 0);
+        for (page_index, &(generation, _)) in self.additional_pages.iter().enumerate() {
+            let generation_offset = usize::try_from(generation - first_generation)
                 .expect("paged arena generation exceeds usize");
-            self.page_positions[offset] =
-                u32::try_from(position + 1).expect("paged arena page roster overflow");
+            self.page_positions[generation_offset] =
+                u32::try_from(page_index + 1).expect("paged arena page roster overflow");
         }
     }
 
@@ -711,26 +713,26 @@ impl<T: Default> PagedArenaSet<T> {
         if self
             .additional_pages
             .last()
-            .is_none_or(|(last_gen, _)| *last_gen < generation)
+            .is_none_or(|(last_generation, _)| *last_generation < generation)
         {
             self.additional_pages.push((generation, page));
-            let position = self.additional_pages.len() - 1;
-            if position == 0 {
+            let page_index = self.additional_pages.len() - 1;
+            if page_index == 0 {
                 self.page_positions.clear();
                 self.page_base = generation;
             }
-            self.record_page_position(generation, position);
-            return position;
+            self.remember_page_index(generation, page_index);
+            return page_index;
         }
         match self
             .additional_pages
-            .binary_search_by_key(&generation, |(page_gen, _)| *page_gen)
+            .binary_search_by_key(&generation, |(page_generation, _)| *page_generation)
         {
             Ok(_) => panic!("paged arena generation {generation} already exists"),
-            Err(position) => {
-                self.additional_pages.insert(position, (generation, page));
-                self.index_page_positions();
-                position
+            Err(page_index) => {
+                self.additional_pages.insert(page_index, (generation, page));
+                self.rebuild_generation_page_indexes();
+                page_index
             }
         }
     }
@@ -835,7 +837,7 @@ impl<T: Default + Clone + record_storage::Record + 'static> record_storage::Reco
                     .and_then(|span| span.checked_mul(std::mem::size_of::<u32>()))
                     .ok_or_else(|| input.error("paged arena directory exceeds usize"))?,
             )?;
-            result.index_page_positions();
+            result.rebuild_generation_page_indexes();
             Ok(result)
         })
     }
