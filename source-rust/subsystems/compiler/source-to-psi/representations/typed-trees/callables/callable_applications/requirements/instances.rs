@@ -210,10 +210,19 @@ impl TypedTrees {
         requirement: SymbolHandle,
         scope: &crate::source_state::trait_definition::AppliedTraitScope<'program>,
     ) -> bool {
-        self.requirement_application_matches_scope(requirement, scope)
-            && self
-                .closed_requirement_application(requirement)
-                .and_then(|application| application.trait_scope.scope(self))
+        let Some(application) = self.closed_requirement_application(requirement) else {
+            return false;
+        };
+        let Some(declaration) = self.trait_definition_by_symbol(application.declaring_trait) else {
+            return false;
+        };
+        scope
+            .declaring_scope(self, declaration.symbol)
+            .and_then(|actual| actual.application_identity(self))
+            == Some(application.trait_application_identity)
+            && application
+                .trait_scope
+                .scope(self)
                 .is_some_and(|retained| self.requirement_contract_scopes_match(&retained, scope))
     }
 
@@ -231,34 +240,23 @@ impl TypedTrees {
         left_application: static_applications::StaticMachineApplicationHandle,
         right_application: static_applications::StaticMachineApplicationHandle,
     ) -> bool {
-        let lexical_owner = self
-            .static_machine_application(right_application)
-            .lexical_owner;
-        let bindings = self.static_machine_application_bindings(right_application);
-        self.static_machine_application(left_application)
-            .lifetime_binding_declaration
-            == self
-                .static_machine_application(right_application)
-                .lifetime_binding_declaration
-            && self.static_machine_application_lifetimes(left_application)
-                == self.static_machine_application_lifetimes(right_application)
-            && (self
-                .static_machine_application_lifetimes(right_application)
-                .is_empty()
-                || self
-                    .static_machine_application(left_application)
-                    .lexical_owner
-                    == lexical_owner)
-            && self
-                .static_machine_application_bindings(left_application)
-                .len()
-                == bindings.len()
-            && self
-                .static_machine_application_bindings(left_application)
-                .iter()
-                .zip(bindings)
-                .enumerate()
-                .all(|(ordinal, (left, right))| {
+        if left_application == right_application {
+            return true;
+        }
+        let left_row = self.static_machine_application(left_application);
+        let right_row = self.static_machine_application(right_application);
+        let left_owner = left_row.lexical_owner;
+        let right_owner = right_row.lexical_owner;
+        let left_lifetimes = self.static_machine_application_lifetimes(left_application);
+        let right_lifetimes = self.static_machine_application_lifetimes(right_application);
+        let left_bindings = self.static_machine_application_bindings(left_application);
+        let right_bindings = self.static_machine_application_bindings(right_application);
+        left_row.lifetime_binding_declaration == right_row.lifetime_binding_declaration
+            && left_lifetimes == right_lifetimes
+            && (right_lifetimes.is_empty() || left_owner == right_owner)
+            && left_bindings.len() == right_bindings.len()
+            && left_bindings.iter().zip(right_bindings).enumerate().all(
+                |(ordinal, (left, right))| {
                     let left_parameter = left.parameter;
                     let left_value = &left.value;
                     left.parameter == right.parameter
@@ -266,14 +264,9 @@ impl TypedTrees {
                             (
                                 static_applications::StaticMachineBindingValue::Type(left),
                                 static_applications::StaticMachineBindingValue::Type(right),
-                            ) => {
-                                let existing_owner = self
-                                    .static_machine_application(left_application)
-                                    .lexical_owner;
-                                applied_type_identity(self, *left, existing_owner, &[])
-                                    .zip(applied_type_identity(self, *right, lexical_owner, &[]))
-                                    .is_some_and(|(left, right)| left == right)
-                            }
+                            ) => applied_type_identity(self, *left, left_owner, &[])
+                                .zip(applied_type_identity(self, *right, right_owner, &[]))
+                                .is_some_and(|(left, right)| left == right),
                             (
                                 static_applications::StaticMachineBindingValue::Const(
                                     left_reference,
@@ -294,14 +287,9 @@ impl TypedTrees {
                                                 ordinal,
                                             )
                                     };
-                                    identity(
-                                        *left_reference,
-                                        &left.value,
-                                        self.static_machine_application(left_application)
-                                            .lexical_owner,
-                                    )
-                                    .zip(identity(*right_reference, &right.value, lexical_owner))
-                                    .is_some_and(|(left, right)| left == right)
+                                    identity(*left_reference, &left.value, left_owner)
+                                        .zip(identity(*right_reference, &right.value, right_owner))
+                                        .is_some_and(|(left, right)| left == right)
                                 }),
                             (
                                 static_applications::StaticMachineBindingValue::RuntimeValue {
@@ -312,15 +300,9 @@ impl TypedTrees {
                                     type_reference: right,
                                     ..
                                 },
-                            ) => applied_type_identity(
-                                self,
-                                *left,
-                                self.static_machine_application(left_application)
-                                    .lexical_owner,
-                                &[],
-                            )
-                            .zip(applied_type_identity(self, *right, lexical_owner, &[]))
-                            .is_some_and(|(left, right)| left == right),
+                            ) => applied_type_identity(self, *left, left_owner, &[])
+                                .zip(applied_type_identity(self, *right, right_owner, &[]))
+                                .is_some_and(|(left, right)| left == right),
                             // Without this arm two calls selecting one operand
                             // each get their own instance under one canonical
                             // identity, which lowering rejects as a duplicate.
@@ -334,9 +316,8 @@ impl TypedTrees {
                                         &parameter.kind,
                                         left_value,
                                         right,
-                                        lexical_owner,
-                                        self.static_machine_application(left_application)
-                                            .lexical_owner,
+                                        right_owner,
+                                        left_owner,
                                     )
                                 }),
                             (
@@ -344,14 +325,14 @@ impl TypedTrees {
                                 static_applications::StaticMachineBindingValue::Conformance(right),
                             ) => self.same_static_machine_operand(
                                 left,
-                                self.static_machine_application(left_application)
-                                    .lexical_owner,
+                                left_owner,
                                 right,
-                                lexical_owner,
+                                right_owner,
                             ),
                             (left, right) => left == right,
                         }
-                })
+                },
+            )
     }
 
     /// Authenticate the retained application of a closed requirement call.
@@ -389,7 +370,13 @@ impl TypedTrees {
         {
             return Err("closed requirement call applies another declaration");
         }
-        for source in [closed.application, application] {
+        let same_application = closed.application == application;
+        let sources = if same_application {
+            &[application][..]
+        } else {
+            &[closed.application, application][..]
+        };
+        for &source in sources {
             let source_row = self.static_machine_application(source);
             if source_row.registration_operation != closed.template
                 || source_row.binding_declaration != closed.template
@@ -503,7 +490,11 @@ impl TypedTrees {
         let parameters = self.state_signature_type_parameters(declared);
         let arguments = self.static_machine_application_arguments(application);
         let bindings = self.static_machine_application_bindings(application);
-        let prepared_bindings = self.static_machine_application_bindings(closed.application);
+        let prepared_bindings = if same_application {
+            bindings
+        } else {
+            self.static_machine_application_bindings(closed.application)
+        };
         if parameters.len() != arguments.len()
             || parameters.len() != bindings.len()
             || parameters.len() != prepared_bindings.len()
@@ -512,9 +503,12 @@ impl TypedTrees {
         {
             return Err("closed requirement call has an incomplete bound argument tuple");
         }
-        let prepared_owner = self
-            .static_machine_application(closed.application)
-            .lexical_owner;
+        let prepared_owner = if same_application {
+            actual.lexical_owner
+        } else {
+            self.static_machine_application(closed.application)
+                .lexical_owner
+        };
         for (ordinal, parameter) in parameters.iter().enumerate() {
             let binding = &bindings[ordinal];
             let prepared = &prepared_bindings[ordinal];
@@ -541,7 +535,9 @@ impl TypedTrees {
                 return Err("closed requirement call lost its portable local operand identity");
             }
         }
-        if !self.requirement_application_bindings_match(closed.application, application) {
+        if !same_application
+            && !self.requirement_application_bindings_match(closed.application, application)
+        {
             return Err("closed requirement call selects another bound application");
         }
         Ok(())
@@ -597,8 +593,6 @@ impl TypedTrees {
             .scope(self)
             .ok_or("closed requirement lost its declaring trait scope")?;
         let declaring_trait = receiving_scope.declaration.symbol;
-        let refinements =
-            receiving_scope.callable_refinement_clauses(self, self.symbols.name(template));
         self.require_receiving_trait_operands(&receiving_scope)?;
         self.require_owned_application_operands(
             &local_arguments
@@ -637,28 +631,34 @@ impl TypedTrees {
             .find(|existing| {
                 existing.declaring_trait == declaring_trait
                     && existing.template == template
-                && self.requirement_application_matches_contract_scope(
-                    existing.signature.symbol,
-                    &receiving_scope,
-                )
-                && existing.trait_application_identity == trait_application_identity
-                && existing.portable_trait_application_identity
-                    == portable_trait_application_identity
-                && existing
-                    .portable_local_arguments
-                    .iter()
-                    .eq(portable_local_arguments.iter())
-                && existing
-                    .local_arguments
-                    .iter()
-                    .zip(&local_arguments)
-                    .all(|(left, right)| {
-                        std::mem::discriminant(left) == std::mem::discriminant(right)
-                    })
-                && self.requirement_application_bindings_match(existing.application, application)
-        }) {
+                    && existing.trait_application_identity == trait_application_identity
+                    && existing.portable_trait_application_identity
+                        == portable_trait_application_identity
+                    && existing.portable_local_arguments.len() == portable_local_arguments.len()
+                    && existing.local_arguments.len() == local_arguments.len()
+                    && existing
+                        .portable_local_arguments
+                        .iter()
+                        .eq(portable_local_arguments.iter())
+                    && existing
+                        .local_arguments
+                        .iter()
+                        .zip(&local_arguments)
+                        .all(|(left, right)| {
+                            std::mem::discriminant(left) == std::mem::discriminant(right)
+                        })
+                    && self.requirement_application_matches_contract_scope(
+                        existing.signature.symbol,
+                        &receiving_scope,
+                    )
+                    && self
+                        .requirement_application_bindings_match(existing.application, application)
+            })
+        {
             return Ok(existing.signature.symbol);
         }
+        let refinements =
+            receiving_scope.callable_refinement_clauses(self, self.symbols.name(template));
         let mut declared = self
             .trait_machine_signature(template)
             .filter(|(owner, _)| owner.symbol == declaring_trait)

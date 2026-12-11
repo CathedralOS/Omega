@@ -1,0 +1,202 @@
+// Closed requirement call authentication, hoisted binding equivalence,
+// and cheap-predicate-first instance cache lookup.
+
+public const REQ_AUTH_OK: u64 = 0u64;
+public const REQ_AUTH_STALE: u64 = 1u64;
+public const REQ_AUTH_WRONG_DECL: u64 = 2u64;
+public const REQ_AUTH_UNREPRESENTED_FEATURE: u64 = 3u64;
+public const REQ_AUTH_INCOMPLETE_ARITY: u64 = 4u64;
+public const REQ_AUTH_BINDING_MISMATCH: u64 = 5u64;
+
+public data RequirementAppHeader [copy] {
+    app_id: u64;
+    registration_op: u64;
+    binding_decl: u64;
+    lexical_owner: u64;
+    lifetime_decl: u64;
+    lifetime_hash: u64;
+    has_lifetimes: bool;
+    has_extra_features: bool;
+    binding_start: u64;
+    binding_count: u64;
+    is_live: bool;
+}
+
+public data RequirementBindingEntry [copy] {
+    param_symbol: u64;
+    kind_tag: u64;
+    canonical_id: u64;
+}
+
+public data ClosedRequirementRow [copy] {
+    instance_symbol: u64;
+    declaring_trait: u64;
+    template_symbol: u64;
+    trait_app_id: u64;
+    portable_trait_app_id: u64;
+    contract_scope_id: u64;
+    portable_local_hash: u64;
+    local_discriminant_hash: u64;
+    local_count: u64;
+    app_id: u64;
+}
+
+public data RequirementCacheLookup [copy] {
+    found: bool;
+    instance_symbol: u64;
+    scope_checks_run: u64;
+}
+
+machine bindings_equal_loop(
+    bindings: @[RequirementBindingEntry],
+    left_start: u64,
+    right_start: u64,
+    count: u64,
+    idx: u64
+) -> bool
+    requires left_start <= bindings.length
+    requires right_start <= bindings.length
+    requires count <= bindings.length - left_start
+    requires count <= bindings.length - right_start
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> true,
+        false -> {
+            let l: RequirementBindingEntry = bindings[left_start + idx];
+            let r: RequirementBindingEntry = bindings[right_start + idx];
+            match l.param_symbol == r.param_symbol && l.kind_tag == r.kind_tag && l.canonical_id == r.canonical_id {
+                true -> bindings_equal_loop(bindings, left_start, right_start, count, idx + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine requirement_application_bindings_match(
+    left: RequirementAppHeader,
+    right: RequirementAppHeader,
+    bindings: @[RequirementBindingEntry]
+) -> bool {
+    match left.app_id == right.app_id {
+        true -> true,
+        false ->
+            match left.lifetime_decl == right.lifetime_decl && left.has_lifetimes == right.has_lifetimes && left.lifetime_hash == right.lifetime_hash
+                    && (!right.has_lifetimes || left.lexical_owner == right.lexical_owner) && left.binding_count == right.binding_count {
+                false -> false,
+                true ->
+                    match left.binding_start <= bindings.length && right.binding_start <= bindings.length && left.binding_count <= bindings.length - left.binding_start
+                            && right.binding_count <= bindings.length - right.binding_start {
+                        true -> bindings_equal_loop(bindings, left.binding_start, right.binding_start, left.binding_count, 0u64),
+                        false -> false
+                    }
+            }
+    }
+}
+
+machine validate_single_app(
+    app: RequirementAppHeader,
+    template_symbol: u64
+) -> u64 {
+    match !app.is_live {
+        true -> REQ_AUTH_STALE,
+        false ->
+            match app.registration_op != template_symbol || app.binding_decl != template_symbol {
+                true -> REQ_AUTH_WRONG_DECL,
+                false ->
+                    match app.has_extra_features {
+                        true -> REQ_AUTH_UNREPRESENTED_FEATURE,
+                        false -> REQ_AUTH_OK
+                    }
+            }
+    }
+}
+
+// Authenticates a closed requirement call while skipping duplicate validation and
+// binding comparison when the call reuses the exact prepared application handle.
+public machine authenticate_closed_requirement_call(
+    prepared: RequirementAppHeader,
+    actual: RequirementAppHeader,
+    template_symbol: u64,
+    declared_param_count: u64,
+    bindings: @[RequirementBindingEntry]
+) -> u64 {
+    let s1: u64 = validate_single_app(prepared, template_symbol);
+    match s1 != REQ_AUTH_OK {
+        true -> s1,
+        false -> {
+            let s2: u64 = match prepared.app_id == actual.app_id {
+                true -> REQ_AUTH_OK,
+                false -> validate_single_app(actual, template_symbol)
+            };
+            match s2 != REQ_AUTH_OK {
+                true -> s2,
+                false ->
+                    match prepared.binding_count != declared_param_count || actual.binding_count != declared_param_count {
+                        true -> REQ_AUTH_INCOMPLETE_ARITY,
+                        false ->
+                            match requirement_application_bindings_match(prepared, actual, bindings) {
+                                true -> REQ_AUTH_OK,
+                                false -> REQ_AUTH_BINDING_MISMATCH
+                            }
+                    }
+            }
+        }
+    }
+}
+
+machine find_existing_loop(
+    rows: @[ClosedRequirementRow],
+    count: u64,
+    query: ClosedRequirementRow,
+    idx: u64,
+    scope_checks: u64
+) -> RequirementCacheLookup
+    requires count <= rows.length
+    requires idx <= count
+    requires scope_checks <= count
+    terminates by count - idx
+{
+    match idx == count {
+        true -> RequirementCacheLookup {
+                found: false,
+                instance_symbol: 0u64,
+                scope_checks_run: scope_checks
+            },
+        false -> {
+            let row: ClosedRequirementRow = rows[idx];
+            // Check cheap O(1) identity fields before contract scope and binding checks.
+            let cheap_ok: bool = row.declaring_trait == query.declaring_trait && row.template_symbol == query.template_symbol && row.trait_app_id == query.trait_app_id
+                && row.portable_trait_app_id == query.portable_trait_app_id && row.local_count == query.local_count && row.portable_local_hash == query.portable_local_hash
+                && row.local_discriminant_hash == query.local_discriminant_hash;
+            match cheap_ok {
+                false -> find_existing_loop(rows, count, query, idx + 1u64, scope_checks),
+                true -> {
+                    let next_checks: u64 = match scope_checks < count {
+                        true -> scope_checks + 1u64,
+                        false -> scope_checks
+                    };
+                    match row.contract_scope_id == query.contract_scope_id && row.app_id == query.app_id {
+                        true -> RequirementCacheLookup {
+                                found: true,
+                                instance_symbol: row.instance_symbol,
+                                scope_checks_run: next_checks
+                            },
+                        false -> find_existing_loop(rows, count, query, idx + 1u64, next_checks)
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_existing_requirement_instance(
+    rows: @[ClosedRequirementRow],
+    count: u64,
+    query: ClosedRequirementRow
+) -> RequirementCacheLookup
+    requires count <= rows.length
+{
+    find_existing_loop(rows, count, query, 0u64, 0u64)
+}
