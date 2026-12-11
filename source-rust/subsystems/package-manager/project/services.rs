@@ -249,50 +249,13 @@ impl SourceHost<'_, '_> {
                 generated: None,
             });
         }
-        if self.settled[index]
-            .stored_handoffs
-            .iter()
-            .any(|((p, t, _), _)| *p == purpose && *t == self.profile)
-        {
-            let mut products = DependencyProducts::default();
-            let handoffs = self.handoffs();
-            let child_inputs = handoffs.dependency_inputs(
-                &self.settled[index].build,
-                purpose,
-                self.profile,
-                &mut products,
-            )?;
-            let digest = super::bundled_store::compilation_inputs_digest(&child_inputs)
-                .map_err(|reason| vec![diagnostics::Diagnostic::error(reason)])?;
-            if let Some((_, handoff)) = self.settled[index]
-                .stored_handoffs
-                .iter()
-                .find(|((p, t, d), _)| *p == purpose && *t == self.profile && *d == digest)
-            {
-                return Ok(ProductQueryDependency {
-                    max_reach,
-                    alias,
-                    child_build_source,
-                    inputs: child_inputs,
-                    generated: Some(handoff.clone()),
-                });
-            }
-        }
-        self.ensure_live_settled(index).map_err(failure)?;
-        let (product, handoff) = self.handoffs().dependency_handoff(
-            &self.settled[index].build,
-            purpose,
-            self.profile,
-            &mut DependencyProducts::default(),
-        )?;
+        let (inputs, handoff) =
+            self.with_live_handoffs(|sources| sources.library_handoff(index, purpose))?;
         Ok(ProductQueryDependency {
             max_reach,
             alias,
             child_build_source,
-            inputs: product
-                .package_inputs()
-                .ok_or_else(|| refused("prepared dependency lost its package source"))?
-                .clone(),
+            inputs,
             generated: Some(handoff),
         })
     }
@@ -695,30 +658,31 @@ impl PlanningServices for SourceServices<'_, '_, '_> {
         for index in matching {
             self.host.ensure_live_settled(index).map_err(failure)?;
         }
-        let products = self.host.handoffs();
-        for settled in self
-            .host
-            .settled
-            .iter()
-            .filter(|settled| settled.declaration.identity() == handoff.package())
-        {
-            // A backing may live in an unimported module, so the provider's
-            // Product covers the whole package. The Build handoff commits to
-            // the sources read before that seeding, matching the library handoff.
-            let (product, formed) = products.handoff_product(
-                &settled.build,
-                handoff.purpose(),
-                handoff.target(),
-                &mut DependencyProducts::default(),
-                HandoffSubject::WholePackage,
-            )?;
-            if formed == *handoff {
-                return Ok(product);
+        self.host.with_live_handoffs(|sources| {
+            for settled in sources
+                .settled
+                .iter()
+                .filter(|settled| settled.declaration.identity() == handoff.package())
+            {
+                // A backing may live in an unimported module, so the provider's
+                // Product covers the whole package. The Build handoff commits to
+                // the sources read before that seeding, matching the library handoff.
+                let (product, formed) = sources.handoff_product(
+                    &settled.build,
+                    handoff.purpose(),
+                    handoff.target(),
+                    &mut DependencyProducts::default(),
+                    HandoffSubject::WholePackage,
+                )?;
+                if formed == *handoff {
+                    return Ok(product);
+                }
             }
-        }
-        Err(refused(
-            "Build provider source has no settled Product matching its library handoff",
-        ))
+            Err(refused(
+                "Build provider source has no settled Product matching its library handoff",
+            )
+            .into())
+        })
     }
 }
 
@@ -738,6 +702,28 @@ pub(super) struct HandoffSources<'a> {
     pub timings: bool,
 }
 
+enum HandoffFailure {
+    Compile(CompileFailure),
+    NeedsLiveBuild(usize),
+}
+
+impl From<CompileFailure> for HandoffFailure {
+    fn from(failure: CompileFailure) -> Self {
+        Self::Compile(failure)
+    }
+}
+
+impl HandoffFailure {
+    fn into_compile_failure(self) -> CompileFailure {
+        match self {
+            Self::Compile(failure) => failure,
+            Self::NeedsLiveBuild(_) => {
+                refused("restored bundled Build has no live planning source")
+            }
+        }
+    }
+}
+
 impl SourceHost<'_, '_> {
     fn handoffs(&self) -> HandoffSources<'_> {
         HandoffSources {
@@ -745,6 +731,25 @@ impl SourceHost<'_, '_> {
             profile: self.profile,
             settled: &self.settled,
             timings: self.timings,
+        }
+    }
+
+    // Cache eligibility is only known after forming the transitive inputs for
+    // this purpose and target. Reopen the missing Build outside the borrowed
+    // handoff walk, then use the same checks as a cold resolution.
+    fn with_live_handoffs<T>(
+        &mut self,
+        mut walk: impl FnMut(HandoffSources<'_>) -> Result<T, HandoffFailure>,
+    ) -> Result<T, CompileFailure> {
+        loop {
+            let result = walk(self.handoffs());
+            match result {
+                Err(HandoffFailure::NeedsLiveBuild(index)) => {
+                    self.ensure_live_settled(index).map_err(failure)?;
+                }
+                Err(HandoffFailure::Compile(failure)) => return Err(failure),
+                Ok(product) => return Ok(product),
+            }
         }
     }
 }
@@ -980,6 +985,7 @@ impl HandoffSources<'_> {
         project_build::with_build_rechecks(|| {
             let opened = self
                 .dependency_inputs(settled, purpose, target, products)
+                .map_err(HandoffFailure::into_compile_failure)
                 .and_then(|inputs| settled.open_pending(inputs, scope));
             if alongside
                 && opened.is_ok()
@@ -1006,13 +1012,13 @@ impl HandoffSources<'_> {
 
     /// Opens `settled`'s Product and builds its handoff for `target` while the
     /// dependency's Build recheck runs concurrently (neither reads the other).
-    pub(super) fn dependency_handoff(
+    fn dependency_handoff(
         &self,
         settled: &project_build::SettledDependency,
         purpose: DependencyPurpose,
         target: target::TargetProfile,
         products: &mut DependencyProducts,
-    ) -> Result<(project_build::PlannedProduct, PackageBuildHandoff), CompileFailure> {
+    ) -> Result<(project_build::PlannedProduct, PackageBuildHandoff), HandoffFailure> {
         self.handoff_product(
             settled,
             purpose,
@@ -1029,7 +1035,7 @@ impl HandoffSources<'_> {
         target: target::TargetProfile,
         products: &mut DependencyProducts,
         subject: HandoffSubject,
-    ) -> Result<(project_build::PlannedProduct, PackageBuildHandoff), CompileFailure> {
+    ) -> Result<(project_build::PlannedProduct, PackageBuildHandoff), HandoffFailure> {
         project_build::with_build_rechecks(|| {
             let opened = self
                 .dependency_inputs(settled, purpose, target, products)
@@ -1056,6 +1062,41 @@ impl HandoffSources<'_> {
         })
     }
 
+    fn library_handoff(
+        &self,
+        index: usize,
+        purpose: DependencyPurpose,
+    ) -> Result<(PackageCompilationInputs, PackageBuildHandoff), HandoffFailure> {
+        let child = &self.settled[index];
+        let target = self.profile;
+        project_build::with_build_rechecks(|| {
+            let mut products = DependencyProducts::default();
+            if child
+                .stored_handoffs
+                .iter()
+                .any(|((stored_purpose, stored_target, _), _)| {
+                    *stored_purpose == purpose && *stored_target == target
+                })
+            {
+                let inputs = self.dependency_inputs(&child.build, purpose, target, &mut products);
+                products.settle()?;
+                let inputs = inputs?;
+                if let Some(handoff) = stored_handoff(child, purpose, target, &inputs)? {
+                    return Ok((inputs, handoff.clone()));
+                }
+            }
+            if !child.build.has_live_source() {
+                return Err(HandoffFailure::NeedsLiveBuild(index));
+            }
+            let (product, handoff) =
+                self.dependency_handoff(&child.build, purpose, target, &mut products)?;
+            let inputs = product
+                .package_inputs()
+                .ok_or_else(|| refused("prepared dependency lost its package source"))?;
+            Ok((inputs.clone(), handoff))
+        })
+    }
+
     /// Recursively builds each package/purpose/target handoff once from the
     /// dependency's Build result and its own dependency handoffs.
     fn dependency_inputs(
@@ -1064,7 +1105,7 @@ impl HandoffSources<'_> {
         purpose: DependencyPurpose,
         target: target::TargetProfile,
         products: &mut DependencyProducts,
-    ) -> Result<PackageCompilationInputs, CompileFailure> {
+    ) -> Result<PackageCompilationInputs, HandoffFailure> {
         let inputs = settled
             .inputs()
             .clone()
@@ -1091,32 +1132,25 @@ impl HandoffSources<'_> {
                 bundles.push(row.handoff.clone());
                 continue;
             }
-            let child = self
+            let child_index = self
                 .settled
                 .iter()
-                .find(|child| child.declaration.identity() == package)
+                .position(|child| child.declaration.identity() == package)
                 .ok_or_else(|| refused("dependency graph has no corresponding settled Build"))?;
+            let child = &self.settled[child_index];
             let child_inputs =
                 self.dependency_inputs(&child.build, purpose, deployment, products)?;
             let keep_supplier = purpose == DependencyPurpose::Product
                 && products.independent_target == Some(deployment);
             if !keep_supplier
-                && child
-                    .stored_handoffs
-                    .iter()
-                    .any(|((p, t, _), _)| *p == purpose && *t == deployment)
+                && let Some(bundle) = stored_handoff(child, purpose, deployment, &child_inputs)?
             {
-                let digest = super::bundled_store::compilation_inputs_digest(&child_inputs)
-                    .map_err(refused)?;
-                if let Some((_, bundle)) = child
-                    .stored_handoffs
-                    .iter()
-                    .find(|((p, t, d), _)| *p == purpose && *t == deployment && *d == digest)
-                {
-                    products.record_completed(package, purpose, deployment, bundle.clone());
-                    bundles.push(bundle.clone());
-                    continue;
-                }
+                products.record_completed(package, purpose, deployment, bundle.clone());
+                bundles.push(bundle.clone());
+                continue;
+            }
+            if !child.build.has_live_source() {
+                return Err(HandoffFailure::NeedsLiveBuild(child_index));
             }
             let product = if keep_supplier {
                 child.build.open_pending(
@@ -1150,7 +1184,31 @@ impl HandoffSources<'_> {
                     "cannot admit dependency Build handoffs: {errors:?}"
                 ))
             })?;
-        inputs.validate_execution_context(Some(target), Some(self.profile))?;
+        inputs
+            .validate_execution_context(Some(target), Some(self.profile))
+            .map_err(CompileFailure::from)?;
         Ok(inputs)
     }
+}
+
+fn stored_handoff<'a>(
+    child: &'a SettledSource,
+    purpose: DependencyPurpose,
+    target: target::TargetProfile,
+    inputs: &PackageCompilationInputs,
+) -> Result<Option<&'a PackageBuildHandoff>, CompileFailure> {
+    let mut candidates = child
+        .stored_handoffs
+        .iter()
+        .filter(|((stored_purpose, stored_target, _), _)| {
+            *stored_purpose == purpose && *stored_target == target
+        })
+        .peekable();
+    if candidates.peek().is_none() {
+        return Ok(None);
+    }
+    let digest = super::bundled_store::compilation_inputs_digest(inputs).map_err(refused)?;
+    Ok(candidates
+        .find(|((_, _, stored_digest), _)| *stored_digest == digest)
+        .map(|(_, handoff)| handoff))
 }

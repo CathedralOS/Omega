@@ -639,6 +639,59 @@ machine build(builder: @mutable BuildPlan) {
     }
 
     #[test]
+    fn staged_audio_build_reopens_product_only_bundled_dependency() {
+        let Some(host) = TargetProfile::host_if_supported() else {
+            return;
+        };
+        if host == TargetProfile::WindowsArm64 {
+            return;
+        }
+        let workspace = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        package_compilation::toolchain_library::configure(&workspace.join("source/library"))
+            .unwrap();
+        let temp = TemporaryDirectory::create("staged-bundled-handoff", false).unwrap();
+        let build = workspace.join("samples/programs/audio/sine_tone/build.omg");
+        let preparation =
+            crate::operations::LocalProjectPreparation::for_staged_entry(&build, &[host], true)
+                .unwrap();
+        let mut acquisitions = preparation.source_acquisitions().unwrap();
+        let bundled_system = acquisitions
+            .acquire_bundled_package("system", Default::default())
+            .unwrap();
+        let product_key = compute_bundled_store_key(
+            &bundled_system,
+            DependencyPurpose::Product,
+            host,
+            host,
+            &[host],
+            true,
+            &package_compilation::toolchain_library::identity().unwrap(),
+            &package_compilation::toolchain_library::root().unwrap(),
+            &Default::default(),
+        )
+        .unwrap();
+        let open = |output: &str| {
+            crate::project::open_products(
+                crate::project::ProjectInput::Staged(&build),
+                &[host],
+                true,
+                false,
+                &temp.path().join(output),
+                Default::default(),
+            )
+            .and_then(|products| products.select(host).map(|_| ()))
+            .unwrap();
+        };
+        open("populate");
+        let cached = load_record(product_key).expect("expected a bundled system Product record");
+        let [((purpose, _, _), _)] = cached.stored_handoffs.as_slice() else {
+            panic!("expected one cached handoff for the requested target");
+        };
+        assert_eq!(*purpose, DependencyPurpose::Product);
+        open("restore");
+    }
+
+    #[test]
     fn bundled_store_persists_and_round_trips_system_package() {
         let host = TargetProfile::host_if_supported().unwrap();
         let library =
