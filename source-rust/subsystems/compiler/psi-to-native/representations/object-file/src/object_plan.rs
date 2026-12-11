@@ -181,6 +181,10 @@ impl ObjectPlan {
         mut self,
         calls: &[PlacedImportCall<'_>],
     ) -> Result<(Self, RelocationPlan), ImportRelocationError> {
+        if calls.is_empty() {
+            let target = self.target;
+            return Ok((self, RelocationPlan::with_target(target)));
+        }
         let callback_count = calls
             .iter()
             .flat_map(|call| call.callbacks)
@@ -191,8 +195,9 @@ impl ObjectPlan {
             .sum::<usize>();
         let mut relocations =
             RelocationPlan::with_record_capacity(self.target, calls.len() + callback_count);
+        let mut indexes = ImportRelocationIndexes::default();
         for call in calls {
-            self.record_import_call(&mut relocations, call)?;
+            self.record_import_call(&mut relocations, &mut indexes, call)?;
         }
         Ok((self, relocations))
     }
@@ -202,6 +207,7 @@ impl ObjectPlan {
     fn record_import_call(
         &mut self,
         relocations: &mut RelocationPlan,
+        indexes: &mut ImportRelocationIndexes,
         call: &PlacedImportCall<'_>,
     ) -> Result<(), ImportRelocationError> {
         use machine_code::CallbackAddressEncoding;
@@ -225,8 +231,8 @@ impl ObjectPlan {
             .offset;
         let origin = invocation_relocation_origin(caller_symbol, field.invocation_site);
         for callback in callbacks {
-            let Some((callback_symbol, _)) =
-                crate::object_function_reference(self, callback.target.callback_function)
+            let Some(callback_symbol) =
+                indexes.resolve_callback_function(self, callback.target.callback_function)
             else {
                 return Err(ImportRelocationError::Mismatch(
                     "fragment import lacks callback private function",
@@ -268,27 +274,7 @@ impl ObjectPlan {
                 }
             }
         }
-        let symbol = if let Some(import) = self
-            .layout
-            .normalized_imports
-            .iter()
-            .find(|import| import.locator.as_ref() == locator)
-        {
-            import.symbol
-        } else {
-            let name = crate::normalized_import_symbol_name(locator);
-            if self
-                .layout
-                .symbols
-                .iter()
-                .any(|(_, symbol)| symbol.name == name)
-            {
-                return Err(ImportRelocationError::Mismatch(
-                    "fragment import symbol name collision",
-                ));
-            }
-            self.layout.insert_normalized_import(name, locator)
-        };
+        let symbol = indexes.resolve_or_insert_import(self, locator)?;
         relocations.push_record(RelocationRecord {
             origin,
             section: SectionKind::Text,
@@ -575,10 +561,128 @@ pub const fn relocation_kind_tag(kind: RelocationKind) -> u8 {
     }
 }
 
+#[derive(Default)]
+struct ImportRelocationIndexes {
+    imports_by_digest: Option<Vec<(target::ImportLocatorIdentityDigest, usize)>>,
+    symbols_by_name: Option<Vec<ObjectSymbolHandle>>,
+    callbacks_by_identity: Option<Vec<(MachineFunctionIdentity, ObjectSymbolHandle)>>,
+}
+
+impl ImportRelocationIndexes {
+    fn resolve_callback_function(
+        &mut self,
+        object: &ObjectPlan,
+        identity: MachineFunctionIdentity,
+    ) -> Option<ObjectSymbolHandle> {
+        if !identity.is_valid() {
+            return None;
+        }
+        if object.layout.function_symbols.len() <= 8 {
+            return crate::object_function_reference(object, identity).map(|(handle, _)| handle);
+        }
+        let index = self.callbacks_by_identity.get_or_insert_with(|| {
+            let mut entries: Vec<(MachineFunctionIdentity, ObjectSymbolHandle)> = object
+                .layout
+                .function_symbols
+                .iter()
+                .map(|(_, binding)| (binding.identity, binding.symbol))
+                .collect();
+            if !entries.is_sorted_by_key(|(id, _)| id.to_bytes()) {
+                entries.sort_unstable_by_key(|(id, _)| id.to_bytes());
+            }
+            entries
+        });
+        let key = identity.to_bytes();
+        let pos = index.partition_point(|(candidate, _)| candidate.to_bytes() < key);
+        let (matched, symbol_handle) = *index.get(pos)?;
+        if matched != identity
+            || index
+                .get(pos + 1)
+                .is_some_and(|(next, _)| *next == identity)
+        {
+            return None;
+        }
+        let symbol = object.layout.symbols.try_get(symbol_handle)?;
+        (symbol.kind == SymbolKind::Function).then_some(symbol_handle)
+    }
+
+    fn resolve_or_insert_import(
+        &mut self,
+        object: &mut ObjectPlan,
+        locator: target::NormalizedImportLocatorRef<'_>,
+    ) -> Result<ObjectSymbolHandle, ImportRelocationError> {
+        let digest = locator.identity_digest();
+        let import_index = self.imports_by_digest.get_or_insert_with(|| {
+            let mut entries: Vec<(target::ImportLocatorIdentityDigest, usize)> = object
+                .layout
+                .normalized_imports
+                .iter()
+                .enumerate()
+                .map(|(ordinal, import)| (import.locator.identity_digest(), ordinal))
+                .collect();
+            if !entries.is_sorted_by_key(|(entry_digest, _)| *entry_digest) {
+                entries.sort_unstable_by_key(|(entry_digest, _)| *entry_digest);
+            }
+            entries
+        });
+        let start = import_index.partition_point(|(entry_digest, _)| *entry_digest < digest);
+        for &(entry_digest, ordinal) in &import_index[start..] {
+            if entry_digest != digest {
+                break;
+            }
+            if object.layout.normalized_imports[ordinal].locator.as_ref() == locator {
+                return Ok(object.layout.normalized_imports[ordinal].symbol);
+            }
+        }
+        let name = crate::normalized_import_symbol_name(locator);
+        let symbols_by_name = self.symbols_by_name.get_or_insert_with(|| {
+            let mut handles: Vec<ObjectSymbolHandle> = object
+                .layout
+                .symbols
+                .iter()
+                .map(|(handle, _)| handle)
+                .collect();
+            handles.sort_unstable_by(|&lhs, &rhs| {
+                object
+                    .layout
+                    .symbols
+                    .get(lhs)
+                    .name
+                    .cmp(&object.layout.symbols.get(rhs).name)
+            });
+            handles
+        });
+        let name_insert_pos = match symbols_by_name
+            .binary_search_by(|&handle| object.layout.symbols.get(handle).name.as_str().cmp(&name))
+        {
+            Ok(_) => {
+                return Err(ImportRelocationError::Mismatch(
+                    "fragment import symbol name collision",
+                ));
+            }
+            Err(pos) => pos,
+        };
+        let new_ordinal = object.layout.normalized_imports.len();
+        let symbol = object.layout.insert_normalized_import(name, locator);
+        symbols_by_name.insert(name_insert_pos, symbol);
+        import_index.insert(start, (digest, new_ordinal));
+        Ok(symbol)
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::RelocationOrigin;
+    use super::{
+        FunctionSymbolPlan, ImportRelocationError, ImportRelocationIndexes, ObjectPlan,
+        RelocationOrigin, SectionKind, SymbolKind, SymbolPlan, SymbolSection,
+    };
     use arena::Handle;
+    use function_identity::MachineFunctionIdentity;
+    use target::{
+        ForeignLocatorCandidate, NativeTarget, NormalizedImportLocatorRef, TargetProfile,
+        normalize_foreign_locator,
+    };
+    use terminal_psi::{SemanticFingerprint, TerminalPsiIdentity, VocabularyMarker};
 
     #[test]
     fn semantic_operation_and_edge_origins_keep_disjoint_identities() {
@@ -595,5 +699,117 @@ mod tests {
         assert_eq!(operation.symbol_handle(), function_symbol_handle);
         assert_eq!(edge.symbol_handle(), function_symbol_handle);
         assert_ne!(operation, edge);
+    }
+
+    #[test]
+    fn with_import_relocations_fast_paths_empty_calls() {
+        let object = ObjectPlan::with_capacity(NativeTarget::host(), 1, 1);
+        let (returned, relocations) = object
+            .with_import_relocations(&[])
+            .expect("empty calls succeed");
+        assert_eq!(relocations.record_count(), 0);
+        assert!(returned.layout.normalized_imports.is_empty());
+    }
+
+    #[test]
+    fn indexed_import_resolution_dedups_and_rejects_name_collisions() {
+        let mut object = ObjectPlan::with_capacity(NativeTarget::windows_x64(), 1, 16);
+        let mut indexes = ImportRelocationIndexes::default();
+        let loc_a = normalize_foreign_locator(
+            ForeignLocatorCandidate::PeByName {
+                library: b"kernel32.dll".to_vec(),
+                export: b"sym_a".to_vec(),
+            },
+            TargetProfile::WindowsX64,
+        )
+        .expect("valid loc_a");
+        let loc_b = normalize_foreign_locator(
+            ForeignLocatorCandidate::PeByName {
+                library: b"kernel32.dll".to_vec(),
+                export: b"sym_b".to_vec(),
+            },
+            TargetProfile::WindowsX64,
+        )
+        .expect("valid loc_b");
+        let loc_c = normalize_foreign_locator(
+            ForeignLocatorCandidate::PeByName {
+                library: b"kernel32.dll".to_vec(),
+                export: b"sym_c".to_vec(),
+            },
+            TargetProfile::WindowsX64,
+        )
+        .expect("valid loc_c");
+
+        let sym_a1 = indexes
+            .resolve_or_insert_import(&mut object, NormalizedImportLocatorRef::Foreign(&loc_a))
+            .expect("insert a");
+        let sym_a2 = indexes
+            .resolve_or_insert_import(&mut object, NormalizedImportLocatorRef::Foreign(&loc_a))
+            .expect("reuse a");
+        assert_eq!(sym_a1, sym_a2);
+
+        let sym_b = indexes
+            .resolve_or_insert_import(&mut object, NormalizedImportLocatorRef::Foreign(&loc_b))
+            .expect("insert b");
+        assert_ne!(sym_a1, sym_b);
+        assert_eq!(object.layout.normalized_imports.len(), 2);
+
+        // Pre-seed a colliding symbol name for a distinct import locator.
+        let loc_c_ref = NormalizedImportLocatorRef::Foreign(&loc_c);
+        let colliding_name = crate::normalized_import_symbol_name(loc_c_ref);
+        object.layout.symbols.insert(SymbolPlan {
+            name: colliding_name,
+            section: SymbolSection::Section(SectionKind::Text),
+            offset: 0,
+            size: 0,
+            kind: SymbolKind::Function,
+        });
+        let mut fresh_indexes = ImportRelocationIndexes::default();
+        assert_eq!(
+            fresh_indexes.resolve_or_insert_import(&mut object, loc_c_ref),
+            Err(ImportRelocationError::Mismatch(
+                "fragment import symbol name collision",
+            ))
+        );
+    }
+
+    #[test]
+    fn indexed_callback_resolution_enforces_uniqueness_over_many_functions() {
+        let mut object = ObjectPlan::with_capacity(NativeTarget::host(), 1, 16);
+        let caller = TerminalPsiIdentity {
+            vocabulary_marker: VocabularyMarker::CURRENT,
+            program_fingerprint: SemanticFingerprint::from_bytes([7; 32]),
+        };
+        let mut target_id = MachineFunctionIdentity::default();
+        let mut target_handle = Handle::invalid();
+        let dup_id = MachineFunctionIdentity::callback_thunk(caller, 99).expect("valid dup id");
+        for i in 0usize..12 {
+            let identity = if i >= 10 {
+                dup_id
+            } else {
+                MachineFunctionIdentity::callback_thunk(caller, i + 1).expect("valid id")
+            };
+            let handle = object.layout.symbols.insert(SymbolPlan {
+                name: format!("fn_{i}"),
+                section: SymbolSection::Section(SectionKind::Text),
+                offset: i * 16,
+                size: 16,
+                kind: SymbolKind::Function,
+            });
+            object.layout.function_symbols.insert(FunctionSymbolPlan {
+                identity,
+                symbol: handle,
+            });
+            if i == 5 {
+                target_id = identity;
+                target_handle = handle;
+            }
+        }
+        let mut indexes = ImportRelocationIndexes::default();
+        assert_eq!(
+            indexes.resolve_callback_function(&object, target_id),
+            Some(target_handle)
+        );
+        assert_eq!(indexes.resolve_callback_function(&object, dup_id), None);
     }
 }
