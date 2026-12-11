@@ -1,0 +1,103 @@
+// Build host original TestGroup loan authentication rules.
+// Mirrors `source-rust/subsystems/compiler/build/evaluation/host/bindings/group_providers.rs` 1:1.
+
+public const GROUP_LOAN_OK: u8 = 0u8;
+public const GROUP_LOAN_INVALID_HEADER: u8 = 1u8;
+public const GROUP_LOAN_UNSORTED_FIELDS: u8 = 2u8;
+public const GROUP_LOAN_MISSING_DISABLED_FIELD: u8 = 3u8;
+
+public data OriginalGroupLoanValidation [copy] {
+    status: u8;
+    disabled_field_index: u64;
+}
+
+machine field_paths_strictly_ascending(
+    field_path_keys: @[u64],
+    field_count: u64,
+    field_index: u64
+) -> bool
+    requires field_count <= field_path_keys.length
+    requires field_index <= field_count
+    terminates by field_count - field_index
+{
+    match field_count > 1u64 && field_index < field_count - 1u64 {
+        true ->
+            match field_path_keys[field_index] < field_path_keys[field_index + 1u64] {
+                true -> field_paths_strictly_ascending(field_path_keys, field_count, field_index + 1u64),
+                false -> false
+            },
+        false -> true
+    }
+}
+
+machine binary_search_field_path(
+    field_path_keys: @[u64],
+    field_count: u64,
+    low_index: u64,
+    high_index: u64,
+    target_path_key: u64,
+    remaining_steps: u64
+) -> u64
+    requires field_count <= field_path_keys.length
+    requires high_index <= field_count
+    requires low_index <= high_index
+    ensures result <= field_count
+    terminates by remaining_steps
+{
+    match remaining_steps == 0u64 || low_index >= high_index {
+        true -> field_count,
+        false -> {
+            let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
+            let key: u64 = field_path_keys[middle_index];
+            match key == target_path_key {
+                true -> middle_index,
+                false ->
+                    match key < target_path_key {
+                        true -> binary_search_field_path(field_path_keys, field_count, middle_index + 1u64, high_index, target_path_key, remaining_steps - 1u64),
+                        false -> binary_search_field_path(field_path_keys, field_count, low_index, middle_index, target_path_key, remaining_steps - 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_original_test_group_loan(
+    has_group_shape: bool,
+    artifact_matches: bool,
+    argument_index: u64,
+    is_mutable_borrow: bool,
+    argument_path_is_empty: bool,
+    referent_path_is_empty: bool,
+    boundary_and_view_authorized: bool,
+    field_path_keys: @[u64],
+    field_count: u64,
+    disabled_path_key: u64
+) -> OriginalGroupLoanValidation
+    requires field_count <= field_path_keys.length
+{
+    let header_ok: bool = has_group_shape && artifact_matches && argument_index == 0u64 && is_mutable_borrow && argument_path_is_empty && referent_path_is_empty
+        && boundary_and_view_authorized;
+    match header_ok {
+        false -> OriginalGroupLoanValidation {
+                status: GROUP_LOAN_INVALID_HEADER,
+                disabled_field_index: 0u64
+            },
+        true ->
+            match field_paths_strictly_ascending(field_path_keys, field_count, 0u64) {
+                false -> OriginalGroupLoanValidation {
+                        status: GROUP_LOAN_UNSORTED_FIELDS,
+                        disabled_field_index: 0u64
+                    },
+                true -> {
+                    let found_index: u64 = binary_search_field_path(field_path_keys, field_count, 0u64, field_count, disabled_path_key, 64u64);
+                    match found_index < field_count {
+                        true -> OriginalGroupLoanValidation { status: GROUP_LOAN_OK, disabled_field_index: found_index },
+                        false -> OriginalGroupLoanValidation {
+                                status: GROUP_LOAN_MISSING_DISABLED_FIELD,
+                                disabled_field_index: 0u64
+                            }
+                    }
+                }
+            }
+    }
+}
