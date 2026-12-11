@@ -1,0 +1,8 @@
+use product_operand_lookup_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_product_operand_lookup" };
+    _ = builder.tests.group::<|tests|::ProductOperandLookupTests::run>();
+}

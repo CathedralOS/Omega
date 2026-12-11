@@ -1,0 +1,171 @@
+// Product declaration role indexing, bare-operand validation, suffix-only equal-range
+// lookup, and zero-allocation single-path candidate filtering.
+// Mirrors source-rust/.../typed-trees/definitions/product_operand/product_operand.rs.
+
+public data ProductNameRow [copy] {
+    name_tag: u64;
+    symbol: u64;
+    is_public: bool;
+}
+
+public data CandidateRange [copy] {
+    first: u64;
+    last: u64;
+}
+
+public data OperandProbe [copy] {
+    has_application: bool;
+    has_const_literal: bool;
+    has_evidence_projection: bool;
+    path_empty: bool;
+    type_ref_valid: bool;
+    symbol: u64;
+    type_ref_is_named: bool;
+    type_ref_symbol: u64;
+}
+
+// Direct O(1) role mapping for the 12 indexed ProductOperandKind variants;
+// WireCompatibilityFact (tag 12+) returns sentinel 255u64.
+public machine product_role_position(
+    role_tag: u64
+) -> u64 {
+    match role_tag < 12u64 {
+        true -> role_tag,
+        false -> 255u64
+    }
+}
+
+public machine is_declaration_operand(
+    probe: OperandProbe
+) -> bool {
+    let bare_shape: bool = !probe.has_application && !probe.has_const_literal && !probe.has_evidence_projection && !probe.path_empty;
+    match bare_shape {
+        false -> false,
+        true ->
+            match probe.type_ref_valid {
+                false -> true,
+                true -> probe.symbol != 0u64 && probe.type_ref_is_named && probe.type_ref_symbol == probe.symbol
+            }
+    }
+}
+
+machine lower_bound_name_loop(
+    rows: @[ProductNameRow],
+    low: u64,
+    high: u64,
+    target_name: u64,
+    fuel: u64
+) -> u64
+    requires low <= high
+    requires high <= rows.length
+    terminates by fuel
+{
+    match fuel == 0u64 || low >= high {
+        true -> low,
+        false -> {
+            let diff: u64 = high - low;
+            let mid: u64 = low + diff / 2u64;
+            match rows[mid].name_tag < target_name {
+                true -> lower_bound_name_loop(rows, mid + 1u64, high, target_name, fuel - 1u64),
+                false -> lower_bound_name_loop(rows, low, mid, target_name, fuel - 1u64)
+            }
+        }
+    }
+}
+
+machine upper_bound_suffix_loop(
+    rows: @[ProductNameRow],
+    low: u64,
+    high: u64,
+    target_name: u64,
+    fuel: u64
+) -> u64
+    requires low <= high
+    requires high <= rows.length
+    terminates by fuel
+{
+    match fuel == 0u64 || low >= high {
+        true -> low,
+        false -> {
+            let diff: u64 = high - low;
+            let mid: u64 = low + diff / 2u64;
+            match rows[mid].name_tag == target_name {
+                true -> upper_bound_suffix_loop(rows, mid + 1u64, high, target_name, fuel - 1u64),
+                false -> upper_bound_suffix_loop(rows, low, mid, target_name, fuel - 1u64)
+            }
+        }
+    }
+}
+
+// Suffix-only equal-range query: if the lower bound doesn't match target_name,
+// skip the second binary search completely; otherwise search only [first..len].
+public machine resolve_candidates_range(
+    rows: @[ProductNameRow],
+    len: u64,
+    target_name: u64
+) -> CandidateRange
+    requires len <= rows.length
+{
+    match len == 0u64 {
+        true -> CandidateRange { first: 0u64, last: 0u64 },
+        false -> {
+            let first: u64 = lower_bound_name_loop(rows, 0u64, len, target_name, len);
+            match first < len {
+                false -> CandidateRange { first: first, last: first },
+                true ->
+                    match rows[first].name_tag == target_name {
+                        false -> CandidateRange { first: first, last: first },
+                        true -> {
+                            let last: u64 = upper_bound_suffix_loop(rows, first, len, target_name, len - first);
+                            CandidateRange { first: first, last: last }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine filter_single_path_loop(
+    candidates: @[ProductNameRow],
+    idx: u64,
+    len: u64,
+    target_name: u64,
+    out_symbols: @mutable [u64],
+    out_len: u64
+) -> u64
+    requires idx <= len
+    requires len <= candidates.length
+    requires out_len <= out_symbols.length
+    terminates by len - idx
+{
+    match idx < len {
+        false -> out_len,
+        true -> {
+            let row: ProductNameRow = candidates[idx];
+            match row.symbol != 0u64 && row.name_tag == target_name {
+                true ->
+                    match out_len < out_symbols.length {
+                        true -> {
+                            out_symbols[out_len] = row.symbol;
+                            filter_single_path_loop(candidates, idx + 1u64, len, target_name, out_symbols, out_len + 1u64)
+                        },
+                        false -> out_len
+                    },
+                false -> filter_single_path_loop(candidates, idx + 1u64, len, target_name, out_symbols, out_len)
+            }
+        }
+    }
+}
+
+// Single-shot resolve_product_path fast path: filters matching short names in a
+// single linear pass preserving source order, with zero sorting or Box<str> allocs.
+public machine filter_single_path_candidates(
+    candidates: @[ProductNameRow],
+    len: u64,
+    target_name: u64,
+    out_symbols: @mutable [u64]
+) -> u64
+    requires len <= candidates.length
+{
+    filter_single_path_loop(candidates, 0u64, len, target_name, out_symbols, 0u64)
+}
