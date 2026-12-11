@@ -172,6 +172,12 @@ impl PackagePolicyBaseline {
             &PackageReviewNominalIdentity,
             &PackagePolicyCallable,
         )> = None;
+        let mut class_cursor = 0usize;
+        let mut active_class_range: Option<(
+            crate::record::PackageReviewDangerousAuthorityClass,
+            usize,
+            usize,
+        )> = None;
         for slack in &self.slack_uses {
             slack.service.validate_resolved()?;
             let callable = match last_slack_callable {
@@ -198,14 +204,22 @@ impl PackagePolicyBaseline {
                     "internal compiler error: authority slack does not match the recorded limit and actual reach",
                 );
             }
-            if self
-                .dangerous_capabilities
-                .binary_search_by(|authority| {
-                    authority
-                        .class
-                        .cmp(&slack.class)
-                        .then_with(|| authority.service.cmp(&slack.service))
-                })
+            let (class_start, class_end) = match active_class_range {
+                Some((cached_class, start, end)) if cached_class == slack.class => (start, end),
+                _ => {
+                    let remaining = &self.dangerous_capabilities[class_cursor..];
+                    let start = class_cursor
+                        + remaining.partition_point(|authority| authority.class < slack.class);
+                    let end = start
+                        + self.dangerous_capabilities[start..]
+                            .partition_point(|authority| authority.class == slack.class);
+                    class_cursor = end;
+                    active_class_range = Some((slack.class, start, end));
+                    (start, end)
+                }
+            };
+            if self.dangerous_capabilities[class_start..class_end]
+                .binary_search_by(|authority| authority.service.cmp(&slack.service))
                 .is_err()
             {
                 return Err("authority slack has no matching dangerous capability");
@@ -264,6 +278,8 @@ impl PackagePolicyBaseline {
         callables_sorted: bool,
     ) -> Result<&[crate::record::PackagePolicySemanticDependency], &'static str> {
         ordered(&self.semantic_dependencies)?;
+        let mut last_callable: Option<&PackageReviewNominalIdentity> = None;
+        let mut callable_cursor = 0usize;
         let mut previous_carried: Option<(
             &crate::record::PackageReviewNominalIdentity,
             source_provenance::PackageSourceConsumptionCommitment,
@@ -276,7 +292,24 @@ impl PackagePolicyBaseline {
                     consumer, exposure, ..
                 } => match consumer {
                     PackagePolicySemanticDependencyConsumer::Callable(identity) => {
-                        self.callable(identity, callables_sorted)?;
+                        if last_callable != Some(identity) {
+                            if callables_sorted {
+                                let offset = self.callables.callables[callable_cursor..]
+                                    .binary_search_by(|callable| callable.identity.cmp(identity))
+                                    .map_err(
+                                        |_| "package policy relation refers to an absent callable",
+                                    )?;
+                                callable_cursor += offset + 1;
+                            } else if !self
+                                .callables
+                                .callables
+                                .iter()
+                                .any(|callable| &callable.identity == identity)
+                            {
+                                return Err("package policy relation refers to an absent callable");
+                            }
+                            last_callable = Some(identity);
+                        }
                     }
                     PackagePolicySemanticDependencyConsumer::PackageImplementation => {
                         if *exposure
@@ -327,31 +360,24 @@ impl PackagePolicyBaseline {
             .map(|index| &self.callables.callables[index])
     }
 
-    fn callable(
-        &self,
-        identity: &PackageReviewNominalIdentity,
-        callables_sorted: bool,
-    ) -> Result<(), &'static str> {
-        let present = if callables_sorted {
-            self.find_callable(identity).is_some()
-        } else {
-            self.callables
-                .callables
-                .iter()
-                .any(|callable| &callable.identity == identity)
-        };
-        if present {
-            Ok(())
-        } else {
-            Err("package policy relation refers to an absent callable")
-        }
-    }
-
     fn symbolic_demands(&self) -> Result<(), &'static str> {
+        let mut last_producer: Option<(&PackageReviewNominalIdentity, &PackagePolicyCallable)> =
+            None;
         for demand in &self.boundary_applications.demands {
-            let producer = self
-                .find_callable(&demand.producer_callable)
-                .ok_or("symbolic demand has no exact retained producer callable")?;
+            let producer = match last_producer {
+                Some((last_identity, cached_producer))
+                    if *last_identity == demand.producer_callable =>
+                {
+                    cached_producer
+                }
+                _ => {
+                    let found = self
+                        .find_callable(&demand.producer_callable)
+                        .ok_or("symbolic demand has no exact retained producer callable")?;
+                    last_producer = Some((&demand.producer_callable, found));
+                    found
+                }
+            };
             if producer.role != PackagePolicyCallableRole::Public
                 || producer.supply != PackageReviewCallableSupply::CheckedBody
             {
@@ -420,4 +446,257 @@ fn exposes_sorted(
             .flatten()
             .chain(callable.realized_synchronous_invocations())
             .any(|entry| entry.service() == Some(service))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::record::{
+        PackagePolicyBoundaryApplications, PackagePolicyCallables, PackagePolicyCrash,
+        PackagePolicyInferredCrash, PackagePolicyMutation, PackagePolicyPublicApi,
+        PackagePolicyRepresentation, PackagePolicySelectedProviders,
+        PackagePolicySemanticDependency, PackagePolicyServiceReachDependency,
+        PackagePolicyTerminalPermissions, PackagePolicyTermination,
+        PackageReviewCheckedServiceReach, PackageReviewCrashInterface,
+        PackageReviewDangerousAuthority, PackageReviewDangerousAuthorityClass,
+        PackageReviewDangerousAuthoritySlack, PackageReviewRepresentationArchitecture,
+        PackageReviewRepresentationObjectFormat, PackageReviewRepresentationTarget,
+        PackageReviewRepresentationTargetProfile, PackageReviewSemanticDependencyKind,
+        PackageReviewWriteFrameCompleteness,
+    };
+    use semantic_vocabulary::PackageKeyIdentity;
+    use target::TargetProfile;
+
+    fn pkg(byte: u8) -> PackageKeyIdentity {
+        PackageKeyIdentity::from_digest([byte; 32]).expect("non-zero package digest")
+    }
+
+    fn nominal(owner: PackageKeyIdentity, path: &str) -> PackageReviewNominalIdentity {
+        PackageReviewNominalIdentity {
+            owner: PackageReviewNominalOwner::Package(owner),
+            path: path.to_string(),
+        }
+    }
+
+    fn service(owner: PackageKeyIdentity, path: &str) -> PackageReviewServiceIdentity {
+        PackageReviewServiceIdentity::from(nominal(owner, path))
+    }
+
+    fn callable(
+        owner: PackageKeyIdentity,
+        path: &str,
+        declared: Vec<PackageReviewServiceIdentity>,
+        realized: Vec<PackageReviewServiceIdentity>,
+    ) -> PackagePolicyCallable {
+        PackagePolicyCallable {
+            identity: nominal(owner, path),
+            role: PackagePolicyCallableRole::Public,
+            target_context: PackagePolicyTargetContext::TargetIndependent,
+            supply: PackageReviewCallableSupply::CheckedBody,
+            type_parameters: vec![],
+            lifetime_parameter_count: 0,
+            conformance_bounds: vec![],
+            conformances: vec![],
+            operator_realizations: vec![],
+            requirement_realizations: vec![],
+            parameters: vec![],
+            return_type: None,
+            spelling: None,
+            native_callback_parameters: vec![],
+            contracts: vec![],
+            declared_service_reach: Some(declared),
+            service_reach_dependency: PackagePolicyServiceReachDependency {
+                concrete: vec![],
+                parameters: vec![],
+                members: vec![],
+            },
+            checked_service_reach: PackageReviewCheckedServiceReach::CheckedBody {
+                realized,
+                concrete: vec![],
+            },
+            unresolved_installation_reaches: vec![],
+            declared_synchronous_invocations: Some(vec![]),
+            realized_synchronous_invocations: vec![],
+            capability_flows: vec![],
+            reachable_capability_flows: vec![],
+            checked_may_suspend: false,
+            checked_may_block: false,
+            declared_may_suspend: Some(false),
+            declared_may_block: Some(false),
+            declared_termination: Some(PackagePolicyTermination::NoGuarantee),
+            checked_termination: PackagePolicyTermination::NoGuarantee,
+            checked_crash: PackagePolicyCrash {
+                interface: PackageReviewCrashInterface::PublishedCeiling,
+                published: vec![],
+                structural_runtime_requirements: None,
+                inferred: PackagePolicyInferredCrash::Complete { causes: vec![] },
+            },
+            mutation: PackagePolicyMutation {
+                completeness: PackageReviewWriteFrameCompleteness::Complete,
+                paths: vec![],
+            },
+        }
+    }
+
+    fn baseline(
+        owner: PackageKeyIdentity,
+        callables: Vec<PackagePolicyCallable>,
+    ) -> PackagePolicyBaseline {
+        let target = TargetProfile::LinuxX64;
+        PackagePolicyBaseline {
+            schema_version: crate::encoding::PACKAGE_POLICY_BASELINE_VERSION,
+            package: owner,
+            target,
+            public_api: PackagePolicyPublicApi {
+                traits: vec![],
+                conformances: vec![],
+                propositions: vec![],
+                consts: vec![],
+                data: vec![],
+                type_aliases: Some(vec![]),
+                mathematical_definitions: vec![],
+                domains: vec![],
+                operators: vec![],
+            },
+            callables: PackagePolicyCallables {
+                package: owner,
+                target,
+                callables,
+            },
+            selected_providers: PackagePolicySelectedProviders {
+                package: owner,
+                target,
+                plans: vec![],
+                families: vec![],
+            },
+            terminal_permissions: PackagePolicyTerminalPermissions {
+                package: owner,
+                target,
+                services: vec![],
+            },
+            representation: PackagePolicyRepresentation {
+                package: owner,
+                target: PackageReviewRepresentationTarget {
+                    profile: PackageReviewRepresentationTargetProfile::LinuxX64,
+                    architecture: PackageReviewRepresentationArchitecture::X86_64,
+                    object_format: PackageReviewRepresentationObjectFormat::Elf,
+                    pointer_size: 8,
+                    pointer_alignment: 8,
+                },
+                declarations: vec![],
+                producer_availability: vec![],
+                selected_availability: vec![],
+                demands: vec![],
+            },
+            native_bindings: vec![],
+            external_supplies: vec![],
+            dangerous_capabilities: vec![],
+            slack_uses: vec![],
+            semantic_dependencies: vec![],
+            boundary_applications: PackagePolicyBoundaryApplications {
+                demands: vec![],
+                realizations: vec![],
+            },
+            service_audits: vec![],
+            restricted_build_requests: vec![],
+            component_assumptions: vec![],
+        }
+    }
+
+    #[test]
+    fn semantic_dependencies_monotonic_cursor_and_slack_class_ranges() {
+        let owner = pkg(1);
+        let dep_pkg = pkg(2);
+        let svc_fs = service(dep_pkg, "sys::Fs");
+        let svc_net = service(dep_pkg, "sys::Net");
+
+        let c_a = callable(owner, "m::a", vec![svc_fs.clone(), svc_net.clone()], vec![]);
+        let c_b = callable(owner, "m::b", vec![], vec![]);
+        let c_c = callable(owner, "m::c", vec![svc_net.clone()], vec![]);
+
+        let mut policy = baseline(owner, vec![c_a, c_b, c_c]);
+        let mut deps = vec![
+            PackagePolicySemanticDependency::Declaration {
+                consumer: PackagePolicySemanticDependencyConsumer::Callable(nominal(owner, "m::a")),
+                dependency: nominal(dep_pkg, "dep::T1"),
+                exposure: PackageReviewSemanticDependencyExposure::PublicInterface,
+                kind: PackageReviewSemanticDependencyKind::NominalIdentity,
+            },
+            PackagePolicySemanticDependency::Declaration {
+                consumer: PackagePolicySemanticDependencyConsumer::Callable(nominal(owner, "m::a")),
+                dependency: nominal(dep_pkg, "dep::T2"),
+                exposure: PackageReviewSemanticDependencyExposure::PrivateImplementation,
+                kind: PackageReviewSemanticDependencyKind::Layout,
+            },
+            PackagePolicySemanticDependency::Declaration {
+                consumer: PackagePolicySemanticDependencyConsumer::Callable(nominal(owner, "m::c")),
+                dependency: nominal(dep_pkg, "dep::T1"),
+                exposure: PackageReviewSemanticDependencyExposure::PublicInterface,
+                kind: PackageReviewSemanticDependencyKind::NominalIdentity,
+            },
+            PackagePolicySemanticDependency::Declaration {
+                consumer: PackagePolicySemanticDependencyConsumer::PackageImplementation,
+                dependency: nominal(dep_pkg, "dep::T3"),
+                exposure: PackageReviewSemanticDependencyExposure::PrivateImplementation,
+                kind: PackageReviewSemanticDependencyKind::OwnershipBehavior,
+            },
+        ];
+        deps.sort();
+        policy.semantic_dependencies = deps;
+
+        policy.dangerous_capabilities = vec![
+            PackageReviewDangerousAuthority {
+                class: PackageReviewDangerousAuthorityClass::Filesystem,
+                service: svc_fs.clone(),
+            },
+            PackageReviewDangerousAuthority {
+                class: PackageReviewDangerousAuthorityClass::Network,
+                service: svc_net.clone(),
+            },
+        ];
+        policy.dangerous_capabilities.sort();
+        policy.slack_uses = vec![
+            PackageReviewDangerousAuthoritySlack {
+                class: PackageReviewDangerousAuthorityClass::Filesystem,
+                callable: nominal(owner, "m::a"),
+                service: svc_fs,
+            },
+            PackageReviewDangerousAuthoritySlack {
+                class: PackageReviewDangerousAuthorityClass::Network,
+                callable: nominal(owner, "m::a"),
+                service: svc_net.clone(),
+            },
+            PackageReviewDangerousAuthoritySlack {
+                class: PackageReviewDangerousAuthorityClass::Network,
+                callable: nominal(owner, "m::c"),
+                service: svc_net,
+            },
+        ];
+        policy.slack_uses.sort();
+
+        assert!(policy.validate_canonical_structure().is_ok());
+        assert_eq!(policy.validated_semantic_dependencies().unwrap().len(), 4);
+
+        // Unsorted callables fallback must still succeed when all consumers exist.
+        policy.callables.callables.reverse();
+        assert_eq!(policy.validated_semantic_dependencies().unwrap().len(), 4);
+
+        // Missing callable consumer must be rejected in both sorted and unsorted paths.
+        policy
+            .callables
+            .callables
+            .sort_by(|a, b| a.identity.cmp(&b.identity));
+        policy
+            .semantic_dependencies
+            .push(PackagePolicySemanticDependency::Declaration {
+                consumer: PackagePolicySemanticDependencyConsumer::Callable(nominal(owner, "m::z")),
+                dependency: nominal(dep_pkg, "dep::T1"),
+                exposure: PackageReviewSemanticDependencyExposure::PublicInterface,
+                kind: PackageReviewSemanticDependencyKind::NominalIdentity,
+            });
+        policy.semantic_dependencies.sort();
+        assert!(policy.validated_semantic_dependencies().is_err());
+        policy.callables.callables.reverse();
+        assert!(policy.validated_semantic_dependencies().is_err());
+    }
 }
