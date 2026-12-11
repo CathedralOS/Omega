@@ -381,8 +381,12 @@ public machine spill_borrow_arr_field_index(
         true -> prog.types[et_idx].byte_size,
         _ -> 0
     };
-    let tmp_p: u64 = match bv > 0 && is_arr && arr_len > 0 && ety != |psi|::TY_NONE {
-        true ->
+    let tmp_p: u64 = match bv > 0 && bv < |psi|::MAX_VALS && is_arr && arr_len > 0 && ety != |psi|::TY_NONE {
+        true -> {
+            // This field read supplies only the collection descriptor used
+            // by the indexed access. Its value and temporary carry the same
+            // declared element type, including its domains.
+            ir.val_elem_types[bv] = ety;
             |psi|::push_place(
                 ir,
                 |psi|::Place {
@@ -399,7 +403,8 @@ public machine spill_borrow_arr_field_index(
                     field_count: arr_len
                 },
                 pos
-            ),
+            )
+        },
         _ -> 0
     };
     match tmp_p > 0 && tmp_p < |psi|::MAX_PLACES {

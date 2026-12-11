@@ -3554,6 +3554,7 @@ machine bump_call_arg_uses(
 
 // Compute NLL last-use instruction index for every PlaceId and ValId (2-state forward + 2-state reverse pass).
 public machine compute_nll_uses(
+    program: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     uses: @mutable |cst|::NllUses
 )
@@ -3562,7 +3563,7 @@ public machine compute_nll_uses(
     clr_p(uses, 1, ir.place_count);
     clr_v(uses, 1, ir.val_count);
     fwd_walk(ir, 1, uses);
-    rev_walk(ir, ir.inst_count, uses);
+    rev_walk(program, ir, ir.inst_count, uses);
 
     machine clr_p(
         uses: @mutable |cst|::NllUses,
@@ -3852,6 +3853,7 @@ public machine compute_nll_uses(
     }
 
     machine rev_walk(
+        program: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         idx: u64,
         uses: @mutable |cst|::NllUses
@@ -3859,12 +3861,13 @@ public machine compute_nll_uses(
         terminates?
     {
         transition idx > 0 && idx < |psi|::MAX_INSTS {
-            true -> rev_step(ir, idx, uses),
+            true -> rev_step(program, ir, idx, uses),
             _ -> {
             }
         }
     }
     machine rev_step(
+        program: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         idx: u64,
         uses: @mutable |cst|::NllUses
@@ -3872,26 +3875,32 @@ public machine compute_nll_uses(
         requires idx > 0, idx < |psi|::MAX_INSTS
         terminates?
     {
-        propagate_rev(ir, ir.insts[idx], uses);
+        propagate_rev(program, ir, idx, uses);
         transition {
-            _ -> rev_walk(ir, idx - 1, uses)
+            _ -> rev_walk(program, ir, idx - 1, uses)
         }
     }
     machine propagate_rev(
+        program: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
-        ins: |psi|::Inst,
+        instruction: u64,
         uses: @mutable |cst|::NllUses
     )
+        requires instruction < |psi|::MAX_INSTS
         terminates?
     {
+        let ins: |psi|::Inst = ir.insts[instruction];
         let op: u8 = ins.op;
         let a0_ty: u16 = match ins.arg0 > 0 && ins.arg0 < |psi|::MAX_PLACES {
             true -> ir.places[ins.arg0].type_id,
             _ -> 0
         };
         let is_br_rd: bool = op == |psi|::OP_READ && (|psi|::is_borrow_type(a0_ty) || a0_ty == |psi|::TY_SLICE || |psi|::is_data_type(a0_ty) || a0_ty == |psi|::TY_ARRAY);
-        let is_br_dr: bool = (op == |psi|::OP_DEREF_READ || op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ) && (ins.type_id == |psi|::TY_SLICE
-            || |psi|::is_borrow_type(ins.type_id) || |psi|::is_data_type(ins.type_id) || ins.type_id == |psi|::TY_ARRAY);
+        let access_operation: u8 = ir.inst_acc_op[instruction];
+        let takes_owned_record: bool = op == |psi|::OP_DEREF_READ && (access_operation == |psi|::ACC_OP_TAKE || access_operation == |psi|::ACC_OP_SWAP)
+            && is_record_of_scalars(program, ins.type_id);
+        let is_br_dr: bool = !takes_owned_record && (op == |psi|::OP_DEREF_READ || op == |psi|::OP_FIELD_READ || op == |psi|::OP_DEREF_FIELD_READ)
+            && (ins.type_id == |psi|::TY_SLICE || |psi|::is_borrow_type(ins.type_id) || |psi|::is_data_type(ins.type_id) || ins.type_id == |psi|::TY_ARRAY);
         let is_sl_src: bool = op == |psi|::OP_BORROW || op == |psi|::OP_BORROW_FIELD || op == |psi|::OP_REBORROW || op == |psi|::OP_MOVE || op == |psi|::OP_CASE_PAYLOAD
             || is_br_rd || is_br_dr || op == |psi|::OP_MAKE_SLICE || op == |psi|::OP_MAKE_SUBSLICE || op == |psi|::OP_BYTE_VIEW_EST;
         let is_st_dst: bool = op == |psi|::OP_STORE || op == |psi|::OP_FIELD_WRITE || op == |psi|::OP_DEREF_FIELD_WRITE;
@@ -3904,6 +3913,48 @@ public machine compute_nll_uses(
                 prop_val(ins.arg0, ins.dst, uses),
             _ -> {
             }
+        }
+    }
+    // Uses of an owned scalar record taken through a view cannot use the
+    // view. Keep the conservative dependency for records with retention or
+    // storage that can contain a descriptor.
+    machine is_record_of_scalars(
+        program: @|pops|::ProgramArena,
+        record_type: u16
+    ) -> bool
+        terminates?
+    {
+        let declaration: u64 = |psi|::data_decl_id(|psi|::strip_domains(program, record_type));
+        transition declaration > 0 && declaration < |arena|::MAX_DECLS {
+            true -> {
+                let record: |ptab|::Decl = program.decls[declaration];
+                transition record.gparam_count == 0 && record.mono_origin_decl == 0 && program.some_tbl.some_count[declaration] == 0 && (record.flags & |arena|::FLAG_IS_SUM) == 0 {
+                    true -> scalar_fields(program, record.first_member, record.member_count),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
+    }
+    machine scalar_fields(
+        program: @|pops|::ProgramArena,
+        member: u64,
+        remaining_members: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            remaining_members == 0 -> true,
+            member < |arena|::MAX_MEMBERS && remaining_members > 0 -> {
+                let field: |ptab|::Member = program.members[member];
+                let carrier: u16 = |psi|::strip_domains(program, field.type_id);
+                let scalar: bool = carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0 || |psi|::is_float_type(carrier);
+                transition field.kind != |arena|::MEMBER_FIELD || scalar {
+                    true -> scalar_fields(program, member + 1, remaining_members - 1),
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
     machine prop_make_case(

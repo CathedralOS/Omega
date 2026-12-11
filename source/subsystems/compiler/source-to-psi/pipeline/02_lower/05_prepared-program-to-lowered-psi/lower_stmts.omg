@@ -5986,9 +5986,26 @@ public machine lower_field_assign(
     let n_pos: u64 = |lcor|::tok_abs_start(ts, name_i, base);
     let n_len: u64 = |lcor|::tok_len(ts, name_i);
     let pid: u64 = |lcor|::lookup_place(src, ir, n_pos, n_len);
-    transition pid > 0 && pid < |psi|::MAX_PLACES {
-        true -> check_mut(src, prog, mono, prov, ts, name_i + 1, pid, n_pos, base, ir),
-        _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
+    lower_field_assignment_at_place(src, prog, mono, prov, ts, name_i + 1, pid, n_pos, base, ir)
+}
+
+machine lower_field_assignment_at_place(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    providers: @|ptab|::ProviderTable,
+    tokens: @|lex|::TokenStream,
+    field_token: u64,
+    place: u64,
+    position: u64,
+    base: u64,
+    ir: @mutable |psi|::TerminalMachine
+) -> u64
+    terminates?
+{
+    transition place > 0 && place < |psi|::MAX_PLACES {
+        true -> check_mut(source, program, mono, providers, tokens, field_token, place, position, base, ir),
+        _ -> |lcor|::fail_zero_d(ir, 194, position)
     }
     machine check_mut(
         src: @[u8],
@@ -7099,11 +7116,11 @@ public machine lower_index_assign(
             ts,
             idx_res.next_tok + 1
         ) == |lex|::TOK_EQ;
-        let is_dot: bool = idx_res.val_id > 0 && idx_res.next_tok < 4092 && dom_ok && (bp == |psi|::TY_ARRAY || |psi|::is_borrow_type(bp)) && (|psi|::is_data_type(p.elem_type)
-            || |psi|::is_layout_storage_type(p.elem_type)) && |lcor|::tok_kind(ts, idx_res.next_tok) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(
+        let is_dot: bool = idx_res.val_id > 0 && idx_res.next_tok < 4092 && base_ok && (|psi|::is_data_type(p.elem_type) || |psi|::is_layout_storage_type(p.elem_type))
+            && |lcor|::tok_kind(ts, idx_res.next_tok) == |lex|::TOK_RBRACKET && |lcor|::tok_kind(ts, idx_res.next_tok + 1) == |lex|::TOK_DOT && |lcor|::tok_kind(
             ts,
-            idx_res.next_tok + 1
-        ) == |lex|::TOK_DOT && |lcor|::tok_kind(ts, idx_res.next_tok + 2) == |lex|::TOK_IDENT;
+            idx_res.next_tok + 2
+        ) == |lex|::TOK_IDENT;
         let in_len: u64 = ir.place_inner_arr_len[pid];
         let in_ety: u16 = ir.place_inner_elem_ty[pid];
         let is_2d: bool = idx_res.val_id > 0 && idx_res.next_tok < 4091 && dom_ok && (bp == |psi|::TY_ARRAY || |psi|::is_borrow_type(bp)) && p.elem_type == |psi|::TY_ARRAY
@@ -7120,9 +7137,73 @@ public machine lower_index_assign(
                 eval_rhs(src, prog, mono, prov, ts, idx_res.next_tok + 2, op, pid, idx_res.val_id, 0, p.elem_type, pos, base, ir),
             p.mutable_flag == 1 && is_2d && idx_res.next_tok < 4091 ->
                 eval_2d_idx(src, prog, mono, prov, ts, idx_res.next_tok + 2, pid, idx_res.val_id, in_len, p.field_count, in_ety, pos, base, ir),
+            p.mutable_flag == 1 && bp == |psi|::TY_SLICE && is_dot && idx_res.next_tok < 4092 ->
+                assign_slice_element_field(src, prog, mono, prov, ts, idx_res.next_tok + 1, pid, idx_res.val_id, p.elem_type, pos, base, ir),
             p.mutable_flag == 1 && is_dot && idx_res.next_tok < 4092 ->
                 resolve_ia_dot(src, prog, mono, prov, ts, idx_res.next_tok + 1, pid, idx_res.val_id, p.elem_type, p.field_count, pos, base, ir),
             _ -> |lcor|::fail_zero_d(ir, 195, pos)
+        }
+    }
+    machine assign_slice_element_field(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        providers: @|ptab|::ProviderTable,
+        tokens: @|lex|::TokenStream,
+        field_token: u64,
+        slice_place: u64,
+        index_value: u64,
+        element_type: u16,
+        position: u64,
+        base: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> u64
+        terminates?
+    {
+        let captured: |lcor|::ExprResult = |llfp|::lower_subslice_element_loan(
+            program,
+            slice_place,
+            index_value,
+            field_token,
+            |psi|::ACCESS_MUT,
+            |psi|::TY_BORROW_MUT,
+            element_type,
+            0,
+            position,
+            ir
+        );
+        let target: u64 = match captured.val_id > 0 {
+            true ->
+                |psi|::push_place(
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        mutable_flag: 1,
+                        copy_kind: |arena|::COPY_AFFINE,
+                        type_id: |psi|::TY_BORROW_MUT,
+                        elem_type: element_type,
+                        field_count: 1,
+                        ..
+                    },
+                    position
+                ),
+            _ -> 0
+        };
+        let stored: bool = target > 0 && |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_STORE,
+                type_id: |psi|::TY_BORROW_MUT,
+                dst: target,
+                arg0: captured.val_id,
+                src_tok: position,
+                ..
+            },
+            position
+        ) > 0;
+        transition stored {
+            true -> lower_field_assignment_at_place(source, program, mono, providers, tokens, field_token, target, position, base, ir),
+            _ -> |lcor|::fail_zero_d(ir, 195, position)
         }
     }
     machine eval_2d_idx(

@@ -1993,118 +1993,6 @@ machine prove_projected_case(
     }
 }
 
-// A one-element subslice carries both the bounds proof and the parent loan.
-// The checked pointer conversion preserves that loan on the element reference.
-machine lower_subslice_element_loan(
-    prog: @|pops|::ProgramArena,
-    pid: u64,
-    index: u64,
-    next_tok: u64,
-    access: u64,
-    borrow_ty: u16,
-    elem_ty: u16,
-    existing_header: u64,
-    pos: u64,
-    ir: @mutable |psi|::TerminalMachine
-) -> |lcor|::ExprResult
-    terminates?
-{
-    let raw: u64 = elem_ty as u64;
-    let elem_tid: u16 = match {
-        |psi|::is_data_type(elem_ty) -> slice_record_type(prog, |psi|::data_decl_id(elem_ty), 27),
-        raw > 0 && raw < |arena|::MAX_TYPES && |lcor|::resolve_type_entry_to_psi(prog, raw) == elem_ty -> elem_ty,
-        _ -> |psi|::TY_NONE
-    };
-    let exclusive: bool = access == |psi|::ACCESS_MUT;
-    transition elem_tid != |psi|::TY_NONE && index > 0 && index < |psi|::MAX_VALS && (exclusive || access == |psi|::ACCESS_SHARED) {
-        true -> emit_element(pid, index, next_tok, access, borrow_ty, elem_ty, elem_tid, exclusive, existing_header, pos, ir),
-        _ -> |lcor|::err_expr_d(ir, 125, pos)
-    }
-
-    machine emit_element(
-        pid: u64,
-        index: u64,
-        next_tok: u64,
-        access: u64,
-        borrow_ty: u16,
-        elem_ty: u16,
-        elem_tid: u16,
-        exclusive: bool,
-        existing_header: u64,
-        pos: u64,
-        ir: @mutable |psi|::TerminalMachine
-    ) -> |lcor|::ExprResult
-        requires index < |psi|::MAX_VALS
-        terminates?
-    {
-        let one: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, 1, pos, ir);
-        let end: u64 = match one > 0 {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_ADD_TRAP, |psi|::TY_U64, index, one, 0, pos, ir),
-            _ -> 0
-        };
-        let header: u64 = match {
-            end == 0 || end >= |psi|::MAX_VALS -> 0,
-            existing_header > 0 -> existing_header,
-            _ ->
-                |psi|::push_place_sized_anon(
-                    ir,
-                    |psi|::Place {
-                        kind: |psi|::PLACE_LOCAL,
-                        mutable_flag: match exclusive {
-                            true -> 1,
-                            _ -> 0
-                        },
-                        copy_kind: match exclusive {
-                            true -> |arena|::COPY_AFFINE,
-                            _ -> |arena|::COPY_COPY
-                        },
-                        type_id: |psi|::TY_SLICE,
-                        elem_type: elem_ty,
-                        field_count: 2,
-                        ..
-                    },
-                    16,
-                    8,
-                    pos
-                )
-        };
-        let slice: u64 = match header > 0 && end < |psi|::MAX_VALS {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_MAKE_SUBSLICE, |psi|::TY_SLICE, pid, header, (index << 16) | end, pos, ir),
-            _ -> 0
-        };
-        let loan: u64 = match slice > 0 {
-            true -> |lcor|::emit_val_inst_local(|psi|::OP_RECAST, borrow_ty, slice, elem_tid as u64, (|psi|::RECAST_FLAG_SLICE_TO_ARR << 8) | access, pos, ir),
-            _ -> 0
-        };
-        transition loan > 0 && loan < |psi|::MAX_VALS {
-            true -> {
-                ir.val_elem_types[loan] = elem_ty;
-                |lcor|::ExprResult { val_id: loan, type_id: borrow_ty, next_tok: next_tok }
-            },
-            _ -> |lcor|::err_expr_d(ir, 125, pos)
-        }
-    }
-}
-
-machine slice_record_type(
-    prog: @|pops|::ProgramArena,
-    did: u64,
-    tid: u64
-) -> u16
-    terminates?
-{
-    transition tid <= prog.type_count && tid < |arena|::MAX_TYPES {
-        true -> {
-            let entry: |ptab|::TypeEntry = prog.types[tid];
-            match (entry.kind == |arena|::TYK_RECORD || entry.kind == |arena|::TYK_SUM) && entry.decl_id == did {
-                true -> tid as u16,
-                _ -> slice_record_type(prog, did, tid + 1)
-            }
-        },
-        _ -> |psi|::TY_NONE
-    }
-}
-
 // Selector calls use the ordinary checked call sequence. This acyclic entry
 // handles parameterless concrete machines without entering argument lowering.
 machine lower_borrow_index(
@@ -2430,7 +2318,7 @@ public machine lower_borrow_expr(
                         pos,
                         ir
                     );
-                    lower_subslice_element_loan(prog, pid, index.val_id, index.next_tok, access, bty, elem_ty, 0, pos, ir)
+                    |llfp|::lower_subslice_element_loan(prog, pid, index.val_id, index.next_tok, access, bty, elem_ty, 0, pos, ir)
                 },
                 !is_arr || !access_ok || elem_ty == |psi|::TY_NONE || arr_len == 0 || arr_len > 16 || access > 255 || stride > 65536 ->
                     |lcor|::err_expr_d(ir, 125, pos),
@@ -3771,7 +3659,7 @@ public machine lower_borrow_expr(
                 finish_fb_sub(src, prog, ts, lo_r.next_tok + 1, tmp_p, hdr_p, lo_r.val_id, arr_len, pos, base, ir),
             !is_to && hdr_p > 0 && lo_r.val_id > 0 && lo_r.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, lo_r.next_tok) == |lex|::TOK_RBRACKET -> {
                 let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(lo_r, pos, ir);
-                lower_subslice_element_loan(prog, tmp_p, index.val_id, lo_r.next_tok + 1, access, bty, elem, hdr_p, pos, ir)
+                |llfp|::lower_subslice_element_loan(prog, tmp_p, index.val_id, lo_r.next_tok + 1, access, bty, elem, hdr_p, pos, ir)
             },
             _ -> |lcor|::err_expr_d(ir, 125, pos)
         }

@@ -2541,7 +2541,7 @@ machine check_machine_body(
     cs.edge_unsafe_ceiling = prov_edge_ceil;
     seed_effect_ceilings(prog, ir.decl_id, cs);
     match ir.has_borrow != 0 {
-        true -> |cown|::compute_nll_uses(ir, @mutable cs.nll_uses),
+        true -> |cown|::compute_nll_uses(prog, ir, @mutable cs.nll_uses),
         _ -> {
         }
     };

@@ -4031,6 +4031,8 @@ public machine lower_slice_arg(
             make_empty_slice(i, want_elem, pos, ir),
         !want_mut && i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET && slice_bracket_has_dot2(ts, i + 2, 1) ->
             pass_or_slice_range(src, prog, ts, i, want_elem, want_mut, pos, base, ir),
+        !want_mut && i < 4090 && |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, i + 1) == |lex|::TOK_LBRACKET ->
+            lower_index_read(src, prog, ts, i, base, |psi|::TY_SLICE, ir),
         i < |lex|::TOK_LAST && !want_mut && (want_elem == |psi|::TY_U8 || want_elem == |psi|::TY_NONE) && |lcor|::tok_kind(ts, i) == |lex|::TOK_STRING ->
             make_from_str(src, ts, i, pos, ir),
         _ -> pass_through_slice(src, prog, ts, i, want_mut, pos, base, ir)
@@ -6754,9 +6756,105 @@ public machine lower_index_read(
         transition {
             is_sub_arr && sub.byte_off <= 16777215 && stride > 0 && stride <= 65535 && arr_len > 0 && arr_len <= 16777215 ->
                 emit_sub_arr_ir(src, prog, ts, sub.next_tok + 1, pos, pid, idx_v, sub.byte_off, stride, arr_len, sub.member_slot, expected_ty, base, ir),
+            sub.ok && op == |psi|::OP_SLICE_READ && sub.type_id == |psi|::TY_SLICE && (expected_ty == |psi|::TY_NONE || expected_ty == |psi|::TY_SLICE) ->
+                read_slice_element_descriptor(prog, sub, pid, idx_v, ety, pos, ir),
             sub.ok && sub.byte_off <= 16777215 && stride > 0 && stride <= 65535 && (expected_ty == |psi|::TY_NONE || sub.type_id == expected_ty) ->
                 emit_ir(sub.next_tok, pos, next_inst_id, op, pid, idx_v, sub.type_id, sub.byte_off | (stride << 24) | (alen << 40), ir),
             _ -> |lcor|::err_expr_d(ir, 162, pos)
+        }
+    }
+    // A slice descriptor occupies two words. Read it through a checked
+    // element reference so the value denotes the entire field.
+    machine read_slice_element_descriptor(
+        program: @|pops|::ProgramArena,
+        field: |lcor|::FieldPathResult,
+        slice_place: u64,
+        index_value: u64,
+        element_type: u16,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let descriptor_type: u64 = match field.member_slot > 0 && field.member_slot < |arena|::MAX_MEMBERS {
+            true -> |psi|::strip_domains(program, program.members[field.member_slot].type_id) as u64,
+            _ -> 0
+        };
+        let item_type: u64 = match descriptor_type > 0 && descriptor_type < |arena|::MAX_TYPES && program.types[descriptor_type].kind == |arena|::TYK_SLICE {
+            true -> program.types[descriptor_type].elem_ty as u64,
+            _ -> 0
+        };
+        let item: u16 = match item_type > 0 && item_type < |arena|::MAX_TYPES {
+            true -> |lcor|::resolve_type_entry_to_psi(program, item_type),
+            _ -> |psi|::TY_NONE
+        };
+        let index_type: u16 = match index_value > 0 && index_value < |psi|::MAX_VALS {
+            true -> ir.vals[index_value].type_id,
+            _ -> |psi|::TY_NONE
+        };
+        let index: |lcor|::ExprResult = |llfp|::widen_index_to_u64(
+            |lcor|::ExprResult {
+                val_id: index_value,
+                type_id: index_type,
+                next_tok: field.next_tok
+            },
+            position,
+            ir
+        );
+        let element: |lcor|::ExprResult = |llfp|::lower_subslice_element_loan(
+            program,
+            slice_place,
+            index.val_id,
+            field.next_tok,
+            |psi|::ACCESS_SHARED,
+            |psi|::TY_BORROW,
+            element_type,
+            0,
+            position,
+            ir
+        );
+        let reference: u64 = match element.val_id > 0 && item != |psi|::TY_NONE {
+            true ->
+                |psi|::push_place(
+                    ir,
+                    |psi|::Place {
+                        kind: |psi|::PLACE_LOCAL,
+                        copy_kind: |arena|::COPY_COPY,
+                        type_id: |psi|::TY_BORROW,
+                        elem_type: element_type,
+                        field_count: 1,
+                        ..
+                    },
+                    position
+                ),
+            _ -> 0
+        };
+        let stored: bool = reference > 0 && |psi|::push_inst(
+            ir,
+            |psi|::Inst {
+                op: |psi|::OP_STORE,
+                type_id: |psi|::TY_BORROW,
+                dst: reference,
+                arg0: element.val_id,
+                src_tok: position,
+                ..
+            },
+            position
+        ) > 0;
+        let value: u64 = match stored {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_DEREF_FIELD_READ, |psi|::TY_SLICE, reference, field.leaf_slot, field.byte_off, position, ir),
+            _ -> 0
+        };
+        transition value > 0 && value < |psi|::MAX_VALS {
+            true -> {
+                ir.val_elem_types[value] = item;
+                |lcor|::ExprResult {
+                    val_id: value,
+                    type_id: |psi|::TY_SLICE,
+                    next_tok: field.next_tok
+                }
+            },
+            _ -> |lcor|::err_expr_d(ir, 162, position)
         }
     }
     machine emit_sub_arr_ir(

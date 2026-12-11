@@ -536,6 +536,7 @@ machine check_call_reqs_loop(
 machine release_one_call_loan(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
+    call_instruction: u64,
     slot: u64,
     arg_k: u64,
     ret_lid: u8,
@@ -547,13 +548,14 @@ machine release_one_call_loan(
     terminates?
 {
     transition slot < 512 {
-        true -> inspect(prog, ir, slot, arg_k, ret_lid, ret_alias, wmask, keep_case, cs),
+        true -> inspect(prog, ir, call_instruction, slot, arg_k, ret_lid, ret_alias, wmask, keep_case, cs),
         _ -> {
         }
     }
     machine inspect(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        call_instruction: u64,
         slot: u64,
         arg_k: u64,
         ret_lid: u8,
@@ -567,7 +569,7 @@ machine release_one_call_loan(
     {
         let vid: u64 = ir.call_args[slot];
         transition vid > 0 && vid < |psi|::MAX_VALS {
-            true -> check_def(prog, ir, vid, arg_k, ret_lid, ret_alias, wmask, keep_case, cs),
+            true -> check_def(prog, ir, call_instruction, vid, arg_k, ret_lid, ret_alias, wmask, keep_case, cs),
             _ -> {
             }
         }
@@ -575,6 +577,7 @@ machine release_one_call_loan(
     machine check_def(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        call_instruction: u64,
         vid: u64,
         arg_k: u64,
         ret_lid: u8,
@@ -622,7 +625,7 @@ machine release_one_call_loan(
             }
         };
         transition lid > 0 && lid < 32 && !is_kept {
-            true -> release_loan_id_ex(prog, ir, lid, keep_facts, keep_root_case, cs),
+            true -> release_loan_id_ex(prog, ir, call_instruction, lid, keep_facts, keep_root_case, cs),
             _ -> {
             }
         }
@@ -848,20 +851,10 @@ machine release_one_call_loan(
             }
         };
     }
-    machine release_loan_id(
-        prog: @|pops|::ProgramArena,
-        ir: @|psi|::TerminalMachine,
-        lid: u64,
-        cs: @mutable |cst|::CheckState
-    )
-        requires lid < 32
-        terminates?
-    {
-        release_loan_id_ex(prog, ir, lid, false, false, cs);
-    }
     machine release_loan_id_ex(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        call_instruction: u64,
         lid: u64,
         keep_facts: bool,
         keep_case: bool,
@@ -872,42 +865,82 @@ machine release_one_call_loan(
     {
         let is_temp: bool = cs.loan_active[lid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[lid] == 0 && cs.loan_child_cnt[lid] == 0;
         let is_param_root: bool = cs.loan_origin_param[lid] > 0 && cs.loan_origin_param[lid] < 255 && cs.loan_parent[lid] == 0 && cs.loan_val[lid] == 0;
-        transition lid > 0 && is_temp && !is_param_root && !|cown|::loan_has_live_alias(cs, lid) && !has_live_holder(ir, cs, lid, 1) {
-            true -> close_one(prog, ir, lid, keep_facts, keep_case, cs),
+        transition lid > 0 && is_temp && !is_param_root && !|cown|::loan_has_live_alias(cs, lid) && !has_live_holder(prog, ir, cs, lid, call_instruction, 1) {
+            true -> close_one(prog, ir, call_instruction, lid, keep_facts, keep_case, cs),
             _ -> {
             }
         }
     }
     machine has_live_holder(
+        program: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         lid: u64,
+        call_instruction: u64,
         pid: u64
     ) -> bool
         terminates?
     {
         transition pid <= ir.place_count && pid < |psi|::MAX_PLACES {
-            true -> inspect_holder(ir, cs, lid, pid),
+            true -> inspect_holder(program, ir, cs, lid, call_instruction, pid),
             _ -> false
         }
     }
     machine inspect_holder(
+        program: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
         cs: @|cst|::CheckState,
         lid: u64,
+        call_instruction: u64,
         pid: u64
     ) -> bool
         requires pid < |psi|::MAX_PLACES
         terminates?
     {
-        transition (cs.place_loan_id[pid] as u64) == lid && (cs.place_state[pid] == |cst|::PSTATE_INIT || cs.place_state[pid] == |cst|::PSTATE_PARTIAL) {
+        let holds_loan: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) == 0 && (cs.place_loan_id[pid] as u64) == lid && (cs.place_state[pid] == |cst|::PSTATE_INIT
+            || cs.place_state[pid] == |cst|::PSTATE_PARTIAL);
+        transition holds_loan && !expired_array_projection_temporary(program, ir, cs, pid, call_instruction) {
             true -> true,
-            _ -> has_live_holder(ir, cs, lid, pid + 1)
+            _ -> has_live_holder(program, ir, cs, lid, call_instruction, pid + 1)
+        }
+    }
+    // A field read can spill a reference descriptor into a temporary to index
+    // through it. The spill remains initialized after its final use, but it
+    // no longer holds the loan when a later call consumes the owning value.
+    machine expired_array_projection_temporary(
+        program: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        state: @|cst|::CheckState,
+        place: u64,
+        call_instruction: u64
+    ) -> bool
+        requires place < |psi|::MAX_PLACES
+        terminates?
+    {
+        let holder: |psi|::Place = ir.places[place];
+        let last_use: u64 = state.nll_uses.place_last_use[place] as u64;
+        transition holder.kind == |psi|::PLACE_LOCAL && holder.name_len == 0 && ir.borrowed_array_params[place] && last_use > 0 && last_use < call_instruction
+                && |psi|::is_borrow_type(|psi|::strip_domains(program, holder.type_id)) {
+            true -> {
+                let slot: u64 = |cint|::place_slot(ir, place);
+                let value: u64 = match slot > 0 && slot < |psi|::MAX_PLACES &&
+                state.place_live[slot] != 0 {
+                    true -> state.place_val[slot], _ -> 0
+                }
+                ;
+                let definition: u64 = |psi|::defining_inst(ir, value, call_instruction);
+                match definition > 0 && definition < |psi|::MAX_INSTS {
+                    true -> ir.insts[definition].op == |psi|::OP_FIELD_READ || ir.insts[definition].op == |psi|::OP_DEREF_FIELD_READ,
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
     machine close_one(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        call_instruction: u64,
         lid: u64,
         keep_facts: bool,
         keep_case: bool,
@@ -984,7 +1017,7 @@ machine release_one_call_loan(
         };
         restore_p(plid, cs);
         match amask != 0 {
-            true -> release_aliases(prog, ir, amask, 1, cs),
+            true -> release_aliases(prog, ir, call_instruction, amask, 1, cs),
             _ -> {
             }
         };
@@ -992,6 +1025,7 @@ machine release_one_call_loan(
     machine release_aliases(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        call_instruction: u64,
         amask: u32,
         alid: u64,
         cs: @mutable |cst|::CheckState
@@ -999,13 +1033,14 @@ machine release_one_call_loan(
         terminates?
     {
         transition alid <= cs.loan_count && alid < 32 {
-            true -> step_ra(prog, ir, amask, alid, cs),
+            true -> step_ra(prog, ir, call_instruction, amask, alid, cs),
             _ -> {
             }
         }
         machine step_ra(
             prog: @|pops|::ProgramArena,
             ir: @|psi|::TerminalMachine,
+            call_instruction: u64,
             amask: u32,
             alid: u64,
             cs: @mutable |cst|::CheckState
@@ -1014,13 +1049,13 @@ machine release_one_call_loan(
             terminates?
         {
             match (amask & ((1u64 << alid) as u32)) != 0 && cs.loan_active[alid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[alid] == 0 && cs.loan_child_cnt[alid] == 0
-                    && alid > 0 && !|cown|::loan_has_live_alias(cs, alid) && !has_live_holder(ir, cs, alid, 1) {
+                    && alid > 0 && !|cown|::loan_has_live_alias(cs, alid) && !has_live_holder(prog, ir, cs, alid, call_instruction, 1) {
                 true -> clear_alias_loan(prog, ir, alid, cs),
                 _ -> {
                 }
             };
             transition {
-                _ -> release_aliases(prog, ir, amask, alid + 1, cs)
+                _ -> release_aliases(prog, ir, call_instruction, amask, alid + 1, cs)
             }
         }
         machine clear_alias_loan(
@@ -1120,6 +1155,7 @@ machine release_one_call_loan(
 machine release_call_loans(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
+    call_instruction: u64,
     cid: u64,
     first_a: u64,
     argc: u64,
@@ -1137,10 +1173,11 @@ machine release_call_loans(
         true -> cs.loan_alias_mask[ret_lid as u64],
         _ -> 0
     };
-    walk(prog, ir, first_a, 0, argc, ret_lid, ret_alias, wmask, keep_case, cs);
+    walk(prog, ir, call_instruction, first_a, 0, argc, ret_lid, ret_alias, wmask, keep_case, cs);
     machine walk(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        call_instruction: u64,
         first_a: u64,
         k: u64,
         argc: u64,
@@ -1153,7 +1190,7 @@ machine release_call_loans(
         terminates?
     {
         transition k < argc && first_a < |psi|::MAX_CALL_ARGS && k < 64 {
-            true -> step(prog, ir, first_a, k, argc, ret_lid, ret_alias, wmask, keep_case, cs),
+            true -> step(prog, ir, call_instruction, first_a, k, argc, ret_lid, ret_alias, wmask, keep_case, cs),
             _ -> {
             }
         }
@@ -1161,6 +1198,7 @@ machine release_call_loans(
     machine step(
         prog: @|pops|::ProgramArena,
         ir: @|psi|::TerminalMachine,
+        call_instruction: u64,
         first_a: u64,
         k: u64,
         argc: u64,
@@ -1173,9 +1211,9 @@ machine release_call_loans(
         requires first_a < |psi|::MAX_CALL_ARGS, k < 64
         terminates?
     {
-        release_one_call_loan(prog, ir, first_a + k, k, ret_lid, ret_alias, wmask, keep_case, cs);
+        release_one_call_loan(prog, ir, call_instruction, first_a + k, k, ret_lid, ret_alias, wmask, keep_case, cs);
         transition {
-            _ -> walk(prog, ir, first_a, k + 1, argc, ret_lid, ret_alias, wmask, keep_case, cs)
+            _ -> walk(prog, ir, call_instruction, first_a, k + 1, argc, ret_lid, ret_alias, wmask, keep_case, cs)
         }
     }
 }
@@ -2407,7 +2445,7 @@ public machine check_call_inst(
         terminates?
     {
         let ret_lid: u8 = compute_ret_loan(prog, ir, first_a, argc, ins, cs);
-        release_call_loans(prog, ir, ins.arg0, first_a, argc, ret_lid, cs);
+        release_call_loans(prog, ir, idx, ins.arg0, first_a, argc, ret_lid, cs);
         record_ret(prog, ir, ins, ret_lid, idx, cs)
     }
 
