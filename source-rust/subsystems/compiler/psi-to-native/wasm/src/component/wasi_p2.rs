@@ -30,6 +30,33 @@ pub enum WasiP2Interface {
 }
 
 impl WasiP2Interface {
+    pub const COUNT: usize = 12;
+
+    pub const ALL: [Self; Self::COUNT] = [
+        Self::IoError,
+        Self::IoPoll,
+        Self::IoStreams,
+        Self::ClocksWallClock,
+        Self::ClocksMonotonicClock,
+        Self::CliExit,
+        Self::CliEnvironment,
+        Self::CliStdin,
+        Self::CliStdout,
+        Self::CliStderr,
+        Self::FilesystemTypes,
+        Self::FilesystemPreopens,
+    ];
+
+    #[inline]
+    pub const fn index(self) -> usize {
+        self as usize
+    }
+
+    #[inline]
+    pub const fn bit(self) -> u16 {
+        1u16 << (self as u8)
+    }
+
     pub fn from_module_name(name: &str) -> Option<Self> {
         match name {
             "wasi:io/error@0.2.0" => Some(Self::IoError),
@@ -66,6 +93,84 @@ impl WasiP2Interface {
     }
 }
 
+/// Zero-allocation O(1) bitset over the 12 WASI Preview 2 interfaces.
+/// Mirrors `source/subsystems/compiler/psi-to-native/wasm/wit_and_wasi_p2.omg`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WasiP2InterfaceSet(u16);
+
+impl WasiP2InterfaceSet {
+    #[inline]
+    pub const fn new() -> Self {
+        Self(0)
+    }
+
+    #[inline]
+    pub const fn bits(self) -> u16 {
+        self.0
+    }
+
+    #[inline]
+    pub fn insert(&mut self, iface: WasiP2Interface) -> bool {
+        let mask = iface.bit();
+        let was_absent = (self.0 & mask) == 0;
+        self.0 |= mask;
+        was_absent
+    }
+
+    #[inline]
+    pub const fn contains(self, iface: WasiP2Interface) -> bool {
+        (self.0 & iface.bit()) != 0
+    }
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    #[inline]
+    pub const fn len(self) -> usize {
+        self.0.count_ones() as usize
+    }
+}
+
+pub struct WasiP2InterfaceSetIter {
+    remaining_mask: u16,
+}
+
+impl Iterator for WasiP2InterfaceSetIter {
+    type Item = WasiP2Interface;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.remaining_mask == 0 {
+            return None;
+        }
+        let bit_index = self.remaining_mask.trailing_zeros() as usize;
+        self.remaining_mask &= self.remaining_mask - 1;
+        Some(WasiP2Interface::ALL[bit_index])
+    }
+
+    #[inline]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let count = self.remaining_mask.count_ones() as usize;
+        (count, Some(count))
+    }
+}
+
+impl ExactSizeIterator for WasiP2InterfaceSetIter {}
+
+impl IntoIterator for WasiP2InterfaceSet {
+    type Item = WasiP2Interface;
+    type IntoIter = WasiP2InterfaceSetIter;
+
+    #[inline]
+    fn into_iter(self) -> Self::IntoIter {
+        WasiP2InterfaceSetIter {
+            remaining_mask: self.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LoweringKind {
     /// Function has only scalar/handle parameters & results (needs no memory/realloc).
@@ -92,31 +197,31 @@ pub struct PlannedLoweredImport {
 
 /// Computes the exact topological closure of WASI 0.2.0 interfaces needed
 /// by `core_imports` (zero ambient interfaces!).
-pub fn collect_required_interfaces(core_imports: &[Import]) -> FlatSet<WasiP2Interface> {
-    let mut set = FlatSet::new();
+pub fn collect_required_interfaces(core_imports: &[Import]) -> WasiP2InterfaceSet {
+    let mut set = WasiP2InterfaceSet::new();
     for imp in core_imports {
         if let Some(iface) = WasiP2Interface::from_module_name(&imp.module) {
             set.insert(iface);
         }
     }
     // Expand transitive type dependencies only for interfaces actually referenced.
-    if set.contains(&WasiP2Interface::CliStdin)
-        || set.contains(&WasiP2Interface::CliStdout)
-        || set.contains(&WasiP2Interface::CliStderr)
+    if set.contains(WasiP2Interface::CliStdin)
+        || set.contains(WasiP2Interface::CliStdout)
+        || set.contains(WasiP2Interface::CliStderr)
     {
         set.insert(WasiP2Interface::IoStreams);
     }
-    if set.contains(&WasiP2Interface::IoStreams) {
+    if set.contains(WasiP2Interface::IoStreams) {
         set.insert(WasiP2Interface::IoError);
         set.insert(WasiP2Interface::IoPoll);
     }
-    if set.contains(&WasiP2Interface::ClocksMonotonicClock) {
+    if set.contains(WasiP2Interface::ClocksMonotonicClock) {
         set.insert(WasiP2Interface::IoPoll);
     }
-    if set.contains(&WasiP2Interface::FilesystemPreopens) {
+    if set.contains(WasiP2Interface::FilesystemPreopens) {
         set.insert(WasiP2Interface::FilesystemTypes);
     }
-    if set.contains(&WasiP2Interface::FilesystemTypes) {
+    if set.contains(WasiP2Interface::FilesystemTypes) {
         set.insert(WasiP2Interface::IoStreams);
         set.insert(WasiP2Interface::IoError);
         set.insert(WasiP2Interface::IoPoll);
@@ -127,11 +232,38 @@ pub fn collect_required_interfaces(core_imports: &[Import]) -> FlatSet<WasiP2Int
 
 #[derive(Default)]
 pub struct WasiP2Registry {
-    pub instance_by_iface: FlatMap<WasiP2Interface, u32>,
+    pub instance_by_iface: [Option<u32>; WasiP2Interface::COUNT],
     pub types_by_name: FlatMap<(WasiP2Interface, &'static str), u32>,
-    pub funcs_by_name: FlatMap<(WasiP2Interface, String), u32>,
+    pub funcs_by_iface: [FlatMap<String, u32>; WasiP2Interface::COUNT],
     /// Custom non-WASI component imports (from explicit `Build::bind_native`).
-    pub custom_funcs: FlatMap<(String, String), u32>,
+    pub custom_funcs: FlatMap<String, FlatMap<String, u32>>,
+}
+
+struct UsedFuncsByInterface<'a> {
+    slots: [FlatSet<&'a str>; WasiP2Interface::COUNT],
+}
+
+impl<'a> UsedFuncsByInterface<'a> {
+    fn new() -> Self {
+        Self {
+            slots: std::array::from_fn(|_| FlatSet::new()),
+        }
+    }
+
+    #[inline]
+    fn insert(&mut self, iface: WasiP2Interface, name: &'a str) {
+        self.slots[iface.index()].insert(name);
+    }
+
+    #[inline]
+    fn get(&self, iface: WasiP2Interface) -> &FlatSet<&'a str> {
+        &self.slots[iface.index()]
+    }
+
+    #[inline]
+    fn contains(&self, iface: WasiP2Interface, name: &str) -> bool {
+        self.slots[iface.index()].contains(name)
+    }
 }
 
 /// Emits ONLY the required WASI 0.2.0 interface imports (and any explicit
@@ -143,114 +275,112 @@ pub fn emit_component_imports(
     core_types: &[FuncType],
 ) -> Result<Vec<PlannedLoweredImport>, String> {
     let required = collect_required_interfaces(core_imports);
-    let mut used_funcs_by_iface: FlatMap<WasiP2Interface, FlatSet<String>> = FlatMap::new();
-    let mut custom_by_module: FlatMap<String, Vec<(String, FuncType)>> = FlatMap::new();
+    let mut used_funcs_by_iface = UsedFuncsByInterface::new();
+    let mut custom_by_module: FlatMap<&str, Vec<(&str, &FuncType)>> = FlatMap::new();
 
     for imp in core_imports {
         let crate::wasm::codec::ImportDesc::Func(tidx) = imp.desc else {
             return Err("wasm32_wasi_p2 component imports only support function imports".into());
         };
-        let sig = core_types
-            .get(tidx as usize)
-            .ok_or_else(|| {
-                format!(
-                    "core import `{}.{}` has invalid type index",
-                    imp.module, imp.name
-                )
-            })?
-            .clone();
+        let sig = core_types.get(tidx as usize).ok_or_else(|| {
+            format!(
+                "core import `{}.{}` has invalid type index",
+                imp.module, imp.name
+            )
+        })?;
         if let Some(iface) = WasiP2Interface::from_module_name(&imp.module) {
-            used_funcs_by_iface
-                .or_insert_with(iface, FlatSet::new)
-                .insert(imp.name.clone());
+            used_funcs_by_iface.insert(iface, imp.name.as_str());
         } else {
             custom_by_module
-                .or_insert_with(imp.module.clone(), Vec::new)
-                .push((imp.name.clone(), sig));
+                .or_insert_with(imp.module.as_str(), Vec::new)
+                .push((imp.name.as_str(), sig));
         }
     }
 
     let mut reg = WasiP2Registry::default();
 
     // Emit WASI 0.2.0 interfaces in strict topological dependency order.
-    if required.contains(&WasiP2Interface::IoError) {
+    if required.contains(WasiP2Interface::IoError) {
         emit_io_error(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::IoPoll) {
+    if required.contains(WasiP2Interface::IoPoll) {
         emit_io_poll(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::IoStreams) {
+    if required.contains(WasiP2Interface::IoStreams) {
         emit_io_streams(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::ClocksWallClock) {
+    if required.contains(WasiP2Interface::ClocksWallClock) {
         emit_clocks_wall_clock(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::ClocksMonotonicClock) {
+    if required.contains(WasiP2Interface::ClocksMonotonicClock) {
         emit_clocks_monotonic_clock(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::CliExit) {
+    if required.contains(WasiP2Interface::CliExit) {
         emit_cli_exit(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::CliEnvironment) {
+    if required.contains(WasiP2Interface::CliEnvironment) {
         emit_cli_environment(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::CliStdin) {
+    if required.contains(WasiP2Interface::CliStdin) {
         emit_cli_stdin(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::CliStdout) {
+    if required.contains(WasiP2Interface::CliStdout) {
         emit_cli_stdout(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::CliStderr) {
+    if required.contains(WasiP2Interface::CliStderr) {
         emit_cli_stderr(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::FilesystemTypes) {
+    if required.contains(WasiP2Interface::FilesystemTypes) {
         emit_filesystem_types(builder, &used_funcs_by_iface, &mut reg);
     }
-    if required.contains(&WasiP2Interface::FilesystemPreopens) {
+    if required.contains(WasiP2Interface::FilesystemPreopens) {
         emit_filesystem_preopens(builder, &used_funcs_by_iface, &mut reg);
     }
 
     // Emit explicit custom non-WASI `WasmImport`s if any.
     for (module, funcs) in custom_by_module {
-        let mut decls = Vec::new();
-        let mut func_names = Vec::new();
-        for (idx, (fname, sig)) in funcs.into_iter().enumerate() {
+        let mut decls = Vec::with_capacity(funcs.len() * 2);
+        let mut func_names = Vec::with_capacity(funcs.len());
+        for (func_index, (fname, sig)) in funcs.into_iter().enumerate() {
             let params = sig
                 .params
                 .iter()
                 .enumerate()
-                .map(|(pi, vt)| (format!("p{pi}"), core_val_to_comp(*vt)))
+                .map(|(param_index, vt)| (format!("p{param_index}"), core_val_to_comp(*vt)))
                 .collect();
             let result = sig.results.first().map(|vt| core_val_to_comp(*vt));
             decls.push(InstanceDecl::Type(ComponentTypeDef::Func(
                 ComponentFuncType { params, result },
             )));
             decls.push(InstanceDecl::Export {
-                name: ExternName::kebab(fname.clone()),
-                desc: ExternDesc::Func(idx as u32),
+                name: ExternName::kebab(fname),
+                desc: ExternDesc::Func(func_index as u32),
             });
             func_names.push(fname);
         }
         let inst_ty_idx = builder.push_type(ComponentTypeDef::Instance(decls));
         let inst_idx = builder.push_import(ComponentImportDef {
-            name: ExternName::kebab(module.clone()),
+            name: ExternName::kebab(module),
             desc: ExternDesc::Instance(inst_ty_idx),
         });
+        let module_funcs = reg
+            .custom_funcs
+            .or_insert_with(module.to_owned(), FlatMap::new);
         for fname in func_names {
             let fn_idx = builder.push_alias(ComponentAlias {
                 sort: ComponentSort::Func,
                 target: AliasTarget::Export {
                     instance: inst_idx,
-                    name: fname.clone(),
+                    name: fname.to_owned(),
                 },
             });
-            reg.custom_funcs.insert((module.clone(), fname), fn_idx);
+            module_funcs.insert(fname.to_owned(), fn_idx);
         }
     }
 
     // Map each core import to its lowering kind and component target index.
     let mut planned = Vec::with_capacity(core_imports.len());
-    for (idx, imp) in core_imports.iter().enumerate() {
+    for (import_index, imp) in core_imports.iter().enumerate() {
         let crate::wasm::codec::ImportDesc::Func(tidx) = imp.desc else {
             continue;
         };
@@ -264,7 +394,7 @@ pub fn emit_component_imports(
                         format!("missing resource type `{res_name}` on `{}`", imp.module)
                     })?;
                 planned.push(PlannedLoweredImport {
-                    core_import_idx: idx,
+                    core_import_idx: import_index,
                     module: imp.module.clone(),
                     name: imp.name.clone(),
                     core_sig,
@@ -272,9 +402,8 @@ pub fn emit_component_imports(
                     target_idx: res_type_idx,
                 });
             } else {
-                let fn_idx = *reg
-                    .funcs_by_name
-                    .get(&(iface, imp.name.clone()))
+                let fn_idx = *reg.funcs_by_iface[iface.index()]
+                    .get(imp.name.as_str())
                     .ok_or_else(|| {
                         format!(
                             "unsupported WASI 0.2.0 import `{}` in `{}`",
@@ -283,7 +412,7 @@ pub fn emit_component_imports(
                     })?;
                 let kind = wasi_lowering_kind(iface, &imp.name);
                 planned.push(PlannedLoweredImport {
-                    core_import_idx: idx,
+                    core_import_idx: import_index,
                     module: imp.module.clone(),
                     name: imp.name.clone(),
                     core_sig,
@@ -294,7 +423,8 @@ pub fn emit_component_imports(
         } else {
             let fn_idx = *reg
                 .custom_funcs
-                .get(&(imp.module.clone(), imp.name.clone()))
+                .get(imp.module.as_str())
+                .and_then(|module_funcs| module_funcs.get(imp.name.as_str()))
                 .ok_or_else(|| {
                     format!(
                         "missing custom component import `{}`.`{}`",
@@ -302,7 +432,7 @@ pub fn emit_component_imports(
                     )
                 })?;
             planned.push(PlannedLoweredImport {
-                core_import_idx: idx,
+                core_import_idx: import_index,
                 module: imp.module.clone(),
                 name: imp.name.clone(),
                 core_sig,
@@ -397,8 +527,8 @@ fn wasi_lowering_kind(iface: WasiP2Interface, name: &str) -> LoweringKind {
 struct InstBuilder {
     decls: Vec<InstanceDecl>,
     next_type: u32,
-    exported_types: FlatMap<&'static str, u32>,
-    exported_funcs: FlatMap<String, u32>,
+    exported_types: FlatSet<&'static str>,
+    exported_funcs: FlatSet<&'static str>,
 }
 
 impl InstBuilder {
@@ -406,8 +536,8 @@ impl InstBuilder {
         Self {
             decls: Vec::new(),
             next_type: 0,
-            exported_types: FlatMap::new(),
-            exported_funcs: FlatMap::new(),
+            exported_types: FlatSet::new(),
+            exported_funcs: FlatSet::new(),
         }
     }
 
@@ -425,7 +555,7 @@ impl InstBuilder {
         });
         let idx = self.next_type;
         self.next_type += 1;
-        self.exported_types.insert(name, idx);
+        self.exported_types.insert(name);
         idx
     }
 
@@ -445,7 +575,7 @@ impl InstBuilder {
             name: ExternName::kebab(name),
             desc: ExternDesc::Type(TypeBound::Eq(alias_idx)),
         });
-        self.exported_types.insert(name, exp_idx);
+        self.exported_types.insert(name);
         exp_idx
     }
 
@@ -457,24 +587,24 @@ impl InstBuilder {
             name: ExternName::kebab(name),
             desc: ExternDesc::Type(TypeBound::Eq(tidx)),
         });
-        self.exported_types.insert(name, exp_idx);
+        self.exported_types.insert(name);
         exp_idx
     }
 
-    fn export_func(&mut self, name: &str, ft: ComponentFuncType) {
+    fn export_func(&mut self, name: &'static str, ft: ComponentFuncType) {
         let tidx = self.def_type(ComponentTypeDef::Func(ft));
         self.decls.push(InstanceDecl::Export {
             name: ExternName::kebab(name),
             desc: ExternDesc::Func(tidx),
         });
-        self.exported_funcs.insert(name.to_owned(), tidx);
+        self.exported_funcs.insert(name);
     }
 
     fn finish(
         self,
         builder: &mut ComponentBuilder,
         iface: WasiP2Interface,
-        used_funcs: &FlatMap<WasiP2Interface, FlatSet<String>>,
+        used_funcs: &UsedFuncsByInterface<'_>,
         reg: &mut WasiP2Registry,
     ) {
         let inst_ty = builder.push_type(ComponentTypeDef::Instance(self.decls));
@@ -482,9 +612,9 @@ impl InstBuilder {
             name: ExternName::interface(iface.interface_name()),
             desc: ExternDesc::Instance(inst_ty),
         });
-        reg.instance_by_iface.insert(iface, inst_idx);
+        reg.instance_by_iface[iface.index()] = Some(inst_idx);
 
-        for (tname, _) in self.exported_types {
+        for tname in self.exported_types {
             let aliased = builder.push_alias(ComponentAlias {
                 sort: ComponentSort::Type,
                 target: AliasTarget::Export {
@@ -495,18 +625,17 @@ impl InstBuilder {
             reg.types_by_name.insert((iface, tname), aliased);
         }
 
-        if let Some(needed) = used_funcs.get(&iface) {
-            for fname in needed {
-                if self.exported_funcs.contains_key(fname) {
-                    let aliased = builder.push_alias(ComponentAlias {
-                        sort: ComponentSort::Func,
-                        target: AliasTarget::Export {
-                            instance: inst_idx,
-                            name: fname.clone(),
-                        },
-                    });
-                    reg.funcs_by_name.insert((iface, fname.clone()), aliased);
-                }
+        let iface_funcs = &mut reg.funcs_by_iface[iface.index()];
+        for &fname in used_funcs.get(iface) {
+            if self.exported_funcs.contains(fname) {
+                let aliased = builder.push_alias(ComponentAlias {
+                    sort: ComponentSort::Func,
+                    target: AliasTarget::Export {
+                        instance: inst_idx,
+                        name: fname.to_owned(),
+                    },
+                });
+                iface_funcs.insert(fname.to_owned(), aliased);
             }
         }
     }
@@ -514,7 +643,7 @@ impl InstBuilder {
 
 fn emit_io_error(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
@@ -524,16 +653,13 @@ fn emit_io_error(
 
 fn emit_io_poll(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
     let pollable = ib.export_resource("pollable");
     let borrow_pollable = ib.def_type(ComponentTypeDef::Defined(DefinedType::Borrow(pollable)));
-    if used
-        .get(&WasiP2Interface::IoPoll)
-        .is_some_and(|s| s.contains("[method]pollable.ready"))
-    {
+    if used.contains(WasiP2Interface::IoPoll, "[method]pollable.ready") {
         ib.export_func(
             "[method]pollable.ready",
             ComponentFuncType {
@@ -542,10 +668,7 @@ fn emit_io_poll(
             },
         );
     }
-    if used
-        .get(&WasiP2Interface::IoPoll)
-        .is_some_and(|s| s.contains("[method]pollable.block"))
-    {
+    if used.contains(WasiP2Interface::IoPoll, "[method]pollable.block") {
         ib.export_func(
             "[method]pollable.block",
             ComponentFuncType {
@@ -559,7 +682,7 @@ fn emit_io_poll(
 
 fn emit_io_streams(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_err = reg.types_by_name[&(WasiP2Interface::IoError, "error")];
@@ -579,8 +702,8 @@ fn emit_io_streams(
     let in_stream = ib.export_resource("input-stream");
     let out_stream = ib.export_resource("output-stream");
 
-    let needed = used.get(&WasiP2Interface::IoStreams);
-    if needed.is_some_and(|s| s.contains("[method]input-stream.blocking-read")) {
+    let needed = used.get(WasiP2Interface::IoStreams);
+    if needed.contains("[method]input-stream.blocking-read") {
         let borrow_in = ib.def_type(ComponentTypeDef::Defined(DefinedType::Borrow(in_stream)));
         let list_u8 = ib.def_type(ComponentTypeDef::Defined(DefinedType::List(
             ComponentValType::Primitive(ComponentPrimType::U8),
@@ -603,7 +726,7 @@ fn emit_io_streams(
             },
         );
     }
-    if needed.is_some_and(|s| s.contains("[method]output-stream.blocking-write-and-flush")) {
+    if needed.contains("[method]output-stream.blocking-write-and-flush") {
         let borrow_out = ib.def_type(ComponentTypeDef::Defined(DefinedType::Borrow(out_stream)));
         let list_u8 = ib.def_type(ComponentTypeDef::Defined(DefinedType::List(
             ComponentValType::Primitive(ComponentPrimType::U8),
@@ -628,7 +751,7 @@ fn emit_io_streams(
 
 fn emit_clocks_wall_clock(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
@@ -645,10 +768,7 @@ fn emit_clocks_wall_clock(
             ),
         ])),
     );
-    if used
-        .get(&WasiP2Interface::ClocksWallClock)
-        .is_some_and(|s| s.contains("now"))
-    {
+    if used.contains(WasiP2Interface::ClocksWallClock, "now") {
         ib.export_func(
             "now",
             ComponentFuncType {
@@ -662,7 +782,7 @@ fn emit_clocks_wall_clock(
 
 fn emit_clocks_monotonic_clock(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_pollable = reg.types_by_name[&(WasiP2Interface::IoPoll, "pollable")];
@@ -676,8 +796,8 @@ fn emit_clocks_monotonic_clock(
         "duration",
         ComponentTypeDef::Defined(DefinedType::Primitive(ComponentPrimType::U64)),
     );
-    let needed = used.get(&WasiP2Interface::ClocksMonotonicClock);
-    if needed.is_some_and(|s| s.contains("now")) {
+    let needed = used.get(WasiP2Interface::ClocksMonotonicClock);
+    if needed.contains("now") {
         ib.export_func(
             "now",
             ComponentFuncType {
@@ -686,7 +806,7 @@ fn emit_clocks_monotonic_clock(
             },
         );
     }
-    if needed.is_some_and(|s| s.contains("resolution")) {
+    if needed.contains("resolution") {
         ib.export_func(
             "resolution",
             ComponentFuncType {
@@ -695,7 +815,7 @@ fn emit_clocks_monotonic_clock(
             },
         );
     }
-    if needed.is_some_and(|s| s.contains("subscribe-duration")) {
+    if needed.contains("subscribe-duration") {
         let own_poll = ib.def_type(ComponentTypeDef::Defined(DefinedType::Own(pollable_local)));
         ib.export_func(
             "subscribe-duration",
@@ -710,7 +830,7 @@ fn emit_clocks_monotonic_clock(
 
 fn emit_cli_exit(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
@@ -730,17 +850,14 @@ fn emit_cli_exit(
 
 fn emit_cli_environment(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let mut ib = InstBuilder::new();
     let list_str = ib.def_type(ComponentTypeDef::Defined(DefinedType::List(
         ComponentValType::Primitive(ComponentPrimType::String),
     )));
-    if used
-        .get(&WasiP2Interface::CliEnvironment)
-        .is_some_and(|s| s.contains("get-arguments"))
-    {
+    if used.contains(WasiP2Interface::CliEnvironment, "get-arguments") {
         ib.export_func(
             "get-arguments",
             ComponentFuncType {
@@ -754,7 +871,7 @@ fn emit_cli_environment(
 
 fn emit_cli_stdin(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_in = reg.types_by_name[&(WasiP2Interface::IoStreams, "input-stream")];
@@ -773,7 +890,7 @@ fn emit_cli_stdin(
 
 fn emit_cli_stdout(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_out = reg.types_by_name[&(WasiP2Interface::IoStreams, "output-stream")];
@@ -792,7 +909,7 @@ fn emit_cli_stdout(
 
 fn emit_cli_stderr(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_out = reg.types_by_name[&(WasiP2Interface::IoStreams, "output-stream")];
@@ -811,7 +928,7 @@ fn emit_cli_stderr(
 
 fn emit_filesystem_types(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_dt = reg.types_by_name[&(WasiP2Interface::ClocksWallClock, "datetime")];
@@ -973,8 +1090,8 @@ fn emit_filesystem_types(
         ComponentValType::Primitive(ComponentPrimType::U8),
     )));
 
-    let needed = used.get(&WasiP2Interface::FilesystemTypes);
-    let has = |name: &str| needed.is_some_and(|s| s.contains(name));
+    let needed = used.get(WasiP2Interface::FilesystemTypes);
+    let has = |name: &str| needed.contains(name);
 
     if has("[method]descriptor.open-at") {
         let res_desc = ib.def_type(ComponentTypeDef::Defined(DefinedType::Result {
@@ -1297,7 +1414,7 @@ fn emit_filesystem_types(
 
 fn emit_filesystem_preopens(
     builder: &mut ComponentBuilder,
-    used: &FlatMap<WasiP2Interface, FlatSet<String>>,
+    used: &UsedFuncsByInterface<'_>,
     reg: &mut WasiP2Registry,
 ) {
     let outer_desc = reg.types_by_name[&(WasiP2Interface::FilesystemTypes, "descriptor")];
@@ -1319,4 +1436,84 @@ fn emit_filesystem_preopens(
         },
     );
     ib.finish(builder, WasiP2Interface::FilesystemPreopens, used, reg);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::wasm::codec::ImportDesc;
+
+    fn func_import(module: &str, name: &str, type_index: u32) -> Import {
+        Import {
+            module: module.to_owned(),
+            name: name.to_owned(),
+            desc: ImportDesc::Func(type_index),
+        }
+    }
+
+    #[test]
+    fn wasi_p2_interface_set_bitmask_order_and_transitive_closure() {
+        let empty = collect_required_interfaces(&[]);
+        assert!(empty.is_empty());
+        assert_eq!(empty.len(), 0);
+        assert_eq!(empty.into_iter().count(), 0);
+
+        let custom_only = collect_required_interfaces(&[func_import("host:custom", "ping", 0)]);
+        assert!(custom_only.is_empty());
+
+        let stdout_closure =
+            collect_required_interfaces(&[func_import("wasi:cli/stdout@0.2.0", "get-stdout", 0)]);
+        assert_eq!(
+            stdout_closure.into_iter().collect::<Vec<_>>(),
+            vec![
+                WasiP2Interface::IoError,
+                WasiP2Interface::IoPoll,
+                WasiP2Interface::IoStreams,
+                WasiP2Interface::CliStdout,
+            ]
+        );
+
+        let preopens_closure = collect_required_interfaces(&[func_import(
+            "wasi:filesystem/preopens@0.2.0",
+            "get-directories",
+            0,
+        )]);
+        assert_eq!(
+            preopens_closure.into_iter().collect::<Vec<_>>(),
+            vec![
+                WasiP2Interface::IoError,
+                WasiP2Interface::IoPoll,
+                WasiP2Interface::IoStreams,
+                WasiP2Interface::ClocksWallClock,
+                WasiP2Interface::FilesystemTypes,
+                WasiP2Interface::FilesystemPreopens,
+            ]
+        );
+    }
+
+    #[test]
+    fn emit_component_imports_plans_wasi_and_custom_imports() {
+        let core_types = vec![
+            FuncType {
+                params: Vec::new(),
+                results: vec![ValType::I32],
+            },
+            FuncType {
+                params: vec![ValType::I32],
+                results: Vec::new(),
+            },
+        ];
+        let core_imports = vec![
+            func_import("wasi:cli/stdout@0.2.0", "get-stdout", 0),
+            func_import("wasi:io/streams@0.2.0", "[resource-drop]output-stream", 1),
+            func_import("custom-env", "notify", 1),
+        ];
+        let mut builder = ComponentBuilder::new();
+        let planned =
+            emit_component_imports(&mut builder, &core_imports, &core_types).expect("plan imports");
+        assert_eq!(planned.len(), 3);
+        assert_eq!(planned[0].kind, LoweringKind::ScalarFunc);
+        assert_eq!(planned[1].kind, LoweringKind::ResourceDrop);
+        assert_eq!(planned[2].kind, LoweringKind::ScalarFunc);
+    }
 }

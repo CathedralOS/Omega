@@ -1,0 +1,192 @@
+// Canonical ABI `cabi_realloc(old_ptr, old_size, align, new_size) -> i32`
+// synthesizer advancing `GLOBAL_HEAP_CURSOR` (`global 1`) and growing
+// `memory 0` cleanly so host Canonical ABI allocations and Omega's linear-memory
+// bump allocator never collide.
+// Mirrors `source-rust/subsystems/compiler/psi-to-native/wasm/src/component/
+// cabi_realloc.rs` 1:1 with zero heap allocation and proved totality.
+
+use atomics_and_memory64.omg as am;
+
+public const CABI_REALLOC_PARAM_COUNT: u64 = 4u64;
+public const CABI_REALLOC_RESULT_COUNT: u64 = 1u64;
+public const CABI_REALLOC_LOCAL_COUNT: u64 = 7u64;
+public const CABI_REALLOC_OP_COUNT: u64 = 102u64;
+
+public const CABI_PARAM_OLD_PTR: u32 = 0u32;
+public const CABI_PARAM_OLD_SIZE: u32 = 1u32;
+public const CABI_PARAM_ALIGN: u32 = 2u32;
+public const CABI_PARAM_NEW_SIZE: u32 = 3u32;
+
+public const CABI_LOCAL_EFF_ALIGN: u32 = 4u32;
+public const CABI_LOCAL_ALIGNED_PTR: u32 = 5u32;
+public const CABI_LOCAL_COPY_LEN: u32 = 6u32;
+public const CABI_LOCAL_ALIGNED_64: u32 = 7u32;
+public const CABI_LOCAL_END_64: u32 = 8u32;
+public const CABI_LOCAL_MEM_BYTES: u32 = 9u32;
+public const CABI_LOCAL_MASK_64: u32 = 10u32;
+
+public data CabiReallocSignature [copy] {
+    param_types: [u8; 4];
+    result_type: u8;
+    local_types: [u8; 7];
+}
+
+public machine cabi_realloc_signature(
+) -> CabiReallocSignature {
+    CabiReallocSignature {
+        param_types: [
+            |am|::VALTYPE_I32,
+            |am|::VALTYPE_I32,
+            |am|::VALTYPE_I32,
+            |am|::VALTYPE_I32
+        ],
+        result_type: |am|::VALTYPE_I32,
+        local_types: [
+            |am|::VALTYPE_I32,
+            |am|::VALTYPE_I32,
+            |am|::VALTYPE_I32,
+            |am|::VALTYPE_I64,
+            |am|::VALTYPE_I64,
+            |am|::VALTYPE_I64,
+            |am|::VALTYPE_I64
+        ]
+    }
+}
+
+public machine build_cabi_realloc_body(
+    ops_out: @mutable [|am|::WasmOp]
+) -> |am|::EmitStreamResult {
+    match ops_out.length < CABI_REALLOC_OP_COUNT {
+        true -> |am|::EmitStreamResult { ok: false, count: 0u64 },
+        _ -> {
+            // eff_align = if align <= 1 { 1 } else { align }
+            ops_out[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_ALIGN);
+            ops_out[1u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 1u32);
+            ops_out[2u64] = |am|::wasm_op_simple(|am|::OP_I32_LE_S);
+            ops_out[3u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32);
+            ops_out[4u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 1u32);
+            ops_out[5u64] = |am|::wasm_op_simple(|am|::OP_ELSE);
+            ops_out[6u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_ALIGN);
+            ops_out[7u64] = |am|::wasm_op_simple(|am|::OP_END);
+            ops_out[8u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, CABI_LOCAL_EFF_ALIGN);
+
+            // If new_size == 0: return eff_align (valid aligned non-null dummy pointer).
+            ops_out[9u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_NEW_SIZE);
+            ops_out[10u64] = |am|::wasm_op_simple(|am|::OP_I32_EQZ);
+            ops_out[11u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+            ops_out[12u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_EFF_ALIGN);
+            ops_out[13u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+            ops_out[14u64] = |am|::wasm_op_simple(|am|::OP_END);
+
+            // If old_ptr != 0 && (new_size as u32) <= (old_size as u32): reuse old_ptr in place.
+            ops_out[15u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_OLD_PTR);
+            ops_out[16u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32);
+            ops_out[17u64] = |am|::wasm_op_simple(|am|::OP_I32_NE);
+            ops_out[18u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_NEW_SIZE);
+            ops_out[19u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_OLD_SIZE);
+            ops_out[20u64] = |am|::wasm_op_simple(|am|::OP_I32_LE_U);
+            ops_out[21u64] = |am|::wasm_op_simple(|am|::OP_I32_AND);
+            ops_out[22u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+            ops_out[23u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_OLD_PTR);
+            ops_out[24u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
+            ops_out[25u64] = |am|::wasm_op_simple(|am|::OP_END);
+
+            // mask_64 = (eff_align as u64) - 1
+            ops_out[26u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_EFF_ALIGN);
+            ops_out[27u64] = |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U);
+            ops_out[28u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 1u64);
+            ops_out[29u64] = |am|::wasm_op_simple(|am|::OP_I64_SUB);
+            ops_out[30u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, CABI_LOCAL_MASK_64);
+
+            // aligned_64 = ((GLOBAL_HEAP_CURSOR as u64) + mask_64) & !mask_64
+            ops_out[31u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_GET, |am|::GLOBAL_HEAP_CURSOR);
+            ops_out[32u64] = |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U);
+            ops_out[33u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_MASK_64);
+            ops_out[34u64] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+            ops_out[35u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_MASK_64);
+            ops_out[36u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64);
+            ops_out[37u64] = |am|::wasm_op_simple(|am|::OP_I64_XOR);
+            ops_out[38u64] = |am|::wasm_op_simple(|am|::OP_I64_AND);
+            ops_out[39u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, CABI_LOCAL_ALIGNED_64);
+
+            // end_64 = aligned_64 + (new_size as u64)
+            ops_out[40u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_NEW_SIZE);
+            ops_out[41u64] = |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U);
+            ops_out[42u64] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+            ops_out[43u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, CABI_LOCAL_END_64);
+
+            // Trap if end_64 exceeds 32-bit address space (0xFFFF_FFFF).
+            ops_out[44u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 0xFFFFFFFFu64);
+            ops_out[45u64] = |am|::wasm_op_simple(|am|::OP_I64_GT_U);
+            ops_out[46u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+            ops_out[47u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+            ops_out[48u64] = |am|::wasm_op_simple(|am|::OP_END);
+
+            // mem_bytes = (memory.size 0 as u64) << 16
+            ops_out[49u64] = |am|::wasm_op_u32(|am|::OP_MEMORY_SIZE, 0u32);
+            ops_out[50u64] = |am|::wasm_op_simple(|am|::OP_I64_EXTEND_I32_U);
+            ops_out[51u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 16u64);
+            ops_out[52u64] = |am|::wasm_op_simple(|am|::OP_I64_SHL);
+            ops_out[53u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, CABI_LOCAL_MEM_BYTES);
+
+            // If end_64 > mem_bytes: grow by ceil((end_64 - mem_bytes) / 65536) pages.
+            ops_out[54u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_END_64);
+            ops_out[55u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_MEM_BYTES);
+            ops_out[56u64] = |am|::wasm_op_simple(|am|::OP_I64_GT_U);
+            ops_out[57u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+            ops_out[58u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_END_64);
+            ops_out[59u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_MEM_BYTES);
+            ops_out[60u64] = |am|::wasm_op_simple(|am|::OP_I64_SUB);
+            ops_out[61u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 65535u64);
+            ops_out[62u64] = |am|::wasm_op_simple(|am|::OP_I64_ADD);
+            ops_out[63u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 16u64);
+            ops_out[64u64] = |am|::wasm_op_simple(|am|::OP_I64_SHR_U);
+            ops_out[65u64] = |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64);
+            ops_out[66u64] = |am|::wasm_op_u32(|am|::OP_MEMORY_GROW, 0u32);
+            ops_out[67u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 0xFFFFFFFFu32);
+            ops_out[68u64] = |am|::wasm_op_simple(|am|::OP_I32_EQ);
+            ops_out[69u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+            ops_out[70u64] = |am|::wasm_op_simple(|am|::OP_UNREACHABLE);
+            ops_out[71u64] = |am|::wasm_op_simple(|am|::OP_END);
+            ops_out[72u64] = |am|::wasm_op_simple(|am|::OP_END);
+
+            // Advance GLOBAL_HEAP_CURSOR = end_64 as i32
+            ops_out[73u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_END_64);
+            ops_out[74u64] = |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64);
+            ops_out[75u64] = |am|::wasm_op_u32(|am|::OP_GLOBAL_SET, |am|::GLOBAL_HEAP_CURSOR);
+
+            // aligned_ptr = aligned_64 as i32
+            ops_out[76u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_ALIGNED_64);
+            ops_out[77u64] = |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64);
+            ops_out[78u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, CABI_LOCAL_ALIGNED_PTR);
+
+            // If old_ptr != 0 && old_size != 0: copy min(old_size, new_size) bytes.
+            ops_out[79u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_OLD_PTR);
+            ops_out[80u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32);
+            ops_out[81u64] = |am|::wasm_op_simple(|am|::OP_I32_NE);
+            ops_out[82u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_OLD_SIZE);
+            ops_out[83u64] = |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32);
+            ops_out[84u64] = |am|::wasm_op_simple(|am|::OP_I32_NE);
+            ops_out[85u64] = |am|::wasm_op_simple(|am|::OP_I32_AND);
+            ops_out[86u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_EMPTY);
+            ops_out[87u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_OLD_SIZE);
+            ops_out[88u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_NEW_SIZE);
+            ops_out[89u64] = |am|::wasm_op_simple(|am|::OP_I32_LT_U);
+            ops_out[90u64] = |am|::wasm_op_block(|am|::OP_IF, |am|::BLOCK_VAL_I32);
+            ops_out[91u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_OLD_SIZE);
+            ops_out[92u64] = |am|::wasm_op_simple(|am|::OP_ELSE);
+            ops_out[93u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_NEW_SIZE);
+            ops_out[94u64] = |am|::wasm_op_simple(|am|::OP_END);
+            ops_out[95u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, CABI_LOCAL_COPY_LEN);
+            ops_out[96u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_ALIGNED_PTR);
+            ops_out[97u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_PARAM_OLD_PTR);
+            ops_out[98u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_COPY_LEN);
+            ops_out[99u64] = |am|::wasm_op_memory_copy(0u8, 0u8);
+            ops_out[100u64] = |am|::wasm_op_simple(|am|::OP_END);
+
+            ops_out[101u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, CABI_LOCAL_ALIGNED_PTR);
+
+            |am|::EmitStreamResult { ok: true, count: CABI_REALLOC_OP_COUNT }
+        }
+    }
+}
