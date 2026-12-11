@@ -209,8 +209,9 @@ pub(super) fn publish_forwarded_callback_relations(
             .find(|(id, _, _)| *id == req)
             .map(|(_, decl, _)| *decl)
     };
+    let mut remap = Vec::new();
     for application in &elaboration.static_reach_applications {
-        let mut remap = Vec::new();
+        remap.clear();
         for argument in &application.arguments {
             if let (Some(callee_decl), Some(caller_decl)) = (
                 relation_of(argument.requirement),
@@ -225,20 +226,18 @@ pub(super) fn publish_forwarded_callback_relations(
         let Some(callee_machine) = elaboration.module.machine(application.callee) else {
             continue;
         };
-        let remapped: Vec<_> = callee_machine
-            .contract
-            .ensures
-            .iter()
-            .filter_map(|clause| {
-                let mut cloned = clause.proposition.clone();
-                remap_callback_relation_proposition(&mut cloned, &remap).then_some(cloned)
-            })
-            .collect();
-        if remapped.is_empty() {
+        if callee_machine.contract.ensures.is_empty() {
             continue;
         }
-        if let Some(caller_tables) = elaboration.tables.machines.get_mut(application.caller) {
-            for statement in remapped {
+        let Some(caller_tables) = elaboration.tables.machines.get_mut(application.caller) else {
+            continue;
+        };
+        for clause in &callee_machine.contract.ensures {
+            if !proposition_mentions_remap(&clause.proposition, &remap) {
+                continue;
+            }
+            let mut statement = clause.proposition.clone();
+            if remap_callback_relation_proposition(&mut statement, &remap) {
                 caller_tables
                     .applied_operations
                     .push(terminal_check_tables::AppliedOperation {
@@ -248,6 +247,40 @@ pub(super) fn publish_forwarded_callback_relations(
                     });
             }
         }
+    }
+}
+
+fn proposition_mentions_remap(
+    proposition: &semantic_vocabulary::Proposition,
+    remap: &[(
+        semantic_vocabulary::ClauseDeclaration,
+        semantic_vocabulary::ClauseDeclaration,
+    )],
+) -> bool {
+    use semantic_vocabulary::{ClauseOperand, Proposition};
+    match proposition {
+        Proposition::DeclarationIdentity(identity) => identity.values.iter().any(|value| {
+            matches!(
+                &value.operand,
+                ClauseOperand::Application { declaration, .. }
+                    if remap.iter().any(|&(from, _)| from == *declaration)
+            )
+        }),
+        Proposition::Conjunction(parts) | Proposition::Disjunction(parts) => parts
+            .iter()
+            .any(|part| proposition_mentions_remap(part, remap)),
+        Proposition::Implication {
+            premise,
+            conclusion,
+        } => {
+            proposition_mentions_remap(premise, remap)
+                || proposition_mentions_remap(conclusion, remap)
+        }
+        Proposition::IsMere(inner)
+        | Proposition::Squash(inner)
+        | Proposition::Boxed(inner)
+        | Proposition::Universal { body: inner, .. } => proposition_mentions_remap(inner, remap),
+        _ => false,
     }
 }
 
@@ -314,9 +347,16 @@ pub(super) fn lower_program_with_parallel<'source>(
     parallel: bool,
 ) -> Checked<PreparedProgram<'source>> {
     let diagnostic = entry.unwrap_or_else(|| MachineId::new(1).expect("1 is nonzero"));
-    let mut required_ids = requirements.to_vec();
-    required_ids.sort_unstable();
-    if required_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+    let duplicate_requirement = match requirements {
+        [] | [_] => false,
+        [first, second] => first == second,
+        many => {
+            let mut required_ids = many.to_vec();
+            required_ids.sort_unstable();
+            required_ids.windows(2).any(|pair| pair[0] == pair[1])
+        }
+    };
+    if duplicate_requirement {
         return Err(foreign(
             diagnostic,
             "abstract requirements repeat a declaration identity",
@@ -730,17 +770,65 @@ pub(super) fn lower_program_with_parallel<'source>(
         (1..=bodies.len()).map(lower_one).collect()
     };
     drop(loop_rows);
+    let resolved_applied_operations: Vec<(
+        MachineId,
+        bool,
+        MachineId,
+        &semantic_vocabulary::Proposition,
+    )> = declarations.map_or_else(Vec::new, |source| {
+        if source.applied_operations.is_empty() {
+            return Vec::new();
+        }
+        source
+            .applied_operations
+            .iter()
+            .filter_map(|applied| {
+                let callee = if applied.realization == applied.requirement {
+                    source
+                        .static_contracts
+                        .record_binding(applied.supplier)
+                        .and_then(|binding| {
+                            binding.account.members.iter().find_map(|member| {
+                                member.instances.iter().find_map(|instance| {
+                                    (source.symbols.get(instance.machine)
+                                        == Some(&applied.requirement))
+                                    .then_some(instance.machine)
+                                })
+                            })
+                        })
+                        .or_else(|| {
+                            source.symbols.iter().find_map(|(id, symbol)| {
+                                (*symbol == applied.realization).then_some(id)
+                            })
+                        })?
+                } else {
+                    source
+                        .symbols
+                        .iter()
+                        .find_map(|(id, symbol)| (*symbol == applied.realization).then_some(id))?
+                };
+                Some((
+                    applied.owner,
+                    applied.everywhere,
+                    callee,
+                    &applied.statement,
+                ))
+            })
+            .collect()
+    });
     if let Some(source) = declarations {
         module
             .execution
             .packages
             .schemas
             .clone_from(&source.package_schemas);
-        module
-            .execution
-            .packages
-            .schemas
-            .sort_unstable_by_key(|schema| schema.record);
+        if module.execution.packages.schemas.len() > 1 {
+            module
+                .execution
+                .packages
+                .schemas
+                .sort_unstable_by_key(|schema| schema.record);
+        }
     }
     for lowered in lowered_machines {
         let mut lowered = lowered?;
@@ -767,7 +855,16 @@ pub(super) fn lower_program_with_parallel<'source>(
         }
         lower::apply_machine_qualifications(&mut lowered, &mut qualifications)?;
         let lowered_id = lowered.machine.id;
-        if let Some(source) = declarations {
+        if let Some(source) = declarations
+            && matches!(
+                lowered.machine.result,
+                terminal_psi::TerminalMachineResult::Unit
+            )
+            && lowered.machine.structural_parameters.iter().any(|param| {
+                param.access == terminal_psi::StructuralAccess::Owned
+                    && param.multiplicity == terminal_psi::StructuralMultiplicity::Linear
+            })
+        {
             let is_ack_completion = source
                 .symbols
                 .get(lowered_id)
@@ -788,36 +885,39 @@ pub(super) fn lower_program_with_parallel<'source>(
                             language_core::core_vocabulary::CoreVocabulary::InterruptAcknowledgementCompletionComplete,
                         )
                 });
-            let exits_via_privilege_exit = lowered.machine.blocks.iter().any(|block| {
-                matches!(
-                    block.terminator,
-                    terminal_psi::Terminator::PrivilegeExit { .. }
-                )
-            }) && !lowered.machine.blocks.iter().any(|block| {
-                matches!(
-                    block.terminator,
-                    terminal_psi::Terminator::Return { .. }
-                        | terminal_psi::Terminator::ReturnUnit { .. }
-                        | terminal_psi::Terminator::ReturnStructural { .. }
-                )
-            });
-            let has_hardware_completion_write = lowered.machine.operations().any(|op| {
-                matches!(
-                    op.kind,
-                    terminal_psi::OperationKind::PortWrite { .. }
-                        | terminal_psi::OperationKind::RegisterAccess {
-                            event: terminal_psi::RegisterAccessEvent::PortWrite { .. }
-                                | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
-                            ..
+            let exits_via_privilege_exit = if is_ack_completion {
+                false
+            } else {
+                let mut has_privilege_exit = false;
+                let mut has_return = false;
+                for block in &lowered.machine.blocks {
+                    match block.terminator {
+                        terminal_psi::Terminator::PrivilegeExit { .. } => {
+                            has_privilege_exit = true;
                         }
-                )
-            });
+                        terminal_psi::Terminator::Return { .. }
+                        | terminal_psi::Terminator::ReturnUnit { .. }
+                        | terminal_psi::Terminator::ReturnStructural { .. } => {
+                            has_return = true;
+                            break;
+                        }
+                        _ => {}
+                    }
+                }
+                has_privilege_exit && !has_return
+            };
             if (is_ack_completion || exits_via_privilege_exit)
-                && has_hardware_completion_write
-                && matches!(
-                    lowered.machine.result,
-                    terminal_psi::TerminalMachineResult::Unit
-                )
+                && lowered.machine.operations().any(|op| {
+                    matches!(
+                        op.kind,
+                        terminal_psi::OperationKind::PortWrite { .. }
+                            | terminal_psi::OperationKind::RegisterAccess {
+                                event: terminal_psi::RegisterAccessEvent::PortWrite { .. }
+                                    | terminal_psi::RegisterAccessEvent::ModelSpecificWrite { .. },
+                                ..
+                            }
+                    )
+                })
             {
                 for param in &lowered.machine.structural_parameters {
                     if param.access == terminal_psi::StructuralAccess::Owned
@@ -850,63 +950,43 @@ pub(super) fn lower_program_with_parallel<'source>(
             .theorem_applications
             .extend(lowered.theorem_applications);
         if let Some(source) = declarations {
-            lowered.tables.quotient_soundness.extend(
-                source
-                    .quotient_soundness
-                    .iter()
-                    .filter(|(machine, _)| *machine == lowered_id)
-                    .map(|(_, row)| row.clone()),
-            );
-            lowered.tables.restated_ensures.extend(
-                source
-                    .restated_ensures
-                    .iter()
-                    .filter(|(owner, ..)| *owner == lowered_id)
-                    .map(|&(_, written, unfolded)| (written, unfolded)),
-            );
+            if !source.quotient_soundness.is_empty() {
+                lowered.tables.quotient_soundness.extend(
+                    source
+                        .quotient_soundness
+                        .iter()
+                        .filter(|(machine, _)| *machine == lowered_id)
+                        .map(|(_, row)| row.clone()),
+                );
+            }
+            if !source.restated_ensures.is_empty() {
+                lowered.tables.restated_ensures.extend(
+                    source
+                        .restated_ensures
+                        .iter()
+                        .filter(|(owner, ..)| *owner == lowered_id)
+                        .map(|&(_, written, unfolded)| (written, unfolded)),
+                );
+            }
             // A callee that was never lowered is never called here.
-            lowered.tables.applied_operations.extend(
-                source
-                    .applied_operations
-                    .iter()
-                    .filter(|applied| applied.owner == lowered_id || applied.everywhere)
-                    .filter_map(|applied| {
-                        let callee = if applied.realization == applied.requirement {
-                            source
-                                .static_contracts
-                                .record_binding(applied.supplier)
-                                .and_then(|binding| {
-                                    binding.account.members.iter().find_map(|member| {
-                                        member.instances.iter().find_map(|instance| {
-                                            (source.symbols.get(instance.machine)
-                                                == Some(&applied.requirement))
-                                            .then_some(instance.machine)
-                                        })
-                                    })
-                                })
-                                .or_else(|| {
-                                    source.symbols.iter().find_map(|(id, symbol)| {
-                                        (*symbol == applied.realization).then_some(id)
-                                    })
-                                })?
-                        } else {
-                            source.symbols.iter().find_map(|(id, symbol)| {
-                                (*symbol == applied.realization).then_some(id)
-                            })?
-                        };
-                        Some(terminal_check_tables::AppliedOperation {
-                            callee,
-                            site: None,
-                            statement: applied.statement.clone(),
-                        })
-                    }),
-            );
+            if !resolved_applied_operations.is_empty() {
+                lowered.tables.applied_operations.extend(
+                    resolved_applied_operations
+                        .iter()
+                        .filter(|&&(owner, everywhere, ..)| owner == lowered_id || everywhere)
+                        .map(|&(_, _, callee, statement)| {
+                            terminal_check_tables::AppliedOperation {
+                                callee,
+                                site: None,
+                                statement: statement.clone(),
+                            }
+                        }),
+                );
+            }
             // Each abstract static callback requirement establishes its opaque
             // per-invocation result relation `F::ensures(args, r)` on normal return.
-            lowered
-                .tables
-                .applied_operations
-                .extend(
+            if !source.callback_result_relations.is_empty() {
+                lowered.tables.applied_operations.extend(
                     source
                         .callback_result_relations
                         .iter()
@@ -918,6 +998,7 @@ pub(super) fn lower_program_with_parallel<'source>(
                             },
                         ),
                 );
+            }
         }
         tables.machines.push(lowered.tables);
         sources.push(lowered.sources);
@@ -935,11 +1016,13 @@ pub(super) fn lower_program_with_parallel<'source>(
         source.constructions.extend(lowered.source_constructions);
         source.folded_calls.extend(lowered.source_folded_calls);
     }
-    module
-        .execution
-        .packages
-        .sites
-        .sort_unstable_by_key(|site| (site.machine, site.operation));
+    if module.execution.packages.sites.len() > 1 {
+        module
+            .execution
+            .packages
+            .sites
+            .sort_unstable_by_key(|site| (site.machine, site.operation));
+    }
     if let Some(source) = declarations {
         let proof_scope = std::mem::take(&mut module.scalars.scalar_applications.proof_scope);
         let conditions = std::mem::take(&mut module.scalars.scalar_applications.conditions);
@@ -1316,5 +1399,57 @@ mod publication_scope_tests {
         .err()
         .unwrap();
         assert_eq!(with_body.reason, ForeignIdentity);
+    }
+
+    #[test]
+    fn proposition_mentions_remap_matches_callback_remapping_across_connectives() {
+        use semantic_vocabulary::{
+            ClauseCarrier, ClauseDeclaration, ClauseIdentity, ClauseOperand, ClauseValue,
+            Proposition, ScalarType,
+        };
+
+        let decl_from = ClauseDeclaration::Source {
+            member: (1, 1),
+            supplier: Some((2, 1)),
+        };
+        let decl_to = ClauseDeclaration::Source {
+            member: (3, 1),
+            supplier: Some((4, 1)),
+        };
+        let decl_other = ClauseDeclaration::Source {
+            member: (9, 1),
+            supplier: None,
+        };
+        let remap = [(decl_from, decl_to)];
+
+        let make_app_prop = |declaration| {
+            Proposition::DeclarationIdentity(ClauseIdentity {
+                values: vec![ClauseValue {
+                    carrier: ClauseCarrier::Scalar(ScalarType::Boolean),
+                    operand: ClauseOperand::Application {
+                        declaration,
+                        arguments: Vec::new(),
+                    },
+                }],
+                left: 0,
+                right: 0,
+            })
+        };
+
+        let unrelated = Proposition::Conjunction(vec![make_app_prop(decl_other)]);
+        assert!(!proposition_mentions_remap(&unrelated, &remap));
+        let mut unrelated_clone = unrelated.clone();
+        assert!(!remap_callback_relation_proposition(
+            &mut unrelated_clone,
+            &remap
+        ));
+
+        let mut nested = Proposition::Implication {
+            premise: Box::new(make_app_prop(decl_other)),
+            conclusion: Box::new(Proposition::Boxed(Box::new(make_app_prop(decl_from)))),
+        };
+        assert!(proposition_mentions_remap(&nested, &remap));
+        assert!(remap_callback_relation_proposition(&mut nested, &remap));
+        assert!(!proposition_mentions_remap(&nested, &remap));
     }
 }

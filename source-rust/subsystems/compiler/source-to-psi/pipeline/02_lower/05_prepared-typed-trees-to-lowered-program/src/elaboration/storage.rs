@@ -443,18 +443,19 @@ fn install_storage_plan_detail(
             for (edge, actions) in block.terminator.cleanup_rosters_mut() {
                 if has_scheduled_roots && !actions.is_empty() {
                     let before = actions.len();
-                    if !invoke_owned_changed
-                        && actions.iter().any(|action| {
-                            plan.scheduled_roots.contains(action.place())
-                                && matches!(
-                                    action,
-                                    terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
-                                )
-                        })
-                    {
-                        invoke_owned_changed = true;
-                    }
-                    actions.retain(|action| !plan.scheduled_roots.contains(action.place()));
+                    actions.retain(|action| {
+                        if plan.scheduled_roots.contains(action.place()) {
+                            if matches!(
+                                action,
+                                terminal_psi::TerminalAffineCleanupAction::InvokeOwned(_)
+                            ) {
+                                invoke_owned_changed = true;
+                            }
+                            false
+                        } else {
+                            true
+                        }
+                    });
                     if actions.len() != before {
                         rosters_changed = true;
                     }
@@ -650,7 +651,7 @@ fn expand_displaced_stores(
                     .collect();
                 (!displacements.is_empty()).then_some((machine_index, displacements))
             };
-        let mut per_machine: Vec<(usize, Vec<Displacement>)> =
+        let per_machine: Vec<(usize, Vec<Displacement>)> =
             if parallel && candidate_machines.len() >= 2 && worker_budget::current_workers() > 1 {
                 use worker_budget::prelude::*;
                 let mut found: Vec<_> = candidate_machines
@@ -658,7 +659,9 @@ fn expand_displaced_stores(
                     .with_max_len(1)
                     .filter_map(filter_machine)
                     .collect();
-                found.sort_unstable_by_key(|(machine_index, _)| *machine_index);
+                if found.len() > 1 {
+                    found.sort_unstable_by_key(|(machine_index, _)| *machine_index);
+                }
                 found
             } else {
                 candidate_machines
@@ -666,12 +669,14 @@ fn expand_displaced_stores(
                     .filter_map(filter_machine)
                     .collect()
             };
-        per_machine.sort_unstable_by_key(|(machine_index, _)| *machine_index);
         (per_machine, walks.into_reusable())
     };
 
     let mut dirty = Vec::new();
-    for (machine_index, displacements) in per_machine {
+    for (machine_index, mut displacements) in per_machine {
+        if displacements.len() > 1 {
+            displacements.sort_unstable_by_key(|(op_id, ..)| *op_id);
+        }
         let machine = &mut module.machines[machine_index];
         let owner = machine.id;
         let Some(machine_tables) = tables.machines.get_mut(owner) else {
@@ -682,15 +687,27 @@ fn expand_displaced_stores(
         };
         let mut relocated = Vec::new();
         for block in &mut machine.blocks {
+            let block_hits = block
+                .operations
+                .iter()
+                .filter(|operation| {
+                    displacements
+                        .binary_search_by_key(&operation.id, |(op_id, ..)| *op_id)
+                        .is_ok()
+                })
+                .count();
+            if block_hits == 0 {
+                continue;
+            }
             let mut before = ProgramPoint::BlockEntry(block.id);
             let old = std::mem::take(&mut block.operations);
-            let mut operations = Vec::with_capacity(old.len() + displacements.len());
+            let mut operations = Vec::with_capacity(old.len() + block_hits);
             for operation in old {
-                if let Some(&(_, destination, ref path, field, structural_type, multiplicity)) =
-                    displacements
-                        .iter()
-                        .find(|(op_id, ..)| *op_id == operation.id)
+                if let Ok(position) =
+                    displacements.binary_search_by_key(&operation.id, |(op_id, ..)| *op_id)
                 {
+                    let (_, destination, ref path, field, structural_type, multiplicity) =
+                        displacements[position];
                     let origin = machine_sources
                         .operations
                         .get(operation.id)
@@ -751,25 +768,15 @@ fn expand_displaced_stores(
             block.operations = operations;
         }
         if !relocated.is_empty() {
-            relocated.sort_unstable_by_key(|(before, _)| *before);
-            let obligations: Vec<_> = machine_tables
-                .obligations
-                .iter()
-                .filter_map(|(id, row)| {
-                    row.kind
-                        .precedes_execution()
-                        .then(|| {
-                            relocated
-                                .binary_search_by_key(&row.created_at, |(before, _)| *before)
-                                .ok()
-                                .map(|position| (id, relocated[position].1))
-                        })
-                        .flatten()
-                })
-                .collect();
-            for (id, point) in obligations {
-                if let Some(row) = machine_tables.obligations.get_mut(id) {
-                    row.created_at = point;
+            if relocated.len() > 1 {
+                relocated.sort_unstable_by_key(|(before, _)| *before);
+            }
+            for (_, row) in machine_tables.obligations.iter_mut() {
+                if row.kind.precedes_execution()
+                    && let Ok(position) =
+                        relocated.binary_search_by_key(&row.created_at, |(before, _)| *before)
+                {
+                    row.created_at = relocated[position].1;
                 }
             }
             for (_, contract) in machine_tables.collection_contracts.iter_mut() {
@@ -783,4 +790,125 @@ fn expand_displaced_stores(
         }
     }
     Ok((carried, dirty))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::CrashCeiling;
+    use crate::body::{Body, Signature, Termination};
+    use semantic_vocabulary::{MachineId, PlaceId, StructuralTypeId};
+    use terminal_psi::{OwnedCleanupInvocation, StructuralArgument, TerminalAffineCleanupAction};
+
+    fn minimal_machine_with_cleanup(
+        actions: Vec<TerminalAffineCleanupAction>,
+    ) -> (terminal_psi::TerminalMachine, semantic_vocabulary::EdgeId) {
+        let entry = MachineId::new(1).unwrap();
+        let mut bodies = IdTable::default();
+        bodies.push(Body {
+            assembly_target_requirement: Default::default(),
+            slots: Vec::new(),
+            statements: Vec::new(),
+        });
+        let mut signatures = IdTable::default();
+        signatures.push(Signature {
+            operational: Default::default(),
+            parameters: Vec::new(),
+            erased: Vec::new(),
+            borrowed: Vec::new(),
+            result: None,
+            requires: Vec::new(),
+            ensures: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            termination_premises: Vec::new(),
+            content_ensures: Vec::new(),
+            reaches: crate::Ceiling::Inferred,
+            invokes: crate::Ceiling::Inferred,
+            crashes: CrashCeiling::Authored(Vec::new()),
+            termination: Termination::Silent,
+            ranking: None,
+        });
+        let mut machine =
+            super::super::program::lower_bodies(entry, &bodies, &signatures, &IdTable::default())
+                .unwrap()
+                .module
+                .machines
+                .pop()
+                .unwrap();
+        let (edge_id, roster) = machine.blocks[0]
+            .terminator
+            .cleanup_rosters_mut()
+            .next()
+            .unwrap();
+        *roster = actions;
+        (machine, edge_id)
+    }
+
+    #[test]
+    fn install_storage_plan_fused_retain_tracks_invoke_owned_and_local_only() {
+        let place_discard = PlaceId::new(1).unwrap();
+        let place_invoke = PlaceId::new(2).unwrap();
+        let place_keep = PlaceId::new(3).unwrap();
+
+        // Removing a non-invoking DiscardRoot action yields LocalOnly.
+        let (mut machine, _) = minimal_machine_with_cleanup(vec![
+            TerminalAffineCleanupAction::DiscardRoot(place_discard),
+            TerminalAffineCleanupAction::DiscardRoot(place_keep),
+        ]);
+        let mut scheduled = arena::IdSet::new();
+        scheduled.insert(place_discard);
+        let plan = terminal_semantics::plain_affine::Plan {
+            affine_roots: arena::IdSet::new(),
+            scheduled_roots: scheduled,
+            copyable_owned_roots: arena::IdSet::new(),
+            cleanup: Vec::new(),
+            stores: Vec::new(),
+            unavailable: Vec::new(),
+            reference_ends: Vec::new(),
+            borrowed_header_ends: Vec::new(),
+            claims: None,
+            graphed_machines: Vec::new(),
+        };
+        let (outcome, rosters_changed) = install_storage_plan_outcome(&mut machine, &plan).unwrap();
+        assert!(outcome == lower::machine_order::ApplyOutcome::LocalOnly);
+        assert!(rosters_changed);
+
+        // Removing an InvokeOwned action via the fused retain loop yields AffectsCallers.
+        let (mut machine_invoke, edge_id) = minimal_machine_with_cleanup(vec![
+            TerminalAffineCleanupAction::InvokeOwned(OwnedCleanupInvocation {
+                subject: StructuralArgument {
+                    place: place_invoke,
+                    path: Vec::new(),
+                    access: terminal_psi::StructuralAccess::Owned,
+                },
+                structural_type: StructuralTypeId::new(1).unwrap(),
+                cleanup_machine: MachineId::new(2).unwrap(),
+                claim_transfers: Vec::new(),
+                requirement_obligations: Vec::new(),
+            }),
+            TerminalAffineCleanupAction::DiscardRoot(place_keep),
+        ]);
+        let mut scheduled_invoke = arena::IdSet::new();
+        scheduled_invoke.insert(place_invoke);
+        let plan_invoke = terminal_semantics::plain_affine::Plan {
+            affine_roots: arena::IdSet::new(),
+            scheduled_roots: scheduled_invoke,
+            copyable_owned_roots: arena::IdSet::new(),
+            cleanup: vec![(
+                edge_id,
+                vec![TerminalAffineCleanupAction::DiscardRoot(place_discard)],
+            )],
+            stores: Vec::new(),
+            unavailable: Vec::new(),
+            reference_ends: Vec::new(),
+            borrowed_header_ends: Vec::new(),
+            claims: None,
+            graphed_machines: Vec::new(),
+        };
+        let (outcome, rosters_changed) =
+            install_storage_plan_outcome(&mut machine_invoke, &plan_invoke).unwrap();
+        assert!(outcome == lower::machine_order::ApplyOutcome::AffectsCallers);
+        assert!(rosters_changed);
+    }
 }
