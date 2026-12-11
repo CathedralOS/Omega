@@ -129,54 +129,56 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
 
     fn signature(&mut self, mut signature: StateSignature) -> StateSignature {
         use crate::source_state::data::{MachineParameterContract, TypeParameterKind};
-        let mut parameters = self
-            .source
-            .data_type_parameters
-            .span_or_empty(signature.type_parameters)
-            .to_vec();
-        assert_eq!(
-            parameters.len(),
-            signature.type_parameters.len(),
-            "copied callable keeps its complete generic parameter span"
-        );
-        for parameter in &mut parameters {
-            match &mut parameter.kind {
-                TypeParameterKind::Const { type_reference }
-                | TypeParameterKind::Value { type_reference } => {
-                    *type_reference = self.ty(*type_reference)
-                }
-                TypeParameterKind::Proof { contract } => {
-                    **contract = self.signature((**contract).clone())
-                }
-                TypeParameterKind::Machine { contract } => match contract {
-                    MachineParameterContract::Structural(required) => {
-                        **required = self.signature((**required).clone())
+        if !signature.type_parameters.is_empty() {
+            let mut parameters = self
+                .source
+                .data_type_parameters
+                .span_or_empty(signature.type_parameters)
+                .to_vec();
+            assert_eq!(
+                parameters.len(),
+                signature.type_parameters.len(),
+                "copied callable keeps its complete generic parameter span"
+            );
+            for parameter in &mut parameters {
+                match &mut parameter.kind {
+                    TypeParameterKind::Const { type_reference }
+                    | TypeParameterKind::Value { type_reference } => {
+                        *type_reference = self.ty(*type_reference)
                     }
-                    MachineParameterContract::Nominal {
-                        receiving_arguments,
-                        trait_arguments,
-                        instantiated,
-                        ..
-                    } => {
-                        for reference in receiving_arguments
-                            .iter_mut()
-                            .chain(trait_arguments.iter_mut())
-                        {
-                            *reference = self.ty(*reference);
-                        }
-                        if let Some(required) = instantiated {
-                            **required = self.signature((**required).clone());
-                        }
+                    TypeParameterKind::Proof { contract } => {
+                        **contract = self.signature((**contract).clone())
                     }
-                    MachineParameterContract::RequirementIdentity => {}
-                },
-                TypeParameterKind::Proposition { contract } => {
-                    contract.parameters = self.parameters(contract.parameters)
+                    TypeParameterKind::Machine { contract } => match contract {
+                        MachineParameterContract::Structural(required) => {
+                            **required = self.signature((**required).clone())
+                        }
+                        MachineParameterContract::Nominal {
+                            receiving_arguments,
+                            trait_arguments,
+                            instantiated,
+                            ..
+                        } => {
+                            for reference in receiving_arguments
+                                .iter_mut()
+                                .chain(trait_arguments.iter_mut())
+                            {
+                                *reference = self.ty(*reference);
+                            }
+                            if let Some(required) = instantiated {
+                                **required = self.signature((**required).clone());
+                            }
+                        }
+                        MachineParameterContract::RequirementIdentity => {}
+                    },
+                    TypeParameterKind::Proposition { contract } => {
+                        contract.parameters = self.parameters(contract.parameters)
+                    }
+                    TypeParameterKind::Type | TypeParameterKind::Implementation => {}
                 }
-                TypeParameterKind::Type | TypeParameterKind::Implementation => {}
             }
+            signature.type_parameters = self.target.data_type_parameters.insert_many(parameters);
         }
-        signature.type_parameters = self.target.data_type_parameters.insert_many(parameters);
         for bound in &mut signature.conformance_bounds {
             for argument in &mut bound.arguments {
                 *argument = self.ty(*argument);
@@ -184,53 +186,61 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
         }
         signature.parameters = self.parameters(signature.parameters);
         signature.return_type = self.ty(signature.return_type);
-        let invokes = self
-            .source
-            .signature_invokes
-            .span_or_empty(signature.invokes);
-        assert_eq!(
-            invokes.len(),
-            signature.invokes.len(),
-            "copied callable keeps its complete invocation span"
-        );
-        signature.invokes = self
-            .target
-            .signature_invokes
-            .insert_many(invokes.iter().cloned());
-        let mut contracts = self
-            .source
-            .signature_contracts
-            .span_or_empty(signature.contracts)
-            .to_vec();
-        assert_eq!(
-            contracts.len(),
-            signature.contracts.len(),
-            "copied callable keeps its complete contract span"
-        );
-        for contract in &mut contracts {
-            let originals = contract.facts.handles().collect::<Vec<_>>();
-            let facts = originals
-                .iter()
-                .map(|fact| self.fact(*fact))
-                .collect::<Vec<_>>();
-            contract.facts = self.target.proof_facts.insert_many(facts);
-            for (source, destination) in originals.into_iter().zip(contract.facts.handles()) {
-                let source_index = crate::source_state::proof_fact_source_span_index(source);
-                if let Some(Some(span)) = self.source.proof_fact_source_spans.get(source_index) {
-                    let destination_index =
-                        crate::source_state::proof_fact_source_span_index(destination);
-                    self.target.proof_fact_source_spans.resize(
-                        self.target
-                            .proof_fact_source_spans
-                            .len()
-                            .max(destination_index + 1),
-                        None,
-                    );
-                    self.target.proof_fact_source_spans[destination_index] = Some(*span);
+        if !signature.invokes.is_empty() {
+            let invokes = self
+                .source
+                .signature_invokes
+                .span_or_empty(signature.invokes);
+            assert_eq!(
+                invokes.len(),
+                signature.invokes.len(),
+                "copied callable keeps its complete invocation span"
+            );
+            signature.invokes = self
+                .target
+                .signature_invokes
+                .insert_many(invokes.iter().cloned());
+        }
+        if !signature.contracts.is_empty() {
+            let mut contracts = self
+                .source
+                .signature_contracts
+                .span_or_empty(signature.contracts)
+                .to_vec();
+            assert_eq!(
+                contracts.len(),
+                signature.contracts.len(),
+                "copied callable keeps its complete contract span"
+            );
+            for contract in &mut contracts {
+                if contract.facts.is_empty() {
+                    continue;
+                }
+                let originals = contract.facts.handles().collect::<Vec<_>>();
+                let facts = originals
+                    .iter()
+                    .map(|fact| self.fact(*fact))
+                    .collect::<Vec<_>>();
+                contract.facts = self.target.proof_facts.insert_many(facts);
+                for (source, destination) in originals.into_iter().zip(contract.facts.handles()) {
+                    let source_index = crate::source_state::proof_fact_source_span_index(source);
+                    if let Some(Some(span)) = self.source.proof_fact_source_spans.get(source_index)
+                    {
+                        let destination_index =
+                            crate::source_state::proof_fact_source_span_index(destination);
+                        self.target.proof_fact_source_spans.resize(
+                            self.target
+                                .proof_fact_source_spans
+                                .len()
+                                .max(destination_index + 1),
+                            None,
+                        );
+                        self.target.proof_fact_source_spans[destination_index] = Some(*span);
+                    }
                 }
             }
+            signature.contracts = self.target.signature_contracts.insert_many(contracts);
         }
-        signature.contracts = self.target.signature_contracts.insert_many(contracts);
         signature
     }
 
@@ -238,6 +248,9 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
         &mut self,
         source: HandleSpan<crate::source_state::signature::StateParameter>,
     ) -> HandleSpan<crate::source_state::signature::StateParameter> {
+        if source.is_empty() {
+            return HandleSpan::empty();
+        }
         let mut parameters = self.source.state_parameters.span_or_empty(source).to_vec();
         assert_eq!(
             parameters.len(),
@@ -257,29 +270,33 @@ impl<'source, 'target, 'records> TypeCopy<'source, 'target, 'records> {
             }
             ProofFact::Membership(mut membership) => {
                 membership.value = self.contract_expression(membership.value);
-                membership.domain = self.target.domain_path_members.insert_many(
-                    self.source
-                        .domain_path_members
-                        .span_or_empty(membership.domain)
-                        .iter()
-                        .cloned(),
-                );
+                if !membership.domain.is_empty() {
+                    membership.domain = self.target.domain_path_members.insert_many(
+                        self.source
+                            .domain_path_members
+                            .span_or_empty(membership.domain)
+                            .iter()
+                            .cloned(),
+                    );
+                }
                 membership.domain_arguments = self.type_span(membership.domain_arguments);
                 ProofFact::Membership(membership)
             }
             ProofFact::Proposition(mut application) => {
-                let arguments = self
-                    .source
-                    .expression_table
-                    .expression_handles(application.arguments)
-                    .to_vec()
-                    .into_iter()
-                    .map(|argument| self.contract_expression(argument))
-                    .collect::<Vec<_>>();
-                application.arguments = self
-                    .target
-                    .expression_table
-                    .insert_expression_handles(arguments);
+                if !application.arguments.is_empty() {
+                    let mut arguments = self
+                        .source
+                        .expression_table
+                        .expression_handles(application.arguments)
+                        .to_vec();
+                    for argument in &mut arguments {
+                        *argument = self.contract_expression(*argument);
+                    }
+                    application.arguments = self
+                        .target
+                        .expression_table
+                        .insert_expression_handles(arguments);
+                }
                 ProofFact::Proposition(application)
             }
         }
@@ -437,13 +454,15 @@ impl<'target, 'scope> TypeRemap<'target, 'scope> {
             ProofFact::Membership(membership) => {
                 self.expression(membership.value);
                 membership.domain_symbol = remapped(membership.domain_symbol, self.symbols);
-                for argument in self
-                    .target
-                    .type_reference_table
-                    .type_reference_handles(membership.domain_arguments)
-                    .to_vec()
-                {
-                    self.ty(argument);
+                if !membership.domain_arguments.is_empty() {
+                    for argument in self
+                        .target
+                        .type_reference_table
+                        .type_reference_handles(membership.domain_arguments)
+                        .to_vec()
+                    {
+                        self.ty(argument);
+                    }
                 }
             }
             ProofFact::Proposition(application) => {
@@ -451,13 +470,15 @@ impl<'target, 'scope> TypeRemap<'target, 'scope> {
                 for argument in &mut application.binder_arguments {
                     argument.symbol = remapped(argument.symbol, self.symbols.authored());
                 }
-                for argument in self
-                    .target
-                    .expression_table
-                    .expression_handles(application.arguments)
-                    .to_vec()
-                {
-                    self.expression(argument);
+                if !application.arguments.is_empty() {
+                    for argument in self
+                        .target
+                        .expression_table
+                        .expression_handles(application.arguments)
+                        .to_vec()
+                    {
+                        self.expression(argument);
+                    }
                 }
             }
         }
@@ -551,13 +572,15 @@ impl TypePayloadTransform for TypeRemap<'_, '_> {
         &mut self,
         references: HandleSpan<TypeReferenceHandle>,
     ) -> HandleSpan<TypeReferenceHandle> {
-        for reference in self
-            .target
-            .type_reference_table
-            .type_reference_handles(references)
-            .to_vec()
-        {
-            self.ty(reference);
+        if !references.is_empty() {
+            for reference in self
+                .target
+                .type_reference_table
+                .type_reference_handles(references)
+                .to_vec()
+            {
+                self.ty(reference);
+            }
         }
         references
     }
@@ -609,199 +632,301 @@ fn application_types(
     if !application.is_valid() {
         return;
     }
-    let mut arguments = owner
+    if !owner
         .tables()
         .expression_table
         .static_machine_application_arguments(application)
-        .to_vec();
-    for argument in &mut arguments {
-        static_argument_types(owner, argument);
+        .is_empty()
+    {
+        let mut arguments = owner
+            .tables()
+            .expression_table
+            .static_machine_application_arguments(application)
+            .to_vec();
+        for argument in &mut arguments {
+            static_argument_types(owner, argument);
+        }
+        owner
+            .tables()
+            .expression_table
+            .static_machine_application_arguments_mut(application)
+            .clone_from_slice(&arguments);
     }
-    owner
-        .tables()
-        .expression_table
-        .static_machine_application_arguments_mut(application)
-        .clone_from_slice(&arguments);
-    let mut selected = owner
+    if !owner
         .tables()
         .expression_table
         .static_machine_application_selected_machines(application)
-        .to_vec();
-    for argument in &mut selected {
-        static_argument_types(owner, argument);
+        .is_empty()
+    {
+        let mut selected = owner
+            .tables()
+            .expression_table
+            .static_machine_application_selected_machines(application)
+            .to_vec();
+        for argument in &mut selected {
+            static_argument_types(owner, argument);
+        }
+        owner
+            .tables()
+            .expression_table
+            .static_machine_application_selected_machines_mut(application)
+            .clone_from_slice(&selected);
     }
-    owner
-        .tables()
-        .expression_table
-        .static_machine_application_selected_machines_mut(application)
-        .clone_from_slice(&selected);
-    let mut bindings = owner
+    if !owner
         .tables()
         .expression_table
         .static_machine_application_bindings(application)
-        .to_vec();
-    for binding in &mut bindings {
-        match &mut binding.value {
-            StaticMachineBindingValue::Type(reference)
-            | StaticMachineBindingValue::Const(reference)
-            | StaticMachineBindingValue::RuntimeValue {
-                type_reference: reference,
-                ..
-            } => *reference = owner.reference(*reference),
-            StaticMachineBindingValue::Conformance(argument)
-            | StaticMachineBindingValue::Proof(argument)
-            | StaticMachineBindingValue::Machine(argument) => {
-                static_argument_types(owner, argument)
+        .is_empty()
+    {
+        let mut bindings = owner
+            .tables()
+            .expression_table
+            .static_machine_application_bindings(application)
+            .to_vec();
+        for binding in &mut bindings {
+            match &mut binding.value {
+                StaticMachineBindingValue::Type(reference)
+                | StaticMachineBindingValue::Const(reference)
+                | StaticMachineBindingValue::RuntimeValue {
+                    type_reference: reference,
+                    ..
+                } => *reference = owner.reference(*reference),
+                StaticMachineBindingValue::Conformance(argument)
+                | StaticMachineBindingValue::Proof(argument)
+                | StaticMachineBindingValue::Machine(argument) => {
+                    static_argument_types(owner, argument)
+                }
             }
         }
+        owner
+            .tables()
+            .expression_table
+            .static_machine_application_bindings_mut(application)
+            .clone_from_slice(&bindings);
     }
-    owner
-        .tables()
-        .expression_table
-        .static_machine_application_bindings_mut(application)
-        .clone_from_slice(&bindings);
 }
 
 fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: ExpressionHandle) {
-    let mut node = owner
-        .tables()
-        .expression_table
-        .expression(expression)
-        .clone();
-    match &mut node {
-        ExpressionNode::Block(_) => {}
-        ExpressionNode::MachineValue(value) => {
-            value.type_reference = owner.reference(value.type_reference);
-            static_argument_types(owner, &mut value.selected);
-            application_types(owner, value.application);
-            if let Some(binding) = &mut value.requirement_binding {
-                for reference in &mut binding.trait_arguments {
+    enum PayloadKind {
+        None,
+        TypeExpression(TypeReferenceHandle),
+        ZeroValue(TypeReferenceHandle),
+        Complex,
+    }
+    let payload_kind = {
+        let table = &owner.tables().expression_table;
+        match table.expression(expression) {
+            ExpressionNode::TypeExpression(reference) => PayloadKind::TypeExpression(*reference),
+            ExpressionNode::ZeroValue(reference) => PayloadKind::ZeroValue(*reference),
+            ExpressionNode::MachineValue(_)
+            | ExpressionNode::Call(_)
+            | ExpressionNode::Cast(_)
+            | ExpressionNode::StructLiteral(_) => PayloadKind::Complex,
+            ExpressionNode::Match(matched) => {
+                if table.match_arms(matched.arms).iter().any(|arm| {
+                    table.match_patterns(arm.patterns).iter().any(|component| {
+                        matches!(
+                            component,
+                            crate::source_state::expression::MatchPattern::Destructure(_)
+                        )
+                    })
+                }) {
+                    PayloadKind::Complex
+                } else {
+                    PayloadKind::None
+                }
+            }
+            ExpressionNode::Block(_)
+            | ExpressionNode::SavedSubject(_)
+            | ExpressionNode::ArrayLiteral(_)
+            | ExpressionNode::Atomic(_)
+            | ExpressionNode::Binary(_)
+            | ExpressionNode::Boolean(_)
+            | ExpressionNode::Float(_)
+            | ExpressionNode::UndeterminedNaN(_)
+            | ExpressionNode::Indexed(_)
+            | ExpressionNode::Integer(_)
+            | ExpressionNode::Member(_)
+            | ExpressionNode::Borrow(_)
+            | ExpressionNode::Name(_)
+            | ExpressionNode::Range(_)
+            | ExpressionNode::String(_)
+            | ExpressionNode::Unary(_) => PayloadKind::None,
+        }
+    };
+    let has_type_payloads = match payload_kind {
+        PayloadKind::None => false,
+        PayloadKind::TypeExpression(original) => {
+            let updated = owner.reference(original);
+            if updated != original {
+                *owner.tables().expression_table.expression_mut(expression) =
+                    ExpressionNode::TypeExpression(updated);
+            }
+            false
+        }
+        PayloadKind::ZeroValue(original) => {
+            let updated = owner.reference(original);
+            if updated != original {
+                *owner.tables().expression_table.expression_mut(expression) =
+                    ExpressionNode::ZeroValue(updated);
+            }
+            false
+        }
+        PayloadKind::Complex => true,
+    };
+    if has_type_payloads {
+        let mut node = owner
+            .tables()
+            .expression_table
+            .expression(expression)
+            .clone();
+        match &mut node {
+            ExpressionNode::MachineValue(value) => {
+                value.type_reference = owner.reference(value.type_reference);
+                static_argument_types(owner, &mut value.selected);
+                application_types(owner, value.application);
+                if let Some(binding) = &mut value.requirement_binding {
+                    for reference in &mut binding.trait_arguments {
+                        *reference = owner.reference(*reference);
+                    }
+                }
+            }
+            ExpressionNode::Call(call) => {
+                if call.build_selection.is_valid()
+                    && owner.visit_build_request(call.build_selection)
+                {
+                    let request = owner
+                        .tables()
+                        .expression_table
+                        .build_selection_request(call.build_selection)
+                        .expect("Build type payload keeps its current request")
+                        .clone();
+                    let request = match request.map_requirement(|reference| {
+                        Ok::<_, std::convert::Infallible>(owner.reference(reference))
+                    }) {
+                        Ok(request) => request,
+                        Err(never) => match never {},
+                    };
+                    owner
+                        .tables()
+                        .expression_table
+                        .replace_build_selection_request(call.build_selection, request);
+                }
+                call.requirement_application = owner.reference(call.requirement_application);
+                call.exact_coercion_target = owner.reference(call.exact_coercion_target);
+                if let Some(binding) = &mut call.runtime_call {
+                    binding.contract = owner.callable(binding.contract);
+                }
+                call.visit_static_arguments_mut(|argument| static_argument_types(owner, argument));
+                application_types(owner, call.authored_machine_application);
+            }
+            ExpressionNode::Cast(cast) => {
+                cast.target_type = owner.reference(cast.target_type);
+                cast.operand_type = owner.reference(cast.operand_type);
+                cast.result_type = owner.reference(cast.result_type);
+                cast.recast_storage_type = owner.reference(cast.recast_storage_type);
+                cast.semantic_domain_arguments =
+                    owner.reference_span(cast.semantic_domain_arguments);
+                if let Some(mut plan) = owner
+                    .tables()
+                    .expression_table
+                    .resolved_domain_cast(expression)
+                    .cloned()
+                {
+                    plan.input_type = owner.reference(plan.input_type);
+                    plan.result_type = owner.reference(plan.result_type);
+                    for entry in &mut plan.added_domains {
+                        entry.arguments = owner.reference_span(entry.arguments);
+                    }
+                    for entry in &mut plan.removed_domains {
+                        entry.arguments = owner.reference_span(entry.arguments);
+                    }
+                    if let Some(slot) = owner
+                        .tables()
+                        .expression_table
+                        .resolved_domain_cast_mut(expression)
+                    {
+                        *slot = plan;
+                    }
+                }
+            }
+            ExpressionNode::StructLiteral(literal) => {
+                literal.application_type = owner.reference(literal.application_type);
+                for reference in literal
+                    .package
+                    .iter_mut()
+                    .flat_map(|package| package.type_references_mut())
+                {
                     *reference = owner.reference(*reference);
                 }
             }
-        }
-        ExpressionNode::Call(call) => {
-            if call.build_selection.is_valid() && owner.visit_build_request(call.build_selection) {
-                let request = owner
+            ExpressionNode::Match(matched) => {
+                let mut arms = owner
                     .tables()
                     .expression_table
-                    .build_selection_request(call.build_selection)
-                    .expect("Build type payload keeps its current request")
-                    .clone();
-                let request = match request.map_requirement(|reference| {
-                    Ok::<_, std::convert::Infallible>(owner.reference(reference))
-                }) {
-                    Ok(request) => request,
-                    Err(never) => match never {},
-                };
-                owner
-                    .tables()
-                    .expression_table
-                    .replace_build_selection_request(call.build_selection, request);
-            }
-            call.requirement_application = owner.reference(call.requirement_application);
-            call.exact_coercion_target = owner.reference(call.exact_coercion_target);
-            if let Some(binding) = &mut call.runtime_call {
-                binding.contract = owner.callable(binding.contract);
-            }
-            call.visit_static_arguments_mut(|argument| static_argument_types(owner, argument));
-            application_types(owner, call.authored_machine_application);
-        }
-        ExpressionNode::Cast(cast) => {
-            cast.target_type = owner.reference(cast.target_type);
-            cast.operand_type = owner.reference(cast.operand_type);
-            cast.result_type = owner.reference(cast.result_type);
-            cast.recast_storage_type = owner.reference(cast.recast_storage_type);
-            cast.semantic_domain_arguments = owner.reference_span(cast.semantic_domain_arguments);
-            if let Some(mut plan) = owner
-                .tables()
-                .expression_table
-                .resolved_domain_cast(expression)
-                .cloned()
-            {
-                plan.input_type = owner.reference(plan.input_type);
-                plan.result_type = owner.reference(plan.result_type);
-                for entry in &mut plan.added_domains {
-                    entry.arguments = owner.reference_span(entry.arguments);
-                }
-                for entry in &mut plan.removed_domains {
-                    entry.arguments = owner.reference_span(entry.arguments);
-                }
-                if let Some(slot) = owner
-                    .tables()
-                    .expression_table
-                    .resolved_domain_cast_mut(expression)
-                {
-                    *slot = plan;
-                }
-            }
-        }
-        ExpressionNode::TypeExpression(reference) | ExpressionNode::ZeroValue(reference) => {
-            *reference = owner.reference(*reference)
-        }
-        ExpressionNode::StructLiteral(literal) => {
-            literal.application_type = owner.reference(literal.application_type);
-            for reference in literal
-                .package
-                .iter_mut()
-                .flat_map(|package| package.type_references_mut())
-            {
-                *reference = owner.reference(*reference);
-            }
-        }
-        ExpressionNode::Match(matched) => {
-            let mut arms = owner
-                .tables()
-                .expression_table
-                .match_arms(matched.arms)
-                .to_vec();
-            for arm in &mut arms {
-                let mut components = owner
-                    .tables()
-                    .expression_table
-                    .match_patterns(arm.patterns)
+                    .match_arms(matched.arms)
                     .to_vec();
-                for component in &mut components {
-                    if let crate::source_state::expression::MatchPattern::Destructure(pattern) =
-                        component
-                    {
-                        pattern.application_type = owner.reference(pattern.application_type);
+                let mut arms_changed = false;
+                for arm in &mut arms {
+                    let has_destructure = owner
+                        .tables()
+                        .expression_table
+                        .match_patterns(arm.patterns)
+                        .iter()
+                        .any(|component| {
+                            matches!(
+                                component,
+                                crate::source_state::expression::MatchPattern::Destructure(_)
+                            )
+                        });
+                    if !has_destructure {
+                        continue;
+                    }
+                    let mut components = owner
+                        .tables()
+                        .expression_table
+                        .match_patterns(arm.patterns)
+                        .to_vec();
+                    let mut patterns_changed = false;
+                    for component in &mut components {
+                        if let crate::source_state::expression::MatchPattern::Destructure(pattern) =
+                            component
+                        {
+                            let updated = owner.reference(pattern.application_type);
+                            if updated != pattern.application_type {
+                                pattern.application_type = updated;
+                                patterns_changed = true;
+                            }
+                        }
+                    }
+                    if patterns_changed {
+                        arm.patterns = owner
+                            .tables()
+                            .expression_table
+                            .insert_match_patterns(components);
+                        arms_changed = true;
                     }
                 }
-                arm.patterns = owner
-                    .tables()
-                    .expression_table
-                    .insert_match_patterns(components);
+                if arms_changed {
+                    matched.arms = owner.tables().expression_table.insert_match_arms(arms);
+                }
             }
-            matched.arms = owner.tables().expression_table.insert_match_arms(arms);
+            _ => unreachable!("checked payload-bearing variants above"),
         }
-        ExpressionNode::SavedSubject(_)
-        | ExpressionNode::ArrayLiteral(_)
-        | ExpressionNode::Atomic(_)
-        | ExpressionNode::Binary(_)
-        | ExpressionNode::Boolean(_)
-        | ExpressionNode::Float(_)
-        | ExpressionNode::UndeterminedNaN(_)
-        | ExpressionNode::Indexed(_)
-        | ExpressionNode::Integer(_)
-        | ExpressionNode::Member(_)
-        | ExpressionNode::Borrow(_)
-        | ExpressionNode::Name(_)
-        | ExpressionNode::Range(_)
-        | ExpressionNode::String(_)
-        | ExpressionNode::Unary(_) => {}
+        *owner.tables().expression_table.expression_mut(expression) = node;
     }
-    *owner.tables().expression_table.expression_mut(expression) = node;
     let constructed = owner
         .tables()
         .expression_table
         .constructed_value_type_reference(expression);
     if constructed.is_valid() {
         let copied = owner.reference(constructed);
-        owner
-            .tables()
-            .expression_table
-            .set_constructed_value_type_reference(expression, copied);
+        if copied != constructed {
+            owner
+                .tables()
+                .expression_table
+                .set_constructed_value_type_reference(expression, copied);
+        }
     }
     let required = owner
         .tables()
@@ -809,10 +934,12 @@ fn expression_type_payloads(owner: &mut impl TypePayloadTransform, expression: E
         .construction_required_type_reference(expression);
     if required.is_valid() {
         let copied = owner.reference(required);
-        owner
-            .tables()
-            .expression_table
-            .set_construction_required_type_reference(expression, copied);
+        if copied != required {
+            owner
+                .tables()
+                .expression_table
+                .set_construction_required_type_reference(expression, copied);
+        }
     }
 }
 

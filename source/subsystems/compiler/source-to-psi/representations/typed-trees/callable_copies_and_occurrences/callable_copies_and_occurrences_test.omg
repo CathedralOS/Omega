@@ -1,0 +1,94 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/callable_copies_and_occurrences/`.
+
+use callable_copies_and_occurrences.omg as cco;
+
+public trait CallableCopiesAndOccurrencesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_callable_copy_payloads_and_reservation()
+    satisfies CallableCopiesAndOccurrencesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Payload-bearing expression classification skips leaf/binary/name/block expressions.
+    let call_has: bool = |cco|::expr_has_type_payloads(|cco|::EXPR_CALL);
+    let cast_has: bool = |cco|::expr_has_type_payloads(|cco|::EXPR_CAST);
+    let match_has: bool = |cco|::expr_has_type_payloads(|cco|::EXPR_MATCH);
+    let int_has: bool = |cco|::expr_has_type_payloads(|cco|::EXPR_INTEGER);
+    let bin_has: bool = |cco|::expr_has_type_payloads(|cco|::EXPR_BINARY);
+    let name_has: bool = |cco|::expr_has_type_payloads(|cco|::EXPR_NAME);
+
+    // Cycle-safe contract reservation maps shared/recursive source handle to one copied handle.
+    mutable table: [|cco|::HandlePair; 4] = [
+        |cco|::HandlePair { source: 0u32, copied: 0u32 },
+        |cco|::HandlePair { source: 0u32, copied: 0u32 },
+        |cco|::HandlePair { source: 0u32, copied: 0u32 },
+        |cco|::HandlePair { source: 0u32, copied: 0u32 }
+    ];
+    let r1: |cco|::ReserveResult = |cco|::reserve_or_lookup_handle(@mutable table[..], 0u64, 11u32, 101u32);
+    let r2: |cco|::ReserveResult = |cco|::reserve_or_lookup_handle(@mutable table[..], r1.count, 22u32, 102u32);
+    let r1_again: |cco|::ReserveResult = |cco|::reserve_or_lookup_handle(@mutable table[..], r2.count, 11u32, 999u32);
+
+    // Match pattern destructure rewrite gating skips wildcard/literal-only arms.
+    let no_destr: [|cco|::MatchPatternRow; 2] = [
+        |cco|::MatchPatternRow { kind: |cco|::PAT_LITERAL, application_type: 0u32 },
+        |cco|::MatchPatternRow { kind: |cco|::PAT_WILDCARD, application_type: 0u32 }
+    ];
+    let with_destr: [|cco|::MatchPatternRow; 2] = [
+        |cco|::MatchPatternRow { kind: |cco|::PAT_LITERAL, application_type: 0u32 },
+        |cco|::MatchPatternRow { kind: |cco|::PAT_DESTRUCTURE, application_type: 7u32 }
+    ];
+    let skip_rewrite: bool = !|cco|::patterns_need_type_rewrite(@no_destr[..]);
+    let need_rewrite: bool = |cco|::patterns_need_type_rewrite(@with_destr[..]);
+
+    require_true(call_has && cast_has && match_has && !int_has && !bin_has && !name_has && r1.inserted && r1.handle == 101u32 && r1.count == 1u64
+        && r2.inserted && r2.handle == 102u32 && r2.count == 2u64 && !r1_again.inserted && r1_again.handle == 101u32 && r1_again.count == 2u64
+        && skip_rewrite && need_rewrite);
+}
+
+machine test_consistent_header_and_ancestor_walk()
+    satisfies CallableCopiesAndOccurrencesTests::run
+    crashes? Trap
+    terminates?
+{
+    let copies_same: [u64; 2] = [555u64, 555u64];
+    let copies_diff: [u64; 2] = [555u64, 777u64];
+
+    // Active current header wins immediately; identical projected copies succeed; conflicting copies reject.
+    let h_cur: |cco|::HeaderDecision = |cco|::check_consistent_header(true, 111u64, @copies_diff[..]);
+    let h_empty: |cco|::HeaderDecision = |cco|::check_consistent_header(false, 0u64, @copies_same[0..0]);
+    let h_same: |cco|::HeaderDecision = |cco|::check_consistent_header(false, 0u64, @copies_same[..]);
+    let h_diff: |cco|::HeaderDecision = |cco|::check_consistent_header(false, 0u64, @copies_diff[..]);
+
+    // Acyclic chain 3 -> 2 -> 1 -> 0; cyclic chain 5 -> 4 -> 5.
+    let parents: [u32; 6] = [0u32, 0u32, 1u32, 2u32, 5u32, 4u32];
+    mutable scope: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    let w_ok: |cco|::AncestorWalkResult = |cco|::collect_owner_ancestors(@parents[..], 3u32, @mutable scope[..]);
+    let s0: u32 = scope[0];
+    let s1: u32 = scope[1];
+    let s2: u32 = scope[2];
+    let w_cyc: |cco|::AncestorWalkResult = |cco|::collect_owner_ancestors(@parents[..], 5u32, @mutable scope[..]);
+    let w_zero: |cco|::AncestorWalkResult = |cco|::collect_owner_ancestors(@parents[..], 0u32, @mutable scope[..]);
+
+    require_true(h_cur.status == |cco|::HEADER_UNIQUE && h_cur.selected_fingerprint == 111u64 && h_empty.status == |cco|::HEADER_NONE && h_same.status == |cco|::HEADER_UNIQUE
+        && h_same.selected_fingerprint == 555u64 && h_diff.status == |cco|::HEADER_AMBIGUOUS && w_ok.count == 3u64 && !w_ok.hit_cycle && s0 == 3u32
+        && s1 == 2u32 && s2 == 1u32 && w_cyc.count == 2u64 && w_cyc.hit_cycle && w_zero.count == 0u64 && !w_zero.hit_cycle);
+}

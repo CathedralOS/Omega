@@ -1,0 +1,8 @@
+use callable_copies_and_occurrences_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_callable_copies_and_occurrences" };
+    _ = builder.tests.group::<|tests|::CallableCopiesAndOccurrencesTests::run>();
+}
