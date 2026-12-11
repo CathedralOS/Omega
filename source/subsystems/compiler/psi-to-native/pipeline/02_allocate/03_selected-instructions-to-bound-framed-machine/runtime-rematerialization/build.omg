@@ -1,0 +1,10 @@
+// Build plan for Native Stage 03 runtime-value rematerialization admission and rewriting.
+
+use runtime_rematerialization_test.omg as test_mod;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage03_runtime_rematerialization" };
+    _ = builder.tests.group::<|test_mod|::Stage03RuntimeRematerializationTests::run>();
+}

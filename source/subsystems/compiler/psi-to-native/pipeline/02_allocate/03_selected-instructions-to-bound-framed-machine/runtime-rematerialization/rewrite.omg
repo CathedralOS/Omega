@@ -1,0 +1,986 @@
+// Native Stage 03 runtime-value rematerialization rewriting.
+// Mirrors `runtime_rematerialization/rewrite.rs`: single-candidate rewriting
+// with per-instruction fixed-view reuse and shared end-of-block rematerialization,
+// plus local-batch rematerialization with headroom and initializer skipping.
+
+use admission.omg as adm;
+
+public data EmittedCopy [copy] {
+    block_index: u64;
+    before_inst_id: u64;
+    is_end_of_block: bool;
+    new_inst_id: u64;
+    new_vreg_id: u64;
+    source_vreg_id: u64;
+}
+
+public data RewriteSummary [copy] {
+    status: u64;
+    emitted_copies: u64;
+    rewritten_operands: u64;
+    rewritten_term_operands: u64;
+    rewritten_succ_bindings: u64;
+    next_instruction: u64;
+    next_register: u64;
+    has_end_of_block_shared: bool;
+    end_of_block_shared_vreg: u64;
+}
+
+public data BatchRewriteSummary [copy] {
+    applied: bool;
+    admitted_primary: u64;
+    admitted_headroom: u64;
+    total_admitted: u64;
+    total_uses: u64;
+    checked_live_units: bool;
+    emitted_copies: u64;
+    skipped_initializers: u64;
+    next_instruction: u64;
+    next_register: u64;
+}
+
+data ReuseLookup [copy] {
+    found: bool;
+    vreg: u64;
+}
+
+data SingleState [copy] {
+    emitted: u64;
+    rewritten_ops: u64;
+    rewritten_term: u64;
+    rewritten_succ: u64;
+    next_inst: u64;
+    next_reg: u64;
+    reuse_count: u64;
+    has_eob: bool;
+    eob_vreg: u64;
+}
+
+data BatchAdmitState [copy] {
+    primary: u64;
+    headroom: u64;
+    total: u64;
+    uses: u64;
+    any_clobbers: bool;
+}
+
+data BatchRewriteState [copy] {
+    emitted: u64;
+    skipped_inits: u64;
+    next_inst: u64;
+    next_reg: u64;
+}
+
+machine find_reuse_step(
+    reuse_views: @[u64],
+    reuse_vregs: @[u64],
+    reuse_count: u64,
+    target_view: u64,
+    idx: u64
+) -> ReuseLookup
+    terminates?
+{
+    match idx < reuse_count && idx < reuse_views.length && idx < reuse_vregs.length {
+        false -> ReuseLookup { found: false, vreg: 0u64 },
+        true ->
+            match reuse_views[idx] == target_view {
+                true -> ReuseLookup { found: true, vreg: reuse_vregs[idx] },
+                false -> find_reuse_step(reuse_views, reuse_vregs, reuse_count, target_view, idx + 1u64)
+            }
+    }
+}
+
+machine rewrite_inst_ops_step(
+    block_index: u64,
+    inst_id: u64,
+    victim_vreg: u64,
+    operands: @mutable [|adm|::SelectedOperandInfo],
+    op_start: u64,
+    op_len: u64,
+    out_copies: @mutable [EmittedCopy],
+    reuse_views: @mutable [u64],
+    reuse_vregs: @mutable [u64],
+    offset: u64,
+    st: SingleState
+) -> SingleState
+    terminates?
+{
+    match offset < op_len {
+        false -> st,
+        true -> {
+            let oidx: u64 = |adm|::sat_add_u64(op_start, offset);
+            match oidx < operands.length {
+                false -> st,
+                true -> {
+                    let op: |adm|::SelectedOperandInfo = operands[oidx];
+                    match op.vreg == victim_vreg && op.access == |adm|::ACCESS_USE {
+                        false ->
+                            rewrite_inst_ops_step(
+                                block_index,
+                                inst_id,
+                                victim_vreg,
+                                operands,
+                                op_start,
+                                op_len,
+                                out_copies,
+                                reuse_views,
+                                reuse_vregs,
+                                offset + 1u64,
+                                st
+                            ),
+                        true -> {
+                            let reused: ReuseLookup = match op.has_fixed_view {
+                                true -> find_reuse_step(reuse_views, reuse_vregs, st.reuse_count, op.fixed_view, 0u64),
+                                false -> ReuseLookup { found: false, vreg: 0u64 }
+                            };
+                            let next_st: SingleState = match reused.found {
+                                true -> {
+                                    operands[oidx].vreg = reused.vreg;
+                                    SingleState {
+                                        emitted: st.emitted,
+                                        rewritten_ops: |adm|::sat_add_u64(st.rewritten_ops, 1u64),
+                                        rewritten_term: st.rewritten_term,
+                                        rewritten_succ: st.rewritten_succ,
+                                        next_inst: st.next_inst,
+                                        next_reg: st.next_reg,
+                                        reuse_count: st.reuse_count,
+                                        has_eob: st.has_eob,
+                                        eob_vreg: st.eob_vreg
+                                    }
+                                },
+                                false -> {
+                                    let copy_inst: u64 = st.next_inst;
+                                    let copy_reg: u64 = st.next_reg;
+                                    match st.emitted < out_copies.length {
+                                        true -> {
+                                            out_copies[st.emitted] = EmittedCopy {
+                                                block_index: block_index,
+                                                before_inst_id: inst_id,
+                                                is_end_of_block: false,
+                                                new_inst_id: copy_inst,
+                                                new_vreg_id: copy_reg,
+                                                source_vreg_id: victim_vreg
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    let next_rc: u64 = match op.has_fixed_view && st.reuse_count < reuse_views.length && st.reuse_count < reuse_vregs.length {
+                                        true -> {
+                                            reuse_views[st.reuse_count] = op.fixed_view;
+                                            reuse_vregs[st.reuse_count] = copy_reg;
+                                            |adm|::sat_add_u64(st.reuse_count, 1u64)
+                                        },
+                                        false -> st.reuse_count
+                                    };
+                                    operands[oidx].vreg = copy_reg;
+                                    SingleState {
+                                        emitted: |adm|::sat_add_u64(st.emitted, 1u64),
+                                        rewritten_ops: |adm|::sat_add_u64(st.rewritten_ops, 1u64),
+                                        rewritten_term: st.rewritten_term,
+                                        rewritten_succ: st.rewritten_succ,
+                                        next_inst: |adm|::sat_add_u64(copy_inst, 1u64),
+                                        next_reg: |adm|::sat_add_u64(copy_reg, 1u64),
+                                        reuse_count: next_rc,
+                                        has_eob: st.has_eob,
+                                        eob_vreg: st.eob_vreg
+                                    }
+                                }
+                            };
+                            rewrite_inst_ops_step(
+                                block_index,
+                                inst_id,
+                                victim_vreg,
+                                operands,
+                                op_start,
+                                op_len,
+                                out_copies,
+                                reuse_views,
+                                reuse_vregs,
+                                offset + 1u64,
+                                next_st
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_block_insts_step(
+    block_index: u64,
+    victim_vreg: u64,
+    insts: @[|adm|::SelectedInstInfo],
+    operands: @mutable [|adm|::SelectedOperandInfo],
+    out_copies: @mutable [EmittedCopy],
+    reuse_views: @mutable [u64],
+    reuse_vregs: @mutable [u64],
+    idx: u64,
+    st: SingleState
+) -> SingleState
+    terminates?
+{
+    match idx < insts.length {
+        false -> st,
+        true -> {
+            let inst: |adm|::SelectedInstInfo = insts[idx];
+            let next_st: SingleState = match inst.block_index == block_index {
+                true ->
+                    rewrite_inst_ops_step(
+                        block_index,
+                        inst.id,
+                        victim_vreg,
+                        operands,
+                        inst.operand_start,
+                        inst.operand_len,
+                        out_copies,
+                        reuse_views,
+                        reuse_vregs,
+                        0u64,
+                        SingleState {
+                            emitted: st.emitted,
+                            rewritten_ops: st.rewritten_ops,
+                            rewritten_term: st.rewritten_term,
+                            rewritten_succ: st.rewritten_succ,
+                            next_inst: st.next_inst,
+                            next_reg: st.next_reg,
+                            reuse_count: 0u64,
+                            has_eob: st.has_eob,
+                            eob_vreg: st.eob_vreg
+                        }
+                    ),
+                false -> st
+            };
+            rewrite_block_insts_step(block_index, victim_vreg, insts, operands, out_copies, reuse_views, reuse_vregs, idx + 1u64, next_st)
+        }
+    }
+}
+
+machine rewrite_term_ops_step(
+    block_index: u64,
+    victim_vreg: u64,
+    term_start: u64,
+    term_len: u64,
+    term_operands: @mutable [|adm|::SelectedOperandInfo],
+    out_copies: @mutable [EmittedCopy],
+    reuse_views: @mutable [u64],
+    reuse_vregs: @mutable [u64],
+    offset: u64,
+    st: SingleState
+) -> SingleState
+    terminates?
+{
+    match offset < term_len {
+        false -> st,
+        true -> {
+            let tidx: u64 = |adm|::sat_add_u64(term_start, offset);
+            match tidx < term_operands.length {
+                false -> st,
+                true -> {
+                    let op: |adm|::SelectedOperandInfo = term_operands[tidx];
+                    match op.vreg == victim_vreg && op.access == |adm|::ACCESS_USE {
+                        false ->
+                            rewrite_term_ops_step(
+                                block_index,
+                                victim_vreg,
+                                term_start,
+                                term_len,
+                                term_operands,
+                                out_copies,
+                                reuse_views,
+                                reuse_vregs,
+                                offset + 1u64,
+                                st
+                            ),
+                        true -> {
+                            let next_st: SingleState = match op.has_fixed_view {
+                                true -> {
+                                    let reused: ReuseLookup = find_reuse_step(reuse_views, reuse_vregs, st.reuse_count, op.fixed_view, 0u64);
+                                    match reused.found {
+                                        true -> {
+                                            term_operands[tidx].vreg = reused.vreg;
+                                            SingleState {
+                                                emitted: st.emitted,
+                                                rewritten_ops: st.rewritten_ops,
+                                                rewritten_term: |adm|::sat_add_u64(st.rewritten_term, 1u64),
+                                                rewritten_succ: st.rewritten_succ,
+                                                next_inst: st.next_inst,
+                                                next_reg: st.next_reg,
+                                                reuse_count: st.reuse_count,
+                                                has_eob: st.has_eob,
+                                                eob_vreg: st.eob_vreg
+                                            }
+                                        },
+                                        false -> {
+                                            let copy_inst: u64 = st.next_inst;
+                                            let copy_reg: u64 = st.next_reg;
+                                            match st.emitted < out_copies.length {
+                                                true -> {
+                                                    out_copies[st.emitted] = EmittedCopy {
+                                                        block_index: block_index,
+                                                        before_inst_id: 0u64,
+                                                        is_end_of_block: true,
+                                                        new_inst_id: copy_inst,
+                                                        new_vreg_id: copy_reg,
+                                                        source_vreg_id: victim_vreg
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            let next_rc: u64 = match st.reuse_count < reuse_views.length && st.reuse_count < reuse_vregs.length {
+                                                true -> {
+                                                    reuse_views[st.reuse_count] = op.fixed_view;
+                                                    reuse_vregs[st.reuse_count] = copy_reg;
+                                                    |adm|::sat_add_u64(st.reuse_count, 1u64)
+                                                },
+                                                false -> st.reuse_count
+                                            };
+                                            term_operands[tidx].vreg = copy_reg;
+                                            SingleState {
+                                                emitted: |adm|::sat_add_u64(st.emitted, 1u64),
+                                                rewritten_ops: st.rewritten_ops,
+                                                rewritten_term: |adm|::sat_add_u64(st.rewritten_term, 1u64),
+                                                rewritten_succ: st.rewritten_succ,
+                                                next_inst: |adm|::sat_add_u64(copy_inst, 1u64),
+                                                next_reg: |adm|::sat_add_u64(copy_reg, 1u64),
+                                                reuse_count: next_rc,
+                                                has_eob: st.has_eob,
+                                                eob_vreg: st.eob_vreg
+                                            }
+                                        }
+                                    }
+                                },
+                                false ->
+                                    match st.has_eob {
+                                        true -> {
+                                            term_operands[tidx].vreg = st.eob_vreg;
+                                            SingleState {
+                                                emitted: st.emitted,
+                                                rewritten_ops: st.rewritten_ops,
+                                                rewritten_term: |adm|::sat_add_u64(st.rewritten_term, 1u64),
+                                                rewritten_succ: st.rewritten_succ,
+                                                next_inst: st.next_inst,
+                                                next_reg: st.next_reg,
+                                                reuse_count: st.reuse_count,
+                                                has_eob: true,
+                                                eob_vreg: st.eob_vreg
+                                            }
+                                        },
+                                        false -> {
+                                            let copy_inst: u64 = st.next_inst;
+                                            let copy_reg: u64 = st.next_reg;
+                                            match st.emitted < out_copies.length {
+                                                true -> {
+                                                    out_copies[st.emitted] = EmittedCopy {
+                                                        block_index: block_index,
+                                                        before_inst_id: 0u64,
+                                                        is_end_of_block: true,
+                                                        new_inst_id: copy_inst,
+                                                        new_vreg_id: copy_reg,
+                                                        source_vreg_id: victim_vreg
+                                                    };
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            term_operands[tidx].vreg = copy_reg;
+                                            SingleState {
+                                                emitted: |adm|::sat_add_u64(st.emitted, 1u64),
+                                                rewritten_ops: st.rewritten_ops,
+                                                rewritten_term: |adm|::sat_add_u64(st.rewritten_term, 1u64),
+                                                rewritten_succ: st.rewritten_succ,
+                                                next_inst: |adm|::sat_add_u64(copy_inst, 1u64),
+                                                next_reg: |adm|::sat_add_u64(copy_reg, 1u64),
+                                                reuse_count: st.reuse_count,
+                                                has_eob: true,
+                                                eob_vreg: copy_reg
+                                            }
+                                        }
+                                    }
+                            };
+                            rewrite_term_ops_step(
+                                block_index,
+                                victim_vreg,
+                                term_start,
+                                term_len,
+                                term_operands,
+                                out_copies,
+                                reuse_views,
+                                reuse_vregs,
+                                offset + 1u64,
+                                next_st
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_succ_bindings_step(
+    block_index: u64,
+    victim_vreg: u64,
+    succ_bindings: @mutable [|adm|::SuccessorBindingInfo],
+    out_copies: @mutable [EmittedCopy],
+    idx: u64,
+    st: SingleState
+) -> SingleState
+    terminates?
+{
+    match idx < succ_bindings.length {
+        false -> st,
+        true -> {
+            let bind: |adm|::SuccessorBindingInfo = succ_bindings[idx];
+            let matches: bool = bind.block_index == block_index && (bind.kind == |adm|::SUCC_REG_VALUE || bind.kind == |adm|::SUCC_CASE_PAYLOAD_REG)
+                && bind.argument_vreg == victim_vreg;
+            let next_st: SingleState = match matches {
+                false -> st,
+                true ->
+                    match st.has_eob {
+                        true -> {
+                            succ_bindings[idx].argument_vreg = st.eob_vreg;
+                            SingleState {
+                                emitted: st.emitted,
+                                rewritten_ops: st.rewritten_ops,
+                                rewritten_term: st.rewritten_term,
+                                rewritten_succ: |adm|::sat_add_u64(st.rewritten_succ, 1u64),
+                                next_inst: st.next_inst,
+                                next_reg: st.next_reg,
+                                reuse_count: st.reuse_count,
+                                has_eob: true,
+                                eob_vreg: st.eob_vreg
+                            }
+                        },
+                        false -> {
+                            let copy_inst: u64 = st.next_inst;
+                            let copy_reg: u64 = st.next_reg;
+                            match st.emitted < out_copies.length {
+                                true -> {
+                                    out_copies[st.emitted] = EmittedCopy {
+                                        block_index: block_index,
+                                        before_inst_id: 0u64,
+                                        is_end_of_block: true,
+                                        new_inst_id: copy_inst,
+                                        new_vreg_id: copy_reg,
+                                        source_vreg_id: victim_vreg
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                            succ_bindings[idx].argument_vreg = copy_reg;
+                            SingleState {
+                                emitted: |adm|::sat_add_u64(st.emitted, 1u64),
+                                rewritten_ops: st.rewritten_ops,
+                                rewritten_term: st.rewritten_term,
+                                rewritten_succ: |adm|::sat_add_u64(st.rewritten_succ, 1u64),
+                                next_inst: |adm|::sat_add_u64(copy_inst, 1u64),
+                                next_reg: |adm|::sat_add_u64(copy_reg, 1u64),
+                                reuse_count: st.reuse_count,
+                                has_eob: true,
+                                eob_vreg: copy_reg
+                            }
+                        }
+                    }
+            };
+            rewrite_succ_bindings_step(block_index, victim_vreg, succ_bindings, out_copies, idx + 1u64, next_st)
+        }
+    }
+}
+
+public machine rewrite_block_single(
+    block_index: u64,
+    victim_vreg: u64,
+    insts: @[|adm|::SelectedInstInfo],
+    operands: @mutable [|adm|::SelectedOperandInfo],
+    term_start: u64,
+    term_len: u64,
+    term_operands: @mutable [|adm|::SelectedOperandInfo],
+    succ_bindings: @mutable [|adm|::SuccessorBindingInfo],
+    first_instruction: u64,
+    first_register: u64,
+    out_copies: @mutable [EmittedCopy],
+    reuse_views: @mutable [u64],
+    reuse_vregs: @mutable [u64]
+) -> RewriteSummary
+    terminates?
+{
+    let init: SingleState = SingleState {
+        emitted: 0u64,
+        rewritten_ops: 0u64,
+        rewritten_term: 0u64,
+        rewritten_succ: 0u64,
+        next_inst: first_instruction,
+        next_reg: first_register,
+        reuse_count: 0u64,
+        has_eob: false,
+        eob_vreg: 0u64
+    };
+    let after_insts: SingleState = rewrite_block_insts_step(block_index, victim_vreg, insts, operands, out_copies, reuse_views, reuse_vregs, 0u64, init);
+    let after_term: SingleState = rewrite_term_ops_step(
+        block_index,
+        victim_vreg,
+        term_start,
+        term_len,
+        term_operands,
+        out_copies,
+        reuse_views,
+        reuse_vregs,
+        0u64,
+        SingleState {
+            emitted: after_insts.emitted,
+            rewritten_ops: after_insts.rewritten_ops,
+            rewritten_term: after_insts.rewritten_term,
+            rewritten_succ: after_insts.rewritten_succ,
+            next_inst: after_insts.next_inst,
+            next_reg: after_insts.next_reg,
+            reuse_count: 0u64,
+            has_eob: after_insts.has_eob,
+            eob_vreg: after_insts.eob_vreg
+        }
+    );
+    let final_st: SingleState = rewrite_succ_bindings_step(block_index, victim_vreg, succ_bindings, out_copies, 0u64, after_term);
+    RewriteSummary {
+        status: |adm|::REMAT_OK,
+        emitted_copies: final_st.emitted,
+        rewritten_operands: final_st.rewritten_ops,
+        rewritten_term_operands: final_st.rewritten_term,
+        rewritten_succ_bindings: final_st.rewritten_succ,
+        next_instruction: final_st.next_inst,
+        next_register: final_st.next_reg,
+        has_end_of_block_shared: final_st.has_eob,
+        end_of_block_shared_vreg: final_st.eob_vreg
+    }
+}
+
+machine clear_bools_step(
+    buf: @mutable [bool],
+    idx: u64
+)
+    terminates?
+{
+    match idx < buf.length {
+        false -> {
+        },
+        true -> {
+            buf[idx] = false;
+            clear_bools_step(buf, idx + 1u64)
+        }
+    }
+}
+
+machine mark_affected_blocks_step(
+    use_blocks: @[u64],
+    count: u64,
+    affected: @mutable [bool],
+    idx: u64
+)
+    terminates?
+{
+    match idx < count && idx < use_blocks.length {
+        false -> {
+        },
+        true -> {
+            let blk: u64 = use_blocks[idx];
+            match blk < affected.length {
+                true -> {
+                    affected[blk] = true;
+                },
+                false -> {
+                }
+            };
+            mark_affected_blocks_step(use_blocks, count, affected, idx + 1u64)
+        }
+    }
+}
+
+machine admit_batch_list_step(
+    vregs: @[|adm|::VirtualRegInfo],
+    candidates: @[u64],
+    is_headroom: bool,
+    max_headroom: u64,
+    insts: @[|adm|::SelectedInstInfo],
+    operands: @[|adm|::SelectedOperandInfo],
+    term_starts: @[u64],
+    term_lens: @[u64],
+    term_operands: @[|adm|::SelectedOperandInfo],
+    succ_bindings: @[|adm|::SuccessorBindingInfo],
+    accesses: @[|adm|::MemoryAccessInfo],
+    inst_offsets: @[u64],
+    inst_accesses: @[u64],
+    op_write_indices: @[u64],
+    meta: |adm|::BatchAdmitMeta,
+    row: |adm|::InstConstraintInfo,
+    arch: u64,
+    block_count: u64,
+    dom_matrix: @[bool],
+    by_reg_slot: @mutable [u64],
+    by_reg_admitted: @mutable [bool],
+    admitted_initializers: @mutable [u64],
+    affected_blocks: @mutable [bool],
+    scratch_use_blocks: @mutable [u64],
+    idx: u64,
+    st: BatchAdmitState
+) -> BatchAdmitState
+    terminates?
+{
+    let keep_going: bool = idx < candidates.length && (!is_headroom || st.headroom < max_headroom);
+    match keep_going {
+        false -> st,
+        true -> {
+            let vid: u64 = candidates[idx];
+            let can_try: bool = vid < vregs.length && vid < by_reg_admitted.length && vid < by_reg_slot.length;
+            let next_st: BatchAdmitState = match can_try {
+                false -> st,
+                true ->
+                    match by_reg_admitted[vid] {
+                        true -> st,
+                        false -> {
+                            let res: |adm|::AdmissionResult = |adm|::admit_candidate(
+                                vregs[vid],
+                                insts,
+                                operands,
+                                term_starts,
+                                term_lens,
+                                term_operands,
+                                succ_bindings,
+                                accesses,
+                                inst_offsets,
+                                inst_accesses,
+                                op_write_indices,
+                                meta,
+                                row,
+                                arch,
+                                block_count,
+                                dom_matrix,
+                                true,
+                                scratch_use_blocks
+                            );
+                            match res.status == |adm|::REMAT_OK {
+                                false -> st,
+                                true -> {
+                                    by_reg_admitted[vid] = true;
+                                    by_reg_slot[vid] = st.total;
+                                    match st.total < admitted_initializers.length {
+                                        true -> {
+                                            admitted_initializers[st.total] = res.initializer_inst;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    mark_affected_blocks_step(scratch_use_blocks, res.use_block_count, affected_blocks, 0u64);
+                                    BatchAdmitState {
+                                        primary: match is_headroom {
+                                            true -> st.primary,
+                                            false -> |adm|::sat_add_u64(st.primary, 1u64)
+                                        },
+                                        headroom: match is_headroom {
+                                            true -> |adm|::sat_add_u64(st.headroom, 1u64),
+                                            false -> st.headroom
+                                        },
+                                        total: |adm|::sat_add_u64(st.total, 1u64),
+                                        uses: |adm|::sat_add_u64(st.uses, res.use_count),
+                                        any_clobbers: st.any_clobbers || res.clobbers_live_units
+                                    }
+                                }
+                            }
+                        }
+                    }
+            };
+            admit_batch_list_step(
+                vregs,
+                candidates,
+                is_headroom,
+                max_headroom,
+                insts,
+                operands,
+                term_starts,
+                term_lens,
+                term_operands,
+                succ_bindings,
+                accesses,
+                inst_offsets,
+                inst_accesses,
+                op_write_indices,
+                meta,
+                row,
+                arch,
+                block_count,
+                dom_matrix,
+                by_reg_slot,
+                by_reg_admitted,
+                admitted_initializers,
+                affected_blocks,
+                scratch_use_blocks,
+                idx + 1u64,
+                next_st
+            )
+        }
+    }
+}
+
+machine rewrite_batch_ops_step(
+    inst: |adm|::SelectedInstInfo,
+    operands: @mutable [|adm|::SelectedOperandInfo],
+    by_reg_slot: @[u64],
+    by_reg_admitted: @[bool],
+    admitted_initializers: @[u64],
+    out_copies: @mutable [EmittedCopy],
+    offset: u64,
+    st: BatchRewriteState
+) -> BatchRewriteState
+    terminates?
+{
+    match offset < inst.operand_len {
+        false -> st,
+        true -> {
+            let oidx: u64 = |adm|::sat_add_u64(inst.operand_start, offset);
+            match oidx < operands.length {
+                false -> st,
+                true -> {
+                    let op: |adm|::SelectedOperandInfo = operands[oidx];
+                    let next_st: BatchRewriteState = match op.access == |adm|::ACCESS_USE && op.vreg < by_reg_admitted.length && op.vreg < by_reg_slot.length
+                            && by_reg_admitted[op.vreg] {
+                        false -> st,
+                        true -> {
+                            let slot: u64 = by_reg_slot[op.vreg];
+                            let is_init: bool = slot < admitted_initializers.length && admitted_initializers[slot] == inst.id;
+                            match is_init {
+                                true ->
+                                    BatchRewriteState {
+                                        emitted: st.emitted,
+                                        skipped_inits: |adm|::sat_add_u64(st.skipped_inits, 1u64),
+                                        next_inst: st.next_inst,
+                                        next_reg: st.next_reg
+                                    },
+                                false -> {
+                                    let copy_inst: u64 = st.next_inst;
+                                    let copy_reg: u64 = st.next_reg;
+                                    match st.emitted < out_copies.length {
+                                        true -> {
+                                            out_copies[st.emitted] = EmittedCopy {
+                                                block_index: inst.block_index,
+                                                before_inst_id: inst.id,
+                                                is_end_of_block: false,
+                                                new_inst_id: copy_inst,
+                                                new_vreg_id: copy_reg,
+                                                source_vreg_id: op.vreg
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    operands[oidx].vreg = copy_reg;
+                                    BatchRewriteState {
+                                        emitted: |adm|::sat_add_u64(st.emitted, 1u64),
+                                        skipped_inits: st.skipped_inits,
+                                        next_inst: |adm|::sat_add_u64(copy_inst, 1u64),
+                                        next_reg: |adm|::sat_add_u64(copy_reg, 1u64)
+                                    }
+                                }
+                            }
+                        }
+                    };
+                    rewrite_batch_ops_step(inst, operands, by_reg_slot, by_reg_admitted, admitted_initializers, out_copies, offset + 1u64, next_st)
+                }
+            }
+        }
+    }
+}
+
+machine rewrite_batch_insts_step(
+    insts: @[|adm|::SelectedInstInfo],
+    operands: @mutable [|adm|::SelectedOperandInfo],
+    by_reg_slot: @[u64],
+    by_reg_admitted: @[bool],
+    admitted_initializers: @[u64],
+    affected_blocks: @[bool],
+    out_copies: @mutable [EmittedCopy],
+    idx: u64,
+    st: BatchRewriteState
+) -> BatchRewriteState
+    terminates?
+{
+    match idx < insts.length {
+        false -> st,
+        true -> {
+            let inst: |adm|::SelectedInstInfo = insts[idx];
+            let active: bool = inst.block_index < affected_blocks.length && affected_blocks[inst.block_index];
+            let next_st: BatchRewriteState = match active {
+                true -> rewrite_batch_ops_step(inst, operands, by_reg_slot, by_reg_admitted, admitted_initializers, out_copies, 0u64, st),
+                false -> st
+            };
+            rewrite_batch_insts_step(insts, operands, by_reg_slot, by_reg_admitted, admitted_initializers, affected_blocks, out_copies, idx + 1u64, next_st)
+        }
+    }
+}
+
+public machine rematerialize_local_batch_with_headroom(
+    vregs: @[|adm|::VirtualRegInfo],
+    primary_candidates: @[u64],
+    headroom_candidates: @[u64],
+    max_headroom: u64,
+    insts: @[|adm|::SelectedInstInfo],
+    operands: @mutable [|adm|::SelectedOperandInfo],
+    term_starts: @[u64],
+    term_lens: @[u64],
+    term_operands: @[|adm|::SelectedOperandInfo],
+    succ_bindings: @[|adm|::SuccessorBindingInfo],
+    accesses: @[|adm|::MemoryAccessInfo],
+    inst_offsets: @[u64],
+    inst_accesses: @[u64],
+    op_write_indices: @[u64],
+    meta: |adm|::BatchAdmitMeta,
+    row: |adm|::InstConstraintInfo,
+    arch: u64,
+    block_count: u64,
+    dom_matrix: @[bool],
+    live_units_preserved: bool,
+    by_reg_slot: @mutable [u64],
+    by_reg_admitted: @mutable [bool],
+    admitted_initializers: @mutable [u64],
+    affected_blocks: @mutable [bool],
+    scratch_use_blocks: @mutable [u64],
+    out_copies: @mutable [EmittedCopy]
+) -> BatchRewriteSummary
+    terminates?
+{
+    clear_bools_step(by_reg_admitted, 0u64);
+    clear_bools_step(affected_blocks, 0u64);
+
+    let after_primary: BatchAdmitState = admit_batch_list_step(
+        vregs,
+        primary_candidates,
+        false,
+        0u64,
+        insts,
+        operands,
+        term_starts,
+        term_lens,
+        term_operands,
+        succ_bindings,
+        accesses,
+        inst_offsets,
+        inst_accesses,
+        op_write_indices,
+        meta,
+        row,
+        arch,
+        block_count,
+        dom_matrix,
+        by_reg_slot,
+        by_reg_admitted,
+        admitted_initializers,
+        affected_blocks,
+        scratch_use_blocks,
+        0u64,
+        BatchAdmitState {
+            primary: 0u64,
+            headroom: 0u64,
+            total: 0u64,
+            uses: 0u64,
+            any_clobbers: false
+        }
+    );
+    match after_primary.primary < 2u64 {
+        true ->
+            BatchRewriteSummary {
+                applied: false,
+                admitted_primary: after_primary.primary,
+                admitted_headroom: 0u64,
+                total_admitted: after_primary.total,
+                total_uses: after_primary.uses,
+                checked_live_units: false,
+                emitted_copies: 0u64,
+                skipped_initializers: 0u64,
+                next_instruction: meta.first_instruction,
+                next_register: meta.first_register
+            },
+        false -> {
+            let after_headroom: BatchAdmitState = match max_headroom > 0u64 {
+                true ->
+                    admit_batch_list_step(
+                        vregs,
+                        headroom_candidates,
+                        true,
+                        max_headroom,
+                        insts,
+                        operands,
+                        term_starts,
+                        term_lens,
+                        term_operands,
+                        succ_bindings,
+                        accesses,
+                        inst_offsets,
+                        inst_accesses,
+                        op_write_indices,
+                        meta,
+                        row,
+                        arch,
+                        block_count,
+                        dom_matrix,
+                        by_reg_slot,
+                        by_reg_admitted,
+                        admitted_initializers,
+                        affected_blocks,
+                        scratch_use_blocks,
+                        0u64,
+                        after_primary
+                    ),
+                false -> after_primary
+            };
+            let steps: u64 = |adm|::sat_add_u64(
+                |adm|::sat_add_u64(meta.base_scan, |adm|::sat_add_u64(after_headroom.uses, after_headroom.uses)),
+                |adm|::sat_add_u64(block_count, block_count)
+            );
+            match steps > meta.budget_limit || (after_headroom.any_clobbers && !live_units_preserved) {
+                true ->
+                    BatchRewriteSummary {
+                        applied: false,
+                        admitted_primary: after_headroom.primary,
+                        admitted_headroom: after_headroom.headroom,
+                        total_admitted: after_headroom.total,
+                        total_uses: after_headroom.uses,
+                        checked_live_units: after_headroom.any_clobbers && steps <= meta.budget_limit,
+                        emitted_copies: 0u64,
+                        skipped_initializers: 0u64,
+                        next_instruction: meta.first_instruction,
+                        next_register: meta.first_register
+                    },
+                false -> {
+                    let rw_st: BatchRewriteState = rewrite_batch_insts_step(
+                        insts,
+                        operands,
+                        by_reg_slot,
+                        by_reg_admitted,
+                        admitted_initializers,
+                        affected_blocks,
+                        out_copies,
+                        0u64,
+                        BatchRewriteState {
+                            emitted: 0u64,
+                            skipped_inits: 0u64,
+                            next_inst: meta.first_instruction,
+                            next_reg: meta.first_register
+                        }
+                    );
+                    BatchRewriteSummary {
+                        applied: true,
+                        admitted_primary: after_headroom.primary,
+                        admitted_headroom: after_headroom.headroom,
+                        total_admitted: after_headroom.total,
+                        total_uses: after_headroom.uses,
+                        checked_live_units: after_headroom.any_clobbers,
+                        emitted_copies: rw_st.emitted,
+                        skipped_initializers: rw_st.skipped_inits,
+                        next_instruction: rw_st.next_inst,
+                        next_register: rw_st.next_reg
+                    }
+                }
+            }
+        }
+    }
+}
