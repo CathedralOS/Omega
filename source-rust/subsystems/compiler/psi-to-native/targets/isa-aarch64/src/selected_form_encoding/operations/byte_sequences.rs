@@ -148,14 +148,14 @@ fn scan_layout(
     out
 }
 
-fn encode_codec_word(step: CodecStep, pos: usize) -> Result<u32, Error> {
-    let rel = |target: usize, bits: u32| -> Result<u32, Error> {
-        let d = target as i64 - pos as i64;
+fn encode_codec_word(step: CodecStep, instruction_word_index: usize) -> Result<u32, Error> {
+    let branch_displacement = |target: usize, bits: u32| -> Result<u32, Error> {
+        let displacement_words = target as i64 - instruction_word_index as i64;
         let bound = 1_i64 << (bits - 1);
-        if !(-bound..bound).contains(&d) {
+        if !(-bound..bound).contains(&displacement_words) {
             return Err(Error::MalformedEncoding);
         }
-        Ok((d as u32) & ((1 << bits) - 1))
+        Ok((displacement_words as u32) & ((1 << bits) - 1))
     };
     Ok(match step {
         CodecStep::Zero(rd) => enc::movz(rd, 0, 0),
@@ -170,10 +170,14 @@ fn encode_codec_word(step: CodecStep, pos: usize) -> Result<u32, Error> {
         CodecStep::ShiftRight8(r) => enc::ubfm(true, r, r, 8, 63),
         CodecStep::Or(rd, rm) => enc::rrr(0xaa00_0000, rd, rd, rm),
         CodecStep::Compare(rn, rm) => enc::cmp_reg(rn, rm),
-        CodecStep::TestSigned(rt, t) => 0x3640_0000 | (rel(t, 14)? << 5) | u32::from(rt),
-        CodecStep::ZeroBranch(rt, t) => 0xb400_0000 | (rel(t, 19)? << 5) | u32::from(rt),
-        CodecStep::LessBranch(t) => 0x5400_0003 | (rel(t, 19)? << 5),
-        CodecStep::Branch(t) => 0x1400_0000 | rel(t, 26)?,
+        CodecStep::TestSigned(rt, t) => {
+            0x3640_0000 | (branch_displacement(t, 14)? << 5) | u32::from(rt)
+        }
+        CodecStep::ZeroBranch(rt, t) => {
+            0xb400_0000 | (branch_displacement(t, 19)? << 5) | u32::from(rt)
+        }
+        CodecStep::LessBranch(t) => 0x5400_0003 | (branch_displacement(t, 19)? << 5),
+        CodecStep::Branch(t) => 0x1400_0000 | branch_displacement(t, 26)?,
     })
 }
 
@@ -421,8 +425,8 @@ pub(in crate::selected_form_encoding) fn try_encode(
                     enc::ldst_imm(0x3940_0000, result, address, 0), // 15: ldrb w(result), [address]
                     enc::b(1 + slow_len),         // 16: -> done (17 + slow_len)
                 ]);
-                for (pos, step) in slow_steps.into_iter().enumerate() {
-                    match encode_codec_word(step, pos) {
+                for (instruction_word_index, step) in slow_steps.into_iter().enumerate() {
+                    match encode_codec_word(step, instruction_word_index) {
                         Ok(w) => words.push(w),
                         Err(e) => return Some(Err(e)),
                     }
@@ -454,8 +458,8 @@ pub(in crate::selected_form_encoding) fn try_encode(
                     enc::ldst_imm(0x3900_0000, value, address, 0), // 15: strb w(value), [address]
                     enc::b(1 + slow_len),                          // 16: -> done
                 ]);
-                for (pos, step) in slow_steps.into_iter().enumerate() {
-                    match encode_codec_word(step, pos) {
+                for (instruction_word_index, step) in slow_steps.into_iter().enumerate() {
+                    match encode_codec_word(step, instruction_word_index) {
                         Ok(w) => words.push(w),
                         Err(e) => return Some(Err(e)),
                     }
