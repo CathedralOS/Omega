@@ -157,6 +157,7 @@ public data PkgDirQueue {
 
 public data BuildUseMap {
     count: u64;
+    resolved_pkg: [u16; 16];
     pkg_s: [u64; 16];
     pkg_l: [u64; 16];
     alias_s: [u64; 16];
