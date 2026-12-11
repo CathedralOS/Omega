@@ -142,9 +142,16 @@ fn shared_product_survives_a_single_output_and_independent_shift_folding() {
     let model = TargetCostModel::for_architecture(Architecture::Aarch64);
     for (shifts, join, expected) in [(0, true, (6, 5, 4)), (2, false, (7, 4, 5))] {
         let (graph, roots) = example(NativeTarget::macos_arm64(), 2, shifts, join);
+        let tree = DpExtraction::solve(&graph, &model);
+        let (tree_work, tree_depth, tree_count) = score(&graph, &model, &roots, &tree);
         let plan = DpExtraction::solve_roots(&graph, &model, &roots);
         assert_eq!(optimum(&graph, &model, &roots), expected.0);
         assert_eq!(score(&graph, &model, &roots, &plan), expected);
+        // Sharing wins on work here, but costs a node and a dependency.
+        // A lower work score alone cannot establish a speedup.
+        assert_eq!(tree_work, expected.0 + 1);
+        assert_eq!(tree_depth + 1, expected.1);
+        assert_eq!(tree_count + 1, expected.2);
     }
 }
 
@@ -154,6 +161,8 @@ fn compare_small_rewritten_graphs_to_exhaustive_selection() {
     for target in [NativeTarget::macos_arm64(), NativeTarget::linux_x64()] {
         let model = TargetCostModel::for_architecture(target.architecture);
         let mut cases = 0;
+        let mut tree_misses = 0;
+        let mut tree_gap = 0;
         let mut misses = 0;
         let mut gap = 0;
         for products in 0..=3 {
@@ -164,9 +173,14 @@ fn compare_small_rewritten_graphs_to_exhaustive_selection() {
                     }
                     let (graph, roots) = example(target, products, shifts, join);
                     let best = optimum(&graph, &model, &roots);
+                    let tree = DpExtraction::solve(&graph, &model);
+                    let tree_work = score(&graph, &model, &roots, &tree).0;
                     let plan = DpExtraction::solve_roots(&graph, &model, &roots);
                     let actual = score(&graph, &model, &roots, &plan).0;
                     assert!(actual >= best);
+                    assert!(tree_work >= best);
+                    tree_misses += usize::from(tree_work > best);
+                    tree_gap += tree_work - best;
                     cases += 1;
                     misses += usize::from(actual > best);
                     gap += actual - best;
@@ -177,7 +191,7 @@ fn compare_small_rewritten_graphs_to_exhaustive_selection() {
             }
         }
         eprintln!(
-            "{:?}: {cases} examples, {misses} misses, total excess {gap}",
+            "{:?}: {cases} examples, tree misses {tree_misses}, excess {tree_gap}, sharing misses {misses}, excess {gap}",
             target.architecture
         );
         assert_eq!(cases, 28);

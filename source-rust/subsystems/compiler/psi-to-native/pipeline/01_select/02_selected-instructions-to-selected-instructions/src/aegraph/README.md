@@ -62,6 +62,14 @@ left ^ right
 
 Disassembly changed from two `madd` instructions to one `mul` and two `add` instructions. Including the bias calculations, the score fell from 11 to 10 and the body grew by four bytes. LLVM 19.1 `llvm-mca` estimated block reciprocal throughput of 3.0 → 5.0 cycles on Apple M4 and 2.0 → 1.2 on Neoverse V2. These are opposing model predictions. Arm hardware timing remains open.
 
+### Isolating the second pass
+
+The historical baseline above already handled some multi-output sharing. A separate [paired test](dag_tests.rs) compares the tree-only pass with the production choice on the same saturated graphs. The exhaustive reference is independent of both. With the tables at `44d20d6b356e8`, tree DP missed the minimum summed work on 16 of 28 Arm graphs by a total of 32 latency units. The production choice matched all 28 minima. On x64 both matched all 28. The 16 misses and the historical 12 answer different questions.
+
+For the Arm diamond, the tree plan has three instructions and a longest chain of four latency units. Sharing leads to four instructions and a chain of five. It reduces total work from seven to six. The mixed shift and multiply case also saves one work unit while adding an instruction and one unit of depth. The speed of either machine sequence depends on the target.
+
+The larger [application study](region_measurements.md) checked 1,177,853 graphs against the latency reference without a miss. Of the 264 outside its bounds, 159 had no alternatives, leaving 105 with untested choices. Visits are neither unique graphs nor execution counts. These figures do not certify optimality for spills, scheduling, target throughput or final code.
+
 ## Windows runtime check
 
 On this i9-12900K, all five Omega kernel executables had identical SHA-256 hashes across the two release builds. All five passed the native/Psi comparison on each run. The elapsed times reflect run-to-run variation. The optional Rust lexer comparator also passed and does not use the selector.
@@ -80,6 +88,10 @@ These are three-run `runtime/v1` measurements with the compiler sources held at 
 
 The [region boundary study](region_measurements.md) measures where consumers fall outside the graph in Squalr, Prism and the compiler. It includes a cost-only replay and paired benchmarks for the patterns observed there.
 
+## Comparing generated programs
+
+For the three-way comparison I used a single release driver with temporary controls. The off case returned `false` at the entry to `optimize_function_aegraph`. The tree case used `DpExtraction::solve` in place of `solve_roots`, retaining saturation, one emission per reachable class and all legality checks. The production case used the normal choice. I counted strict improvements over the tree in the `forest_score` comparison. The temporary switches are absent from production builds. To repeat with separate drivers make these two substitutions independently, build each with `mbx build --release -p omega`, and give each build a fresh output directory. Compare hashes and executable sections with `llvm-readobj --sections`. Use the [application inputs](region_measurements.md#repeat-the-comparison) and `tools/bench/runtime/{aggregate_memory,call_heavy,numerical,simd,omega_lexer}/build.omg`.
+
 ## Limits of the search
 
 The current extractor compares summed latency plus a register penalty, then latency and reciprocal throughput. Emission separately checks legality and output copies, then compares latency, instruction count and peak live values. A lowering of the first score need not pass the second check. If larger workloads expose losses, rank all legal schedules together including copies and measure the effect on spills. Compare independent materialization choices to that same objective before investing in broader search. A [NOLTIS-style](https://llvm.org/pubs/2008-CGO-DagISel.pdf) decision would need to track which operations fused instructions cover. The current throughput tie-breaker does not force a cut in the graph.
@@ -97,4 +109,4 @@ mbx build --release -p omega
 mbx xtask bench runtime --runs 3
 ```
 
-The first command repeats the synthetic comparison. For a baseline run, use the same test file with the baseline extractor. The runtime command measures emitted programs. It excludes the temporary graph tracer. To inspect the Arm case, substitute the example body in a scratch copy of `run_numerical` from the numerical kernel, compile for `macos_arm64`, and inspect the function with `llvm-objdump -d`. For the static comparison, pass just its instructions before `ret` to `llvm-mca -mtriple=arm64-apple-darwin -mcpu=apple-m4 -iterations=100` and repeat with `-mcpu=neoverse-v2`.
+The first command prints both tree-only and sharing-aware results for the same synthetic inputs. Add `--features dag-profile` before `--lib` to see a `DAG choice` line whenever the second pass changes a reachable node. The row reports work, node counts and estimated peak liveness before emission. The runtime command measures emitted programs. It excludes the temporary graph tracer. To inspect the Arm case, substitute the example body in a scratch copy of `run_numerical` from the numerical kernel, compile for `macos_arm64`, and inspect the function with `llvm-objdump -d`. For the static comparison, pass just its instructions before `ret` to `llvm-mca -mtriple=arm64-apple-darwin -mcpu=apple-m4 -iterations=100` and repeat with `-mcpu=neoverse-v2`.

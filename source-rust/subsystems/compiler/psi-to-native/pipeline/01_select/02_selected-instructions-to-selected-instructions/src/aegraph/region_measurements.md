@@ -115,6 +115,7 @@ Group rows beginning with `DAG ` by their second field. Every row counts a compi
 | `block` | Body instructions, eligible instructions, regions, regions rewritten. Excludes empty blocks, terminators and settlement blocks. |
 | `settlement` | Body length of a block skipped for boundary settlements. |
 | `graph` | Region length, classes, outputs, classes with alternatives, shared internal results, peak live, longest chain, selected work, minimum work or −1 when outside the oracle bounds. Regions with no live output skip extraction. |
+| `choice` | A different reachable node was chosen by the second pass. Pairs of tree and chosen values for summed work, scheduled internal nodes and estimated peak live registers. Excludes output copies and runs before the legality and emission checks. |
 | `edge` | Category (0 within a region, 1 across regions, 2 to an excluded instruction), producer, consumer, first separator or `-`. Count each producer once per consuming instruction in the same block. |
 | `fanout` | Producer kind and distinct consumer counts in categories 0, 1 and 2, for producers used by at least two instructions. |
 | `excluded` | First matching diagnostic category and instruction kind. The categories summarize properties of excluded instructions. |
@@ -186,6 +187,27 @@ On an i9-12900K, I discarded an initial run that overlapped builds. One identica
 Squalr ran all six defaults. Prism used the `prism_v1` 1080p image and ten-second 48 kHz stereo inputs with `png_enc 10`, `png_dec 20`, `webp_dec 5`, `jpeg_dec 10` and `flac_enc 10`. Decoding the encoded PNG and FLAC with FFmpeg reproduced the originals. PNG and WebP decodes matched the raw input.
 
 For the compiler, sort the `build.omg` paths under `samples/programs/{algorithms,arithmetic,basics}`, excluding paths containing `invalid` or `negative`. Both compilers produced identical diagnostics on the 46 projects, accepting 28 and rejecting 18. Repeat the 28 accepted paths ten times per `batch-check` invocation. After one warmup per binary, alternate the order for 12 measurements per binary. These are process wall times including launch and the timeout wrapper. All 280 checks passed each time. This measures the generated compiler running checks. It excludes Rust compilation and a full compiler rebuild.
+
+### Which changes reached the measured code?
+
+The [lookback experiment](https://github.com/CathedralOS/Omega/pull/13298) counted the producer brought into view. For example, a `WrappingMultiplyI64` row can mean that the multiplication remains and its output copy disappears.
+
+```text
+local                  with lookback
+temp = a * b           word = load(p)
+word = load(p)         result = a * b
+result = temp
+```
+
+I repeated the two Windows Prism traces with `RAYON_NUM_THREADS=1` so that the rows from different blocks could not interleave. Both builds reproduced their respective SHA-256 hashes from the timing study. All 21 blocks with a multiply fold had a multiply feeding a copy across a load. Seven other folds named a copy and two involved a constant feeding a copy. On Arm, comparing the final Prism disassemblies found 21 places where a multiply and its neighboring load swapped order. All 21 multiplies remained. Eighteen pairs retained identical operands and three changed registers. The [following rewrites](../selected_rewrites/vector_promotion/vector_promotion.rs) also simplify multiplies, propagate copies and eliminate dead values before allocation. Assigning every lost saving to register allocation would require separate observations at those boundaries.
+
+For the x64 programs I compared the `llvm-objdump -d --no-show-raw-insn` instruction streams. I used CDB breakpoints on changed instructions in the saved before and after executables, with a control breakpoint at program entry. Debugger runs measure visits only. They contributed no timings.
+
+- Squalr's identical executables gave different times in every round. The size of that variation is specific to this run.
+- In Prism, removing padding left four sites with a change in instruction count. PNG encode and decode, WebP decode and FLAC encode reached none. JPEG decode reached the site saving one move and the site adding one move 11 times each, including setup. Both versions produced matching output hashes on all five inputs.
+- In the compiler, the mnemonic diff excluding padding marked 125 old and 129 new instructions. The 280 checks reached 24 old and 23 new sites. Counting hits on those instructions for one pass over the 28 accepted projects gave 4,966 and 4,893. The difference of 73 visits is a count for those sites only. Matching mnemonics can still use different operands, and a load, a move and a multiply have different costs.
+
+The static evidence and coverage give little reason to expect a measurable speedup on these inputs. The timings alone cannot resolve a sub-percent difference on this host.
 
 ### Repeat the comparison
 
