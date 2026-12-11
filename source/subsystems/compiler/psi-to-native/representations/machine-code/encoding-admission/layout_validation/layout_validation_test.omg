@@ -1,0 +1,133 @@
+use layout_validation.omg as lv;
+
+public trait LayoutValidationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_derive_block_order_fallthrough_and_jump_coalescing()
+    satisfies LayoutValidationTests::run
+    crashes? Trap
+{
+    // Entry block 10 conditionally branches to 30 (taken) and falls through to 20.
+    // Block 20 jumps to 40 (in-degree 1 -> coalesced right after 20).
+    // Block 30 returns, block 40 returns.
+    let nodes: [|lv|::BlockGraphNode; 4] = [
+        |lv|::BlockGraphNode {
+            block_id: 10u64,
+            term_kind: |lv|::TERM_CONDITIONAL,
+            taken_block_id: 30u64,
+            fallthrough_block_id: 20u64
+        },
+        |lv|::BlockGraphNode {
+            block_id: 30u64,
+            term_kind: |lv|::TERM_RETURN,
+            taken_block_id: 0u64,
+            fallthrough_block_id: 0u64
+        },
+        |lv|::BlockGraphNode {
+            block_id: 20u64,
+            term_kind: |lv|::TERM_JUMP,
+            taken_block_id: 40u64,
+            fallthrough_block_id: 0u64
+        },
+        |lv|::BlockGraphNode {
+            block_id: 40u64,
+            term_kind: |lv|::TERM_RETURN,
+            taken_block_id: 0u64,
+            fallthrough_block_id: 0u64
+        }
+    ];
+    mutable following: [u64; 4];
+    mutable preceding: [u64; 4];
+    mutable in_degree: [u64; 4];
+    mutable jump_target: [u64; 4];
+    mutable chain_head: [u64; 4];
+    mutable chain_tail: [u64; 4];
+    mutable visited: [u8; 4];
+    mutable out_order: [u64; 4];
+
+    let res: |lv|::OrderResult = |lv|::derive_block_order(
+        @nodes[..],
+        10u64,
+        |lv|::POLICY_MULTI_BLOCK_V1,
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable out_order[..]
+    );
+    assert_true(res.status == |lv|::STATUS_OK && res.count == 4u64);
+    assert_true(out_order[0u64] == 10u64);
+    assert_true(out_order[1u64] == 20u64);
+    assert_true(out_order[2u64] == 40u64);
+    assert_true(out_order[3u64] == 30u64);
+}
+
+public machine test_derive_order_rejects_invalid_shapes_and_checked_delta()
+    satisfies LayoutValidationTests::run
+    crashes? Trap
+{
+    // Fallthrough into entry block must fail closed
+    let bad_nodes: [|lv|::BlockGraphNode; 2] = [
+        |lv|::BlockGraphNode {
+            block_id: 1u64,
+            term_kind: |lv|::TERM_JUMP,
+            taken_block_id: 2u64,
+            fallthrough_block_id: 0u64
+        },
+        |lv|::BlockGraphNode {
+            block_id: 2u64,
+            term_kind: |lv|::TERM_CONDITIONAL,
+            taken_block_id: 2u64,
+            fallthrough_block_id: 1u64
+        }
+    ];
+    mutable following: [u64; 2];
+    mutable preceding: [u64; 2];
+    mutable in_degree: [u64; 2];
+    mutable jump_target: [u64; 2];
+    mutable chain_head: [u64; 2];
+    mutable chain_tail: [u64; 2];
+    mutable visited: [u8; 2];
+    mutable out_order: [u64; 2];
+
+    let bad: |lv|::OrderResult = |lv|::derive_block_order(
+        @bad_nodes[..],
+        1u64,
+        |lv|::POLICY_MULTI_BLOCK_V1,
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable out_order[..]
+    );
+    assert_true(bad.status == |lv|::ERR_UNSUPPORTED_SHAPE);
+
+    let d_pos: |lv|::DeltaResult = |lv|::checked_delta(40u64, 16u64);
+    assert_true(d_pos.ok && d_pos.value == 24i64);
+    let d_neg: |lv|::DeltaResult = |lv|::checked_delta(16u64, 40u64);
+    assert_true(d_neg.ok && d_neg.value == -24i64);
+    let d_ovf: |lv|::DeltaResult = |lv|::checked_delta(0xffffffffffffffffu64, 0u64);
+    assert_true(!d_ovf.ok);
+}
