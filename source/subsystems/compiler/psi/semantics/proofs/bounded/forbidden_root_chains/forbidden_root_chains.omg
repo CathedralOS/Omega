@@ -1,0 +1,305 @@
+// 1:1 port of `bounded_denotation/arithmetic/forbidden_root_chains.rs`:
+// Evidence length pre-checks, reverse divisor-chain solving with exact
+// divisibility refutation, forward dividend-chain evaluation, 3-way disjunct
+// tag encoding, and correlated forbidden-root branch classification.
+
+public const BIN_ADD: u64 = 0u64;
+public const BIN_SUB: u64 = 1u64;
+public const BIN_MUL: u64 = 2u64;
+
+public const SOLVE_NONE: u64 = 0u64;
+public const SOLVE_REFUTED: u64 = 1u64;
+public const SOLVE_ROOT: u64 = 2u64;
+
+public const VERDICT_REJECT: u64 = 0u64;
+public const VERDICT_SAFE_REFUTED_OR_OUTSIDE: u64 = 1u64;
+public const VERDICT_SAFE_DIVIDEND_ABOVE_MIN: u64 = 2u64;
+public const VERDICT_SAFE_CARRIER_CONTRADICTION: u64 = 3u64;
+
+public data SolveResult [copy] {
+    kind: u64;
+    root_val: i64;
+}
+
+public data EvalResult [copy] {
+    ok: bool;
+    value: i64;
+}
+
+public data Disjunct3Encoding [copy] {
+    outer_tag: u64;
+    has_inner_tag: bool;
+    inner_tag: u64;
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine count_evidence_loop(
+    has_literal: [bool; 8],
+    count: u64,
+    idx: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> acc,
+        false -> {
+            let add: u64 = select_u64(has_literal[idx], 2u64, 1u64) & 3u64;
+            count_evidence_loop(has_literal, count, idx + 1u64, (acc & 31u64) + add, rem - 1u64)
+        }
+    }
+}
+
+// 1:1 with `correlated_forbidden_roots_evidence` expected `ax_ev` count pre-check.
+public machine expected_branch_evidence_len(
+    has_literal: [bool; 8],
+    step_count: u64
+) -> u64 {
+    count_evidence_loop(has_literal, step_count, 0u64, 0u64, 8u64)
+}
+
+machine safe_add_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
+        true -> {
+            a + b
+        },
+        false -> 0i64
+    }
+}
+
+machine safe_sub_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -10000i64 && a <= 10000i64 && b >= -10000i64 && b <= 10000i64 {
+        true -> {
+            a - b
+        },
+        false -> 0i64
+    }
+}
+
+machine safe_mul_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -1000i64 && a <= 1000i64 && b >= -1000i64 && b <= 1000i64 {
+        true -> {
+            a * b
+        },
+        false -> 0i64
+    }
+}
+
+machine safe_div_i64(
+    a: i64,
+    b: i64
+) -> i64 {
+    transition a >= -10000i64 && a <= 10000i64 && b >= -1000i64 && b <= 1000i64 && b != 0i64 {
+        true -> {
+            a / b
+        },
+        false -> 0i64
+    }
+}
+
+// 1:1 with `solve_divisor` iterating reversed divisor steps from target value to root.
+machine solve_divisor_loop(
+    rev_ops: [u64; 8],
+    rev_lits: [i64; 8],
+    count: u64,
+    idx: u64,
+    val: i64,
+    rem: u64
+) -> SolveResult
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> SolveResult { kind: SOLVE_ROOT, root_val: val },
+        false -> {
+            let op: u64 = rev_ops[idx];
+            let lit: i64 = rev_lits[idx];
+            transition op == BIN_ADD {
+                true -> {
+                    transition val < -10000i64 || val > 10000i64 || lit < -10000i64 || lit > 10000i64 {
+                        true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
+                        false -> solve_divisor_loop(rev_ops, rev_lits, count, idx + 1u64, safe_sub_i64(val, lit), rem - 1u64)
+                    }
+                },
+                false -> {
+                    transition op == BIN_SUB {
+                        true -> {
+                            transition val < -10000i64 || val > 10000i64 || lit < -10000i64 || lit > 10000i64 {
+                                true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
+                                false -> solve_divisor_loop(rev_ops, rev_lits, count, idx + 1u64, safe_add_i64(val, lit), rem - 1u64)
+                            }
+                        },
+                        false -> {
+                            transition op == BIN_MUL {
+                                true -> {
+                                    transition lit == 0i64 || val < -10000i64 || val > 10000i64 || lit < -1000i64 || lit > 1000i64 {
+                                        true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
+                                        false -> {
+                                            let q: i64 = safe_div_i64(val, lit);
+                                            transition q < -1000i64 || q > 1000i64 {
+                                                true -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 },
+                                                false -> {
+                                                    let prod: i64 = safe_mul_i64(q, lit);
+                                                    transition prod != val {
+                                                        true -> SolveResult { kind: SOLVE_REFUTED, root_val: 0i64 },
+                                                        false -> solve_divisor_loop(rev_ops, rev_lits, count, idx + 1u64, q, rem - 1u64)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                },
+                                false -> SolveResult { kind: SOLVE_NONE, root_val: 0i64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine solve_divisor_chain(
+    rev_ops: [u64; 8],
+    rev_lits: [i64; 8],
+    count: u64,
+    target_val: i64
+) -> SolveResult {
+    solve_divisor_loop(rev_ops, rev_lits, count, 0u64, target_val, 8u64)
+}
+
+// 1:1 with `eval_dividend` evaluating forward dividend chain at root value.
+machine eval_dividend_loop(
+    ops: [u64; 8],
+    lits: [i64; 8],
+    count: u64,
+    idx: u64,
+    val: i64,
+    rem: u64
+) -> EvalResult
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> EvalResult { ok: true, value: val },
+        false -> {
+            let op: u64 = ops[idx];
+            let lit: i64 = lits[idx];
+            transition op == BIN_ADD {
+                true -> {
+                    transition val < -10000i64 || val > 10000i64 || lit < -10000i64 || lit > 10000i64 {
+                        true -> EvalResult { ok: false, value: 0i64 },
+                        false -> eval_dividend_loop(ops, lits, count, idx + 1u64, safe_add_i64(val, lit), rem - 1u64)
+                    }
+                },
+                false -> {
+                    transition op == BIN_SUB {
+                        true -> {
+                            transition val < -10000i64 || val > 10000i64 || lit < -10000i64 || lit > 10000i64 {
+                                true -> EvalResult { ok: false, value: 0i64 },
+                                false -> eval_dividend_loop(ops, lits, count, idx + 1u64, safe_sub_i64(val, lit), rem - 1u64)
+                            }
+                        },
+                        false -> {
+                            transition op == BIN_MUL {
+                                true -> {
+                                    transition val < -1000i64 || val > 1000i64 || lit < -1000i64 || lit > 1000i64 {
+                                        true -> EvalResult { ok: false, value: 0i64 },
+                                        false -> eval_dividend_loop(ops, lits, count, idx + 1u64, safe_mul_i64(val, lit), rem - 1u64)
+                                    }
+                                },
+                                false -> EvalResult { ok: false, value: 0i64 }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine eval_dividend_chain(
+    ops: [u64; 8],
+    lits: [i64; 8],
+    count: u64,
+    root_val: i64
+) -> EvalResult {
+    eval_dividend_loop(ops, lits, count, 0u64, root_val, 8u64)
+}
+
+// 1:1 with `disjunct_3` 3-way right-nested tagged sum encoding.
+public machine encode_disjunct_3(
+    disjunct_index: u64
+) -> Disjunct3Encoding {
+    transition disjunct_index == 0u64 {
+        true -> Disjunct3Encoding { outer_tag: 0u64, has_inner_tag: false, inner_tag: 0u64 },
+        false -> {
+            transition disjunct_index == 1u64 {
+                true -> Disjunct3Encoding { outer_tag: 1u64, has_inner_tag: true, inner_tag: 0u64 },
+                false -> Disjunct3Encoding { outer_tag: 1u64, has_inner_tag: true, inner_tag: 1u64 }
+            }
+        }
+    }
+}
+
+// 1:1 with `correlated_forbidden_roots_evidence` safety verdict for `divr = 0` and `divr = -1`.
+public machine classify_forbidden_root_branches(
+    zero_solve: SolveResult,
+    minus_one_solve: SolveResult,
+    lo: i64,
+    hi: i64,
+    carrier_min: i64,
+    carrier_max: i64,
+    dividend_at_m1_ok: bool,
+    dividend_at_m1: i64
+) -> u64 {
+    let zero_safe: bool = zero_solve.kind == SOLVE_REFUTED || (zero_solve.kind == SOLVE_ROOT && (zero_solve.root_val < lo || zero_solve.root_val > hi));
+    transition !zero_safe {
+        true -> VERDICT_REJECT,
+        false -> {
+            transition minus_one_solve.kind == SOLVE_REFUTED {
+                true -> VERDICT_SAFE_REFUTED_OR_OUTSIDE,
+                false -> {
+                    transition minus_one_solve.kind != SOLVE_ROOT {
+                        true -> VERDICT_REJECT,
+                        false -> {
+                            let q: i64 = minus_one_solve.root_val;
+                            transition q < lo || q > hi {
+                                true -> VERDICT_SAFE_REFUTED_OR_OUTSIDE,
+                                false -> {
+                                    transition !dividend_at_m1_ok || dividend_at_m1 == carrier_min {
+                                        true -> VERDICT_REJECT,
+                                        false -> {
+                                            transition dividend_at_m1 > carrier_min && dividend_at_m1 <= carrier_max {
+                                                true -> VERDICT_SAFE_DIVIDEND_ABOVE_MIN,
+                                                false -> VERDICT_SAFE_CARRIER_CONTRADICTION
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
