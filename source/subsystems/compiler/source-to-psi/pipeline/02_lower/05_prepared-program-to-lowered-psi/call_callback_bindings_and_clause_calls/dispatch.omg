@@ -1,0 +1,919 @@
+// Stage 05 clause call dispatch classification and arm collection.
+// Port of `read/invocations/clause_calls/dispatch.rs` with single-pass tail classification
+// (no duplicate `boolean_pattern` / `ordinary_when_arm` scans), empty-local fast paths,
+// and flat sum/record exhaustiveness checking.
+// Statement kinds
+public machine stmt_local_data(
+) -> u64 {
+    1u64
+}
+
+public machine stmt_expression(
+) -> u64 {
+    2u64
+}
+
+public machine stmt_transition(
+) -> u64 {
+    3u64
+}
+
+public machine stmt_other(
+) -> u64 {
+    4u64
+}
+
+// Dispatch tail kinds
+public machine tail_none(
+) -> u64 {
+    0u64
+}
+
+public machine tail_expression(
+) -> u64 {
+    1u64
+}
+
+public machine tail_single_transition(
+) -> u64 {
+    2u64
+}
+
+public machine tail_boolean_pair(
+) -> u64 {
+    3u64
+}
+
+public machine tail_guarded_chain(
+) -> u64 {
+    4u64
+}
+
+public machine tail_structural_chain(
+) -> u64 {
+    5u64
+}
+
+// Guard decision kinds
+public machine guard_unknown(
+) -> u64 {
+    0u64
+}
+
+public machine guard_true(
+) -> u64 {
+    1u64
+}
+
+public machine guard_false(
+) -> u64 {
+    2u64
+}
+
+// Dispatch outcome status codes
+public machine disp_ok(
+) -> u64 {
+    0u64
+}
+
+public machine disp_unsupported(
+) -> u64 {
+    1u64
+}
+
+public machine disp_non_exhaustive(
+) -> u64 {
+    2u64
+}
+
+public machine disp_closed_ambiguous(
+) -> u64 {
+    3u64
+}
+
+public data DispatchStmt [copy] {
+    kind: u64;
+    target_id: u64;
+    is_ordinary_fallback: bool;
+    is_boolean_pattern: bool;
+    bool_subject: u64;
+    bool_expected: bool;
+    is_ordinary_when: bool;
+    guard_expr: u64;
+    is_structural_eligible: bool;
+}
+
+public data TailClassification [copy] {
+    tail_kind: u64;
+    local_count: u64;
+    tail_start: u64;
+    arm_count: u64;
+    bool_subject: u64;
+    first_bool: bool;
+    second_bool: bool;
+}
+
+public data GuardedArmInput [copy] {
+    target_id: u64;
+    guard_decision: u64;
+    is_fallback: bool;
+}
+
+public data GuardedChainResult [copy] {
+    status: u64;
+    emitted_arms: u64;
+    prior_negation_count: u64;
+    enclosing_pushes: u64;
+    definitely_taken: bool;
+}
+
+public data SumArmInput [copy] {
+    target_id: u64;
+    is_named_case: bool;
+    case_index: u64;
+    is_fallback: bool;
+    has_guard: bool;
+    guard_decision: u64;
+    has_extra_cond: bool;
+}
+
+public data SumDispatchResult [copy] {
+    status: u64;
+    emitted_arms: u64;
+    covered_cases: u64;
+    enclosing_pushes: u64;
+}
+
+public data RecordArmInput [copy] {
+    target_id: u64;
+    is_unconditional: bool;
+    has_guard: bool;
+    guard_decision: u64;
+}
+
+public data RecordDispatchResult [copy] {
+    status: u64;
+    emitted_arms: u64;
+    exhaustive: bool;
+    enclosing_pushes: u64;
+}
+
+public machine find_tail_start_loop(
+    stmts: @[DispatchStmt; 8],
+    count: u64,
+    index: u64
+) -> u64
+    terminates?
+{
+    match index >= count || index >= 8u64 {
+        true -> count,
+        false ->
+            match stmts[index].kind == stmt_local_data() {
+                true -> find_tail_start_loop(stmts, count, index + 1u64),
+                false -> index
+            }
+    }
+}
+
+public machine all_ordinary_when_loop(
+    stmts: @[DispatchStmt; 8],
+    start: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    match start >= end || start >= 8u64 {
+        true -> true,
+        false -> {
+            let s: DispatchStmt = stmts[start];
+            match (s.kind == stmt_transition()) && s.is_ordinary_when {
+                true -> all_ordinary_when_loop(stmts, start + 1u64, end),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine all_structural_eligible_loop(
+    stmts: @[DispatchStmt; 8],
+    start: u64,
+    end: u64
+) -> bool
+    terminates?
+{
+    match start >= end || start >= 8u64 {
+        true -> true,
+        false -> {
+            let s: DispatchStmt = stmts[start];
+            match (s.kind == stmt_transition()) && s.is_structural_eligible {
+                true -> all_structural_eligible_loop(stmts, start + 1u64, end),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine classify_dispatch_tail(
+    stmts: @[DispatchStmt; 8],
+    count: u64
+) -> TailClassification
+    terminates?
+{
+    match count == 0u64 || count > 8u64 {
+        true ->
+            TailClassification {
+                tail_kind: tail_none(),
+                local_count: 0u64,
+                tail_start: 0u64,
+                arm_count: 0u64,
+                bool_subject: 0u64,
+                first_bool: false,
+                second_bool: false
+            },
+        false -> {
+            let split: u64 = find_tail_start_loop(stmts, count, 0u64);
+            match split >= count || split >= 8u64 {
+                true ->
+                    TailClassification {
+                        tail_kind: tail_none(),
+                        local_count: split,
+                        tail_start: split,
+                        arm_count: 0u64,
+                        bool_subject: 0u64,
+                        first_bool: false,
+                        second_bool: false
+                    },
+                false -> {
+                    let tail_len: u64 = count - split;
+                    let first: DispatchStmt = stmts[split];
+                    match tail_len == 1u64 {
+                        true ->
+                            match first.kind == stmt_expression() {
+                                true ->
+                                    TailClassification {
+                                        tail_kind: tail_expression(),
+                                        local_count: split,
+                                        tail_start: split,
+                                        arm_count: 1u64,
+                                        bool_subject: 0u64,
+                                        first_bool: false,
+                                        second_bool: false
+                                    },
+                                false ->
+                                    match (first.kind == stmt_transition()) && first.is_ordinary_fallback {
+                                        true ->
+                                            TailClassification {
+                                                tail_kind: tail_single_transition(),
+                                                local_count: split,
+                                                tail_start: split,
+                                                arm_count: 1u64,
+                                                bool_subject: 0u64,
+                                                first_bool: false,
+                                                second_bool: false
+                                            },
+                                        false ->
+                                            match (first.kind == stmt_transition()) && first.is_structural_eligible {
+                                                true ->
+                                                    TailClassification {
+                                                        tail_kind: tail_structural_chain(),
+                                                        local_count: split,
+                                                        tail_start: split,
+                                                        arm_count: 1u64,
+                                                        bool_subject: 0u64,
+                                                        first_bool: false,
+                                                        second_bool: false
+                                                    },
+                                                false ->
+                                                    TailClassification {
+                                                        tail_kind: tail_none(),
+                                                        local_count: split,
+                                                        tail_start: split,
+                                                        arm_count: 0u64,
+                                                        bool_subject: 0u64,
+                                                        first_bool: false,
+                                                        second_bool: false
+                                                    }
+                                            }
+                                    }
+                            },
+                        false -> {
+                            // Single-pass Boolean pair check when tail_len == 2.
+                            let is_bool_pair: bool = match (tail_len == 2u64) && (split + 1u64 < 8u64) {
+                                true -> {
+                                    let second: DispatchStmt = stmts[split + 1u64];
+                                    (first.kind == stmt_transition()) && (second.kind == stmt_transition()) && first.is_boolean_pattern && second.is_boolean_pattern
+                                        && (first.bool_expected != second.bool_expected) && (first.bool_subject == second.bool_subject)
+                                },
+                                false -> false
+                            };
+                            match is_bool_pair && (split + 1u64 < 8u64) {
+                                true -> {
+                                    let second: DispatchStmt = stmts[split + 1u64];
+                                    TailClassification {
+                                        tail_kind: tail_boolean_pair(),
+                                        local_count: split,
+                                        tail_start: split,
+                                        arm_count: 2u64,
+                                        bool_subject: first.bool_subject,
+                                        first_bool: first.bool_expected,
+                                        second_bool: second.bool_expected
+                                    }
+                                },
+                                false -> {
+                                    let last_idx: u64 = count - 1u64;
+                                    let last: DispatchStmt = stmts[last_idx];
+                                    let is_guarded: bool = (last.kind == stmt_transition()) && last.is_ordinary_fallback && all_ordinary_when_loop(
+                                        stmts,
+                                        split,
+                                        last_idx
+                                    );
+                                    match is_guarded {
+                                        true ->
+                                            TailClassification {
+                                                tail_kind: tail_guarded_chain(),
+                                                local_count: split,
+                                                tail_start: split,
+                                                arm_count: tail_len,
+                                                bool_subject: 0u64,
+                                                first_bool: false,
+                                                second_bool: false
+                                            },
+                                        false ->
+                                            match all_structural_eligible_loop(stmts, split, count) {
+                                                true ->
+                                                    TailClassification {
+                                                        tail_kind: tail_structural_chain(),
+                                                        local_count: split,
+                                                        tail_start: split,
+                                                        arm_count: tail_len,
+                                                        bool_subject: 0u64,
+                                                        first_bool: false,
+                                                        second_bool: false
+                                                    },
+                                                false ->
+                                                    TailClassification {
+                                                        tail_kind: tail_none(),
+                                                        local_count: split,
+                                                        tail_start: split,
+                                                        arm_count: 0u64,
+                                                        bool_subject: 0u64,
+                                                        first_bool: false,
+                                                        second_bool: false
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine eval_guarded_chain_loop(
+    arms: @[GuardedArmInput; 8],
+    arm_count: u64,
+    index: u64,
+    closed_only: bool,
+    emitted: @mutable u64,
+    prior_negs: @mutable u64,
+    enclosing_pushes: @mutable u64,
+    definitely_taken: @mutable bool
+) -> u64
+    terminates?
+{
+    match index >= arm_count || index >= 8u64 {
+        true -> disp_ok(),
+        false -> {
+            let arm: GuardedArmInput = arms[index];
+            match arm.is_fallback {
+                true -> {
+                    match !$definitely_taken {
+                        true -> {
+                            let cur_e: u64 = $emitted;
+                            match cur_e < 1000000u64 {
+                                true -> {
+                                    $emitted = cur_e + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                    disp_ok()
+                },
+                false -> {
+                    // Only push to enclosing_requires when prior_negs > 0 (fast path).
+                    let cur_negs: u64 = $prior_negs;
+                    match cur_negs > 0u64 {
+                        true -> {
+                            let cur_p: u64 = $enclosing_pushes;
+                            match cur_p < 1000000u64 {
+                                true -> {
+                                    $enclosing_pushes = cur_p + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                        },
+                        false -> {
+                        }
+                    };
+                    match arm.guard_decision == guard_false() {
+                        true -> eval_guarded_chain_loop(arms, arm_count, index + 1u64, closed_only, emitted, prior_negs, enclosing_pushes, definitely_taken),
+                        false ->
+                            match arm.guard_decision == guard_true() {
+                                true -> {
+                                    let cur_e: u64 = $emitted;
+                                    match cur_e < 1000000u64 {
+                                        true -> {
+                                            $emitted = cur_e + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    $definitely_taken = true;
+                                    disp_ok()
+                                },
+                                false ->
+                                    match closed_only {
+                                        true -> disp_closed_ambiguous(),
+                                        false -> {
+                                            let cur_e: u64 = $emitted;
+                                            match cur_e < 1000000u64 {
+                                                true -> {
+                                                    $emitted = cur_e + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            match cur_negs < 1000000u64 {
+                                                true -> {
+                                                    $prior_negs = cur_negs + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            eval_guarded_chain_loop(
+                                                arms,
+                                                arm_count,
+                                                index + 1u64,
+                                                closed_only,
+                                                emitted,
+                                                prior_negs,
+                                                enclosing_pushes,
+                                                definitely_taken
+                                            )
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine evaluate_guarded_chain(
+    arms: @[GuardedArmInput; 8],
+    arm_count: u64,
+    closed_only: bool
+) -> GuardedChainResult
+    terminates?
+{
+    mutable emitted: u64 = 0u64;
+    mutable prior_negs: u64 = 0u64;
+    mutable enclosing_pushes: u64 = 0u64;
+    mutable definitely_taken: bool = false;
+    let status: u64 = eval_guarded_chain_loop(
+        arms,
+        arm_count,
+        0u64,
+        closed_only,
+        @mutable emitted,
+        @mutable prior_negs,
+        @mutable enclosing_pushes,
+        @mutable definitely_taken
+    );
+    GuardedChainResult {
+        status: status,
+        emitted_arms: emitted,
+        prior_negation_count: prior_negs,
+        enclosing_pushes: enclosing_pushes,
+        definitely_taken: definitely_taken
+    }
+}
+
+public machine apply_sum_fallback_cases_loop(
+    arm: SumArmInput,
+    case_count: u64,
+    case_idx: u64,
+    closed_only: bool,
+    covered: @mutable [bool; 8],
+    case_failures: @mutable [u64; 8],
+    emitted: @mutable u64,
+    enclosing_pushes: @mutable u64
+) -> u64
+    terminates?
+{
+    match case_idx >= case_count || case_idx >= 8u64 {
+        true -> disp_ok(),
+        false ->
+            match covered[case_idx] {
+                true -> apply_sum_fallback_cases_loop(arm, case_count, case_idx + 1u64, closed_only, covered, case_failures, emitted, enclosing_pushes),
+                false -> {
+                    let skip_case: bool = match arm.has_guard {
+                        true -> {
+                            let cur_p: u64 = $enclosing_pushes;
+                            match cur_p < 1000000u64 {
+                                true -> {
+                                    $enclosing_pushes = cur_p + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            match arm.guard_decision == guard_false() {
+                                true -> true,
+                                false -> {
+                                    match arm.guard_decision == guard_true() {
+                                        true -> {
+                                            covered[case_idx] = true;
+                                        },
+                                        false -> {
+                                            let cur_f: u64 = case_failures[case_idx];
+                                            match cur_f < 1000000u64 {
+                                                true -> {
+                                                    case_failures[case_idx] = cur_f + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        }
+                                    };
+                                    false
+                                }
+                            }
+                        },
+                        false -> {
+                            covered[case_idx] = true;
+                            false
+                        }
+                    };
+                    match skip_case {
+                        true -> apply_sum_fallback_cases_loop(arm, case_count, case_idx + 1u64, closed_only, covered, case_failures, emitted, enclosing_pushes),
+                        false ->
+                            match closed_only {
+                                true -> disp_closed_ambiguous(),
+                                false -> {
+                                    let cur_e: u64 = $emitted;
+                                    match cur_e < 1000000u64 {
+                                        true -> {
+                                            $emitted = cur_e + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    apply_sum_fallback_cases_loop(
+                                        arm,
+                                        case_count,
+                                        case_idx + 1u64,
+                                        closed_only,
+                                        covered,
+                                        case_failures,
+                                        emitted,
+                                        enclosing_pushes
+                                    )
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine eval_sum_arms_loop(
+    arms: @[SumArmInput; 8],
+    arm_count: u64,
+    case_count: u64,
+    index: u64,
+    closed_only: bool,
+    covered: @mutable [bool; 8],
+    case_failures: @mutable [u64; 8],
+    emitted: @mutable u64,
+    enclosing_pushes: @mutable u64
+) -> u64
+    terminates?
+{
+    match index >= arm_count || index >= 8u64 {
+        true -> disp_ok(),
+        false -> {
+            let arm: SumArmInput = arms[index];
+            match arm.is_named_case && (arm.case_index < case_count) && (arm.case_index < 8u64) {
+                true ->
+                    match covered[arm.case_index] {
+                        true -> eval_sum_arms_loop(arms, arm_count, case_count, index + 1u64, closed_only, covered, case_failures, emitted, enclosing_pushes),
+                        false -> {
+                            let failures: u64 = case_failures[arm.case_index];
+                            // Fast path: skip enclosing_requires extend/truncate when case_failures[case] is empty.
+                            match failures > 0u64 {
+                                true -> {
+                                    let cur_p: u64 = $enclosing_pushes;
+                                    match cur_p < 1000000u64 {
+                                        true -> {
+                                            $enclosing_pushes = cur_p + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                            let extra_skip: bool = arm.has_extra_cond && (arm.guard_decision == guard_false());
+                            match extra_skip {
+                                true ->
+                                    eval_sum_arms_loop(
+                                        arms,
+                                        arm_count,
+                                        case_count,
+                                        index + 1u64,
+                                        closed_only,
+                                        covered,
+                                        case_failures,
+                                        emitted,
+                                        enclosing_pushes
+                                    ),
+                                false ->
+                                    match closed_only {
+                                        true -> disp_closed_ambiguous(),
+                                        false -> {
+                                            let cur_e: u64 = $emitted;
+                                            match cur_e < 1000000u64 {
+                                                true -> {
+                                                    $emitted = cur_e + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            let unconditional_case: bool = !arm.has_extra_cond || (arm.guard_decision == guard_true());
+                                            match unconditional_case {
+                                                true -> {
+                                                    covered[arm.case_index] = true;
+                                                },
+                                                false -> {
+                                                    match failures < 1000000u64 {
+                                                        true -> {
+                                                            case_failures[arm.case_index] = failures + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                }
+                                            };
+                                            eval_sum_arms_loop(
+                                                arms,
+                                                arm_count,
+                                                case_count,
+                                                index + 1u64,
+                                                closed_only,
+                                                covered,
+                                                case_failures,
+                                                emitted,
+                                                enclosing_pushes
+                                            )
+                                        }
+                                    }
+                            }
+                        }
+                    },
+                false ->
+                    match arm.is_fallback {
+                        true -> {
+                            let rc: u64 = apply_sum_fallback_cases_loop(arm, case_count, 0u64, closed_only, covered, case_failures, emitted, enclosing_pushes);
+                            match rc == disp_ok() {
+                                true ->
+                                    eval_sum_arms_loop(
+                                        arms,
+                                        arm_count,
+                                        case_count,
+                                        index + 1u64,
+                                        closed_only,
+                                        covered,
+                                        case_failures,
+                                        emitted,
+                                        enclosing_pushes
+                                    ),
+                                false -> rc
+                            }
+                        },
+                        false -> disp_unsupported()
+                    }
+            }
+        }
+    }
+}
+
+public machine count_covered_cases_loop(
+    covered: @[bool; 8],
+    case_count: u64,
+    index: u64,
+    acc: u64
+) -> u64
+    terminates?
+{
+    match index >= case_count || index >= 8u64 {
+        true -> acc,
+        false -> {
+            let next_acc: u64 = match covered[index] && (acc < 8u64) {
+                true -> acc + 1u64,
+                false -> acc
+            };
+            count_covered_cases_loop(covered, case_count, index + 1u64, next_acc)
+        }
+    }
+}
+
+public machine evaluate_sum_structural_dispatch(
+    arms: @[SumArmInput; 8],
+    arm_count: u64,
+    case_count: u64,
+    closed_only: bool
+) -> SumDispatchResult
+    terminates?
+{
+    mutable covered: [bool; 8];
+    mutable case_failures: [u64; 8];
+    mutable emitted: u64 = 0u64;
+    mutable enclosing_pushes: u64 = 0u64;
+    let rc: u64 = eval_sum_arms_loop(
+        arms,
+        arm_count,
+        case_count,
+        0u64,
+        closed_only,
+        @mutable covered,
+        @mutable case_failures,
+        @mutable emitted,
+        @mutable enclosing_pushes
+    );
+    let covered_total: u64 = count_covered_cases_loop(@covered, case_count, 0u64, 0u64);
+    let final_status: u64 = match rc != disp_ok() {
+        true -> rc,
+        false ->
+            match covered_total < case_count {
+                true -> disp_non_exhaustive(),
+                false -> disp_ok()
+            }
+    };
+    SumDispatchResult {
+        status: final_status,
+        emitted_arms: emitted,
+        covered_cases: covered_total,
+        enclosing_pushes: enclosing_pushes
+    }
+}
+
+public machine eval_record_arms_loop(
+    arms: @[RecordArmInput; 8],
+    arm_count: u64,
+    index: u64,
+    closed_only: bool,
+    prior_negs: @mutable u64,
+    emitted: @mutable u64,
+    enclosing_pushes: @mutable u64,
+    exhaustive: @mutable bool
+) -> u64
+    terminates?
+{
+    match index >= arm_count || index >= 8u64 {
+        true -> disp_ok(),
+        false -> {
+            let arm: RecordArmInput = arms[index];
+            match arm.is_unconditional {
+                true -> {
+                    let cur_e: u64 = $emitted;
+                    match cur_e < 1000000u64 {
+                        true -> {
+                            $emitted = cur_e + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    $exhaustive = true;
+                    disp_ok()
+                },
+                false ->
+                    match !arm.has_guard {
+                        true -> disp_unsupported(),
+                        false -> {
+                            let cur_negs: u64 = $prior_negs;
+                            match cur_negs > 0u64 {
+                                true -> {
+                                    let cur_p: u64 = $enclosing_pushes;
+                                    match cur_p < 1000000u64 {
+                                        true -> {
+                                            $enclosing_pushes = cur_p + 1u64;
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                },
+                                false -> {
+                                }
+                            };
+                            match arm.guard_decision == guard_false() {
+                                true -> eval_record_arms_loop(arms, arm_count, index + 1u64, closed_only, prior_negs, emitted, enclosing_pushes, exhaustive),
+                                false ->
+                                    match arm.guard_decision == guard_true() {
+                                        true -> {
+                                            let cur_e: u64 = $emitted;
+                                            match cur_e < 1000000u64 {
+                                                true -> {
+                                                    $emitted = cur_e + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                            $exhaustive = true;
+                                            disp_ok()
+                                        },
+                                        false ->
+                                            match closed_only {
+                                                true -> disp_closed_ambiguous(),
+                                                false -> {
+                                                    let cur_e: u64 = $emitted;
+                                                    match cur_e < 1000000u64 {
+                                                        true -> {
+                                                            $emitted = cur_e + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    match cur_negs < 1000000u64 {
+                                                        true -> {
+                                                            $prior_negs = cur_negs + 1u64;
+                                                        },
+                                                        false -> {
+                                                        }
+                                                    };
+                                                    eval_record_arms_loop(
+                                                        arms,
+                                                        arm_count,
+                                                        index + 1u64,
+                                                        closed_only,
+                                                        prior_negs,
+                                                        emitted,
+                                                        enclosing_pushes,
+                                                        exhaustive
+                                                    )
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine evaluate_record_structural_dispatch(
+    arms: @[RecordArmInput; 8],
+    arm_count: u64,
+    closed_only: bool
+) -> RecordDispatchResult
+    terminates?
+{
+    mutable prior_negs: u64 = 0u64;
+    mutable emitted: u64 = 0u64;
+    mutable enclosing_pushes: u64 = 0u64;
+    mutable exhaustive: bool = false;
+    let rc: u64 = eval_record_arms_loop(
+        arms,
+        arm_count,
+        0u64,
+        closed_only,
+        @mutable prior_negs,
+        @mutable emitted,
+        @mutable enclosing_pushes,
+        @mutable exhaustive
+    );
+    let final_status: u64 = match rc != disp_ok() {
+        true -> rc,
+        false ->
+            match !exhaustive {
+                true -> disp_non_exhaustive(),
+                false -> disp_ok()
+            }
+    };
+    RecordDispatchResult {
+        status: final_status,
+        emitted_arms: emitted,
+        exhaustive: exhaustive,
+        enclosing_pushes: enclosing_pushes
+    }
+}

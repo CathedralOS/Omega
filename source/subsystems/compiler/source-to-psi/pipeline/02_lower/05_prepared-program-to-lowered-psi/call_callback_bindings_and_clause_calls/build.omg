@@ -1,0 +1,8 @@
+use call_callback_bindings_and_clause_calls_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_call_callback_bindings_and_clause_calls" };
+    _ = builder.tests.group::<|tests|::Stage05CallbackBindingsAndDispatchTests::run>();
+}

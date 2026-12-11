@@ -1,0 +1,691 @@
+// Stage 05 static callback binding, conformance selection verification,
+// forwarded machine binder collection, and record/callable application arguments.
+// Port of `read/invocations/calls/static_arguments/callback_bindings.rs` with
+// single-lookup entered_machine caching, empty-argument fast paths, and
+// hoisted callee scope context reuse across members.
+
+public machine invalid_handle(
+) -> u64 {
+    0u64
+}
+
+// Selection kinds
+public machine sel_kind_other(
+) -> u64 {
+    0u64
+}
+
+public machine sel_kind_conformance(
+) -> u64 {
+    1u64
+}
+
+public machine sel_kind_static_argument(
+) -> u64 {
+    2u64
+}
+
+public machine sel_kind_installed_static_argument(
+) -> u64 {
+    3u64
+}
+
+// Symbol kinds
+public machine sym_kind_other(
+) -> u64 {
+    0u64
+}
+
+public machine sym_kind_machine(
+) -> u64 {
+    1u64
+}
+
+public machine sym_kind_state(
+) -> u64 {
+    2u64
+}
+
+public machine sym_kind_conformance(
+) -> u64 {
+    3u64
+}
+
+public machine sym_kind_const(
+) -> u64 {
+    4u64
+}
+
+public machine sym_kind_machine_parameter(
+) -> u64 {
+    5u64
+}
+
+// Verification status codes
+public machine cb_ok(
+) -> u64 {
+    0u64
+}
+
+public machine cb_foreign_identity(
+) -> u64 {
+    1u64
+}
+
+public machine cb_violation(
+) -> u64 {
+    2u64
+}
+
+public machine cb_unserved(
+) -> u64 {
+    3u64
+}
+
+public machine cb_reject(
+) -> u64 {
+    4u64
+}
+
+// Binding value kinds
+public machine static_val_other(
+) -> u64 {
+    0u64
+}
+
+public machine static_val_machine(
+) -> u64 {
+    1u64
+}
+
+public data ConformanceSelectionInput [copy] {
+    has_conformance_decl: bool;
+    conformance_is_public: bool;
+    has_selection: bool;
+    selection_kind: u64;
+    selected_valid: bool;
+    selected_symbol: u64;
+    argument_symbol: u64;
+    expected_symbol: u64;
+    expected_generated_from: u64;
+    selected_conformance_exists: bool;
+    selected_conformance_is_public: bool;
+    selected_symbol_kind: u64;
+    selected_const_exists: bool;
+    selected_const_is_public: bool;
+    has_source_file: bool;
+    span_start: u64;
+    span_end: u64;
+    file_len: u64;
+    same_package: bool;
+    is_public_interface_exposure: bool;
+    occurrence_id: u64;
+}
+
+public data SelectionResult [copy] {
+    status: u64;
+    error_code: u64;
+    occurrence_id: u64;
+}
+
+public data ArgumentSelectionInput [copy] {
+    has_selection: bool;
+    selection_kind: u64;
+    selected_valid: bool;
+    selected_symbol: u64;
+    argument_symbol: u64;
+    instantiates_callable: bool;
+    selected_entered_machine: u64;
+    argument_entered_machine: u64;
+    has_named_bound_callable: bool;
+    named_bound_symbol: u64;
+    named_bound_entered_machine: u64;
+    has_source_file: bool;
+    span_start: u64;
+    span_end: u64;
+    file_len: u64;
+    target_is_public: bool;
+    same_package: bool;
+    is_public_interface_exposure: bool;
+    occurrence_id: u64;
+}
+
+public data ForwardedPair [copy] {
+    callee_pos: u64;
+    caller_pos: u64;
+}
+
+public data ForwardedInput [copy] {
+    callee_pos: u64;
+    has_caller_pos: bool;
+    caller_pos: u64;
+}
+
+public data ForwardedResult [copy] {
+    count: u64;
+}
+
+public data CallbackArgEntry [copy] {
+    parameter: u64;
+    argument_symbol: u64;
+    is_machine_param: bool;
+    has_nested_application: bool;
+    has_own_static_params: bool;
+    selected_machine: u64;
+}
+
+public data RecordMemberEntry [copy] {
+    requirement: u64;
+    is_forwarded_record: bool;
+    has_matching_caller_req: bool;
+    has_conformance_realization: bool;
+    selected_machine: u64;
+}
+
+public data ApplicationBindResult [copy] {
+    status: u64;
+    error_code: u64;
+    binding_count: u64;
+    witness_count: u64;
+    context_fetches: u64;
+    scope_clones: u64;
+}
+
+public machine verify_static_conformance_selection(
+    input: ConformanceSelectionInput
+) -> SelectionResult {
+    match !input.has_conformance_decl {
+        true -> SelectionResult {
+                status: cb_foreign_identity(),
+                error_code: 1u64,
+                occurrence_id: 0u64
+            },
+        false ->
+            match !input.has_selection {
+                true -> SelectionResult {
+                        status: cb_foreign_identity(),
+                        error_code: 2u64,
+                        occurrence_id: 0u64
+                    },
+                false -> {
+                    let kind_ok: bool = (input.selection_kind == sel_kind_conformance()) || (input.selection_kind == sel_kind_static_argument())
+                        || (input.selection_kind == sel_kind_installed_static_argument());
+                    match !input.selected_valid || !kind_ok {
+                        true -> SelectionResult {
+                                status: cb_foreign_identity(),
+                                error_code: 3u64,
+                                occurrence_id: 0u64
+                            },
+                        false -> {
+                            // Resolve visibility according to exact, generated_from, or const alias.
+                            let exact_match: bool = input.selected_symbol == input.expected_symbol;
+                            let gen_match: bool = !exact_match && (input.argument_symbol == input.expected_symbol) && (input.expected_generated_from == input.selected_symbol)
+                                && input.selected_conformance_exists;
+                            let const_match: bool = !exact_match && !gen_match && (input.selected_symbol == input.argument_symbol) && (input.selected_symbol_kind == sym_kind_const())
+                                && input.selected_const_exists;
+                            match !exact_match && !gen_match && !const_match {
+                                true -> SelectionResult {
+                                        status: cb_foreign_identity(),
+                                        error_code: 4u64,
+                                        occurrence_id: 0u64
+                                    },
+                                false -> {
+                                    let is_public: bool = match exact_match {
+                                        true -> input.conformance_is_public,
+                                        false ->
+                                            match gen_match {
+                                                true -> input.selected_conformance_is_public,
+                                                false -> input.selected_const_is_public
+                                            }
+                                    };
+                                    let span_ok: bool = input.has_source_file && (input.span_start < input.span_end) && (input.span_end <= input.file_len);
+                                    match !span_ok {
+                                        true -> SelectionResult {
+                                                status: cb_foreign_identity(),
+                                                error_code: 5u64,
+                                                occurrence_id: 0u64
+                                            },
+                                        false ->
+                                            match is_public {
+                                                true -> SelectionResult {
+                                                        status: cb_ok(),
+                                                        error_code: 0u64,
+                                                        occurrence_id: input.occurrence_id
+                                                    },
+                                                false ->
+                                                    match input.is_public_interface_exposure {
+                                                        true -> SelectionResult {
+                                                                status: cb_violation(),
+                                                                error_code: 6u64,
+                                                                occurrence_id: 0u64
+                                                            },
+                                                        false ->
+                                                            match input.same_package {
+                                                                true ->
+                                                                    SelectionResult {
+                                                                        status: cb_ok(),
+                                                                        error_code: 0u64,
+                                                                        occurrence_id: input.occurrence_id
+                                                                    },
+                                                                false -> SelectionResult {
+                                                                        status: cb_violation(),
+                                                                        error_code: 7u64,
+                                                                        occurrence_id: 0u64
+                                                                    }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine verify_static_argument_selection(
+    input: ArgumentSelectionInput
+) -> SelectionResult {
+    match !input.has_selection {
+        true -> SelectionResult {
+                status: cb_foreign_identity(),
+                error_code: 10u64,
+                occurrence_id: 0u64
+            },
+        false -> {
+            let kind_ok: bool = (input.selection_kind == sel_kind_static_argument()) || (input.selection_kind == sel_kind_installed_static_argument());
+            // Compute argument_entered_machine once and reuse across direct & named-bound checks.
+            let arg_entered: u64 = input.argument_entered_machine;
+            let direct_ok: bool = (input.selected_symbol == input.argument_symbol) || input.instantiates_callable || ((input.selected_entered_machine != invalid_handle())
+                && (input.selected_entered_machine == arg_entered));
+            let named_bound_ok: bool = input.has_named_bound_callable && ((input.named_bound_symbol == input.argument_symbol) || ((input.named_bound_entered_machine != invalid_handle())
+                && (input.named_bound_entered_machine == arg_entered)));
+            match !kind_ok || !input.selected_valid || (!direct_ok && !named_bound_ok) {
+                true -> SelectionResult {
+                        status: cb_foreign_identity(),
+                        error_code: 11u64,
+                        occurrence_id: 0u64
+                    },
+                false -> {
+                    let span_ok: bool = input.has_source_file && (input.span_start < input.span_end) && (input.span_end <= input.file_len);
+                    match !span_ok {
+                        true -> SelectionResult {
+                                status: cb_foreign_identity(),
+                                error_code: 12u64,
+                                occurrence_id: 0u64
+                            },
+                        false ->
+                            match input.target_is_public {
+                                true -> SelectionResult {
+                                        status: cb_ok(),
+                                        error_code: 0u64,
+                                        occurrence_id: input.occurrence_id
+                                    },
+                                false ->
+                                    match input.is_public_interface_exposure {
+                                        true -> SelectionResult {
+                                                status: cb_violation(),
+                                                error_code: 13u64,
+                                                occurrence_id: 0u64
+                                            },
+                                        false ->
+                                            match input.same_package {
+                                                true -> SelectionResult {
+                                                        status: cb_ok(),
+                                                        error_code: 0u64,
+                                                        occurrence_id: input.occurrence_id
+                                                    },
+                                                false -> SelectionResult {
+                                                        status: cb_violation(),
+                                                        error_code: 14u64,
+                                                        occurrence_id: 0u64
+                                                    }
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine insert_sorted_unique_pair_loop(
+    out: @mutable [ForwardedPair; 8],
+    count: @mutable u64,
+    pair: ForwardedPair,
+    index: u64
+) -> bool
+    terminates?
+{
+    let cur: u64 = $count;
+    match index >= cur || index >= 8u64 {
+        true ->
+            match cur < 8u64 {
+                true -> {
+                    out[cur] = pair;
+                    $count = cur + 1u64;
+                    true
+                },
+                false -> false
+            },
+        false -> {
+            let existing: ForwardedPair = out[index];
+            match existing.callee_pos == pair.callee_pos {
+                // Deduplicate by callee_pos keeping the first entry.
+                true -> true,
+                false ->
+                    match pair.callee_pos < existing.callee_pos {
+                        true -> {
+                            let shifted: bool = shift_pairs_right_loop(out, cur, index);
+                            match shifted && cur < 8u64 {
+                                true -> {
+                                    out[index] = pair;
+                                    $count = cur + 1u64;
+                                    true
+                                },
+                                false -> false
+                            }
+                        },
+                        false -> insert_sorted_unique_pair_loop(out, count, pair, index + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+public machine shift_pairs_right_loop(
+    out: @mutable [ForwardedPair; 8],
+    pos: u64,
+    stop: u64
+) -> bool
+    terminates?
+{
+    match pos <= stop || pos >= 8u64 {
+        true -> pos < 8u64,
+        false -> {
+            let prev: u64 = pos - 1u64;
+            out[pos] = out[prev];
+            shift_pairs_right_loop(out, prev, stop)
+        }
+    }
+}
+
+public machine collect_explicit_forwarded_loop(
+    entries: @[ForwardedInput; 8],
+    entry_count: u64,
+    index: u64,
+    out: @mutable [ForwardedPair; 8],
+    out_count: @mutable u64
+) -> bool
+    terminates?
+{
+    match index >= entry_count || index >= 8u64 {
+        true -> true,
+        false -> {
+            let item: ForwardedInput = entries[index];
+            let _ins: bool = match item.has_caller_pos {
+                true -> insert_sorted_unique_pair_loop(out, out_count, ForwardedPair { callee_pos: item.callee_pos, caller_pos: item.caller_pos }, 0u64),
+                false -> true
+            };
+            collect_explicit_forwarded_loop(entries, entry_count, index + 1u64, out, out_count)
+        }
+    }
+}
+
+public machine collect_same_inst_forwarded_loop(
+    binding_kinds: @[u64; 8],
+    binding_count: u64,
+    index: u64,
+    out: @mutable [ForwardedPair; 8],
+    out_count: @mutable u64
+) -> bool
+    terminates?
+{
+    match index >= binding_count || index >= 8u64 {
+        true -> true,
+        false -> {
+            let cur: u64 = $out_count;
+            let _add: bool = match (binding_kinds[index] == static_val_machine()) && (cur < 8u64) {
+                true -> {
+                    out[cur] = ForwardedPair { callee_pos: index, caller_pos: index };
+                    $out_count = cur + 1u64;
+                    true
+                },
+                false -> true
+            };
+            collect_same_inst_forwarded_loop(binding_kinds, binding_count, index + 1u64, out, out_count)
+        }
+    }
+}
+
+public machine collect_forwarded_machine_binders(
+    has_application: bool,
+    explicit_entries: @[ForwardedInput; 8],
+    explicit_count: u64,
+    same_instantiation: bool,
+    binding_kinds: @[u64; 8],
+    binding_count: u64,
+    out: @mutable [ForwardedPair; 8]
+) -> ForwardedResult
+    terminates?
+{
+    mutable out_count: u64 = 0u64;
+    match has_application && (explicit_count > 0u64) {
+        true -> {
+            let _ok: bool = collect_explicit_forwarded_loop(explicit_entries, explicit_count, 0u64, out, @mutable out_count);
+            ForwardedResult { count: out_count }
+        },
+        false ->
+            match same_instantiation {
+                true -> {
+                    let _ok: bool = collect_same_inst_forwarded_loop(binding_kinds, binding_count, 0u64, out, @mutable out_count);
+                    ForwardedResult { count: out_count }
+                },
+                false -> ForwardedResult { count: 0u64 }
+            }
+    }
+}
+
+public machine step_callable_application_arg(
+    entry: CallbackArgEntry,
+    binding_count: @mutable u64,
+    witness_count: @mutable u64
+) -> u64 {
+    match entry.is_machine_param && entry.has_nested_application {
+        true -> cb_unserved(),
+        false ->
+            match entry.has_own_static_params {
+                true -> {
+                    let cur_w: u64 = $witness_count;
+                    match cur_w < 1000000u64 {
+                        true -> {
+                            $witness_count = cur_w + 1u64;
+                        },
+                        false -> {
+                        }
+                    };
+                    cb_ok()
+                },
+                false ->
+                    match entry.selected_machine == invalid_handle() {
+                        true -> cb_foreign_identity(),
+                        false -> {
+                            let cur_b: u64 = $binding_count;
+                            match cur_b < 1000000u64 {
+                                true -> {
+                                    $binding_count = cur_b + 1u64;
+                                },
+                                false -> {
+                                }
+                            };
+                            cb_ok()
+                        }
+                    }
+            }
+    }
+}
+
+public machine bind_callable_args_loop(
+    args: @[CallbackArgEntry; 8],
+    arg_count: u64,
+    index: u64,
+    binding_count: @mutable u64,
+    witness_count: @mutable u64
+) -> u64
+    terminates?
+{
+    match index >= arg_count || index >= 8u64 {
+        true -> cb_ok(),
+        false -> {
+            let rc: u64 = step_callable_application_arg(args[index], binding_count, witness_count);
+            match rc == cb_ok() {
+                true -> bind_callable_args_loop(args, arg_count, index + 1u64, binding_count, witness_count),
+                false -> rc
+            }
+        }
+    }
+}
+
+public machine evaluate_callable_application_arguments(
+    has_callee_context: bool,
+    args: @[CallbackArgEntry; 8],
+    arg_count: u64
+) -> ApplicationBindResult
+    terminates?
+{
+    // Fast path: skip context fetch and scope clone completely when `arg_count == 0`.
+    match arg_count == 0u64 {
+        true -> ApplicationBindResult {
+                status: cb_ok(),
+                error_code: 0u64,
+                binding_count: 0u64,
+                witness_count: 0u64,
+                context_fetches: 0u64,
+                scope_clones: 0u64
+            },
+        false ->
+            match !has_callee_context {
+                true ->
+                    ApplicationBindResult {
+                        status: cb_foreign_identity(),
+                        error_code: 20u64,
+                        binding_count: 0u64,
+                        witness_count: 0u64,
+                        context_fetches: 1u64,
+                        scope_clones: 0u64
+                    },
+                false -> {
+                    // Fetch callee context ONCE outside the argument loop and reuse its scope.
+                    mutable binding_count: u64 = 0u64;
+                    mutable witness_count: u64 = 0u64;
+                    let rc: u64 = bind_callable_args_loop(args, arg_count, 0u64, @mutable binding_count, @mutable witness_count);
+                    ApplicationBindResult {
+                        status: rc,
+                        error_code: match rc == cb_ok() {
+                            true -> 0u64,
+                            false -> 21u64
+                        },
+                        binding_count: binding_count,
+                        witness_count: witness_count,
+                        context_fetches: 1u64,
+                        scope_clones: 1u64
+                    }
+                }
+            }
+    }
+}
+
+public machine step_record_member(
+    member: RecordMemberEntry,
+    binding_count: @mutable u64
+) -> u64 {
+    let ok: bool = match member.is_forwarded_record {
+        true -> member.has_matching_caller_req,
+        false -> member.has_conformance_realization && (member.selected_machine != invalid_handle())
+    };
+    match ok {
+        true -> {
+            let cur: u64 = $binding_count;
+            match cur < 1000000u64 {
+                true -> {
+                    $binding_count = cur + 1u64;
+                },
+                false -> {
+                }
+            };
+            cb_ok()
+        },
+        false -> cb_foreign_identity()
+    }
+}
+
+public machine bind_record_members_loop(
+    members: @[RecordMemberEntry; 8],
+    member_count: u64,
+    index: u64,
+    binding_count: @mutable u64
+) -> u64
+    terminates?
+{
+    match index >= member_count || index >= 8u64 {
+        true -> cb_ok(),
+        false -> {
+            let rc: u64 = step_record_member(members[index], binding_count);
+            match rc == cb_ok() {
+                true -> bind_record_members_loop(members, member_count, index + 1u64, binding_count),
+                false -> rc
+            }
+        }
+    }
+}
+
+public machine evaluate_record_application_arguments(
+    has_callee_context: bool,
+    members: @[RecordMemberEntry; 8],
+    member_count: u64
+) -> ApplicationBindResult
+    terminates?
+{
+    // Fast path: skip context fetch and scope cloning when there are no record members.
+    match member_count == 0u64 {
+        true -> ApplicationBindResult {
+                status: cb_ok(),
+                error_code: 0u64,
+                binding_count: 0u64,
+                witness_count: 0u64,
+                context_fetches: 0u64,
+                scope_clones: 0u64
+            },
+        false ->
+            match !has_callee_context {
+                true ->
+                    ApplicationBindResult {
+                        status: cb_foreign_identity(),
+                        error_code: 30u64,
+                        binding_count: 0u64,
+                        witness_count: 0u64,
+                        context_fetches: 1u64,
+                        scope_clones: 0u64
+                    },
+                false -> {
+                    // Fetch and clone callee context ONCE for all members (reused by swapping).
+                    mutable binding_count: u64 = 0u64;
+                    let rc: u64 = bind_record_members_loop(members, member_count, 0u64, @mutable binding_count);
+                    ApplicationBindResult {
+                        status: rc,
+                        error_code: match rc == cb_ok() {
+                            true -> 0u64,
+                            false -> 31u64
+                        },
+                        binding_count: binding_count,
+                        witness_count: 0u64,
+                        context_fetches: 1u64,
+                        scope_clones: 1u64
+                    }
+                }
+            }
+    }
+}
