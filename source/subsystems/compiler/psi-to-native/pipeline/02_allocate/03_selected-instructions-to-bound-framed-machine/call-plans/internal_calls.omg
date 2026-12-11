@@ -57,29 +57,29 @@ public data UniqueMachineHit [copy] {
 machine find_unique_machine_step(
     rows: @[MachineIndexRow],
     count: u64,
-    idx: u64,
+    row_index: u64,
     target_machine: u64,
     found_count: u64,
     found_payload: u64
 ) -> UniqueMachineHit
     requires count <= rows.length
-    requires idx <= count
-    terminates?
+    requires row_index <= count
+    terminates by count - row_index
 {
-    match idx < count {
+    match row_index < count {
         false -> UniqueMachineHit {
                 found_unique: found_count == 1u64,
                 payload_index: found_payload
             },
         true -> {
-            let row: MachineIndexRow = rows[idx];
+            let row: MachineIndexRow = rows[row_index];
             match row.machine_id == target_machine {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_machine_step(rows, count, idx + 1u64, target_machine, 1u64, row.payload_index),
+                        true -> find_unique_machine_step(rows, count, row_index + 1u64, target_machine, 1u64, row.payload_index),
                         false -> UniqueMachineHit { found_unique: false, payload_index: 0u64 }
                     },
-                false -> find_unique_machine_step(rows, count, idx + 1u64, target_machine, found_count, found_payload)
+                false -> find_unique_machine_step(rows, count, row_index + 1u64, target_machine, found_count, found_payload)
             }
         }
     }
@@ -91,7 +91,6 @@ public machine find_unique_machine(
     target_machine: u64
 ) -> UniqueMachineHit
     requires count <= rows.length
-    terminates?
 {
     find_unique_machine_step(rows, count, 0u64, target_machine, 0u64, 0u64)
 }
@@ -157,21 +156,21 @@ data ScalarRowHit [copy] {
 machine find_matching_scalar_call_row(
     rows: @[AbstractScalarCallRow],
     count: u64,
-    idx: u64,
+    row_index: u64,
     contract: CallContractSpec,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> ScalarRowHit
     requires count <= rows.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires row_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - row_index
 {
-    match idx < count {
-        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+    match row_index < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
-            let row: AbstractScalarCallRow = rows[idx];
+            let row: AbstractScalarCallRow = rows[row_index];
             let owner_ok: bool = contract.owner_is_operation && row.operation == contract.owner_operation;
             let target_ok: bool = match row.origin_kind == CALL_ORIGIN_AUTHORED {
                 true -> !contract.is_installed_boundary && row.authored_callee == contract.callee_machine,
@@ -180,10 +179,10 @@ machine find_matching_scalar_call_row(
             match owner_ok && target_ok {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_matching_scalar_call_row(rows, count, idx + 1u64, contract, 1u64, idx),
+                        true -> find_matching_scalar_call_row(rows, count, row_index + 1u64, contract, 1u64, row_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_matching_scalar_call_row(rows, count, idx + 1u64, contract, found_count, found_idx)
+                false -> find_matching_scalar_call_row(rows, count, row_index + 1u64, contract, found_count, found_index)
             }
         }
     }
@@ -192,28 +191,28 @@ machine find_matching_scalar_call_row(
 machine find_unique_call_inst(
     insts: @[SelectedCallInstMeta],
     count: u64,
-    idx: u64,
+    inst_index: u64,
     target_id: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> ScalarRowHit
     requires count <= insts.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires inst_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - inst_index
 {
-    match idx < count {
-        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+    match inst_index < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
-            let inst: SelectedCallInstMeta = insts[idx];
+            let inst: SelectedCallInstMeta = insts[inst_index];
             match inst.id == target_id {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_call_inst(insts, count, idx + 1u64, target_id, 1u64, idx),
+                        true -> find_unique_call_inst(insts, count, inst_index + 1u64, target_id, 1u64, inst_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_call_inst(insts, count, idx + 1u64, target_id, found_count, found_idx)
+                false -> find_unique_call_inst(insts, count, inst_index + 1u64, target_id, found_count, found_index)
             }
         }
     }
@@ -229,7 +228,6 @@ public machine validate_scalar_call_result(
 ) -> ScalarCallResultCheck
     requires abstract_count <= abstract_rows.length
     requires selected_count <= selected_insts.length
-    terminates?
 {
     match !contract.has_callee_machine || !contract.has_result_placement {
         true -> ScalarCallResultCheck {
@@ -397,28 +395,28 @@ public data ViewLocationResult [copy] {
 machine find_unique_producer(
     rows: @[DescriptorProducerRow],
     count: u64,
-    idx: u64,
+    row_index: u64,
     producer_op: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> ScalarRowHit
     requires count <= rows.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires row_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - row_index
 {
-    match idx < count {
-        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+    match row_index < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
-            let row: DescriptorProducerRow = rows[idx];
+            let row: DescriptorProducerRow = rows[row_index];
             match row.operation == producer_op {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_producer(rows, count, idx + 1u64, producer_op, 1u64, idx),
+                        true -> find_unique_producer(rows, count, row_index + 1u64, producer_op, 1u64, row_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_producer(rows, count, idx + 1u64, producer_op, found_count, found_idx)
+                false -> find_unique_producer(rows, count, row_index + 1u64, producer_op, found_count, found_index)
             }
         }
     }
@@ -427,28 +425,28 @@ machine find_unique_producer(
 machine find_unique_local_view_slot(
     slots: @[LocalViewSlotMeta],
     count: u64,
-    idx: u64,
+    slot_index: u64,
     slot_id: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> ScalarRowHit
     requires count <= slots.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires slot_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - slot_index
 {
-    match idx < count {
-        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+    match slot_index < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
-            let s: LocalViewSlotMeta = slots[idx];
-            match s.slot_id == slot_id {
+            let slot: LocalViewSlotMeta = slots[slot_index];
+            match slot.slot_id == slot_id {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_local_view_slot(slots, count, idx + 1u64, slot_id, 1u64, idx),
+                        true -> find_unique_local_view_slot(slots, count, slot_index + 1u64, slot_id, 1u64, slot_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_local_view_slot(slots, count, idx + 1u64, slot_id, found_count, found_idx)
+                false -> find_unique_local_view_slot(slots, count, slot_index + 1u64, slot_id, found_count, found_index)
             }
         }
     }
@@ -457,28 +455,28 @@ machine find_unique_local_view_slot(
 machine find_unique_frame_view_slot(
     slots: @[LocalViewFrameSlot],
     count: u64,
-    idx: u64,
+    slot_index: u64,
     slot_id: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> ScalarRowHit
     requires count <= slots.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires slot_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - slot_index
 {
-    match idx < count {
-        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+    match slot_index < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
-            let s: LocalViewFrameSlot = slots[idx];
-            match s.slot_id == slot_id {
+            let slot: LocalViewFrameSlot = slots[slot_index];
+            match slot.slot_id == slot_id {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_frame_view_slot(slots, count, idx + 1u64, slot_id, 1u64, idx),
+                        true -> find_unique_frame_view_slot(slots, count, slot_index + 1u64, slot_id, 1u64, slot_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_frame_view_slot(slots, count, idx + 1u64, slot_id, found_count, found_idx)
+                false -> find_unique_frame_view_slot(slots, count, slot_index + 1u64, slot_id, found_count, found_index)
             }
         }
     }
@@ -487,33 +485,33 @@ machine find_unique_frame_view_slot(
 machine find_unique_view_access(
     accesses: @[ViewMemoryAccessMeta],
     count: u64,
-    idx: u64,
+    access_index: u64,
     origin_kind: u64,
     origin_id: u64,
     place: u64,
     slot_id: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> ScalarRowHit
     requires count <= accesses.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires access_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - access_index
 {
-    match idx < count {
-        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+    match access_index < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
-            let a: ViewMemoryAccessMeta = accesses[idx];
-            let ok: bool = a.origin_kind == origin_kind && a.origin_id == origin_id && a.place == place && a.is_address_local && a.slot_id == slot_id
-                && a.byte_offset == 0u64;
+            let access: ViewMemoryAccessMeta = accesses[access_index];
+            let ok: bool = access.origin_kind == origin_kind && access.origin_id == origin_id && access.place == place && access.is_address_local
+                && access.slot_id == slot_id && access.byte_offset == 0u64;
             match ok {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_view_access(accesses, count, idx + 1u64, origin_kind, origin_id, place, slot_id, 1u64, idx),
+                        true -> find_unique_view_access(accesses, count, access_index + 1u64, origin_kind, origin_id, place, slot_id, 1u64, access_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_view_access(accesses, count, idx + 1u64, origin_kind, origin_id, place, slot_id, found_count, found_idx)
+                false -> find_unique_view_access(accesses, count, access_index + 1u64, origin_kind, origin_id, place, slot_id, found_count, found_index)
             }
         }
     }
@@ -522,28 +520,28 @@ machine find_unique_view_access(
 machine find_unique_frame_addr_inst(
     insts: @[ViewFrameAddrInst],
     count: u64,
-    idx: u64,
+    inst_index: u64,
     target_id: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> ScalarRowHit
     requires count <= insts.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires inst_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - inst_index
 {
-    match idx < count {
-        false -> ScalarRowHit { found_count: found_count, index: found_idx },
+    match inst_index < count {
+        false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
-            let inst: ViewFrameAddrInst = insts[idx];
+            let inst: ViewFrameAddrInst = insts[inst_index];
             match inst.id == target_id {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_frame_addr_inst(insts, count, idx + 1u64, target_id, 1u64, idx),
+                        true -> find_unique_frame_addr_inst(insts, count, inst_index + 1u64, target_id, 1u64, inst_index),
                         false -> ScalarRowHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_frame_addr_inst(insts, count, idx + 1u64, target_id, found_count, found_idx)
+                false -> find_unique_frame_addr_inst(insts, count, inst_index + 1u64, target_id, found_count, found_index)
             }
         }
     }
@@ -580,7 +578,6 @@ public machine validate_local_view_location(
     requires frame_slot_count <= frame_slots.length
     requires access_count <= accesses.length
     requires inst_count <= insts.length
-    terminates?
 {
     let byte_size: u64 = match arg.carrier_kind == CARRIER_BORROWED_VIEW || arg.carrier_kind == CARRIER_ELEMENT_VIEW {
         true -> 16u64,
@@ -690,7 +687,6 @@ public machine validate_established_view_producer(
     arg: ViewArgumentSpec
 ) -> u64
     requires producer_count <= producers.length
-    terminates?
 {
     let hit: ScalarRowHit = find_unique_producer(producers, producer_count, 0u64, producer_op, 0u64, 0u64);
     match hit.found_count == 1u64 {

@@ -5,8 +5,7 @@ use internal_calls.omg as ic;
 
 public trait CallPlansTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -27,7 +26,6 @@ machine assert_true(
 public machine test_floating_control_plan_validates_envelope_alignment_and_spans()
     satisfies CallPlansTests::run
     crashes? Trap
-    terminates?
 {
     let block_inst_ids: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     let homes: [|fc|::BoundaryLocalSlot; 1] = [|fc|::BoundaryLocalSlot { is_boundary: true, operation: 77u64, byte_size: 8u64, alignment: 8u64 }];
@@ -99,7 +97,6 @@ public machine test_floating_control_plan_validates_envelope_alignment_and_spans
 public machine test_foreign_scalar_argument_spans_cover_register_and_remat_stack_paths()
     satisfies CallPlansTests::run
     crashes? Trap
-    terminates?
 {
     let call_ops: [|fc|::CallOperandMeta; 1] = [|fc|::CallOperandMeta { operand_slot: 0u64, virtual_register: 0u64, fixed_view_matches: true }];
     let vregs: [|fc|::ArgVirtualRegMeta; 3] = [
@@ -261,7 +258,6 @@ public machine test_foreign_scalar_argument_spans_cover_register_and_remat_stack
 public machine test_internal_scalar_call_result_validates_authored_tail_and_call_scalar()
     satisfies CallPlansTests::run
     crashes? Trap
-    terminates?
 {
     let machine_rows: [|ic|::MachineIndexRow; 3] = [
         |ic|::MachineIndexRow { machine_id: 1u64, payload_index: 10u64 },
@@ -368,7 +364,6 @@ public machine test_internal_scalar_call_result_validates_authored_tail_and_call
 public machine test_established_and_block_view_custody_validates_carriers_and_rejects_red_zone()
     satisfies CallPlansTests::run
     crashes? Trap
-    terminates?
 {
     let arg: |ic|::ViewArgumentSpec = |ic|::ViewArgumentSpec {
         place: 4u64,

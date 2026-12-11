@@ -110,28 +110,28 @@ data UniqueSlotHit [copy] {
 machine find_unique_boundary_home(
     homes: @[BoundaryLocalSlot],
     count: u64,
-    idx: u64,
+    home_index: u64,
     operation: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> UniqueSlotHit
     requires count <= homes.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires home_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - home_index
 {
-    match idx < count {
-        false -> UniqueSlotHit { found_count: found_count, index: found_idx },
+    match home_index < count {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
         true -> {
-            let h: BoundaryLocalSlot = homes[idx];
-            match h.is_boundary && h.operation == operation {
+            let home: BoundaryLocalSlot = homes[home_index];
+            match home.is_boundary && home.operation == operation {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_boundary_home(homes, count, idx + 1u64, operation, 1u64, idx),
+                        true -> find_unique_boundary_home(homes, count, home_index + 1u64, operation, 1u64, home_index),
                         false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_boundary_home(homes, count, idx + 1u64, operation, found_count, found_idx)
+                false -> find_unique_boundary_home(homes, count, home_index + 1u64, operation, found_count, found_index)
             }
         }
     }
@@ -140,28 +140,28 @@ machine find_unique_boundary_home(
 machine find_unique_boundary_placement(
     placements: @[FrameLocalPlacement],
     count: u64,
-    idx: u64,
+    placement_index: u64,
     operation: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> UniqueSlotHit
     requires count <= placements.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires placement_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - placement_index
 {
-    match idx < count {
-        false -> UniqueSlotHit { found_count: found_count, index: found_idx },
+    match placement_index < count {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
         true -> {
-            let p: FrameLocalPlacement = placements[idx];
-            match p.is_boundary && p.operation == operation {
+            let placement: FrameLocalPlacement = placements[placement_index];
+            match placement.is_boundary && placement.operation == operation {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_boundary_placement(placements, count, idx + 1u64, operation, 1u64, idx),
+                        true -> find_unique_boundary_placement(placements, count, placement_index + 1u64, operation, 1u64, placement_index),
                         false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_boundary_placement(placements, count, idx + 1u64, operation, found_count, found_idx)
+                false -> find_unique_boundary_placement(placements, count, placement_index + 1u64, operation, found_count, found_index)
             }
         }
     }
@@ -180,7 +180,7 @@ machine copy_contiguous_inst_ids(
     requires len <= block_inst_ids.length - start
     requires out_start <= out_ids.length
     requires len <= out_ids.length - out_start
-    terminates?
+    terminates by len - offset
 {
     match offset < len {
         true -> {
@@ -223,7 +223,6 @@ public machine derive_floating_control_plan(
     requires placement_count <= placements.length
     requires span_pos <= spans_out.length
     requires seq_pos <= seq_ids_out.length
-    terminates?
 {
     match req.has_operation {
         false -> err_fc(FC_ERR_NO_OPERATION),
@@ -396,30 +395,30 @@ public data ArgSpanResult [copy] {
 machine find_unique_outgoing_slot(
     slots: @[OutgoingArgSlotMeta],
     count: u64,
-    idx: u64,
+    slot_index: u64,
     invocation_site: u64,
     argument_index: u64,
     found_count: u64,
-    found_idx: u64
+    found_index: u64
 ) -> UniqueSlotHit
     requires count <= slots.length
-    requires idx <= count
-    requires found_count == 0u64 || found_idx < count
+    requires slot_index <= count
+    requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates?
+    terminates by count - slot_index
 {
-    match idx < count {
-        false -> UniqueSlotHit { found_count: found_count, index: found_idx },
+    match slot_index < count {
+        false -> UniqueSlotHit { found_count: found_count, index: found_index },
         true -> {
-            let s: OutgoingArgSlotMeta = slots[idx];
-            let matches: bool = s.invocation_site == invocation_site && s.argument_index == argument_index && s.is_argument_role;
+            let slot: OutgoingArgSlotMeta = slots[slot_index];
+            let matches: bool = slot.invocation_site == invocation_site && slot.argument_index == argument_index && slot.is_argument_role;
             match matches {
                 true ->
                     match found_count == 0u64 {
-                        true -> find_unique_outgoing_slot(slots, count, idx + 1u64, invocation_site, argument_index, 1u64, idx),
+                        true -> find_unique_outgoing_slot(slots, count, slot_index + 1u64, invocation_site, argument_index, 1u64, slot_index),
                         false -> UniqueSlotHit { found_count: 2u64, index: 0u64 }
                     },
-                false -> find_unique_outgoing_slot(slots, count, idx + 1u64, invocation_site, argument_index, found_count, found_idx)
+                false -> find_unique_outgoing_slot(slots, count, slot_index + 1u64, invocation_site, argument_index, found_count, found_index)
             }
         }
     }
@@ -428,26 +427,26 @@ machine find_unique_outgoing_slot(
 machine find_outgoing_address_inst(
     block_insts: @[ArgBlockInst],
     block_len: u64,
-    idx: u64,
+    inst_index: u64,
     invocation_site: u64,
     argument_index: u64,
     source_value: u64
 ) -> u64
     requires block_len <= block_insts.length
-    requires idx <= block_len
+    requires inst_index <= block_len
     ensures result <= block_len
-    terminates?
+    terminates by block_len - inst_index
 {
-    match idx < block_len {
+    match inst_index < block_len {
         false -> block_len,
         true -> {
-            let cand: ArgBlockInst = block_insts[idx];
+            let cand: ArgBlockInst = block_insts[inst_index];
             let ok: bool = cand.kind == INST_FRAME_ADDR_OUTGOING && cand.outgoing_invocation_site == invocation_site && cand.outgoing_argument_index == argument_index
                 && cand.outgoing_is_argument_role && cand.byte_offset == 0u64 && cand.invocation_prov_matches && cand.single_prov_value_matches
                 && cand.single_prov_value == source_value;
             match ok {
-                true -> idx,
-                false -> find_outgoing_address_inst(block_insts, block_len, idx + 1u64, invocation_site, argument_index, source_value)
+                true -> inst_index,
+                false -> find_outgoing_address_inst(block_insts, block_len, inst_index + 1u64, invocation_site, argument_index, source_value)
             }
         }
     }
@@ -464,7 +463,7 @@ machine copy_arg_block_inst_ids(
     requires start <= block_insts.length
     requires len <= block_insts.length - start
     requires len <= out_ids.length
-    terminates?
+    terminates by len - offset
 {
     match offset < len {
         true -> {
@@ -492,7 +491,6 @@ public machine derive_scalar_argument_span(
     requires vreg_count <= vregs.length
     requires outgoing_count <= outgoing_slots.length
     requires block_len <= block_insts.length
-    terminates?
 {
     match arg.value_byte_offset == 0u64 && arg.location_byte_size == arg.shape_byte_size {
         false -> ArgSpanResult { valid: false, span_len: 0u64 },
