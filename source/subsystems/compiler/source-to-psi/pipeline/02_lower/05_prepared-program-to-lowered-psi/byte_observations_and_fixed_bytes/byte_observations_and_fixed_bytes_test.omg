@@ -1,0 +1,655 @@
+use byte_observations.omg as obs;
+use fixed_bytes.omg as fb;
+
+public trait Stage05ByteObservationsAndFixedBytesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine check_edge_1_loop(
+    nodes: @[|fb|::PropNode],
+    node_count: u64,
+    children: @[u64],
+    root: u64,
+    predicate: u64,
+    edges: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= edges.length
+    terminates?
+{
+    match idx < edges.length {
+        false -> true,
+        true -> {
+            mutable buf: [u64; 1];
+            buf[0u64] = edges[idx];
+            let got: bool = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 1u64);
+            let want: bool = |fb|::oracle_holds_for(predicate, @buf[..], 1u64);
+            match got == want {
+                false -> false,
+                true -> check_edge_1_loop(nodes, node_count, children, root, predicate, edges, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine check_edge_2_inner(
+    nodes: @[|fb|::PropNode],
+    node_count: u64,
+    children: @[u64],
+    root: u64,
+    predicate: u64,
+    edges: @[u64],
+    b0: u64,
+    j: u64
+) -> bool
+    requires j <= edges.length
+    terminates?
+{
+    match j < edges.length {
+        false -> true,
+        true -> {
+            mutable buf: [u64; 2];
+            buf[0u64] = b0;
+            buf[1u64] = edges[j];
+            let got: bool = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 2u64);
+            let want: bool = |fb|::oracle_holds_for(predicate, @buf[..], 2u64);
+            match got == want {
+                false -> false,
+                true -> check_edge_2_inner(nodes, node_count, children, root, predicate, edges, b0, j + 1u64)
+            }
+        }
+    }
+}
+
+machine check_edge_2_outer(
+    nodes: @[|fb|::PropNode],
+    node_count: u64,
+    children: @[u64],
+    root: u64,
+    predicate: u64,
+    edges: @[u64],
+    i: u64
+) -> bool
+    requires i <= edges.length
+    terminates?
+{
+    match i < edges.length {
+        false -> true,
+        true ->
+            match check_edge_2_inner(nodes, node_count, children, root, predicate, edges, edges[i], 0u64) {
+                false -> false,
+                true -> check_edge_2_outer(nodes, node_count, children, root, predicate, edges, i + 1u64)
+            }
+    }
+}
+
+machine verify_seq_3(
+    nodes: @[|fb|::PropNode],
+    node_count: u64,
+    children: @[u64],
+    root: u64,
+    b0: u64,
+    b1: u64,
+    b2: u64,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u64; 3];
+    buf[0u64] = b0;
+    buf[1u64] = b1;
+    buf[2u64] = b2;
+    let got: bool = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 3u64);
+    let want: bool = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buf[..], 3u64);
+    assert_true(want == expected);
+    assert_true(got == want);
+}
+
+machine verify_seq_4(
+    nodes: @[|fb|::PropNode],
+    node_count: u64,
+    children: @[u64],
+    root: u64,
+    b0: u64,
+    b1: u64,
+    b2: u64,
+    b3: u64,
+    expected: bool
+)
+    crashes? Trap
+    terminates?
+{
+    mutable buf: [u64; 4];
+    buf[0u64] = b0;
+    buf[1u64] = b1;
+    buf[2u64] = b2;
+    buf[3u64] = b3;
+    let got: bool = |fb|::eval_prop(nodes, node_count, children, root, @buf[..], 4u64);
+    let want: bool = |fb|::oracle_holds_for(|obs|::PREDICATE_VALID_UTF8, @buf[..], 4u64);
+    assert_true(want == expected);
+    assert_true(got == want);
+}
+
+public machine test_byte_observation_runtime_and_clause_calls()
+    satisfies Stage05ByteObservationsAndFixedBytesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable decls: [|obs|::ByteObservationDecl; 2];
+    decls[0u64] = |obs|::ByteObservationDecl {
+        target_symbol: 100u64,
+        canonical_target: 100u64,
+        predicate: |obs|::PREDICATE_VALID_UTF8,
+        signature_valid: true,
+        visible: true,
+        formal_type_id: 77u64,
+        formal_region_id: 9u64,
+        free_lifetime_id: 9u64,
+        has_free_lifetime: true
+    };
+    decls[1u64] = |obs|::ByteObservationDecl {
+        target_symbol: 200u64,
+        canonical_target: 200u64,
+        predicate: |obs|::PREDICATE_ASCII_ONLY,
+        signature_valid: true,
+        visible: false,
+        formal_type_id: 77u64,
+        formal_region_id: 9u64,
+        free_lifetime_id: 9u64,
+        has_free_lifetime: true
+    };
+
+    // Valid runtime lowering with free lifetime unification.
+    let ok_res: |obs|::ByteObservationLowerResult = |obs|::lower_byte_observation_runtime(
+        @decls[..],
+        |obs|::ByteObservationRuntimeInput {
+            target_symbol: 100u64,
+            argument_count: 1u64,
+            argument_expr: 501u64,
+            base_is_borrow: true,
+            base_loan_region_id: 42u64,
+            base_has_result: true,
+            base_result_type_id: 77u64,
+            base_result_region_id: 42u64,
+            place_is_fixed_array_mismatch: false,
+            source_span: 12u64
+        }
+    );
+    assert_true(ok_res.status == |obs|::OBS_OK);
+    assert_true(ok_res.expr_kind == |obs|::EXPR_KIND_BYTE_SEQUENCE_PREDICATE);
+    assert_true(ok_res.predicate == |obs|::PREDICATE_VALID_UTF8);
+    assert_true(ok_res.result_scalar == |obs|::SCALAR_TYPE_BOOLEAN);
+    assert_true(ok_res.bound_region_id == 42u64);
+
+    // Fixed-array slice mismatch takes the specific rejection path over generic mistyped.
+    let slice_err: |obs|::ByteObservationLowerResult = |obs|::lower_byte_observation_runtime(
+        @decls[..],
+        |obs|::ByteObservationRuntimeInput {
+            target_symbol: 100u64,
+            argument_count: 1u64,
+            argument_expr: 502u64,
+            base_is_borrow: true,
+            base_loan_region_id: 42u64,
+            base_has_result: true,
+            base_result_type_id: 88u64,
+            base_result_region_id: 42u64,
+            place_is_fixed_array_mismatch: true,
+            source_span: 13u64
+        }
+    );
+    assert_true(slice_err.status == |obs|::OBS_ERR_FIXED_ARRAY_SLICE);
+
+    // Conflicting loan vs result region fails unification.
+    let reg_err: |obs|::ByteObservationLowerResult = |obs|::lower_byte_observation_runtime(
+        @decls[..],
+        |obs|::ByteObservationRuntimeInput {
+            target_symbol: 100u64,
+            argument_count: 1u64,
+            argument_expr: 503u64,
+            base_is_borrow: true,
+            base_loan_region_id: 42u64,
+            base_has_result: true,
+            base_result_type_id: 77u64,
+            base_result_region_id: 43u64,
+            place_is_fixed_array_mismatch: false,
+            source_span: 14u64
+        }
+    );
+    assert_true(reg_err.status == |obs|::OBS_ERR_REGION_UNIFY);
+
+    // Non-observation symbol returns OBS_NONE.
+    let miss: |obs|::ByteObservationLowerResult = |obs|::lower_byte_observation_runtime(
+        @decls[..],
+        |obs|::ByteObservationRuntimeInput {
+            target_symbol: 999u64,
+            argument_count: 1u64,
+            argument_expr: 504u64,
+            base_is_borrow: false,
+            base_loan_region_id: 0u64,
+            base_has_result: false,
+            base_result_type_id: 0u64,
+            base_result_region_id: 0u64,
+            place_is_fixed_array_mismatch: false,
+            source_span: 15u64
+        }
+    );
+    assert_true(miss.status == |obs|::OBS_NONE);
+
+    // Clause call admission: clean call succeeds; invisible decl, suspend ack, and wrong arity refuse.
+    let clause_ok: |obs|::ByteObservationClauseResult = |obs|::read_byte_observation_clause_call(
+        @decls[..],
+        |obs|::ByteObservationClauseCall {
+            target_symbol: 100u64,
+            direct_selection_ok: true,
+            applies_nothing_ok: true,
+            has_runtime_receiver: false,
+            evidence_arg_count: 0u64,
+            has_requirement_application: false,
+            has_exact_coercion_target: false,
+            has_build_selection: false,
+            has_static_machine_parameter: false,
+            has_static_requirement_dispatch: false,
+            has_quotient_operation: false,
+            has_private_layout_operation: false,
+            has_installed_interrupt_operation: false,
+            has_layout_query: false,
+            has_native_code_layout: false,
+            acknowledges_suspend: false,
+            acknowledges_block: false,
+            argument_count: 1u64,
+            first_argument_expr: 700u64
+        }
+    );
+    assert_true(clause_ok.status == |obs|::OBS_OK);
+    assert_true(clause_ok.predicate == |obs|::PREDICATE_VALID_UTF8);
+    assert_true(clause_ok.argument_expr == 700u64);
+
+    let clause_vis: |obs|::ByteObservationClauseResult = |obs|::read_byte_observation_clause_call(
+        @decls[..],
+        |obs|::ByteObservationClauseCall {
+            target_symbol: 200u64,
+            direct_selection_ok: true,
+            applies_nothing_ok: true,
+            has_runtime_receiver: false,
+            evidence_arg_count: 0u64,
+            has_requirement_application: false,
+            has_exact_coercion_target: false,
+            has_build_selection: false,
+            has_static_machine_parameter: false,
+            has_static_requirement_dispatch: false,
+            has_quotient_operation: false,
+            has_private_layout_operation: false,
+            has_installed_interrupt_operation: false,
+            has_layout_query: false,
+            has_native_code_layout: false,
+            acknowledges_suspend: false,
+            acknowledges_block: false,
+            argument_count: 1u64,
+            first_argument_expr: 701u64
+        }
+    );
+    assert_true(clause_vis.status == |obs|::OBS_ERR_VISIBILITY);
+
+    let clause_suspend: |obs|::ByteObservationClauseResult = |obs|::read_byte_observation_clause_call(
+        @decls[..],
+        |obs|::ByteObservationClauseCall {
+            target_symbol: 100u64,
+            direct_selection_ok: true,
+            applies_nothing_ok: true,
+            has_runtime_receiver: false,
+            evidence_arg_count: 0u64,
+            has_requirement_application: false,
+            has_exact_coercion_target: false,
+            has_build_selection: false,
+            has_static_machine_parameter: false,
+            has_static_requirement_dispatch: false,
+            has_quotient_operation: false,
+            has_private_layout_operation: false,
+            has_installed_interrupt_operation: false,
+            has_layout_query: false,
+            has_native_code_layout: false,
+            acknowledges_suspend: true,
+            acknowledges_block: false,
+            argument_count: 1u64,
+            first_argument_expr: 702u64
+        }
+    );
+    assert_true(clause_suspend.status == |obs|::OBS_ERR_OTHER_OPERATION);
+
+    let clause_arity: |obs|::ByteObservationClauseResult = |obs|::read_byte_observation_clause_call(
+        @decls[..],
+        |obs|::ByteObservationClauseCall {
+            target_symbol: 100u64,
+            direct_selection_ok: true,
+            applies_nothing_ok: true,
+            has_runtime_receiver: false,
+            evidence_arg_count: 0u64,
+            has_requirement_application: false,
+            has_exact_coercion_target: false,
+            has_build_selection: false,
+            has_static_machine_parameter: false,
+            has_static_requirement_dispatch: false,
+            has_quotient_operation: false,
+            has_private_layout_operation: false,
+            has_installed_interrupt_operation: false,
+            has_layout_query: false,
+            has_native_code_layout: false,
+            acknowledges_suspend: false,
+            acknowledges_block: false,
+            argument_count: 2u64,
+            first_argument_expr: 703u64
+        }
+    );
+    assert_true(clause_arity.status == |obs|::OBS_ERR_FOREIGN_ARITY);
+}
+
+public machine test_fixed_byte_validation_and_single_bound_fastpaths()
+    satisfies Stage05ByteObservationsAndFixedBytesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|fb|::PropNode; 64];
+    mutable children: [u64; 64];
+    mutable scratch: [u64; 8];
+
+    // Non-array refuses as foreign identity.
+    let not_arr: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        |fb|::FixedArrayDescriptor {
+            is_readable_array: false,
+            extent_kind: |fb|::EXTENT_FIXED,
+            fixed_length: 3u64,
+            element_kind: |fb|::ELEM_U8,
+            element_qualified: false
+        },
+        |obs|::PREDICATE_ASCII_ONLY,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(not_arr.status == |fb|::FIXED_ERR_NOT_BYTE_ARRAY);
+
+    // Open extent refuses as unserved contract (mirrors Rust unit test).
+    let open_arr: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        |fb|::FixedArrayDescriptor {
+            is_readable_array: true,
+            extent_kind: |fb|::EXTENT_OPEN,
+            fixed_length: 0u64,
+            element_kind: |fb|::ELEM_U8,
+            element_qualified: false
+        },
+        |obs|::PREDICATE_ASCII_ONLY,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(open_arr.status == |fb|::FIXED_ERR_OPEN_EXTENT_UNSERVED);
+
+    // Non-u8 element refuses as foreign identity.
+    let non_u8: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        |fb|::FixedArrayDescriptor {
+            is_readable_array: true,
+            extent_kind: |fb|::EXTENT_FIXED,
+            fixed_length: 3u64,
+            element_kind: |fb|::ELEM_OTHER,
+            element_qualified: false
+        },
+        |obs|::PREDICATE_NO_NUL,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(non_u8.status == |fb|::FIXED_ERR_ELEMENT_NOT_U8);
+
+    // Single-byte AsciiOnly emits a direct LE_BYTE_LIT node with 0 child entries.
+    let ascii1: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        |fb|::FixedArrayDescriptor {
+            is_readable_array: true,
+            extent_kind: |fb|::EXTENT_FIXED,
+            fixed_length: 1u64,
+            element_kind: |fb|::ELEM_U8,
+            element_qualified: false
+        },
+        |obs|::PREDICATE_ASCII_ONLY,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(ascii1.status == |fb|::FIXED_OK);
+    assert_true(ascii1.node_count == 1u64);
+    assert_true(ascii1.child_count == 0u64);
+    let ascii1_kind: u64 = match ascii1.root < 64u64 {
+        true -> nodes[ascii1.root].kind,
+        false -> 999u64
+    };
+    assert_true(ascii1_kind == |fb|::PROP_LE_BYTE_LIT);
+
+    // Single-byte NoNul emits a direct LE_LIT_BYTE node with 0 child entries.
+    let nonul1: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        |fb|::FixedArrayDescriptor {
+            is_readable_array: true,
+            extent_kind: |fb|::EXTENT_FIXED,
+            fixed_length: 1u64,
+            element_kind: |fb|::ELEM_U8,
+            element_qualified: false
+        },
+        |obs|::PREDICATE_NO_NUL,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(nonul1.status == |fb|::FIXED_OK);
+    assert_true(nonul1.node_count == 1u64);
+    assert_true(nonul1.child_count == 0u64);
+    let nonul1_kind: u64 = match nonul1.root < 64u64 {
+        true -> nodes[nonul1.root].kind,
+        false -> 999u64
+    };
+    assert_true(nonul1_kind == |fb|::PROP_LE_LIT_BYTE);
+
+    // Empty array: NonEmpty is Falsehood; ValidUtf8 is Truth.
+    let empty_ne: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        |fb|::FixedArrayDescriptor {
+            is_readable_array: true,
+            extent_kind: |fb|::EXTENT_FIXED,
+            fixed_length: 0u64,
+            element_kind: |fb|::ELEM_U8,
+            element_qualified: false
+        },
+        |obs|::PREDICATE_NON_EMPTY,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(empty_ne.status == |fb|::FIXED_OK);
+    let empty_ne_kind: u64 = match empty_ne.root < 64u64 {
+        true -> nodes[empty_ne.root].kind,
+        false -> 999u64
+    };
+    assert_true(empty_ne_kind == |fb|::PROP_FALSEHOOD);
+
+    let empty_utf8: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        |fb|::FixedArrayDescriptor {
+            is_readable_array: true,
+            extent_kind: |fb|::EXTENT_FIXED,
+            fixed_length: 0u64,
+            element_kind: |fb|::ELEM_U8,
+            element_qualified: false
+        },
+        |obs|::PREDICATE_VALID_UTF8,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(empty_utf8.status == |fb|::FIXED_OK);
+    let empty_utf8_kind: u64 = match empty_utf8.root < 64u64 {
+        true -> nodes[empty_utf8.root].kind,
+        false -> 999u64
+    };
+    assert_true(empty_utf8_kind == |fb|::PROP_TRUTH);
+}
+
+public machine test_fixed_byte_predicates_match_oracle_1_and_2_bytes()
+    satisfies Stage05ByteObservationsAndFixedBytesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable edges: [u64; 18];
+    edges[0u64] = 0u64;
+    edges[1u64] = 1u64;
+    edges[2u64] = 65u64;
+    edges[3u64] = 127u64;
+    edges[4u64] = 128u64;
+    edges[5u64] = 143u64;
+    edges[6u64] = 144u64;
+    edges[7u64] = 159u64;
+    edges[8u64] = 160u64;
+    edges[9u64] = 191u64;
+    edges[10u64] = 193u64;
+    edges[11u64] = 194u64;
+    edges[12u64] = 223u64;
+    edges[13u64] = 224u64;
+    edges[14u64] = 237u64;
+    edges[15u64] = 240u64;
+    edges[16u64] = 244u64;
+    edges[17u64] = 255u64;
+
+    mutable nodes: [|fb|::PropNode; 512];
+    mutable children: [u64; 512];
+    mutable scratch: [u64; 8];
+
+    let d1: |fb|::FixedArrayDescriptor = |fb|::FixedArrayDescriptor {
+        is_readable_array: true,
+        extent_kind: |fb|::EXTENT_FIXED,
+        fixed_length: 1u64,
+        element_kind: |fb|::ELEM_U8,
+        element_qualified: false
+    };
+    let d2: |fb|::FixedArrayDescriptor = |fb|::FixedArrayDescriptor {
+        is_readable_array: true,
+        extent_kind: |fb|::EXTENT_FIXED,
+        fixed_length: 2u64,
+        element_kind: |fb|::ELEM_U8,
+        element_qualified: false
+    };
+
+    // ValidUtf8 on 1- and 2-byte edge products.
+    let u1: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        d1,
+        |obs|::PREDICATE_VALID_UTF8,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(u1.status == |fb|::FIXED_OK);
+    assert_true(check_edge_1_loop(@nodes[..], u1.node_count, @children[..], u1.root, |obs|::PREDICATE_VALID_UTF8, @edges[..], 0u64));
+
+    let u2: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        d2,
+        |obs|::PREDICATE_VALID_UTF8,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(u2.status == |fb|::FIXED_OK);
+    assert_true(check_edge_2_outer(@nodes[..], u2.node_count, @children[..], u2.root, |obs|::PREDICATE_VALID_UTF8, @edges[..], 0u64));
+
+    // AsciiOnly on 1- and 2-byte edge products.
+    let a1: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        d1,
+        |obs|::PREDICATE_ASCII_ONLY,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(a1.status == |fb|::FIXED_OK);
+    assert_true(check_edge_1_loop(@nodes[..], a1.node_count, @children[..], a1.root, |obs|::PREDICATE_ASCII_ONLY, @edges[..], 0u64));
+
+    let a2: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        d2,
+        |obs|::PREDICATE_ASCII_ONLY,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(a2.status == |fb|::FIXED_OK);
+    assert_true(check_edge_2_outer(@nodes[..], a2.node_count, @children[..], a2.root, |obs|::PREDICATE_ASCII_ONLY, @edges[..], 0u64));
+
+    // NoNul on 2-byte edge products.
+    let n2: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(d2, |obs|::PREDICATE_NO_NUL, @mutable nodes[..], @mutable children[..], @mutable scratch[..]);
+    assert_true(n2.status == |fb|::FIXED_OK);
+    assert_true(check_edge_2_outer(@nodes[..], n2.node_count, @children[..], n2.root, |obs|::PREDICATE_NO_NUL, @edges[..], 0u64));
+}
+
+public machine test_fixed_byte_utf8_3_and_4_byte_sequences_match_oracle()
+    satisfies Stage05ByteObservationsAndFixedBytesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable nodes: [|fb|::PropNode; 512];
+    mutable children: [u64; 512];
+    mutable scratch: [u64; 8];
+
+    // 3-byte UTF-8 boundary cases (Table 3-7 overlongs, surrogates, valid edges).
+    let b3: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        |fb|::FixedArrayDescriptor {
+            is_readable_array: true,
+            extent_kind: |fb|::EXTENT_FIXED,
+            fixed_length: 3u64,
+            element_kind: |fb|::ELEM_U8,
+            element_qualified: false
+        },
+        |obs|::PREDICATE_VALID_UTF8,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(b3.status == |fb|::FIXED_OK);
+    verify_seq_3(@nodes[..], b3.node_count, @children[..], b3.root, 224u64, 160u64, 128u64, true);
+    verify_seq_3(@nodes[..], b3.node_count, @children[..], b3.root, 224u64, 159u64, 128u64, false);
+    verify_seq_3(@nodes[..], b3.node_count, @children[..], b3.root, 237u64, 159u64, 191u64, true);
+    verify_seq_3(@nodes[..], b3.node_count, @children[..], b3.root, 237u64, 160u64, 128u64, false);
+    verify_seq_3(@nodes[..], b3.node_count, @children[..], b3.root, 194u64, 128u64, 65u64, true);
+    verify_seq_3(@nodes[..], b3.node_count, @children[..], b3.root, 194u64, 128u64, 128u64, false);
+    verify_seq_3(@nodes[..], b3.node_count, @children[..], b3.root, 240u64, 144u64, 128u64, false);
+
+    // 4-byte UTF-8 boundary cases (F0 overlong, F4 > U+10FFFF, valid 4-byte, 2+2 valid).
+    let b4: |fb|::PropBuild = |fb|::fixed_byte_predicate_clause(
+        |fb|::FixedArrayDescriptor {
+            is_readable_array: true,
+            extent_kind: |fb|::EXTENT_FIXED,
+            fixed_length: 4u64,
+            element_kind: |fb|::ELEM_U8,
+            element_qualified: false
+        },
+        |obs|::PREDICATE_VALID_UTF8,
+        @mutable nodes[..],
+        @mutable children[..],
+        @mutable scratch[..]
+    );
+    assert_true(b4.status == |fb|::FIXED_OK);
+    verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 240u64, 144u64, 128u64, 128u64, true);
+    verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 240u64, 143u64, 128u64, 128u64, false);
+    verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 244u64, 143u64, 191u64, 191u64, true);
+    verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 244u64, 144u64, 128u64, 128u64, false);
+    verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 194u64, 128u64, 223u64, 191u64, true);
+    verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 65u64, 224u64, 160u64, 128u64, true);
+    verify_seq_4(@nodes[..], b4.node_count, @children[..], b4.root, 128u64, 65u64, 65u64, 65u64, false);
+}

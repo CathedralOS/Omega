@@ -1,0 +1,8 @@
+use byte_observations_and_fixed_bytes_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_byte_observations_and_fixed_bytes" };
+    _ = builder.tests.group::<|tests|::Stage05ByteObservationsAndFixedBytesTests::run>();
+}
