@@ -1,0 +1,95 @@
+use callable_values.omg as cv;
+
+public trait CallableValuesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_callee_uses_value_binding()
+    satisfies CallableValuesTests::run
+    crashes? Trap
+{
+    // Invalid callee never binds as a value.
+    require_true(!|cv|::callee_uses_value_binding(false, |cv|::CALLEE_KIND_NAME, 1u32, true, |cv|::SYM_KIND_LOCAL, true, |cv|::SYM_KIND_LOCAL));
+    // Qualified `Type::field` path must not bind a struct field as a runtime callable value.
+    require_true(!|cv|::callee_uses_value_binding(true, |cv|::CALLEE_KIND_NAME, 2u32, true, |cv|::SYM_KIND_FIELD, true, |cv|::SYM_KIND_OTHER));
+    // Qualified `Type::const_fn` path binds a const value.
+    require_true(|cv|::callee_uses_value_binding(true, |cv|::CALLEE_KIND_NAME, 2u32, true, |cv|::SYM_KIND_CONST, true, |cv|::SYM_KIND_OTHER));
+    // Unqualified name whose head is a local value binds even if final symbol is unresolved.
+    require_true(|cv|::callee_uses_value_binding(true, |cv|::CALLEE_KIND_NAME, 1u32, false, |cv|::SYM_KIND_OTHER, true, |cv|::SYM_KIND_LOCAL));
+    // Member field binds; member method does not.
+    require_true(|cv|::callee_uses_value_binding(true, |cv|::CALLEE_KIND_MEMBER, 1u32, true, |cv|::SYM_KIND_FIELD, false, |cv|::SYM_KIND_OTHER));
+    require_true(!|cv|::callee_uses_value_binding(true, |cv|::CALLEE_KIND_MEMBER, 1u32, true, |cv|::SYM_KIND_OTHER, false, |cv|::SYM_KIND_OTHER));
+    // Type expressions are not value callees; arbitrary expressions are.
+    require_true(!|cv|::callee_uses_value_binding(true, |cv|::CALLEE_KIND_TYPE_EXPR, 0u32, false, |cv|::SYM_KIND_OTHER, false, |cv|::SYM_KIND_OTHER));
+    require_true(|cv|::callee_uses_value_binding(true, |cv|::CALLEE_KIND_OTHER, 0u32, false, |cv|::SYM_KIND_OTHER, false, |cv|::SYM_KIND_OTHER));
+}
+
+public machine test_signature_input_scopes()
+    satisfies CallableValuesTests::run
+    crashes? Trap
+{
+    let bound_pool: [u32; 5] = [10u32, 20u32, 30u32, 40u32, 50u32];
+    let scopes: [|cv|::ScopeNode; 2] = [
+        |cv|::ScopeNode {
+            has_parent: false,
+            parent: 0u64,
+            declaration: 100u32,
+            bound_start: 0u64,
+            bound_len: 3u64
+        },
+        |cv|::ScopeNode {
+            has_parent: true,
+            parent: 0u64,
+            declaration: 200u32,
+            bound_start: 3u64,
+            bound_len: 2u64
+        }
+    ];
+
+    require_true(|cv|::scope_is_bound(@scopes[..], @bound_pool[..], 1u64, 40u32));
+    require_true(|cv|::scope_is_bound(@scopes[..], @bound_pool[..], 1u64, 20u32));
+    require_true(!|cv|::scope_is_bound(@scopes[..], @bound_pool[..], 0u64, 40u32));
+    require_true(!|cv|::scope_is_bound(@scopes[..], @bound_pool[..], 1u64, 99u32));
+    require_true(!|cv|::scope_is_bound(@scopes[..], @bound_pool[..], 1u64, |cv|::INVALID_HANDLE));
+
+    require_true(|cv|::scope_owns_result(@scopes[..], 1u64, 200u32));
+    require_true(|cv|::scope_owns_result(@scopes[..], 1u64, 100u32));
+    require_true(!|cv|::scope_owns_result(@scopes[..], 0u64, 200u32));
+    require_true(!|cv|::scope_owns_result(@scopes[..], 1u64, |cv|::INVALID_HANDLE));
+}
+
+public machine test_visited_expression_dedup()
+    satisfies CallableValuesTests::run
+    crashes? Trap
+{
+    let zero: |cv|::VisitedExpressionKey = |cv|::VisitedExpressionKey { scope: 0u64, arena_index: 0u32, generation: 0u32 };
+    mutable visited: [|cv|::VisitedExpressionKey; 5] = [zero, zero, zero, zero, zero];
+    let k1: |cv|::VisitedExpressionKey = |cv|::VisitedExpressionKey { scope: 1u64, arena_index: 5u32, generation: 1u32 };
+    let k2: |cv|::VisitedExpressionKey = |cv|::VisitedExpressionKey { scope: 0u64, arena_index: 9u32, generation: 1u32 };
+    let k3: |cv|::VisitedExpressionKey = |cv|::VisitedExpressionKey { scope: 1u64, arena_index: 5u32, generation: 2u32 };
+
+    let r1: |cv|::VisitedInsertResult = |cv|::insert_visited_expression(@mutable visited[..], 0u64, k1);
+    require_true(r1.inserted && r1.new_len == 1u64);
+    let r2: |cv|::VisitedInsertResult = |cv|::insert_visited_expression(@mutable visited[..], r1.new_len, k2);
+    require_true(r2.inserted && r2.new_len == 2u64);
+    let r3: |cv|::VisitedInsertResult = |cv|::insert_visited_expression(@mutable visited[..], r2.new_len, k1);
+    require_true(!r3.inserted && r3.new_len == 2u64);
+    let r4: |cv|::VisitedInsertResult = |cv|::insert_visited_expression(@mutable visited[..], r3.new_len, k3);
+    require_true(r4.inserted && r4.new_len == 3u64);
+}

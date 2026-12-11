@@ -1,0 +1,8 @@
+use callable_values_test.omg as cvtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "symbol_resolved_trees_callable_values" };
+    _ = builder.tests.group::<|cvtest|::CallableValuesTests::run>();
+}
