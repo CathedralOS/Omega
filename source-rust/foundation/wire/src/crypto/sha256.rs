@@ -119,38 +119,39 @@ impl Sha256 {
 
     /// Feeds `data` into the running SHA-256 state.
     pub fn update(&mut self, data: impl AsRef<[u8]>) {
-        let mut input = data.as_ref();
-        if input.is_empty() {
+        let mut remaining_input = data.as_ref();
+        if remaining_input.is_empty() {
             return;
         }
-        self.total_bytes = self.total_bytes.wrapping_add(input.len() as u64);
+        self.total_bytes = self.total_bytes.wrapping_add(remaining_input.len() as u64);
 
         if self.buffer_len > 0 {
-            let take = (64 - self.buffer_len).min(input.len());
-            self.buffer[self.buffer_len..self.buffer_len + take].copy_from_slice(&input[..take]);
-            self.buffer_len += take;
-            input = &input[take..];
+            let buffer_fill_byte_count = (64 - self.buffer_len).min(remaining_input.len());
+            self.buffer[self.buffer_len..self.buffer_len + buffer_fill_byte_count]
+                .copy_from_slice(&remaining_input[..buffer_fill_byte_count]);
+            self.buffer_len += buffer_fill_byte_count;
+            remaining_input = &remaining_input[buffer_fill_byte_count..];
             if self.buffer_len == 64 {
                 compress_block(&mut self.state, &self.buffer);
                 self.buffer_len = 0;
             }
         }
 
-        let (chunks, remainder) = input.as_chunks::<64>();
-        for chunk in chunks {
-            compress_block(&mut self.state, chunk);
+        let (complete_blocks, trailing_bytes) = remaining_input.as_chunks::<64>();
+        for complete_block in complete_blocks {
+            compress_block(&mut self.state, complete_block);
         }
 
-        if !remainder.is_empty() {
-            self.buffer[..remainder.len()].copy_from_slice(remainder);
-            self.buffer_len = remainder.len();
+        if !trailing_bytes.is_empty() {
+            self.buffer[..trailing_bytes.len()].copy_from_slice(trailing_bytes);
+            self.buffer_len = trailing_bytes.len();
         }
     }
 
     /// Finalizes the SHA-256 digest and returns the 32-byte big-endian hash.
     #[must_use]
     pub fn finalize(mut self) -> [u8; 32] {
-        let bit_len = self.total_bytes.wrapping_mul(8);
+        let message_bit_count = self.total_bytes.wrapping_mul(8);
         self.buffer[self.buffer_len] = 0x80;
         self.buffer_len += 1;
 
@@ -161,14 +162,19 @@ impl Sha256 {
         }
 
         self.buffer[self.buffer_len..56].fill(0);
-        self.buffer[56..64].copy_from_slice(&bit_len.to_be_bytes());
+        self.buffer[56..64].copy_from_slice(&message_bit_count.to_be_bytes());
         compress_block(&mut self.state, &self.buffer);
 
-        let mut out = [0u8; 32];
-        for (chunk, word) in out.as_chunks_mut::<4>().0.iter_mut().zip(self.state) {
-            *chunk = word.to_be_bytes();
+        let mut digest_bytes = [0u8; 32];
+        for (digest_word_bytes, word) in digest_bytes
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.state)
+        {
+            *digest_word_bytes = word.to_be_bytes();
         }
-        out
+        digest_bytes
     }
 }
 
