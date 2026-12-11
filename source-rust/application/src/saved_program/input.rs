@@ -8,7 +8,6 @@ pub(crate) fn read_artifact(
 ) -> std::io::Result<Vec<u8>> {
     use std::io::{Error, ErrorKind, Read};
     let mut file = std::fs::File::open(path)?;
-    let mut bytes = Vec::new();
     if let Some(limit) = max_bytes {
         let exceeded = || {
             Error::new(
@@ -16,18 +15,27 @@ pub(crate) fn read_artifact(
                 format!("saved Psi exceeds the host input limit of {limit} bytes"),
             )
         };
-        if file.metadata()?.len() > limit {
+        let file_len = file.metadata()?.len();
+        if file_len > limit {
             return Err(exceeded());
         }
+        let mut bytes = Vec::with_capacity(usize::try_from(file_len).unwrap_or(0));
         // The file can grow after metadata was read. A stream may report no length.
         file.take(limit.saturating_add(1)).read_to_end(&mut bytes)?;
         if bytes.len() as u64 > limit {
             return Err(exceeded());
         }
+        Ok(bytes)
     } else {
+        let initial_capacity = file
+            .metadata()
+            .ok()
+            .and_then(|meta| usize::try_from(meta.len()).ok())
+            .unwrap_or(0);
+        let mut bytes = Vec::with_capacity(initial_capacity);
         file.read_to_end(&mut bytes)?;
+        Ok(bytes)
     }
-    Ok(bytes)
 }
 
 /// Open saved Psi for `omega run`. With `--trusted-artifact` the host vouches
