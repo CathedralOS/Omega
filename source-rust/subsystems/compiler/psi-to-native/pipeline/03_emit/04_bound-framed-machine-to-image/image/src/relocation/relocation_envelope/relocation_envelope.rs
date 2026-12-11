@@ -78,7 +78,9 @@ pub fn validate_final_initialized_data_relocation_envelope(
         offsets.push(relocation.offset);
     }
 
-    offsets.sort_unstable();
+    if !offsets.is_sorted() {
+        offsets.sort_unstable();
+    }
     let mut cursor = 0usize;
     for offset in offsets {
         if offset < cursor {
@@ -155,7 +157,9 @@ pub fn validate_final_text_relocation_envelope(
         spans.push((relocation.offset, end, geometry.mask));
     }
 
-    spans.sort_unstable_by_key(|&(offset, _, _)| offset);
+    if !spans.is_sorted_by_key(|&(offset, _, _)| offset) {
+        spans.sort_unstable_by_key(|&(offset, _, _)| offset);
+    }
     let mut cursor = 0usize;
     for (offset, end, mask) in spans {
         if offset < cursor {

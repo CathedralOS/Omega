@@ -80,13 +80,17 @@ pub fn validate_shared_library_exports(
         }
     }
     if ordinals.len() > 1 {
-        ordinals.sort_unstable();
+        if !ordinals.is_sorted() {
+            ordinals.sort_unstable();
+        }
         if ordinals.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("shared library has duplicate export ordinal");
         }
     }
     if names.len() > 1 {
-        names.sort_unstable();
+        if !names.is_sorted() {
+            names.sort_unstable();
+        }
         if names.windows(2).any(|pair| pair[0] == pair[1]) {
             return Err("shared library has duplicate export name");
         }

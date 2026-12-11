@@ -73,53 +73,71 @@ impl FinalImage {
             )
             .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
         }
-        let symbols = &self.symbol_table.symbols;
-        let max_valid_slot = self
-            .symbol_table
-            .imports
-            .iter()
-            .filter(|&(_, row)| symbols.is_valid(row.symbol_handle))
-            .map(|(_, row)| row.symbol_handle.arena_index() as usize)
-            .max();
-        let mut seen_slot = match max_valid_slot {
-            Some(max_slot) => vec![false; max_slot + 1],
-            None => Vec::new(),
-        };
-        for (_, row) in self.symbol_table.imports.iter() {
-            if !symbols.is_valid(row.symbol_handle) {
-                return Err(
-                    Diagnostic::error("encoded import references an invalid image symbol")
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        ),
-                );
-            }
-            let slot = row.symbol_handle.arena_index() as usize;
-            if seen_slot[slot] {
-                return Err(
-                    Diagnostic::error("encoded import has duplicate image import rows")
-                        .with_refusal_kind(
-                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
-                        ),
-                );
-            }
-            seen_slot[slot] = true;
-            let locator = match &row.import {
-                FinalImageImportPlan::None => {
+        if !self.symbol_table.imports.is_empty() {
+            let symbols = &self.symbol_table.symbols;
+            let max_valid_slot = self
+                .symbol_table
+                .imports
+                .iter()
+                .filter(|&(_, row)| symbols.is_valid(row.symbol_handle))
+                .map(|(_, row)| row.symbol_handle.arena_index() as usize)
+                .max();
+            let mut seen_inline = 0u64;
+            let mut seen_words = match max_valid_slot {
+                Some(max_slot) if max_slot >= u64::BITS as usize => {
+                    vec![0u64; (max_slot >> 6) + 1]
+                }
+                _ => Vec::new(),
+            };
+            for (_, row) in self.symbol_table.imports.iter() {
+                if !symbols.is_valid(row.symbol_handle) {
                     return Err(Diagnostic::error(
-                        "image import has no retained physical import plan",
+                        "encoded import references an invalid image symbol",
                     )
                     .with_refusal_kind(
                         diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
                     ));
                 }
-                FinalImageImportPlan::Normalized(locator) => locator,
-            };
-            if self.import_program.body(locator).is_none() {
-                return Err(Diagnostic::error(
-                    "image import lacks one exact previously encoded body",
-                )
-                .with_refusal_kind(diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed));
+                let slot = row.symbol_handle.arena_index() as usize;
+                let duplicate = if seen_words.is_empty() {
+                    let bit = 1u64 << slot;
+                    let already = seen_inline & bit != 0;
+                    seen_inline |= bit;
+                    already
+                } else {
+                    let word = &mut seen_words[slot >> 6];
+                    let bit = 1u64 << (slot & 63);
+                    let already = *word & bit != 0;
+                    *word |= bit;
+                    already
+                };
+                if duplicate {
+                    return Err(Diagnostic::error(
+                        "encoded import has duplicate image import rows",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ));
+                }
+                let locator = match &row.import {
+                    FinalImageImportPlan::None => {
+                        return Err(Diagnostic::error(
+                            "image import has no retained physical import plan",
+                        )
+                        .with_refusal_kind(
+                            diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                        ));
+                    }
+                    FinalImageImportPlan::Normalized(locator) => locator,
+                };
+                if self.import_program.body(locator).is_none() {
+                    return Err(Diagnostic::error(
+                        "image import lacks one exact previously encoded body",
+                    )
+                    .with_refusal_kind(
+                        diagnostics::NativeRefusalKind::ImageRelocationOrLayoutFailed,
+                    ));
+                }
             }
         }
         let resolver_required = self.target.object_format == target::ObjectFormat::Elf
