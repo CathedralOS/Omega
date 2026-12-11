@@ -43,24 +43,27 @@ pub(crate) fn store(
         };
         let place = binding.semantic.argument.place;
         let pointer = if computed(base, byte_offset) {
-            let (kind, key, inputs, access) = match base {
-                SelectedAddressBase::Local(slot) => (
+            match base {
+                SelectedAddressBase::Local(slot) => emission.emit(
                     SelectedInstructionKind::FrameAddress {
                         slot: selected_instructions::FrameStorageSlotId::Local(slot),
                         byte_offset,
                     },
                     emission.constraints.keys.frame_address.ok_or_else(error)?,
-                    Vec::new(),
+                    &[],
+                    place,
+                    byte_offset,
                     Some((byte_count, SelectedMemoryAccessRole::AddressLocal { slot })),
-                ),
-                SelectedAddressBase::Register(register) => (
+                )?,
+                SelectedAddressBase::Register(register) => emission.emit(
                     SelectedInstructionKind::AddressOffset { byte_offset },
                     emission.constraints.keys.address_offset.ok_or_else(error)?,
-                    vec![register],
+                    &[register],
+                    place,
+                    byte_offset,
                     None,
-                ),
-            };
-            emission.emit(kind, key, &inputs, place, byte_offset, access)?
+                )?,
+            }
         } else {
             let SelectedAddressBase::Register(register) = base else {
                 return Err(error());
