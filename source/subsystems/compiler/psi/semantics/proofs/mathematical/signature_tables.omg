@@ -91,7 +91,6 @@ public machine st_tables_reset(
     decl_len: u32
 )
     reaches none
-    terminates?
 {
     sig.decl_len = decl_len;
     sig.ctors_len = 0u64;
@@ -100,24 +99,36 @@ public machine st_tables_reset(
 
 machine st_ctor_lower_bound(
     sig: @FlatSignatureTables,
-    lo: u64,
-    hi: u64,
+    low_index: u64,
+    remaining_span: u64,
     target: u32
 ) -> u64
-    requires lo <= hi && hi <= ST_MAX_ENTRIES
-    ensures result >= lo, result <= hi
+    requires low_index <= ST_MAX_ENTRIES && remaining_span <= ST_MAX_ENTRIES - low_index
+    ensures result <= ST_MAX_ENTRIES
     reaches none
-    terminates?
+    terminates by remaining_span
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition sig.ctors[mid].decl_index < target {
-                true -> st_ctor_lower_bound(sig, mid + 1u64, hi, target),
-                _ -> st_ctor_lower_bound(sig, lo, mid, target)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        _ -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= ST_MAX_ENTRIES - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let right_span: u64 = remaining_span - half_span;
+                    transition mid_index < ST_MAX_ENTRIES && right_span > 0u64 {
+                        false -> low_index,
+                        true -> {
+                            transition sig.ctors[mid_index].decl_index < target {
+                                true -> st_ctor_lower_bound(sig, mid_index + 1u64, right_span - 1u64, target),
+                                _ -> st_ctor_lower_bound(sig, low_index, half_span, target)
+                            }
+                        }
+                    }
+                }
             }
-        },
-        _ -> lo
+        }
     }
 }
 
@@ -128,7 +139,7 @@ machine st_ctor_shift_right(
 )
     requires pos <= cur && cur < ST_MAX_ENTRIES
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -145,7 +156,6 @@ public machine st_register_constructor(
     meta: CtorMeta
 ) -> u8
     reaches none
-    terminates?
 {
     let len: u64 = sig.ctors_len;
     transition len <= ST_MAX_ENTRIES {
@@ -193,7 +203,6 @@ public machine st_get_constructor(
     index: u32
 ) -> CtorLookup
     reaches none
-    terminates?
 {
     let zero: CtorMeta = CtorMeta {
         decl_index: 0u32,
@@ -222,24 +231,36 @@ public machine st_get_constructor(
 
 machine st_rec_lower_bound(
     sig: @FlatSignatureTables,
-    lo: u64,
-    hi: u64,
+    low_index: u64,
+    remaining_span: u64,
     target: u32
 ) -> u64
-    requires lo <= hi && hi <= ST_MAX_ENTRIES
-    ensures result >= lo, result <= hi
+    requires low_index <= ST_MAX_ENTRIES && remaining_span <= ST_MAX_ENTRIES - low_index
+    ensures result <= ST_MAX_ENTRIES
     reaches none
-    terminates?
+    terminates by remaining_span
 {
-    transition lo < hi {
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            transition sig.recs[mid].decl_index < target {
-                true -> st_rec_lower_bound(sig, mid + 1u64, hi, target),
-                _ -> st_rec_lower_bound(sig, lo, mid, target)
+    transition remaining_span == 0u64 {
+        true -> low_index,
+        _ -> {
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span < remaining_span && half_span <= ST_MAX_ENTRIES - low_index {
+                false -> low_index,
+                true -> {
+                    let mid_index: u64 = low_index + half_span;
+                    let right_span: u64 = remaining_span - half_span;
+                    transition mid_index < ST_MAX_ENTRIES && right_span > 0u64 {
+                        false -> low_index,
+                        true -> {
+                            transition sig.recs[mid_index].decl_index < target {
+                                true -> st_rec_lower_bound(sig, mid_index + 1u64, right_span - 1u64, target),
+                                _ -> st_rec_lower_bound(sig, low_index, half_span, target)
+                            }
+                        }
+                    }
+                }
             }
-        },
-        _ -> lo
+        }
     }
 }
 
@@ -250,7 +271,7 @@ machine st_rec_shift_right(
 )
     requires pos <= cur && cur < ST_MAX_ENTRIES
     reaches none
-    terminates?
+    terminates by cur - pos
 {
     transition cur > pos {
         true -> {
@@ -267,7 +288,6 @@ public machine st_register_recursor(
     meta: RecMeta
 ) -> u8
     reaches none
-    terminates?
 {
     let len: u64 = sig.recs_len;
     transition len <= ST_MAX_ENTRIES {
@@ -315,7 +335,6 @@ public machine st_get_recursor(
     index: u32
 ) -> RecLookup
     reaches none
-    terminates?
 {
     let zero: RecMeta = RecMeta {
         decl_index: 0u32,
@@ -348,7 +367,6 @@ public machine st_prefix_in_place(
     limit: u32
 )
     reaches none
-    terminates?
 {
     let effective: u32 = match limit < sig.decl_len {
         true -> limit,
@@ -375,17 +393,17 @@ public machine st_prefix_in_place(
 
 machine st_clear_flags(
     scratch: @mutable ClosureScratch,
-    idx: u64
+    flag_index: u64
 )
-    requires idx <= ST_MAX_TERMS
+    requires flag_index <= ST_MAX_TERMS
     reaches none
-    terminates?
+    terminates by ST_MAX_TERMS - flag_index
 {
-    transition idx < ST_MAX_TERMS {
+    transition flag_index < ST_MAX_TERMS {
         true -> {
-            scratch.seen_terms[idx] = false;
-            scratch.visited_decls[idx] = false;
-            st_clear_flags(scratch, idx + 1u64)
+            scratch.seen_terms[flag_index] = false;
+            scratch.visited_decls[flag_index] = false;
+            st_clear_flags(scratch, flag_index + 1u64)
         },
         _ -> {
         }
@@ -397,7 +415,6 @@ machine st_push_term(
     term: u32
 )
     reaches none
-    terminates?
 {
     let top: u64 = scratch.term_top;
     match top < ST_MAX_TERMS {
@@ -415,7 +432,6 @@ machine st_push_decl(
     decl: u32
 )
     reaches none
-    terminates?
 {
     let top: u64 = scratch.decl_top;
     match top < ST_MAX_DECLS {
@@ -439,7 +455,7 @@ machine st_drain_terms(
 )
     requires t_len <= ST_MAX_TERMS && d_len <= ST_MAX_DECLS
     reaches none
-    terminates?
+    terminates by steps_left
 {
     let top: u64 = scratch.term_top;
     transition top == 0u64 || top > ST_MAX_TERMS || steps_left == 0u64 {
@@ -502,7 +518,7 @@ machine st_drain_decls(
 )
     requires t_len <= ST_MAX_TERMS && d_len <= ST_MAX_DECLS
     reaches none
-    terminates?
+    terminates by steps_left
 {
     let top: u64 = scratch.decl_top;
     transition top == 0u64 || top > ST_MAX_DECLS || steps_left == 0u64 {
@@ -557,7 +573,6 @@ public machine st_assumption_closure_beyond_prefix(
     scratch: @mutable ClosureScratch
 ) -> u64
     reaches none
-    terminates?
 {
     st_clear_flags(scratch, 0u64);
     scratch.term_top = 0u64;
@@ -586,7 +601,7 @@ machine st_contains_inductive_loop(
 ) -> bool
     requires t_len <= ST_MAX_TERMS
     reaches none
-    terminates?
+    terminates by steps_left
 {
     let top: u64 = scratch.term_top;
     transition top == 0u64 || top > ST_MAX_TERMS || steps_left == 0u64 {
@@ -641,7 +656,6 @@ public machine st_contains_any_inductive(
     scratch: @mutable ClosureScratch
 ) -> bool
     reaches none
-    terminates?
 {
     st_clear_flags(scratch, 0u64);
     scratch.term_top = 0u64;

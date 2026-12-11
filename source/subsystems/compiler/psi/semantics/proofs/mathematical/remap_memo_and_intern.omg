@@ -62,20 +62,20 @@ public data InternResult [copy] {
 
 machine clear_remap_slots(
     slots: @mutable [RemapSlot],
-    i: u64
+    slot_index: u64
 )
-    requires slots.length == RM_DENSE_CAP && i <= RM_DENSE_CAP
-    terminates?
+    requires slots.length == RM_DENSE_CAP && slot_index <= RM_DENSE_CAP
+    terminates by RM_DENSE_CAP - slot_index
 {
-    transition i < RM_DENSE_CAP {
+    transition slot_index < RM_DENSE_CAP {
         true -> {
-            slots[i] = RemapSlot {
+            slots[slot_index] = RemapSlot {
                 stamp: 0u32,
                 generation: 0u32,
                 scope: 0u32,
                 result: |it|::GenHandle { index: 0u32, generation: 0u32 }
             };
-            clear_remap_slots(slots, i + 1u64)
+            clear_remap_slots(slots, slot_index + 1u64)
         },
         _ -> {
         }
@@ -84,9 +84,7 @@ machine clear_remap_slots(
 
 public machine rm_init(
     memo: @mutable RemapMemo
-)
-    terminates?
-{
+) {
     memo.stamp = 0u32;
     memo.overflow_len = 0u64;
     clear_remap_slots(@mutable memo.slots[..], 0u64);
@@ -96,9 +94,7 @@ public machine rm_init(
 // clearing dense slots only when `stamp` wraps around `u32::MAX`.
 public machine rm_begin(
     memo: @mutable RemapMemo
-)
-    terminates?
-{
+) {
     memo.overflow_len = 0u64;
     match memo.stamp == 4294967295u32 {
         true -> {
@@ -116,17 +112,17 @@ machine overflow_lookup(
     len: u64,
     term: |it|::GenHandle,
     scope: u32,
-    i: u64
+    entry_index: u64
 ) -> RemapLookup
-    requires len <= rows.length && i <= len
-    terminates?
+    requires len <= rows.length && entry_index <= len
+    terminates by len - entry_index
 {
-    transition i < len {
+    transition entry_index < len {
         true -> {
-            let e: RemapOverflowEntry = rows[i];
+            let e: RemapOverflowEntry = rows[entry_index];
             match |it|::handle_eq(e.term, term) && e.scope == scope {
                 true -> RemapLookup { found: true, result: e.result },
-                _ -> overflow_lookup(rows, len, term, scope, i + 1u64)
+                _ -> overflow_lookup(rows, len, term, scope, entry_index + 1u64)
             }
         },
         _ -> RemapLookup {
@@ -140,9 +136,7 @@ public machine rm_get(
     memo: @RemapMemo,
     term: |it|::GenHandle,
     scope: u32
-) -> RemapLookup
-    terminates?
-{
+) -> RemapLookup {
     let idx: u64 = term.index as u64;
     let ov_len: u64 = match memo.overflow_len <= RM_OVERFLOW_CAP {
         true -> memo.overflow_len,
@@ -170,9 +164,7 @@ public machine rm_put(
     scope: u32,
     result: |it|::GenHandle,
     dense_limit: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let eff_dense: u64 = match dense_limit <= RM_DENSE_CAP {
         true -> dense_limit,
         _ -> RM_DENSE_CAP
@@ -209,9 +201,7 @@ public machine rm_put(
         term: |it|::GenHandle,
         scope: u32,
         result: |it|::GenHandle
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let ov_len: u64 = match memo.overflow_len <= RM_OVERFLOW_CAP {
             true -> memo.overflow_len,
             _ -> RM_OVERFLOW_CAP
@@ -239,18 +229,18 @@ public machine rm_put(
         len: u64,
         term: |it|::GenHandle,
         scope: u32,
-        i: u64
+        entry_index: u64
     ) -> u64
-        requires len <= rows.length && i <= len
+        requires len <= rows.length && entry_index <= len
         ensures result <= len
-        terminates?
+        terminates by len - entry_index
     {
-        transition i < len {
+        transition entry_index < len {
             true -> {
-                let e: RemapOverflowEntry = rows[i];
+                let e: RemapOverflowEntry = rows[entry_index];
                 match |it|::handle_eq(e.term, term) && e.scope == scope {
-                    true -> i,
-                    _ -> find_overflow(rows, len, term, scope, i + 1u64)
+                    true -> entry_index,
+                    _ -> find_overflow(rows, len, term, scope, entry_index + 1u64)
                 }
             },
             _ -> len
@@ -260,23 +250,21 @@ public machine rm_put(
 
 public machine tst_init(
     tbl: @mutable TermSyntaxTable
-)
-    terminates?
-{
+) {
     tbl.entry_len = 0u64;
     zero_buckets(@mutable tbl.buckets[..], 0u64);
 
     machine zero_buckets(
         buckets: @mutable [u32],
-        i: u64
+        bucket_index: u64
     )
-        requires buckets.length == TST_BUCKET_CAP && i <= TST_BUCKET_CAP
-        terminates?
+        requires buckets.length == TST_BUCKET_CAP && bucket_index <= TST_BUCKET_CAP
+        terminates by TST_BUCKET_CAP - bucket_index
     {
-        transition i < TST_BUCKET_CAP {
+        transition bucket_index < TST_BUCKET_CAP {
             true -> {
-                buckets[i] = 0u32;
-                zero_buckets(buckets, i + 1u64)
+                buckets[bucket_index] = 0u32;
+                zero_buckets(buckets, bucket_index + 1u64)
             },
             _ -> {
             }
@@ -312,9 +300,7 @@ public machine tst_intern(
     nodes: @mutable [|tw|::TermNode],
     term_len: u32,
     node: |tw|::TermNode
-) -> InternResult
-    terminates?
-{
+) -> InternResult {
     match node.tag == |tw|::TERM_DUMMY {
         true -> InternResult {
                 status: RM_ERR_DUMMY,
@@ -349,7 +335,7 @@ public machine tst_intern(
         steps: u64
     ) -> InternResult
         requires eff_terms <= nodes.length && eff_entries <= TST_ENTRY_CAP && slot < TST_BUCKET_CAP && steps <= TST_BUCKET_CAP
-        terminates?
+        terminates by TST_BUCKET_CAP - steps
     {
         transition steps < TST_BUCKET_CAP {
             true -> {

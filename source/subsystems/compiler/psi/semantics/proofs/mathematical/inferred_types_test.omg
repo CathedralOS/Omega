@@ -11,15 +11,13 @@ public trait InferredTypesTests {
     machine run(
         bufs: @mutable InferredTypesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data InferredTypesTestFn = machine(bufs: @mutable InferredTypesTestBufs) crashes? Trap terminates?;
+public data InferredTypesTestFn = machine(bufs: @mutable InferredTypesTestBufs) crashes? Trap;
 
 public machine with_inferred_types_bufs<const Test: InferredTypesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: InferredTypesTestBufs;
     Test(@mutable bufs);
@@ -46,7 +44,6 @@ public machine test_initial_bindings_and_scope_trie_sharing(
 )
     satisfies InferredTypesTests::run
     crashes? Trap
-    terminates?
 {
     let two: |it|::GenHandle = |it|::GenHandle { index: 1u32, generation: 1u32 };
     let empty: |it|::GenHandle = |it|::GenHandle { index: 2u32, generation: 1u32 };
@@ -83,7 +80,6 @@ public machine test_prefix_dense_generation_and_clear_scoped(
 )
     satisfies InferredTypesTests::run
     crashes? Trap
-    terminates?
 {
     let base_term: |it|::GenHandle = |it|::GenHandle { index: 5u32, generation: 1u32 };
     let local_term_g1: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 1u32 };

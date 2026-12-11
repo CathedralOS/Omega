@@ -80,9 +80,7 @@ public machine it_init(
     it: @mutable InferredTypes,
     initial_bindings: u64,
     base_len: u32
-)
-    terminates?
-{
+) {
     it.initial_bindings = initial_bindings;
     it.base_len = base_len;
     it.scope_edge_count = 0u64;
@@ -93,19 +91,19 @@ public machine it_init(
 
     machine clear_slots(
         slots: @mutable [ScopeZeroSlot],
-        i: u64
+        slot_index: u64
     )
-        requires slots.length == IT_MAX_SCOPE_ZERO && i <= IT_MAX_SCOPE_ZERO
-        terminates?
+        requires slots.length == IT_MAX_SCOPE_ZERO && slot_index <= IT_MAX_SCOPE_ZERO
+        terminates by IT_MAX_SCOPE_ZERO - slot_index
     {
-        transition i < IT_MAX_SCOPE_ZERO {
+        transition slot_index < IT_MAX_SCOPE_ZERO {
             true -> {
-                slots[i] = ScopeZeroSlot {
+                slots[slot_index] = ScopeZeroSlot {
                     populated: false,
                     generation: 0u32,
                     ty: GenHandle { index: 0u32, generation: 0u32 }
                 };
-                clear_slots(slots, i + 1u64)
+                clear_slots(slots, slot_index + 1u64)
             },
             _ -> {
             }
@@ -131,9 +129,7 @@ public machine it_get(
     it: @InferredTypes,
     scope: u32,
     term: GenHandle
-) -> TypeLookup
-    terminates?
-{
+) -> TypeLookup {
     match scope == 0u32 {
         true ->
             match term.index <= it.base_len {
@@ -177,17 +173,17 @@ public machine it_get(
         rows: @[PrefixEntry],
         len: u64,
         term: GenHandle,
-        i: u64
+        entry_index: u64
     ) -> TypeLookup
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && entry_index <= len
+        terminates by len - entry_index
     {
-        transition i < len {
+        transition entry_index < len {
             true -> {
-                let row: PrefixEntry = rows[i];
+                let row: PrefixEntry = rows[entry_index];
                 match handle_eq(row.term, term) {
                     true -> TypeLookup { found: true, ty: row.ty },
-                    _ -> lookup_prefix(rows, len, term, i + 1u64)
+                    _ -> lookup_prefix(rows, len, term, entry_index + 1u64)
                 }
             },
             _ -> TypeLookup {
@@ -202,17 +198,17 @@ public machine it_get(
         len: u64,
         scope: u32,
         term: GenHandle,
-        i: u64
+        entry_index: u64
     ) -> TypeLookup
-        requires len <= rows.length && i <= len
-        terminates?
+        requires len <= rows.length && entry_index <= len
+        terminates by len - entry_index
     {
-        transition i < len {
+        transition entry_index < len {
             true -> {
-                let row: ScopedTypeEntry = rows[i];
+                let row: ScopedTypeEntry = rows[entry_index];
                 match row.scope == scope && handle_eq(row.term, term) {
                     true -> TypeLookup { found: true, ty: row.ty },
-                    _ -> lookup_scoped(rows, len, scope, term, i + 1u64)
+                    _ -> lookup_scoped(rows, len, scope, term, entry_index + 1u64)
                 }
             },
             _ -> TypeLookup {
@@ -229,9 +225,7 @@ public machine it_insert(
     scope: u32,
     term: GenHandle,
     ty: GenHandle
-) -> u8
-    terminates?
-{
+) -> u8 {
     match scope == 0u32 {
         true ->
             match term.index <= it.base_len {
@@ -254,9 +248,7 @@ public machine it_insert(
         it: @mutable InferredTypes,
         term: GenHandle,
         ty: GenHandle
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let pn: u64 = match it.prefix_count <= IT_MAX_PREFIX_ZERO {
             true -> it.prefix_count,
             _ -> IT_MAX_PREFIX_ZERO
@@ -283,17 +275,17 @@ public machine it_insert(
         rows: @[PrefixEntry],
         len: u64,
         term: GenHandle,
-        i: u64
+        entry_index: u64
     ) -> u64
-        requires len <= rows.length && i <= len
+        requires len <= rows.length && entry_index <= len
         ensures result <= len
-        terminates?
+        terminates by len - entry_index
     {
-        transition i < len {
+        transition entry_index < len {
             true ->
-                match handle_eq(rows[i].term, term) {
-                    true -> i,
-                    _ -> find_prefix(rows, len, term, i + 1u64)
+                match handle_eq(rows[entry_index].term, term) {
+                    true -> entry_index,
+                    _ -> find_prefix(rows, len, term, entry_index + 1u64)
                 },
             _ -> len
         }
@@ -304,9 +296,7 @@ public machine it_insert(
         scope: u32,
         term: GenHandle,
         ty: GenHandle
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let sn: u64 = match it.scoped_type_count <= IT_MAX_SCOPED_TYPES {
             true -> it.scoped_type_count,
             _ -> IT_MAX_SCOPED_TYPES
@@ -334,18 +324,18 @@ public machine it_insert(
         len: u64,
         scope: u32,
         term: GenHandle,
-        i: u64
+        entry_index: u64
     ) -> u64
-        requires len <= rows.length && i <= len
+        requires len <= rows.length && entry_index <= len
         ensures result <= len
-        terminates?
+        terminates by len - entry_index
     {
-        transition i < len {
+        transition entry_index < len {
             true -> {
-                let row: ScopedTypeEntry = rows[i];
+                let row: ScopedTypeEntry = rows[entry_index];
                 match row.scope == scope && handle_eq(row.term, term) {
-                    true -> i,
-                    _ -> find_scoped(rows, len, scope, term, i + 1u64)
+                    true -> entry_index,
+                    _ -> find_scoped(rows, len, scope, term, entry_index + 1u64)
                 }
             },
             _ -> len
@@ -362,7 +352,6 @@ public machine it_scope(
     binding_len: u64
 ) -> ScopeResult
     requires binding_len <= bindings.length
-    terminates?
 {
     match binding_len <= it.initial_bindings {
         true -> {
@@ -392,19 +381,23 @@ public machine it_scope(
         bindings: @[GenHandle],
         ext_base: u64,
         ext_len: u64,
-        i: u64
+        binding_index: u64
     ) -> u64
-        requires active_len <= active.length && ext_base <= bindings.length && ext_len <= bindings.length - ext_base && i <= active_len && i <= ext_len
+        requires active_len <= active.length
+            && ext_base <= bindings.length
+            && ext_len <= bindings.length - ext_base
+            && binding_index <= active_len
+            && binding_index <= ext_len
         ensures result <= active_len && result <= ext_len
-        terminates?
+        terminates by ext_len - binding_index
     {
-        transition i < active_len && i < ext_len {
+        transition binding_index < active_len && binding_index < ext_len {
             true ->
-                match handle_eq(active[i].binding, bindings[ext_base + i]) {
-                    true -> count_common(active, active_len, bindings, ext_base, ext_len, i + 1u64),
-                    _ -> i
+                match handle_eq(active[binding_index].binding, bindings[ext_base + binding_index]) {
+                    true -> count_common(active, active_len, bindings, ext_base, ext_len, binding_index + 1u64),
+                    _ -> binding_index
                 },
-            _ -> i
+            _ -> binding_index
         }
     }
 
@@ -413,18 +406,18 @@ public machine it_scope(
         len: u64,
         parent: u32,
         binding: GenHandle,
-        i: u64
+        edge_index: u64
     ) -> u64
-        requires len <= edges.length && i <= len
+        requires len <= edges.length && edge_index <= len
         ensures result <= len
-        terminates?
+        terminates by len - edge_index
     {
-        transition i < len {
+        transition edge_index < len {
             true -> {
-                let e: ScopeEdge = edges[i];
+                let e: ScopeEdge = edges[edge_index];
                 match e.parent == parent && handle_eq(e.binding, binding) {
-                    true -> i,
-                    _ -> find_edge(edges, len, parent, binding, i + 1u64)
+                    true -> edge_index,
+                    _ -> find_edge(edges, len, parent, binding, edge_index + 1u64)
                 }
             },
             _ -> len
@@ -436,15 +429,15 @@ public machine it_scope(
         bindings: @[GenHandle],
         ext_base: u64,
         ext_len: u64,
-        i: u64,
+        binding_index: u64,
         scope: u32
     ) -> ScopeResult
-        requires ext_base <= bindings.length && ext_len <= bindings.length - ext_base && i <= ext_len
-        terminates?
+        requires ext_base <= bindings.length && ext_len <= bindings.length - ext_base && binding_index <= ext_len
+        terminates by ext_len - binding_index
     {
-        transition i < ext_len {
+        transition binding_index < ext_len {
             true -> {
-                let b: GenHandle = bindings[ext_base + i];
+                let b: GenHandle = bindings[ext_base + binding_index];
                 let en: u64 = match it.scope_edge_count <= IT_MAX_SCOPES {
                     true -> it.scope_edge_count,
                     _ -> IT_MAX_SCOPES
@@ -459,7 +452,7 @@ public machine it_scope(
                             _ -> {
                                 it.active_bindings[al] = ActiveBinding { binding: b, scope: next_scope };
                                 it.active_len = al + 1u64;
-                                extend_loop(it, bindings, ext_base, ext_len, i + 1u64, next_scope)
+                                extend_loop(it, bindings, ext_base, ext_len, binding_index + 1u64, next_scope)
                             }
                         }
                     },
@@ -473,7 +466,7 @@ public machine it_scope(
                                 let al: u64 = it.active_len;
                                 it.active_bindings[al] = ActiveBinding { binding: b, scope: next_scope };
                                 it.active_len = al + 1u64;
-                                extend_loop(it, bindings, ext_base, ext_len, i + 1u64, next_scope)
+                                extend_loop(it, bindings, ext_base, ext_len, binding_index + 1u64, next_scope)
                             }
                         }
                 }
