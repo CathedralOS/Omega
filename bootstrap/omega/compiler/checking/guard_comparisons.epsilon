@@ -19,6 +19,7 @@ data OmegaGuardGoal {
     case PlaceNotEqual(root: i32, offset: i32, target: i32);
     case CellsNotEqual(left: i32, left_offset: i32, right: i32, right_offset: i32);
     case SignedRange(root: i32, offset: i32, has_min: i32, minimum: i32, has_max: i32, maximum: i32);
+    case DiffAtBound(state: i32, minuend: i32, subtrahend: i32, limit: i32, limit_off: i32, strength: i32);
 }
 
 machine OmegaScalarCompiler::guard_implies(@mutable self, goal: OmegaGuardGoal, expression: i32, truth: i32) -> i32 {
@@ -202,6 +203,20 @@ machine OmegaScalarCompiler::predicate_implies_in_scope(
     machine nonzero_right(row: OmegaBinaryExpressionSyntax) {
         transition (self.is_zero_literal(row.left) == 1) && (omega_unsigned_width(self.cell_types[49152 + row.right]) > 0) {
             true -> compare(row.left, row.right, 1)
+            _ -> below_max(row)
+        }
+    }
+    machine below_max(row: OmegaBinaryExpressionSyntax) {
+        let width: i32 = omega_unsigned_width(self.cell_types[49152 + row.left]);
+        transition (width > 0) && (self.is_unsigned_max_literal(row.right, width) == 1) {
+            true -> compare(row.left, row.right, 1)
+            _ -> below_max_right(row)
+        }
+    }
+    machine below_max_right(row: OmegaBinaryExpressionSyntax) {
+        let width: i32 = omega_unsigned_width(self.cell_types[49152 + row.right]);
+        transition (width > 0) && (self.is_unsigned_max_literal(row.left, width) == 1) {
+            true -> compare(row.right, row.left, 1)
             _ -> return 0
         }
     }
@@ -230,6 +245,23 @@ machine OmegaScalarCompiler::is_zero_literal(@mutable self, expression: i32) -> 
     transition self.value_kinds[expression] {
         OmegaCheckedValueKind::Literal -> return self.value_payloads[expression] == 0
         _ -> return 0
+    }
+}
+
+machine OmegaScalarCompiler::is_unsigned_max_literal(@mutable self, expression: i32, width: i32) -> i32 {
+    transition self.value_kinds[expression] {
+        OmegaCheckedValueKind::Literal -> check(self.value_payloads[expression], 0)
+        OmegaCheckedValueKind::WideLiteral -> check(self.value_payloads[expression], self.wide_literal_highs[expression])
+        _ -> return 0
+    }
+    machine check(low: i32, high: i32) {
+        transition width {
+            8 -> return (low == 255) && (high == 0)
+            16 -> return (low == 65535) && (high == 0)
+            32 -> return (low == -1) && (high == 0)
+            64 -> return (low == -1) && (high == -1)
+            _ -> return 0
+        }
     }
 }
 
@@ -299,6 +331,9 @@ machine OmegaScalarCompiler::comparison_implies_in_scope(
                     (self.signed_literal_at_most(other, maximum, strict) == 1)) ||
                 ((has_min == 1) && (has_max == 0) && (self.guard_place(other, root, offset) == 1) &&
                     (self.signed_literal_at_least(subject, minimum, strict) == 1))
+        OmegaGuardGoal::DiffAtBound{state, minuend, subtrahend, limit, limit_off, strength} ->
+            return (strict >= strength) &&
+                (self.guard_diff_at_bound(state, minuend, subtrahend, limit, limit_off, subject, other) == 1)
     }
 }
 
@@ -444,15 +479,57 @@ machine OmegaScalarCompiler::transitive_guard_word_ceiling(
         let sub: OmegaGuardGoal = OmegaGuardGoal::WordCeiling(self.place_roots[u], self.place_offsets[u], next_low, next_high);
         transition self.predicate_implies_in_scope(sub, scope, scope_truth, -1, 0, 0, 0, stable_only) {
             1 -> return 1
-            _ -> active(u, sub)
+            _ -> active(u, sub, next_low, next_high)
         }
     }
-    machine active(u: i32, sub: OmegaGuardGoal) {
+    machine active(u: i32, sub: OmegaGuardGoal, next_low: i32, next_high: i32) {
         transition self.stable_predicate(self.value_states[u], u) == 1 {
             true -> return ((use_active == 1) && (self.guard_implies_direct(sub, self.value_guard.condition, self.value_guard.truth) == 1)) ||
-                (self.statement_arm_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1)
+                (self.statement_arm_direct_stable_goal(self.value_states[u], self.value_befores[u], sub) == 1) ||
+                (self.entry_word_ceiling(self.value_states[u], self.value_befores[u],
+                    self.place_roots[u], self.place_offsets[u], next_low, next_high) == 1)
             _ -> return 0
         }
+    }
+}
+
+// Match a checked comparison `(a - b) <= limit` (or `<` via caller strict check),
+// including when `subject` is an immutable `let` binding initialized to `a - b`
+// whose operands are stable across intervening writes.
+machine OmegaScalarCompiler::guard_diff_at_bound(
+    @mutable self, state: i32, minuend: i32, subtrahend: i32, limit: i32, limit_off: i32,
+    subject: i32, other: i32
+) -> i32 {
+    transition limit_off {
+        8 -> check_slice(self.slice_length_operand(other, limit))
+        0 -> check_scalar(self.same_unsigned_value(other, limit))
+        _ -> return 0
+    }
+    machine check_slice(ok: i32) {
+        transition ok { 1 -> unwrap(self.immutable_value_source(subject)) _ -> return 0 }
+    }
+    machine check_scalar(ok: i32) {
+        transition ok { 1 -> unwrap(self.immutable_value_source(subject)) _ -> return 0 }
+    }
+    machine unwrap(origin: i32) {
+        transition self.value_kinds[origin] {
+            OmegaCheckedValueKind::ExactSubtraction -> check_sub(origin, self.parser.binary_expressions[self.value_payloads[origin]])
+            OmegaCheckedValueKind::ExactWordArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            OmegaCheckedValueKind::WidthBoundArithmetic -> check_word(origin, self.parser.binary_expressions[self.parser.expressions[origin].payload0])
+            _ -> return 0
+        }
+    }
+    machine check_word(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::Subtract -> check_sub(origin, row)
+            _ -> return 0
+        }
+    }
+    machine check_sub(origin: i32, row: OmegaBinaryExpressionSyntax) {
+        return ((origin == subject) ||
+            ((self.stable_predicate(state, row.left) == 1) && (self.stable_predicate(state, row.right) == 1))) &&
+            (self.same_unsigned_value(row.left, minuend) == 1) &&
+            (self.same_unsigned_value(row.right, subtrahend) == 1);
     }
 }
 

@@ -640,6 +640,26 @@ machine OmegaScalarCompiler::prove_call_bounds(
             OmegaEntryBoundKind::InclusiveOrder -> pair(index, bound, argument, 0)
             OmegaEntryBoundKind::EqualOrder -> exact_length(index, bound, argument,
                 self.equation_argument(bound.right, first_argument, count, target))
+            OmegaEntryBoundKind::DifferenceOrder{strength} -> difference_order(index, bound, argument, strength)
+        }
+    }
+    machine difference_order(index: i32, bound: OmegaEntryBound, argument: i32, strength: i32) {
+        let first: i32 = self.state_first_parameter(target);
+        let other: i32 = bound.right - first;
+        let limit: i32 = bound.minimum - first;
+        transition (other >= 0) && (other < count) && (limit >= 0) && (limit < count) {
+            true -> difference_order_args(index, bound, argument,
+                self.parser.call_arguments[first_argument + other],
+                self.parser.call_arguments[first_argument + limit], strength)
+            _ -> unsupported()
+        }
+    }
+    machine difference_order_args(index: i32, bound: OmegaEntryBound, a: i32, b: i32, limit: i32, strength: i32) {
+        transition (stable_only == 0) || ((self.stable_bound_argument(state_index, b) == 1) &&
+            (self.stable_bound_argument(state_index, limit) == 1)) {
+            true -> proved_order(index, self.prove_difference_order(source, state_index, before,
+                a, b, limit, bound.maximum, guard, truth, strength))
+            _ -> unsupported()
         }
     }
     machine exact_length(index: i32, bound: OmegaEntryBound, value: i32, slice: i32) {
