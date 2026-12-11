@@ -8,15 +8,13 @@ use value_image_codec.omg as vi;
 
 public trait InterpreterMemoryProvidersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -30,7 +28,6 @@ machine assert_true(
 machine test_provider_backing_rw_and_retire()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let init: [u8; 16] = [
         7u8,
@@ -88,7 +85,6 @@ machine test_provider_backing_rw_and_retire()
 machine test_provider_storage_liveness_and_prepare_view()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let a0: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 256u64 };
     let ea: |ps|::AllocationSlotMeta = |ps|::empty_alloc_slot();
@@ -133,7 +129,6 @@ machine test_provider_storage_liveness_and_prepare_view()
 machine test_value_image_carrier_and_endian_codecs()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap
-    terminates?
 {
     let layout: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(8u64, 8u64, 4u64, 4u64);
     let overflow: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(|vi|::U64_MAX_VI, 8u64, 4u64, 4u64);

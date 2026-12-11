@@ -2,15 +2,13 @@ use original_homes.omg as oh;
 
 public trait InterpreterOriginalHomesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 machine test_posix_guest_descriptor_table()
     satisfies InterpreterOriginalHomesTests::run
     crashes? Trap
-    terminates?
 {
     mutable slots: [|oh|::GuestDescriptorSlot; 8];
     mutable len: u64 = 0u64;
@@ -71,7 +68,6 @@ machine test_posix_guest_descriptor_table()
 machine test_original_homes_and_path_slots()
     satisfies InterpreterOriginalHomesTests::run
     crashes? Trap
-    terminates?
 {
     mutable homes: [|oh|::OriginalHomeEntry; 8];
     mutable home_count: u64 = 0u64;

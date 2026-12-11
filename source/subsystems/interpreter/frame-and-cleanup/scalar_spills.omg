@@ -59,7 +59,7 @@ machine encode_le_sp_loop(
     buf: [u8; 8]
 ) -> [u8; 8]
     requires width <= 8u64 && idx <= width
-    terminates?
+    terminates by width - idx
 {
     transition (idx == width) {
         true -> buf,
@@ -77,9 +77,7 @@ public machine encode_spill_scalar(
     kind: u8,
     bit_width: u64,
     raw_bits: u64
-) -> SpillEncoded
-    terminates?
-{
+) -> SpillEncoded {
     let zeros: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     transition (kind == SPILL_RUNTIME_ONLY) {
         true -> SpillEncoded { should_spill: false, width: 0u64, bytes: zeros },
@@ -148,7 +146,7 @@ machine fill_tail_ff_loop(
     idx: u64
 ) -> [u8; 8]
     requires idx <= 8u64
-    terminates?
+    terminates by 8u64 - idx
 {
     transition (idx == 8u64) {
         true -> buf,
@@ -162,7 +160,7 @@ machine decode_le_8_loop(
     acc: u64
 ) -> u64
     requires rem <= 8u64
-    terminates?
+    terminates by rem
 {
     transition (rem == 0u64) {
         true -> acc,
@@ -182,7 +180,6 @@ machine maybe_sign_extend(
     width: u64
 ) -> [u8; 8]
     requires width <= 8u64
-    terminates?
 {
     transition (need_ext) {
         true -> fill_tail_ff_loop(encoded, width),
@@ -196,9 +193,7 @@ public machine decode_spill_scalar(
     kind: u8,
     encoded: [u8; 8],
     width: u64
-) -> SpillDecoded
-    terminates?
-{
+) -> SpillDecoded {
     transition (width == 0u64 || width > 8u64 || kind == SPILL_RUNTIME_ONLY) {
         true -> SpillDecoded { ok: false, bits: 0u64 },
         false -> {

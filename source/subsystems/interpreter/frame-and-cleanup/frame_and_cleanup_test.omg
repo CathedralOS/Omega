@@ -7,15 +7,13 @@ use scalar_spills.omg as sp;
 
 public trait InterpreterFrameAndCleanupTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -29,7 +27,6 @@ machine assert_true(
 machine test_frame_store_park_reuse_and_reenter()
     satisfies InterpreterFrameAndCleanupTests::run
     crashes? Trap
-    terminates?
 {
     let s0: |fs|::FrameStore = |fs|::new_frame_store();
     let parent_home: u64 = s0.current;
@@ -67,7 +64,6 @@ machine test_frame_store_park_reuse_and_reenter()
 machine test_cleanup_frontier_delta_and_home_retirement()
     satisfies InterpreterFrameAndCleanupTests::run
     crashes? Trap
-    terminates?
 {
     // Base contains ids 1 and 3 (mask = 2 + 8 = 10)
     let st0: |cd|::CleanupDeltaState = |cd|::CleanupDeltaState { base_mask: 10u64, added_mask: 0u64, removed_mask: 0u64 };
@@ -98,7 +94,6 @@ machine test_cleanup_frontier_delta_and_home_retirement()
 machine test_scalar_spills_sign_extension_and_exclusions()
     satisfies InterpreterFrameAndCleanupTests::run
     crashes? Trap
-    terminates?
 {
     // Runtime-only identity is never spilled
     let rt: |sp|::SpillEncoded = |sp|::encode_spill_scalar(|sp|::SPILL_RUNTIME_ONLY, 64u64, 12345u64);

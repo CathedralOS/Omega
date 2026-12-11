@@ -22,7 +22,8 @@ machine validate_cells_loop(
     idx: u64,
     end: u64
 ) -> bool
-    terminates?
+    requires idx <= end
+    terminates by end - idx
 {
     transition (idx >= end || idx >= cells.length) {
         true -> true,
@@ -40,9 +41,7 @@ public machine validate_cells_window(
     cells: @[ScalarByteCell],
     start: u64,
     end: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition (start > end || end > cells.length) {
         true -> false,
         false -> validate_cells_loop(cells, start, end)
@@ -57,7 +56,8 @@ public machine contiguous_bytes_equal_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> true,
@@ -91,7 +91,8 @@ public machine contiguous_equals_cells_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> true,
@@ -125,7 +126,8 @@ machine copy_cells_loop(
     len: u64,
     idx: u64
 ) -> u8
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> |st|::BS_OK,
@@ -158,9 +160,7 @@ public machine copy_cells_to(
     start: u64,
     len: u64,
     dst: @mutable [u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition (dst.length != len || start > |st|::U64_MAX_VALUE - len || start + len > cells.length) {
         true -> |st|::BS_ERR_MALFORMED,
         false -> copy_cells_loop(cells, start, dst, len, 0u64)

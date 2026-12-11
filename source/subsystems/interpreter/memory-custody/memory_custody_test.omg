@@ -8,15 +8,13 @@ use field_stores.omg as fs;
 
 public trait InterpreterMemoryCustodyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -30,7 +28,6 @@ machine assert_true(
 machine test_affine_frontier_root_and_projected_claims()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
-    terminates?
 {
     let p_empty: |af|::PathKey = |af|::empty_path();
     let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
@@ -83,7 +80,6 @@ machine test_affine_frontier_root_and_projected_claims()
 machine test_restore_store_frontier_overlap_and_collapse()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
-    terminates?
 {
     let p_f0: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 0u64, seg1: 0u64 };
     let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };
@@ -118,7 +114,6 @@ machine test_restore_store_frontier_overlap_and_collapse()
 machine test_complete_value_component_prefix()
     satisfies InterpreterMemoryCustodyTests::run
     crashes? Trap
-    terminates?
 {
     let p_empty: |af|::PathKey = |af|::empty_path();
     let p_f1: |af|::PathKey = |af|::PathKey { len: 1u64, seg0: 1u64, seg1: 0u64 };

@@ -9,15 +9,13 @@ use write.omg as wr;
 
 public trait InterpreterByteSequencesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -31,7 +29,6 @@ machine assert_true(
 machine test_storage_budget_replace_and_concat()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors `staged_growth_shares_the_budget_and_refuses_without_replacing_contents`.
     let init: |st|::BudgetLedger = |st|::BudgetLedger { live_bytes: 0u64, peak_bytes: 0u64, limit_bytes: 8u64 };
@@ -74,7 +71,6 @@ machine test_storage_budget_replace_and_concat()
 machine test_view_subslice_cow_and_coordinates()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors `copy_on_write_reserves_the_overlapping_window_before_mutation`.
     mutable backing: [u8; 4] = [97u8, 98u8, 99u8, 100u8];
@@ -120,7 +116,6 @@ machine test_view_subslice_cow_and_coordinates()
 machine test_byte_read_contiguous_and_cells()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
-    terminates?
 {
     let backing: [u8; 4] = [4u8, 8u8, 15u8, 16u8];
     let cells: [|rd|::ScalarByteCell; 4] = [
@@ -152,7 +147,6 @@ machine test_byte_read_contiguous_and_cells()
 machine test_byte_field_capacity_store_and_access_policy()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
-    terminates?
 {
     let r_owned: |fs|::ReadableFieldResult = |fs|::readable_byte_field_capacity(|fs|::CARRIER_BOUNDED_OWNED, |fs|::ACCESS_NONE, 32u64);
     let r_shared: |fs|::ReadableFieldResult = |fs|::readable_byte_field_capacity(|fs|::CARRIER_BORROWED_VIEW, |fs|::ACCESS_SHARED, 0u64);
@@ -196,7 +190,6 @@ machine test_byte_field_capacity_store_and_access_policy()
 machine test_le_byte_write_and_mutable_storage_eligibility()
     satisfies InterpreterByteSequencesTests::run
     crashes? Trap
-    terminates?
 {
     let w8: u64 = |wr|::write_width_for_bits(true, false, 8u64);
     let w32: u64 = |wr|::write_width_for_bits(true, false, 32u64);

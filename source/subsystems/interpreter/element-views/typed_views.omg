@@ -72,7 +72,7 @@ machine find_unique_typed_leaf_loop(
 ) -> u64
     requires leaf_count <= MAX_LEAVES && idx <= leaf_count && matched_idx <= MAX_LEAVES && hits <= idx
     ensures result <= MAX_LEAVES
-    terminates?
+    terminates by leaf_count - idx
 {
     transition (idx == leaf_count) {
         true -> {
@@ -109,7 +109,6 @@ public machine select_typed_element(
     scalar_type_tag: u64
 ) -> TypedSelectionResult
     requires leaf_count <= MAX_LEAVES
-    terminates?
 {
     transition (window_end < window_start) {
         true -> fail_typed_selection(),

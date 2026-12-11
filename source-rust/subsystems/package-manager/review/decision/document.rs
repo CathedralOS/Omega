@@ -25,8 +25,8 @@ use crate::review::{
     PackagePolicyChangeKind, PackagePolicyChangeSet, PackagePolicyDependencyPath,
     PackagePolicyReplacementSite,
 };
-use package_compilation::build_execution::RestrictedBuildRequest;
 use build_consent::source_acquisition::SourceLineage;
+use package_compilation::build_execution::RestrictedBuildRequest;
 use std::fmt::{self, Write};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,13 +204,13 @@ fn render(output: &mut Output, changes: &PackagePolicyChangeSet) -> fmt::Result 
         "# Decisions record project acceptance, not proof that an audit occurred."
     )?;
     match changes.baseline_source_subject() {
-        Some(subject) => writeln!(output, "baseline {}", subject.to_hex())?,
+        Some(subject) => writeln!(output, "baseline {}", Hex(subject.as_bytes()))?,
         None => writeln!(output, "baseline none")?,
     }
     writeln!(
         output,
         "candidate {}",
-        changes.candidate_source_subject().to_hex()
+        Hex(changes.candidate_source_subject().as_bytes())
     )?;
     writeln!(output, "audit-recommended {}", changes.audit_recommended())?;
 

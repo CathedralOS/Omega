@@ -101,7 +101,7 @@ machine check_coverage_loop(
     end_bit: u64
 ) -> bool
     requires count <= MAX_FRAGS && idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> {
@@ -132,7 +132,6 @@ public machine verify_fragment_coverage(
     byte_length: u64
 ) -> bool
     requires count <= MAX_FRAGS
-    terminates?
 {
     transition (byte_offset > U64_MAX_AV - byte_length) {
         true -> false,
@@ -165,7 +164,6 @@ public machine translate_aggregate_view_path(
     frag_count: u64
 ) -> TranslatedViewTip
     requires frag_count <= MAX_FRAGS
-    terminates?
 {
     transition (!region_fits(view, view_type_size, backing_type_size)) {
         true -> no_tip(),

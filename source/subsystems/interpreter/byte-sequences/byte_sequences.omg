@@ -176,9 +176,7 @@ public machine view_replace_byte(
     fresh_backing_id: u64,
     byte_index: u64,
     value: u8
-) -> ReplaceByteResult
-    terminates?
-{
+) -> ReplaceByteResult {
     let len: u64 = view_len(view);
     transition (byte_index >= len) {
         true -> ReplaceByteResult {

@@ -35,7 +35,8 @@ public machine coord_slices_eq_loop(
     len: u64,
     idx: u64
 ) -> bool
-    terminates?
+    requires idx <= len
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> true,
@@ -61,9 +62,7 @@ public machine byte_address_range_overlaps(
     pool_a: @[Coordinate],
     b: ByteAddressRange,
     pool_b: @[Coordinate]
-) -> bool
-    terminates?
-{
+) -> bool {
     a.namespace == b.namespace && a.root == b.root && a.path_len == b.path_len && a.start < b.end && b.start < a.end && coord_slices_eq_loop(
         pool_a,
         a.path_start,
@@ -79,7 +78,8 @@ machine bit_width_loop(
     v: u64,
     acc: u64
 ) -> u64
-    terminates?
+    requires acc <= 64u64
+    terminates by 64u64 - acc
 {
     transition (v == 0u64) {
         true -> acc,
@@ -96,7 +96,7 @@ machine shl_checked_loop(
     bits: u64,
     shift: u64
 ) -> EncodeResult
-    terminates?
+    terminates by shift
 {
     transition (shift == 0u64) {
         true -> EncodeResult { ok: true, bits: bits },
@@ -113,9 +113,7 @@ machine shl_checked_loop(
 public machine append_code(
     bits: u64,
     value: u64
-) -> EncodeResult
-    terminates?
-{
+) -> EncodeResult {
     transition (value == 18446744073709551615u64) {
         true -> EncodeResult { ok: false, bits: 0u64 },
         false -> {
@@ -142,7 +140,8 @@ machine encode_path_loop(
     idx: u64,
     bits: u64
 ) -> EncodeResult
-    terminates?
+    requires idx <= path.length
+    terminates by path.length - idx
 {
     transition (idx >= len || idx >= path.length) {
         true -> EncodeResult { ok: true, bits: bits },
@@ -169,9 +168,7 @@ public machine encode_storage_address(
     root: u64,
     path: @[Coordinate],
     path_len: u64
-) -> EncodeResult
-    terminates?
-{
+) -> EncodeResult {
     let r1: EncodeResult = append_code(1u64, namespace);
     transition (!r1.ok) {
         true -> r1,

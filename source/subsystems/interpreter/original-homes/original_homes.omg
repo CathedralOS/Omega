@@ -46,7 +46,6 @@ public machine translate_guest_descriptor(
     allow_at_fdcwd: bool
 ) -> DescriptorTranslateResult
     requires len <= slots.length
-    terminates?
 {
     transition (guest_fd >= 0i32 && guest_fd <= 2i32) {
         true -> DescriptorTranslateResult { status: FD_TRANS_STD_REFUSED, native_fd: -1i32 },
@@ -87,7 +86,7 @@ machine find_empty_fd_slot(
     len: u64
 ) -> u64
     requires idx <= len && len <= slots.length
-    terminates?
+    terminates by len - idx
 {
     transition (idx >= len) {
         true -> len,
@@ -107,7 +106,6 @@ public machine acquire_guest_descriptor(
 ) -> DescriptorAcquireResult
     requires len <= slots.length && slots.length <= 1048576u64
     ensures result.new_len <= slots.length
-    terminates?
 {
     let free_idx: u64 = find_empty_fd_slot(@slots[..], 0u64, len);
     transition (free_idx < len) {
@@ -134,7 +132,6 @@ public machine close_guest_descriptor(
     succeeded: bool
 )
     requires len <= slots.length
-    terminates?
 {
     transition (guest_fd < 3i32) {
         true -> {
@@ -193,9 +190,7 @@ machine cmp_root_key(
     alloc_a: u64,
     ns_b: u64,
     alloc_b: u64
-) -> i32
-    terminates?
-{
+) -> i32 {
     transition (ns_a < ns_b) {
         true -> -1i32,
         false -> {
@@ -221,11 +216,12 @@ machine bsearch_homes(
     homes: @[OriginalHomeEntry],
     lo: u64,
     hi: u64,
+    remaining: u64,
     namespace: u64,
     allocation: u64
 ) -> IndexLookup
     requires lo <= hi && hi <= homes.length
-    terminates?
+    terminates by remaining
 {
     transition (lo >= hi) {
         true -> IndexLookup { found: false, index: lo },
@@ -236,8 +232,21 @@ machine bsearch_homes(
                 true -> IndexLookup { found: true, index: mid },
                 false -> {
                     transition (ord < 0i32) {
-                        true -> bsearch_homes(homes, mid + 1u64, hi, namespace, allocation),
-                        false -> bsearch_homes(homes, lo, mid, namespace, allocation)
+                        true -> {
+                            let next_lo: u64 = mid + 1u64;
+                            let next_rem: u64 = hi - next_lo;
+                            transition (next_rem < remaining) {
+                                true -> bsearch_homes(homes, next_lo, hi, next_rem, namespace, allocation),
+                                false -> IndexLookup { found: false, index: lo }
+                            }
+                        },
+                        false -> {
+                            let next_rem: u64 = mid - lo;
+                            transition (next_rem < remaining) {
+                                true -> bsearch_homes(homes, lo, mid, next_rem, namespace, allocation),
+                                false -> IndexLookup { found: false, index: lo }
+                            }
+                        }
                     }
                 }
             }
@@ -252,9 +261,8 @@ public machine lookup_original_home(
     allocation: u64
 ) -> IndexLookup
     requires count <= homes.length
-    terminates?
 {
-    bsearch_homes(homes, 0u64, count, namespace, allocation)
+    bsearch_homes(homes, 0u64, count, count, namespace, allocation)
 }
 
 machine shift_homes_right(
@@ -263,7 +271,7 @@ machine shift_homes_right(
     stop_idx: u64
 )
     requires stop_idx <= dst_idx && dst_idx < homes.length
-    terminates?
+    terminates by dst_idx
 {
     transition (dst_idx == stop_idx) {
         true -> {
@@ -287,9 +295,8 @@ public machine ensure_original_home(
 ) -> HomeInsertResult
     requires count <= homes.length
     ensures result.new_count <= homes.length
-    terminates?
 {
-    let lookup: IndexLookup = bsearch_homes(@homes[..], 0u64, count, namespace, allocation);
+    let lookup: IndexLookup = bsearch_homes(@homes[..], 0u64, count, count, namespace, allocation);
     transition (lookup.found) {
         true -> {
             let idx: u64 = lookup.index;
@@ -348,7 +355,7 @@ machine cmp_u64_slices(
     idx: u64
 ) -> i32
     requires idx <= a.length && idx <= b.length
-    terminates?
+    terminates by a.length - idx
 {
     transition (idx == a.length || idx == b.length) {
         true -> {
@@ -383,10 +390,11 @@ machine bsearch_path_slots(
     pool: @[u64],
     lo: u64,
     hi: u64,
+    remaining: u64,
     path: @[u64]
 ) -> IndexLookup
     requires lo <= hi && hi <= entries.length
-    terminates?
+    terminates by remaining
 {
     transition (lo >= hi) {
         true -> IndexLookup { found: false, index: lo },
@@ -402,8 +410,21 @@ machine bsearch_path_slots(
                         true -> IndexLookup { found: true, index: mid },
                         false -> {
                             transition (ord < 0i32) {
-                                true -> bsearch_path_slots(entries, pool, mid + 1u64, hi, path),
-                                false -> bsearch_path_slots(entries, pool, lo, mid, path)
+                                true -> {
+                                    let next_lo: u64 = mid + 1u64;
+                                    let next_rem: u64 = hi - next_lo;
+                                    transition (next_rem < remaining) {
+                                        true -> bsearch_path_slots(entries, pool, next_lo, hi, next_rem, path),
+                                        false -> IndexLookup { found: false, index: lo }
+                                    }
+                                },
+                                false -> {
+                                    let next_rem: u64 = mid - lo;
+                                    transition (next_rem < remaining) {
+                                        true -> bsearch_path_slots(entries, pool, lo, mid, next_rem, path),
+                                        false -> IndexLookup { found: false, index: lo }
+                                    }
+                                }
                             }
                         }
                     }
@@ -420,9 +441,8 @@ public machine lookup_path_slot(
     path: @[u64]
 ) -> IndexLookup
     requires count <= entries.length
-    terminates?
 {
-    bsearch_path_slots(entries, pool, 0u64, count, path)
+    bsearch_path_slots(entries, pool, 0u64, count, count, path)
 }
 
 machine shift_path_slots_right(
@@ -431,7 +451,7 @@ machine shift_path_slots_right(
     stop_idx: u64
 )
     requires stop_idx <= dst_idx && dst_idx < entries.length
-    terminates?
+    terminates by dst_idx
 {
     transition (dst_idx == stop_idx) {
         true -> {
@@ -451,7 +471,7 @@ machine copy_u64_path(
     idx: u64
 )
     requires idx <= src.length && dst_offset <= dst.length && src.length <= dst.length - dst_offset
-    terminates?
+    terminates by src.length - idx
 {
     transition (idx == src.length) {
         true -> {
@@ -473,9 +493,8 @@ public machine ensure_reference_slot(
 ) -> PathSlotEnsureResult
     requires count <= entries.length && pool_used <= pool.length
     ensures result.new_count <= entries.length && result.new_pool_used <= pool.length
-    terminates?
 {
-    let lookup: IndexLookup = bsearch_path_slots(@entries[..], @pool[..], 0u64, count, path);
+    let lookup: IndexLookup = bsearch_path_slots(@entries[..], @pool[..], 0u64, count, count, path);
     transition (lookup.found) {
         true -> {
             let idx: u64 = lookup.index;

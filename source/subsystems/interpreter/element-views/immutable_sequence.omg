@@ -55,7 +55,7 @@ machine checked_mul_seq_loop(
     b: u64,
     acc: u64
 ) -> CheckedMulSeq
-    terminates?
+    terminates by b
 {
     transition (b == 0u64) {
         true -> CheckedMulSeq { ok: true, value: acc },
@@ -68,7 +68,7 @@ machine checked_mul_seq_loop(
                         true -> CheckedMulSeq { ok: false, value: 0u64 },
                         false -> {
                             let next_acc: u64 = acc + a;
-                            transition (half == 0u64) {
+                            transition (half == 0u64 || half >= b) {
                                 true -> CheckedMulSeq { ok: true, value: next_acc },
                                 false -> {
                                     transition (a > U64_MAX - a) {
@@ -81,7 +81,7 @@ machine checked_mul_seq_loop(
                     }
                 },
                 false -> {
-                    transition (a > U64_MAX - a) {
+                    transition (half >= b || a > U64_MAX - a) {
                         true -> CheckedMulSeq { ok: false, value: 0u64 },
                         false -> checked_mul_seq_loop(a + a, half, acc)
                     }
@@ -97,7 +97,7 @@ machine validate_elements_loop(
     idx: u64
 ) -> bool
     requires count <= MAX_SEQ_LEN && idx <= count
-    terminates?
+    terminates by count - idx
 {
     transition (idx == count) {
         true -> true,
@@ -122,7 +122,6 @@ public machine build_immutable_sequence(
     values: [StructuralValueSummary; 8]
 ) -> ImmutableSequenceResult
     requires expected_len <= MAX_SEQ_LEN
-    terminates?
 {
     transition (provided_len != expected_len) {
         true -> fail_sequence(),
