@@ -1,0 +1,681 @@
+// 1:1 port of instruction-selection wide integer geometry, storage, and ABI transport
+// (`selection/scalar_graph/wide_integer/{storage.rs,abi.rs}` + `wide_integer.rs` geometry).
+// Fixed integers of width 65..=4096 bits live in 8-byte-aligned `ceil(W / 64) * 8`-byte
+// local slots while memory loads/stores strictly touch `ceil(W / 8)` bytes.
+
+public const LOC_KIND_REGISTER: u64 = 0u64;
+public const LOC_KIND_STACK: u64 = 1u64;
+public const LOC_KIND_INDIRECT_REG: u64 = 2u64;
+public const LOC_KIND_INDIRECT_STACK: u64 = 3u64;
+
+public const ENTRY_MODE_INVALID: u64 = 0u64;
+public const ENTRY_MODE_STACK_COPY: u64 = 1u64;
+public const ENTRY_MODE_INDIRECT_REG: u64 = 2u64;
+public const ENTRY_MODE_INDIRECT_STACK: u64 = 3u64;
+public const ENTRY_MODE_SPLIT: u64 = 4u64;
+
+public const CALL_ARG_INVALID: u64 = 0u64;
+public const CALL_ARG_STACK_COPY: u64 = 1u64;
+public const CALL_ARG_INDIRECT_DIRECT_REG: u64 = 2u64;
+public const CALL_ARG_INDIRECT_DIRECT_STACK: u64 = 3u64;
+public const CALL_ARG_INDIRECT_COPY_REG: u64 = 4u64;
+public const CALL_ARG_INDIRECT_COPY_STACK: u64 = 5u64;
+public const CALL_ARG_SPLIT: u64 = 6u64;
+
+public const WIDE_RET_INVALID: u64 = 0u64;
+public const WIDE_RET_INDIRECT_UNIT: u64 = 1u64;
+public const WIDE_RET_AGGREGATE_REGS: u64 = 2u64;
+
+public data WideLocationSpec [copy] {
+    kind: u64;
+    stack_byte_offset: u64;
+    value_byte_offset: u64;
+    byte_size: u64;
+    alignment: u64;
+    has_copy_stack: bool;
+    copy_stack_byte_offset: u64;
+}
+
+public data WideTailChunk [copy] {
+    byte_offset: u64;
+    shift_bits: u64;
+    width_bytes: u64;
+}
+
+public data WideMemoryTransferPlan [copy] {
+    valid: bool;
+    total_bytes: u64;
+    full_limbs: u64;
+    tail_bytes: u64;
+    tail_chunk_count: u64;
+    needs_base_add: bool;
+    needs_canonicalize: bool;
+}
+
+public data WideSlotRecord [copy] {
+    value_id: u64;
+    byte_size: u64;
+    alignment: u64;
+}
+
+public data WideEntryParamPlan [copy] {
+    mode: u64;
+    limb_copies: u64;
+    reg_count: u64;
+    stack_chunk_count: u64;
+}
+
+public data WideCallArgPlan [copy] {
+    mode: u64;
+    reg_operand_count: u64;
+    outgoing_slot_count: u64;
+    span_base_stack: u64;
+    span_byte_size: u64;
+    span_alignment: u64;
+}
+
+public data WideCallResultPlan [copy] {
+    valid: bool;
+    is_indirect: bool;
+    total_operands: u64;
+    result_reg_count: u64;
+    selector_insert_index: u64;
+    needs_post_call_stores: bool;
+}
+
+public data WideReturnPlan [copy] {
+    mode: u64;
+    limb_copies: u64;
+    fragment_count: u64;
+}
+
+public data WideEdgeCopyPlan [copy] {
+    valid: bool;
+    limb_copies: u64;
+}
+
+public machine is_wide_integer(
+    is_fixed: bool,
+    bit_width: u64
+) -> bool {
+    is_fixed && bit_width > 64u64 && bit_width <= 4096u64
+}
+
+public machine wide_limbs(
+    bit_width: u64
+) -> u64
+    ensures result <= 64u64
+{
+    match bit_width == 0u64 || bit_width > 4096u64 {
+        true -> 0u64,
+        false -> (bit_width + 63u64) / 64u64
+    }
+}
+
+public machine wide_slot_bytes(
+    bit_width: u64
+) -> u64 {
+    wide_limbs(bit_width) * 8u64
+}
+
+public machine wide_mem_bytes(
+    bit_width: u64
+) -> u64
+    ensures result <= 512u64
+{
+    match bit_width == 0u64 || bit_width > 4096u64 {
+        true -> 0u64,
+        false -> (bit_width + 7u64) / 8u64
+    }
+}
+
+public machine needs_top_limb_canonicalize(
+    bit_width: u64
+) -> bool {
+    match bit_width > 64u64 && bit_width <= 4096u64 {
+        true -> (bit_width % 64u64) != 0u64,
+        false -> false
+    }
+}
+
+public machine wide_read_base_offset(
+    byte_offset: u64,
+    remaining_indices_len: u64
+) -> u64 {
+    match remaining_indices_len == 0u64 {
+        true -> byte_offset,
+        false -> 0u64
+    }
+}
+
+machine plan_tail_chunks_loop(
+    tail_base: u64,
+    tail_bytes: u64,
+    pos: u64,
+    out_chunks: @mutable [WideTailChunk],
+    out_len: u64
+) -> u64
+    requires pos <= tail_bytes
+    requires tail_bytes < 8u64
+    requires tail_base <= 512u64
+    requires out_len <= out_chunks.length
+    terminates by tail_bytes - pos
+{
+    match pos >= tail_bytes {
+        true -> out_len,
+        false -> {
+            let rem: u64 = tail_bytes - pos;
+            let chunk: u64 = match rem >= 4u64 {
+                true -> 4u64,
+                false ->
+                    match rem >= 2u64 {
+                        true -> 2u64,
+                        false -> 1u64
+                    }
+            };
+            let next_len: u64 = match out_len < out_chunks.length {
+                true -> {
+                    out_chunks[out_len] = WideTailChunk {
+                        byte_offset: tail_base + pos,
+                        shift_bits: pos * 8u64,
+                        width_bytes: chunk
+                    };
+                    out_len + 1u64
+                },
+                false -> out_len
+            };
+            plan_tail_chunks_loop(tail_base, tail_bytes, pos + chunk, out_chunks, next_len)
+        }
+    }
+}
+
+public machine plan_wide_memory_transfer(
+    bit_width: u64,
+    base_byte_offset: u64,
+    is_store: bool,
+    out_chunks: @mutable [WideTailChunk]
+) -> WideMemoryTransferPlan {
+    match is_wide_integer(true, bit_width) {
+        false ->
+            WideMemoryTransferPlan {
+                valid: false,
+                total_bytes: 0u64,
+                full_limbs: 0u64,
+                tail_bytes: 0u64,
+                tail_chunk_count: 0u64,
+                needs_base_add: false,
+                needs_canonicalize: false
+            },
+        true -> {
+            let total_bytes: u64 = wide_mem_bytes(bit_width);
+            let full_limbs: u64 = total_bytes / 8u64;
+            let tail_bytes: u64 = total_bytes % 8u64;
+            let tail_base: u64 = full_limbs * 8u64;
+            let chunk_count: u64 = match tail_bytes > 0u64 {
+                true -> plan_tail_chunks_loop(tail_base, tail_bytes, 0u64, out_chunks, 0u64),
+                false -> 0u64
+            };
+            WideMemoryTransferPlan {
+                valid: true,
+                total_bytes: total_bytes,
+                full_limbs: full_limbs,
+                tail_bytes: tail_bytes,
+                tail_chunk_count: chunk_count,
+                needs_base_add: base_byte_offset != 0u64,
+                needs_canonicalize: !is_store && needs_top_limb_canonicalize(bit_width)
+            }
+        }
+    }
+}
+
+machine find_wide_slot_loop(
+    slots: @[WideSlotRecord],
+    slot_len: u64,
+    idx: u64,
+    value_id: u64
+) -> bool
+    requires slot_len <= slots.length
+    requires idx <= slot_len
+    terminates by slot_len - idx
+{
+    match idx >= slot_len {
+        true -> false,
+        false ->
+            match slots[idx].value_id == value_id {
+                true -> true,
+                false -> find_wide_slot_loop(slots, slot_len, idx + 1u64, value_id)
+            }
+    }
+}
+
+public machine ensure_wide_slot(
+    slots: @mutable [WideSlotRecord],
+    slot_len: u64,
+    value_id: u64,
+    bit_width: u64
+) -> u64 {
+    match slot_len > slots.length || !is_wide_integer(true, bit_width) {
+        true -> slot_len,
+        false -> {
+            let exists: bool = find_wide_slot_loop(slots, slot_len, 0u64, value_id);
+            match exists {
+                true -> slot_len,
+                false ->
+                    match slot_len < slots.length {
+                        true -> {
+                            slots[slot_len] = WideSlotRecord {
+                                value_id: value_id,
+                                byte_size: wide_slot_bytes(bit_width),
+                                alignment: 8u64
+                            };
+                            slot_len + 1u64
+                        },
+                        false -> slot_len
+                    }
+            }
+        }
+    }
+}
+
+data SplitScanResult [copy] {
+    valid: bool;
+    reg_count: u64;
+    stack_count: u64;
+    min_stack: u64;
+    max_end: u64;
+    max_align: u64;
+}
+
+machine scan_split_locations_loop(
+    locations: @[WideLocationSpec],
+    idx: u64,
+    reg_count: u64,
+    stack_count: u64,
+    min_stack: u64,
+    max_end: u64,
+    max_align: u64
+) -> SplitScanResult
+    requires idx <= locations.length
+    requires reg_count <= idx
+    requires stack_count <= idx
+    terminates by locations.length - idx
+{
+    match idx >= locations.length {
+        true -> SplitScanResult {
+                valid: true,
+                reg_count: reg_count,
+                stack_count: stack_count,
+                min_stack: min_stack,
+                max_end: max_end,
+                max_align: max_align
+            },
+        false -> {
+            let loc: WideLocationSpec = locations[idx];
+            match loc.kind == LOC_KIND_REGISTER {
+                true -> scan_split_locations_loop(locations, idx + 1u64, reg_count + 1u64, stack_count, min_stack, max_end, max_align),
+                false ->
+                    match loc.kind == LOC_KIND_STACK {
+                        true -> {
+                            let too_large: bool = loc.stack_byte_offset > 1073741824u64 || loc.byte_size > 1073741824u64;
+                            match too_large {
+                                true -> SplitScanResult {
+                                        valid: false,
+                                        reg_count: 0u64,
+                                        stack_count: 0u64,
+                                        min_stack: 0u64,
+                                        max_end: 0u64,
+                                        max_align: 8u64
+                                    },
+                                false -> {
+                                    let end_off: u64 = loc.stack_byte_offset + loc.byte_size;
+                                    let next_min: u64 = match stack_count == 0u64 || loc.stack_byte_offset < min_stack {
+                                        true -> loc.stack_byte_offset,
+                                        false -> min_stack
+                                    };
+                                    let next_end: u64 = match stack_count == 0u64 || end_off > max_end {
+                                        true -> end_off,
+                                        false -> max_end
+                                    };
+                                    let next_align: u64 = match loc.alignment > max_align {
+                                        true -> loc.alignment,
+                                        false -> max_align
+                                    };
+                                    scan_split_locations_loop(locations, idx + 1u64, reg_count, stack_count + 1u64, next_min, next_end, next_align)
+                                }
+                            }
+                        },
+                        false -> SplitScanResult {
+                                valid: false,
+                                reg_count: 0u64,
+                                stack_count: 0u64,
+                                min_stack: 0u64,
+                                max_end: 0u64,
+                                max_align: 8u64
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine plan_wide_entry_parameter(
+    bit_width: u64,
+    shape_byte_size: u64,
+    locations: @[WideLocationSpec]
+) -> WideEntryParamPlan {
+    let invalid: WideEntryParamPlan = WideEntryParamPlan {
+        mode: ENTRY_MODE_INVALID,
+        limb_copies: 0u64,
+        reg_count: 0u64,
+        stack_chunk_count: 0u64
+    };
+    let expected: u64 = wide_slot_bytes(bit_width);
+    match !is_wide_integer(true, bit_width) || shape_byte_size != expected || locations.length == 0u64 {
+        true -> invalid,
+        false -> {
+            let n: u64 = wide_limbs(bit_width);
+            match locations.length == 1u64 {
+                true -> {
+                    let only: WideLocationSpec = locations[0u64];
+                    match only.kind == LOC_KIND_STACK && only.value_byte_offset == 0u64 && only.byte_size == expected {
+                        true -> WideEntryParamPlan {
+                                mode: ENTRY_MODE_STACK_COPY,
+                                limb_copies: n,
+                                reg_count: 0u64,
+                                stack_chunk_count: 1u64
+                            },
+                        false ->
+                            match only.kind == LOC_KIND_INDIRECT_REG && only.byte_size == expected {
+                                true -> WideEntryParamPlan {
+                                        mode: ENTRY_MODE_INDIRECT_REG,
+                                        limb_copies: n,
+                                        reg_count: 1u64,
+                                        stack_chunk_count: 0u64
+                                    },
+                                false ->
+                                    match only.kind == LOC_KIND_INDIRECT_STACK && only.byte_size == expected {
+                                        true -> WideEntryParamPlan {
+                                                mode: ENTRY_MODE_INDIRECT_STACK,
+                                                limb_copies: n,
+                                                reg_count: 0u64,
+                                                stack_chunk_count: 1u64
+                                            },
+                                        false -> {
+                                            let scan: SplitScanResult = scan_split_locations_loop(locations, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
+                                            match scan.valid {
+                                                true ->
+                                                    WideEntryParamPlan {
+                                                        mode: ENTRY_MODE_SPLIT,
+                                                        limb_copies: n,
+                                                        reg_count: scan.reg_count,
+                                                        stack_chunk_count: scan.stack_count
+                                                    },
+                                                false -> invalid
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                },
+                false -> {
+                    let scan: SplitScanResult = scan_split_locations_loop(locations, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
+                    match scan.valid {
+                        true -> WideEntryParamPlan {
+                                mode: ENTRY_MODE_SPLIT,
+                                limb_copies: n,
+                                reg_count: scan.reg_count,
+                                stack_chunk_count: scan.stack_count
+                            },
+                        false -> invalid
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_wide_call_argument(
+    bit_width: u64,
+    shape_byte_size: u64,
+    shape_alignment: u64,
+    locations: @[WideLocationSpec]
+) -> WideCallArgPlan {
+    let invalid: WideCallArgPlan = WideCallArgPlan {
+        mode: CALL_ARG_INVALID,
+        reg_operand_count: 0u64,
+        outgoing_slot_count: 0u64,
+        span_base_stack: 0u64,
+        span_byte_size: 0u64,
+        span_alignment: 0u64
+    };
+    let expected: u64 = wide_slot_bytes(bit_width);
+    match !is_wide_integer(true, bit_width) || shape_byte_size != expected || shape_alignment != 8u64 || locations.length == 0u64 {
+        true -> invalid,
+        false ->
+            match locations.length == 1u64 {
+                true -> {
+                    let only: WideLocationSpec = locations[0u64];
+                    match only.kind == LOC_KIND_STACK && only.value_byte_offset == 0u64 && only.byte_size == expected {
+                        true ->
+                            WideCallArgPlan {
+                                mode: CALL_ARG_STACK_COPY,
+                                reg_operand_count: 0u64,
+                                outgoing_slot_count: 1u64,
+                                span_base_stack: only.stack_byte_offset,
+                                span_byte_size: only.byte_size,
+                                span_alignment: only.alignment
+                            },
+                        false ->
+                            match only.kind == LOC_KIND_INDIRECT_REG && only.byte_size == expected {
+                                true ->
+                                    match only.has_copy_stack {
+                                        true ->
+                                            WideCallArgPlan {
+                                                mode: CALL_ARG_INDIRECT_COPY_REG,
+                                                reg_operand_count: 1u64,
+                                                outgoing_slot_count: 1u64,
+                                                span_base_stack: only.copy_stack_byte_offset,
+                                                span_byte_size: only.byte_size,
+                                                span_alignment: only.alignment
+                                            },
+                                        false ->
+                                            WideCallArgPlan {
+                                                mode: CALL_ARG_INDIRECT_DIRECT_REG,
+                                                reg_operand_count: 1u64,
+                                                outgoing_slot_count: 0u64,
+                                                span_base_stack: 0u64,
+                                                span_byte_size: 0u64,
+                                                span_alignment: 8u64
+                                            }
+                                    },
+                                false ->
+                                    match only.kind == LOC_KIND_INDIRECT_STACK && only.byte_size == expected {
+                                        true ->
+                                            match only.has_copy_stack {
+                                                true ->
+                                                    WideCallArgPlan {
+                                                        mode: CALL_ARG_INDIRECT_COPY_STACK,
+                                                        reg_operand_count: 0u64,
+                                                        outgoing_slot_count: 2u64,
+                                                        span_base_stack: only.stack_byte_offset,
+                                                        span_byte_size: 8u64,
+                                                        span_alignment: only.alignment
+                                                    },
+                                                false ->
+                                                    WideCallArgPlan {
+                                                        mode: CALL_ARG_INDIRECT_DIRECT_STACK,
+                                                        reg_operand_count: 0u64,
+                                                        outgoing_slot_count: 1u64,
+                                                        span_base_stack: only.stack_byte_offset,
+                                                        span_byte_size: 8u64,
+                                                        span_alignment: only.alignment
+                                                    }
+                                            },
+                                        false -> {
+                                            let scan: SplitScanResult = scan_split_locations_loop(locations, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
+                                            match scan.valid {
+                                                false -> invalid,
+                                                true ->
+                                                    WideCallArgPlan {
+                                                        mode: CALL_ARG_SPLIT,
+                                                        reg_operand_count: scan.reg_count,
+                                                        outgoing_slot_count: match scan.stack_count > 0u64 {
+                                                            true -> 1u64,
+                                                            false -> 0u64
+                                                        },
+                                                        span_base_stack: scan.min_stack,
+                                                        span_byte_size: match scan.stack_count > 0u64 && scan.max_end >= scan.min_stack {
+                                                            true -> scan.max_end - scan.min_stack,
+                                                            false -> 0u64
+                                                        },
+                                                        span_alignment: scan.max_align
+                                                    }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                },
+                false -> {
+                    let scan: SplitScanResult = scan_split_locations_loop(locations, 0u64, 0u64, 0u64, 0u64, 0u64, 8u64);
+                    match scan.valid {
+                        false -> invalid,
+                        true ->
+                            WideCallArgPlan {
+                                mode: CALL_ARG_SPLIT,
+                                reg_operand_count: scan.reg_count,
+                                outgoing_slot_count: match scan.stack_count > 0u64 {
+                                    true -> 1u64,
+                                    false -> 0u64
+                                },
+                                span_base_stack: scan.min_stack,
+                                span_byte_size: match scan.stack_count > 0u64 && scan.max_end >= scan.min_stack {
+                                    true -> scan.max_end - scan.min_stack,
+                                    false -> 0u64
+                                },
+                                span_alignment: scan.max_align
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine all_register_locations_loop(
+    locations: @[WideLocationSpec],
+    idx: u64
+) -> bool
+    requires idx <= locations.length
+    terminates by locations.length - idx
+{
+    match idx >= locations.length {
+        true -> true,
+        false ->
+            match locations[idx].kind == LOC_KIND_REGISTER {
+                true -> all_register_locations_loop(locations, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public machine plan_wide_call_result(
+    shape_matches: bool,
+    has_structural_result: bool,
+    is_indirect: bool,
+    locations: @[WideLocationSpec],
+    has_selector: bool,
+    arg_operand_count: u64
+) -> WideCallResultPlan {
+    let invalid: WideCallResultPlan = WideCallResultPlan {
+        valid: false,
+        is_indirect: false,
+        total_operands: 0u64,
+        result_reg_count: 0u64,
+        selector_insert_index: 0u64,
+        needs_post_call_stores: false
+    };
+    match !shape_matches || has_structural_result || arg_operand_count > 65536u64 {
+        true -> invalid,
+        false ->
+            match is_indirect {
+                true -> {
+                    let base_ops: u64 = arg_operand_count + 1u64;
+                    let total: u64 = match has_selector {
+                        true -> base_ops + 1u64,
+                        false -> base_ops
+                    };
+                    WideCallResultPlan {
+                        valid: true,
+                        is_indirect: true,
+                        total_operands: total,
+                        result_reg_count: 0u64,
+                        selector_insert_index: base_ops,
+                        needs_post_call_stores: false
+                    }
+                },
+                false ->
+                    match locations.length == 0u64 || locations.length > 64u64 || !all_register_locations_loop(locations, 0u64) {
+                        true -> invalid,
+                        false -> {
+                            let res_regs: u64 = locations.length;
+                            let total: u64 = match has_selector {
+                                true -> arg_operand_count + res_regs + 1u64,
+                                false -> arg_operand_count + res_regs
+                            };
+                            WideCallResultPlan {
+                                valid: true,
+                                is_indirect: false,
+                                total_operands: total,
+                                result_reg_count: res_regs,
+                                selector_insert_index: arg_operand_count,
+                                needs_post_call_stores: true
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public machine plan_wide_return(
+    actual_bits: u64,
+    expected_bits: u64,
+    shape_matches: bool,
+    is_indirect: bool,
+    locations: @[WideLocationSpec]
+) -> WideReturnPlan {
+    let invalid: WideReturnPlan = WideReturnPlan {
+        mode: WIDE_RET_INVALID,
+        limb_copies: 0u64,
+        fragment_count: 0u64
+    };
+    match !is_wide_integer(true, expected_bits) || actual_bits != expected_bits || !shape_matches {
+        true -> invalid,
+        false ->
+            match is_indirect {
+                true -> WideReturnPlan {
+                        mode: WIDE_RET_INDIRECT_UNIT,
+                        limb_copies: wide_limbs(expected_bits),
+                        fragment_count: 0u64
+                    },
+                false ->
+                    match locations.length == 0u64 || !all_register_locations_loop(locations, 0u64) {
+                        true -> invalid,
+                        false -> WideReturnPlan {
+                                mode: WIDE_RET_AGGREGATE_REGS,
+                                limb_copies: 0u64,
+                                fragment_count: locations.length
+                            }
+                    }
+            }
+    }
+}
+
+public machine plan_wide_edge_copy(
+    src_bits: u64,
+    dst_bits: u64
+) -> WideEdgeCopyPlan {
+    match is_wide_integer(true, src_bits) && src_bits == dst_bits {
+        true -> WideEdgeCopyPlan { valid: true, limb_copies: wide_limbs(src_bits) },
+        false -> WideEdgeCopyPlan { valid: false, limb_copies: 0u64 }
+    }
+}

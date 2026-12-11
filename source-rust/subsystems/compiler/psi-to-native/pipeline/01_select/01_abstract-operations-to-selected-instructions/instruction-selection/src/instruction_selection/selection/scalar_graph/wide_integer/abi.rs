@@ -146,7 +146,7 @@ pub(crate) fn entry_parameters(
                         )
                     }) =>
             {
-                let mut regs = Vec::new();
+                let mut regs = Vec::with_capacity(locations.len());
                 let mut stack_chunks = Vec::new();
                 for location in locations {
                     match location {
@@ -349,7 +349,7 @@ pub(crate) fn marshal_call_argument(
                     )
                 }) =>
         {
-            let mut regs = Vec::new();
+            let mut regs = Vec::with_capacity(locations.len());
             let mut stack_chunks: Vec<(u32, u32, u32, u16)> = Vec::new();
             for (idx, location) in locations.iter().enumerate() {
                 match location {
@@ -377,24 +377,15 @@ pub(crate) fn marshal_call_argument(
                 }
             }
             if !stack_chunks.is_empty() {
-                let base_stack = stack_chunks
-                    .iter()
-                    .map(|(s, ..)| *s)
-                    .min()
-                    .ok_or_else(invalid)?;
-                let end_stack = stack_chunks
-                    .iter()
-                    .map(|(s, _, sz, _)| s.checked_add(*sz))
-                    .collect::<Option<Vec<_>>>()
-                    .ok_or_else(invalid)?
-                    .into_iter()
-                    .max()
-                    .ok_or_else(invalid)?;
-                let max_align = stack_chunks
-                    .iter()
-                    .map(|(_, _, _, a)| *a)
-                    .max()
-                    .unwrap_or(8);
+                let mut base_stack = u32::MAX;
+                let mut end_stack = 0u32;
+                let mut max_align = 8u16;
+                for &(stack_off, _, size, align) in &stack_chunks {
+                    let chunk_end = stack_off.checked_add(size).ok_or_else(invalid)?;
+                    base_stack = base_stack.min(stack_off);
+                    end_stack = end_stack.max(chunk_end);
+                    max_align = max_align.max(align);
+                }
                 let out_slot = OutgoingArgumentSlotId {
                     role: OutgoingArgumentSlotRole::Argument,
                     invocation_site,
@@ -460,12 +451,13 @@ pub(crate) fn emit_wide_call(
 
     let dst_slot = ensure_wide_slot(builder, result.value, integer);
     let prov = value_provenance(result.value);
-    let mut result_registers = Vec::new();
-    if indirect_result(placement).is_some() {
+    let result_registers = if indirect_result(placement).is_some() {
         let dst_ptr = scratch_u64_reg(builder, 0)?;
         builder.emit_frame_address(FrameStorageSlotId::Local(dst_slot), dst_ptr, prov.clone())?;
         operands.push(dst_ptr);
+        Vec::new()
     } else {
+        let mut regs = Vec::with_capacity(placement.locations.len());
         for (idx, location) in placement.locations.iter().enumerate() {
             let ValueLocation::Register {
                 value_byte_offset, ..
@@ -475,9 +467,10 @@ pub(crate) fn emit_wide_call(
             };
             let reg = scratch_u64_reg(builder, idx as u32 + 1)?;
             operands.push(reg);
-            result_registers.push((*value_byte_offset, reg));
+            regs.push((*value_byte_offset, reg));
         }
-    }
+        regs
+    };
 
     if let Some(selector) = call.target.selector() {
         let (_, input, site, scalar_type) = builder.resolve(selector).ok_or_else(invalid)?;
@@ -491,6 +484,17 @@ pub(crate) fn emit_wide_call(
             .ok_or_else(invalid)?;
         operands.insert(inputs, dispatch);
     }
+
+    let mut provenance_values = Vec::with_capacity(call.arguments.len() + 2);
+    for argument in &call.arguments {
+        if let Some(source) = argument.scalar_source() {
+            provenance_values.push(source);
+        }
+    }
+    if let Some(selector) = call.target.selector() {
+        provenance_values.push(selector);
+    }
+    provenance_values.push(result.value);
 
     call_arguments::emit_call(
         builder,
@@ -506,13 +510,7 @@ pub(crate) fn emit_wide_call(
         SelectedInstructionProvenance::from_data(
             selected_instructions::SelectedInstructionProvenanceData {
                 operations: vec![operation.operation],
-                values: call
-                    .arguments
-                    .iter()
-                    .filter_map(|argument| argument.scalar_source())
-                    .chain(call.target.selector())
-                    .chain(std::iter::once(result.value))
-                    .collect(),
+                values: provenance_values,
                 obligations: call.requirement_obligations.clone(),
                 work: operation.work.clone(),
                 ..Default::default()

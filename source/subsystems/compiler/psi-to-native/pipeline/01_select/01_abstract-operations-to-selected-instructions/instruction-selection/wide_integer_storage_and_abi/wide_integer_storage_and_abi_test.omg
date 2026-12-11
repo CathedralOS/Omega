@@ -1,0 +1,169 @@
+use wide_integer_storage_and_abi.omg as w;
+
+public trait WideIntegerStorageAndAbiTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_wide_geometry_memory_chunks_and_slots()
+    satisfies WideIntegerStorageAndAbiTests::run
+    crashes? Trap
+{
+    assert_true(!|w|::is_wide_integer(true, 64u64));
+    assert_true(|w|::is_wide_integer(true, 65u64));
+    assert_true(|w|::is_wide_integer(true, 128u64));
+    assert_true(!|w|::is_wide_integer(false, 128u64));
+    assert_true(|w|::wide_limbs(65u64) == 2u64);
+    assert_true(|w|::wide_slot_bytes(65u64) == 16u64);
+    assert_true(|w|::wide_mem_bytes(65u64) == 9u64);
+    assert_true(|w|::needs_top_limb_canonicalize(65u64));
+    assert_true(!|w|::needs_top_limb_canonicalize(128u64));
+    assert_true(|w|::wide_read_base_offset(24u64, 0u64) == 24u64);
+    assert_true(|w|::wide_read_base_offset(24u64, 1u64) == 0u64);
+
+    // 120-bit integer: 15 bytes = 1 full limb (8B) + 7 tail bytes -> chunks 4, 2, 1.
+    let zero_chunk: |w|::WideTailChunk = |w|::WideTailChunk { byte_offset: 0u64, shift_bits: 0u64, width_bytes: 0u64 };
+    mutable chunks: [|w|::WideTailChunk; 4] = [zero_chunk, zero_chunk, zero_chunk, zero_chunk];
+    let load_plan: |w|::WideMemoryTransferPlan = |w|::plan_wide_memory_transfer(120u64, 16u64, false, @mutable chunks[..]);
+    assert_true(load_plan.valid);
+    assert_true(load_plan.total_bytes == 15u64);
+    assert_true(load_plan.full_limbs == 1u64);
+    assert_true(load_plan.tail_bytes == 7u64);
+    assert_true(load_plan.tail_chunk_count == 3u64);
+    assert_true(load_plan.needs_base_add);
+    assert_true(load_plan.needs_canonicalize);
+    assert_true(chunks[0u64].byte_offset == 8u64);
+    assert_true(chunks[0u64].shift_bits == 0u64);
+    assert_true(chunks[0u64].width_bytes == 4u64);
+    assert_true(chunks[1u64].byte_offset == 12u64);
+    assert_true(chunks[1u64].shift_bits == 32u64);
+    assert_true(chunks[1u64].width_bytes == 2u64);
+    assert_true(chunks[2u64].byte_offset == 14u64);
+    assert_true(chunks[2u64].shift_bits == 48u64);
+    assert_true(chunks[2u64].width_bytes == 1u64);
+
+    // Store never canonicalizes; 128-bit has 0 tail chunks and 2 full limbs.
+    let store_plan: |w|::WideMemoryTransferPlan = |w|::plan_wide_memory_transfer(128u64, 0u64, true, @mutable chunks[..]);
+    assert_true(store_plan.valid);
+    assert_true(store_plan.full_limbs == 2u64);
+    assert_true(store_plan.tail_chunk_count == 0u64);
+    assert_true(!store_plan.needs_base_add);
+    assert_true(!store_plan.needs_canonicalize);
+
+    // Idempotent wide slot allocation.
+    let empty_slot: |w|::WideSlotRecord = |w|::WideSlotRecord { value_id: 0u64, byte_size: 0u64, alignment: 0u64 };
+    mutable slots: [|w|::WideSlotRecord; 4] = [empty_slot, empty_slot, empty_slot, empty_slot];
+    let len1: u64 = |w|::ensure_wide_slot(@mutable slots[..], 0u64, 42u64, 192u64);
+    assert_true(len1 == 1u64);
+    assert_true(slots[0u64].value_id == 42u64);
+    assert_true(slots[0u64].byte_size == 24u64);
+    assert_true(slots[0u64].alignment == 8u64);
+    let len2: u64 = |w|::ensure_wide_slot(@mutable slots[..], len1, 42u64, 192u64);
+    assert_true(len2 == 1u64);
+    let len3: u64 = |w|::ensure_wide_slot(@mutable slots[..], len2, 99u64, 256u64);
+    assert_true(len3 == 2u64);
+    assert_true(slots[1u64].byte_size == 32u64);
+}
+
+public machine test_wide_entry_call_return_and_edge_abi()
+    satisfies WideIntegerStorageAndAbiTests::run
+    crashes? Trap
+{
+    let reg0: |w|::WideLocationSpec = |w|::WideLocationSpec {
+        kind: |w|::LOC_KIND_REGISTER,
+        stack_byte_offset: 0u64,
+        value_byte_offset: 0u64,
+        byte_size: 8u64,
+        alignment: 8u64,
+        has_copy_stack: false,
+        copy_stack_byte_offset: 0u64
+    };
+    let stack1: |w|::WideLocationSpec = |w|::WideLocationSpec {
+        kind: |w|::LOC_KIND_STACK,
+        stack_byte_offset: 16u64,
+        value_byte_offset: 8u64,
+        byte_size: 8u64,
+        alignment: 8u64,
+        has_copy_stack: false,
+        copy_stack_byte_offset: 0u64
+    };
+    let stack2: |w|::WideLocationSpec = |w|::WideLocationSpec {
+        kind: |w|::LOC_KIND_STACK,
+        stack_byte_offset: 24u64,
+        value_byte_offset: 16u64,
+        byte_size: 8u64,
+        alignment: 16u64,
+        has_copy_stack: false,
+        copy_stack_byte_offset: 0u64
+    };
+    let split_locs: [|w|::WideLocationSpec; 3] = [reg0, stack1, stack2];
+
+    let entry_split: |w|::WideEntryParamPlan = |w|::plan_wide_entry_parameter(192u64, 24u64, @split_locs[..]);
+    assert_true(entry_split.mode == |w|::ENTRY_MODE_SPLIT);
+    assert_true(entry_split.limb_copies == 3u64);
+    assert_true(entry_split.reg_count == 1u64);
+    assert_true(entry_split.stack_chunk_count == 2u64);
+
+    let arg_split: |w|::WideCallArgPlan = |w|::plan_wide_call_argument(192u64, 24u64, 8u64, @split_locs[..]);
+    assert_true(arg_split.mode == |w|::CALL_ARG_SPLIT);
+    assert_true(arg_split.reg_operand_count == 1u64);
+    assert_true(arg_split.outgoing_slot_count == 1u64);
+    assert_true(arg_split.span_base_stack == 16u64);
+    assert_true(arg_split.span_byte_size == 16u64);
+    assert_true(arg_split.span_alignment == 16u64);
+
+    // Indirect copy via stack pointer creates 2 outgoing slots (copy + pointer).
+    let indirect_copy_stack: [|w|::WideLocationSpec; 1] = [|w|::WideLocationSpec { kind: |w|::LOC_KIND_INDIRECT_STACK, stack_byte_offset: 8u64, value_byte_offset: 0u64, byte_size: 32u64, alignment: 8u64, has_copy_stack: true, copy_stack_byte_offset: 64u64, }];
+    let arg_ind: |w|::WideCallArgPlan = |w|::plan_wide_call_argument(256u64, 32u64, 8u64, @indirect_copy_stack[..]);
+    assert_true(arg_ind.mode == |w|::CALL_ARG_INDIRECT_COPY_STACK);
+    assert_true(arg_ind.reg_operand_count == 0u64);
+    assert_true(arg_ind.outgoing_slot_count == 2u64);
+
+    // Direct 2-register call result with selector inserts dispatch before result regs.
+    let reg_pair: [|w|::WideLocationSpec; 2] = [reg0, reg0];
+    let res_direct: |w|::WideCallResultPlan = |w|::plan_wide_call_result(true, false, false, @reg_pair[..], true, 3u64);
+    assert_true(res_direct.valid);
+    assert_true(!res_direct.is_indirect);
+    assert_true(res_direct.result_reg_count == 2u64);
+    assert_true(res_direct.selector_insert_index == 3u64);
+    assert_true(res_direct.total_operands == 6u64);
+    assert_true(res_direct.needs_post_call_stores);
+
+    // Indirect call result appends dst_ptr and selector after it.
+    let res_indirect: |w|::WideCallResultPlan = |w|::plan_wide_call_result(true, false, true, @reg_pair[..], true, 2u64);
+    assert_true(res_indirect.valid);
+    assert_true(res_indirect.is_indirect);
+    assert_true(res_indirect.selector_insert_index == 3u64);
+    assert_true(res_indirect.total_operands == 4u64);
+    assert_true(!res_indirect.needs_post_call_stores);
+
+    // Wide return: indirect vs direct register fragments.
+    let ret_ind: |w|::WideReturnPlan = |w|::plan_wide_return(256u64, 256u64, true, true, @reg_pair[..]);
+    assert_true(ret_ind.mode == |w|::WIDE_RET_INDIRECT_UNIT);
+    assert_true(ret_ind.limb_copies == 4u64);
+
+    let ret_regs: |w|::WideReturnPlan = |w|::plan_wide_return(128u64, 128u64, true, false, @reg_pair[..]);
+    assert_true(ret_regs.mode == |w|::WIDE_RET_AGGREGATE_REGS);
+    assert_true(ret_regs.fragment_count == 2u64);
+
+    // Edge copy validates matching widths.
+    let edge_ok: |w|::WideEdgeCopyPlan = |w|::plan_wide_edge_copy(256u64, 256u64);
+    assert_true(edge_ok.valid);
+    assert_true(edge_ok.limb_copies == 4u64);
+    let edge_bad: |w|::WideEdgeCopyPlan = |w|::plan_wide_edge_copy(128u64, 256u64);
+    assert_true(!edge_bad.valid);
+}
