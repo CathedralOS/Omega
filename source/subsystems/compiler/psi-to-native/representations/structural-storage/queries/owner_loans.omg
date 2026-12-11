@@ -57,6 +57,7 @@ public machine is_owned_bounded_byte_parameter(
 // Explicit DFS stack frame for tail-recursive cycle-checked view-carrier traversal.
 data CarrierFrame [copy] {
     decl_id: u64;
+    decl_idx: u64;
     field_pos: u64;
     field_end: u64;
 }
@@ -84,9 +85,7 @@ public machine is_shared_view_carrier_loan(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc],
     fields: @[|sch|::StructuralFieldDesc]
-) -> bool
-    terminates?
-{
+) -> bool {
     match param.access == |stc|::ACCESS_SHARED_BORROW && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         _ -> {
@@ -99,10 +98,24 @@ public machine is_shared_view_carrier_loan(
                     match (root.shape_kind == |sch|::SHAPE_RECORD || root.shape_kind == |sch|::SHAPE_MIXED) && r.start <= r.end && r.end <= fields.length {
                         false -> false,
                         _ -> {
-                            let z: CarrierFrame = CarrierFrame { decl_id: 0u64, field_pos: 0u64, field_end: 0u64 };
+                            let z: CarrierFrame = CarrierFrame {
+                                decl_id: 0u64,
+                                decl_idx: 0u64,
+                                field_pos: 0u64,
+                                field_end: 0u64
+                            };
                             mutable stack: [CarrierFrame; 16] = [z, z, z, z, z, z, z, z, z, z, z, z, z, z, z, z];
-                            stack[0u64] = CarrierFrame { decl_id: root.id, field_pos: r.start, field_end: r.end };
-                            dfs_view_carrier(decls, fields, @mutable stack, 1u64)
+                            stack[0u64] = CarrierFrame {
+                                decl_id: root.id,
+                                decl_idx: idx.index,
+                                field_pos: r.start,
+                                field_end: r.end
+                            };
+                            let step_budget: u64 = match decls.length <= 1048576u64 && fields.length <= 1048576u64 {
+                                true -> (decls.length + 1u64) * (fields.length + 1u64),
+                                _ -> 1000000000u64
+                            };
+                            dfs_view_carrier(decls, fields, @mutable stack, 1u64, 0u64, step_budget)
                         }
                     }
                 }
@@ -111,86 +124,108 @@ public machine is_shared_view_carrier_loan(
     }
 }
 
-// Tail-recursive DFS over nested record/mixed carriers with cycle detection.
+// Tail-recursive memoized DFS over nested record/mixed carriers with cycle detection.
 machine dfs_view_carrier(
     decls: @[|sch|::StructuralTypeDesc],
     fields: @[|sch|::StructuralFieldDesc],
     stack: @mutable [CarrierFrame; 16],
-    depth: u64
+    depth: u64,
+    validated_mask: u64,
+    remaining: u64
 ) -> bool
     requires depth <= MAX_ACTIVE_DEPTH
-    terminates?
+    terminates by remaining
 {
     match depth == 0u64 {
         true -> true,
-        _ -> {
-            let top_idx: u64 = depth - 1u64;
-            let frame: CarrierFrame = stack[top_idx];
-            match frame.field_pos >= frame.field_end {
-                true -> dfs_view_carrier(decls, fields, stack, top_idx),
-                _ ->
-                    match frame.field_pos < fields.length {
-                        false -> false,
-                        _ -> {
-                            let f: |sch|::StructuralFieldDesc = fields[frame.field_pos];
-                            stack[top_idx] = CarrierFrame {
-                                decl_id: frame.decl_id,
-                                field_pos: frame.field_pos + 1u64,
-                                field_end: frame.field_end
+        _ ->
+            match remaining > 0u64 {
+                false -> false,
+                _ -> {
+                    let top_idx: u64 = depth - 1u64;
+                    let frame: CarrierFrame = stack[top_idx];
+                    match frame.field_pos >= frame.field_end {
+                        true -> {
+                            let next_mask: u64 = match frame.decl_idx < 64u64 {
+                                true -> validated_mask | (1u64 << frame.decl_idx),
+                                _ -> validated_mask
                             };
-                            match f.erased {
-                                true ->
-                                    match f.kind == |sch|::FIELD_ERASED {
-                                        true -> dfs_view_carrier(decls, fields, stack, depth),
-                                        _ -> false
-                                    },
-                                _ ->
-                                    match f.kind {
-                                        0u8 -> { // FIELD_STRUCTURAL
-                                            let cidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, f.target_or_capacity);
-                                            match cidx.found && cidx.index < decls.length {
-                                                false -> false,
-                                                _ -> {
-                                                    let child: |sch|::StructuralTypeDesc = decls[cidx.index];
-                                                    match stack_contains_id(stack, depth, child.id, 0u64) {
-                                                        true -> false,
-                                                        _ ->
-                                                            match |sch|::is_view_descriptor_shape(child.shape_kind) {
-                                                                true -> dfs_view_carrier(decls, fields, stack, depth),
-                                                                _ -> {
-                                                                    let cr: |sch|::PoolRange = child.members_range;
-                                                                    match (child.shape_kind == |sch|::SHAPE_RECORD || child.shape_kind == |sch|::SHAPE_MIXED)
-                                                                            && cr.start <= cr.end && cr.end <= fields.length && depth < MAX_ACTIVE_DEPTH {
-                                                                        false -> false,
-                                                                        _ -> {
-                                                                            stack[depth] = CarrierFrame {
-                                                                                decl_id: child.id,
-                                                                                field_pos: cr.start,
-                                                                                field_end: cr.end
-                                                                            };
-                                                                            dfs_view_carrier(decls, fields, stack, depth + 1u64)
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        1u8 -> dfs_view_carrier(decls, fields, stack, depth), // FIELD_BYTE_BOUNDED_OWNED
-                                        2u8 -> dfs_view_carrier(decls, fields, stack, depth), // FIELD_BYTE_BORROWED_VIEW
-                                        3u8 ->
-                                            match f.access_or_scalar != |sch|::SCALAR_NONE { // FIELD_SCALAR
-                                                true -> dfs_view_carrier(decls, fields, stack, depth),
+                            dfs_view_carrier(decls, fields, stack, top_idx, next_mask, remaining - 1u64)
+                        },
+                        _ ->
+                            match frame.field_pos < fields.length {
+                                false -> false,
+                                _ -> {
+                                    let f: |sch|::StructuralFieldDesc = fields[frame.field_pos];
+                                    stack[top_idx] = CarrierFrame {
+                                        decl_id: frame.decl_id,
+                                        decl_idx: frame.decl_idx,
+                                        field_pos: frame.field_pos + 1u64,
+                                        field_end: frame.field_end
+                                    };
+                                    match f.erased {
+                                        true ->
+                                            match f.kind == |sch|::FIELD_ERASED {
+                                                true -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64),
                                                 _ -> false
                                             },
-                                        4u8 -> dfs_view_carrier(decls, fields, stack, depth), // FIELD_ERASED
-                                        _ -> false
+                                        _ ->
+                                            match f.kind {
+                                                0u8 -> { // FIELD_STRUCTURAL
+                                                    let cidx: |sch|::OptIndex = |sch|::unique_decl_index(decls, f.target_or_capacity);
+                                                    match cidx.found && cidx.index < decls.length {
+                                                        false -> false,
+                                                        _ -> {
+                                                            let child: |sch|::StructuralTypeDesc = decls[cidx.index];
+                                                            match stack_contains_id(stack, depth, child.id, 0u64) {
+                                                                true -> false,
+                                                                _ ->
+                                                                    match (cidx.index < 64u64 && ((validated_mask >> cidx.index) & 1u64) != 0u64)
+                                                                            || |sch|::is_view_descriptor_shape(child.shape_kind) {
+                                                                        true -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64),
+                                                                        _ -> {
+                                                                            let cr: |sch|::PoolRange = child.members_range;
+                                                                            match (child.shape_kind == |sch|::SHAPE_RECORD || child.shape_kind == |sch|::SHAPE_MIXED)
+                                                                                    && cr.start <= cr.end && cr.end <= fields.length && depth < MAX_ACTIVE_DEPTH {
+                                                                                false -> false,
+                                                                                _ -> {
+                                                                                    stack[depth] = CarrierFrame {
+                                                                                        decl_id: child.id,
+                                                                                        decl_idx: cidx.index,
+                                                                                        field_pos: cr.start,
+                                                                                        field_end: cr.end
+                                                                                    };
+                                                                                    dfs_view_carrier(
+                                                                                        decls,
+                                                                                        fields,
+                                                                                        stack,
+                                                                                        depth + 1u64,
+                                                                                        validated_mask,
+                                                                                        remaining - 1u64
+                                                                                    )
+                                                                                }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                            }
+                                                        }
+                                                    }
+                                                },
+                                                1u8 -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64), // FIELD_BYTE_BOUNDED_OWNED
+                                                2u8 -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64), // FIELD_BYTE_BORROWED_VIEW
+                                                3u8 ->
+                                                    match f.access_or_scalar != |sch|::SCALAR_NONE { // FIELD_SCALAR
+                                                        true -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64),
+                                                        _ -> false
+                                                    },
+                                                4u8 -> dfs_view_carrier(decls, fields, stack, depth, validated_mask, remaining - 1u64), // FIELD_ERASED
+                                                _ -> false
+                                            }
                                     }
+                                }
                             }
-                        }
                     }
+                }
             }
-        }
     }
 }

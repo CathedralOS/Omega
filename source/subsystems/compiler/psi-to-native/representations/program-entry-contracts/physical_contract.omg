@@ -33,9 +33,7 @@ public data PhysicalContractSpec [copy] {
 public machine validate_physical_contract(
     spec: PhysicalContractSpec,
     param_type_identities: @[|es|::TextSpan]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match spec.slot_physical_requirement_len == 0 {
         true -> PHYS_NO_ARRIVAL_REQUIREMENT,
         _ ->
@@ -67,7 +65,7 @@ public machine validate_physical_contract(
         i: u64
     ) -> bool
         requires i <= spans.length
-        terminates?
+        terminates by spans.length - i
     {
         transition i < spans.length {
             true ->

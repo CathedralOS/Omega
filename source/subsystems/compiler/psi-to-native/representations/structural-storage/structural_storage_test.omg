@@ -10,15 +10,13 @@ public trait StructuralStorageTests {
     machine run(
         bufs: @mutable StructuralStorageTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data StructuralStorageTestFn = machine(bufs: @mutable StructuralStorageTestBufs) crashes? Trap terminates?;
+public data StructuralStorageTestFn = machine(bufs: @mutable StructuralStorageTestBufs) crashes? Trap;
 
 public machine with_structural_storage_bufs<const Test: StructuralStorageTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: StructuralStorageTestBufs;
     Test(@mutable bufs);
@@ -44,9 +42,7 @@ machine require_true(
 
 machine fill32(
     v: u8
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     mutable d: [u8; 32];
     go(@mutable d, v, 0u64);
     d
@@ -57,7 +53,7 @@ machine fill32(
         i: u64
     )
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
@@ -75,7 +71,6 @@ public machine test_unique_lookup_and_layout_facts(
 )
     satisfies StructuralStorageTests::run
     crashes? Trap
-    terminates?
 {
     |stc|::catalog_init(@mutable bufs.catalog);
     require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, |stc|::StructuralTypeDeclaration { id: 10u64, identity: 1u32 }));
@@ -126,7 +121,6 @@ public machine test_access_parameter_demand_fail_closed(
 )
     satisfies StructuralStorageTests::run
     crashes? Trap
-    terminates?
 {
     |stc|::catalog_init(@mutable bufs.catalog);
     require_true(|stc|::catalog_push_decl(@mutable bufs.catalog, |stc|::StructuralTypeDeclaration { id: 7u64, identity: 100u32 }));

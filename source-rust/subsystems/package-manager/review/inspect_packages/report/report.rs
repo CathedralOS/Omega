@@ -210,6 +210,7 @@ fn contents(
         fresh_display_index.source_identities(),
     )?;
     let mut accepted_restricted_domains: Vec<[u8; 32]> = Vec::new();
+    let mut accepted_occurrence_lookup: Option<AcceptedOccurrenceLookup> = None;
     for (package_index, package) in source.packages().iter().enumerate() {
         let package_identity = fresh_display_index.source_identity(package_index);
         package_key(output, "\nfresh package", package.key(), Labelled)?;
@@ -230,20 +231,31 @@ fn contents(
             if let Some(lock) = accepted
                 && !review.policy().public_domains().is_empty()
             {
+                let occurrences = lock.occurrences();
+                let lookup = accepted_occurrence_lookup
+                    .get_or_insert_with(|| AcceptedOccurrenceLookup::from_occurrences(occurrences));
                 let purpose = review.checked_context().purpose();
-                accepted_restricted_domains.extend(
-                    lock.occurrences()
-                        .iter()
-                        .filter(|occurrence| {
-                            occurrence.acceptance().package() == package_identity
-                                && occurrence.context().purpose() == purpose
-                        })
-                        .flat_map(|occurrence| occurrence.acceptance().rows().iter())
-                        .filter(|row| {
-                            row.kind()
-                                == review_evidence::record::PackagePolicyRowKind::DomainIssuance
-                        })
-                        .filter_map(|row| <[u8; 32]>::try_from(row.key_bytes()).ok()),
+                lookup.for_each_package_index(
+                    occurrences.len(),
+                    package_identity,
+                    |index| occurrences[index].acceptance().package(),
+                    |index| {
+                        let occurrence = &occurrences[index];
+                        if occurrence.context().purpose() != purpose {
+                            return;
+                        }
+                        accepted_restricted_domains.extend(
+                            occurrence
+                                .acceptance()
+                                .rows()
+                                .iter()
+                                .filter(|row| {
+                                    row.kind()
+                                        == review_evidence::record::PackagePolicyRowKind::DomainIssuance
+                                })
+                                .filter_map(|row| <[u8; 32]>::try_from(row.key_bytes()).ok()),
+                        );
+                    },
                 );
                 if accepted_restricted_domains.len() > 1
                     && !accepted_restricted_domains
@@ -488,6 +500,83 @@ fn identity_for_package_key(
         .ok()
         .and_then(|package_index| source_identities.get(package_index).copied())
         .unwrap_or_else(|| key.identity())
+}
+
+const SORTED_ACCEPTED_OCCURRENCE_THRESHOLD: usize = 8;
+
+enum AcceptedOccurrenceLookup {
+    Linear,
+    DirectSorted,
+    Sorted(Vec<usize>),
+}
+
+impl AcceptedOccurrenceLookup {
+    fn from_occurrences(occurrences: &[crate::lock::PackagePolicyOccurrence]) -> Self {
+        Self::from_keys(occurrences.len(), |index| {
+            occurrences[index].acceptance().package()
+        })
+    }
+
+    fn from_keys(count: usize, key_at: impl Fn(usize) -> PackageKeyIdentity) -> Self {
+        if count <= SORTED_ACCEPTED_OCCURRENCE_THRESHOLD {
+            return Self::Linear;
+        }
+        if (1..count).all(|index| key_at(index - 1) <= key_at(index)) {
+            return Self::DirectSorted;
+        }
+        let mut order: Vec<usize> = (0..count).collect();
+        order.sort_unstable_by(|&left, &right| {
+            key_at(left)
+                .cmp(&key_at(right))
+                .then_with(|| left.cmp(&right))
+        });
+        Self::Sorted(order)
+    }
+
+    fn for_each_package_index(
+        &self,
+        count: usize,
+        package_identity: PackageKeyIdentity,
+        key_at: impl Fn(usize) -> PackageKeyIdentity,
+        mut visit: impl FnMut(usize),
+    ) {
+        match self {
+            Self::Linear => {
+                for index in 0..count {
+                    if key_at(index) == package_identity {
+                        visit(index);
+                    }
+                }
+            }
+            Self::DirectSorted => {
+                let mut lo = 0;
+                let mut hi = count;
+                while lo < hi {
+                    let mid = lo + (hi - lo) / 2;
+                    if key_at(mid) < package_identity {
+                        lo = mid + 1;
+                    } else {
+                        hi = mid;
+                    }
+                }
+                for index in lo..count {
+                    if key_at(index) != package_identity {
+                        break;
+                    }
+                    visit(index);
+                }
+            }
+            Self::Sorted(order) => {
+                let start = order.partition_point(|&index| key_at(index) < package_identity);
+                for &index in &order[start..] {
+                    if key_at(index) != package_identity {
+                        break;
+                    }
+                    visit(index);
+                }
+            }
+        }
+    }
 }
 
 const SORTED_REVIEW_LOOKUP_THRESHOLD: usize = 16;
@@ -814,5 +903,67 @@ mod tests {
             ),
             format!("package[{}]::\"Run\"", Hex(&missing.digest()))
         );
+    }
+
+    #[test]
+    fn accepted_occurrence_lookup_handles_linear_sorted_and_unsorted_slices() {
+        let ids: Vec<PackageKeyIdentity> = (0..12)
+            .map(|i| {
+                PackageKey::new(
+                    PackageName::parse(format!("pkg{i}")).unwrap(),
+                    SourceLineage::git(&format!("https://github.com/example/pkg{i}")).unwrap(),
+                )
+                .identity()
+            })
+            .collect();
+        let missing = PackageKey::new(
+            PackageName::parse("missing").unwrap(),
+            SourceLineage::git("https://github.com/example/missing").unwrap(),
+        )
+        .identity();
+
+        // Linear path (<= 8 entries) with duplicate package identity
+        let small = [ids[2], ids[0], ids[2], ids[1]];
+        let lookup = AcceptedOccurrenceLookup::from_keys(small.len(), |i| small[i]);
+        assert!(matches!(lookup, AcceptedOccurrenceLookup::Linear));
+        let mut hits = Vec::new();
+        lookup.for_each_package_index(small.len(), ids[2], |i| small[i], |i| hits.push(i));
+        assert_eq!(hits, vec![0, 2]);
+
+        // DirectSorted path (> 8 entries already sorted)
+        let mut sorted = ids.clone();
+        sorted.push(ids[3]);
+        sorted.sort();
+        let lookup = AcceptedOccurrenceLookup::from_keys(sorted.len(), |i| sorted[i]);
+        assert!(matches!(lookup, AcceptedOccurrenceLookup::DirectSorted));
+        for &target in &ids {
+            let expected: Vec<usize> = sorted
+                .iter()
+                .enumerate()
+                .filter_map(|(i, id)| (*id == target).then_some(i))
+                .collect();
+            let mut got = Vec::new();
+            lookup.for_each_package_index(sorted.len(), target, |i| sorted[i], |i| got.push(i));
+            assert_eq!(got, expected);
+        }
+        let mut empty = Vec::new();
+        lookup.for_each_package_index(sorted.len(), missing, |i| sorted[i], |i| empty.push(i));
+        assert!(empty.is_empty());
+
+        // Sorted indirect index path (> 8 entries in unsorted digest order)
+        let mut unsorted = sorted.clone();
+        unsorted.reverse();
+        let lookup = AcceptedOccurrenceLookup::from_keys(unsorted.len(), |i| unsorted[i]);
+        assert!(matches!(lookup, AcceptedOccurrenceLookup::Sorted(_)));
+        for &target in &ids {
+            let expected: Vec<usize> = unsorted
+                .iter()
+                .enumerate()
+                .filter_map(|(i, id)| (*id == target).then_some(i))
+                .collect();
+            let mut got = Vec::new();
+            lookup.for_each_package_index(unsorted.len(), target, |i| unsorted[i], |i| got.push(i));
+            assert_eq!(got, expected);
+        }
     }
 }
