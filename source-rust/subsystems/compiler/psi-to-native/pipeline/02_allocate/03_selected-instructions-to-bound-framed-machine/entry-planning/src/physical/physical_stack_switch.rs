@@ -39,7 +39,10 @@ pub fn plan(bridge: NativeEntryBridgePlan) -> Result<StackSwitchPlan, Diagnostic
     {
         return Err(invalid("private entry stack requires an aligned x64 call"));
     }
-    let stack_pieces = inbound
+    let mut frame_end = u32::from(inbound.shadow_bytes);
+    let mut incoming_readable_bytes = 8u32;
+    let mut transfers = Vec::new();
+    for (offset, byte_count) in inbound
         .parameters
         .iter()
         .flat_map(|value| &value.locations)
@@ -51,10 +54,7 @@ pub fn plan(bridge: NativeEntryBridgePlan) -> Result<StackSwitchPlan, Diagnostic
                 .filter(|location| matches!(location, ValueLocation::Indirect { .. })),
         )
         .filter_map(incoming_stack_piece)
-        .collect::<Vec<_>>();
-    let mut frame_end = u32::from(inbound.shadow_bytes);
-    let mut incoming_readable_bytes = 8u32;
-    for &(offset, byte_count) in &stack_pieces {
+    {
         let argument_end = offset
             .checked_add(byte_count)
             .ok_or_else(|| invalid("incoming stack argument extent overflows"))?;
@@ -64,15 +64,7 @@ pub fn plan(bridge: NativeEntryBridgePlan) -> Result<StackSwitchPlan, Diagnostic
                 .checked_add(8)
                 .ok_or_else(|| invalid("incoming stack argument return bias overflows"))?,
         );
-    }
-    let outgoing_frame_bytes = frame_end
-        .checked_add(alignment - 1)
-        .map(|bytes| bytes & !(alignment - 1))
-        .filter(|bytes| *bytes <= i32::MAX as u32 - 8)
-        .ok_or_else(|| invalid("private entry call frame exceeds x64 displacement range"))?;
-    let mut transfers = Vec::new();
-    for (offset, byte_count) in stack_pieces {
-        let mut copied = 0;
+        let mut copied = 0u32;
         while copied < byte_count {
             let width = match byte_count - copied {
                 8.. => 8,
@@ -89,6 +81,11 @@ pub fn plan(bridge: NativeEntryBridgePlan) -> Result<StackSwitchPlan, Diagnostic
             copied += width;
         }
     }
+    let outgoing_frame_bytes = frame_end
+        .checked_add(alignment - 1)
+        .map(|bytes| bytes & !(alignment - 1))
+        .filter(|bytes| *bytes <= i32::MAX as u32 - 8)
+        .ok_or_else(|| invalid("private entry call frame exceeds x64 displacement range"))?;
     use calling_conventions::{
         MachineRegister as R, MachineState as S, MachineStateSet, RegisterSet, StateEffectsEvidence,
     };

@@ -5,8 +5,7 @@ public data Trap {}
 
 public trait NativeEntryBridgeTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -73,7 +72,6 @@ machine empty_state(
 public machine test_ordinary_call_return_bridge_x64_and_aarch64()
     satisfies NativeEntryBridgeTests::run
     crashes? Trap
-    terminates?
 {
     let src_p0: |pr|::ValuePlacementSpec = |pr|::ValuePlacementSpec {
         class_kind: |pr|::CLASS_INTEGER,
@@ -196,7 +194,6 @@ public machine test_ordinary_call_return_bridge_x64_and_aarch64()
 public machine test_interrupt_return_protocol_and_vector_rejection()
     satisfies NativeEntryBridgeTests::run
     crashes? Trap
-    terminates?
 {
     let good_state: |pr|::InboundStateSpec = |pr|::InboundStateSpec {
         initial_arch: |pr|::ARCH_X86_64,
@@ -237,7 +234,6 @@ public machine test_interrupt_return_protocol_and_vector_rejection()
 public machine test_installed_interrupt_bridge_21_word_arrival_frame()
     satisfies NativeEntryBridgeTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|pr|::arrival_frame_saved_offset(0u64) == 112u32);
     assert_true(|pr|::arrival_frame_saved_offset(1u64) == 88u32);
@@ -319,7 +315,6 @@ public machine test_installed_interrupt_bridge_21_word_arrival_frame()
 public machine test_installed_fatal_context_bridge_and_guards()
     satisfies NativeEntryBridgeTests::run
     crashes? Trap
-    terminates?
 {
     let req: |neb|::NativeEntryBridgeRequestSpec = |neb|::NativeEntryBridgeRequestSpec {
         arch: |pr|::ARCH_X86_64,

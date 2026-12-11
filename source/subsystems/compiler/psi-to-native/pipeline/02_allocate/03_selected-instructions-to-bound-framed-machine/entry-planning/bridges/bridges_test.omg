@@ -3,8 +3,7 @@ use native_foreign_bridge.omg as nf;
 
 public trait EntryBridgesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -39,7 +38,6 @@ machine assert_true(
 public machine test_value_pieces_expansion_sorting_and_gap_rejection()
     satisfies EntryBridgesTests::run
     crashes? Trap
-    terminates?
 {
     // Unsorted 13-byte value: stack tail at offset 8 (5B -> 4B + 1B) and register head at offset 0 (8B).
     let locs: [|bv|::ValueLocationSpec; 2] = [
@@ -87,7 +85,6 @@ public machine test_value_pieces_expansion_sorting_and_gap_rejection()
 public machine test_overaligned_home_allocation_and_dynamic_mask_lowering()
     satisfies EntryBridgesTests::run
     crashes? Trap
-    terminates?
 {
     mutable homes: [|bv|::AlignedHome; 2] = [|bv|::empty_aligned_home(), |bv|::empty_aligned_home()];
     // cursor=8, byte_size=32, alignment=32 -> aligned to 16 -> offset=16, slack=16 -> next_cursor=64.
@@ -120,7 +117,6 @@ public machine test_overaligned_home_allocation_and_dynamic_mask_lowering()
 public machine test_foreign_call_frame_x86_64_sign_extend_and_aligned_copy()
     satisfies EntryBridgesTests::run
     crashes? Trap
-    terminates?
 {
     let pieces: [|bv|::ValuePiece; 1] = [|bv|::ValuePiece { is_register: true, reg_id: 7u64, stack_offset: 0u32, value_byte_offset: 0u32, byte_size: 1u8 }];
     let args: [|nf|::ForeignArgPlanRow; 1] = [|nf|::ForeignArgPlanRow { is_borrowed: false, byte_size: 1u32, alignment: 1u16, is_indirect: false, has_indirect_copy: false, indirect_copy_offset: 0u32, piece_start: 0u64, piece_count: 1u64, signed_extend_bits: 8u16 }];
@@ -180,7 +176,6 @@ public machine test_foreign_call_frame_x86_64_sign_extend_and_aligned_copy()
 public machine test_foreign_call_frame_aarch64_lr_save_and_guards()
     satisfies EntryBridgesTests::run
     crashes? Trap
-    terminates?
 {
     let pieces: [|bv|::ValuePiece; 0] = [];
     let args: [|nf|::ForeignArgPlanRow; 0] = [];

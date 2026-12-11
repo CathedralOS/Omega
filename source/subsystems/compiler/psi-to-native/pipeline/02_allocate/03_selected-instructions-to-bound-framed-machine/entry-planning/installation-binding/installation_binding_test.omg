@@ -5,8 +5,7 @@ use installed_handlers.omg as ih;
 
 public trait Stage03InstallationBindingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -54,7 +53,6 @@ machine mk_row(
 machine test_retained_handler_catalog_and_guard_matching()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
-    terminates?
 {
     let inputs: [|ib|::HandlerRow; 3] = [
         mk_row(5u64, 2u64, 1u64, false, 256u64, 16u64),
@@ -98,7 +96,6 @@ machine test_retained_handler_catalog_and_guard_matching()
 machine test_catalog_rejections_and_fixed_activation_dedup()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
-    terminates?
 {
     let with_arrival: [|ib|::HandlerRow; 1] = [mk_row(1u64, 1u64, 0u64, true, 128u64, 16u64)];
     let bad_align: [|ib|::HandlerRow; 1] = [mk_row(1u64, 1u64, 0u64, false, 128u64, 24u64)];
@@ -128,7 +125,6 @@ machine test_catalog_rejections_and_fixed_activation_dedup()
 machine test_measure_installed_handler_and_fault_exclusion()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
-    terminates?
 {
     let req: |ih|::InstalledHandlerRequest = |ih|::InstalledHandlerRequest {
         has_execution_domain: true,
@@ -221,7 +217,6 @@ machine test_measure_installed_handler_and_fault_exclusion()
 machine test_fault_exclusion_rejections()
     satisfies Stage03InstallationBindingTests::run
     crashes? Trap
-    terminates?
 {
     let spec: |ih|::FaultClosureSpec = |ih|::FaultClosureSpec {
         has_fatal_entries: true,

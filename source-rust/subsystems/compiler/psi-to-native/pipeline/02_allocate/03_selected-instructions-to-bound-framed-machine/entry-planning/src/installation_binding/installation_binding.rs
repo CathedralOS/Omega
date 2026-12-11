@@ -69,19 +69,44 @@ impl RetainedHandlerMeasurements {
         guard: &InstalledInterruptStackRequirement,
     ) -> Result<InstalledInterruptStackRequirement, &'static str> {
         let key = handler_key(guard);
-        let index = self
+        let row_index = self
             .rows
             .binary_search_by_key(&key, handler_key)
             .map_err(|_| "installed stack guard has no retained physical handler")?;
-        let mut measured = self.rows[index].clone();
+        let retained = &self.rows[row_index];
         // Composition is checked below against the complete admitted scope.
-        // Every other field must already match the retained handler itself.
-        measured.arrival.clone_from(&guard.arrival);
-        if &measured != guard {
+        // Exhaustively destructure every non-arrival field so new fields are checked at compile time.
+        let InstalledInterruptStackRequirement {
+            installation_machine,
+            arrival: _,
+            fault_exclusion,
+            psi,
+            target,
+            operation,
+            placement_index,
+            entry,
+            entry_plan,
+            body_bytes,
+            bridge_bytes,
+            call_stack_bias,
+            alignment,
+        } = retained;
+        if *installation_machine != guard.installation_machine
+            || *fault_exclusion != guard.fault_exclusion
+            || *psi != guard.psi
+            || *target != guard.target
+            || *operation != guard.operation
+            || *placement_index != guard.placement_index
+            || *entry != guard.entry
+            || *entry_plan != guard.entry_plan
+            || *body_bytes != guard.body_bytes
+            || *bridge_bytes != guard.bridge_bytes
+            || *call_stack_bias != guard.call_stack_bias
+            || *alignment != guard.alignment
+        {
             return Err("installed stack guard differs from the retained handler measurement");
         }
-        measured.arrival = None;
-        Ok(measured)
+        Ok(retained.clone())
     }
 }
 

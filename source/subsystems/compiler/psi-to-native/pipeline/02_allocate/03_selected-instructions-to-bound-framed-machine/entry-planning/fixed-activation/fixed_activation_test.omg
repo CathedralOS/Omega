@@ -3,8 +3,7 @@ use import_recipes.omg as imp;
 
 public trait FixedActivationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -39,7 +38,6 @@ machine assert_true(
 public machine test_pack_fixed_activation_and_fits_geometry()
     satisfies FixedActivationTests::run
     crashes? Trap
-    terminates?
 {
     // Borrowed ref argument (8B/8A), 24B/8A result, 128B stack at 32B alignment.
     let arg: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
@@ -78,7 +76,6 @@ public machine test_pack_fixed_activation_and_fits_geometry()
 public machine test_may_suspend_fixpoint_and_stub_overheads()
     satisfies FixedActivationTests::run
     crashes? Trap
-    terminates?
 {
     let edges: [|fa|::CallEdgeRow; 3] = [
         |fa|::CallEdgeRow { caller: 1u64, callee: 2u64 },
@@ -115,7 +112,6 @@ public machine test_may_suspend_fixpoint_and_stub_overheads()
 public machine test_measure_split_activation_switches_and_storage_modes()
     satisfies FixedActivationTests::run
     crashes? Trap
-    terminates?
 {
     let empty_val: |fa|::ValueHomeSpec = |fa|::ValueHomeSpec {
         present: false,
@@ -237,7 +233,6 @@ public machine test_measure_split_activation_switches_and_storage_modes()
 public machine test_import_recipe_dedup_and_target_resources()
     satisfies FixedActivationTests::run
     crashes? Trap
-    terminates?
 {
     let inputs: [|imp|::ImportLocatorRow; 3] = [
         |imp|::ImportLocatorRow { target_key: 1u64, locator_digest: 100u64 },
