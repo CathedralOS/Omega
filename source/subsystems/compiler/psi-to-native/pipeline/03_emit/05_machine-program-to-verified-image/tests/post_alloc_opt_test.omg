@@ -8,8 +8,7 @@ use {compiler_psi_to_native}/representations/output_buffer.omg as obuf;
 
 public trait PostAllocOptTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -38,9 +37,7 @@ machine ldr_x(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     4181721088u32 | (((byte_off / 8u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
 }
 
@@ -48,9 +45,7 @@ machine str_x(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     4177526784u32 | (((byte_off / 8u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
 }
 
@@ -58,9 +53,7 @@ machine ldr_q(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     1035993088u32 | (((byte_off / 16u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
 }
 
@@ -68,9 +61,7 @@ machine str_q(
     rt: u32,
     rn: u32,
     byte_off: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     1031798784u32 | (((byte_off / 16u32) & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rt & 31u32)
 }
 
@@ -78,9 +69,7 @@ machine add_imm(
     rd: u32,
     rn: u32,
     imm12: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     2432696320u32 | ((imm12 & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
@@ -88,9 +77,7 @@ machine sub_imm(
     rd: u32,
     rn: u32,
     imm12: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     3506438144u32 | ((imm12 & 4095u32) << 10u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
@@ -98,9 +85,7 @@ machine add_reg(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     2332033024u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
@@ -108,9 +93,7 @@ machine subs_reg(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     3942645760u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
@@ -118,9 +101,7 @@ machine csel_eq(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     2592079872u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
@@ -128,9 +109,7 @@ machine mul_reg(
     rd: u32,
     rn: u32,
     rm: u32
-) -> u32
-    terminates?
-{
+) -> u32 {
     2600499200u32 | ((rm & 31u32) << 16u32) | ((rn & 31u32) << 5u32) | (rd & 31u32)
 }
 
@@ -138,7 +117,6 @@ machine mul_reg(
 public machine test_pairs_adjacent_64bit_loads_and_stores()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     mutable loads: [u32; 2] = [ldr_x(0u32, 31u32, 16u32), ldr_x(1u32, 31u32, 24u32)];
     mutable lv: [u8; 2] = [1u8, 1u8];
@@ -157,7 +135,6 @@ public machine test_pairs_adjacent_64bit_loads_and_stores()
 public machine test_pairs_adjacent_128bit_simd_loads_and_stores()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     mutable q_loads: [u32; 2] = [ldr_q(0u32, 1u32, 0u32), ldr_q(1u32, 1u32, 16u32)];
     mutable qlv: [u8; 2] = [1u8, 1u8];
@@ -176,7 +153,6 @@ public machine test_pairs_adjacent_128bit_simd_loads_and_stores()
 public machine test_rejects_illegal_ldp_same_dest_clobbered_base_and_range()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     mutable same_dest: [u32; 2] = [ldr_x(0u32, 31u32, 0u32), ldr_x(0u32, 31u32, 8u32)];
     mutable v1: [u8; 2] = [1u8, 1u8];
@@ -195,7 +171,6 @@ public machine test_rejects_illegal_ldp_same_dest_clobbered_base_and_range()
 public machine test_aliasing_store_blocks_pairing_but_disjoint_allows_it()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     mutable aliasing: [u32; 3] = [
         ldr_x(0u32, 1u32, 0u32),
@@ -221,7 +196,6 @@ public machine test_aliasing_store_blocks_pairing_but_disjoint_allows_it()
 public machine test_folds_post_index_single_and_pair()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     mutable seq: [u32; 2] = [ldr_x(0u32, 1u32, 0u32), add_imm(1u32, 1u32, 8u32)];
     mutable v1: [u8; 2] = [1u8, 1u8];
@@ -250,7 +224,6 @@ public machine test_folds_post_index_single_and_pair()
 public machine test_rejects_illegal_post_index_cases()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     mutable base_eq_rt: [u32; 2] = [ldr_x(1u32, 1u32, 0u32), add_imm(1u32, 1u32, 8u32)];
     mutable v1: [u8; 2] = [1u8, 1u8];
@@ -277,7 +250,6 @@ public machine test_rejects_illegal_post_index_cases()
 public machine test_list_scheduler_hides_load_and_mul_latency()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     let decoded: [|lp|::DecodedInsn; 4] = [
         |lp|::decode_aarch64(ldr_x(0u32, 1u32, 0u32)),
@@ -303,7 +275,6 @@ public machine test_list_scheduler_hides_load_and_mul_latency()
 public machine test_list_scheduler_respects_war_waw_nzcv_and_memory()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     let flag_dec: [|lp|::DecodedInsn; 3] = [
         |lp|::decode_aarch64(subs_reg(4u32, 5u32, 6u32)),
@@ -334,7 +305,6 @@ public machine test_list_scheduler_respects_war_waw_nzcv_and_memory()
 public machine test_x86_64_list_scheduler_and_rflags()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     // 0: mov rax, [rdi] (48 8b 07)
     // 1: mov rdx, rax   (48 89 c2)
@@ -372,7 +342,6 @@ public machine test_x86_64_list_scheduler_and_rflags()
 public machine test_a64_output_buffer_block_compacts_and_shifts_fixups()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     mutable out: |obuf|::OutputBuffer;
     |obuf|::reset_output(@mutable out);
@@ -405,7 +374,6 @@ public machine test_a64_output_buffer_block_compacts_and_shifts_fixups()
 public machine test_a64_post_index_vector_streams()
     satisfies PostAllocOptTests::run
     crashes? Trap
-    terminates?
 {
     // Two Q loads with separate pointer updates become one LDP with #32 writeback.
     mutable loads: [u32; 4] = [1035993088u32, 2432712704u32, 1035993089u32, 2432712704u32];
@@ -437,7 +405,6 @@ machine require_vector_stream_store(
     expected: u32
 )
     crashes? Trap
-    terminates?
 {
     mutable words: [u32; 2] = [1015088226u32, second];
     mutable live: [u8; 2] = [1u8, 1u8];
@@ -450,7 +417,6 @@ machine require_separate_vector_stream(
     second: u32
 )
     crashes? Trap
-    terminates?
 {
     mutable words: [u32; 2] = [first, second];
     mutable live: [u8; 2] = [1u8, 1u8];
@@ -462,7 +428,6 @@ machine require_interrupted_vector_stream(
     middle: u32
 )
     crashes? Trap
-    terminates?
 {
     let first: u32 = 1019282432u32;
     let last: u32 = 1019282433u32;

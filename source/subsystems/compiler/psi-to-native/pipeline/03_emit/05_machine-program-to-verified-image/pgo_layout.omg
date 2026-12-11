@@ -63,9 +63,7 @@ public data OptU8 [copy] {
 machine sat_add_u64(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match a <= 18446744073709551615u64 - b {
         true -> a + b,
         _ -> 18446744073709551615u64
@@ -75,9 +73,7 @@ machine sat_add_u64(
 machine sat_sub_u64(
     a: u64,
     b: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     match a >= b {
         true -> a - b,
         _ -> 0u64
@@ -100,17 +96,13 @@ public data PgoEdgeTable [copy] {
 
 public machine pgo_table_init(
     tbl: @mutable PgoEdgeTable
-)
-    terminates?
-{
+) {
     tbl.count = 0u64;
 }
 
 public machine pgo_table_is_empty(
     tbl: @PgoEdgeTable
-) -> bool
-    terminates?
-{
+) -> bool {
     tbl.count == 0u64
 }
 
@@ -120,9 +112,7 @@ public machine pgo_record_edge(
     src_block: u32,
     dst_block: u32,
     count: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = match tbl.count <= MAX_PGO_EDGES {
         true -> tbl.count,
         _ -> MAX_PGO_EDGES
@@ -138,8 +128,8 @@ public machine pgo_record_edge(
         dst_block: u32,
         count: u64
     ) -> bool
-        requires n <= MAX_PGO_EDGES
-        terminates?
+        requires n <= MAX_PGO_EDGES, i <= n
+        terminates by n - i
     {
         transition i < n {
             true -> check_slot(tbl, n, i, machine_id, src_block, dst_block, count),
@@ -157,7 +147,6 @@ public machine pgo_record_edge(
         count: u64
     ) -> bool
         requires n <= MAX_PGO_EDGES, i < n
-        terminates?
     {
         let e: PgoEdgeEntry = tbl.entries[i];
         transition e.machine_id == machine_id && e.src_block == src_block && e.dst_block == dst_block {
@@ -178,7 +167,6 @@ public machine pgo_record_edge(
         count: u64
     ) -> bool
         requires n <= MAX_PGO_EDGES
-        terminates?
     {
         transition n < MAX_PGO_EDGES {
             true -> {
@@ -201,9 +189,7 @@ public machine pgo_lookup_edge(
     machine_id: u64,
     src_block: u32,
     dst_block: u32
-) -> OptU64
-    terminates?
-{
+) -> OptU64 {
     let n: u64 = match tbl.count <= MAX_PGO_EDGES {
         true -> tbl.count,
         _ -> MAX_PGO_EDGES
@@ -218,8 +204,8 @@ public machine pgo_lookup_edge(
         src_block: u32,
         dst_block: u32
     ) -> OptU64
-        requires n <= MAX_PGO_EDGES
-        terminates?
+        requires n <= MAX_PGO_EDGES, i <= n
+        terminates by n - i
     {
         transition i < n {
             true -> step(tbl, n, i, machine_id, src_block, dst_block),
@@ -236,7 +222,6 @@ public machine pgo_lookup_edge(
         dst_block: u32
     ) -> OptU64
         requires n <= MAX_PGO_EDGES, i < n
-        terminates?
     {
         let e: PgoEdgeEntry = tbl.entries[i];
         transition e.machine_id == machine_id && e.src_block == src_block && e.dst_block == dst_block {
@@ -250,9 +235,7 @@ public machine pgo_lookup_edge(
 
 public machine invert_predicate(
     pred: u8
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition pred {
         0u8 -> PRED_ZERO,
         1u8 -> PRED_NON_ZERO,
@@ -271,9 +254,7 @@ public machine invert_predicate(
 // Invert AArch64 `b.<cond> imm19` or `cbz`/`cbnz` 32-bit instruction word.
 public machine invert_aarch64_cond_word(
     word: u32
-) -> OptU32
-    terminates?
-{
+) -> OptU32 {
     // `b.<cond> imm19`: top 8 bits = 0x54, bit 4 = 0. XOR bit 0 inverts condition.
     let is_bcond: bool = (word & 4278190096u32) == 1409286144u32;
     // `cbz`/`cbnz` (32-bit 0x34/0x35 or 64-bit 0xb4/0xb5): bit 24 distinguishes cbz vs cbnz.
@@ -288,9 +269,7 @@ public machine invert_aarch64_cond_word(
 // Invert x86-64 short `jcc rel8` opcode byte (`0x70..=0x7f`).
 public machine invert_x86_jcc_rel8(
     op: u8
-) -> OptU8
-    terminates?
-{
+) -> OptU8 {
     transition op >= 112u8 && op <= 127u8 {
         true -> OptU8 { some: true, val: op ^ 1u8 },
         _ -> OptU8 { some: false, val: 0u8 }
@@ -301,9 +280,7 @@ public machine invert_x86_jcc_rel8(
 public machine invert_x86_jcc_rel32(
     op0: u8,
     op1: u8
-) -> OptU8
-    terminates?
-{
+) -> OptU8 {
     transition op0 == 15u8 && op1 >= 128u8 && op1 <= 143u8 {
         true -> OptU8 { some: true, val: op1 ^ 1u8 },
         _ -> OptU8 { some: false, val: 0u8 }
@@ -333,9 +310,7 @@ public data CfgFunction [copy] {
 public machine cfg_init(
     cfg: @mutable CfgFunction,
     machine_id: u64
-)
-    terminates?
-{
+) {
     cfg.machine_id = machine_id;
     cfg.block_count = 0u64;
 }
@@ -343,9 +318,7 @@ public machine cfg_init(
 public machine cfg_push_block(
     cfg: @mutable CfgFunction,
     blk: CfgBlock
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = cfg.block_count;
     transition n < MAX_LAYOUT_BLOCKS {
         true -> {
@@ -363,7 +336,6 @@ machine cfg_index_of(
     block_id: u32
 ) -> u64
     requires n <= MAX_LAYOUT_BLOCKS
-    terminates?
 {
     scan(cfg, n, 0u64, block_id)
 
@@ -373,8 +345,8 @@ machine cfg_index_of(
         i: u64,
         block_id: u32
     ) -> u64
-        requires n <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires n <= MAX_LAYOUT_BLOCKS, i <= n
+        terminates by n - i
     {
         transition i < n {
             true -> step(cfg, n, i, block_id),
@@ -389,7 +361,6 @@ machine cfg_index_of(
         block_id: u32
     ) -> u64
         requires n <= MAX_LAYOUT_BLOCKS, i < n
-        terminates?
     {
         transition cfg.blocks[i].block_id == block_id {
             true -> i,
@@ -414,9 +385,7 @@ public machine weights_edge_weight(
     w: @FunctionBranchWeights,
     src: u64,
     dst: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let ec: u64 = match w.edge_count <= MAX_LAYOUT_EDGES {
         true -> w.edge_count,
         _ -> MAX_LAYOUT_EDGES
@@ -430,8 +399,8 @@ public machine weights_edge_weight(
         src: u64,
         dst: u64
     ) -> u64
-        requires ec <= MAX_LAYOUT_EDGES
-        terminates?
+        requires ec <= MAX_LAYOUT_EDGES, i <= ec
+        terminates by ec - i
     {
         transition i < ec {
             true -> step(w, ec, i, src, dst),
@@ -447,7 +416,6 @@ public machine weights_edge_weight(
         dst: u64
     ) -> u64
         requires ec <= MAX_LAYOUT_EDGES, i < ec
-        terminates?
     {
         transition (w.edge_src[i] as u64) == src && (w.edge_dst[i] as u64) == dst {
             true -> w.edge_w[i],
@@ -461,9 +429,7 @@ public machine analyze_branch_weights(
     cfg: @CfgFunction,
     profile: @PgoEdgeTable,
     out: @mutable FunctionBranchWeights
-) -> bool
-    terminates?
-{
+) -> bool {
     let count: u64 = cfg.block_count;
     transition count <= MAX_LAYOUT_BLOCKS {
         true -> run_analyze(cfg, count, profile, out),
@@ -477,7 +443,6 @@ public machine analyze_branch_weights(
         out: @mutable FunctionBranchWeights
     ) -> bool
         requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
     {
         out.block_count = count;
         out.edge_count = 0u64;
@@ -565,7 +530,6 @@ public machine analyze_branch_weights(
         arr: @mutable [u8; 64]
     )
         requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
     {
         transition count > 0u64 {
             true -> {
@@ -582,8 +546,8 @@ public machine analyze_branch_weights(
         n: u64,
         i: u64
     )
-        requires n <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires n <= MAX_LAYOUT_BLOCKS, i <= n
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -607,8 +571,8 @@ public machine analyze_branch_weights(
         cond_fall: @mutable [u64; 64],
         directly_cold: @mutable [u8; 64]
     )
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, i <= count
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -641,7 +605,6 @@ public machine analyze_branch_weights(
         cond_fall: @mutable [u64; 64]
     )
         requires count <= MAX_LAYOUT_BLOCKS, i < count
-        terminates?
     {
         transition b.term_kind {
             1u8 -> {
@@ -678,7 +641,6 @@ public machine analyze_branch_weights(
         cond_fall: @mutable [u64; 64]
     )
         requires count <= MAX_LAYOUT_BLOCKS, i < count
-        terminates?
     {
         transition {
             t < count && f < count -> {
@@ -710,7 +672,6 @@ public machine analyze_branch_weights(
         v: u64
     ) -> bool
         requires u < MAX_LAYOUT_BLOCKS
-        terminates?
     {
         let sc: u8 = succ_cnt[u];
         (sc >= 1u8 && succ0[u] == v) || (sc >= 2u8 && succ1[u] == v)
@@ -724,8 +685,8 @@ public machine analyze_branch_weights(
         succ1: @[u64; 64],
         is_cold: @mutable [u8; 64]
     )
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, iter <= count
+        terminates by count - iter
     {
         transition iter < count {
             true -> {
@@ -750,8 +711,8 @@ public machine analyze_branch_weights(
         succ1: @[u64; 64],
         is_cold: @mutable [u8; 64]
     ) -> bool
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, blk <= MAX_LAYOUT_BLOCKS
+        terminates by MAX_LAYOUT_BLOCKS - blk
     {
         transition blk < count {
             true -> {
@@ -778,7 +739,6 @@ public machine analyze_branch_weights(
         is_cold: @[u8; 64]
     ) -> bool
         requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
     {
         let c0: bool = s0 < count && is_cold[s0] != 0u8;
         let c1: bool = sc < 2u8 || (s1 < count && is_cold[s1] != 0u8);
@@ -795,7 +755,6 @@ public machine analyze_branch_weights(
         back_dst: @mutable [u16; 128]
     ) -> u64
         requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
     {
         transition count > 0u64 {
             true -> {
@@ -825,8 +784,8 @@ public machine analyze_branch_weights(
         back_src: @mutable [u16; 128],
         back_dst: @mutable [u16; 128]
     ) -> u64
-        requires count <= MAX_LAYOUT_BLOCKS, sp <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, sp <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES, steps <= 512u64
+        terminates by 512u64 - steps
     {
         transition sp > 0u64 && steps < 512u64 {
             true -> dfs_step(count, sp - 1u64, back_cnt, steps + 1u64, succ_cnt, succ0, succ1, state, stack_u, stack_e, back_src, back_dst),
@@ -848,8 +807,7 @@ public machine analyze_branch_weights(
         back_src: @mutable [u16; 128],
         back_dst: @mutable [u16; 128]
     ) -> u64
-        requires count <= MAX_LAYOUT_BLOCKS, top < MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, top < MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES, steps <= 512u64
     {
         let u: u64 = stack_u[top];
         let eidx: u8 = stack_e[top];
@@ -891,8 +849,7 @@ public machine analyze_branch_weights(
         back_src: @mutable [u16; 128],
         back_dst: @mutable [u16; 128]
     ) -> u64
-        requires count <= MAX_LAYOUT_BLOCKS, u < count, sp <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, u < count, sp <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES, steps <= 512u64
     {
         transition v < count {
             true -> {
@@ -927,8 +884,8 @@ public machine analyze_branch_weights(
         succ1: @[u64; 64],
         in_loop: @mutable [u8; 64]
     )
-        requires count <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES, bi <= back_cnt
+        terminates by back_cnt - bi
     {
         transition bi < back_cnt {
             true -> {
@@ -952,7 +909,6 @@ public machine analyze_branch_weights(
         in_loop: @mutable [u8; 64]
     )
         requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
     {
         transition header < count && tail < count {
             true -> {
@@ -984,8 +940,8 @@ public machine analyze_branch_weights(
         q: @mutable [u64; 64],
         in_loop: @mutable [u8; 64]
     )
-        requires count <= MAX_LAYOUT_BLOCKS, q_tail <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, q_head <= MAX_LAYOUT_BLOCKS, q_tail <= MAX_LAYOUT_BLOCKS
+        terminates by MAX_LAYOUT_BLOCKS - q_head
     {
         transition q_head < q_tail && q_head < MAX_LAYOUT_BLOCKS {
             true -> {
@@ -1014,8 +970,8 @@ public machine analyze_branch_weights(
         q: @mutable [u64; 64],
         in_loop: @mutable [u8; 64]
     ) -> u64
-        requires count <= MAX_LAYOUT_BLOCKS, q_tail <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, p <= count, q_tail <= MAX_LAYOUT_BLOCKS
+        terminates by count - p
     {
         transition p < count {
             true -> {
@@ -1042,8 +998,8 @@ public machine analyze_branch_weights(
         src: u64,
         dst: u64
     ) -> bool
-        requires back_cnt <= MAX_LAYOUT_EDGES
-        terminates?
+        requires back_cnt <= MAX_LAYOUT_EDGES, i <= back_cnt
+        terminates by back_cnt - i
     {
         transition i < back_cnt {
             true ->
@@ -1072,8 +1028,8 @@ public machine analyze_branch_weights(
         emp_sum: @mutable [u64; 64],
         out: @mutable FunctionBranchWeights
     )
-        requires count <= MAX_LAYOUT_BLOCKS, back_cnt <= MAX_LAYOUT_EDGES
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, src <= count, back_cnt <= MAX_LAYOUT_EDGES
+        terminates by count - src
     {
         transition src < count {
             true -> {
@@ -1104,7 +1060,6 @@ public machine analyze_branch_weights(
         out: @mutable FunctionBranchWeights
     )
         requires count <= MAX_LAYOUT_BLOCKS, src < count, back_cnt <= MAX_LAYOUT_EDGES
-        terminates?
     {
         transition active && dst < count {
             true -> {
@@ -1141,7 +1096,6 @@ public machine analyze_branch_weights(
         w: u64
     )
         requires src < MAX_LAYOUT_BLOCKS, dst < MAX_LAYOUT_BLOCKS
-        terminates?
     {
         let ec: u64 = out.edge_count;
         transition ec < MAX_LAYOUT_EDGES {
@@ -1163,8 +1117,8 @@ public machine analyze_branch_weights(
         emp_sum: @[u64; 64],
         is_cold: @mutable [u8; 64]
     )
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, blk <= MAX_LAYOUT_BLOCKS
+        terminates by MAX_LAYOUT_BLOCKS - blk
     {
         transition blk < count {
             true -> {
@@ -1183,7 +1137,6 @@ public machine analyze_branch_weights(
         is_cold: @mutable [u8; 64]
     )
         requires blk < MAX_LAYOUT_BLOCKS
-        terminates?
     {
         transition emp_has[blk] != 0u8 {
             true -> {
@@ -1215,7 +1168,6 @@ machine init_identity_plan(
     out: @mutable BlockLayoutPlan
 )
     requires count <= MAX_LAYOUT_BLOCKS
-    terminates?
 {
     out.block_count = count;
     fill(count, 0u64, out)
@@ -1225,8 +1177,8 @@ machine init_identity_plan(
         i: u64,
         out: @mutable BlockLayoutPlan
     )
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, i <= count
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -1246,8 +1198,8 @@ machine chain_head(
     node: u64,
     steps: u64
 ) -> u64
-    requires node < MAX_LAYOUT_BLOCKS
-    terminates?
+    requires node < MAX_LAYOUT_BLOCKS, steps <= MAX_LAYOUT_BLOCKS
+    terminates by MAX_LAYOUT_BLOCKS - steps
 {
     transition steps < MAX_LAYOUT_BLOCKS {
         true -> {
@@ -1267,9 +1219,7 @@ public machine compute_block_order(
     cfg: @CfgFunction,
     weights: @FunctionBranchWeights,
     out: @mutable BlockLayoutPlan
-) -> bool
-    terminates?
-{
+) -> bool {
     let count: u64 = cfg.block_count;
     transition count <= MAX_LAYOUT_BLOCKS {
         true -> {
@@ -1289,7 +1239,6 @@ public machine compute_block_order(
         out: @mutable BlockLayoutPlan
     ) -> bool
         requires count <= MAX_LAYOUT_BLOCKS, count > 1u64
-        terminates?
     {
         mutable following: [u64; 64];
         mutable preceding: [u64; 64];
@@ -1360,8 +1309,8 @@ public machine compute_block_order(
         i: u64,
         arr: @mutable [u64; 64]
     )
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, i <= count
+        terminates by count - i
     {
         transition i < count {
             true -> {
@@ -1390,8 +1339,8 @@ public machine compute_block_order(
         in_w: @mutable [u64; 128],
         counts: @mutable [u64; 3]
     ) -> bool
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, src <= count
+        terminates by count - src
     {
         transition src < count {
             true -> {
@@ -1448,9 +1397,7 @@ public machine compute_block_order(
         s: u64,
         d: u64,
         w: u64
-    )
-        terminates?
-    {
+    ) {
         let ic: u64 = counts[2u64];
         transition ic < MAX_LAYOUT_EDGES {
             true -> {
@@ -1483,7 +1430,6 @@ public machine compute_block_order(
         counts: @mutable [u64; 3]
     ) -> bool
         requires count <= MAX_LAYOUT_BLOCKS, src < count
-        terminates?
     {
         transition b.term_kind {
             1u8 -> {
@@ -1534,7 +1480,6 @@ public machine compute_block_order(
         preceding: @[u64; 64]
     ) -> bool
         requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
     {
         mutable visited: [u8; 64];
         let ok_walk: bool = walk_roots(count, 0u64, following, preceding, @mutable visited);
@@ -1548,8 +1493,8 @@ public machine compute_block_order(
         preceding: @[u64; 64],
         visited: @mutable [u8; 64]
     ) -> bool
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, root <= count
+        terminates by count - root
     {
         transition root < count {
             true -> {
@@ -1573,8 +1518,8 @@ public machine compute_block_order(
         following: @[u64; 64],
         visited: @mutable [u8; 64]
     ) -> bool
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, steps <= MAX_LAYOUT_BLOCKS
+        terminates by MAX_LAYOUT_BLOCKS - steps
     {
         transition cur < count {
             true -> {
@@ -1595,8 +1540,8 @@ public machine compute_block_order(
         i: u64,
         visited: @[u8; 64]
     ) -> bool
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, i <= count
+        terminates by count - i
     {
         transition i < count {
             true ->
@@ -1628,7 +1573,6 @@ public machine compute_block_order(
         out: @mutable BlockLayoutPlan
     ) -> bool
         requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
     {
         let cc: u64 = match cond_cnt <= MAX_LAYOUT_BLOCKS {
             true -> cond_cnt,
@@ -1722,8 +1666,8 @@ public machine compute_block_order(
         preceding: @mutable [u64; 64],
         out: @mutable BlockLayoutPlan
     )
-        requires count <= MAX_LAYOUT_BLOCKS, cc <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, cc <= MAX_LAYOUT_BLOCKS, iter <= cc
+        terminates by cc - iter
     {
         transition iter < cc {
             true -> {
@@ -1762,8 +1706,8 @@ public machine compute_block_order(
         cond_fall: @[u64; 64],
         flip_used: @[u8; 64]
     ) -> u64
-        requires count <= MAX_LAYOUT_BLOCKS, cc <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, cc <= MAX_LAYOUT_BLOCKS, i <= cc
+        terminates by cc - i
     {
         transition i < cc {
             true -> {
@@ -1835,7 +1779,6 @@ public machine compute_block_order(
         flip_used: @[u8; 64]
     ) -> u64
         requires count <= MAX_LAYOUT_BLOCKS, cc <= MAX_LAYOUT_BLOCKS, i < cc, src < count, taken < count, fall < count
-        terminates?
     {
         let wt: u64 = weights_edge_weight(weights, src, taken);
         let wf: u64 = weights_edge_weight(weights, src, fall);
@@ -1864,7 +1807,6 @@ public machine compute_block_order(
         out: @mutable BlockLayoutPlan
     )
         requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
     {
         transition src < count && taken < count && fall < count {
             true -> {
@@ -1897,8 +1839,8 @@ public machine compute_block_order(
         following: @mutable [u64; 64],
         preceding: @mutable [u64; 64]
     )
-        requires count <= MAX_LAYOUT_BLOCKS, jc <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, jc <= MAX_LAYOUT_BLOCKS, iter <= jc
+        terminates by jc - iter
     {
         transition iter < jc {
             true -> {
@@ -1933,8 +1875,8 @@ public machine compute_block_order(
         jmp_dst: @[u64; 64],
         jmp_used: @[u8; 64]
     ) -> u64
-        requires count <= MAX_LAYOUT_BLOCKS, jc <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, jc <= MAX_LAYOUT_BLOCKS, i <= jc
+        terminates by jc - i
     {
         transition i < jc {
             true -> {
@@ -1970,7 +1912,6 @@ public machine compute_block_order(
         preceding: @mutable [u64; 64]
     )
         requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
     {
         transition src < count && dst < count {
             true -> {
@@ -1999,8 +1940,8 @@ public machine compute_block_order(
         cold_heads: @mutable [u64; 64],
         head_cnts: @mutable [u64; 2]
     )
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, root <= MAX_LAYOUT_BLOCKS
+        terminates by MAX_LAYOUT_BLOCKS - root
     {
         transition root < count {
             true -> {
@@ -2021,7 +1962,6 @@ public machine compute_block_order(
         head_cnts: @mutable [u64; 2]
     )
         requires root < MAX_LAYOUT_BLOCKS
-        terminates?
     {
         transition preceding[root] == NO_BLOCK {
             true -> {
@@ -2064,7 +2004,7 @@ public machine compute_block_order(
         out: @mutable BlockLayoutPlan
     ) -> u64
         requires count <= MAX_LAYOUT_BLOCKS, pos <= MAX_LAYOUT_BLOCKS
-        terminates?
+        terminates by MAX_LAYOUT_BLOCKS - pos
     {
         transition cur < count && pos < MAX_LAYOUT_BLOCKS && placed[cur] == 0u8 {
             true -> {
@@ -2092,8 +2032,8 @@ public machine compute_block_order(
         placed: @mutable [u8; 64],
         out: @mutable BlockLayoutPlan
     ) -> u64
-        requires count <= MAX_LAYOUT_BLOCKS, warm_cnt <= MAX_LAYOUT_BLOCKS, ic <= MAX_LAYOUT_EDGES, pos <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, warm_cnt <= MAX_LAYOUT_BLOCKS, ic <= MAX_LAYOUT_EDGES, iter <= warm_cnt, pos <= MAX_LAYOUT_BLOCKS
+        terminates by warm_cnt - iter
     {
         transition iter < warm_cnt {
             true -> {
@@ -2170,8 +2110,8 @@ public machine compute_block_order(
         in_w: @[u64; 128],
         placed: @[u8; 64]
     ) -> u64
-        requires count <= MAX_LAYOUT_BLOCKS, warm_cnt <= MAX_LAYOUT_BLOCKS, ic <= MAX_LAYOUT_EDGES
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, warm_cnt <= MAX_LAYOUT_BLOCKS, ic <= MAX_LAYOUT_EDGES, i <= warm_cnt
+        terminates by warm_cnt - i
     {
         transition i < warm_cnt {
             true -> {
@@ -2263,8 +2203,8 @@ public machine compute_block_order(
         in_w: @[u64; 128],
         placed: @[u8; 64]
     ) -> u64
-        requires ic <= MAX_LAYOUT_EDGES
-        terminates?
+        requires ic <= MAX_LAYOUT_EDGES, i <= ic
+        terminates by ic - i
     {
         transition i < ic {
             true -> {
@@ -2290,8 +2230,8 @@ public machine compute_block_order(
         in_w: @[u64; 128],
         placed: @[u8; 64]
     ) -> u64
-        requires ic <= MAX_LAYOUT_EDGES
-        terminates?
+        requires ic <= MAX_LAYOUT_EDGES, i <= ic
+        terminates by ic - i
     {
         transition i < ic {
             true -> {
@@ -2316,8 +2256,8 @@ public machine compute_block_order(
         placed: @mutable [u8; 64],
         out: @mutable BlockLayoutPlan
     ) -> u64
-        requires count <= MAX_LAYOUT_BLOCKS, cold_cnt <= MAX_LAYOUT_BLOCKS, pos <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, cold_cnt <= MAX_LAYOUT_BLOCKS, i <= cold_cnt, pos <= MAX_LAYOUT_BLOCKS
+        terminates by cold_cnt - i
     {
         transition i < cold_cnt {
             true -> {
@@ -2338,8 +2278,8 @@ public machine compute_block_order(
         pos: u64,
         out: @mutable BlockLayoutPlan
     )
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, pos <= count
+        terminates by count - pos
     {
         transition pos < count {
             true -> {
@@ -2370,9 +2310,7 @@ public machine plan_function_layout(
     profile: @PgoEdgeTable,
     weights: @mutable FunctionBranchWeights,
     plan: @mutable BlockLayoutPlan
-) -> bool
-    terminates?
-{
+) -> bool {
     analyze_branch_weights(cfg, profile, weights) && compute_block_order(cfg, weights, plan)
 }
 
@@ -2382,9 +2320,7 @@ public machine apply_layout_to_cfg(
     cfg: @CfgFunction,
     plan: @BlockLayoutPlan,
     out: @mutable CfgFunction
-) -> bool
-    terminates?
-{
+) -> bool {
     let count: u64 = cfg.block_count;
     transition count <= MAX_LAYOUT_BLOCKS && plan.block_count == count {
         true -> {
@@ -2402,8 +2338,8 @@ public machine apply_layout_to_cfg(
         pos: u64,
         out: @mutable CfgFunction
     ) -> bool
-        requires count <= MAX_LAYOUT_BLOCKS
-        terminates?
+        requires count <= MAX_LAYOUT_BLOCKS, pos <= count
+        terminates by count - pos
     {
         transition pos < count {
             true -> {
