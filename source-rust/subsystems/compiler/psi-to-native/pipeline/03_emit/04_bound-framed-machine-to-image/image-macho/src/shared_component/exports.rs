@@ -1,10 +1,40 @@
 use crate::dyld_linking::write_uleb128;
 use diagnostics::Diagnostic;
 
-#[derive(Default)]
+const NO_EDGE: u32 = u32::MAX;
+
+#[derive(Clone, Copy)]
 struct Node {
     address: Option<u64>,
-    children: Vec<(u8, usize)>,
+    first_edge: u32,
+    child_count: u16,
+    edge_start: u32,
+}
+
+impl Node {
+    fn empty() -> Self {
+        Self {
+            address: None,
+            first_edge: NO_EDGE,
+            child_count: 0,
+            edge_start: 0,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct RawEdge {
+    byte: u8,
+    child: u32,
+    next_edge: u32,
+}
+
+#[derive(Clone, Copy)]
+struct ValidateFrame {
+    offset: usize,
+    edge_start: usize,
+    edge_end: usize,
+    parent_prefix_len: usize,
 }
 
 fn invalid(reason: &str) -> Diagnostic {
@@ -18,37 +48,71 @@ fn uleb128_len(value: u64) -> usize {
 
 pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
     let mut nodes = Vec::with_capacity(exports.len().saturating_add(1));
-    nodes.push(Node::default());
+    let mut raw_edges: Vec<RawEdge> = Vec::with_capacity(exports.len());
+    nodes.push(Node::empty());
     for &(name, address) in exports {
         if name.is_empty() || name.contains(&0) {
             return Err(invalid(
                 "export name is absent or outside the supported byte extent",
             ));
         }
-        let mut node = 0;
+        let mut node_index = 0usize;
         for &byte in name {
-            let next = if let Some((_, index)) =
-                nodes[node].children.iter().find(|(edge, _)| *edge == byte)
-            {
-                *index
+            let mut edge_cursor = nodes[node_index].first_edge;
+            let mut found_child = None;
+            while edge_cursor != NO_EDGE {
+                let edge = raw_edges[edge_cursor as usize];
+                if edge.byte == byte {
+                    found_child = Some(edge.child as usize);
+                    break;
+                }
+                edge_cursor = edge.next_edge;
+            }
+            let next = if let Some(child_index) = found_child {
+                child_index
             } else {
-                let index = nodes.len();
-                nodes.push(Node::default());
-                nodes[node].children.push((byte, index));
-                index
+                let child_index = nodes.len();
+                let child_u32 = u32::try_from(child_index)
+                    .map_err(|_| invalid("export trie node count overflows"))?;
+                let edge_index = u32::try_from(raw_edges.len())
+                    .map_err(|_| invalid("export trie edge count overflows"))?;
+                nodes.push(Node::empty());
+                let previous_first = nodes[node_index].first_edge;
+                raw_edges.push(RawEdge {
+                    byte,
+                    child: child_u32,
+                    next_edge: previous_first,
+                });
+                nodes[node_index].first_edge = edge_index;
+                nodes[node_index].child_count = nodes[node_index]
+                    .child_count
+                    .checked_add(1)
+                    .ok_or_else(|| invalid("node child count overflows"))?;
+                child_index
             };
-            node = next;
+            node_index = next;
         }
-        if nodes[node].address.replace(address).is_some() {
+        if nodes[node_index].address.replace(address).is_some() {
             return Err(invalid("duplicate exported name"));
         }
     }
+
+    let mut sorted_edges: Vec<(u8, u32)> = Vec::with_capacity(raw_edges.len());
     for node in &mut nodes {
-        if node.children.len() > usize::from(u8::MAX) {
+        if usize::from(node.child_count) > usize::from(u8::MAX) {
             return Err(invalid("node child count overflows"));
         }
-        if !node.children.is_sorted_by_key(|(byte, _)| *byte) {
-            node.children.sort_unstable_by_key(|(byte, _)| *byte);
+        let start = sorted_edges.len();
+        node.edge_start = start as u32;
+        let mut edge_cursor = node.first_edge;
+        while edge_cursor != NO_EDGE {
+            let edge = raw_edges[edge_cursor as usize];
+            sorted_edges.push((edge.byte, edge.child));
+            edge_cursor = edge.next_edge;
+        }
+        let end = sorted_edges.len();
+        if !sorted_edges[start..end].is_sorted_by_key(|(byte, _)| *byte) {
+            sorted_edges[start..end].sort_unstable_by_key(|(byte, _)| *byte);
         }
     }
 
@@ -62,8 +126,10 @@ pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
             *slot = cursor;
             let terminal_len = node.address.map_or(0, |addr| 1 + uleb128_len(addr));
             cursor += uleb128_len(terminal_len as u64) + terminal_len + 1;
-            for &(_, child) in &node.children {
-                cursor += 2 + uleb128_len(offsets[child] as u64);
+            let start = node.edge_start as usize;
+            let end = start + usize::from(node.child_count);
+            for &(_, child) in &sorted_edges[start..end] {
+                cursor += 2 + uleb128_len(offsets[child as usize] as u64);
             }
         }
         if next == offsets {
@@ -89,11 +155,13 @@ pub(super) fn encode(exports: &[(&[u8], u64)]) -> Result<Vec<u8>, Diagnostic> {
         } else {
             bytes.push(0);
         }
-        bytes.push(node.children.len() as u8);
-        for &(edge, child) in &node.children {
+        bytes.push(node.child_count as u8);
+        let start = node.edge_start as usize;
+        let end = start + usize::from(node.child_count);
+        for &(edge, child) in &sorted_edges[start..end] {
             bytes.push(edge);
             bytes.push(0);
-            write_uleb128(&mut bytes, offsets[child] as u64);
+            write_uleb128(&mut bytes, offsets[child as usize] as u64);
         }
     }
     debug_assert_eq!(bytes.len(), total_bytes);
@@ -131,10 +199,17 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
     } else {
         Vec::new()
     };
-    let mut pending = vec![(0usize, Vec::<u8>::new())];
+    let mut pending = vec![ValidateFrame {
+        offset: 0,
+        edge_start: 0,
+        edge_end: 0,
+        parent_prefix_len: 0,
+    }];
+    let mut prefix: Vec<u8> = Vec::new();
     let mut extents = Vec::new();
     let mut actual = Vec::with_capacity(expected.len());
-    while let Some((offset, prefix)) = pending.pop() {
+    while let Some(frame) = pending.pop() {
+        let offset = frame.offset;
         if offset >= bytes.len() {
             return Err(invalid("child lies outside trie"));
         }
@@ -148,6 +223,9 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
             return Err(invalid("cycle or multiply-owned node"));
         }
         *word |= bit;
+        prefix.truncate(frame.parent_prefix_len);
+        prefix.extend_from_slice(&bytes[frame.edge_start..frame.edge_end]);
+        let current_prefix_len = prefix.len();
         let mut cursor = offset;
         let terminal_size = usize::try_from(unsigned(bytes, &mut cursor)?)
             .map_err(|_| invalid("terminal extent overflows"))?;
@@ -190,16 +268,19 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
                 return Err(invalid("absent or ambiguous edge"));
             }
             first_bytes[first >> 6] |= first_bit;
-            let mut name = Vec::with_capacity(prefix.len() + (cursor - start));
-            name.extend_from_slice(&prefix);
-            name.extend_from_slice(&bytes[start..cursor]);
-            if name.len() > bytes.len() {
+            let edge_end = cursor;
+            if current_prefix_len + (edge_end - start) > bytes.len() {
                 return Err(invalid("expanded name exceeds its byte extent"));
             }
             cursor += 1;
             let child = usize::try_from(unsigned(bytes, &mut cursor)?)
                 .map_err(|_| invalid("child offset overflows"))?;
-            pending.push((child, name));
+            pending.push(ValidateFrame {
+                offset: child,
+                edge_start: start,
+                edge_end,
+                parent_prefix_len: current_prefix_len,
+            });
         }
         extents.push((offset, cursor));
     }
@@ -219,12 +300,17 @@ pub(super) fn validate(bytes: &[u8], expected: &[(&[u8], u64)]) -> Result<(), Di
     if !actual.is_sorted() {
         actual.sort_unstable();
     }
-    let mut expected_sorted: Vec<(&[u8], u64)> = expected.to_vec();
-    if !expected_sorted.is_sorted() {
-        expected_sorted.sort_unstable();
-    }
+    let expected_owned: Vec<(&[u8], u64)>;
+    let expected_sorted: &[(&[u8], u64)] = if expected.is_sorted() {
+        expected
+    } else {
+        let mut copy = expected.to_vec();
+        copy.sort_unstable();
+        expected_owned = copy;
+        &expected_owned
+    };
     let matches = actual.len() == expected_sorted.len()
-        && actual.iter().zip(&expected_sorted).all(
+        && actual.iter().zip(expected_sorted).all(
             |((act_name, act_addr), &(exp_name, exp_addr))| {
                 act_name.as_slice() == exp_name && *act_addr == exp_addr
             },

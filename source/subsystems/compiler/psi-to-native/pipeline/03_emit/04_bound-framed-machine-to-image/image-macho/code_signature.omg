@@ -291,7 +291,6 @@ public machine write_ad_hoc_code_signature(
 ) -> u64
     requires code_bytes.length <= MAX_CODE_LIMIT && identifier.length <= MAX_IDENT_LEN
     ensures result <= out.length
-    terminates?
 {
     let layout: CodeSignatureLayout = code_signature_layout(code_bytes.length, identifier.length, isa);
     match layout.blob_length <= out.length && layout.blob_length >= 256u64 && layout.blob_length <= 67108864u64 && layout.page_size >= 4096u64
@@ -436,7 +435,6 @@ public machine parse_code_signature_identifier(
     bytes: @[u8]
 ) -> IdentifierSpanResult
     reaches none
-    terminates?
 {
     match bytes.length < 32u64 {
         true -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },

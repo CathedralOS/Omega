@@ -160,7 +160,6 @@ public machine encode_export_trie(
 ) -> ExportEncodeResult
     ensures result.bytes_written <= out.length
     reaches none
-    terminates?
 {
     scratch.nodes[0] = TrieNode {
         has_address: false,
@@ -511,22 +510,22 @@ public machine encode_export_trie(
     machine emit_edges(
         scratch: @ExportTrieScratch,
         count: u64,
-        idx: u64,
+        edge_index: u64,
         out: @mutable [u8],
         pos: u64
     ) -> u64
-        requires count <= 128u64 && idx <= count && pos <= out.length
+        requires count <= 128u64 && edge_index <= count && pos <= out.length
         ensures result <= out.length
         reaches none
-        terminates?
+        terminates by count - edge_index
     {
-        transition idx < count {
+        transition edge_index < count {
             false -> pos,
             true ->
                 match out.length >= 2u64 && pos <= out.length - 2u64 {
                     false -> out.length,
                     true -> {
-                        let e: TrieEdge = scratch.sorted_edges[idx];
+                        let e: TrieEdge = scratch.sorted_edges[edge_index];
                         out[pos] = e.byte;
                         out[pos + 1u64] = 0u8;
                         let child_off: u64 = match e.child < 128u64 {
@@ -534,7 +533,7 @@ public machine encode_export_trie(
                             false -> 0u64
                         };
                         let next_pos: u64 = |mreb|::write_uleb128(out, pos + 2u64, child_off);
-                        emit_edges(scratch, count, idx + 1u64, out, next_pos)
+                        emit_edges(scratch, count, edge_index + 1u64, out, next_pos)
                     }
                 }
         }
@@ -543,19 +542,19 @@ public machine encode_export_trie(
     machine emit_all(
         scratch: @mutable ExportTrieScratch,
         node_count: u64,
-        idx: u64,
+        node_index: u64,
         out: @mutable [u8],
         pos: u64
     ) -> u64
-        requires node_count <= 128u64 && idx <= node_count && pos <= out.length
+        requires node_count <= 128u64 && node_index <= node_count && pos <= out.length
         ensures result <= out.length
         reaches none
-        terminates?
+        terminates by node_count - node_index
     {
-        transition idx < node_count {
+        transition node_index < node_count {
             false -> pos,
             true -> {
-                let node: TrieNode = scratch.nodes[idx];
+                let node: TrieNode = scratch.nodes[node_index];
                 let after_term: u64 = match node.has_address {
                     false -> |mreb|::write_uleb128(out, pos, 0u64),
                     true -> {
@@ -571,7 +570,7 @@ public machine encode_export_trie(
                     true -> {
                         out[after_term] = sorted_count as u8;
                         let after_edges: u64 = emit_edges(scratch, sorted_count, 0u64, out, after_term + 1u64);
-                        emit_all(scratch, node_count, idx + 1u64, out, after_edges)
+                        emit_all(scratch, node_count, node_index + 1u64, out, after_edges)
                     }
                 }
             }
@@ -620,7 +619,6 @@ public machine validate_export_trie_structure(
     scratch: @mutable ExportValidateScratch
 ) -> ExportValidateResult
     reaches none
-    terminates?
 {
     match bytes.length == 0u64 {
         true -> ExportValidateResult { status: EXPORT_ERR_MISSING_ROOT, terminal_count: 0u64 },
@@ -635,7 +633,11 @@ public machine validate_export_trie_structure(
                     match w.status != EXPORT_OK {
                         true -> ExportValidateResult { status: w.status, terminal_count: 0u64 },
                         false -> {
-                            sort_extents(@mutable scratch.extents[..], w.extent_count, 1u64);
+                            match w.extent_count > 1u64 {
+                                true -> sort_extents(@mutable scratch.extents[..], w.extent_count, 1u64),
+                                false -> {
+                                }
+                            };
                             match check_coverage(@scratch.extents[..], w.extent_count, 0u64, 0u64) == bytes.length {
                                 true -> ExportValidateResult { status: EXPORT_OK, terminal_count: w.terminals },
                                 false -> ExportValidateResult { status: EXPORT_ERR_BAD_COVERAGE, terminal_count: 0u64 }
@@ -891,16 +893,16 @@ public machine validate_export_trie_structure(
     machine sort_extents(
         arr: @mutable [TrieExtent],
         count: u64,
-        i: u64
+        extent_index: u64
     )
-        requires count <= arr.length && i >= 1u64
+        requires count <= arr.length && extent_index >= 1u64 && extent_index <= count
         reaches none
-        terminates?
+        terminates by count - extent_index
     {
-        transition i < count {
+        transition extent_index < count {
             true -> {
-                sift(arr, i);
-                sort_extents(arr, count, i + 1u64)
+                sift(arr, extent_index);
+                sort_extents(arr, count, extent_index + 1u64)
             },
             _ -> {
             }

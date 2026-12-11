@@ -370,7 +370,6 @@ public machine emit_macho_executable_image(
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= 4096u64
     ensures result.bytes_written <= out.length
-    terminates?
 {
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
     let inp: |mplan|::MachOPlanInputs = |mplan|::MachOPlanInputs {

@@ -169,7 +169,6 @@ public machine encode_macho_bind_info(
 ) -> BindEncodeResult
     ensures result.bytes_written <= out.length
     reaches none
-    terminates?
 {
     match data_segment > 0xfu8 {
         true -> BindEncodeResult { status: IMPORT_ERR_BAD_SEGMENT, bytes_written: 0u64 },
@@ -218,19 +217,19 @@ public machine encode_macho_bind_info(
         pool: @[u8],
         thunks: @[MachoImportThunkSpec],
         seg: u8,
-        idx: u64,
+        thunk_index: u64,
         out: @mutable [u8],
         pos: u64
     ) -> BindEncodeResult
-        requires seg <= 0xfu8 && idx <= thunks.length && pos <= out.length
+        requires seg <= 0xfu8 && thunk_index <= thunks.length && pos <= out.length
         ensures result.bytes_written <= out.length
         reaches none
-        terminates?
+        terminates by thunks.length - thunk_index
     {
-        transition idx < thunks.length {
+        transition thunk_index < thunks.length {
             false -> BindEncodeResult { status: IMPORT_OK, bytes_written: pos },
             true -> {
-                let t: MachoImportThunkSpec = thunks[idx];
+                let t: MachoImportThunkSpec = thunks[thunk_index];
                 match t.dylib_ordinal == 0u8 || t.dylib_ordinal > 0xfu8 {
                     true -> BindEncodeResult { status: IMPORT_ERR_BAD_ORDINAL, bytes_written: 0u64 },
                     false ->
@@ -253,7 +252,7 @@ public machine encode_macho_bind_info(
                                             false -> BindEncodeResult { status: IMPORT_ERR_BUFFER_TOO_SMALL, bytes_written: 0u64 },
                                             true -> {
                                                 out[after_off] = 0x90u8;
-                                                emit_all(pool, thunks, seg, idx + 1u64, out, after_off + 1u64)
+                                                emit_all(pool, thunks, seg, thunk_index + 1u64, out, after_off + 1u64)
                                             }
                                         }
                                     }

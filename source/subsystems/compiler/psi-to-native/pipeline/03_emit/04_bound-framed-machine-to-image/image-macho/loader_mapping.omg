@@ -345,7 +345,6 @@ public machine validate_macho_executable_mapping(
     isa: u8
 ) -> u8
     reaches none
-    terminates?
 {
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
     match bytes.length < 32u64 {
@@ -414,14 +413,14 @@ public machine validate_macho_executable_mapping(
                             true -> fail_state(),
                             false -> {
                                 let next_cur: u64 = cursor + sz;
-                                match cmd {
-                                    0x19u32 -> handle_segment(bytes, cmd_count, idx, cursor, sz, next_cur, cmds_end, page_size, st),
+                                let next_st: ScanState = match cmd {
+                                    0x19u32 -> handle_segment(bytes, cursor, sz, page_size, st),
                                     0xcu32 ->
                                         match sz < 32u64 || bytes.length < 24u64 || cursor > bytes.length - 24u64 || read_le_u32(bytes, cursor + 8u64) != 24u32
                                                 || !contains_nul(bytes, cursor + 24u64, next_cur) || st.dylib_count >= 1024u64 {
                                             true -> fail_state(),
-                                            false -> {
-                                                let next_st: ScanState = ScanState {
+                                            false ->
+                                                ScanState {
                                                     ok: true,
                                                     pagezero: st.pagezero,
                                                     text: st.text,
@@ -431,11 +430,13 @@ public machine validate_macho_executable_mapping(
                                                     dylib_count: st.dylib_count + 1u64,
                                                     has_entry: st.has_entry,
                                                     entry_file_offset: st.entry_file_offset
-                                                };
-                                                scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, page_size, next_st)
-                                            }
+                                                }
                                         },
-                                    _ -> handle_singleton(bytes, cmd_count, idx, cmd, cursor, sz, next_cur, cmds_end, page_size, st)
+                                    _ -> handle_singleton(bytes, cmd, cursor, sz, st)
+                                };
+                                match !next_st.ok {
+                                    true -> next_st,
+                                    false -> scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, page_size, next_st)
                                 }
                             }
                         }
@@ -445,26 +446,18 @@ public machine validate_macho_executable_mapping(
 
         machine handle_segment(
             bytes: @[u8],
-            cmd_count: u64,
-            idx: u64,
             cursor: u64,
             sz: u64,
-            next_cur: u64,
-            cmds_end: u64,
             page_size: u64,
             st: ScanState
         ) -> ScanState
-            requires idx < cmd_count
-                && sz >= 8u64
+            requires sz >= 8u64
                 && sz <= bytes.length
                 && cursor <= bytes.length - sz
                 && bytes.length >= 8u64
                 && cursor <= bytes.length - 8u64
-                && next_cur <= cmds_end
-                && cmds_end <= bytes.length
                 && page_size >= 1u64
             reaches none
-            terminates?
         {
             let name_off: u64 = cursor + 8u64;
             let is_pz: bool = bytes_eq_at(bytes, name_off, "__PAGEZERO\0\0\0\0\0\0", 0u64, 16u64);
@@ -477,25 +470,17 @@ public machine validate_macho_executable_mapping(
                     match !seg.present || st.pagezero.present {
                         true -> fail_state(),
                         false ->
-                            scan_cmds(
-                                bytes,
-                                cmd_count,
-                                idx + 1u64,
-                                next_cur,
-                                cmds_end,
-                                page_size,
-                                ScanState {
-                                    ok: true,
-                                    pagezero: seg,
-                                    text: st.text,
-                                    data_seg: st.data_seg,
-                                    linkedit: st.linkedit,
-                                    singletons: st.singletons,
-                                    dylib_count: st.dylib_count,
-                                    has_entry: st.has_entry,
-                                    entry_file_offset: st.entry_file_offset
-                                }
-                            )
+                            ScanState {
+                                ok: true,
+                                pagezero: seg,
+                                text: st.text,
+                                data_seg: st.data_seg,
+                                linkedit: st.linkedit,
+                                singletons: st.singletons,
+                                dylib_count: st.dylib_count,
+                                has_entry: st.has_entry,
+                                entry_file_offset: st.entry_file_offset
+                            }
                     }
                 },
                 false ->
@@ -505,25 +490,17 @@ public machine validate_macho_executable_mapping(
                             match !seg.present || st.text.present {
                                 true -> fail_state(),
                                 false ->
-                                    scan_cmds(
-                                        bytes,
-                                        cmd_count,
-                                        idx + 1u64,
-                                        next_cur,
-                                        cmds_end,
-                                        page_size,
-                                        ScanState {
-                                            ok: true,
-                                            pagezero: st.pagezero,
-                                            text: seg,
-                                            data_seg: st.data_seg,
-                                            linkedit: st.linkedit,
-                                            singletons: st.singletons,
-                                            dylib_count: st.dylib_count,
-                                            has_entry: st.has_entry,
-                                            entry_file_offset: st.entry_file_offset
-                                        }
-                                    )
+                                    ScanState {
+                                        ok: true,
+                                        pagezero: st.pagezero,
+                                        text: seg,
+                                        data_seg: st.data_seg,
+                                        linkedit: st.linkedit,
+                                        singletons: st.singletons,
+                                        dylib_count: st.dylib_count,
+                                        has_entry: st.has_entry,
+                                        entry_file_offset: st.entry_file_offset
+                                    }
                             }
                         },
                         false ->
@@ -533,25 +510,17 @@ public machine validate_macho_executable_mapping(
                                     match !seg.present || st.data_seg.present {
                                         true -> fail_state(),
                                         false ->
-                                            scan_cmds(
-                                                bytes,
-                                                cmd_count,
-                                                idx + 1u64,
-                                                next_cur,
-                                                cmds_end,
-                                                page_size,
-                                                ScanState {
-                                                    ok: true,
-                                                    pagezero: st.pagezero,
-                                                    text: st.text,
-                                                    data_seg: seg,
-                                                    linkedit: st.linkedit,
-                                                    singletons: st.singletons,
-                                                    dylib_count: st.dylib_count,
-                                                    has_entry: st.has_entry,
-                                                    entry_file_offset: st.entry_file_offset
-                                                }
-                                            )
+                                            ScanState {
+                                                ok: true,
+                                                pagezero: st.pagezero,
+                                                text: st.text,
+                                                data_seg: seg,
+                                                linkedit: st.linkedit,
+                                                singletons: st.singletons,
+                                                dylib_count: st.dylib_count,
+                                                has_entry: st.has_entry,
+                                                entry_file_offset: st.entry_file_offset
+                                            }
                                     }
                                 },
                                 false ->
@@ -561,25 +530,17 @@ public machine validate_macho_executable_mapping(
                                             match !seg.present || st.linkedit.present {
                                                 true -> fail_state(),
                                                 false ->
-                                                    scan_cmds(
-                                                        bytes,
-                                                        cmd_count,
-                                                        idx + 1u64,
-                                                        next_cur,
-                                                        cmds_end,
-                                                        page_size,
-                                                        ScanState {
-                                                            ok: true,
-                                                            pagezero: st.pagezero,
-                                                            text: st.text,
-                                                            data_seg: st.data_seg,
-                                                            linkedit: seg,
-                                                            singletons: st.singletons,
-                                                            dylib_count: st.dylib_count,
-                                                            has_entry: st.has_entry,
-                                                            entry_file_offset: st.entry_file_offset
-                                                        }
-                                                    )
+                                                    ScanState {
+                                                        ok: true,
+                                                        pagezero: st.pagezero,
+                                                        text: st.text,
+                                                        data_seg: st.data_seg,
+                                                        linkedit: seg,
+                                                        singletons: st.singletons,
+                                                        dylib_count: st.dylib_count,
+                                                        has_entry: st.has_entry,
+                                                        entry_file_offset: st.entry_file_offset
+                                                    }
                                             }
                                         },
                                         false -> fail_state()
@@ -591,24 +552,13 @@ public machine validate_macho_executable_mapping(
 
         machine handle_singleton(
             bytes: @[u8],
-            cmd_count: u64,
-            idx: u64,
             cmd: u32,
             cursor: u64,
             sz: u64,
-            next_cur: u64,
-            cmds_end: u64,
-            page_size: u64,
             st: ScanState
         ) -> ScanState
-            requires idx < cmd_count
-                && sz <= bytes.length
-                && cursor <= bytes.length - sz
-                && next_cur <= cmds_end
-                && cmds_end <= bytes.length
-                && page_size >= 1u64
+            requires sz <= bytes.length && cursor <= bytes.length - sz
             reaches none
-            terminates?
         {
             let mask: u32 = match cmd {
                 0xeu32 -> 1u32,
@@ -686,7 +636,7 @@ public machine validate_macho_executable_mapping(
                                 true -> read_le_u64(bytes, cursor + 8u64),
                                 false -> st.entry_file_offset
                             };
-                            let next_st: ScanState = ScanState {
+                            ScanState {
                                 ok: true,
                                 pagezero: st.pagezero,
                                 text: st.text,
@@ -696,8 +646,7 @@ public machine validate_macho_executable_mapping(
                                 dylib_count: st.dylib_count,
                                 has_entry: st.has_entry || cmd == 0x80000028u32,
                                 entry_file_offset: new_entry
-                            };
-                            scan_cmds(bytes, cmd_count, idx + 1u64, next_cur, cmds_end, page_size, next_st)
+                            }
                         }
                     }
                 }

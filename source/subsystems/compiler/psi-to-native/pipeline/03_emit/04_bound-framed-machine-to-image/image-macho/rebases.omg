@@ -61,7 +61,6 @@ public machine write_uleb128(
     requires pos <= out.length
     ensures result <= out.length
     reaches none
-    terminates?
 {
     loop (out, pos, value, 10u64)
 
@@ -108,7 +107,6 @@ public machine build_macho_rebase_info(
 ) -> MachoRebaseResult
     ensures result.site_count <= sites_out.length && result.byte_len <= bytes_out.length
     reaches none
-    terminates?
 {
     match data_segment > 0xfu8 {
         true -> MachoRebaseResult {
@@ -286,27 +284,27 @@ public machine build_macho_rebase_info(
         sites: @[MachoRebaseSite],
         seg: u8,
         out: @mutable [u8],
-        idx: u64,
+        site_index: u64,
         pos: u64
     ) -> u64
-        requires idx <= sites.length && pos <= out.length
+        requires site_index <= sites.length && pos <= out.length
         ensures result <= out.length
         reaches none
-        terminates?
+        terminates by sites.length - site_index
     {
-        transition idx < sites.length {
+        transition site_index < sites.length {
             false -> pos,
             true ->
                 match out.length >= 3u64 && pos <= out.length - 3u64 {
                     false -> out.length,
                     true -> {
                         out[pos] = REBASE_OPCODE_SET_SEGMENT_AND_OFFSET_ULEB | seg;
-                        let p1: u64 = write_uleb128(out, pos + 1u64, sites[idx].offset);
+                        let p1: u64 = write_uleb128(out, pos + 1u64, sites[site_index].offset);
                         match p1 < out.length {
                             false -> out.length,
                             true -> {
                                 out[p1] = REBASE_OPCODE_DO_REBASE_IMM_TIMES | 1u8;
-                                emit_sites(sites, seg, out, idx + 1u64, p1 + 1u64)
+                                emit_sites(sites, seg, out, site_index + 1u64, p1 + 1u64)
                             }
                         }
                     }
