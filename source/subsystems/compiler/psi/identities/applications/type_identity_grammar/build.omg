@@ -1,0 +1,8 @@
+use type_identity_grammar_test.omg as tigtest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_application_identity_type_identity_grammar" };
+    _ = builder.tests.group::<|tigtest|::TypeIdentityGrammarTests::run>();
+}

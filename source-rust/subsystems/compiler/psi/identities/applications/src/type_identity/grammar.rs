@@ -120,8 +120,12 @@ pub(super) fn declared_region(
     visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
     owner_start: usize,
 ) -> Result {
-    if reader.peek::<RegionForm>() != Some(RegionForm::Region) {
-        return Err(region_operand(reader));
+    match reader.peek::<RegionForm>() {
+        Some(RegionForm::Region) => {}
+        Some(RegionForm::Elided | RegionForm::Unresolved) => {
+            return Err(unadmitted(Unadmitted::ApplicationScope));
+        }
+        None => return Err(Error::MalformedIdentity),
     }
     let start = reader.position();
     reader.production::<RegionForm>()?;
@@ -242,15 +246,6 @@ pub(super) fn region(
     }
 }
 
-fn region_operand(reader: &Reader<'_>) -> Error {
-    match reader.peek::<RegionForm>() {
-        Some(RegionForm::Region | RegionForm::Elided | RegionForm::Unresolved) => {
-            unadmitted(Unadmitted::ApplicationScope)
-        }
-        None => Error::MalformedIdentity,
-    }
-}
-
 pub(super) fn name_atom(
     reader: &mut Reader<'_>,
     tag: impl Spelled,
@@ -301,6 +296,9 @@ fn project_name(
     project: bool,
 ) -> Result<Option<String>> {
     scoped(visitor, |visitor| {
+        if !name.as_bytes().contains(&b'(') {
+            return visitor.embedded_name(name).map(|()| None);
+        }
         let mut reader = Reader::new(name);
         reader.callable_regions = callable_regions;
         reader.project_owners(project);
@@ -424,7 +422,7 @@ fn owner(
     }
 }
 
-fn constraint(
+pub(super) fn constraint(
     reader: &mut Reader<'_>,
     visitor: &mut dyn TypeIdentityPackageOwnerVisitor,
 ) -> Result {
@@ -445,9 +443,9 @@ fn declared_domain(
 ) -> Result {
     let start = reader.position();
     let name = reader.atom(Label::Name, visitor)?;
-    let mut nested = Reader::new(&name);
-    nested.project_owners(reader.projects_owners());
-    let projected =
+    let projected = if name.as_bytes().contains(&b'(') {
+        let mut nested = Reader::new(&name);
+        nested.project_owners(reader.projects_owners());
         if nested.peek_compound::<ConstraintForm>() == Some(ConstraintForm::DeclaredDomain) {
             constraint(&mut nested, visitor)?;
             nested.finish()?;
@@ -459,7 +457,15 @@ fn declared_domain(
                 reader.callable_regions,
                 reader.projects_owners(),
             )?
-        };
+        }
+    } else {
+        project_name(
+            &name,
+            visitor,
+            reader.callable_regions,
+            reader.projects_owners(),
+        )?
+    };
     if let Some(projected) = projected {
         reader.replace_owner(start, super::encoding::atom(Label::Name, &projected));
     }

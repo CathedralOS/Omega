@@ -1,0 +1,2219 @@
+// Pure Omega port of application-identity canonical type-identity grammar validation,
+// single-pass carrier extraction, exact-owner projection, and schema-region erasure.
+// Mirrors:
+//   - `source-rust/subsystems/compiler/psi/identities/applications/src/type_identity.rs`
+//   - `source-rust/subsystems/compiler/psi/identities/applications/src/type_identity/grammar.rs`
+
+public const ERR_OK: u32 = 0u32;
+public const ERR_MALFORMED: u32 = 1u32;
+public const ERR_RESOURCE_LIMIT: u32 = 2u32;
+public const ERR_UNADMITTED_INVALID: u32 = 3u32;
+public const ERR_UNADMITTED_SCOPE: u32 = 4u32;
+
+public const MAX_DEPTH: u64 = 128u64;
+public const MAX_REGIONS: u64 = 32u64;
+public const MAX_EDITS: u64 = 64u64;
+public const EDIT_DELETE: u32 = 0u32;
+public const EDIT_NAMED: u32 = 1u32;
+public const EDIT_TOOLCHAIN: u32 = 2u32;
+
+// Explicit parser continuation frames (eliminates mutual recursion across type/constraint/domain).
+const FRAME_EXPECT_CLOSE: u32 = 1u32;
+const FRAME_REF_TAIL: u32 = 2u32;
+const FRAME_ARRAY_TAIL: u32 = 3u32;
+const FRAME_CONSTRAINED_TAIL: u32 = 4u32;
+const FRAME_GENERIC_TAIL: u32 = 5u32;
+const FRAME_DECLARED_DOMAIN_TAIL: u32 = 6u32;
+const FRAME_OMEGA_LAYOUT_TAIL: u32 = 7u32;
+const FRAME_CAPTURE_CARRIER_END: u32 = 8u32;
+
+public data ParseResult [copy] {
+    status: u32;
+    position: u64;
+}
+
+public data SpanResult [copy] {
+    status: u32;
+    start: u64;
+    end: u64;
+}
+
+public data SchemaCountResult [copy] {
+    matched: bool;
+    count: u32;
+}
+
+data RegionRec [copy] {
+    owner_start: u64;
+    ordinal: u32;
+}
+
+data EditRec [copy] {
+    from: u64;
+    to: u64;
+    kind: u32;
+}
+
+data Frame [copy] {
+    kind: u32;
+    start: u64;
+    flag_a: bool;
+    flag_b: bool;
+}
+
+data ParseConfig [copy] {
+    signature_regions: bool;
+    require_exact_owners: bool;
+    record_erased_schema: bool;
+    project_owners: bool;
+    capture_carrier: bool;
+}
+
+data U32Result [copy] {
+    status: u32;
+    pos: u64;
+    value: u32;
+}
+
+data RawValueResult [copy] {
+    status: u32;
+    start: u64;
+    end: u64;
+    next_pos: u64;
+}
+
+// ASCII token predicate matching `framing::Reader::peek_token`.
+machine is_token_byte(
+    b: u8
+) -> bool {
+    (b >= 97u8 && b <= 122u8) || b == 45u8 || b == 95u8
+}
+
+machine is_hex_lower(
+    b: u8
+) -> bool {
+    (b >= 48u8 && b <= 57u8) || (b >= 97u8 && b <= 102u8)
+}
+
+machine peek_token_end(
+    text: @[u8],
+    pos: u64
+) -> u64
+    requires pos <= text.length
+    ensures result >= pos
+    ensures result <= text.length
+{
+    scan(text, pos)
+
+    machine scan(
+        text: @[u8],
+        idx: u64
+    ) -> u64
+        requires idx <= text.length
+        ensures result >= idx
+        ensures result <= text.length
+        terminates by text.length - idx
+    {
+        match idx >= text.length {
+            true -> idx,
+            false ->
+                match is_token_byte(text[idx]) {
+                    true -> scan(text, idx + 1u64),
+                    false -> idx
+                }
+        }
+    }
+}
+
+machine slice_eq(
+    a: @[u8],
+    a_start: u64,
+    a_end: u64,
+    b: @[u8],
+    b_start: u64,
+    b_end: u64
+) -> bool
+    requires a_start <= a_end
+    requires a_end <= a.length
+    requires b_start <= b_end
+    requires b_end <= b.length
+{
+    let len_a: u64 = a_end - a_start;
+    let len_b: u64 = b_end - b_start;
+    match len_a != len_b {
+        true -> false,
+        false -> cmp(a, a_start, a_end, b, b_start, b_end)
+    }
+
+    machine cmp(
+        a: @[u8],
+        a_idx: u64,
+        a_end: u64,
+        b: @[u8],
+        b_idx: u64,
+        b_end: u64
+    ) -> bool
+        requires a_idx <= a_end
+        requires a_end <= a.length
+        requires b_idx <= b_end
+        requires b_end <= b.length
+        terminates by a_end - a_idx
+    {
+        match a_idx >= a_end || b_idx >= b_end {
+            true -> a_idx == a_end && b_idx == b_end,
+            false ->
+                match a[a_idx] != b[b_idx] {
+                    true -> false,
+                    false -> cmp(a, a_idx + 1u64, a_end, b, b_idx + 1u64, b_end)
+                }
+        }
+    }
+}
+
+machine token_eq(
+    text: @[u8],
+    start: u64,
+    end: u64,
+    pat: @[u8]
+) -> bool
+    requires start <= end
+    requires end <= text.length
+{
+    slice_eq(text, start, end, pat, 0u64, pat.length)
+}
+
+machine bytes_contains(
+    haystack: @[u8],
+    needle: @[u8]
+) -> bool {
+    match needle.length == 0u64 {
+        true -> true,
+        false ->
+            match needle.length > haystack.length {
+                true -> false,
+                false -> scan(haystack, needle, 0u64, haystack.length - needle.length + 1u64)
+            }
+    }
+
+    machine scan(
+        haystack: @[u8],
+        needle: @[u8],
+        idx: u64,
+        limit: u64
+    ) -> bool
+        requires needle.length > 0u64
+        requires needle.length <= haystack.length
+        requires limit > 0u64
+        requires limit <= haystack.length
+        requires limit - 1u64 <= haystack.length - needle.length
+        requires idx <= limit
+        terminates by limit - idx
+    {
+        match idx >= limit {
+            true -> false,
+            false ->
+                match haystack.length - idx < needle.length {
+                    true -> false,
+                    false ->
+                        match slice_eq(haystack, idx, idx + needle.length, needle, 0u64, needle.length) {
+                            true -> true,
+                            false -> scan(haystack, needle, idx + 1u64, limit)
+                        }
+                }
+        }
+    }
+}
+
+// Scans a parenthesized framed atom `(...)` handling `\\`, `\(`, `\)`, `\,`.
+machine scan_raw_value(
+    text: @[u8],
+    pos: u64
+) -> RawValueResult
+    requires pos <= text.length
+    ensures result.start <= result.end
+    ensures result.end <= text.length
+    ensures result.next_pos <= text.length
+{
+    match pos >= text.length {
+        true -> RawValueResult { status: ERR_MALFORMED, start: pos, end: pos, next_pos: pos },
+        false ->
+            match text[pos] != 40u8 {
+                true -> RawValueResult { status: ERR_MALFORMED, start: pos, end: pos, next_pos: pos },
+                false -> scan(text, pos + 1u64, pos + 1u64)
+            }
+    }
+
+    machine scan(
+        text: @[u8],
+        start: u64,
+        idx: u64
+    ) -> RawValueResult
+        requires start <= idx
+        requires idx <= text.length
+        ensures result.start <= result.end
+        ensures result.end <= text.length
+        ensures result.next_pos <= text.length
+        terminates by text.length - idx
+    {
+        match idx >= text.length {
+            true -> RawValueResult { status: ERR_MALFORMED, start: start, end: idx, next_pos: idx },
+            false -> {
+                let b: u8 = text[idx];
+                match b == 41u8 {
+                    true -> RawValueResult { status: ERR_OK, start: start, end: idx, next_pos: idx + 1u64 },
+                    false ->
+                        match b == 92u8 {
+                            true ->
+                                match idx + 1u64 >= text.length {
+                                    true -> RawValueResult { status: ERR_MALFORMED, start: start, end: idx, next_pos: idx },
+                                    false -> {
+                                        let esc: u8 = text[idx + 1u64];
+                                        match esc == 92u8 || esc == 40u8 || esc == 41u8 || esc == 44u8 {
+                                            true -> scan(text, start, idx + 2u64),
+                                            false -> RawValueResult { status: ERR_MALFORMED, start: start, end: idx, next_pos: idx }
+                                        }
+                                    }
+                                },
+                            false ->
+                                match b == 40u8 || b == 44u8 {
+                                    true -> RawValueResult { status: ERR_MALFORMED, start: start, end: idx, next_pos: idx },
+                                    false -> scan(text, start, idx + 1u64)
+                                }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// Strict canonical decimal u32 parser (no leading zero unless single "0", checked overflow).
+machine parse_u32_decimal(
+    text: @[u8],
+    start: u64,
+    end: u64
+) -> U32Result
+    requires start <= end
+    requires end <= text.length
+    ensures result.pos <= text.length
+{
+    match start >= end {
+        true -> U32Result { status: ERR_MALFORMED, pos: start, value: 0u32 },
+        false ->
+            match end - start > 1u64 && text[start] == 48u8 {
+                true -> U32Result { status: ERR_MALFORMED, pos: start, value: 0u32 },
+                false -> acc_loop(text, start, end, 0u64)
+            }
+    }
+
+    machine acc_loop(
+        text: @[u8],
+        idx: u64,
+        end: u64,
+        acc: u64
+    ) -> U32Result
+        requires idx <= end
+        requires end <= text.length
+        requires acc <= 4294967295u64
+        ensures result.pos <= text.length
+        terminates by end - idx
+    {
+        match idx >= end {
+            true -> U32Result { status: ERR_OK, pos: end, value: acc as u32 },
+            false -> {
+                let b: u8 = text[idx];
+                match b < 48u8 || b > 57u8 {
+                    true -> U32Result { status: ERR_MALFORMED, pos: idx, value: 0u32 },
+                    false -> {
+                        let digit: u64 = (b - 48u8) as u64;
+                        match acc > 429496729u64 {
+                            true -> U32Result { status: ERR_MALFORMED, pos: idx, value: 0u32 },
+                            false -> {
+                                let next: u64 = acc * 10u64 + digit;
+                                match next > 4294967295u64 {
+                                    true -> U32Result { status: ERR_MALFORMED, pos: idx, value: 0u32 },
+                                    false -> acc_loop(text, idx + 1u64, end, next)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Validates a 32-byte lowercase hex leaf byte atom `(32:<64 hex>)` and reports whether all 32 bytes are zero.
+machine validate_digest_atom(
+    text: @[u8],
+    pos: u64
+) -> U32Result
+    requires pos <= text.length
+    ensures result.pos <= text.length
+{
+    let raw: RawValueResult = scan_raw_value(text, pos);
+    match raw.status != ERR_OK {
+        true -> U32Result { status: ERR_MALFORMED, pos: raw.next_pos, value: 0u32 },
+        false -> {
+            // Exact length must be 3 ("32:") + 64 = 67 bytes.
+            let rs: u64 = raw.start;
+            let re: u64 = raw.end;
+            match text.length < 67u64 || rs > text.length - 67u64 || re != rs + 67u64 {
+                true -> U32Result { status: ERR_MALFORMED, pos: raw.next_pos, value: 0u32 },
+                false ->
+                    match text[rs] == 51u8 && text[rs + 1u64] == 50u8 && text[rs + 2u64] == 58u8 {
+                        true -> check_hex(text, rs + 3u64, re, raw.next_pos, true),
+                        false -> U32Result { status: ERR_MALFORMED, pos: raw.next_pos, value: 0u32 }
+                    }
+            }
+        }
+    }
+
+    machine check_hex(
+        text: @[u8],
+        idx: u64,
+        end: u64,
+        next_pos: u64,
+        all_zero: bool
+    ) -> U32Result
+        requires idx <= end
+        requires end <= text.length
+        requires next_pos <= text.length
+        ensures result.pos <= text.length
+        terminates by end - idx
+    {
+        match idx >= end {
+            true -> {
+                let z_flag: u32 = match all_zero {
+                    true -> 1u32,
+                    false -> 0u32
+                };
+                U32Result { status: ERR_OK, pos: next_pos, value: z_flag }
+            },
+            false -> {
+                let b: u8 = text[idx];
+                match is_hex_lower(b) {
+                    false -> U32Result { status: ERR_MALFORMED, pos: idx, value: 0u32 },
+                    true -> check_hex(text, idx + 1u64, end, next_pos, all_zero && b == 48u8)
+                }
+            }
+        }
+    }
+}
+
+// Helper: expects `tag(...)` and returns the inner raw span + next_pos.
+machine expect_tagged_atom(
+    text: @[u8],
+    pos: u64,
+    tag: @[u8]
+) -> RawValueResult
+    requires pos <= text.length
+    ensures result.start <= result.end
+    ensures result.end <= text.length
+    ensures result.next_pos <= text.length
+{
+    let tok_end: u64 = peek_token_end(text, pos);
+    match token_eq(text, pos, tok_end, tag) {
+        false -> RawValueResult { status: ERR_MALFORMED, start: pos, end: pos, next_pos: pos },
+        true -> scan_raw_value(text, tok_end)
+    }
+}
+
+// Parse `<owner>,path(<...>)` for `nominal(...)` (1:1 with `grammar::owner` + `grammar::nominal`).
+machine parse_nominal_body(
+    text: @[u8],
+    pos: u64,
+    cfg: ParseConfig,
+    edits: @mutable [EditRec],
+    edit_count: @mutable [u64; 1]
+) -> ParseResult
+    requires pos <= text.length
+    ensures result.position <= text.length
+{
+    let tok_end: u64 = peek_token_end(text, pos);
+    let owner_start: u64 = pos;
+    let is_pkg: bool = token_eq(text, pos, tok_end, "package-owner");
+    let is_tc_src: bool = token_eq(text, pos, tok_end, "toolchain-source-owner");
+    let is_tc: bool = token_eq(text, pos, tok_end, "toolchain-owner");
+    let is_unres: bool = token_eq(text, pos, tok_end, "unresolved-owner");
+    match is_unres {
+        true -> ParseResult { status: ERR_UNADMITTED_INVALID, position: tok_end },
+        false ->
+            match is_pkg {
+                true -> {
+                    let dig: U32Result = validate_digest_atom(text, tok_end);
+                    match dig.status != ERR_OK || dig.value == 1u32 {
+                        true -> ParseResult { status: ERR_MALFORMED, position: dig.pos },
+                        false -> parse_comma_path(text, dig.pos)
+                    }
+                },
+                false ->
+                    match is_tc_src {
+                        true -> {
+                            let dig: U32Result = validate_digest_atom(text, tok_end);
+                            match dig.status != ERR_OK {
+                                true -> ParseResult { status: ERR_MALFORMED, position: dig.pos },
+                                false -> {
+                                    match cfg.project_owners {
+                                        true -> {
+                                            let ec: u64 = edit_count[0u64];
+                                            match ec < edits.length {
+                                                true -> {
+                                                    edits[ec] = EditRec { from: owner_start, to: dig.pos, kind: EDIT_TOOLCHAIN };
+                                                    edit_count[0u64] = ec + 1u64;
+                                                },
+                                                false -> {
+                                                }
+                                            };
+                                        },
+                                        false -> {
+                                        }
+                                    };
+                                    parse_comma_path(text, dig.pos)
+                                }
+                            }
+                        },
+                        false ->
+                            match is_tc {
+                                true ->
+                                    match cfg.require_exact_owners {
+                                        true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
+                                        false -> parse_comma_path(text, tok_end)
+                                    },
+                                false -> ParseResult { status: ERR_MALFORMED, position: pos }
+                            }
+                    }
+            }
+    }
+
+    machine parse_comma_path(
+        text: @[u8],
+        p: u64
+    ) -> ParseResult
+        requires p <= text.length
+        ensures result.position <= text.length
+    {
+        match p >= text.length {
+            true -> ParseResult { status: ERR_MALFORMED, position: p },
+            false ->
+                match text[p] != 44u8 {
+                    true -> ParseResult { status: ERR_MALFORMED, position: p },
+                    false -> {
+                        let path_raw: RawValueResult = expect_tagged_atom(text, p + 1u64, "path");
+                        match path_raw.status != ERR_OK {
+                            true -> ParseResult { status: ERR_MALFORMED, position: path_raw.next_pos },
+                            false -> ParseResult { status: ERR_OK, position: path_raw.next_pos }
+                        }
+                    }
+                }
+        }
+    }
+}
+
+// Parses `region(owner(schema),ordinal(<u32>))` (1:1 with `grammar::declared_region`).
+machine parse_declared_region(
+    text: @[u8],
+    pos: u64,
+    owner_start: u64,
+    cfg: ParseConfig,
+    regions: @mutable [RegionRec],
+    region_count: @mutable [u64; 1],
+    edits: @mutable [EditRec],
+    edit_count: @mutable [u64; 1]
+) -> ParseResult
+    requires pos <= text.length
+    ensures result.position <= text.length
+{
+    let tok_end: u64 = peek_token_end(text, pos);
+    let is_region: bool = token_eq(text, pos, tok_end, "region");
+    let is_elided: bool = token_eq(text, pos, tok_end, "elided-region");
+    let is_unresolved: bool = token_eq(text, pos, tok_end, "unresolved-region");
+    match is_elided || is_unresolved {
+        true -> ParseResult { status: ERR_UNADMITTED_SCOPE, position: pos },
+        false ->
+            match !is_region {
+                true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                false ->
+                    match tok_end >= text.length {
+                        true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
+                        false ->
+                            match text[tok_end] != 40u8 {
+                                true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
+                                false -> {
+                                    let own: RawValueResult = expect_tagged_atom(text, tok_end + 1u64, "owner");
+                                    match own.status != ERR_OK {
+                                        true -> ParseResult { status: ERR_MALFORMED, position: own.next_pos },
+                                        false ->
+                                            match !token_eq(text, own.start, own.end, "schema") {
+                                                true -> ParseResult { status: ERR_UNADMITTED_SCOPE, position: own.next_pos },
+                                                false ->
+                                                    match own.next_pos >= text.length {
+                                                        true -> ParseResult { status: ERR_MALFORMED, position: own.next_pos },
+                                                        false ->
+                                                            match text[own.next_pos] != 44u8 {
+                                                                true -> ParseResult { status: ERR_MALFORMED, position: own.next_pos },
+                                                                false -> {
+                                                                    let ord_raw: RawValueResult = expect_tagged_atom(text, own.next_pos + 1u64, "ordinal");
+                                                                    match ord_raw.status != ERR_OK {
+                                                                        true -> ParseResult { status: ERR_MALFORMED, position: ord_raw.next_pos },
+                                                                        false -> {
+                                                                            let ord: U32Result = parse_u32_decimal(text, ord_raw.start, ord_raw.end);
+                                                                            match ord.status != ERR_OK {
+                                                                                true -> ParseResult { status: ERR_MALFORMED, position: ord.pos },
+                                                                                false ->
+                                                                                    match !cfg.signature_regions {
+                                                                                        true ->
+                                                                                            ParseResult {
+                                                                                                status: ERR_UNADMITTED_SCOPE,
+                                                                                                position: ord_raw.next_pos
+                                                                                            },
+                                                                                        false ->
+                                                                                            match ord_raw.next_pos >= text.length {
+                                                                                                true ->
+                                                                                                    ParseResult {
+                                                                                                        status: ERR_MALFORMED,
+                                                                                                        position: ord_raw.next_pos
+                                                                                                    },
+                                                                                                false ->
+                                                                                                    match text[ord_raw.next_pos] != 41u8 {
+                                                                                                        true ->
+                                                                                                            ParseResult {
+                                                                                                                status: ERR_MALFORMED,
+                                                                                                                position: ord_raw.next_pos
+                                                                                                            },
+                                                                                                        false -> {
+                                                                                                            let end_pos: u64 = ord_raw.next_pos + 1u64;
+                                                                                                            match cfg.record_erased_schema && pos > 0u64 {
+                                                                                                                true -> {
+                                                                                                                    let rc: u64 = region_count[0u64];
+                                                                                                                    match rc < regions.length {
+                                                                                                                        true -> {
+                                                                                                                            regions[rc] = RegionRec {
+                                                                                                                                owner_start: owner_start,
+                                                                                                                                ordinal: ord.value
+                                                                                                                            };
+                                                                                                                            region_count[0u64] = rc + 1u64;
+                                                                                                                        },
+                                                                                                                        false -> {
+                                                                                                                        }
+                                                                                                                    };
+                                                                                                                    let ec: u64 = edit_count[0u64];
+                                                                                                                    match ec < edits.length {
+                                                                                                                        true -> {
+                                                                                                                            edits[ec] = EditRec {
+                                                                                                                                from: pos - 1u64,
+                                                                                                                                to: end_pos,
+                                                                                                                                kind: EDIT_DELETE
+                                                                                                                            };
+                                                                                                                            edit_count[0u64] = ec + 1u64;
+                                                                                                                        },
+                                                                                                                        false -> {
+                                                                                                                        }
+                                                                                                                    };
+                                                                                                                },
+                                                                                                                false -> {
+                                                                                                                }
+                                                                                                            };
+                                                                                                            ParseResult { status: ERR_OK, position: end_pos }
+                                                                                                        }
+                                                                                                    }
+                                                                                            }
+                                                                                    }
+                                                                            }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                    }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}
+
+// Parses an array-length leaf (`literal(...)`, `const-parameter(...)`, `const-call(...)`, `const-expression(...)`).
+machine parse_array_length_leaf(
+    text: @[u8],
+    pos: u64
+) -> ParseResult
+    requires pos <= text.length
+    ensures result.position <= text.length
+{
+    let tok_end: u64 = peek_token_end(text, pos);
+    match token_eq(text, pos, tok_end, "invalid-array-expression") {
+        true -> ParseResult { status: ERR_UNADMITTED_INVALID, position: tok_end },
+        false ->
+            match token_eq(text, pos, tok_end, "literal") || token_eq(text, pos, tok_end, "const-parameter") || token_eq(text, pos, tok_end, "const-call")
+                    || token_eq(text, pos, tok_end, "const-expression") {
+                false -> ParseResult { status: ERR_MALFORMED, position: pos },
+                true -> {
+                    let raw: RawValueResult = scan_raw_value(text, tok_end);
+                    match raw.status != ERR_OK {
+                        true -> ParseResult { status: ERR_MALFORMED, position: raw.next_pos },
+                        false -> ParseResult { status: ERR_OK, position: raw.next_pos }
+                    }
+                }
+            }
+    }
+}
+
+// Core iterative/tail-recursive canonical type-identity parser with explicit frame stack.
+// Mode: 0 = parse a `type_identity`, 1 = unwind top frame on stack, 2 = parse a `constraint`.
+machine run_type_parser(
+    text: @[u8],
+    cfg: ParseConfig,
+    regions: @mutable [RegionRec],
+    region_count: @mutable [u64; 1],
+    edits: @mutable [EditRec],
+    edit_count: @mutable [u64; 1],
+    carrier_span: @mutable [u64; 2]
+) -> ParseResult {
+    mutable frames: [Frame; 128];
+    let step_budget: u64 = match text.length > 1000000u64 {
+        true -> 4000064u64,
+        false -> text.length * 4u64 + 64u64
+    };
+    step_loop(text, 0u64, 0u32, false, cfg, @mutable frames[..], 0u64, regions, region_count, edits, edit_count, carrier_span, step_budget)
+
+    machine step_loop(
+        text: @[u8],
+        pos: u64,
+        mode: u32,
+        carrier_captured: bool,
+        cfg: ParseConfig,
+        frames: @mutable [Frame],
+        sp: u64,
+        regions: @mutable [RegionRec],
+        region_count: @mutable [u64; 1],
+        edits: @mutable [EditRec],
+        edit_count: @mutable [u64; 1],
+        carrier_span: @mutable [u64; 2],
+        fuel: u64
+    ) -> ParseResult
+        requires pos <= text.length
+        requires sp <= frames.length
+        terminates by fuel
+    {
+        match fuel == 0u64 {
+            true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: pos },
+            false ->
+                match mode == 0u32 {
+                    true -> {
+                        // Parse a TypeForm at `pos`.
+                        let type_start: u64 = pos;
+                        let tok_end: u64 = peek_token_end(text, pos);
+                        let is_constrained: bool = token_eq(text, pos, tok_end, "constrained");
+                        match cfg.capture_carrier && !carrier_captured && !is_constrained {
+                            true -> {
+                                match sp >= frames.length {
+                                    true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: pos },
+                                    false -> {
+                                        carrier_span[0u64] = type_start;
+                                        frames[sp] = Frame {
+                                            kind: FRAME_CAPTURE_CARRIER_END,
+                                            start: type_start,
+                                            flag_a: false,
+                                            flag_b: false
+                                        };
+                                        step_loop(
+                                            text,
+                                            pos,
+                                            0u32,
+                                            true,
+                                            cfg,
+                                            frames,
+                                            sp + 1u64,
+                                            regions,
+                                            region_count,
+                                            edits,
+                                            edit_count,
+                                            carrier_span,
+                                            fuel - 1u64
+                                        )
+                                    }
+                                }
+                            },
+                            false -> {
+                                match token_eq(text, pos, tok_end, "unit") {
+                                    true ->
+                                        match sp >= frames.length {
+                                            true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: pos },
+                                            false ->
+                                                step_loop(
+                                                    text,
+                                                    tok_end,
+                                                    1u32,
+                                                    carrier_captured,
+                                                    cfg,
+                                                    frames,
+                                                    sp,
+                                                    regions,
+                                                    region_count,
+                                                    edits,
+                                                    edit_count,
+                                                    carrier_span,
+                                                    fuel - 1u64
+                                                )
+                                        },
+                                    false ->
+                                        match tok_end >= text.length {
+                                            true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
+                                            false ->
+                                                match text[tok_end] != 40u8 {
+                                                    true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
+                                                    false -> {
+                                                        let body_pos: u64 = tok_end + 1u64;
+                                                        match token_eq(text, pos, tok_end, "nominal") {
+                                                            true -> {
+                                                                let nom: ParseResult = parse_nominal_body(text, body_pos, cfg, edits, edit_count);
+                                                                match nom.status != ERR_OK {
+                                                                    true -> nom,
+                                                                    false ->
+                                                                        match nom.position >= text.length {
+                                                                            true -> ParseResult { status: ERR_MALFORMED, position: nom.position },
+                                                                            false ->
+                                                                                match text[nom.position] != 41u8 {
+                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: nom.position },
+                                                                                    false ->
+                                                                                        step_loop(
+                                                                                            text,
+                                                                                            nom.position + 1u64,
+                                                                                            1u32,
+                                                                                            carrier_captured,
+                                                                                            cfg,
+                                                                                            frames,
+                                                                                            sp,
+                                                                                            regions,
+                                                                                            region_count,
+                                                                                            edits,
+                                                                                            edit_count,
+                                                                                            carrier_span,
+                                                                                            fuel - 1u64
+                                                                                        )
+                                                                                }
+                                                                        }
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match token_eq(text, pos, tok_end, "compiler-type") {
+                                                                    true -> {
+                                                                        let atom_raw: RawValueResult = expect_tagged_atom(text, body_pos, "atom");
+                                                                        match atom_raw.status != ERR_OK {
+                                                                            true -> ParseResult { status: ERR_MALFORMED, position: atom_raw.next_pos },
+                                                                            false ->
+                                                                                match atom_raw.next_pos >= text.length {
+                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: atom_raw.next_pos },
+                                                                                    false ->
+                                                                                        match text[atom_raw.next_pos] != 41u8 {
+                                                                                            true ->
+                                                                                                ParseResult {
+                                                                                                    status: ERR_MALFORMED,
+                                                                                                    position: atom_raw.next_pos
+                                                                                                },
+                                                                                            false ->
+                                                                                                step_loop(
+                                                                                                    text,
+                                                                                                    atom_raw.next_pos + 1u64,
+                                                                                                    1u32,
+                                                                                                    carrier_captured,
+                                                                                                    cfg,
+                                                                                                    frames,
+                                                                                                    sp,
+                                                                                                    regions,
+                                                                                                    region_count,
+                                                                                                    edits,
+                                                                                                    edit_count,
+                                                                                                    carrier_span,
+                                                                                                    fuel - 1u64
+                                                                                                )
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                    },
+                                                                    false ->
+                                                                        match token_eq(text, pos, tok_end, "named") {
+                                                                            true -> {
+                                                                                let inner_tok_end: u64 = peek_token_end(text, body_pos);
+                                                                                match token_eq(text, body_pos, inner_tok_end, "integer-const") {
+                                                                                    true -> {
+                                                                                        let raw: RawValueResult = scan_raw_value(text, inner_tok_end);
+                                                                                        match raw.status != ERR_OK || raw.next_pos >= text.length {
+                                                                                            true ->
+                                                                                                ParseResult { status: ERR_MALFORMED, position: raw.next_pos },
+                                                                                            false ->
+                                                                                                match text[raw.next_pos] != 41u8 {
+                                                                                                    true ->
+                                                                                                        ParseResult {
+                                                                                                            status: ERR_MALFORMED,
+                                                                                                            position: raw.next_pos
+                                                                                                        },
+                                                                                                    false ->
+                                                                                                        step_loop(
+                                                                                                            text,
+                                                                                                            raw.next_pos + 1u64,
+                                                                                                            1u32,
+                                                                                                            carrier_captured,
+                                                                                                            cfg,
+                                                                                                            frames,
+                                                                                                            sp,
+                                                                                                            regions,
+                                                                                                            region_count,
+                                                                                                            edits,
+                                                                                                            edit_count,
+                                                                                                            carrier_span,
+                                                                                                            fuel - 1u64
+                                                                                                        )
+                                                                                                }
+                                                                                        }
+                                                                                    },
+                                                                                    false -> {
+                                                                                        let name_raw: RawValueResult = expect_tagged_atom(
+                                                                                            text,
+                                                                                            body_pos,
+                                                                                            "name"
+                                                                                        );
+                                                                                        match name_raw.status != ERR_OK || name_raw.start == name_raw.end
+                                                                                                || name_raw.next_pos >= text.length {
+                                                                                            true ->
+                                                                                                ParseResult {
+                                                                                                    status: ERR_MALFORMED,
+                                                                                                    position: name_raw.next_pos
+                                                                                                },
+                                                                                            false ->
+                                                                                                match text[name_raw.next_pos] != 41u8 {
+                                                                                                    true ->
+                                                                                                        ParseResult {
+                                                                                                            status: ERR_MALFORMED,
+                                                                                                            position: name_raw.next_pos
+                                                                                                        },
+                                                                                                    false ->
+                                                                                                        step_loop(
+                                                                                                            text,
+                                                                                                            name_raw.next_pos + 1u64,
+                                                                                                            1u32,
+                                                                                                            carrier_captured,
+                                                                                                            cfg,
+                                                                                                            frames,
+                                                                                                            sp,
+                                                                                                            regions,
+                                                                                                            region_count,
+                                                                                                            edits,
+                                                                                                            edit_count,
+                                                                                                            carrier_span,
+                                                                                                            fuel - 1u64
+                                                                                                        )
+                                                                                                }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                            },
+                                                                            false ->
+                                                                                match sp >= frames.length {
+                                                                                    true -> ParseResult { status: ERR_RESOURCE_LIMIT, position: pos },
+                                                                                    false ->
+                                                                                        match token_eq(text, pos, tok_end, "slice") {
+                                                                                            true -> {
+                                                                                                frames[sp] = Frame {
+                                                                                                    kind: FRAME_EXPECT_CLOSE,
+                                                                                                    start: type_start,
+                                                                                                    flag_a: false,
+                                                                                                    flag_b: false
+                                                                                                };
+                                                                                                step_loop(
+                                                                                                    text,
+                                                                                                    body_pos,
+                                                                                                    0u32,
+                                                                                                    carrier_captured,
+                                                                                                    cfg,
+                                                                                                    frames,
+                                                                                                    sp + 1u64,
+                                                                                                    regions,
+                                                                                                    region_count,
+                                                                                                    edits,
+                                                                                                    edit_count,
+                                                                                                    carrier_span,
+                                                                                                    fuel - 1u64
+                                                                                                )
+                                                                                            },
+                                                                                            false ->
+                                                                                                match token_eq(text, pos, tok_end, "ref") || token_eq(
+                                                                                                        text,
+                                                                                                        pos,
+                                                                                                        tok_end,
+                                                                                                        "ref-mut"
+                                                                                                    ) || token_eq(text, pos, tok_end, "ref-write") {
+                                                                                                    true -> {
+                                                                                                        frames[sp] = Frame {
+                                                                                                            kind: FRAME_REF_TAIL,
+                                                                                                            start: type_start,
+                                                                                                            flag_a: false,
+                                                                                                            flag_b: false
+                                                                                                        };
+                                                                                                        step_loop(
+                                                                                                            text,
+                                                                                                            body_pos,
+                                                                                                            0u32,
+                                                                                                            carrier_captured,
+                                                                                                            cfg,
+                                                                                                            frames,
+                                                                                                            sp + 1u64,
+                                                                                                            regions,
+                                                                                                            region_count,
+                                                                                                            edits,
+                                                                                                            edit_count,
+                                                                                                            carrier_span,
+                                                                                                            fuel - 1u64
+                                                                                                        )
+                                                                                                    },
+                                                                                                    false ->
+                                                                                                        match token_eq(text, pos, tok_end, "array") {
+                                                                                                            true -> {
+                                                                                                                frames[sp] = Frame {
+                                                                                                                    kind: FRAME_ARRAY_TAIL,
+                                                                                                                    start: type_start,
+                                                                                                                    flag_a: false,
+                                                                                                                    flag_b: false
+                                                                                                                };
+                                                                                                                step_loop(
+                                                                                                                    text,
+                                                                                                                    body_pos,
+                                                                                                                    0u32,
+                                                                                                                    carrier_captured,
+                                                                                                                    cfg,
+                                                                                                                    frames,
+                                                                                                                    sp + 1u64,
+                                                                                                                    regions,
+                                                                                                                    region_count,
+                                                                                                                    edits,
+                                                                                                                    edit_count,
+                                                                                                                    carrier_span,
+                                                                                                                    fuel - 1u64
+                                                                                                                )
+                                                                                                            },
+                                                                                                            false ->
+                                                                                                                match is_constrained {
+                                                                                                                    true -> {
+                                                                                                                        frames[sp] = Frame {
+                                                                                                                            kind: FRAME_CONSTRAINED_TAIL,
+                                                                                                                            start: type_start,
+                                                                                                                            flag_a: false,
+                                                                                                                            flag_b: false
+                                                                                                                        };
+                                                                                                                        step_loop(
+                                                                                                                            text,
+                                                                                                                            body_pos,
+                                                                                                                            0u32,
+                                                                                                                            carrier_captured,
+                                                                                                                            cfg,
+                                                                                                                            frames,
+                                                                                                                            sp + 1u64,
+                                                                                                                            regions,
+                                                                                                                            region_count,
+                                                                                                                            edits,
+                                                                                                                            edit_count,
+                                                                                                                            carrier_span,
+                                                                                                                            fuel - 1u64
+                                                                                                                        )
+                                                                                                                    },
+                                                                                                                    false ->
+                                                                                                                        match token_eq(
+                                                                                                                                text,
+                                                                                                                                pos,
+                                                                                                                                tok_end,
+                                                                                                                                "generic"
+                                                                                                                            ) {
+                                                                                                                            true -> {
+                                                                                                                                let name_raw: RawValueResult = expect_tagged_atom(
+                                                                                                                                    text,
+                                                                                                                                    body_pos,
+                                                                                                                                    "name"
+                                                                                                                                );
+                                                                                                                                match name_raw.status != ERR_OK
+                                                                                                                                        || name_raw.start == name_raw.end {
+                                                                                                                                    true ->
+                                                                                                                                        ParseResult {
+                                                                                                                                            status: ERR_MALFORMED,
+                                                                                                                                            position: name_raw.next_pos
+                                                                                                                                        },
+                                                                                                                                    false -> {
+                                                                                                                                        frames[sp] = Frame {
+                                                                                                                                            kind: FRAME_GENERIC_TAIL,
+                                                                                                                                            start: type_start,
+                                                                                                                                            flag_a: false,
+                                                                                                                                            flag_b: false
+                                                                                                                                        };
+                                                                                                                                        step_loop(
+                                                                                                                                            text,
+                                                                                                                                            name_raw.next_pos,
+                                                                                                                                            1u32,
+                                                                                                                                            carrier_captured,
+                                                                                                                                            cfg,
+                                                                                                                                            frames,
+                                                                                                                                            sp + 1u64,
+                                                                                                                                            regions,
+                                                                                                                                            region_count,
+                                                                                                                                            edits,
+                                                                                                                                            edit_count,
+                                                                                                                                            carrier_span,
+                                                                                                                                            fuel - 1u64
+                                                                                                                                        )
+                                                                                                                                    }
+                                                                                                                                }
+                                                                                                                            },
+                                                                                                                            false ->
+                                                                                                                                ParseResult {
+                                                                                                                                    status: ERR_MALFORMED,
+                                                                                                                                    position: pos
+                                                                                                                                }
+                                                                                                                        }
+                                                                                                                }
+                                                                                                        }
+                                                                                                }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                }
+                            }
+                        }
+                    },
+                    false ->
+                        match mode == 2u32 {
+                            true -> {
+                                // Parse a ConstraintForm at `pos`.
+                                let tok_end: u64 = peek_token_end(text, pos);
+                                match tok_end >= text.length {
+                                    true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
+                                    false ->
+                                        match text[tok_end] != 40u8 {
+                                            true -> ParseResult { status: ERR_MALFORMED, position: tok_end },
+                                            false -> {
+                                                let body_pos: u64 = tok_end + 1u64;
+                                                match token_eq(text, pos, tok_end, "arithmetic-domain") || token_eq(text, pos, tok_end, "named-constraint") {
+                                                    true -> {
+                                                        let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
+                                                        match name_raw.status != ERR_OK || name_raw.next_pos >= text.length {
+                                                            true -> ParseResult { status: ERR_MALFORMED, position: name_raw.next_pos },
+                                                            false ->
+                                                                match text[name_raw.next_pos] != 41u8 {
+                                                                    true -> ParseResult { status: ERR_MALFORMED, position: name_raw.next_pos },
+                                                                    false ->
+                                                                        step_loop(
+                                                                            text,
+                                                                            name_raw.next_pos + 1u64,
+                                                                            1u32,
+                                                                            carrier_captured,
+                                                                            cfg,
+                                                                            frames,
+                                                                            sp,
+                                                                            regions,
+                                                                            region_count,
+                                                                            edits,
+                                                                            edit_count,
+                                                                            carrier_span,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                }
+                                                        }
+                                                    },
+                                                    false ->
+                                                        match token_eq(text, pos, tok_end, "declared-domain") {
+                                                            true -> {
+                                                                let name_raw: RawValueResult = expect_tagged_atom(text, body_pos, "name");
+                                                                match name_raw.status != ERR_OK || name_raw.start == name_raw.end || sp >= frames.length {
+                                                                    true -> ParseResult { status: ERR_MALFORMED, position: name_raw.next_pos },
+                                                                    false -> {
+                                                                        frames[sp] = Frame {
+                                                                            kind: FRAME_DECLARED_DOMAIN_TAIL,
+                                                                            start: pos,
+                                                                            flag_a: false,
+                                                                            flag_b: false
+                                                                        };
+                                                                        step_loop(
+                                                                            text,
+                                                                            name_raw.next_pos,
+                                                                            1u32,
+                                                                            carrier_captured,
+                                                                            cfg,
+                                                                            frames,
+                                                                            sp + 1u64,
+                                                                            regions,
+                                                                            region_count,
+                                                                            edits,
+                                                                            edit_count,
+                                                                            carrier_span,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                    }
+                                                                }
+                                                            },
+                                                            false ->
+                                                                match token_eq(text, pos, tok_end, "compiler-domain") {
+                                                                    true -> {
+                                                                        let fam_raw: RawValueResult = expect_tagged_atom(text, body_pos, "family");
+                                                                        match fam_raw.status != ERR_OK || fam_raw.next_pos >= text.length {
+                                                                            true -> ParseResult { status: ERR_MALFORMED, position: fam_raw.next_pos },
+                                                                            false ->
+                                                                                match text[fam_raw.next_pos] != 44u8 {
+                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: fam_raw.next_pos },
+                                                                                    false -> {
+                                                                                        let after_comma: u64 = fam_raw.next_pos + 1u64;
+                                                                                        match token_eq(text, fam_raw.start, fam_raw.end, "value") {
+                                                                                            true -> {
+                                                                                                let dom_raw: RawValueResult = expect_tagged_atom(
+                                                                                                    text,
+                                                                                                    after_comma,
+                                                                                                    "domain"
+                                                                                                );
+                                                                                                match dom_raw.status != ERR_OK || dom_raw.next_pos >= text.length {
+                                                                                                    true ->
+                                                                                                        ParseResult {
+                                                                                                            status: ERR_MALFORMED,
+                                                                                                            position: dom_raw.next_pos
+                                                                                                        },
+                                                                                                    false ->
+                                                                                                        match text[dom_raw.next_pos] != 41u8 {
+                                                                                                            true ->
+                                                                                                                ParseResult {
+                                                                                                                    status: ERR_MALFORMED,
+                                                                                                                    position: dom_raw.next_pos
+                                                                                                                },
+                                                                                                            false ->
+                                                                                                                step_loop(
+                                                                                                                    text,
+                                                                                                                    dom_raw.next_pos + 1u64,
+                                                                                                                    1u32,
+                                                                                                                    carrier_captured,
+                                                                                                                    cfg,
+                                                                                                                    frames,
+                                                                                                                    sp,
+                                                                                                                    regions,
+                                                                                                                    region_count,
+                                                                                                                    edits,
+                                                                                                                    edit_count,
+                                                                                                                    carrier_span,
+                                                                                                                    fuel - 1u64
+                                                                                                                )
+                                                                                                        }
+                                                                                                }
+                                                                                            },
+                                                                                            false ->
+                                                                                                match token_eq(text, fam_raw.start, fam_raw.end, "omega-layout") {
+                                                                                                    true -> {
+                                                                                                        let gram_raw: RawValueResult = expect_tagged_atom(
+                                                                                                            text,
+                                                                                                            after_comma,
+                                                                                                            "grammar"
+                                                                                                        );
+                                                                                                        match gram_raw.status != ERR_OK || sp >= frames.length {
+                                                                                                            true ->
+                                                                                                                ParseResult {
+                                                                                                                    status: ERR_MALFORMED,
+                                                                                                                    position: gram_raw.next_pos
+                                                                                                                },
+                                                                                                            false -> {
+                                                                                                                frames[sp] = Frame {
+                                                                                                                    kind: FRAME_OMEGA_LAYOUT_TAIL,
+                                                                                                                    start: pos,
+                                                                                                                    flag_a: false,
+                                                                                                                    flag_b: false
+                                                                                                                };
+                                                                                                                step_loop(
+                                                                                                                    text,
+                                                                                                                    gram_raw.next_pos,
+                                                                                                                    1u32,
+                                                                                                                    carrier_captured,
+                                                                                                                    cfg,
+                                                                                                                    frames,
+                                                                                                                    sp + 1u64,
+                                                                                                                    regions,
+                                                                                                                    region_count,
+                                                                                                                    edits,
+                                                                                                                    edit_count,
+                                                                                                                    carrier_span,
+                                                                                                                    fuel - 1u64
+                                                                                                                )
+                                                                                                            }
+                                                                                                        }
+                                                                                                    },
+                                                                                                    false ->
+                                                                                                        ParseResult {
+                                                                                                            status: ERR_MALFORMED,
+                                                                                                            position: fam_raw.start
+                                                                                                        }
+                                                                                                }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        }
+                                                                    },
+                                                                    false -> ParseResult { status: ERR_MALFORMED, position: pos }
+                                                                }
+                                                        }
+                                                }
+                                            }
+                                        }
+                                }
+                            },
+                            false -> {
+                                // Mode 1: unwind top frame.
+                                match sp == 0u64 {
+                                    true ->
+                                        match pos == text.length {
+                                            true -> ParseResult { status: ERR_OK, position: pos },
+                                            false -> ParseResult { status: ERR_MALFORMED, position: pos }
+                                        },
+                                    false -> {
+                                        let top: Frame = frames[sp - 1u64];
+                                        match top.kind == FRAME_CAPTURE_CARRIER_END {
+                                            true -> {
+                                                carrier_span[1u64] = pos;
+                                                step_loop(
+                                                    text,
+                                                    pos,
+                                                    1u32,
+                                                    carrier_captured,
+                                                    cfg,
+                                                    frames,
+                                                    sp - 1u64,
+                                                    regions,
+                                                    region_count,
+                                                    edits,
+                                                    edit_count,
+                                                    carrier_span,
+                                                    fuel - 1u64
+                                                )
+                                            },
+                                            false ->
+                                                match top.kind == FRAME_EXPECT_CLOSE {
+                                                    true ->
+                                                        match pos >= text.length {
+                                                            true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                            false ->
+                                                                match text[pos] != 41u8 {
+                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                    false ->
+                                                                        step_loop(
+                                                                            text,
+                                                                            pos + 1u64,
+                                                                            1u32,
+                                                                            carrier_captured,
+                                                                            cfg,
+                                                                            frames,
+                                                                            sp - 1u64,
+                                                                            regions,
+                                                                            region_count,
+                                                                            edits,
+                                                                            edit_count,
+                                                                            carrier_span,
+                                                                            fuel - 1u64
+                                                                        )
+                                                                }
+                                                        },
+                                                    false ->
+                                                        match top.kind == FRAME_REF_TAIL {
+                                                            true ->
+                                                                match pos >= text.length {
+                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                    false ->
+                                                                        match text[pos] == 44u8 {
+                                                                            true -> {
+                                                                                let reg: ParseResult = parse_declared_region(
+                                                                                    text,
+                                                                                    pos + 1u64,
+                                                                                    top.start,
+                                                                                    cfg,
+                                                                                    regions,
+                                                                                    region_count,
+                                                                                    edits,
+                                                                                    edit_count
+                                                                                );
+                                                                                match reg.status != ERR_OK || reg.position >= text.length {
+                                                                                    true -> reg,
+                                                                                    false ->
+                                                                                        match text[reg.position] != 41u8 {
+                                                                                            true ->
+                                                                                                ParseResult { status: ERR_MALFORMED, position: reg.position },
+                                                                                            false ->
+                                                                                                step_loop(
+                                                                                                    text,
+                                                                                                    reg.position + 1u64,
+                                                                                                    1u32,
+                                                                                                    carrier_captured,
+                                                                                                    cfg,
+                                                                                                    frames,
+                                                                                                    sp - 1u64,
+                                                                                                    regions,
+                                                                                                    region_count,
+                                                                                                    edits,
+                                                                                                    edit_count,
+                                                                                                    carrier_span,
+                                                                                                    fuel - 1u64
+                                                                                                )
+                                                                                        }
+                                                                                }
+                                                                            },
+                                                                            false ->
+                                                                                match text[pos] != 41u8 {
+                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                                    false ->
+                                                                                        step_loop(
+                                                                                            text,
+                                                                                            pos + 1u64,
+                                                                                            1u32,
+                                                                                            carrier_captured,
+                                                                                            cfg,
+                                                                                            frames,
+                                                                                            sp - 1u64,
+                                                                                            regions,
+                                                                                            region_count,
+                                                                                            edits,
+                                                                                            edit_count,
+                                                                                            carrier_span,
+                                                                                            fuel - 1u64
+                                                                                        )
+                                                                                }
+                                                                        }
+                                                                },
+                                                            false ->
+                                                                match top.kind == FRAME_ARRAY_TAIL {
+                                                                    true ->
+                                                                        match pos >= text.length {
+                                                                            true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                            false ->
+                                                                                match text[pos] != 44u8 {
+                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                                    false -> {
+                                                                                        let alen: ParseResult = parse_array_length_leaf(text, pos + 1u64);
+                                                                                        match alen.status != ERR_OK || alen.position >= text.length {
+                                                                                            true -> alen,
+                                                                                            false ->
+                                                                                                match text[alen.position] != 41u8 {
+                                                                                                    true ->
+                                                                                                        ParseResult {
+                                                                                                            status: ERR_MALFORMED,
+                                                                                                            position: alen.position
+                                                                                                        },
+                                                                                                    false ->
+                                                                                                        step_loop(
+                                                                                                            text,
+                                                                                                            alen.position + 1u64,
+                                                                                                            1u32,
+                                                                                                            carrier_captured,
+                                                                                                            cfg,
+                                                                                                            frames,
+                                                                                                            sp - 1u64,
+                                                                                                            regions,
+                                                                                                            region_count,
+                                                                                                            edits,
+                                                                                                            edit_count,
+                                                                                                            carrier_span,
+                                                                                                            fuel - 1u64
+                                                                                                        )
+                                                                                                }
+                                                                                        }
+                                                                                    }
+                                                                                }
+                                                                        },
+                                                                    false ->
+                                                                        match top.kind == FRAME_CONSTRAINED_TAIL {
+                                                                            true ->
+                                                                                match pos >= text.length {
+                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                                    false ->
+                                                                                        match text[pos] == 44u8 {
+                                                                                            true ->
+                                                                                                step_loop(
+                                                                                                    text,
+                                                                                                    pos + 1u64,
+                                                                                                    2u32,
+                                                                                                    carrier_captured,
+                                                                                                    cfg,
+                                                                                                    frames,
+                                                                                                    sp,
+                                                                                                    regions,
+                                                                                                    region_count,
+                                                                                                    edits,
+                                                                                                    edit_count,
+                                                                                                    carrier_span,
+                                                                                                    fuel - 1u64
+                                                                                                ),
+                                                                                            false ->
+                                                                                                match text[pos] != 41u8 {
+                                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                                                    false ->
+                                                                                                        step_loop(
+                                                                                                            text,
+                                                                                                            pos + 1u64,
+                                                                                                            1u32,
+                                                                                                            carrier_captured,
+                                                                                                            cfg,
+                                                                                                            frames,
+                                                                                                            sp - 1u64,
+                                                                                                            regions,
+                                                                                                            region_count,
+                                                                                                            edits,
+                                                                                                            edit_count,
+                                                                                                            carrier_span,
+                                                                                                            fuel - 1u64
+                                                                                                        )
+                                                                                                }
+                                                                                        }
+                                                                                },
+                                                                            false ->
+                                                                                match top.kind == FRAME_GENERIC_TAIL {
+                                                                                    true ->
+                                                                                        match pos >= text.length {
+                                                                                            true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                                            false ->
+                                                                                                match text[pos] == 44u8 {
+                                                                                                    true -> {
+                                                                                                        let arg_pos: u64 = pos + 1u64;
+                                                                                                        let arg_tok_end: u64 = peek_token_end(text, arg_pos);
+                                                                                                        match token_eq(text, arg_pos, arg_tok_end, "region") {
+                                                                                                            true -> {
+                                                                                                                let reg: ParseResult = parse_declared_region(
+                                                                                                                    text,
+                                                                                                                    arg_pos,
+                                                                                                                    arg_pos,
+                                                                                                                    cfg,
+                                                                                                                    regions,
+                                                                                                                    region_count,
+                                                                                                                    edits,
+                                                                                                                    edit_count
+                                                                                                                );
+                                                                                                                match reg.status != ERR_OK {
+                                                                                                                    true -> reg,
+                                                                                                                    false -> {
+                                                                                                                        frames[sp - 1u64] = Frame {
+                                                                                                                            kind: FRAME_GENERIC_TAIL,
+                                                                                                                            start: top.start,
+                                                                                                                            flag_a: true,
+                                                                                                                            flag_b: top.flag_b
+                                                                                                                        };
+                                                                                                                        step_loop(
+                                                                                                                            text,
+                                                                                                                            reg.position,
+                                                                                                                            1u32,
+                                                                                                                            carrier_captured,
+                                                                                                                            cfg,
+                                                                                                                            frames,
+                                                                                                                            sp,
+                                                                                                                            regions,
+                                                                                                                            region_count,
+                                                                                                                            edits,
+                                                                                                                            edit_count,
+                                                                                                                            carrier_span,
+                                                                                                                            fuel - 1u64
+                                                                                                                        )
+                                                                                                                    }
+                                                                                                                }
+                                                                                                            },
+                                                                                                            false -> {
+                                                                                                                frames[sp - 1u64] = Frame {
+                                                                                                                    kind: FRAME_GENERIC_TAIL,
+                                                                                                                    start: top.start,
+                                                                                                                    flag_a: top.flag_a,
+                                                                                                                    flag_b: true
+                                                                                                                };
+                                                                                                                step_loop(
+                                                                                                                    text,
+                                                                                                                    arg_pos,
+                                                                                                                    0u32,
+                                                                                                                    carrier_captured,
+                                                                                                                    cfg,
+                                                                                                                    frames,
+                                                                                                                    sp,
+                                                                                                                    regions,
+                                                                                                                    region_count,
+                                                                                                                    edits,
+                                                                                                                    edit_count,
+                                                                                                                    carrier_span,
+                                                                                                                    fuel - 1u64
+                                                                                                                )
+                                                                                                            }
+                                                                                                        }
+                                                                                                    },
+                                                                                                    false ->
+                                                                                                        match text[pos] != 41u8 {
+                                                                                                            true ->
+                                                                                                                ParseResult {
+                                                                                                                    status: ERR_MALFORMED,
+                                                                                                                    position: pos
+                                                                                                                },
+                                                                                                            false -> {
+                                                                                                                match top.flag_a && !top.flag_b
+                                                                                                                        && cfg.record_erased_schema {
+                                                                                                                    true -> {
+                                                                                                                        let ec: u64 = edit_count[0u64];
+                                                                                                                        match ec < edits.length
+                                                                                                                                && top.start <= text.length
+                                                                                                                                && text.length - top.start >= 7u64 {
+                                                                                                                            true -> {
+                                                                                                                                edits[ec] = EditRec {
+                                                                                                                                    from: top.start,
+                                                                                                                                    to: top.start + 7u64,
+                                                                                                                                    kind: EDIT_NAMED
+                                                                                                                                };
+                                                                                                                                edit_count[0u64] = ec + 1u64;
+                                                                                                                            },
+                                                                                                                            false -> {
+                                                                                                                            }
+                                                                                                                        };
+                                                                                                                    },
+                                                                                                                    false -> {
+                                                                                                                    }
+                                                                                                                };
+                                                                                                                step_loop(
+                                                                                                                    text,
+                                                                                                                    pos + 1u64,
+                                                                                                                    1u32,
+                                                                                                                    carrier_captured,
+                                                                                                                    cfg,
+                                                                                                                    frames,
+                                                                                                                    sp - 1u64,
+                                                                                                                    regions,
+                                                                                                                    region_count,
+                                                                                                                    edits,
+                                                                                                                    edit_count,
+                                                                                                                    carrier_span,
+                                                                                                                    fuel - 1u64
+                                                                                                                )
+                                                                                                            }
+                                                                                                        }
+                                                                                                }
+                                                                                        },
+                                                                                    false ->
+                                                                                        match top.kind == FRAME_DECLARED_DOMAIN_TAIL {
+                                                                                            true ->
+                                                                                                match pos >= text.length {
+                                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                                                    false ->
+                                                                                                        match text[pos] == 44u8 {
+                                                                                                            true ->
+                                                                                                                step_loop(
+                                                                                                                    text,
+                                                                                                                    pos + 1u64,
+                                                                                                                    0u32,
+                                                                                                                    carrier_captured,
+                                                                                                                    cfg,
+                                                                                                                    frames,
+                                                                                                                    sp,
+                                                                                                                    regions,
+                                                                                                                    region_count,
+                                                                                                                    edits,
+                                                                                                                    edit_count,
+                                                                                                                    carrier_span,
+                                                                                                                    fuel - 1u64
+                                                                                                                ),
+                                                                                                            false ->
+                                                                                                                match text[pos] != 41u8 {
+                                                                                                                    true ->
+                                                                                                                        ParseResult {
+                                                                                                                            status: ERR_MALFORMED,
+                                                                                                                            position: pos
+                                                                                                                        },
+                                                                                                                    false ->
+                                                                                                                        step_loop(
+                                                                                                                            text,
+                                                                                                                            pos + 1u64,
+                                                                                                                            1u32,
+                                                                                                                            carrier_captured,
+                                                                                                                            cfg,
+                                                                                                                            frames,
+                                                                                                                            sp - 1u64,
+                                                                                                                            regions,
+                                                                                                                            region_count,
+                                                                                                                            edits,
+                                                                                                                            edit_count,
+                                                                                                                            carrier_span,
+                                                                                                                            fuel - 1u64
+                                                                                                                        )
+                                                                                                                }
+                                                                                                        }
+                                                                                                },
+                                                                                            false -> {
+                                                                                                // FRAME_OMEGA_LAYOUT_TAIL
+                                                                                                match pos >= text.length {
+                                                                                                    true -> ParseResult { status: ERR_MALFORMED, position: pos },
+                                                                                                    false ->
+                                                                                                        match text[pos] == 44u8 {
+                                                                                                            true -> {
+                                                                                                                let s_pos: u64 = pos + 1u64;
+                                                                                                                let s_tok_end: u64 = peek_token_end(text, s_pos);
+                                                                                                                match !token_eq(
+                                                                                                                        text,
+                                                                                                                        s_pos,
+                                                                                                                        s_tok_end,
+                                                                                                                        "schema"
+                                                                                                                    ) || s_tok_end >= text.length
+                                                                                                                        || sp >= frames.length {
+                                                                                                                    true ->
+                                                                                                                        ParseResult {
+                                                                                                                            status: ERR_MALFORMED,
+                                                                                                                            position: s_pos
+                                                                                                                        },
+                                                                                                                    false ->
+                                                                                                                        match text[s_tok_end] != 40u8 {
+                                                                                                                            true ->
+                                                                                                                                ParseResult {
+                                                                                                                                    status: ERR_MALFORMED,
+                                                                                                                                    position: s_tok_end
+                                                                                                                                },
+                                                                                                                            false -> {
+                                                                                                                                frames[sp] = Frame {
+                                                                                                                                    kind: FRAME_EXPECT_CLOSE,
+                                                                                                                                    start: s_pos,
+                                                                                                                                    flag_a: false,
+                                                                                                                                    flag_b: false
+                                                                                                                                };
+                                                                                                                                step_loop(
+                                                                                                                                    text,
+                                                                                                                                    s_tok_end + 1u64,
+                                                                                                                                    0u32,
+                                                                                                                                    carrier_captured,
+                                                                                                                                    cfg,
+                                                                                                                                    frames,
+                                                                                                                                    sp + 1u64,
+                                                                                                                                    regions,
+                                                                                                                                    region_count,
+                                                                                                                                    edits,
+                                                                                                                                    edit_count,
+                                                                                                                                    carrier_span,
+                                                                                                                                    fuel - 1u64
+                                                                                                                                )
+                                                                                                                            }
+                                                                                                                        }
+                                                                                                                }
+                                                                                                            },
+                                                                                                            false ->
+                                                                                                                match text[pos] != 41u8 {
+                                                                                                                    true ->
+                                                                                                                        ParseResult {
+                                                                                                                            status: ERR_MALFORMED,
+                                                                                                                            position: pos
+                                                                                                                        },
+                                                                                                                    false ->
+                                                                                                                        step_loop(
+                                                                                                                            text,
+                                                                                                                            pos + 1u64,
+                                                                                                                            1u32,
+                                                                                                                            carrier_captured,
+                                                                                                                            cfg,
+                                                                                                                            frames,
+                                                                                                                            sp - 1u64,
+                                                                                                                            regions,
+                                                                                                                            region_count,
+                                                                                                                            edits,
+                                                                                                                            edit_count,
+                                                                                                                            carrier_span,
+                                                                                                                            fuel - 1u64
+                                                                                                                        )
+                                                                                                                }
+                                                                                                        }
+                                                                                                }
+                                                                                            }
+                                                                                        }
+                                                                                }
+                                                                        }
+                                                                }
+                                                        }
+                                                }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+        }
+    }
+}
+
+// Insertion sort regions by `owner_start` ascending (small N <= 32).
+machine sort_regions(
+    regions: @mutable [RegionRec],
+    count: u64
+)
+    requires count <= regions.length
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        false -> outer(regions, count, 1u64)
+    }
+
+    machine outer(
+        regions: @mutable [RegionRec],
+        count: u64,
+        i: u64
+    )
+        requires count <= regions.length
+        requires i <= count
+        terminates by count - i
+    {
+        match i >= count {
+            true -> {
+            },
+            false -> {
+                let key: RegionRec = regions[i];
+                shift_down(regions, key, i);
+                outer(regions, count, i + 1u64)
+            }
+        }
+    }
+
+    machine shift_down(
+        regions: @mutable [RegionRec],
+        key: RegionRec,
+        j: u64
+    )
+        requires j < regions.length
+        terminates by j
+    {
+        match j == 0u64 {
+            true -> {
+                regions[0u64] = key;
+            },
+            false -> {
+                let prev: RegionRec = regions[j - 1u64];
+                match prev.owner_start > key.owner_start {
+                    true -> {
+                        regions[j] = prev;
+                        shift_down(regions, key, j - 1u64)
+                    },
+                    false -> {
+                        regions[j] = key;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Insertion sort edits by `from` ascending.
+machine sort_edits(
+    edits: @mutable [EditRec],
+    count: u64
+)
+    requires count <= edits.length
+{
+    match count <= 1u64 {
+        true -> {
+        },
+        false -> outer(edits, count, 1u64)
+    }
+
+    machine outer(
+        edits: @mutable [EditRec],
+        count: u64,
+        i: u64
+    )
+        requires count <= edits.length
+        requires i <= count
+        terminates by count - i
+    {
+        match i >= count {
+            true -> {
+            },
+            false -> {
+                let key: EditRec = edits[i];
+                shift_down(edits, key, i);
+                outer(edits, count, i + 1u64)
+            }
+        }
+    }
+
+    machine shift_down(
+        edits: @mutable [EditRec],
+        key: EditRec,
+        j: u64
+    )
+        requires j < edits.length
+        terminates by j
+    {
+        match j == 0u64 {
+            true -> {
+                edits[0u64] = key;
+            },
+            false -> {
+                let prev: EditRec = edits[j - 1u64];
+                match prev.from > key.from {
+                    true -> {
+                        edits[j] = prev;
+                        shift_down(edits, key, j - 1u64)
+                    },
+                    false -> {
+                        edits[j] = key;
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Streams `source` with sorted `edits[0..edit_count]` applied and verifies exact byte equality with `target` (zero allocation!).
+machine matches_with_edits(
+    source: @[u8],
+    target: @[u8],
+    edits: @[EditRec],
+    edit_count: u64
+) -> bool
+    requires edit_count <= edits.length
+{
+    walk(source, target, edits, edit_count, 0u64, 0u64, 0u64)
+
+    machine walk(
+        source: @[u8],
+        target: @[u8],
+        edits: @[EditRec],
+        edit_count: u64,
+        idx: u64,
+        src_pos: u64,
+        tgt_pos: u64
+    ) -> bool
+        requires edit_count <= edits.length
+        requires idx <= edit_count
+        requires src_pos <= source.length
+        requires tgt_pos <= target.length
+        terminates by edit_count - idx
+    {
+        match idx >= edit_count {
+            true -> slice_eq(source, src_pos, source.length, target, tgt_pos, target.length),
+            false -> {
+                let ed: EditRec = edits[idx];
+                match ed.from < src_pos || ed.to < ed.from || ed.to > source.length {
+                    true -> false,
+                    false -> {
+                        let prefix_len: u64 = ed.from - src_pos;
+                        match target.length - tgt_pos < prefix_len {
+                            true -> false,
+                            false ->
+                                match !slice_eq(source, src_pos, ed.from, target, tgt_pos, tgt_pos + prefix_len) {
+                                    true -> false,
+                                    false -> {
+                                        let after_prefix: u64 = tgt_pos + prefix_len;
+                                        match ed.kind == EDIT_DELETE {
+                                            true -> walk(source, target, edits, edit_count, idx + 1u64, ed.to, after_prefix),
+                                            false ->
+                                                match ed.kind == EDIT_NAMED {
+                                                    true -> {
+                                                        let tlen: u64 = target.length;
+                                                        match tlen < 5u64 {
+                                                            true -> false,
+                                                            false -> {
+                                                                let max_ap: u64 = tlen - 5u64;
+                                                                match after_prefix > max_ap {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        let next_tgt: u64 = after_prefix +% 5u64;
+                                                                        match next_tgt <= target.length && next_tgt >= after_prefix {
+                                                                            false -> false,
+                                                                            true ->
+                                                                                match slice_eq(target, after_prefix, next_tgt, "named", 0u64, 5u64) {
+                                                                                    true -> walk(source, target, edits, edit_count, idx + 1u64, ed.to, next_tgt),
+                                                                                    false -> false
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    },
+                                                    false -> {
+                                                        // EDIT_TOOLCHAIN: "toolchain-owner" (15 bytes)
+                                                        let tlen: u64 = target.length;
+                                                        match tlen < 15u64 {
+                                                            true -> false,
+                                                            false -> {
+                                                                let max_ap: u64 = tlen - 15u64;
+                                                                match after_prefix > max_ap {
+                                                                    true -> false,
+                                                                    false -> {
+                                                                        let next_tgt: u64 = after_prefix +% 15u64;
+                                                                        match next_tgt <= target.length && next_tgt >= after_prefix {
+                                                                            false -> false,
+                                                                            true ->
+                                                                                match slice_eq(target, after_prefix, next_tgt, "toolchain-owner", 0u64, 15u64) {
+                                                                                    true -> walk(source, target, edits, edit_count, idx + 1u64, ed.to, next_tgt),
+                                                                                    false -> false
+                                                                                }
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Public 1:1 API: `validate_source_type_description`.
+public machine validate_source_type_description(
+    description: @[u8]
+) -> ParseResult {
+    mutable regions: [RegionRec; 1] = [RegionRec { owner_start: 0u64, ordinal: 0u32 }];
+    mutable region_count: [u64; 1] = [0u64];
+    mutable edits: [EditRec; 1] = [EditRec { from: 0u64, to: 0u64, kind: 0u32 }];
+    mutable edit_count: [u64; 1] = [0u64];
+    mutable span: [u64; 2] = [0u64, 0u64];
+    let cfg: ParseConfig = ParseConfig {
+        signature_regions: false,
+        require_exact_owners: false,
+        record_erased_schema: false,
+        project_owners: false,
+        capture_carrier: false
+    };
+    run_type_parser(description, cfg, @mutable regions[..], @mutable region_count, @mutable edits[..], @mutable edit_count, @mutable span)
+}
+
+// Public 1:1 API: single-pass `source_type_carrier` (peels outer `constrained(...)` while validating full grammar).
+public machine source_type_carrier(
+    description: @[u8]
+) -> SpanResult {
+    mutable regions: [RegionRec; 1] = [RegionRec { owner_start: 0u64, ordinal: 0u32 }];
+    mutable region_count: [u64; 1] = [0u64];
+    mutable edits: [EditRec; 1] = [EditRec { from: 0u64, to: 0u64, kind: 0u32 }];
+    mutable edit_count: [u64; 1] = [0u64];
+    mutable span: [u64; 2] = [0u64, 0u64];
+    let cfg: ParseConfig = ParseConfig {
+        signature_regions: false,
+        require_exact_owners: false,
+        record_erased_schema: false,
+        project_owners: false,
+        capture_carrier: true
+    };
+    let res: ParseResult = run_type_parser(
+        description,
+        cfg,
+        @mutable regions[..],
+        @mutable region_count,
+        @mutable edits[..],
+        @mutable edit_count,
+        @mutable span
+    );
+    match res.status != ERR_OK {
+        true -> SpanResult { status: res.status, start: 0u64, end: 0u64 },
+        false -> SpanResult { status: ERR_OK, start: span[0u64], end: span[1u64] }
+    }
+}
+
+// Public 1:1 API: `exact_type_describes(declared, exact)`.
+// Fast-path rejects immediately when `declared != exact` and `exact` contains no `toolchain-source-owner`.
+public machine exact_type_describes(
+    declared: @[u8],
+    exact: @[u8]
+) -> bool {
+    let same: bool = slice_eq(declared, 0u64, declared.length, exact, 0u64, exact.length);
+    match !same && !bytes_contains(exact, "toolchain-source-owner") {
+        true -> false,
+        false -> {
+            mutable regions: [RegionRec; 1] = [RegionRec { owner_start: 0u64, ordinal: 0u32 }];
+            mutable region_count: [u64; 1] = [0u64];
+            mutable edits: [EditRec; 64];
+            mutable edit_count: [u64; 1] = [0u64];
+            mutable span: [u64; 2] = [0u64, 0u64];
+            let cfg: ParseConfig = ParseConfig {
+                signature_regions: false,
+                require_exact_owners: true,
+                record_erased_schema: false,
+                project_owners: !same,
+                capture_carrier: false
+            };
+            let res: ParseResult = run_type_parser(
+                exact,
+                cfg,
+                @mutable regions[..],
+                @mutable region_count,
+                @mutable edits[..],
+                @mutable edit_count,
+                @mutable span
+            );
+            match res.status != ERR_OK {
+                true -> false,
+                false -> {
+                    let ec: u64 = edit_count[0u64];
+                    match ec == 0u64 {
+                        true -> same,
+                        false ->
+                            match ec <= 64u64 {
+                                true -> matches_with_edits(exact, declared, @edits[..], ec),
+                                false -> false
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Public 1:1 API: `schema_carrier_region_count(declared, carrier, has_first, first_region)`.
+// Fast-path skips region/edit buffering and sorting when `declared` contains no `region(`.
+public machine schema_carrier_region_count(
+    declared: @[u8],
+    carrier: @[u8],
+    has_first: bool,
+    first_region: u32
+) -> SchemaCountResult {
+    match !bytes_contains(declared, "region(") {
+        true ->
+            match !slice_eq(declared, 0u64, declared.length, carrier, 0u64, carrier.length) {
+                true -> SchemaCountResult { matched: false, count: 0u32 },
+                false -> {
+                    mutable regions: [RegionRec; 1] = [RegionRec { owner_start: 0u64, ordinal: 0u32 }];
+                    mutable region_count: [u64; 1] = [0u64];
+                    mutable edits: [EditRec; 1] = [EditRec { from: 0u64, to: 0u64, kind: 0u32 }];
+                    mutable edit_count: [u64; 1] = [0u64];
+                    mutable span: [u64; 2] = [0u64, 0u64];
+                    let cfg: ParseConfig = ParseConfig {
+                        signature_regions: true,
+                        require_exact_owners: false,
+                        record_erased_schema: false,
+                        project_owners: false,
+                        capture_carrier: false
+                    };
+                    let res: ParseResult = run_type_parser(
+                        declared,
+                        cfg,
+                        @mutable regions[..],
+                        @mutable region_count,
+                        @mutable edits[..],
+                        @mutable edit_count,
+                        @mutable span
+                    );
+                    SchemaCountResult { matched: res.status == ERR_OK, count: 0u32 }
+                }
+            },
+        false -> {
+            mutable regions: [RegionRec; 32];
+            mutable region_count: [u64; 1] = [0u64];
+            mutable edits: [EditRec; 64];
+            mutable edit_count: [u64; 1] = [0u64];
+            mutable span: [u64; 2] = [0u64, 0u64];
+            let cfg: ParseConfig = ParseConfig {
+                signature_regions: true,
+                require_exact_owners: false,
+                record_erased_schema: true,
+                project_owners: false,
+                capture_carrier: false
+            };
+            let res: ParseResult = run_type_parser(
+                declared,
+                cfg,
+                @mutable regions[..],
+                @mutable region_count,
+                @mutable edits[..],
+                @mutable edit_count,
+                @mutable span
+            );
+            match res.status != ERR_OK {
+                true -> SchemaCountResult { matched: false, count: 0u32 },
+                false -> {
+                    let rc: u64 = region_count[0u64];
+                    let ec: u64 = edit_count[0u64];
+                    match rc > 32u64 || ec > 64u64 {
+                        true -> SchemaCountResult { matched: false, count: 0u32 },
+                        false -> {
+                            sort_regions(@mutable regions[..], rc);
+                            let seq_ok: bool = match has_first {
+                                false -> true,
+                                true -> check_sequential(@regions[..], rc, first_region, 0u64)
+                            };
+                            match !seq_ok {
+                                true -> SchemaCountResult { matched: false, count: 0u32 },
+                                false -> {
+                                    sort_edits(@mutable edits[..], ec);
+                                    let eq: bool = matches_with_edits(declared, carrier, @edits[..], ec);
+                                    SchemaCountResult { matched: eq, count: rc as u32 }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine check_sequential(
+        regions: @[RegionRec],
+        count: u64,
+        first: u32,
+        idx: u64
+    ) -> bool
+        requires count <= regions.length
+        requires idx <= count
+        terminates by count - idx
+    {
+        match idx >= count {
+            true -> true,
+            false -> {
+                let first_u64: u64 = first as u64;
+                match idx > 4294967295u64 - first_u64 {
+                    true -> false,
+                    false -> {
+                        let expected: u32 = (first_u64 + idx) as u32;
+                        match regions[idx].ordinal != expected {
+                            true -> false,
+                            false -> check_sequential(regions, count, first, idx + 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Public 1:1 API: `compiler_type_atom(identity)`.
+// Matches `named(name(compiler-type(atom(<...>))))` (with escaped parentheses in outer `name(...)`).
+public machine compiler_type_atom_span(
+    identity: @[u8]
+) -> SpanResult {
+    let tok_end: u64 = peek_token_end(identity, 0u64);
+    match !token_eq(identity, 0u64, tok_end, "named") || tok_end >= identity.length {
+        true -> SpanResult { status: ERR_MALFORMED, start: 0u64, end: 0u64 },
+        false ->
+            match identity[tok_end] != 40u8 {
+                true -> SpanResult { status: ERR_MALFORMED, start: 0u64, end: 0u64 },
+                false -> {
+                    let name_raw: RawValueResult = expect_tagged_atom(identity, tok_end + 1u64, "name");
+                    match name_raw.status != ERR_OK || name_raw.next_pos >= identity.length {
+                        true -> SpanResult { status: ERR_MALFORMED, start: 0u64, end: 0u64 },
+                        false ->
+                            match identity[name_raw.next_pos] != 41u8 || name_raw.next_pos + 1u64 != identity.length {
+                                true -> SpanResult { status: ERR_MALFORMED, start: 0u64, end: 0u64 },
+                                false -> {
+                                    // Inside escaped `name(...)`, compiler-type atom has exact prefix
+                                    // `compiler-type\(atom\(` (21 bytes) and suffix `\)\)` (4 bytes).
+                                    let ns: u64 = name_raw.start;
+                                    let ne: u64 = name_raw.end;
+                                    match identity.length < 25u64 || ns > identity.length - 25u64 || ne < ns + 25u64 {
+                                        true -> SpanResult { status: ERR_MALFORMED, start: 0u64, end: 0u64 },
+                                        false -> {
+                                            let pfx_ok: bool = slice_eq(identity, ns, ns + 21u64, "compiler-type\\(atom\\(", 0u64, 21u64);
+                                            let sfx_ok: bool = slice_eq(identity, ne - 4u64, ne, "\\)\\)", 0u64, 4u64);
+                                            match pfx_ok && sfx_ok {
+                                                true -> SpanResult { status: ERR_OK, start: ns + 21u64, end: ne - 4u64 },
+                                                false -> SpanResult { status: ERR_MALFORMED, start: 0u64, end: 0u64 }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
