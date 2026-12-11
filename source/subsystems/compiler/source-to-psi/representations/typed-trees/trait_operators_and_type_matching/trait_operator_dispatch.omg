@@ -1,0 +1,333 @@
+/*
+    Trait operator bound reachability, early-exit trait-scope existence checks,
+    and single-pass boundary trait operator requirement filtering
+    (`operator/trait_operators.rs`).
+*/
+
+public const INVALID_TRAIT: u32 = 4294967295u32;
+
+public data TraitRow [copy] {
+    symbol: u32;
+    is_boundary: bool;
+    is_visible: bool;
+    type_param_count: u32;
+    complete_headers: bool;
+    sigs_start: u32;
+    sigs_len: u32;
+    bounds_start: u32;
+    bounds_len: u32;
+    parents_start: u32;
+    parents_len: u32;
+}
+
+public data TraitSigRow [copy] {
+    symbol: u32;
+    spelling: u8;
+    type_param_count: u32;
+    matches_operands: bool;
+}
+
+public data TraitVisitState [copy] {
+    trait_idx: u32;
+    through_bound: bool;
+}
+
+machine visited_contains_loop(
+    visited: @[TraitVisitState],
+    len: u64,
+    target: TraitVisitState,
+    idx: u64
+) -> bool
+    requires len <= visited.length
+    requires idx <= len
+    terminates by len - idx
+{
+    match idx == len {
+        true -> false,
+        false -> {
+            let row: TraitVisitState = visited[idx];
+            match row.trait_idx == target.trait_idx && row.through_bound == target.through_bound {
+                true -> true,
+                false -> visited_contains_loop(visited, len, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine sigs_have_spelling_loop(
+    sigs: @[TraitSigRow],
+    start: u64,
+    remaining: u64,
+    spelling: u8
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 || start >= sigs.length {
+        true -> false,
+        false ->
+            match sigs[start].spelling == spelling {
+                true -> true,
+                false -> sigs_have_spelling_loop(sigs, start + 1u64, remaining - 1u64, spelling)
+            }
+    }
+}
+
+machine push_trait_edges_loop(
+    edges: @[u32],
+    start: u64,
+    remaining: u64,
+    through_bound: bool,
+    pending: @mutable [TraitVisitState],
+    sp: u64
+) -> u64
+    requires sp <= pending.length
+    ensures result <= pending.length
+    terminates by remaining
+{
+    match remaining == 0u64 || start >= edges.length || sp == pending.length {
+        true -> sp,
+        false -> {
+            pending[sp] = TraitVisitState { trait_idx: edges[start], through_bound: through_bound };
+            push_trait_edges_loop(edges, start + 1u64, remaining - 1u64, through_bound, pending, sp + 1u64)
+        }
+    }
+}
+
+machine bound_reachability_loop(
+    traits: @[TraitRow],
+    sigs: @[TraitSigRow],
+    bound_edges: @[u32],
+    parent_edges: @[u32],
+    spelling: u8,
+    pending: @mutable [TraitVisitState],
+    sp: u64,
+    visited: @mutable [TraitVisitState],
+    v_len: u64,
+    budget: u64
+) -> bool
+    requires sp <= pending.length
+    requires v_len <= visited.length
+    terminates by budget
+{
+    match sp == 0u64 {
+        true -> false,
+        false ->
+            match budget == 0u64 {
+                // Fail closed if traversal budget is exhausted.
+                true -> true,
+                false -> {
+                    let next_sp: u64 = sp - 1u64;
+                    let state: TraitVisitState = pending[next_sp];
+                    match visited_contains_loop(@visited[..], v_len, state, 0u64) {
+                        true -> bound_reachability_loop(traits, sigs, bound_edges, parent_edges, spelling, pending, next_sp, visited, v_len, budget - 1u64),
+                        false -> {
+                            let next_v_len: u64 = match v_len < visited.length {
+                                true -> {
+                                    visited[v_len] = state;
+                                    v_len + 1u64
+                                },
+                                false -> v_len
+                            };
+                            let idx: u64 = state.trait_idx as u64;
+                            match state.trait_idx == INVALID_TRAIT || idx >= traits.length {
+                                // Fail closed when a referenced trait declaration is missing.
+                                true -> true,
+                                false -> {
+                                    let tr: TraitRow = traits[idx];
+                                    match !tr.complete_headers {
+                                        true -> true,
+                                        false -> {
+                                            let found_here: bool = state.through_bound && sigs_have_spelling_loop(
+                                                sigs,
+                                                tr.sigs_start as u64,
+                                                tr.sigs_len as u64,
+                                                spelling
+                                            );
+                                            match found_here {
+                                                true -> true,
+                                                false -> {
+                                                    let sp1: u64 = push_trait_edges_loop(
+                                                        bound_edges,
+                                                        tr.bounds_start as u64,
+                                                        tr.bounds_len as u64,
+                                                        true,
+                                                        pending,
+                                                        next_sp
+                                                    );
+                                                    let sp2: u64 = push_trait_edges_loop(
+                                                        parent_edges,
+                                                        tr.parents_start as u64,
+                                                        tr.parents_len as u64,
+                                                        state.through_bound,
+                                                        pending,
+                                                        sp1
+                                                    );
+                                                    bound_reachability_loop(
+                                                        traits,
+                                                        sigs,
+                                                        bound_edges,
+                                                        parent_edges,
+                                                        spelling,
+                                                        pending,
+                                                        sp2,
+                                                        visited,
+                                                        next_v_len,
+                                                        budget - 1u64
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine abstract_requirement_may_have_operator_bound(
+    traits: @[TraitRow],
+    sigs: @[TraitSigRow],
+    bound_edges: @[u32],
+    parent_edges: @[u32],
+    root_trait_idx: u32,
+    spelling: u8,
+    pending: @mutable [TraitVisitState],
+    visited: @mutable [TraitVisitState]
+) -> bool {
+    match pending.length == 0u64 {
+        true -> true,
+        false -> {
+            pending[0u64] = TraitVisitState { trait_idx: root_trait_idx, through_bound: false };
+            bound_reachability_loop(traits, sigs, bound_edges, parent_edges, spelling, pending, 1u64, visited, 0u64, 64u64)
+        }
+    }
+}
+
+machine collect_trait_boundary_sigs_loop(
+    sigs: @[TraitSigRow],
+    start: u64,
+    remaining: u64,
+    spelling: u8,
+    trait_visible: bool,
+    checked_visibility: bool,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by remaining
+{
+    match remaining == 0u64 || start >= sigs.length {
+        true -> written,
+        false -> {
+            let sig: TraitSigRow = sigs[start];
+            match sig.spelling == spelling && sig.type_param_count == 0u32 {
+                false -> collect_trait_boundary_sigs_loop(sigs, start + 1u64, remaining - 1u64, spelling, trait_visible, checked_visibility, out, written),
+                true ->
+                    match !checked_visibility && !trait_visible {
+                        // Deferred visibility check fails once for the whole trait.
+                        true -> written,
+                        false -> {
+                            let next_written: u64 = match sig.matches_operands && written < out.length {
+                                true -> {
+                                    out[written] = sig.symbol;
+                                    written + 1u64
+                                },
+                                false -> written
+                            };
+                            collect_trait_boundary_sigs_loop(sigs, start + 1u64, remaining - 1u64, spelling, trait_visible, true, out, next_written)
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine collect_boundary_traits_loop(
+    traits: @[TraitRow],
+    sigs: @[TraitSigRow],
+    spelling: u8,
+    idx: u64,
+    out: @mutable [u32],
+    written: u64
+) -> u64
+    requires idx <= traits.length
+    requires written <= out.length
+    ensures result <= out.length
+    terminates by traits.length - idx
+{
+    match idx == traits.length {
+        true -> written,
+        false -> {
+            let tr: TraitRow = traits[idx];
+            let next_written: u64 = match tr.is_boundary && tr.type_param_count == 0u32 {
+                false -> written,
+                true -> collect_trait_boundary_sigs_loop(sigs, tr.sigs_start as u64, tr.sigs_len as u64, spelling, tr.is_visible, false, out, written)
+            };
+            collect_boundary_traits_loop(traits, sigs, spelling, idx + 1u64, out, next_written)
+        }
+    }
+}
+
+public machine collect_boundary_trait_operator_requirements(
+    traits: @[TraitRow],
+    sigs: @[TraitSigRow],
+    spelling: u8,
+    out: @mutable [u32]
+) -> u64
+    ensures result <= out.length
+{
+    collect_boundary_traits_loop(traits, sigs, spelling, 0u64, out, 0u64)
+}
+
+machine scope_sigs_match_loop(
+    sigs: @[TraitSigRow],
+    start: u64,
+    remaining: u64,
+    spelling: u8
+) -> bool
+    terminates by remaining
+{
+    match remaining == 0u64 || start >= sigs.length {
+        true -> false,
+        false -> {
+            let sig: TraitSigRow = sigs[start];
+            match sig.spelling == spelling && sig.matches_operands {
+                true -> true,
+                false -> scope_sigs_match_loop(sigs, start + 1u64, remaining - 1u64, spelling)
+            }
+        }
+    }
+}
+
+public machine trait_scope_operator_meaning_exists_loop(
+    traits: @[TraitRow],
+    sigs: @[TraitSigRow],
+    scope_indices: @[u32],
+    spelling: u8,
+    idx: u64
+) -> bool
+    requires idx <= scope_indices.length
+    terminates by scope_indices.length - idx
+{
+    match idx == scope_indices.length {
+        true -> false,
+        false -> {
+            let t_idx: u64 = scope_indices[idx] as u64;
+            let hit: bool = match t_idx < traits.length {
+                true -> {
+                    let tr: TraitRow = traits[t_idx];
+                    scope_sigs_match_loop(sigs, tr.sigs_start as u64, tr.sigs_len as u64, spelling)
+                },
+                false -> false
+            };
+            match hit {
+                true -> true,
+                false -> trait_scope_operator_meaning_exists_loop(traits, sigs, scope_indices, spelling, idx + 1u64)
+            }
+        }
+    }
+}
