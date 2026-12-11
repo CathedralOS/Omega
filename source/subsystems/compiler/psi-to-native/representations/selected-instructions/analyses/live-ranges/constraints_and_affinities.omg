@@ -196,7 +196,8 @@ machine accumulate_receipt_loop(
     acc_regs: u64,
     acc_frags: u64
 ) -> LiveRangeFunctionCounts
-    terminates?
+    requires idx <= fresh.length
+    terminates by fresh.length - idx
 {
     transition (idx >= fn_len || idx >= fresh.length) {
         true -> LiveRangeFunctionCounts {
@@ -243,8 +244,6 @@ public machine accumulate_live_range_receipt(
     carried: @[bool],
     previous: @[LiveRangeFunctionCounts],
     fn_len: u64
-) -> LiveRangeFunctionCounts
-    terminates?
-{
+) -> LiveRangeFunctionCounts {
     accumulate_receipt_loop(fresh, carried, previous, fn_len, 0u64, 0u64, 0u64)
 }

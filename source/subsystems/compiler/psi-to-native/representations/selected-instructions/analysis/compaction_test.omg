@@ -11,15 +11,13 @@ public trait CompactionTests {
     machine run(
         bufs: @mutable CompactionTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CompactionTestFn = machine(bufs: @mutable CompactionTestBufs) crashes? Trap terminates?;
+public data CompactionTestFn = machine(bufs: @mutable CompactionTestBufs) crashes? Trap;
 
 public machine with_compaction_bufs<const Test: CompactionTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CompactionTestBufs;
     Test(@mutable bufs);
@@ -48,7 +46,6 @@ public machine test_prune_dead_metadata_and_renumber_function(
 )
     satisfies CompactionTests::run
     crashes? Trap
-    terminates?
 {
     // Build a sparse function with dead slots, dead vregs, a live SpillAddress target,
     // and non-dense block/instruction IDs.

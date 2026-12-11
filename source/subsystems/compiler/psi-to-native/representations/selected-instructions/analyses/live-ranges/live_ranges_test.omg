@@ -16,15 +16,13 @@ public trait LiveRangesTests {
     machine run(
         bufs: @mutable LiveRangesTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data LiveRangesTestFn = machine(bufs: @mutable LiveRangesTestBufs) crashes? Trap terminates?;
+public data LiveRangesTestFn = machine(bufs: @mutable LiveRangesTestBufs) crashes? Trap;
 
 public machine with_live_ranges_bufs<const Test: LiveRangesTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: LiveRangesTestBufs;
     Test(@mutable bufs);
@@ -49,7 +47,6 @@ public machine test_fragments_points_domains_and_coalescing(
 )
     satisfies LiveRangesTests::run
     crashes? Trap
-    terminates?
 {
     let b0: |fr|::PointResult = |fr|::before_point(3u32);
     let a0: |fr|::PointResult = |fr|::after_point(3u32);
@@ -84,7 +81,6 @@ public machine test_interference_pairwise_overlap_and_ordering(
 )
     satisfies LiveRangesTests::run
     crashes? Trap
-    terminates?
 {
     // vreg 3: [0, 5)
     // vreg 1: [3, 8) (overlaps vreg 3!)
@@ -109,7 +105,6 @@ public machine test_affinities_tuples_ties_and_receipt_counts(
 )
     satisfies LiveRangesTests::run
     crashes? Trap
-    terminates?
 {
     bufs.op_vregs[0u64] = 10u32;
     bufs.op_vregs[1u64] = 20u32;

@@ -95,9 +95,7 @@ public machine intf_extend_lower_run(
     t: @mutable VirtualInterferences,
     lower: u32,
     highers: @[u32]
-) -> bool
-    terminates?
-{
+) -> bool {
     match highers.length == 0u64 {
         true -> true,
         _ -> {
@@ -139,7 +137,7 @@ public machine intf_extend_lower_run(
         i: u64
     )
         requires i <= src.length && base <= INTF_MAX_EDGES && src.length <= INTF_MAX_EDGES - base
-        terminates?
+        terminates by src.length - i
     {
         transition i < src.length {
             true -> {
@@ -159,27 +157,27 @@ machine partition_run(
 ) -> u64
     requires rc <= INTF_MAX_RUNS
     ensures result <= rc
-    terminates?
 {
-    search(t, 0u64, rc, rc, index)
+    search(t, 0u64, rc, rc, index, rc)
 
     machine search(
         t: @VirtualInterferences,
         lo: u64,
         hi: u64,
         rc: u64,
-        index: u64
+        index: u64,
+        remaining: u64
     ) -> u64
         requires lo <= hi && hi <= rc && rc <= INTF_MAX_RUNS
         ensures result <= rc
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + ((hi - lo) / 2u64);
                 match t.run_ends[mid] <= index {
-                    true -> search(t, mid + 1u64, hi, rc, index),
-                    _ -> search(t, lo, mid, rc, index)
+                    true -> search(t, mid + 1u64, hi, rc, index, remaining - 1u64),
+                    _ -> search(t, lo, mid, rc, index, remaining - 1u64)
                 }
             },
             _ -> lo
@@ -190,9 +188,7 @@ machine partition_run(
 public machine intf_get(
     t: @VirtualInterferences,
     index: u64
-) -> OptionalInterference
-    terminates?
-{
+) -> OptionalInterference {
     match index < t.edge_count && t.edge_count <= INTF_MAX_EDGES && t.run_count <= INTF_MAX_RUNS {
         true -> {
             let run: u64 = partition_run(t, t.run_count, index);
@@ -218,9 +214,7 @@ public machine intf_get(
 public machine intf_binary_search_sorted(
     t: @VirtualInterferences,
     target: VirtualInterference
-) -> BinarySearchResult
-    terminates?
-{
+) -> BinarySearchResult {
     let rc: u64 = t.run_count;
     let ec: u64 = t.edge_count;
     match rc <= INTF_MAX_RUNS && ec <= INTF_MAX_EDGES {
@@ -251,27 +245,27 @@ public machine intf_binary_search_sorted(
     ) -> u64
         requires n <= INTF_MAX_RUNS
         ensures result <= n
-        terminates?
     {
-        go(arr, 0u64, n, n, target)
+        go(arr, 0u64, n, n, target, n)
 
         machine go(
             arr: @[u32; 128],
             lo: u64,
             hi: u64,
             n: u64,
-            target: u32
+            target: u32,
+            remaining: u64
         ) -> u64
             requires lo <= hi && hi <= n && n <= INTF_MAX_RUNS
             ensures result <= n
-            terminates?
+            terminates by remaining
         {
-            transition lo < hi {
+            transition lo < hi && remaining > 0u64 {
                 true -> {
                     let mid: u64 = lo + ((hi - lo) / 2u64);
                     match arr[mid] < target {
-                        true -> go(arr, mid + 1u64, hi, n, target),
-                        _ -> go(arr, lo, mid, n, target)
+                        true -> go(arr, mid + 1u64, hi, n, target, remaining - 1u64),
+                        _ -> go(arr, lo, mid, n, target, remaining - 1u64)
                     }
                 },
                 _ -> lo
@@ -286,21 +280,21 @@ public machine intf_binary_search_sorted(
         target: u32
     ) -> BinarySearchResult
         requires start <= end && end <= INTF_MAX_EDGES
-        terminates?
     {
-        go(arr, start, end, end, target)
+        go(arr, start, end, end, target, end - start)
 
         machine go(
             arr: @[u32; 512],
             lo: u64,
             hi: u64,
             end: u64,
-            target: u32
+            target: u32,
+            remaining: u64
         ) -> BinarySearchResult
             requires lo <= hi && hi <= end && end <= INTF_MAX_EDGES
-            terminates?
+            terminates by remaining
         {
-            transition lo < hi {
+            transition lo < hi && remaining > 0u64 {
                 true -> {
                     let mid: u64 = lo + ((hi - lo) / 2u64);
                     let v: u32 = arr[mid];
@@ -308,8 +302,8 @@ public machine intf_binary_search_sorted(
                         true -> BinarySearchResult { found: true, index: mid },
                         _ ->
                             match v < target {
-                                true -> go(arr, mid + 1u64, hi, end, target),
-                                _ -> go(arr, lo, mid, end, target)
+                                true -> go(arr, mid + 1u64, hi, end, target, remaining - 1u64),
+                                _ -> go(arr, lo, mid, end, target, remaining - 1u64)
                             }
                     }
                 },
@@ -321,9 +315,7 @@ public machine intf_binary_search_sorted(
 
 public machine intf_is_strictly_sorted(
     t: @VirtualInterferences
-) -> bool
-    terminates?
-{
+) -> bool {
     let rc: u64 = t.run_count;
     let ec: u64 = t.edge_count;
     match rc <= INTF_MAX_RUNS && ec <= INTF_MAX_EDGES {
@@ -339,7 +331,7 @@ public machine intf_is_strictly_sorted(
         prev_end: u64
     ) -> bool
         requires r <= rc && rc <= INTF_MAX_RUNS && prev_end <= ec && ec <= INTF_MAX_EDGES
-        terminates?
+        terminates by rc - r
     {
         transition r < rc {
             true -> {
@@ -367,7 +359,7 @@ public machine intf_is_strictly_sorted(
         i: u64
     ) -> bool
         requires start < end && i >= start + 1u64 && i <= end && end <= INTF_MAX_EDGES
-        terminates?
+        terminates by end - i
     {
         transition i < end {
             true ->
@@ -383,9 +375,7 @@ public machine intf_is_strictly_sorted(
 public machine intf_sort_and_dedup(
     t: @mutable VirtualInterferences,
     scratch: @mutable [VirtualInterference; 512]
-)
-    terminates?
-{
+) {
     let ec: u64 = t.edge_count;
     match ec > 1u64 && ec <= INTF_MAX_EDGES && !intf_is_strictly_sorted(t) {
         true -> {
@@ -410,7 +400,7 @@ public machine intf_sort_and_dedup(
         i: u64
     )
         requires i <= n && n <= INTF_MAX_EDGES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -429,7 +419,7 @@ public machine intf_sort_and_dedup(
         i: u64
     )
         requires i <= n && n <= INTF_MAX_EDGES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -448,7 +438,7 @@ public machine intf_sort_and_dedup(
         key: VirtualInterference
     )
         requires j < INTF_MAX_EDGES
-        terminates?
+        terminates by j
     {
         transition j > 0u64 && intf_pair_cmp(buf[j - 1u64], key) > 0i8 {
             true -> {
@@ -468,7 +458,7 @@ public machine intf_sort_and_dedup(
         w: u64
     ) -> u64
         requires i <= n && w <= i && w >= 1u64 && n <= INTF_MAX_EDGES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -492,7 +482,7 @@ public machine intf_sort_and_dedup(
         i: u64
     )
         requires i <= n && n <= INTF_MAX_EDGES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {

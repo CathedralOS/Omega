@@ -167,18 +167,37 @@ public machine reverse_fragments_range(
     fragments: @mutable [LiveRangeFragment],
     lo: u64,
     hi: u64
-)
-    terminates?
-{
-    transition (hi <= lo || hi - lo <= 1u64 || hi > fragments.length) {
-        true -> {
-        },
+) {
+    transition (lo < hi && hi <= fragments.length) {
+        true -> reverse_loop(fragments, lo, hi),
         false -> {
-            let right: u64 = hi - 1u64;
-            let tmp: LiveRangeFragment = fragments[lo];
-            fragments[lo] = fragments[right];
-            fragments[right] = tmp;
-            reverse_fragments_range(fragments, lo + 1u64, right)
+        }
+    }
+
+    machine reverse_loop(
+        fragments: @mutable [LiveRangeFragment],
+        lo: u64,
+        hi: u64
+    )
+        requires lo <= hi && hi <= fragments.length
+        terminates by hi - lo
+    {
+        transition (lo < hi) {
+            false -> {
+            },
+            true -> {
+                let right: u64 = hi - 1u64;
+                transition (lo < right) {
+                    false -> {
+                    },
+                    true -> {
+                        let tmp: LiveRangeFragment = fragments[lo];
+                        fragments[lo] = fragments[right];
+                        fragments[right] = tmp;
+                        reverse_loop(fragments, lo + 1u64, right)
+                    }
+                }
+            }
         }
     }
 }
