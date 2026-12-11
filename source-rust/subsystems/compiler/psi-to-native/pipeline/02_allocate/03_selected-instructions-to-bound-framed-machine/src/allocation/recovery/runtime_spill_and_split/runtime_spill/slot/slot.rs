@@ -450,14 +450,12 @@ pub(crate) fn assign(
     let mut window_of_end: Vec<Option<usize>> = vec![None; block_count];
     let mut state = entries.scratch();
     let mut sampled: Vec<usize> = Vec::new();
-    let mut event_positions: Vec<usize> = Vec::new();
     for (block_index, block) in function.blocks.iter().enumerate() {
         let positions = &uses[block_index];
-        if positions.unpinned.is_empty()
-            && positions.pinned.is_empty()
-            && positions.dedicated.is_empty()
-            && !positions.end_of_block
-        {
+        let non_empty_lists = usize::from(!positions.unpinned.is_empty())
+            + usize::from(!positions.pinned.is_empty())
+            + usize::from(!positions.dedicated.is_empty());
+        if non_empty_lists == 0 && !positions.end_of_block {
             continue;
         }
         sampled.clear();
@@ -469,37 +467,40 @@ pub(crate) fn assign(
                 .chain(&positions.dedicated)
                 .copied(),
         );
-        sampled.sort_unstable();
-        sampled.dedup();
+        if non_empty_lists > 1 {
+            sampled.sort_unstable();
+            sampled.dedup();
+        }
         entries.copy_into(block_index, &mut state);
         for &definition in &boundary[block_index] {
             reaching::replace(&mut state, definition);
         }
-        event_positions.clear();
-        event_positions.extend(
-            sampled
-                .iter()
-                .copied()
-                .chain(anchored[block_index].iter().map(|&(idx, _)| idx))
-                .filter(|index| *index < block.instructions.len()),
-        );
-        event_positions.sort_unstable();
-        event_positions.dedup();
+        let inst_len = block.instructions.len();
         let anchored_slice = anchored[block_index].as_slice();
         let mut anchor_pos = 0usize;
-        for &index in &event_positions {
-            if sampled.binary_search(&index).is_ok() {
-                window_of_position.push((block_index, index, merge(&mut parent, &state)));
+        for &index in &sampled {
+            if index >= inst_len {
+                break;
             }
             while anchor_pos < anchored_slice.len() && anchored_slice[anchor_pos].0 < index {
+                reaching::replace(&mut state, anchored_slice[anchor_pos].1);
                 anchor_pos += 1;
             }
+            window_of_position.push((block_index, index, merge(&mut parent, &state)));
             while anchor_pos < anchored_slice.len() && anchored_slice[anchor_pos].0 == index {
                 reaching::replace(&mut state, anchored_slice[anchor_pos].1);
                 anchor_pos += 1;
             }
         }
         if positions.end_of_block {
+            let mut last_anchored = None;
+            while anchor_pos < anchored_slice.len() && anchored_slice[anchor_pos].0 < inst_len {
+                last_anchored = Some(anchored_slice[anchor_pos].1);
+                anchor_pos += 1;
+            }
+            if let Some(def) = last_anchored {
+                reaching::replace(&mut state, def);
+            }
             window_of_end[block_index] = merge(&mut parent, &state);
         }
     }
