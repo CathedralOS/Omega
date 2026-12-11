@@ -1,0 +1,935 @@
+// Stage 03 shared adapter register/stack value transport and frame home allocation.
+// 1:1 port of source-rust/.../entry-planning/src/bridges/bridge_values.rs.
+
+public const BR_ARCH_X86_64: u64 = 0u64;
+public const BR_ARCH_AARCH64: u64 = 1u64;
+public const BR_ARCH_WASM32: u64 = 2u64;
+public const BR_ARCH_WASM64: u64 = 3u64;
+
+public const BR_STATUS_OK: u64 = 0u64;
+public const BR_STATUS_UNSUPPORTED_TRANSPORT: u64 = 1u64;
+public const BR_STATUS_FRAME_OVERFLOW: u64 = 2u64;
+public const BR_STATUS_ENCODING: u64 = 3u64;
+public const BR_STATUS_CAPACITY_EXCEEDED: u64 = 4u64;
+
+public const LOC_REGISTER: u64 = 0u64;
+public const LOC_STACK: u64 = 1u64;
+public const LOC_INDIRECT: u64 = 2u64;
+
+public const OP_FRAME_PROLOGUE: u64 = 0u64;
+public const OP_FRAME_EPILOGUE: u64 = 1u64;
+public const OP_FRAME_MEMORY: u64 = 2u64;
+public const OP_POINTER_MEMORY: u64 = 3u64;
+public const OP_FRAME_ADDRESS: u64 = 4u64;
+public const OP_ALIGNED_FRAME_ADDRESS: u64 = 5u64;
+public const OP_CONSTANT: u64 = 6u64;
+public const OP_SIGN_EXTEND: u64 = 7u64;
+public const OP_CALL: u64 = 8u64;
+public const OP_RETURN: u64 = 9u64;
+
+// Sentinel register IDs matching bridge_values.rs constraints.
+public const REG_X86_RSP: u64 = 100u64;
+public const REG_X86_R10: u64 = 10u64;
+public const REG_X86_R11: u64 = 11u64;
+public const REG_AARCH64_X16: u64 = 16u64;
+public const REG_AARCH64_X17: u64 = 17u64;
+public const REG_AARCH64_X30: u64 = 30u64;
+public const REG_VECTOR_BASE: u64 = 1000u64;
+
+const MAX_U32_U64: u64 = 4294967295u64;
+const MAX_I32_U64: u64 = 2147483647u64;
+
+public data CheckedU32 [copy] {
+    ok: bool;
+    value: u32;
+}
+
+public data ValueLocationSpec [copy] {
+    loc_kind: u64;
+    reg_id: u64;
+    stack_byte_offset: u32;
+    value_byte_offset: u32;
+    byte_size: u32;
+    indirect_ptr_is_reg: bool;
+    indirect_has_copy: bool;
+}
+
+public data ValuePiece [copy] {
+    is_register: bool;
+    reg_id: u64;
+    stack_offset: u32;
+    value_byte_offset: u32;
+    byte_size: u8;
+}
+
+public data AlignedHome [copy] {
+    offset: u32;
+    byte_size: u32;
+    alignment: u16;
+}
+
+public data AdapterOpRow [copy] {
+    op_kind: u64;
+    reg_id: u64;
+    base_reg_id: u64;
+    offset: u32;
+    size_or_bits: u16;
+    load: bool;
+    alignment: u16;
+    member: u32;
+    const_val: u64;
+}
+
+public data EncodingConfig [copy] {
+    arch: u64;
+    scratch: u64;
+    address_scratch: u64;
+}
+
+public data BuildPiecesResult [copy] {
+    status: u64;
+    piece_count: u64;
+}
+
+public data AllocHomeResult [copy] {
+    status: u64;
+    offset: u32;
+    next_cursor: u32;
+    next_home_count: u64;
+}
+
+public data FindAlignedHomeResult [copy] {
+    found: bool;
+    home: AlignedHome;
+}
+
+public data EmitOpsResult [copy] {
+    status: u64;
+    op_count: u64;
+}
+
+public machine empty_piece(
+) -> ValuePiece {
+    ValuePiece {
+        is_register: false,
+        reg_id: 0u64,
+        stack_offset: 0u32,
+        value_byte_offset: 0u32,
+        byte_size: 0u8
+    }
+}
+
+public machine empty_aligned_home(
+) -> AlignedHome {
+    AlignedHome { offset: 0u32, byte_size: 0u32, alignment: 16u16 }
+}
+
+public machine empty_adapter_op(
+) -> AdapterOpRow {
+    AdapterOpRow {
+        op_kind: OP_RETURN,
+        reg_id: 0u64,
+        base_reg_id: 0u64,
+        offset: 0u32,
+        size_or_bits: 0u16,
+        load: false,
+        alignment: 0u16,
+        member: 0u32,
+        const_val: 0u64
+    }
+}
+
+public machine checked_add_u32(
+    lhs: u32,
+    rhs: u32
+) -> CheckedU32 {
+    let l: u64 = lhs as u64;
+    let r: u64 = rhs as u64;
+    match r > MAX_U32_U64 - l {
+        true -> CheckedU32 { ok: false, value: 0u32 },
+        false -> CheckedU32 { ok: true, value: (l + r) as u32 }
+    }
+}
+
+public machine widest_word(
+    remaining: u32
+) -> u8 {
+    let r: u64 = remaining as u64;
+    match r >= 8u64 {
+        true -> 8u8,
+        false -> {
+            match r >= 4u64 {
+                true -> 4u8,
+                false -> {
+                    match r >= 2u64 {
+                        true -> 2u8,
+                        false -> {
+                            match r == 1u64 {
+                                true -> 1u8,
+                                false -> 0u8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine is_pow2_u16(
+    value: u16
+) -> bool {
+    let v: u64 = value as u64;
+    match v == 0u64 {
+        true -> false,
+        false -> (v & (v - 1u64)) == 0u64
+    }
+}
+
+machine expand_stack_pieces_step(
+    stack_base: u32,
+    val_base: u32,
+    copied: u32,
+    remaining: u32,
+    written: u64,
+    out_pieces: @mutable [ValuePiece]
+) -> BuildPiecesResult
+    requires written <= out_pieces.length
+    terminates by remaining
+{
+    match remaining == 0u32 {
+        true -> BuildPiecesResult { status: BR_STATUS_OK, piece_count: written },
+        false -> {
+            let width_u8: u8 = widest_word(remaining);
+            let width: u32 = width_u8 as u32;
+            match width == 0u32 || width > remaining {
+                true -> BuildPiecesResult {
+                        status: BR_STATUS_UNSUPPORTED_TRANSPORT,
+                        piece_count: written
+                    },
+                false -> {
+                    let s_off: CheckedU32 = checked_add_u32(stack_base, copied);
+                    let v_off: CheckedU32 = checked_add_u32(val_base, copied);
+                    let next_copied: CheckedU32 = checked_add_u32(copied, width);
+                    match s_off.ok && v_off.ok && next_copied.ok {
+                        false -> BuildPiecesResult { status: BR_STATUS_FRAME_OVERFLOW, piece_count: written },
+                        true -> {
+                            match written < out_pieces.length {
+                                false -> BuildPiecesResult { status: BR_STATUS_CAPACITY_EXCEEDED, piece_count: written },
+                                true -> {
+                                    out_pieces[written] = ValuePiece {
+                                        is_register: false,
+                                        reg_id: 0u64,
+                                        stack_offset: s_off.value,
+                                        value_byte_offset: v_off.value,
+                                        byte_size: width_u8
+                                    };
+                                    let next_rem: u32 = remaining - width;
+                                    expand_stack_pieces_step(stack_base, val_base, next_copied.value, next_rem, written + 1u64, out_pieces)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine collect_location_pieces_step(
+    locations: @[ValueLocationSpec],
+    cursor: u64,
+    end: u64,
+    is_borrowed: bool,
+    written: u64,
+    out_pieces: @mutable [ValuePiece]
+) -> BuildPiecesResult
+    requires end <= locations.length
+    requires cursor <= end
+    requires written <= out_pieces.length
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> BuildPiecesResult { status: BR_STATUS_OK, piece_count: written },
+        true -> {
+            let loc: ValueLocationSpec = locations[cursor];
+            match loc.loc_kind {
+                0u64 -> {
+                    let sz: u64 = loc.byte_size as u64;
+                    let valid_sz: bool = sz == 1u64 || sz == 2u64 || sz == 4u64 || sz == 8u64;
+                    match valid_sz {
+                        false -> BuildPiecesResult {
+                                status: BR_STATUS_UNSUPPORTED_TRANSPORT,
+                                piece_count: written
+                            },
+                        true -> {
+                            match written < out_pieces.length {
+                                false -> BuildPiecesResult { status: BR_STATUS_CAPACITY_EXCEEDED, piece_count: written },
+                                true -> {
+                                    out_pieces[written] = ValuePiece {
+                                        is_register: true,
+                                        reg_id: loc.reg_id,
+                                        stack_offset: 0u32,
+                                        value_byte_offset: loc.value_byte_offset,
+                                        byte_size: sz as u8
+                                    };
+                                    collect_location_pieces_step(locations, cursor + 1u64, end, is_borrowed, written + 1u64, out_pieces)
+                                }
+                            }
+                        }
+                    }
+                },
+                1u64 -> {
+                    let expanded: BuildPiecesResult = expand_stack_pieces_step(
+                        loc.stack_byte_offset,
+                        loc.value_byte_offset,
+                        0u32,
+                        loc.byte_size,
+                        written,
+                        out_pieces
+                    );
+                    match expanded.status == BR_STATUS_OK {
+                        false -> expanded,
+                        true -> {
+                            match expanded.piece_count <= out_pieces.length {
+                                false -> BuildPiecesResult { status: BR_STATUS_CAPACITY_EXCEEDED, piece_count: written },
+                                true -> collect_location_pieces_step(locations, cursor + 1u64, end, is_borrowed, expanded.piece_count, out_pieces)
+                            }
+                        }
+                    }
+                },
+                _ -> {
+                    match is_borrowed && !loc.indirect_has_copy {
+                        false -> BuildPiecesResult {
+                                status: BR_STATUS_UNSUPPORTED_TRANSPORT,
+                                piece_count: written
+                            },
+                        true -> {
+                            match written < out_pieces.length {
+                                false -> BuildPiecesResult { status: BR_STATUS_CAPACITY_EXCEEDED, piece_count: written },
+                                true -> {
+                                    out_pieces[written] = ValuePiece {
+                                        is_register: loc.indirect_ptr_is_reg,
+                                        reg_id: loc.reg_id,
+                                        stack_offset: loc.stack_byte_offset,
+                                        value_byte_offset: 0u32,
+                                        byte_size: 8u8
+                                    };
+                                    collect_location_pieces_step(locations, cursor + 1u64, end, is_borrowed, written + 1u64, out_pieces)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine pieces_sorted_step(
+    pieces: @[ValuePiece],
+    count: u64,
+    idx: u64
+) -> bool
+    requires count <= pieces.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> true,
+        true -> {
+            match (pieces[idx - 1u64].value_byte_offset as u64) <= (pieces[idx].value_byte_offset as u64) {
+                false -> false,
+                true -> pieces_sorted_step(pieces, count, idx + 1u64)
+            }
+        }
+    }
+}
+
+machine shift_piece_step(
+    pieces: @mutable [ValuePiece],
+    pos: u64,
+    key: ValuePiece
+)
+    requires pos < pieces.length
+    terminates by pos
+{
+    match pos > 0u64 {
+        false -> {
+            pieces[0u64] = key;
+        },
+        true -> {
+            let prev: ValuePiece = pieces[pos - 1u64];
+            match (prev.value_byte_offset as u64) >(key.value_byte_offset as u64) {
+                true -> {
+                    pieces[pos] = prev;
+                    shift_piece_step(pieces, pos - 1u64, key)
+                },
+                false -> {
+                    pieces[pos] = key;
+                }
+            }
+        }
+    }
+}
+
+machine sort_pieces_step(
+    pieces: @mutable [ValuePiece],
+    count: u64,
+    idx: u64
+)
+    requires count <= pieces.length
+    requires idx >= 1u64
+    requires idx <= count
+    terminates by count - idx
+{
+    match idx < count {
+        false -> {
+        },
+        true -> {
+            let key: ValuePiece = pieces[idx];
+            shift_piece_step(pieces, idx, key);
+            sort_pieces_step(pieces, count, idx + 1u64)
+        }
+    }
+}
+
+machine verify_piece_coverage_step(
+    pieces: @[ValuePiece],
+    cursor: u64,
+    end: u64,
+    byte_end: u32,
+    expected_bytes: u32
+) -> u64
+    requires end <= pieces.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> {
+            match (byte_end as u64) == (expected_bytes as u64) {
+                true -> BR_STATUS_OK,
+                false -> BR_STATUS_UNSUPPORTED_TRANSPORT
+            }
+        },
+        true -> {
+            let piece: ValuePiece = pieces[cursor];
+            match (piece.value_byte_offset as u64) == (byte_end as u64) {
+                false -> BR_STATUS_UNSUPPORTED_TRANSPORT,
+                true -> {
+                    let next_end: CheckedU32 = checked_add_u32(byte_end, piece.byte_size as u32);
+                    match next_end.ok {
+                        false -> BR_STATUS_FRAME_OVERFLOW,
+                        true -> verify_piece_coverage_step(pieces, cursor + 1u64, end, next_end.value, expected_bytes)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Expands ValueLocation specs into sorted, contiguous ValuePiece records covering [0..byte_size).
+public machine build_value_pieces(
+    locations: @[ValueLocationSpec],
+    is_borrowed: bool,
+    byte_size: u32,
+    out_pieces: @mutable [ValuePiece]
+) -> BuildPiecesResult {
+    let collected: BuildPiecesResult = collect_location_pieces_step(locations, 0u64, locations.length, is_borrowed, 0u64, out_pieces);
+    match collected.status == BR_STATUS_OK {
+        false -> collected,
+        true -> {
+            match collected.piece_count <= out_pieces.length {
+                false -> BuildPiecesResult { status: BR_STATUS_CAPACITY_EXCEEDED, piece_count: 0u64 },
+                true -> {
+                    match collected.piece_count > 1u64 {
+                        false -> {
+                        },
+                        true -> {
+                            match pieces_sorted_step(out_pieces, collected.piece_count, 1u64) {
+                                true -> {
+                                },
+                                false -> {
+                                    sort_pieces_step(out_pieces, collected.piece_count, 1u64);
+                                }
+                            };
+                        }
+                    };
+                    let cov: u64 = verify_piece_coverage_step(out_pieces, 0u64, collected.piece_count, 0u32, byte_size);
+                    BuildPiecesResult { status: cov, piece_count: collected.piece_count }
+                }
+            }
+        }
+    }
+}
+
+// Allocates an 8-byte aligned frame home (`allocate_word` passes byte_size = 8).
+public machine allocate_value(
+    cursor: u32,
+    byte_size: u32
+) -> AllocHomeResult {
+    let rounded: CheckedU32 = checked_add_u32(cursor, 7u32);
+    match rounded.ok {
+        false -> AllocHomeResult {
+                status: BR_STATUS_FRAME_OVERFLOW,
+                offset: 0u32,
+                next_cursor: cursor,
+                next_home_count: 0u64
+            },
+        true -> {
+            let offset: u32 = (((rounded.value as u64) / 8u64) * 8u64) as u32;
+            let next: CheckedU32 = checked_add_u32(offset, byte_size);
+            match next.ok {
+                false -> AllocHomeResult {
+                        status: BR_STATUS_FRAME_OVERFLOW,
+                        offset: 0u32,
+                        next_cursor: cursor,
+                        next_home_count: 0u64
+                    },
+                true -> AllocHomeResult {
+                        status: BR_STATUS_OK,
+                        offset: offset,
+                        next_cursor: next.value,
+                        next_home_count: 0u64
+                    }
+            }
+        }
+    }
+}
+
+// Allocates a snapshot home with power-of-two alignment; records an AlignedHome
+// interval when alignment > 16 so dynamic masking can address it.
+public machine allocate_home(
+    cursor: u32,
+    byte_size: u32,
+    alignment: u16,
+    homes: @mutable [AlignedHome],
+    home_count: u64
+) -> AllocHomeResult {
+    match is_pow2_u16(alignment) {
+        false -> AllocHomeResult {
+                status: BR_STATUS_UNSUPPORTED_TRANSPORT,
+                offset: 0u32,
+                next_cursor: cursor,
+                next_home_count: home_count
+            },
+        true -> {
+            let align_u64: u64 = alignment as u64;
+            let base_align: u64 = match align_u64 < 8u64 {
+                true -> 8u64,
+                false -> {
+                    match align_u64 > 16u64 {
+                        true -> 16u64,
+                        false -> align_u64
+                    }
+                }
+            };
+            let mask_add: CheckedU32 = checked_add_u32(cursor, (base_align - 1u64) as u32);
+            match mask_add.ok {
+                false -> AllocHomeResult {
+                        status: BR_STATUS_FRAME_OVERFLOW,
+                        offset: 0u32,
+                        next_cursor: cursor,
+                        next_home_count: home_count
+                    },
+                true -> {
+                    let offset: u32 = match base_align == 16u64 {
+                        true -> mask_add.value & 0xFFFFFFF0u32,
+                        false -> mask_add.value & 0xFFFFFFF8u32
+                    };
+                    let end1: CheckedU32 = checked_add_u32(offset, byte_size);
+                    match end1.ok {
+                        false -> AllocHomeResult {
+                                status: BR_STATUS_FRAME_OVERFLOW,
+                                offset: 0u32,
+                                next_cursor: cursor,
+                                next_home_count: home_count
+                            },
+                        true -> {
+                            let slack: u32 = match align_u64 > 16u64 {
+                                true -> (align_u64 - 16u64) as u32,
+                                false -> 0u32
+                            };
+                            let end2: CheckedU32 = checked_add_u32(end1.value, slack);
+                            match end2.ok {
+                                false -> AllocHomeResult {
+                                        status: BR_STATUS_FRAME_OVERFLOW,
+                                        offset: 0u32,
+                                        next_cursor: cursor,
+                                        next_home_count: home_count
+                                    },
+                                true -> {
+                                    match align_u64 > 16u64 {
+                                        false -> AllocHomeResult {
+                                                status: BR_STATUS_OK,
+                                                offset: offset,
+                                                next_cursor: end2.value,
+                                                next_home_count: home_count
+                                            },
+                                        true -> {
+                                            match home_count < homes.length {
+                                                false ->
+                                                    AllocHomeResult {
+                                                        status: BR_STATUS_CAPACITY_EXCEEDED,
+                                                        offset: 0u32,
+                                                        next_cursor: cursor,
+                                                        next_home_count: home_count
+                                                    },
+                                                true -> {
+                                                    homes[home_count] = AlignedHome { offset: offset, byte_size: byte_size, alignment: alignment };
+                                                    AllocHomeResult {
+                                                        status: BR_STATUS_OK,
+                                                        offset: offset,
+                                                        next_cursor: end2.value,
+                                                        next_home_count: home_count + 1u64
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine find_aligned_home_step(
+    homes: @[AlignedHome],
+    cursor: u64,
+    end: u64,
+    offset: u32
+) -> FindAlignedHomeResult
+    requires end <= homes.length
+    requires cursor <= end
+    terminates by end - cursor
+{
+    match cursor < end {
+        false -> FindAlignedHomeResult { found: false, home: empty_aligned_home() },
+        true -> {
+            let h: AlignedHome = homes[cursor];
+            let off_u64: u64 = offset as u64;
+            let h_off: u64 = h.offset as u64;
+            let h_sz: u64 = h.byte_size as u64;
+            match off_u64 >= h_off && (off_u64 - h_off) < h_sz {
+                true -> FindAlignedHomeResult { found: true, home: h },
+                false -> find_aligned_home_step(homes, cursor + 1u64, end, offset)
+            }
+        }
+    }
+}
+
+public machine find_aligned_home(
+    homes: @[AlignedHome],
+    home_count: u64,
+    offset: u32
+) -> FindAlignedHomeResult
+    requires home_count <= homes.length
+{
+    match home_count == 0u64 {
+        true -> FindAlignedHomeResult { found: false, home: empty_aligned_home() },
+        false -> find_aligned_home_step(homes, 0u64, home_count, offset)
+    }
+}
+
+public machine validate_memory(
+    arch: u64,
+    reg_id: u64,
+    offset: u32,
+    size: u8
+) -> bool {
+    let sz: u64 = size as u64;
+    let is_vec: bool = reg_id >= REG_VECTOR_BASE;
+    let valid_width: bool = match is_vec {
+        true -> sz == 4u64 || sz == 8u64 || sz == 16u64,
+        false -> sz == 1u64 || sz == 2u64 || sz == 4u64 || sz == 8u64
+    };
+    let arch_ok: bool = match arch {
+        0u64 -> (offset as u64) <= MAX_I32_U64,
+        1u64 -> sz != 16u64 || ((offset as u64) % 16u64) == 0u64,
+        _ -> false
+    };
+    valid_width && arch_ok && reg_id != REG_X86_RSP
+}
+
+public machine push_op(
+    ops: @mutable [AdapterOpRow],
+    op_count: u64,
+    row: AdapterOpRow
+) -> EmitOpsResult {
+    match op_count < ops.length {
+        false -> EmitOpsResult { status: BR_STATUS_CAPACITY_EXCEEDED, op_count: op_count },
+        true -> {
+            ops[op_count] = row;
+            EmitOpsResult { status: BR_STATUS_OK, op_count: op_count + 1u64 }
+        }
+    }
+}
+
+public machine emit_address_register(
+    cfg: EncodingConfig,
+    homes: @[AlignedHome],
+    home_count: u64,
+    reg_id: u64,
+    offset: u32,
+    ops: @mutable [AdapterOpRow],
+    op_count: u64
+) -> EmitOpsResult
+    requires home_count <= homes.length
+{
+    match reg_id == REG_X86_RSP {
+        true -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
+        false -> {
+            let found: FindAlignedHomeResult = find_aligned_home(homes, home_count, offset);
+            match found.found {
+                true -> {
+                    let member_u64: u64 = match (offset as u64) >= (found.home.offset as u64) {
+                        true -> (offset as u64) - (found.home.offset as u64),
+                        false -> 0u64
+                    };
+                    push_op(
+                        ops,
+                        op_count,
+                        AdapterOpRow {
+                            op_kind: OP_ALIGNED_FRAME_ADDRESS,
+                            reg_id: reg_id,
+                            base_reg_id: 0u64,
+                            offset: found.home.offset,
+                            size_or_bits: 0u16,
+                            load: false,
+                            alignment: found.home.alignment,
+                            member: member_u64 as u32,
+                            const_val: 0u64
+                        }
+                    )
+                },
+                false ->
+                    push_op(
+                        ops,
+                        op_count,
+                        AdapterOpRow {
+                            op_kind: OP_FRAME_ADDRESS,
+                            reg_id: reg_id,
+                            base_reg_id: 0u64,
+                            offset: offset,
+                            size_or_bits: 0u16,
+                            load: false,
+                            alignment: 0u16,
+                            member: 0u32,
+                            const_val: 0u64
+                        }
+                    )
+            }
+        }
+    }
+}
+
+public machine emit_memory(
+    cfg: EncodingConfig,
+    homes: @[AlignedHome],
+    home_count: u64,
+    reg_id: u64,
+    offset: u32,
+    size: u8,
+    load: bool,
+    ops: @mutable [AdapterOpRow],
+    op_count: u64
+) -> EmitOpsResult
+    requires home_count <= homes.length
+{
+    match validate_memory(cfg.arch, reg_id, offset, size) {
+        false -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
+        true -> {
+            match cfg.arch == BR_ARCH_AARCH64 && !load && reg_id == cfg.address_scratch {
+                true -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
+                false -> {
+                    let found: FindAlignedHomeResult = find_aligned_home(homes, home_count, offset);
+                    match found.found {
+                        true -> {
+                            let rel: u64 = match (offset as u64) >= (found.home.offset as u64) {
+                                true -> (offset as u64) - (found.home.offset as u64),
+                                false -> 0u64
+                            };
+                            match rel + (size as u64) >(found.home.byte_size as u64) || (!load && reg_id == cfg.address_scratch) {
+                                true -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
+                                false -> {
+                                    let addr_res: EmitOpsResult = emit_address_register(cfg, homes, home_count, cfg.address_scratch, offset, ops, op_count);
+                                    match addr_res.status == BR_STATUS_OK {
+                                        false -> addr_res,
+                                        true ->
+                                            push_op(
+                                                ops,
+                                                addr_res.op_count,
+                                                AdapterOpRow {
+                                                    op_kind: OP_POINTER_MEMORY,
+                                                    reg_id: reg_id,
+                                                    base_reg_id: cfg.address_scratch,
+                                                    offset: 0u32,
+                                                    size_or_bits: size as u16,
+                                                    load: load,
+                                                    alignment: 0u16,
+                                                    member: 0u32,
+                                                    const_val: 0u64
+                                                }
+                                            )
+                                    }
+                                }
+                            }
+                        },
+                        false ->
+                            push_op(
+                                ops,
+                                op_count,
+                                AdapterOpRow {
+                                    op_kind: OP_FRAME_MEMORY,
+                                    reg_id: reg_id,
+                                    base_reg_id: cfg.address_scratch,
+                                    offset: offset,
+                                    size_or_bits: size as u16,
+                                    load: load,
+                                    alignment: 0u16,
+                                    member: 0u32,
+                                    const_val: 0u64
+                                }
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine emit_pointer_memory(
+    cfg: EncodingConfig,
+    offset: u32,
+    size: u8,
+    load: bool,
+    ops: @mutable [AdapterOpRow],
+    op_count: u64
+) -> EmitOpsResult {
+    match validate_memory(cfg.arch, cfg.scratch, offset, size) && !(cfg.arch == BR_ARCH_AARCH64 && cfg.scratch == cfg.address_scratch) {
+        false -> EmitOpsResult { status: BR_STATUS_ENCODING, op_count: op_count },
+        true ->
+            push_op(
+                ops,
+                op_count,
+                AdapterOpRow {
+                    op_kind: OP_POINTER_MEMORY,
+                    reg_id: cfg.scratch,
+                    base_reg_id: cfg.address_scratch,
+                    offset: offset,
+                    size_or_bits: size as u16,
+                    load: load,
+                    alignment: 0u16,
+                    member: 0u32,
+                    const_val: 0u64
+                }
+            )
+    }
+}
+
+public machine emit_copy_word(
+    cfg: EncodingConfig,
+    homes: @[AlignedHome],
+    home_count: u64,
+    source: u32,
+    destination: u32,
+    size: u8,
+    ops: @mutable [AdapterOpRow],
+    op_count: u64
+) -> EmitOpsResult
+    requires home_count <= homes.length
+{
+    let r1: EmitOpsResult = emit_memory(cfg, homes, home_count, cfg.scratch, source, size, true, ops, op_count);
+    match r1.status == BR_STATUS_OK {
+        false -> r1,
+        true -> emit_memory(cfg, homes, home_count, cfg.scratch, destination, size, false, ops, r1.op_count)
+    }
+}
+
+public machine emit_copy_indirect_at_step(
+    cfg: EncodingConfig,
+    homes: @[AlignedHome],
+    home_count: u64,
+    snapshot: u32,
+    pointer: u32,
+    member: u32,
+    offset: u32,
+    remaining: u32,
+    load: bool,
+    ops: @mutable [AdapterOpRow],
+    op_count: u64
+) -> EmitOpsResult
+    requires home_count <= homes.length
+    terminates by remaining
+{
+    match remaining == 0u32 {
+        true -> EmitOpsResult { status: BR_STATUS_OK, op_count: op_count },
+        false -> {
+            let size_u8: u8 = widest_word(remaining);
+            let size: u32 = size_u8 as u32;
+            match size == 0u32 || size > remaining {
+                true -> EmitOpsResult { status: BR_STATUS_UNSUPPORTED_TRANSPORT, op_count: op_count },
+                false -> {
+                    let slot: CheckedU32 = checked_add_u32(snapshot, offset);
+                    let mem_off: CheckedU32 = checked_add_u32(member, offset);
+                    let next_off: CheckedU32 = checked_add_u32(offset, size);
+                    match slot.ok && mem_off.ok && next_off.ok {
+                        false -> EmitOpsResult { status: BR_STATUS_FRAME_OVERFLOW, op_count: op_count },
+                        true -> {
+                            let step1: EmitOpsResult = match load {
+                                true -> EmitOpsResult { status: BR_STATUS_OK, op_count: op_count },
+                                false -> emit_memory(cfg, homes, home_count, cfg.scratch, slot.value, size_u8, true, ops, op_count)
+                            };
+                            match step1.status == BR_STATUS_OK {
+                                false -> step1,
+                                true -> {
+                                    let step2: EmitOpsResult = emit_memory(cfg, homes, home_count, cfg.address_scratch, pointer, 8u8, true, ops, step1.op_count);
+                                    match step2.status == BR_STATUS_OK {
+                                        false -> step2,
+                                        true -> {
+                                            let step3: EmitOpsResult = emit_pointer_memory(cfg, mem_off.value, size_u8, load, ops, step2.op_count);
+                                            match step3.status == BR_STATUS_OK {
+                                                false -> step3,
+                                                true -> {
+                                                    let step4: EmitOpsResult = match load {
+                                                        false -> step3,
+                                                        true ->
+                                                            emit_memory(cfg, homes, home_count, cfg.scratch, slot.value, size_u8, false, ops, step3.op_count)
+                                                    };
+                                                    match step4.status == BR_STATUS_OK {
+                                                        false -> step4,
+                                                        true -> {
+                                                            let next_rem: u32 = remaining - size;
+                                                            emit_copy_indirect_at_step(
+                                                                cfg,
+                                                                homes,
+                                                                home_count,
+                                                                snapshot,
+                                                                pointer,
+                                                                member,
+                                                                next_off.value,
+                                                                next_rem,
+                                                                load,
+                                                                ops,
+                                                                step4.op_count
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
