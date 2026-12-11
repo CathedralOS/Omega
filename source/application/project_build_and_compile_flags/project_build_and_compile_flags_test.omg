@@ -1,0 +1,120 @@
+use project_build_and_compile_flags.omg as pb;
+
+public trait ProjectBuildAndCompileFlagsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_batch_outcome_and_product_planning()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    let batch1: [|pb|::BatchOutcomeKind; 3] = [
+        |pb|::BatchOutcomeKind::Complete,
+        |pb|::BatchOutcomeKind::Incomplete,
+        |pb|::BatchOutcomeKind::Reject
+    ];
+    let r1: |pb|::BatchOutcomeKind = |pb|::combine_batch_outcomes(@batch1[..]);
+    assert_true(|pb|::outcome_halt_code(r1) == 1u8);
+
+    let batch2: [|pb|::BatchOutcomeKind; 3] = [
+        |pb|::BatchOutcomeKind::Reject,
+        |pb|::BatchOutcomeKind::InternalFailure,
+        |pb|::BatchOutcomeKind::Complete
+    ];
+    let r2: |pb|::BatchOutcomeKind = |pb|::combine_batch_outcomes(@batch2[..]);
+    assert_true(|pb|::outcome_halt_code(r2) == 3u8);
+
+    let batch3: [|pb|::BatchOutcomeKind; 2] = [
+        |pb|::BatchOutcomeKind::Complete,
+        |pb|::BatchOutcomeKind::Incomplete
+    ];
+    let r3: |pb|::BatchOutcomeKind = |pb|::combine_batch_outcomes(@batch3[..]);
+    assert_true(|pb|::outcome_halt_code(r3) == 2u8);
+
+    assert_true(|pb|::should_isolate_scratch_build_dir(|pb|::ProjectBuildModeKind::Check, false));
+    assert_true(|pb|::should_isolate_scratch_build_dir(|pb|::ProjectBuildModeKind::EmitPsi, false));
+    assert_true(!|pb|::should_isolate_scratch_build_dir(|pb|::ProjectBuildModeKind::Check, true));
+    assert_true(!|pb|::should_isolate_scratch_build_dir(|pb|::ProjectBuildModeKind::Build, false));
+
+    match |pb|::select_prepared_product_kind(true, |pb|::ProjectBuildModeKind::Build, false) {
+        |pb|::PreparedProductKind::BuildOutputs -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pb|::select_prepared_product_kind(false, |pb|::ProjectBuildModeKind::Build, true) {
+        |pb|::PreparedProductKind::Check -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pb|::select_prepared_product_kind(false, |pb|::ProjectBuildModeKind::Build, false) {
+        |pb|::PreparedProductKind::Native -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    assert_true(|pb|::build_snapshot_needed(false, true));
+    assert_true(!|pb|::build_snapshot_needed(false, false));
+    assert_true(|pb|::assumption_file_within_limit(1048576u64));
+    assert_true(!|pb|::assumption_file_within_limit(1048577u64));
+}
+
+public machine test_compile_flag_combination_matrix()
+    satisfies ProjectBuildAndCompileFlagsTests::run
+    crashes? Trap
+{
+    match |pb|::validate_compile_flag_combinations(true, true, false, false, false, false, false, false, false, false, false, false, false, false) {
+        |pb|::CompileFlagValidation::NoOptWithDisableOptimization -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pb|::validate_compile_flag_combinations(false, false, false, false, true, false, false, false, false, false, false, false, false, false) {
+        |pb|::CompileFlagValidation::FloorOnlyRequiresCheck -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, true, true, false, false, false, false, false, false) {
+        |pb|::CompileFlagValidation::CompareTestsInvalidMode -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, false, true, false, false, false, false, false, true) {
+        |pb|::CompileFlagValidation::EmitPsiWithBuildDir -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pb|::validate_compile_flag_combinations(false, false, false, false, false, false, false, false, true, false, true, true, false, true) {
+        |pb|::CompileFlagValidation::Valid -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+}

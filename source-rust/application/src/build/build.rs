@@ -267,31 +267,40 @@ pub struct ProjectBuildFailure {
 }
 
 impl ProjectBuildFailure {
-    /// Format every diagnostic or validation error reported by the failed build.
-    pub fn format_diagnostics(&self) -> String {
-        let mut message = String::new();
+    /// Stream every diagnostic or validation error reported by the failed build.
+    fn write_diagnostics(&self, formatter: &mut impl std::fmt::Write) -> std::fmt::Result {
+        let mut wrote_any = false;
         if !self.preparation_diagnostics.is_empty() {
-            let _ = diagnostics::write_diagnostics(&mut message, &self.preparation_diagnostics);
+            diagnostics::write_diagnostics(formatter, &self.preparation_diagnostics)?;
+            wrote_any = true;
         }
         for failure in &self.target_failures {
-            if !message.is_empty() {
-                message.push('\n');
+            if wrote_any {
+                formatter.write_char('\n')?;
             }
-            let _ = writeln!(message, "target {}:", failure.profile.target_name());
+            writeln!(formatter, "target {}:", failure.profile.target_name())?;
             match &failure.error {
                 NativeValidationError::Compilation(rows) => {
-                    let _ = diagnostics::write_diagnostics(&mut message, rows);
+                    diagnostics::write_diagnostics(formatter, rows)?;
                 }
                 NativeValidationError::Unavailable(row) => {
-                    let _ = diagnostics::write_diagnostics(&mut message, std::slice::from_ref(row));
+                    diagnostics::write_diagnostics(formatter, std::slice::from_ref(row))?;
                 }
                 NativeValidationError::Failed(rows) => {
                     for row in rows {
-                        let _ = writeln!(message, "{row}");
+                        writeln!(formatter, "{row}")?;
                     }
                 }
             }
+            wrote_any = true;
         }
+        Ok(())
+    }
+
+    /// Format every diagnostic or validation error reported by the failed build.
+    pub fn format_diagnostics(&self) -> String {
+        let mut message = String::new();
+        let _ = self.write_diagnostics(&mut message);
         message
     }
 }
@@ -300,10 +309,10 @@ impl std::fmt::Display for ProjectBuildFailure {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             formatter,
-            "project build failed for {}: {}",
-            self.root_path.display(),
-            self.format_diagnostics()
-        )
+            "project build failed for {}: ",
+            self.root_path.display()
+        )?;
+        self.write_diagnostics(formatter)
     }
 }
 
@@ -679,8 +688,9 @@ fn compile_subject(
         .iter()
         .filter_map(|(_, result)| result.as_ref().ok())
     {
-        let rows: Vec<String> = target.tests.rows().collect();
-        if !rows.is_empty() {
+        let mut rows = target.tests.rows().peekable();
+        if rows.peek().is_some() {
+            let rows: Vec<String> = rows.collect();
             observer.on_test_plan_rows(&rows);
         }
     }
