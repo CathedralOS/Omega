@@ -22,9 +22,9 @@ pub(super) fn context(
 ) -> wire::crypto::blake3::Hasher {
     let mut hash = wire::crypto::blake3::Hasher::new();
     field(&mut hash, b"OMEGA-PACKAGE-POLICY-COMPARISON-CONTEXT\0");
-    hash.update(&4_u16.to_le_bytes());
-    hash.update(&PACKAGE_POLICY_ROW_VERSION.to_le_bytes());
-    hash.update(&[u8::from(accepted.is_some())]);
+    let [v0, v1] = 4_u16.to_le_bytes();
+    let [r0, r1] = PACKAGE_POLICY_ROW_VERSION.to_le_bytes();
+    hash.update(&[v0, v1, r0, r1, u8::from(accepted.is_some())]);
     if let Some(accepted) = accepted {
         field(&mut hash, accepted.source().canonical_bytes());
     }
@@ -109,12 +109,13 @@ pub(super) fn finish_package(
         let mut hash = row_prefix.clone();
         checked_context(&mut hash, delta.baseline_context);
         checked_context(&mut hash, delta.candidate_context);
-        hash.update(&[match delta.change {
+        let change_tag = match delta.change {
             PackagePolicyChangeKind::Added => 1,
             PackagePolicyChangeKind::Removed => 2,
             PackagePolicyChangeKind::Changed => 3,
-        }]);
+        };
         hash.update(&[
+            change_tag,
             u8::from(delta.requires_decision),
             u8::from(delta.audit_recommended),
         ]);
@@ -128,18 +129,22 @@ pub(super) fn finish_package(
     }
 }
 
+#[inline]
 fn checked_context(
     hash: &mut wire::crypto::blake3::Hasher,
     context: Option<PackageCheckedContext>,
 ) {
-    hash.update(&[u8::from(context.is_some())]);
     if let Some(context) = context {
-        hash.update(&[u8::from(!context.purpose().is_product())]);
+        hash.update(&[1, u8::from(!context.purpose().is_product())]);
         field(hash, context.target().target_name().as_bytes());
-        hash.update(&[u8::from(context.build_execution_profile().is_some())]);
         if let Some(profile) = context.build_execution_profile() {
+            hash.update(&[1]);
             field(hash, profile.target_name().as_bytes());
+        } else {
+            hash.update(&[0]);
         }
+    } else {
+        hash.update(&[0]);
     }
 }
 
@@ -186,6 +191,7 @@ pub(super) fn source_replacement(
     field(&mut hash, &candidate.identity().digest());
     PackagePolicyChangeFingerprint(hash.finalize().into())
 }
+#[inline]
 fn row(hash: &mut wire::crypto::blake3::Hasher, value: &PackageAcceptanceRow) {
     hash.update(&[value.kind().canonical_tag()]);
     field(hash, value.key_bytes());
@@ -205,13 +211,16 @@ fn path(hash: &mut wire::crypto::blake3::Hasher, value: Option<&PackagePolicyDep
         hash.update(&(value.steps.len() as u64).to_le_bytes());
         for step in &value.steps {
             field(hash, &step.requester.digest());
-            hash.update(&[u8::from(!step.purpose.is_product())]);
-            hash.update(&(step.dependency_index as u64).to_le_bytes());
+            let mut step_meta = [0u8; 9];
+            step_meta[0] = u8::from(!step.purpose.is_product());
+            step_meta[1..].copy_from_slice(&(step.dependency_index as u64).to_le_bytes());
+            hash.update(&step_meta);
             field(hash, step.alias.as_bytes());
             field(hash, &step.target.digest());
         }
     }
 }
+#[inline]
 fn field(hash: &mut wire::crypto::blake3::Hasher, bytes: &[u8]) {
     hash.update(&(bytes.len() as u64).to_le_bytes());
     hash.update(bytes);

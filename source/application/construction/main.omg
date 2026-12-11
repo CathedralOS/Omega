@@ -94,7 +94,6 @@ machine collect_authored_units(
 machine entry_start()
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
     blocks?
-    terminates?
 {
     mutable packet: |input_packet|::ConstructionInput;
     blocks? |reader|::read_input(@mutable packet);
