@@ -3506,8 +3506,9 @@ public machine refine_shared_scalar_view(
         terminates?
     {
         let pid: u64 = ins.arg0;
+        // The initializing store advances a local from version zero to one.
         let stable: bool = ins.op == |psi|::OP_READ && pid > 0 && pid < |psi|::MAX_PLACES && ir.places[pid].kind == |psi|::PLACE_LOCAL && ir.places[pid].type_id == |psi|::TY_BORROW
-            && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 0;
+            && ir.places[pid].mutable_flag == 0 && cs.place_ver[pid] == 1;
         let slot: u64 = match stable && pid < |psi|::MAX_PLACES {
             true -> |cint|::place_slot(ir, pid),
             _ -> 0

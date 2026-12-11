@@ -105,13 +105,45 @@ machine value_proves_false(
 ) -> bool
     terminates?
 {
-    transition v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && |psi|::strip_domains(prog, ir.vals[v].type_id) == guard.carrier {
-        true ->
-            match |psi|::is_float_type(guard.carrier) {
-                true -> float_proves(guard, v, false, false, cs),
-                _ -> range_proves(guard, |cint|::sm_make(cs.val_lo_neg[v], cs.val_lo[v]), |cint|::sm_make(cs.val_hi_neg[v], cs.val_hi[v]), false)
-            },
-        _ -> false
+    check_value(prog, ir, v, |psi|::MAX_INSTS, guard, cs)
+    machine check_value(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        v: u64,
+        before: u64,
+        guard: |ptab|::CrashGuardSpan,
+        cs: @|cst|::CheckState
+    ) -> bool
+        terminates?
+    {
+        transition v > 0 && v <= ir.val_count && v < |psi|::MAX_VALS && cs.val_known[v] == 1 && |psi|::strip_domains(prog, ir.vals[v].type_id) == guard.carrier {
+            true -> prove_or_follow(prog, ir, v, before, guard, cs),
+            _ -> false
+        }
+    }
+    machine prove_or_follow(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        v: u64,
+        before: u64,
+        guard: |ptab|::CrashGuardSpan,
+        cs: @|cst|::CheckState
+    ) -> bool
+        requires v < |psi|::MAX_VALS
+        terminates?
+    {
+        let float: bool = |psi|::is_float_type(guard.carrier);
+        let proved: bool = match float {
+            true -> float_proves(guard, v, false, false, cs),
+            _ -> range_proves(guard, |cint|::sm_make(cs.val_lo_neg[v], cs.val_lo[v]), |cint|::sm_make(cs.val_hi_neg[v], cs.val_hi[v]), false)
+        };
+        let def: u64 = |psi|::defining_inst(ir, v, before);
+        transition {
+            proved -> true,
+            def > 0 && def < |psi|::MAX_INSTS && (ir.insts[def].op == |psi|::OP_ADMIT_DOMAIN || ir.insts[def].op == |psi|::OP_STRIP_DOMAIN || (float && ir.insts[def].op == |psi|::OP_FNEG && (guard.literal == |ptab|::CRASH_GUARD_FLOAT_ZERO || guard.literal == |ptab|::CRASH_GUARD_FLOAT_SELF))) ->
+                check_value(prog, ir, ir.insts[def].arg0, def, guard, cs),
+            _ -> false
+        }
     }
 }
 

@@ -583,16 +583,24 @@ machine release_one_call_loan(
         requires vid < |psi|::MAX_VALS
         terminates?
     {
-        let lid: u64 = cs.val_loan_id[vid] as u64;
+        let di: u64 = argument_def(prog, ir, vid, |psi|::MAX_INSTS);
+        let consumed_record: bool = di > 0 && di < |psi|::MAX_INSTS && ir.insts[di].op == |psi|::OP_MOVE && ir.insts[di].arg1 == |psi|::FIELD_WHOLE
+            && |psi|::is_data_type(|psi|::strip_domains(prog, ir.insts[di].type_id));
+        let lid: u64 = match {
+            cs.val_loan_id[vid] != 0 -> cs.val_loan_id[vid] as u64,
+            consumed_record && di < |psi|::MAX_INSTS -> moved_argument_loan(cs, ir.insts[di].dst, vid),
+            _ -> 0
+        };
         |cint|::forget_call_argument_case(vid, cs);
         let is_kept: bool = (ret_lid > 0 && (ret_lid as u64) == lid) || (lid > 0 && lid < 32 && (((ret_alias as u64) >> lid) & 1) != 0);
-        let di: u64 = ir.vals[vid].def_inst;
         match di > 0 && di < |psi|::MAX_INSTS && !is_kept {
             true -> try_restore_mut_slice(ir, di, lid, cs),
             _ -> {
             }
         };
-        let keep_facts: bool = arg_k < 63 && (wmask & (1u64 << (arg_k + 1))) == 0;
+        // A write frame for the carrier does not describe writes through the
+        // exclusive loan stored inside an owned, consumed record.
+        let keep_facts: bool = !consumed_record && arg_k < 63 && (wmask & (1u64 << (arg_k + 1))) == 0;
         match di > 0 && di < 1024 && !keep_facts {
             true -> widen_mut_borrow_arg(ir, di, cs),
             _ -> {
@@ -607,6 +615,53 @@ machine release_one_call_loan(
             true -> release_loan_id_ex(prog, ir, lid, keep_facts, cs),
             _ -> {
             }
+        }
+    }
+    machine moved_argument_loan(
+        cs: @|cst|::CheckState,
+        source: u64,
+        argument: u64
+    ) -> u64
+        terminates?
+    {
+        let loan: u64 = match source > 0 && source < |psi|::MAX_VALS && cs.val_known[source] == 1 {
+            true -> cs.val_loan_id[source] as u64,
+            _ -> 0
+        };
+        transition loan > 0 && loan < 32 && cs.loan_carrier[loan] == 0 && cs.loan_active[loan] == |cst|::LOAN_ACTIVE && ((cs.loan_val[loan] as u64) == source
+                || (cs.loan_val[loan] as u64) == argument) {
+            true -> loan,
+            _ -> 0
+        }
+    }
+    machine argument_def(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        vid: u64,
+        before: u64
+    ) -> u64
+        terminates?
+    {
+        let di: u64 = |psi|::defining_inst(ir, vid, before);
+        transition di > 0 && di < |psi|::MAX_INSTS {
+            true -> through_qualification(prog, ir, di, ir.insts[di]),
+            _ -> 0
+        }
+    }
+    machine through_qualification(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        di: u64,
+        ins: |psi|::Inst
+    ) -> u64
+        terminates?
+    {
+        transition (ins.op == |psi|::OP_ADMIT_DOMAIN || ins.op == |psi|::OP_STRIP_DOMAIN) && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS && |psi|::strip_domains(
+                prog,
+                ir.vals[ins.arg0].type_id
+            ) == |psi|::strip_domains(prog, ins.type_id) {
+            true -> argument_def(prog, ir, ins.arg0, di),
+            _ -> di
         }
     }
     machine taint_mut_call_loan(
@@ -761,10 +816,37 @@ machine release_one_call_loan(
     {
         let is_temp: bool = cs.loan_active[lid] == |cst|::LOAN_ACTIVE && cs.loan_carrier[lid] == 0 && cs.loan_child_cnt[lid] == 0;
         let is_param_root: bool = cs.loan_origin_param[lid] > 0 && cs.loan_origin_param[lid] < 255 && cs.loan_parent[lid] == 0 && cs.loan_val[lid] == 0;
-        transition is_temp && !is_param_root {
+        transition is_temp && !is_param_root && !has_live_holder(ir, cs, lid, 1) {
             true -> close_one(prog, ir, lid, keep_facts, cs),
             _ -> {
             }
+        }
+    }
+    machine has_live_holder(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        lid: u64,
+        pid: u64
+    ) -> bool
+        terminates?
+    {
+        transition pid <= ir.place_count && pid < |psi|::MAX_PLACES {
+            true -> inspect_holder(ir, cs, lid, pid),
+            _ -> false
+        }
+    }
+    machine inspect_holder(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        lid: u64,
+        pid: u64
+    ) -> bool
+        requires pid < |psi|::MAX_PLACES
+        terminates?
+    {
+        transition (cs.place_loan_id[pid] as u64) == lid && (cs.place_state[pid] == |cst|::PSTATE_INIT || cs.place_state[pid] == |cst|::PSTATE_PARTIAL) {
+            true -> true,
+            _ -> has_live_holder(ir, cs, lid, pid + 1)
         }
     }
     machine close_one(

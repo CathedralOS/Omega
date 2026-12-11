@@ -3397,7 +3397,26 @@ machine proves_live_integer_order(
     {
         let hi: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg0, before, false);
         let lo: |cint|::SmOpt = integer_endpoint(ir, cs, cmp.arg1, before, true);
-        hi.ok && lo.ok && (|cint|::sm_lt(hi.val, lo.val) || (cmp.op == |psi|::OP_CMP_LE && |cint|::sm_eq(hi.val, lo.val)))
+        (hi.ok && lo.ok && (|cint|::sm_lt(hi.val, lo.val) || (cmp.op == |psi|::OP_CMP_LE && |cint|::sm_eq(hi.val, lo.val)))) || (cmp.op == |psi|::OP_CMP_LE
+            && same_entry_slice_length(ir, cs, cmp.arg0, cmp.arg1, before))
+    }
+    machine same_entry_slice_length(
+        ir: @|psi|::TerminalMachine,
+        cs: @|cst|::CheckState,
+        a: u64,
+        b: u64,
+        before: u64
+    ) -> bool
+        terminates?
+    {
+        let ad: u64 = |psi|::defining_inst(ir, a, before);
+        let bd: u64 = |psi|::defining_inst(ir, b, before);
+        let root: u64 = match ad > 0 && ad < |psi|::MAX_INSTS && ir.insts[ad].op == |psi|::OP_SLICE_LEN {
+            true -> ir.insts[ad].arg0,
+            _ -> 0
+        };
+        root > 0 && root < |psi|::MAX_PLACES && ir.places[root].kind == |psi|::PLACE_PARAM && ir.places[root].type_id == |psi|::TY_SLICE && cs.place_ver[root] == 0
+            && cs.place_state[root] == |cst|::PSTATE_INIT && bd > 0 && bd < |psi|::MAX_INSTS && ir.insts[bd].op == |psi|::OP_SLICE_LEN && ir.insts[bd].arg0 == root
     }
 }
 
