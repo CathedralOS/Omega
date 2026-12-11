@@ -1,0 +1,147 @@
+// Unit & parity tests for `remap_memo_and_intern.omg`.
+
+use terms_and_whnf.omg as tw;
+use inferred_types.omg as it;
+use remap_memo_and_intern.omg as rmi;
+
+public data RemapInternTestBufs {
+    memo: |rmi|::RemapMemo;
+    intern: |rmi|::TermSyntaxTable;
+    nodes: [|tw|::TermNode; 64];
+}
+
+public trait RemapMemoInternTests {
+    machine run(
+        bufs: @mutable RemapInternTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data RemapInternTestFn = machine(bufs: @mutable RemapInternTestBufs) crashes? Trap terminates?;
+
+public machine with_remap_intern_bufs<const Test: RemapInternTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: RemapInternTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_check(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_remap_memo_stamp_wrap_generation_and_overflow(
+    bufs: @mutable RemapInternTestBufs
+)
+    satisfies RemapMemoInternTests::run
+    crashes? Trap
+    terminates?
+{
+    |rmi|::rm_init(@mutable bufs.memo);
+    |rmi|::rm_begin(@mutable bufs.memo);
+
+    let h_a: |it|::GenHandle = |it|::GenHandle { index: 4u32, generation: 1u32 };
+    let h_a_stale: |it|::GenHandle = |it|::GenHandle { index: 4u32, generation: 2u32 };
+    let r0: |it|::GenHandle = |it|::GenHandle { index: 10u32, generation: 1u32 };
+    let r1: |it|::GenHandle = |it|::GenHandle { index: 11u32, generation: 1u32 };
+    let r2: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 1u32 };
+
+    // First scope lands in dense slot 4; second scope on the same handle spills to overflow.
+    assert_check(|rmi|::rm_put(@mutable bufs.memo, h_a, 0u32, r0, 16u64) == |rmi|::RM_OK);
+    assert_check(|rmi|::rm_put(@mutable bufs.memo, h_a, 3u32, r1, 16u64) == |rmi|::RM_OK);
+    assert_check(bufs.memo.overflow_len == 1u64);
+
+    let g0: |rmi|::RemapLookup = |rmi|::rm_get(@bufs.memo, h_a, 0u32);
+    let g1: |rmi|::RemapLookup = |rmi|::rm_get(@bufs.memo, h_a, 3u32);
+    assert_check(g0.found && |it|::handle_eq(g0.result, r0));
+    assert_check(g1.found && |it|::handle_eq(g1.result, r1));
+    // Negative twin: wrong generation at the same slot misses cleanly.
+    assert_check(!|rmi|::rm_get(@bufs.memo, h_a_stale, 0u32).found);
+
+    // Handle >= dense_limit goes straight to overflow.
+    let h_far: |it|::GenHandle = |it|::GenHandle { index: 40u32, generation: 1u32 };
+    assert_check(|rmi|::rm_put(@mutable bufs.memo, h_far, 0u32, r2, 16u64) == |rmi|::RM_OK);
+    let gf: |rmi|::RemapLookup = |rmi|::rm_get(@bufs.memo, h_far, 0u32);
+    assert_check(gf.found && |it|::handle_eq(gf.result, r2));
+
+    // O(1) query reset invalidates prior dense & overflow entries.
+    |rmi|::rm_begin(@mutable bufs.memo);
+    assert_check(!|rmi|::rm_get(@bufs.memo, h_a, 0u32).found);
+    assert_check(!|rmi|::rm_get(@bufs.memo, h_a, 3u32).found);
+    assert_check(!|rmi|::rm_get(@bufs.memo, h_far, 0u32).found);
+
+    // Stamp wraparound from u32::MAX resets slots cleanly and starts at stamp 1.
+    bufs.memo.stamp = 4294967295u32;
+    assert_check(|rmi|::rm_put(@mutable bufs.memo, h_a, 0u32, r0, 16u64) == |rmi|::RM_OK);
+    |rmi|::rm_begin(@mutable bufs.memo);
+    assert_check(bufs.memo.stamp == 1u32);
+    assert_check(!|rmi|::rm_get(@bufs.memo, h_a, 0u32).found);
+}
+
+public machine test_term_syntax_table_deduplicates_and_rejects_dummy(
+    bufs: @mutable RemapInternTestBufs
+)
+    satisfies RemapMemoInternTests::run
+    crashes? Trap
+    terminates?
+{
+    |rmi|::tst_init(@mutable bufs.intern);
+
+    let n_two: |tw|::TermNode = |tw|::TermNode {
+        tag: |tw|::TERM_TWO,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+    let n_v0: |tw|::TermNode = |tw|::TermNode {
+        tag: |tw|::TERM_VARIABLE,
+        payload: 0u32,
+        c0: 0u32,
+        c1: 0u32,
+        c2: 0u32,
+        c3: 0u32
+    };
+
+    let r1: |rmi|::InternResult = |rmi|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], 0u32, n_two);
+    assert_check(r1.status == |rmi|::RM_OK && r1.inserted_new && r1.handle == 0u32 && r1.next_len == 1u32);
+
+    // Re-interning identical syntax returns the exact existing handle with `inserted_new == false`.
+    let r1_dup: |rmi|::InternResult = |rmi|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r1.next_len, n_two);
+    assert_check(r1_dup.status == |rmi|::RM_OK && !r1_dup.inserted_new && r1_dup.handle == r1.handle && r1_dup.next_len == r1.next_len);
+
+    let r2: |rmi|::InternResult = |rmi|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r1_dup.next_len, n_v0);
+    assert_check(r2.status == |rmi|::RM_OK && r2.inserted_new && r2.handle == 1u32);
+
+    let n_lam: |tw|::TermNode = |tw|::TermNode {
+        tag: |tw|::TERM_LAMBDA,
+        payload: 0u32,
+        c0: r1.handle,
+        c1: r2.handle,
+        c2: 0u32,
+        c3: 0u32
+    };
+    let r3: |rmi|::InternResult = |rmi|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r2.next_len, n_lam);
+    let r3_dup: |rmi|::InternResult = |rmi|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r3.next_len, n_lam);
+    assert_check(r3.status == |rmi|::RM_OK && r3.inserted_new);
+    assert_check(r3_dup.status == |rmi|::RM_OK && !r3_dup.inserted_new && r3_dup.handle == r3.handle);
+    assert_check(bufs.intern.entry_len == 3u64);
+
+    // Negative twin: `TERM_DUMMY` is refused with RM_ERR_DUMMY without mutating the arena.
+    let r_dummy: |rmi|::InternResult = |rmi|::tst_intern(@mutable bufs.intern, @mutable bufs.nodes[..], r3_dup.next_len, |tw|::term_node_dummy());
+    assert_check(r_dummy.status == |rmi|::RM_ERR_DUMMY && r_dummy.next_len == r3_dup.next_len);
+}
