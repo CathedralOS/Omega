@@ -1,0 +1,8 @@
+use storage_operations_test.omg as sotest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_wire_storage_operations" };
+    _ = builder.tests.group::<|sotest|::StorageOperationsTests::run>();
+}
