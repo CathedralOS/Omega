@@ -192,3 +192,92 @@ public machine test_metadata_index_and_staging()
     require_true(|st|::admit_growth(acct, 1, |st|::COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES, 0) == |st|::STAGING_TOTAL_BYTES_LIMIT_EXCEEDED);
     require_true(|st|::admit_growth(acct, 0, 0, |st|::COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT + 1) == |st|::STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED);
 }
+
+public machine test_staging_protocol_and_path_binding()
+    satisfies FilesystemAuthorityTests::run
+    crashes? Trap
+{
+    // Path normalization (`staging.rs:normalize_absolute`)
+    mutable norm_buf: [u8; 32];
+    let rel_p: [u8; 5] = "a/b/c";
+    let r_rel: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@rel_p[..], @mutable norm_buf[..]);
+    require_true(r_rel.status == |st|::STAGING_PATH_MUST_BE_ABSOLUTE);
+
+    let esc_p: [u8; 3] = "/..";
+    let r_esc: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@esc_p[..], @mutable norm_buf[..]);
+    require_true(r_esc.status == |st|::STAGING_PATH_ESCAPES_ROOT);
+
+    let messy_p: [u8; 14] = "/a/b/.././c//d";
+    let r_messy: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@messy_p[..], @mutable norm_buf[..]);
+    require_true(r_messy.status == |st|::STAGING_OK && r_messy.len == 6);
+    require_true(norm_buf[0] == 47u8 && norm_buf[1] == 97u8 && norm_buf[2] == 47u8 && norm_buf[3] == 99u8 && norm_buf[4] == 47u8 && norm_buf[5] == 100u8);
+
+    let back_root: [u8; 5] = "/a/..";
+    let r_root: |st|::PathNormalizeResult = |st|::normalize_absolute_posix(@back_root[..], @mutable norm_buf[..]);
+    require_true(r_root.status == |st|::STAGING_OK && r_root.len == 1 && norm_buf[0] == 47u8);
+
+    // Path binding & private staging root ownership
+    let sroot: [u8; 9] = "/tmp/root";
+    let eq_p: [u8; 9] = "/tmp/root";
+    require_true(|st|::bind_normalized_path(@sroot[..], @eq_p[..]).status == |st|::STAGING_SESSION_ROOT_IS_NOT_AN_ENTRY);
+    let sib_p: [u8; 12] = "/tmp/root2/x";
+    require_true(|st|::bind_normalized_path(@sroot[..], @sib_p[..]).status == |st|::STAGING_PATH_OUTSIDE_SESSION_ROOT);
+    let child_p: [u8; 18] = "/tmp/root/sub/a.rs";
+    let b_child: |st|::BindPathResult = |st|::bind_normalized_path(@sroot[..], @child_p[..]);
+    require_true(b_child.status == |st|::STAGING_OK && b_child.rel_start == 10 && b_child.rel_len == 8);
+    require_true(|st|::owns_private_staging_root(@sroot[..], true, @child_p[..]));
+    require_true(!|st|::owns_private_staging_root(@sroot[..], false, @child_p[..]));
+    require_true(!|st|::owns_private_staging_root(@sroot[..], true, @eq_p[..]));
+
+    // Staging account runtime transaction lifecycle
+    let tight_limits: |st|::FilesystemSponsorLimits = |st|::FilesystemSponsorLimits {
+        maximum_entries: 4,
+        maximum_total_logical_bytes: 100,
+        maximum_object_extent: 80
+    };
+    mutable writers: [|st|::StagingWriterSlot; 4];
+    mutable account: |st|::FilesystemAccountRuntime = |st|::account_init(7, tight_limits, @mutable writers[..]);
+    require_true(account.writer_count == 1 && account.next_transaction_id == 1 && !account.prepared.active);
+
+    // Cross-account and existing-entry checks fail closed
+    require_true(|st|::prepare_create_directory(@mutable account, 8, false).status == |st|::STAGING_CROSS_ACCOUNT_OPERATION);
+    require_true(|st|::prepare_create_directory(@mutable account, 7, true).status == |st|::STAGING_ENTRY_ALREADY_EXISTS);
+
+    // Prepare directory, reject overlapping prepare, abort, then re-prepare and commit
+    let p_dir1: |st|::StagingPrepareResult = |st|::prepare_create_directory(@mutable account, 7, false);
+    require_true(p_dir1.status == |st|::STAGING_OK && p_dir1.transaction_id == 1);
+    require_true(|st|::prepare_create_directory(@mutable account, 7, false).status == |st|::STAGING_TRANSACTION_ALREADY_PREPARED);
+    require_true(!|st|::abort_transaction(@mutable account, 999));
+    require_true(|st|::abort_transaction(@mutable account, p_dir1.transaction_id));
+    require_true(account.entries == 0 && !account.prepared.active);
+
+    let p_dir2: |st|::StagingPrepareResult = |st|::prepare_create_directory(@mutable account, 7, false);
+    require_true(p_dir2.status == |st|::STAGING_OK && p_dir2.transaction_id == 2);
+    let c_dir: |st|::StagingCommitResult = |st|::commit_mutation(@mutable account, @mutable writers[..], p_dir2.transaction_id);
+    require_true(c_dir.status == |st|::STAGING_OK && account.entries == 1);
+
+    // Create writer with initial extent 10, commit open
+    let p_open: |st|::StagingPrepareResult = |st|::prepare_create_object_open(@mutable account, 7, false, 10, 4);
+    require_true(p_open.status == |st|::STAGING_OK);
+    let c_open: |st|::StagingCommitResult = |st|::commit_open(@mutable account, @mutable writers[..], p_open.transaction_id);
+    require_true(c_open.status == |st|::STAGING_OK && c_open.has_descriptor);
+    require_true(c_open.descriptor.account_id == 7 && c_open.descriptor.writer_id == 1);
+    require_true(account.entries == 2 && account.logical_bytes == 10 && account.writer_count == 2);
+
+    // Non-append write rejected; valid append prepared; over-reporting rejected; partial write commits exact bytes
+    require_true(|st|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 5, 10).status == |st|::STAGING_UNSUPPORTED_NON_APPEND_WRITE);
+    require_true(|st|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 10, 75).status == |st|::STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED);
+    let p_wr: |st|::StagingPrepareResult = |st|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 10, 40);
+    require_true(p_wr.status == |st|::STAGING_OK);
+    require_true(|st|::commit_written(@mutable account, @mutable writers[..], p_wr.transaction_id, 41).status == |st|::STAGING_PARTIAL_WRITE_EXCEEDS_PREPARED);
+    let c_wr: |st|::StagingCommitResult = |st|::commit_written(@mutable account, @mutable writers[..], p_wr.transaction_id, 25);
+    require_true(c_wr.status == |st|::STAGING_OK && account.logical_bytes == 35 && writers[1].extent == 35);
+
+    // Close descriptor and verify reuse fails closed
+    let p_cl: |st|::StagingPrepareResult = |st|::prepare_close(@mutable account, @writers[..], c_open.descriptor);
+    require_true(p_cl.status == |st|::STAGING_OK);
+    let c_cl: |st|::StagingCommitResult = |st|::commit_mutation(@mutable account, @mutable writers[..], p_cl.transaction_id);
+    require_true(c_cl.status == |st|::STAGING_OK && !writers[1].active);
+    require_true(|st|::prepare_write(@mutable account, @writers[..], c_open.descriptor, 35, 1).status == |st|::STAGING_OPEN_DESCRIPTOR_NOT_FOUND);
+    require_true(|st|::commit_mutation(@mutable account, @mutable writers[..], p_cl.transaction_id).status == |st|::STAGING_TRANSACTION_NO_LONGER_CURRENT);
+}

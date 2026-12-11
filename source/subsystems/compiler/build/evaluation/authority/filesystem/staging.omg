@@ -10,6 +10,25 @@ public const STAGING_ARITHMETIC_OVERFLOW: u8 = 1;
 public const STAGING_ENTRY_LIMIT_EXCEEDED: u8 = 2;
 public const STAGING_TOTAL_BYTES_LIMIT_EXCEEDED: u8 = 3;
 public const STAGING_OBJECT_EXTENT_LIMIT_EXCEEDED: u8 = 4;
+public const STAGING_PATH_MUST_BE_ABSOLUTE: u8 = 5;
+public const STAGING_PATH_ESCAPES_ROOT: u8 = 6;
+public const STAGING_PATH_OUTSIDE_SESSION_ROOT: u8 = 7;
+public const STAGING_SESSION_ROOT_IS_NOT_AN_ENTRY: u8 = 8;
+public const STAGING_CROSS_ACCOUNT_OPERATION: u8 = 9;
+public const STAGING_ENTRY_ALREADY_EXISTS: u8 = 10;
+public const STAGING_UNSUPPORTED_NON_APPEND_WRITE: u8 = 11;
+public const STAGING_OPEN_DESCRIPTOR_NOT_FOUND: u8 = 12;
+public const STAGING_TRANSACTION_ALREADY_PREPARED: u8 = 13;
+public const STAGING_TRANSACTION_NO_LONGER_CURRENT: u8 = 14;
+public const STAGING_PARTIAL_WRITE_EXCEEDS_PREPARED: u8 = 15;
+public const STAGING_WRITER_CAPACITY_EXHAUSTED: u8 = 16;
+public const STAGING_BUFFER_TOO_SMALL: u8 = 17;
+
+public const CHANGE_NONE: u8 = 0;
+public const CHANGE_DIRECTORY: u8 = 1;
+public const CHANGE_CREATE_WRITER: u8 = 2;
+public const CHANGE_CLOSE_WRITER: u8 = 3;
+public const CHANGE_APPEND: u8 = 4;
 
 const U64_MAX: u64 = 18446744073709551615;
 
@@ -25,12 +44,127 @@ public data StagingAccountState [copy] {
     logical_bytes: u64;
 }
 
+public data FilesystemOpenDescriptor [copy] {
+    account_id: u64;
+    writer_id: u64;
+}
+
+public data StagingWriterSlot [copy] {
+    active: bool;
+    extent: u64;
+}
+
+public data PreparedTransactionState [copy] {
+    active: bool;
+    transaction_id: u64;
+    change_kind: u8;
+    writer_id: u64;
+    prepared_bytes: u64;
+}
+
+public data FilesystemAccountRuntime [copy] {
+    id: u64;
+    limits: FilesystemSponsorLimits;
+    entries: u64;
+    logical_bytes: u64;
+    writer_count: u64;
+    next_transaction_id: u64;
+    prepared: PreparedTransactionState;
+}
+
+public data StagingPrepareResult [copy] {
+    status: u8;
+    transaction_id: u64;
+}
+
+public data StagingCommitResult [copy] {
+    status: u8;
+    has_descriptor: bool;
+    descriptor: FilesystemOpenDescriptor;
+}
+
+public data PathNormalizeResult [copy] {
+    status: u8;
+    len: u64;
+}
+
+public data BindPathResult [copy] {
+    status: u8;
+    rel_start: u64;
+    rel_len: u64;
+}
+
 public machine default_sponsor_limits(
 ) -> FilesystemSponsorLimits {
     FilesystemSponsorLimits {
         maximum_entries: COMPILER_DEFAULT_STAGING_ENTRY_LIMIT,
         maximum_total_logical_bytes: COMPILER_DEFAULT_STAGING_TOTAL_LOGICAL_BYTES,
         maximum_object_extent: COMPILER_DEFAULT_STAGING_MAX_OBJECT_EXTENT
+    }
+}
+
+public machine empty_prepared_transaction(
+) -> PreparedTransactionState {
+    PreparedTransactionState {
+        active: false,
+        transaction_id: 0,
+        change_kind: CHANGE_NONE,
+        writer_id: 0,
+        prepared_bytes: 0
+    }
+}
+
+public machine empty_descriptor(
+) -> FilesystemOpenDescriptor {
+    FilesystemOpenDescriptor { account_id: 0, writer_id: 0 }
+}
+
+// Initializes a fresh staging account runtime with slot 0 reserved (`writers: vec![None]` in `staging.rs`).
+public machine account_init(
+    id: u64,
+    limits: FilesystemSponsorLimits,
+    writers: @mutable [StagingWriterSlot]
+) -> FilesystemAccountRuntime {
+    clear_writers(writers, 0);
+    let init_writer_count: u64 = match writers.length > 0 {
+        true -> 1,
+        _ -> 0
+    };
+    FilesystemAccountRuntime {
+        id: id,
+        limits: limits,
+        entries: 0,
+        logical_bytes: 0,
+        writer_count: init_writer_count,
+        next_transaction_id: 1,
+        prepared: empty_prepared_transaction()
+    }
+
+    machine clear_writers(
+        slots: @mutable [StagingWriterSlot],
+        slot_index: u64
+    )
+        requires slot_index <= slots.length
+        terminates by slots.length - slot_index
+    {
+        transition slot_index < slots.length {
+            true -> {
+                slots[slot_index] = StagingWriterSlot { active: false, extent: 0 };
+                clear_writers(slots, slot_index + 1)
+            },
+            _ -> {
+            }
+        }
+    }
+}
+
+public machine check_account_id(
+    account_id: u64,
+    target_account_id: u64
+) -> u8 {
+    match account_id == target_account_id {
+        true -> STAGING_OK,
+        _ -> STAGING_CROSS_ACCOUNT_OPERATION
     }
 }
 
@@ -63,5 +197,581 @@ public machine admit_growth(
             }
         },
         _ -> STAGING_ARITHMETIC_OVERFLOW
+    }
+}
+
+// Normalizes an absolute POSIX path lexically (collapsing `/` and `.`, popping segments on `..`,
+// failing closed if `..` attempts to escape `/`), mirroring `normalize_absolute` in `staging.rs`.
+public machine normalize_absolute_posix(
+    path: @[u8],
+    out: @mutable [u8]
+) -> PathNormalizeResult
+    ensures result.len <= out.length
+{
+    match path.length == 0 {
+        true -> PathNormalizeResult { status: STAGING_PATH_MUST_BE_ABSOLUTE, len: 0 },
+        _ ->
+            match path[0] != 47u8 {
+                true -> PathNormalizeResult { status: STAGING_PATH_MUST_BE_ABSOLUTE, len: 0 },
+                _ ->
+                    match out.length == 0 {
+                        true -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 },
+                        _ -> {
+                            out[0] = 47u8;
+                            walk(path, 1, 1, out, 1)
+                        }
+                    }
+            }
+    }
+
+    machine pop_last_segment(
+        buf: @[u8],
+        cur_len: u64
+    ) -> u64
+        requires cur_len >= 1 && cur_len <= buf.length
+        ensures result >= 1 && result <= cur_len
+        terminates by cur_len
+    {
+        match cur_len <= 1 {
+            true -> 1,
+            _ -> {
+                let prev: u64 = cur_len - 1;
+                match buf[prev] == 47u8 {
+                    true -> prev,
+                    _ -> pop_last_segment(buf, prev)
+                }
+            }
+        }
+    }
+
+    machine copy_seg(
+        src: @[u8],
+        src_pos: u64,
+        src_end: u64,
+        dst: @mutable [u8],
+        dst_pos: u64
+    ) -> u64
+        requires src_pos <= src_end && src_end <= src.length && dst_pos <= dst.length
+        ensures result >= dst_pos && result <= dst.length
+        terminates by src_end - src_pos
+    {
+        match src_pos < src_end && dst_pos < dst.length {
+            true -> {
+                dst[dst_pos] = src[src_pos];
+                copy_seg(src, src_pos + 1, src_end, dst, dst_pos + 1)
+            },
+            _ -> dst_pos
+        }
+    }
+
+    machine flush_segment(
+        src: @[u8],
+        seg_start: u64,
+        seg_end: u64,
+        dst: @mutable [u8],
+        out_len: u64
+    ) -> PathNormalizeResult
+        requires seg_start <= seg_end && seg_end <= src.length && out_len >= 1 && out_len <= dst.length
+        ensures result.len <= dst.length
+    {
+        match seg_start >= seg_end {
+            true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
+            _ -> {
+                let seg_len: u64 = seg_end - seg_start;
+                match seg_len == 1 && src[seg_start] == 46u8 {
+                    true -> PathNormalizeResult { status: STAGING_OK, len: out_len },
+                    _ ->
+                        match seg_start + 1 < seg_end && seg_len == 2 && src[seg_start] == 46u8 && src[seg_start + 1] == 46u8 {
+                            true ->
+                                match out_len == 1 {
+                                    true -> PathNormalizeResult { status: STAGING_PATH_ESCAPES_ROOT, len: 0 },
+                                    _ -> PathNormalizeResult { status: STAGING_OK, len: pop_last_segment(dst, out_len) }
+                                },
+                            _ ->
+                                match out_len > 1 {
+                                    true ->
+                                        match seg_len <= dst.length && 1 <= dst.length - seg_len && out_len <= dst.length - seg_len - 1 {
+                                            true -> {
+                                                dst[out_len] = 47u8;
+                                                let next_len: u64 = copy_seg(src, seg_start, seg_end, dst, out_len + 1);
+                                                PathNormalizeResult { status: STAGING_OK, len: next_len }
+                                            },
+                                            _ -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 }
+                                        },
+                                    _ ->
+                                        match seg_len <= dst.length && out_len <= dst.length - seg_len {
+                                            true -> {
+                                                let next_len: u64 = copy_seg(src, seg_start, seg_end, dst, out_len);
+                                                PathNormalizeResult { status: STAGING_OK, len: next_len }
+                                            },
+                                            _ -> PathNormalizeResult { status: STAGING_BUFFER_TOO_SMALL, len: 0 }
+                                        }
+                                }
+                        }
+                }
+            }
+        }
+    }
+
+    machine walk(
+        src: @[u8],
+        pos: u64,
+        seg_start: u64,
+        dst: @mutable [u8],
+        out_len: u64
+    ) -> PathNormalizeResult
+        requires seg_start <= pos && pos <= src.length && out_len >= 1 && out_len <= dst.length
+        ensures result.len <= dst.length
+        terminates by src.length - pos
+    {
+        match pos >= src.length {
+            true -> flush_segment(src, seg_start, pos, dst, out_len),
+            _ ->
+                match src[pos] == 47u8 {
+                    true -> {
+                        let flushed: PathNormalizeResult = flush_segment(src, seg_start, pos, dst, out_len);
+                        match flushed.status == STAGING_OK && flushed.len >= 1 {
+                            true -> walk(src, pos + 1, pos + 1, dst, flushed.len),
+                            _ -> flushed
+                        }
+                    },
+                    _ -> walk(src, pos + 1, seg_start, dst, out_len)
+                }
+        }
+    }
+}
+
+machine bytes_equal_prefix(
+    prefix: @[u8],
+    candidate: @[u8],
+    idx: u64
+) -> bool
+    requires prefix.length <= candidate.length && idx <= prefix.length
+    terminates by prefix.length - idx
+{
+    match idx < prefix.length {
+        true ->
+            match prefix[idx] == candidate[idx] {
+                true -> bytes_equal_prefix(prefix, candidate, idx + 1),
+                _ -> false
+            },
+        _ -> true
+    }
+}
+
+// Strips `session_root` from an already-normalized absolute POSIX path, returning the
+// relative slice range inside `normalized_path` (`staging.rs:bind_path`).
+public machine bind_normalized_path(
+    session_root: @[u8],
+    normalized_path: @[u8]
+) -> BindPathResult {
+    match session_root.length == 0 || session_root[0] != 47u8 || normalized_path.length == 0 || normalized_path[0] != 47u8 {
+        true -> BindPathResult {
+                status: STAGING_PATH_MUST_BE_ABSOLUTE,
+                rel_start: 0,
+                rel_len: 0
+            },
+        _ ->
+            match session_root.length < normalized_path.length {
+                true ->
+                    match bytes_equal_prefix(session_root, normalized_path, 0) {
+                        true ->
+                            match session_root.length == 1 {
+                                true -> BindPathResult {
+                                        status: STAGING_OK,
+                                        rel_start: 1,
+                                        rel_len: normalized_path.length - 1
+                                    },
+                                _ ->
+                                    match normalized_path[session_root.length] == 47u8 {
+                                        true -> {
+                                            let rel_start: u64 = session_root.length + 1;
+                                            BindPathResult {
+                                                status: STAGING_OK,
+                                                rel_start: rel_start,
+                                                rel_len: normalized_path.length - rel_start
+                                            }
+                                        },
+                                        _ -> BindPathResult {
+                                                status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
+                                                rel_start: 0,
+                                                rel_len: 0
+                                            }
+                                    }
+                            },
+                        _ -> BindPathResult {
+                                status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
+                                rel_start: 0,
+                                rel_len: 0
+                            }
+                    },
+                _ ->
+                    match session_root.length == normalized_path.length {
+                        true ->
+                            match bytes_equal_prefix(session_root, normalized_path, 0) {
+                                true -> BindPathResult {
+                                        status: STAGING_SESSION_ROOT_IS_NOT_AN_ENTRY,
+                                        rel_start: 0,
+                                        rel_len: 0
+                                    },
+                                _ -> BindPathResult {
+                                        status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
+                                        rel_start: 0,
+                                        rel_len: 0
+                                    }
+                            },
+                        _ -> BindPathResult {
+                                status: STAGING_PATH_OUTSIDE_SESSION_ROOT,
+                                rel_start: 0,
+                                rel_len: 0
+                            }
+                    }
+            }
+    }
+}
+
+// Returns true when `private_root` is live and strictly contains `candidate_normalized`
+// (`staging.rs:owns_private_staging_root`).
+public machine owns_private_staging_root(
+    private_root: @[u8],
+    live: bool,
+    candidate_normalized: @[u8]
+) -> bool {
+    match live {
+        true -> bind_normalized_path(private_root, candidate_normalized).status == STAGING_OK,
+        _ -> false
+    }
+}
+
+machine reserve_transaction(
+    account: @mutable FilesystemAccountRuntime,
+    change_kind: u8,
+    writer_id: u64,
+    prepared_bytes: u64,
+    add_entries: u64,
+    add_bytes: u64,
+    extent: u64
+) -> StagingPrepareResult {
+    match account.prepared.active {
+        true -> StagingPrepareResult {
+                status: STAGING_TRANSACTION_ALREADY_PREPARED,
+                transaction_id: 0
+            },
+        _ -> {
+            let state: StagingAccountState = StagingAccountState {
+                limits: account.limits,
+                entries: account.entries,
+                logical_bytes: account.logical_bytes
+            };
+            let growth_status: u8 = admit_growth(state, add_entries, add_bytes, extent);
+            match growth_status != STAGING_OK {
+                true -> StagingPrepareResult { status: growth_status, transaction_id: 0 },
+                _ ->
+                    match account.next_transaction_id == U64_MAX {
+                        true -> StagingPrepareResult { status: STAGING_ARITHMETIC_OVERFLOW, transaction_id: 0 },
+                        _ -> {
+                            let tx_id: u64 = account.next_transaction_id;
+                            account.next_transaction_id = tx_id + 1;
+                            account.prepared = PreparedTransactionState {
+                                active: true,
+                                transaction_id: tx_id,
+                                change_kind: change_kind,
+                                writer_id: writer_id,
+                                prepared_bytes: prepared_bytes
+                            };
+                            StagingPrepareResult { status: STAGING_OK, transaction_id: tx_id }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine prepare_create_directory(
+    account: @mutable FilesystemAccountRuntime,
+    path_account_id: u64,
+    entry_exists: bool
+) -> StagingPrepareResult {
+    let acct_check: u8 = check_account_id(account.id, path_account_id);
+    match acct_check != STAGING_OK {
+        true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
+        _ ->
+            match entry_exists {
+                true -> StagingPrepareResult { status: STAGING_ENTRY_ALREADY_EXISTS, transaction_id: 0 },
+                _ -> reserve_transaction(account, CHANGE_DIRECTORY, 0, 0, 1, 0, 0)
+            }
+    }
+}
+
+public machine prepare_create_object_open(
+    account: @mutable FilesystemAccountRuntime,
+    path_account_id: u64,
+    entry_exists: bool,
+    initial_extent: u64,
+    writer_capacity: u64
+) -> StagingPrepareResult {
+    let acct_check: u8 = check_account_id(account.id, path_account_id);
+    match acct_check != STAGING_OK {
+        true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
+        _ ->
+            match entry_exists {
+                true -> StagingPrepareResult { status: STAGING_ENTRY_ALREADY_EXISTS, transaction_id: 0 },
+                _ ->
+                    match account.writer_count >= writer_capacity {
+                        true -> StagingPrepareResult { status: STAGING_WRITER_CAPACITY_EXHAUSTED, transaction_id: 0 },
+                        _ -> reserve_transaction(account, CHANGE_CREATE_WRITER, 0, initial_extent, 1, initial_extent, initial_extent)
+                    }
+            }
+    }
+}
+
+public machine prepare_write(
+    account: @mutable FilesystemAccountRuntime,
+    writers: @[StagingWriterSlot],
+    descriptor: FilesystemOpenDescriptor,
+    offset: u64,
+    requested_bytes: u64
+) -> StagingPrepareResult {
+    let acct_check: u8 = check_account_id(account.id, descriptor.account_id);
+    match acct_check != STAGING_OK {
+        true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
+        _ ->
+            match descriptor.writer_id >= account.writer_count || descriptor.writer_id >= writers.length {
+                true -> StagingPrepareResult { status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND, transaction_id: 0 },
+                _ -> {
+                    let slot: StagingWriterSlot = writers[descriptor.writer_id];
+                    match !slot.active {
+                        true -> StagingPrepareResult { status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND, transaction_id: 0 },
+                        _ ->
+                            match offset != slot.extent {
+                                true -> StagingPrepareResult {
+                                        status: STAGING_UNSUPPORTED_NON_APPEND_WRITE,
+                                        transaction_id: 0
+                                    },
+                                _ ->
+                                    match slot.extent > U64_MAX - requested_bytes {
+                                        true -> StagingPrepareResult { status: STAGING_ARITHMETIC_OVERFLOW, transaction_id: 0 },
+                                        _ -> {
+                                            let end_extent: u64 = slot.extent + requested_bytes;
+                                            reserve_transaction(account, CHANGE_APPEND, descriptor.writer_id, requested_bytes, 0, requested_bytes, end_extent)
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine prepare_close(
+    account: @mutable FilesystemAccountRuntime,
+    writers: @[StagingWriterSlot],
+    descriptor: FilesystemOpenDescriptor
+) -> StagingPrepareResult {
+    let acct_check: u8 = check_account_id(account.id, descriptor.account_id);
+    match acct_check != STAGING_OK {
+        true -> StagingPrepareResult { status: acct_check, transaction_id: 0 },
+        _ ->
+            match descriptor.writer_id >= account.writer_count || descriptor.writer_id >= writers.length {
+                true -> StagingPrepareResult { status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND, transaction_id: 0 },
+                _ -> {
+                    let slot: StagingWriterSlot = writers[descriptor.writer_id];
+                    match !slot.active {
+                        true -> StagingPrepareResult { status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND, transaction_id: 0 },
+                        _ -> reserve_transaction(account, CHANGE_CLOSE_WRITER, descriptor.writer_id, 0, 0, 0, 0)
+                    }
+                }
+            }
+    }
+}
+
+public machine commit_mutation(
+    account: @mutable FilesystemAccountRuntime,
+    writers: @mutable [StagingWriterSlot],
+    transaction_id: u64
+) -> StagingCommitResult {
+    match !account.prepared.active || account.prepared.transaction_id != transaction_id {
+        true -> StagingCommitResult {
+                status: STAGING_TRANSACTION_NO_LONGER_CURRENT,
+                has_descriptor: false,
+                descriptor: empty_descriptor()
+            },
+        _ ->
+            match account.prepared.change_kind == CHANGE_DIRECTORY {
+                true ->
+                    match account.entries == U64_MAX {
+                        true -> StagingCommitResult {
+                                status: STAGING_ARITHMETIC_OVERFLOW,
+                                has_descriptor: false,
+                                descriptor: empty_descriptor()
+                            },
+                        _ -> {
+                            account.entries = account.entries + 1;
+                            account.prepared = empty_prepared_transaction();
+                            StagingCommitResult {
+                                status: STAGING_OK,
+                                has_descriptor: false,
+                                descriptor: empty_descriptor()
+                            }
+                        }
+                    },
+                _ ->
+                    match account.prepared.change_kind == CHANGE_CLOSE_WRITER {
+                        true -> {
+                            let wid: u64 = account.prepared.writer_id;
+                            match wid >= account.writer_count || wid >= writers.length {
+                                true -> StagingCommitResult {
+                                        status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND,
+                                        has_descriptor: false,
+                                        descriptor: empty_descriptor()
+                                    },
+                                _ ->
+                                    match !writers[wid].active {
+                                        true ->
+                                            StagingCommitResult {
+                                                status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND,
+                                                has_descriptor: false,
+                                                descriptor: empty_descriptor()
+                                            },
+                                        _ -> {
+                                            writers[wid] = StagingWriterSlot { active: false, extent: 0 };
+                                            account.prepared = empty_prepared_transaction();
+                                            StagingCommitResult {
+                                                status: STAGING_OK,
+                                                has_descriptor: false,
+                                                descriptor: empty_descriptor()
+                                            }
+                                        }
+                                    }
+                            }
+                        },
+                        _ -> StagingCommitResult {
+                                status: STAGING_TRANSACTION_NO_LONGER_CURRENT,
+                                has_descriptor: false,
+                                descriptor: empty_descriptor()
+                            }
+                    }
+            }
+    }
+}
+
+public machine commit_open(
+    account: @mutable FilesystemAccountRuntime,
+    writers: @mutable [StagingWriterSlot],
+    transaction_id: u64
+) -> StagingCommitResult {
+    match !account.prepared.active || account.prepared.transaction_id != transaction_id || account.prepared.change_kind != CHANGE_CREATE_WRITER {
+        true -> StagingCommitResult {
+                status: STAGING_TRANSACTION_NO_LONGER_CURRENT,
+                has_descriptor: false,
+                descriptor: empty_descriptor()
+            },
+        _ -> {
+            let wid: u64 = account.writer_count;
+            let initial_extent: u64 = account.prepared.prepared_bytes;
+            match wid >= writers.length {
+                true -> StagingCommitResult {
+                        status: STAGING_WRITER_CAPACITY_EXHAUSTED,
+                        has_descriptor: false,
+                        descriptor: empty_descriptor()
+                    },
+                _ ->
+                    match account.entries == U64_MAX || account.logical_bytes > U64_MAX - initial_extent {
+                        true -> StagingCommitResult {
+                                status: STAGING_ARITHMETIC_OVERFLOW,
+                                has_descriptor: false,
+                                descriptor: empty_descriptor()
+                            },
+                        _ -> {
+                            account.entries = account.entries + 1;
+                            account.logical_bytes = account.logical_bytes + initial_extent;
+                            writers[wid] = StagingWriterSlot { active: true, extent: initial_extent };
+                            account.writer_count = wid + 1;
+                            account.prepared = empty_prepared_transaction();
+                            StagingCommitResult {
+                                status: STAGING_OK,
+                                has_descriptor: true,
+                                descriptor: FilesystemOpenDescriptor { account_id: account.id, writer_id: wid }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine commit_written(
+    account: @mutable FilesystemAccountRuntime,
+    writers: @mutable [StagingWriterSlot],
+    transaction_id: u64,
+    actual_bytes: u64
+) -> StagingCommitResult {
+    match !account.prepared.active || account.prepared.transaction_id != transaction_id || account.prepared.change_kind != CHANGE_APPEND {
+        true -> StagingCommitResult {
+                status: STAGING_TRANSACTION_NO_LONGER_CURRENT,
+                has_descriptor: false,
+                descriptor: empty_descriptor()
+            },
+        _ ->
+            match actual_bytes > account.prepared.prepared_bytes {
+                true -> StagingCommitResult {
+                        status: STAGING_PARTIAL_WRITE_EXCEEDS_PREPARED,
+                        has_descriptor: false,
+                        descriptor: empty_descriptor()
+                    },
+                _ -> {
+                    let wid: u64 = account.prepared.writer_id;
+                    match wid >= account.writer_count || wid >= writers.length {
+                        true -> StagingCommitResult {
+                                status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND,
+                                has_descriptor: false,
+                                descriptor: empty_descriptor()
+                            },
+                        _ -> {
+                            let slot: StagingWriterSlot = writers[wid];
+                            match !slot.active {
+                                true -> StagingCommitResult {
+                                        status: STAGING_OPEN_DESCRIPTOR_NOT_FOUND,
+                                        has_descriptor: false,
+                                        descriptor: empty_descriptor()
+                                    },
+                                _ ->
+                                    match slot.extent > U64_MAX - actual_bytes || account.logical_bytes > U64_MAX - actual_bytes {
+                                        true ->
+                                            StagingCommitResult {
+                                                status: STAGING_ARITHMETIC_OVERFLOW,
+                                                has_descriptor: false,
+                                                descriptor: empty_descriptor()
+                                            },
+                                        _ -> {
+                                            writers[wid] = StagingWriterSlot { active: true, extent: slot.extent + actual_bytes };
+                                            account.logical_bytes = account.logical_bytes + actual_bytes;
+                                            account.prepared = empty_prepared_transaction();
+                                            StagingCommitResult {
+                                                status: STAGING_OK,
+                                                has_descriptor: false,
+                                                descriptor: empty_descriptor()
+                                            }
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+// Aborts the active prepared transaction if `transaction_id` matches (`Drop for PreparedAccountTransaction`).
+public machine abort_transaction(
+    account: @mutable FilesystemAccountRuntime,
+    transaction_id: u64
+) -> bool {
+    match account.prepared.active && account.prepared.transaction_id == transaction_id {
+        true -> {
+            account.prepared = empty_prepared_transaction();
+            true
+        },
+        _ -> false
     }
 }
