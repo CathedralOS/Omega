@@ -6,6 +6,7 @@ use {compiler_foundation}/language-core/core_vocabulary.omg as cv;
 use {compiler_foundation}/language-core/source_semantics.omg as ss;
 use {compiler_build_providers}/acceptance.omg as acc;
 use authority_review.omg as ar;
+use contracts_review.omg as cr;
 use declaration_review.omg as dr;
 use declarations_and_callables_review.omg as dc;
 use domains_review.omg as dom;
@@ -13,6 +14,7 @@ use numeric_review.omg as nr;
 use policy_and_preparations.omg as pp;
 use representations_review.omg as rr;
 use telescope_and_traits_review.omg as tt;
+use terminal_permissions_review.omg as tp;
 
 public data PackageReviewTestBufs {
     graph: |ar|::CsrCallGraph;
@@ -1317,4 +1319,215 @@ public machine test_declaration_custody_and_callable_review(
         }
     ];
     require_true(|dc|::reconcile_published_crash_routes(@guarded_checked[..], @guarded_source_bad[..], @mutable crash_scratch[..]).status == |dc|::DC_ERR_CRASH_GUARD_MISMATCH);
+}
+
+public machine test_terminal_permissions_and_contract_expression_review(
+    bufs: @mutable PackageReviewTestBufs
+)
+    satisfies PackageReviewTests::run
+    crashes? Trap
+{
+    // 1. Terminal permissions context & method bijection (`terminal_permissions.rs`).
+    require_true(|tp|::validate_terminal_permissions_context(true, true, true, true, false) == |tp|::TP_OK_EMPTY);
+    require_true(|tp|::validate_terminal_permissions_context(true, true, true, true, true) == |tp|::TP_OK);
+    require_true(|tp|::validate_terminal_permissions_context(true, false, true, true, true) == |tp|::TP_ERR_CONTEXT_MISMATCH);
+
+    let sigs: [|tp|::ServiceSignatureRow; 2] = [
+        |tp|::ServiceSignatureRow {
+            callable_id_key: 10u64,
+            formal_param_count: 2u32,
+            has_result: true,
+            suspends: false,
+            blocks: true,
+            admitted_same_stack_bytes: 64u64,
+            promises_termination: true,
+            termination_premise_count: 0u32
+        },
+        |tp|::ServiceSignatureRow {
+            callable_id_key: 20u64,
+            formal_param_count: 1u32,
+            has_result: false,
+            suspends: true,
+            blocks: false,
+            admitted_same_stack_bytes: 0u64,
+            promises_termination: false,
+            termination_premise_count: 0u32
+        }
+    ];
+    let methods_ok: [|tp|::SchemaMethodRow; 2] = [
+        |tp|::SchemaMethodRow {
+            requirement_id_key: 20u64,
+            parameter_count: 1u32,
+            has_result: false,
+            may_suspend: true,
+            may_block: false,
+            admitted_same_stack_bytes: 0u64,
+            terminates_guarantee: false,
+            termination_premise_count: 0u32
+        },
+        |tp|::SchemaMethodRow {
+            requirement_id_key: 10u64,
+            parameter_count: 2u32,
+            has_result: true,
+            may_suspend: false,
+            may_block: true,
+            admitted_same_stack_bytes: 64u64,
+            terminates_guarantee: true,
+            termination_premise_count: 0u32
+        }
+    ];
+    mutable used_flags: [bool; 4];
+    require_true(|tp|::validate_service_method_inventory(@sigs[..], @methods_ok[..], @mutable used_flags[..]) == |tp|::TP_OK);
+
+    // Duplicate method target rejected via used_flags bijection check.
+    let methods_dup: [|tp|::SchemaMethodRow; 2] = [methods_ok[0u64], methods_ok[0u64]];
+    require_true(|tp|::validate_service_method_inventory(@sigs[..], @methods_dup[..], @mutable used_flags[..]) == |tp|::TP_ERR_MISSING_OR_DUP_METHOD_SIG);
+
+    // Premised termination rejected by progress check.
+    require_true(|tp|::validate_service_method_progress(true, 1u32, true, 0u32) == |tp|::TP_ERR_PROGRESS_CONTRACT);
+
+    // Unique calling application match (`project_service`).
+    let c1: [u8; 32] = fill_digest(5u8);
+    let p1: [u8; 32] = fill_digest(6u8);
+    let p2: [u8; 32] = fill_digest(7u8);
+    let apps: [|tp|::CallingApplicationSummary; 2] = [
+        |tp|::CallingApplicationSummary {
+            requirement_id_key: 10u64,
+            abi_tag: 1u8,
+            report_fingerprint: 77u64,
+            commitment: c1,
+            promise: p1
+        },
+        |tp|::CallingApplicationSummary {
+            requirement_id_key: 10u64,
+            abi_tag: 1u8,
+            report_fingerprint: 77u64,
+            commitment: c1,
+            promise: p2
+        }
+    ];
+    let hit_app: |tp|::CallingAppMatchResult = |tp|::match_unique_calling_application(@apps[..], apps[1u64]);
+    require_true(hit_app.status == |tp|::TP_OK && hit_app.matched_index == 1u64);
+    let dup_apps: [|tp|::CallingApplicationSummary; 2] = [apps[0u64], apps[0u64]];
+    require_true(|tp|::match_unique_calling_application(@dup_apps[..], apps[0u64]).status == |tp|::TP_ERR_AMBIGUOUS_CALLING_APP);
+
+    // Distinct receiver permissions (`project`).
+    mutable perms_ok: [|tp|::TerminalPermissionRow; 2] = [
+        |tp|::TerminalPermissionRow { requirement_key: 20u64, permitted_mask: 1u64 },
+        |tp|::TerminalPermissionRow { requirement_key: 10u64, permitted_mask: 3u64 }
+    ];
+    require_true(|tp|::sort_and_check_distinct_permissions(@mutable perms_ok[..], 2u64) == |tp|::TP_OK);
+    require_true(perms_ok[0u64].requirement_key == 10u64 && perms_ok[1u64].requirement_key == 20u64);
+    mutable perms_dup: [|tp|::TerminalPermissionRow; 2] = [perms_ok[0u64], perms_ok[0u64]];
+    require_true(|tp|::sort_and_check_distinct_permissions(@mutable perms_dup[..], 2u64) == |tp|::TP_ERR_DUPLICATE_PERMISSION);
+
+    // 2. Contract scope resolution, operators, match subjects, and math-int propagation (`contracts.rs`).
+    require_true(|cr|::validate_contract_expression_depth(128u64, true) == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_contract_expression_depth(129u64, true) == |cr|::CONTRACT_ERR_INVALID_OR_DEEP);
+
+    let statics: [|cr|::StaticBinderEntry; 2] = [
+        |cr|::StaticBinderEntry {
+            symbol_id: 10u32,
+            is_const_or_value: true,
+            type_ref_id: 100u32
+        },
+        |cr|::StaticBinderEntry {
+            symbol_id: 11u32,
+            is_const_or_value: false,
+            type_ref_id: 101u32
+        }
+    ];
+    let params: [|cr|::ParamBinderEntry; 1] = [|cr|::ParamBinderEntry { symbol_id: 20u32, type_ref_id: 200u32 }];
+    let r_subj: |cr|::NameResolutionResult = |cr|::resolve_contract_name_binding(
+        1u32,
+        true,
+        5u32,
+        50u32,
+        false,
+        0u32,
+        @statics[..],
+        @params[..],
+        true,
+        90u32,
+        5u32,
+        0u32,
+        false,
+        0u32
+    );
+    require_true(r_subj.status == |cr|::CONTRACT_OK && r_subj.binding_kind == |cr|::NAME_BIND_SUBJECT && r_subj.type_ref_id == 50u32);
+    let r_stat: |cr|::NameResolutionResult = |cr|::resolve_contract_name_binding(
+        1u32,
+        false,
+        0u32,
+        0u32,
+        false,
+        0u32,
+        @statics[..],
+        @params[..],
+        false,
+        0u32,
+        10u32,
+        0u32,
+        false,
+        0u32
+    );
+    require_true(r_stat.status == |cr|::CONTRACT_OK && r_stat.binding_kind == |cr|::NAME_BIND_STATIC_VALUE && r_stat.type_ref_id == 100u32);
+    require_true(|cr|::resolve_contract_name_binding(1u32, false, 0u32, 0u32, false, 0u32, @statics[..], @params[..], false, 0u32, 11u32, 0u32, false, 0u32).status == |cr|::CONTRACT_ERR_NON_VALUE_BINDER);
+    let r_res: |cr|::NameResolutionResult = |cr|::resolve_contract_name_binding(
+        1u32,
+        false,
+        0u32,
+        0u32,
+        false,
+        0u32,
+        @statics[..],
+        @params[..],
+        true,
+        90u32,
+        0u32,
+        1u32,
+        false,
+        0u32
+    );
+    require_true(r_res.status == |cr|::CONTRACT_OK && r_res.binding_kind == |cr|::NAME_BIND_RESULT && r_res.type_ref_id == 90u32);
+    require_true(|cr|::resolve_contract_name_binding(1u32, false, 0u32, 0u32, false, 0u32, @statics[..], @params[..], false, 0u32, 99u32, 0u32, false, 0u32).status == |cr|::CONTRACT_ERR_NAME_OUT_OF_SCOPE);
+
+    // Builtin operators & match arms.
+    require_true(|cr|::validate_builtin_contract_operator(true, false, false, false, false, false) == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_builtin_contract_operator(false, true, false, false, false, false) == |cr|::CONTRACT_ERR_OPERATOR_UNRESOLVED);
+    require_true(|cr|::validate_builtin_contract_operator(false, false, false, true, false, true) == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_contract_match_arm(2u64, 0u64, 0u64, true) == |cr|::CONTRACT_OK);
+    require_true(|cr|::validate_contract_match_arm(2u64, 1u64, 0u64, true) == |cr|::CONTRACT_ERR_MATCH_ARM_ARITY);
+    require_true(|cr|::validate_contract_match_arm(2u64, 2u64, 1u64, true) == |cr|::CONTRACT_ERR_MATCH_PROOF_SELECTORS);
+
+    // Saved match subject innermost depth (`0` = top of stack).
+    let match_stack: [u32; 3] = [10u32, 20u32, 30u32];
+    let ss_top: |cr|::SavedSubjectResolution = |cr|::resolve_saved_match_subject(true, 30u32, @match_stack[..], false, false);
+    require_true(ss_top.status == |cr|::CONTRACT_OK && ss_top.subject_depth == 0u32);
+    let ss_outer: |cr|::SavedSubjectResolution = |cr|::resolve_saved_match_subject(true, 10u32, @match_stack[..], true, true);
+    require_true(ss_outer.status == |cr|::CONTRACT_OK && ss_outer.subject_depth == 2u32);
+    require_true(|cr|::resolve_saved_match_subject(true, 10u32, @match_stack[..], true, false).status == |cr|::CONTRACT_ERR_CASE_WITHOUT_HEAD);
+    require_true(|cr|::resolve_saved_match_subject(true, 99u32, @match_stack[..], false, false).status == |cr|::CONTRACT_ERR_CAPTURE_OUT_OF_SCOPE);
+
+    // Mathematical integer propagation (`contracts.rs::mathematical_integer`).
+    let expr_nodes: [|cr|::ContractExprNode; 4] = [
+        |cr|::ContractExprNode { kind: |cr|::EXPR_OTHER, left_index: 0u32, right_index: 0u32 },
+        |cr|::ContractExprNode {
+            kind: |cr|::EXPR_INTEGER_EMBED_CALL,
+            left_index: 0u32,
+            right_index: 0u32
+        },
+        |cr|::ContractExprNode {
+            kind: |cr|::EXPR_BINARY_ADD_SUB_MUL,
+            left_index: 0u32,
+            right_index: 1u32
+        },
+        |cr|::ContractExprNode {
+            kind: |cr|::EXPR_BINARY_OTHER,
+            left_index: 0u32,
+            right_index: 1u32
+        }
+    ];
+    require_true(|cr|::expr_is_mathematical_integer(@expr_nodes[..], 2u64, 8u64));
+    require_true(!|cr|::expr_is_mathematical_integer(@expr_nodes[..], 3u64, 8u64));
 }
