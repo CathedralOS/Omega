@@ -156,9 +156,7 @@ public machine origin_base_root_place(
 public machine origin_storage_envelope(
     origin: TargetReferenceOrigin,
     proj_pool: @[ReferenceOriginProjection]
-) -> StorageEnvelopeResult
-    terminates?
-{
+) -> StorageEnvelopeResult {
     let rp: OptPlaceId = origin_base_root_place(origin.base);
     transition !rp.some {
         true -> StorageEnvelopeResult {
@@ -229,7 +227,7 @@ public machine origin_storage_envelope(
         i: u64
     ) -> u64
         requires i <= path.length
-        terminates?
+        terminates by path.length - i
     {
         transition i < path.length {
             true -> {
@@ -247,7 +245,7 @@ public machine origin_storage_envelope(
         i: u64
     ) -> bool
         requires i <= path.length
-        terminates?
+        terminates by path.length - i
     {
         transition i < path.length {
             true -> {
@@ -265,9 +263,7 @@ public machine origin_storage_envelope(
 public machine origin_has_exact_path(
     origin: TargetReferenceOrigin,
     proj_pool: @[ReferenceOriginProjection]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition origin.base.kind != REF_BASE_STORAGE || origin.extent != EXTENT_PROJECTED {
         true -> false,
         _ -> {
@@ -293,7 +289,7 @@ public machine origin_has_exact_path(
         i: u64
     ) -> bool
         requires i <= path.length
-        terminates?
+        terminates by path.length - i
     {
         transition i < path.length {
             true -> {
@@ -312,9 +308,7 @@ public machine reference_root_contains_place(
     root: ReferenceRoot,
     place: u64,
     alternatives: @[TargetReferenceOrigin]
-) -> bool
-    terminates?
-{
+) -> bool {
     transition root.kind == ROOT_PLACE || root.kind == ROOT_INGRESS {
         true -> {
             root.root_place == place
@@ -343,7 +337,7 @@ public machine reference_root_contains_place(
         i: u64
     ) -> bool
         requires i <= origins.length
-        terminates?
+        terminates by origins.length - i
     {
         transition i < origins.length {
             true -> {

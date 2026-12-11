@@ -173,9 +173,7 @@ public data OptU32 [copy] {
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
-    terminates?
-{
+) -> bool {
     scan(a, b, 0u64)
 
     machine scan(
@@ -184,7 +182,7 @@ public machine digest32_eq(
         i: u64
     ) -> bool
         requires i <= 32u64
-        terminates?
+        terminates by 32u64 - i
     {
         transition i < 32u64 {
             true -> {
@@ -201,9 +199,7 @@ public machine digest32_eq(
 public machine terminal_id_eq(
     a: |fi|::TerminalPsiIdentity,
     b: |fi|::TerminalPsiIdentity
-) -> bool
-    terminates?
-{
+) -> bool {
     a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint)
 }
 
@@ -213,9 +209,7 @@ public machine entry_facts_selected_terminal_entry(
     identity: |fi|::TerminalPsiIdentity,
     entry: u64,
     native_target: |tp|::NativeTarget
-) -> SelectedEntryResult
-    terminates?
-{
+) -> SelectedEntryResult {
     transition !terminal_id_eq(facts.terminal, identity) || facts.entry != entry {
         true -> SelectedEntryResult {
                 error: ENTRY_ERR_DIFFERENT_INPUT,
@@ -270,9 +264,7 @@ public machine entry_facts_admits_hosted_entry(
     identity: |fi|::TerminalPsiIdentity,
     entry: u64,
     profile: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition facts.has_deployment {
         true -> {
             let same_term: bool = terminal_id_eq(facts.deployment.terminal, identity);
@@ -298,9 +290,7 @@ public machine entry_facts_native_execution_scope_for(
     target: |tp|::NativeTarget,
     entry: u64,
     selected_provider_closure: [u8; 32]
-) -> ScopeCustodyResult
-    terminates?
-{
+) -> ScopeCustodyResult {
     transition !facts.has_execution_scope {
         true -> ScopeCustodyResult { error: ENTRY_OK, has_scope: false },
         _ -> {
@@ -360,9 +350,7 @@ public machine emission_facts_same_target_audit(
 public machine emission_facts_semantic_eq(
     a: SemanticEmissionFacts,
     b: SemanticEmissionFacts
-) -> bool
-    terminates?
-{
+) -> bool {
     let same_adm: bool = digest32_eq(@a.admission_hash, @b.admission_hash);
     let same_prog: bool = digest32_eq(@a.program_hash, @b.program_hash);
     let same_proj: bool = digest32_eq(@a.projection_hash, @b.projection_hash);
@@ -373,9 +361,7 @@ public machine emission_facts_semantic_eq(
 public machine find_unique_primitive_local(
     rows: @[PrimitiveLocalRow],
     place_id: u64
-) -> PrimitiveLocalLookup
-    terminates?
-{
+) -> PrimitiveLocalLookup {
     scan(rows, place_id, 0u64, false, 0u64)
 
     machine scan(
@@ -386,7 +372,7 @@ public machine find_unique_primitive_local(
         found_idx: u64
     ) -> PrimitiveLocalLookup
         requires i <= rows.length
-        terminates?
+        terminates by rows.length - i
     {
         transition i < rows.length {
             true -> {
@@ -422,22 +408,21 @@ public machine publication_site_ordinal(
     sites: @[PublicationSiteRow],
     kind: u8,
     id: u64
-) -> OptU32
-    terminates?
-{
-    search(sites, 0u64, sites.length, kind, id)
+) -> OptU32 {
+    search(sites, 0u64, sites.length, kind, id, sites.length)
 
     machine search(
         sites: @[PublicationSiteRow],
         lo: u64,
         hi: u64,
         kind: u8,
-        id: u64
+        id: u64,
+        remaining: u64
     ) -> OptU32
         requires lo <= hi && hi <= sites.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let row: PublicationSiteRow = sites[mid];
@@ -445,8 +430,8 @@ public machine publication_site_ordinal(
                     true -> OptU32 { some: true, value: row.ordinal },
                     _ -> {
                         transition site_lt(row.kind, row.id, kind, id) {
-                            true -> search(sites, mid + 1u64, hi, kind, id),
-                            _ -> search(sites, lo, mid, kind, id)
+                            true -> search(sites, mid + 1u64, hi, kind, id, remaining - 1u64),
+                            _ -> search(sites, lo, mid, kind, id, remaining - 1u64)
                         }
                     }
                 }
@@ -472,9 +457,7 @@ public machine seal_publication_facts(
     literal_bytes_pool: @[u8],
     calls_pool: @[PublicationCallTargetRow],
     callable_catalog_bytes: @[u8]
-) -> PublicationSealResult
-    terminates?
-{
+) -> PublicationSealResult {
     mutable zero: [u8; 32];
     let val_err: u8 = validate_functions(functions, sites_pool, literals_pool, literal_bytes_pool, calls_pool, 0u64);
     transition val_err != PUB_OK {
@@ -494,7 +477,7 @@ public machine seal_publication_facts(
         i: u64
     ) -> u8
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true -> {
@@ -546,7 +529,7 @@ public machine seal_publication_facts(
         i: u64
     ) -> u8
         requires i <= sites.length
-        terminates?
+        terminates by sites.length - i
     {
         transition i < sites.length {
             true -> {
@@ -575,7 +558,7 @@ public machine seal_publication_facts(
         i: u64
     ) -> u8
         requires i <= calls.length
-        terminates?
+        terminates by calls.length - i
     {
         transition i < calls.length {
             true -> {
@@ -600,7 +583,7 @@ public machine seal_publication_facts(
         i: u64
     ) -> u8
         requires i <= lits.length
-        terminates?
+        terminates by lits.length - i
     {
         transition i < lits.length {
             true -> {
@@ -641,9 +624,7 @@ public machine seal_publication_facts(
         literal_bytes_pool: @[u8],
         calls_pool: @[PublicationCallTargetRow],
         callable_catalog_bytes: @[u8]
-    ) -> [u8; 32]
-        terminates?
-    {
+    ) -> [u8; 32] {
         let dom: [u8; 34] = NATIVE_PUBLICATION_DOMAIN;
         |de|::dde_init(enc, @dom[..]);
         |de|::dde_u64(enc, functions.length);
@@ -662,7 +643,7 @@ public machine seal_publication_facts(
         i: u64
     )
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true -> {
@@ -686,9 +667,7 @@ public machine seal_publication_facts(
         sites_pool: @[PublicationSiteRow],
         start: u64,
         len: u64
-    )
-        terminates?
-    {
+    ) {
         transition start <= sites_pool.length {
             true -> {
                 transition len <= sites_pool.length - start {
@@ -712,9 +691,7 @@ public machine seal_publication_facts(
         literal_bytes_pool: @[u8],
         start: u64,
         len: u64
-    )
-        terminates?
-    {
+    ) {
         transition start <= literals_pool.length {
             true -> {
                 transition len <= literals_pool.length - start {
@@ -737,9 +714,7 @@ public machine seal_publication_facts(
         calls_pool: @[PublicationCallTargetRow],
         start: u64,
         len: u64
-    )
-        terminates?
-    {
+    ) {
         transition start <= calls_pool.length {
             true -> {
                 transition len <= calls_pool.length - start {
@@ -763,7 +738,7 @@ public machine seal_publication_facts(
         i: u64
     )
         requires i <= sites.length
-        terminates?
+        terminates by sites.length - i
     {
         transition i < sites.length {
             true -> {
@@ -785,9 +760,7 @@ public machine seal_publication_facts(
         bytes_pool: @[u8],
         start: u64,
         len: u64
-    )
-        terminates?
-    {
+    ) {
         transition start <= bytes_pool.length {
             true -> {
                 transition len <= bytes_pool.length - start {
@@ -811,7 +784,7 @@ public machine seal_publication_facts(
         i: u64
     )
         requires i <= lits.length
-        terminates?
+        terminates by lits.length - i
     {
         transition i < lits.length {
             true -> {
@@ -833,9 +806,7 @@ public machine seal_publication_facts(
         enc: @mutable |de|::DomainDigestEncoder,
         kind: u8,
         contract_id: u64
-    )
-        terminates?
-    {
+    ) {
         transition kind == CALL_TARGET_CALLABLE {
             true -> {
                 |de|::dde_u64(enc, contract_id);
@@ -853,7 +824,7 @@ public machine seal_publication_facts(
         i: u64
     )
         requires i <= calls.length
-        terminates?
+        terminates by calls.length - i
     {
         transition i < calls.length {
             true -> {

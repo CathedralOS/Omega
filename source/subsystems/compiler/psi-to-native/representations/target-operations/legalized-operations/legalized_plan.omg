@@ -64,9 +64,7 @@ public data IndexLookup [copy] {
 public machine plan_find_function_abi(
     abis: @[FunctionAbiRow],
     machine_id: u64
-) -> IndexLookup
-    terminates?
-{
+) -> IndexLookup {
     transition machine_id > 0u64 {
         true -> {
             let probe: u64 = machine_id - 1u64;
@@ -74,25 +72,26 @@ public machine plan_find_function_abi(
                 true -> {
                     transition abis[probe].machine_id == machine_id {
                         true -> IndexLookup { found: true, index: probe },
-                        _ -> search(abis, 0u64, abis.length, machine_id)
+                        _ -> search(abis, 0u64, abis.length, machine_id, abis.length)
                     }
                 },
-                _ -> search(abis, 0u64, abis.length, machine_id)
+                _ -> search(abis, 0u64, abis.length, machine_id, abis.length)
             }
         },
-        _ -> search(abis, 0u64, abis.length, machine_id)
+        _ -> search(abis, 0u64, abis.length, machine_id, abis.length)
     }
 
     machine search(
         abis: @[FunctionAbiRow],
         lo: u64,
         hi: u64,
-        target: u64
+        target: u64,
+        remaining: u64
     ) -> IndexLookup
         requires lo <= hi && hi <= abis.length
-        terminates?
+        terminates by remaining
     {
-        transition lo < hi {
+        transition lo < hi && remaining > 0u64 {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let v: u64 = abis[mid].machine_id;
@@ -100,8 +99,8 @@ public machine plan_find_function_abi(
                     true -> IndexLookup { found: true, index: mid },
                     _ -> {
                         transition v < target {
-                            true -> search(abis, mid + 1u64, hi, target),
-                            _ -> search(abis, lo, mid, target)
+                            true -> search(abis, mid + 1u64, hi, target, remaining - 1u64),
+                            _ -> search(abis, lo, mid, target, remaining - 1u64)
                         }
                     }
                 }
@@ -115,9 +114,7 @@ public machine plan_find_function_abi(
 public machine plan_find_function(
     functions: @[LegalizedFunctionSummary],
     machine_id: u64
-) -> IndexLookup
-    terminates?
-{
+) -> IndexLookup {
     transition machine_id > 0u64 {
         true -> {
             let probe: u64 = machine_id - 1u64;
@@ -140,7 +137,7 @@ public machine plan_find_function(
         i: u64
     ) -> IndexLookup
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true -> {
@@ -157,9 +154,7 @@ public machine plan_find_function(
 // Total target instruction count across all scalar functions (saturating on u64 overflow).
 public machine plan_target_operation_count(
     functions: @[LegalizedFunctionSummary]
-) -> u64
-    terminates?
-{
+) -> u64 {
     sum_loop(functions, 0u64, 0u64)
 
     machine sum_loop(
@@ -168,7 +163,7 @@ public machine plan_target_operation_count(
         acc: u64
     ) -> u64
         requires i <= functions.length
-        terminates?
+        terminates by functions.length - i
     {
         transition i < functions.length {
             true -> {
@@ -189,9 +184,7 @@ public machine seal_prepared_execution_plan(
     plan: LegalizedOperationPlanSummary,
     function_count: u64,
     validator_id: [u8; 32]
-) -> PlanSealResult
-    terminates?
-{
+) -> PlanSealResult {
     let empty_receipt: PreparationReceipt = PreparationReceipt {
         validator_id: validator_id,
         optimization_unit: plan.optimization_unit,
@@ -230,9 +223,7 @@ public machine plan_callable_invocations_from(
     execution_entries: @[|ef|::EntrySummarySpan],
     functions: @[LegalizedFunctionSummary],
     query_entry: u64
-) -> IndexLookup
-    terminates?
-{
+) -> IndexLookup {
     transition query_entry == main_entry {
         true -> {
             transition plan_find_function(functions, query_entry).found {

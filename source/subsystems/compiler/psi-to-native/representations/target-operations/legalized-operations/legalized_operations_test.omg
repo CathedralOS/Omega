@@ -13,8 +13,7 @@ use validation.omg as val;
 
 public trait LegalizedOperationsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -79,7 +78,6 @@ machine sample_digest(
 public machine test_prepared_plan_and_lookups()
     satisfies LegalizedOperationsTests::run
     crashes? Trap
-    terminates?
 {
     let psi_id: |fi|::TerminalPsiIdentity = |fi|::TerminalPsiIdentity {
         vocabulary_marker: 1u16,
@@ -164,7 +162,6 @@ public machine test_prepared_plan_and_lookups()
 public machine test_native_and_interrupt_geometry()
     satisfies LegalizedOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // Catalog key lookup (single-element fast path and multi-element binary search).
     let k0: |ng|::CatalogSliceKey = |ng|::CatalogSliceKey {
@@ -286,7 +283,6 @@ public machine test_native_and_interrupt_geometry()
 public machine test_structural_inputs_and_reach()
     satisfies LegalizedOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // Ceiling alignment checks including zero and overflow rejection.
     let al1: |si|::OptU32 = |si|::align_u32(17u32, 8u16);
@@ -450,7 +446,6 @@ public machine test_structural_inputs_and_reach()
 public machine test_reference_geometry_and_views()
     satisfies LegalizedOperationsTests::run
     crashes? Trap
-    terminates?
 {
     // Borrow crossing admissibility (projections.rs).
     require_true(|rg|::borrow_crossing_admissible(|ops|::ACCESS_EXCLUSIVE, |ops|::ACCESS_SHARED, true));
@@ -615,7 +610,6 @@ public machine test_reference_geometry_and_views()
 public machine test_validation_blocks_and_producers()
     satisfies LegalizedOperationsTests::run
     crashes? Trap
-    terminates?
 {
     let i8_a4: |callv|::AbiValueShape = |callv|::AbiValueShape {
         class: |callv|::VCLASS_INTEGER,

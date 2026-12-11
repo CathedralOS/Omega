@@ -81,9 +81,7 @@ public data WireValueShape [copy] {
 public machine encode_len(
     enc: @mutable |de|::DomainDigestEncoder,
     len: u64
-)
-    terminates?
-{
+) {
     |de|::dde_u64(enc, len);
 }
 
@@ -92,9 +90,7 @@ public machine encode_option_u64(
     enc: @mutable |de|::DomainDigestEncoder,
     some: bool,
     value: u64
-)
-    terminates?
-{
+) {
     transition some {
         true -> {
             |de|::dde_byte(enc, 1u8);
@@ -110,9 +106,7 @@ public machine encode_option_u64(
 public machine encode_ids(
     enc: @mutable |de|::DomainDigestEncoder,
     values: @[u64]
-)
-    terminates?
-{
+) {
     encode_len(enc, values.length);
     write_each(enc, values, 0u64)
 
@@ -122,7 +116,7 @@ public machine encode_ids(
         i: u64
     )
         requires i <= values.length
-        terminates?
+        terminates by values.length - i
     {
         transition i < values.length {
             true -> {
@@ -139,9 +133,7 @@ public machine encode_ids(
 public machine encode_integer(
     enc: @mutable |de|::DomainDigestEncoder,
     value: WireIntegerValue
-)
-    terminates?
-{
+) {
     transition value.is_unsigned {
         true -> {
             |de|::dde_byte(enc, 1u8);
@@ -158,9 +150,7 @@ public machine encode_integer(
 public machine encode_register(
     enc: @mutable |de|::DomainDigestEncoder,
     reg: MachineRegister
-)
-    terminates?
-{
+) {
     |de|::dde_byte(enc, reg.tag);
     transition reg.tag >= REG_X86_XMM {
         true -> |de|::dde_byte(enc, reg.index),
@@ -172,9 +162,7 @@ public machine encode_register(
 public machine encode_closed_integer_type(
     enc: @mutable |de|::DomainDigestEncoder,
     integer: |arith|::ClosedIntegerDesc
-)
-    terminates?
-{
+) {
     |de|::dde_byte(enc, integer.carrier);
     |de|::dde_byte(enc, integer.sign);
     |de|::dde_u16(enc, integer.bits);
@@ -187,9 +175,7 @@ public machine encode_scalar_type(
     integer: |arith|::ClosedIntegerDesc,
     float_format: u8,
     callable_contract: u64
-)
-    terminates?
-{
+) {
     |de|::dde_byte(enc, tag);
     transition tag == WIRE_SCALAR_INTEGER {
         true -> encode_closed_integer_type(enc, integer),
@@ -212,9 +198,7 @@ public machine encode_scalar_type(
 public machine encode_work(
     enc: @mutable |de|::DomainDigestEncoder,
     work: @[WireWorkSettlement]
-)
-    terminates?
-{
+) {
     encode_len(enc, work.length);
     write_each(enc, work, 0u64)
 
@@ -224,7 +208,7 @@ public machine encode_work(
         i: u64
     )
         requires i <= work.length
-        terminates?
+        terminates by work.length - i
     {
         transition i < work.length {
             true -> {
@@ -244,9 +228,7 @@ public machine encode_work(
 public machine encode_shape(
     enc: @mutable |de|::DomainDigestEncoder,
     shape: WireValueShape
-)
-    terminates?
-{
+) {
     encode_class(enc, shape);
     |de|::dde_u32(enc, shape.byte_size);
     |de|::dde_u16(enc, shape.alignment);
@@ -254,9 +236,7 @@ public machine encode_shape(
     machine encode_class(
         enc: @mutable |de|::DomainDigestEncoder,
         shape: WireValueShape
-    )
-        terminates?
-    {
+    ) {
         |de|::dde_byte(enc, shape.class_tag);
         transition shape.class_tag == CLASS_HFA {
             true -> |de|::dde_byte(enc, shape.class_arg0),
@@ -279,9 +259,7 @@ public machine encode_suspension_site(
     enc: @mutable |de|::DomainDigestEncoder,
     some: bool,
     crossing_id: u64
-)
-    terminates?
-{
+) {
     transition some {
         true -> |de|::dde_u64(enc, crossing_id),
         _ -> |de|::dde_u64(enc, 0u64)
@@ -303,8 +281,6 @@ public machine code_catalog_encoded_len(
 public machine encode_code_catalog_frame(
     enc: @mutable |de|::DomainDigestEncoder,
     callable_bytes: @[u8]
-)
-    terminates?
-{
+) {
     |de|::dde_bytes(enc, callable_bytes);
 }
