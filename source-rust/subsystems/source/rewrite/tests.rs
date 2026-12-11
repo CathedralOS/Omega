@@ -9,9 +9,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 fn temp_dir(label: &str) -> PathBuf {
-    let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let fixture_number = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "omega_source_rewrite_{label}_{}_{id}",
+        "omega_source_rewrite_{label}_{}_{fixture_number}",
         std::process::id()
     ))
 }
@@ -39,15 +39,15 @@ machine add(
     a + b
 }
 ";
-    let header_pos = multiline.find("machine add").unwrap();
+    let machine_header_offset = multiline.find("machine add").unwrap();
     let edits = plan_file_edits(
         multiline,
         &[RewriteCandidate {
             rule: RewriteRule::RedundantTerminates,
             target: RewriteTarget::MachineTerminatesOptOut {
                 machine_span: Span {
-                    start: header_pos,
-                    end: header_pos + 11,
+                    start: machine_header_offset,
+                    end: machine_header_offset + 11,
                 },
             },
             description: "redundant `terminates?`".to_owned(),
