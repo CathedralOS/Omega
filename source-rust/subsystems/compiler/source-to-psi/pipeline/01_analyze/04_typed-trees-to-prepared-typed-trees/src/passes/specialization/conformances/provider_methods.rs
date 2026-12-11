@@ -56,7 +56,14 @@ impl SelectedMethods {
                 }
             }
         }
-        providers.sort_unstable_by_key(|&(requirement, _, _)| symbol_order(requirement));
+        providers.sort_unstable_by_key(|&(requirement, provider, member)| {
+            (
+                symbol_order(requirement),
+                symbol_order(provider),
+                symbol_order(member),
+            )
+        });
+        providers.dedup();
         Self {
             providers,
             scanned_conformances: program.conformances().len(),
@@ -104,7 +111,13 @@ impl SelectedMethods {
         self.scanned_conformances = total;
         if added {
             self.providers
-                .sort_unstable_by_key(|&(requirement, _, _)| symbol_order(requirement));
+                .sort_unstable_by_key(|&(requirement, provider, member)| {
+                    (
+                        symbol_order(requirement),
+                        symbol_order(provider),
+                        symbol_order(member),
+                    )
+                });
             self.providers.dedup();
         }
     }
@@ -128,6 +141,15 @@ impl SelectedMethods {
                 .iter()
                 .take_while(|row| row.0 == closed.template)
             {
+                let prepared_key = (symbol_order(member), symbol_order(closed.signature.symbol));
+                let Err(slot) = self
+                    .prepared
+                    .binary_search_by_key(&prepared_key, |&(a, b)| {
+                        (symbol_order(a), symbol_order(b))
+                    })
+                else {
+                    continue;
+                };
                 let scope = program
                     .conformance_by_symbol(provider)
                     .and_then(|record| AppliedTraitScope::from_conformance(program, record))
@@ -138,18 +160,9 @@ impl SelectedMethods {
                         &scope,
                     )
                 }) {
-                    let prepared_key =
-                        (symbol_order(member), symbol_order(closed.signature.symbol));
-                    if let Err(slot) = self
-                        .prepared
-                        .binary_search_by_key(&prepared_key, |&(a, b)| {
-                            (symbol_order(a), symbol_order(b))
-                        })
-                    {
-                        self.prepared
-                            .insert(slot, (member, closed.signature.symbol));
-                        pending.push((closed.signature.symbol, closed.application, member));
-                    }
+                    self.prepared
+                        .insert(slot, (member, closed.signature.symbol));
+                    pending.push((closed.signature.symbol, closed.application, member));
                 }
             }
         }

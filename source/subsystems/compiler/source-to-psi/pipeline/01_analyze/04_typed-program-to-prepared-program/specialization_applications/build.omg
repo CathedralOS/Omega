@@ -1,0 +1,8 @@
+use specialization_applications_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage04_specialization_applications" };
+    _ = builder.tests.group::<|specialization_applications_test|::Stage04SpecializationApplicationsTests::run>();
+}

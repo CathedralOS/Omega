@@ -1,0 +1,217 @@
+use width_and_value_substitution.omg;
+use provider_method_dispatch.omg;
+
+public trait Stage04SpecializationApplicationsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_equal_bool(
+    actual: bool,
+    expected: bool
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Single-pass width substitution matches both const-substituted and named-parameter integer families.
+public machine test_single_pass_width_substitution()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable operands: [|width_and_value_substitution|::IntegerWidthOperand; 2];
+    operands[0u64] = |width_and_value_substitution|::IntegerWidthOperand {
+        parameter_symbol: 10u32,
+        const_type_reference: 100u32,
+        has_const_type_reference: true,
+        has_valid_positive_width: true,
+        bit_width: 13u64
+    };
+    operands[1u64] = |width_and_value_substitution|::IntegerWidthOperand {
+        parameter_symbol: 20u32,
+        const_type_reference: 0u32,
+        has_const_type_reference: false,
+        has_valid_positive_width: true,
+        bit_width: 32u64
+    };
+
+    mutable rows: [|width_and_value_substitution|::IntegerFamilyTypeRow; 3];
+    // Matched via const_type_reference.
+    rows[0u64] = |width_and_value_substitution|::IntegerFamilyTypeRow {
+        type_reference_handle: 500u32,
+        is_integer_family_generic: true,
+        family_symbol: 1u32,
+        is_signed_family: false,
+        argument_type_reference: 100u32,
+        argument_named_symbol: |width_and_value_substitution|::SUBSTITUTION_ABSENT
+    };
+    // Non-integer-family row (ignored).
+    rows[1u64] = |width_and_value_substitution|::IntegerFamilyTypeRow {
+        type_reference_handle: 501u32,
+        is_integer_family_generic: false,
+        family_symbol: 0u32,
+        is_signed_family: false,
+        argument_type_reference: 0u32,
+        argument_named_symbol: |width_and_value_substitution|::SUBSTITUTION_ABSENT
+    };
+    // Matched via parameter_symbol.
+    rows[2u64] = |width_and_value_substitution|::IntegerFamilyTypeRow {
+        type_reference_handle: 502u32,
+        is_integer_family_generic: true,
+        family_symbol: 2u32,
+        is_signed_family: true,
+        argument_type_reference: 999u32,
+        argument_named_symbol: 20u32
+    };
+
+    mutable matches: [|width_and_value_substitution|::WidthSubstitutionMatch; 4];
+    let summary: |width_and_value_substitution|::WidthSubstitutionSummary = |width_and_value_substitution|::collect_width_substitutions_single_pass(
+        @rows[..],
+        @operands[..],
+        @mutable matches[..]
+    );
+    assert_equal_u32(summary.status, |width_and_value_substitution|::WIDTH_STATUS_OK);
+    assert_equal_u32(summary.matched_count, 2u32);
+    assert_equal_u32(matches[0u64].type_reference_handle, 500u32);
+    assert_equal_u64(matches[0u64].bit_width, 13u64);
+    assert_equal_u32(matches[1u64].type_reference_handle, 502u32);
+    assert_equal_u64(matches[1u64].bit_width, 32u64);
+}
+
+// 2. Zero width triggers invalid width refusal during single-pass scan.
+public machine test_zero_width_refusal_and_requirement_binder_gating()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable operands: [|width_and_value_substitution|::IntegerWidthOperand; 1];
+    operands[0u64] = |width_and_value_substitution|::IntegerWidthOperand {
+        parameter_symbol: 10u32,
+        const_type_reference: 0u32,
+        has_const_type_reference: false,
+        has_valid_positive_width: false,
+        bit_width: 0u64
+    };
+    mutable rows: [|width_and_value_substitution|::IntegerFamilyTypeRow; 1];
+    rows[0u64] = |width_and_value_substitution|::IntegerFamilyTypeRow {
+        type_reference_handle: 600u32,
+        is_integer_family_generic: true,
+        family_symbol: 1u32,
+        is_signed_family: false,
+        argument_type_reference: 0u32,
+        argument_named_symbol: 10u32
+    };
+    mutable matches: [|width_and_value_substitution|::WidthSubstitutionMatch; 2];
+    let rejected: |width_and_value_substitution|::WidthSubstitutionSummary = |width_and_value_substitution|::collect_width_substitutions_single_pass(
+        @rows[..],
+        @operands[..],
+        @mutable matches[..]
+    );
+    assert_equal_u32(rejected.status, |width_and_value_substitution|::WIDTH_STATUS_INVALID_WIDTH);
+
+    mutable binders: [u32; 2];
+    binders[0u64] = |width_and_value_substitution|::BINDER_KIND_CONST;
+    binders[1u64] = |width_and_value_substitution|::BINDER_KIND_VALUE;
+    assert_equal_u32(
+        |width_and_value_substitution|::classify_requirement_binder_eligibility(@binders[..], 2u32),
+        |width_and_value_substitution|::REQUIREMENT_BIND_READY
+    );
+    assert_equal_u32(
+        |width_and_value_substitution|::classify_requirement_binder_eligibility(@binders[..], 1u32),
+        |width_and_value_substitution|::REQUIREMENT_BIND_ARITY_MISMATCH
+    );
+    binders[1u64] = |width_and_value_substitution|::BINDER_KIND_TYPE;
+    assert_equal_u32(
+        |width_and_value_substitution|::classify_requirement_binder_eligibility(@binders[..], 2u32),
+        |width_and_value_substitution|::REQUIREMENT_BIND_SKIP
+    );
+}
+
+// 3. Sorted provider rows deduplicate exact triples and locate requirement partitions via binary search.
+public machine test_provider_dedup_and_requirement_partition()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable rows: [|provider_method_dispatch|::ProviderMethodRow; 4];
+    rows[0u64] = |provider_method_dispatch|::ProviderMethodRow {
+        requirement_symbol: 10u32,
+        provider_symbol: 100u32,
+        member_symbol: 1000u32
+    };
+    rows[1u64] = |provider_method_dispatch|::ProviderMethodRow {
+        requirement_symbol: 10u32,
+        provider_symbol: 100u32,
+        member_symbol: 1000u32
+    };
+    rows[2u64] = |provider_method_dispatch|::ProviderMethodRow {
+        requirement_symbol: 20u32,
+        provider_symbol: 101u32,
+        member_symbol: 1001u32
+    };
+    rows[3u64] = |provider_method_dispatch|::ProviderMethodRow {
+        requirement_symbol: 20u32,
+        provider_symbol: 102u32,
+        member_symbol: 1002u32
+    };
+    mutable unique_rows: [|provider_method_dispatch|::ProviderMethodRow; 4];
+    let unique_count: u32 = |provider_method_dispatch|::deduplicate_sorted_provider_rows(@rows[..], @mutable unique_rows[..]);
+    assert_equal_u32(unique_count, 3u32);
+    assert_equal_u32(|provider_method_dispatch|::find_provider_requirement_partition(@unique_rows[..3u64], 20u32), 1u32);
+    assert_equal_u32(|provider_method_dispatch|::find_provider_requirement_partition(@unique_rows[..3u64], 30u32), 3u32);
+}
+
+// 4. Prepared (member, requirement) binary search skips already-prepared pairs accurately.
+public machine test_prepared_member_requirement_fast_skip()
+    satisfies Stage04SpecializationApplicationsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable prepared: [|provider_method_dispatch|::PreparedMemberPair; 3];
+    prepared[0u64] = |provider_method_dispatch|::PreparedMemberPair { member_symbol: 50u32, closed_requirement_symbol: 10u32 };
+    prepared[1u64] = |provider_method_dispatch|::PreparedMemberPair { member_symbol: 50u32, closed_requirement_symbol: 25u32 };
+    prepared[2u64] = |provider_method_dispatch|::PreparedMemberPair { member_symbol: 80u32, closed_requirement_symbol: 10u32 };
+    assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 50u32, 25u32), true);
+    assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 80u32, 10u32), true);
+    assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 50u32, 15u32), false);
+    assert_equal_bool(|provider_method_dispatch|::is_member_requirement_prepared(@prepared[..], 90u32, 10u32), false);
+}
