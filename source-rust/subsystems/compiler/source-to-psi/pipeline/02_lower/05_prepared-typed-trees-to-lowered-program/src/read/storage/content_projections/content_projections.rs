@@ -170,9 +170,10 @@ impl Program<'_> {
                     "content projection without its closed declaring qualification",
                 ));
             }
-            let edge = match typed.machine_trait_conformances(machine).as_array() {
+            let conformances = typed.machine_trait_conformances(machine);
+            let edge = match conformances.as_array() {
                 Some([edge]) => edge,
-                None if typed.machine_trait_conformances(machine).is_empty() => {
+                None if conformances.is_empty() => {
                     return Err(crate::publication::identity(
                         id,
                         "content projection lost its trait conformance",

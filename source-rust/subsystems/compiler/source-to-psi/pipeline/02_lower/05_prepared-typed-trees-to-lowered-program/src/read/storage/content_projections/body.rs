@@ -99,8 +99,9 @@ impl Program<'_> {
         if literal.zero_omitted_fields
             || literal.case_symbol.is_some()
             || literal.case_name.is_some()
-            || literal.application_type.is_valid()
-                && exact(literal.application_type, symbol)? != exact(algebra, symbol)?
+            || (literal.application_type.is_valid()
+                && literal.application_type != algebra
+                && exact(literal.application_type, symbol)? != exact(algebra, symbol)?)
             || typed
                 .data_constructor_definition(algebra, literal.type_symbol)
                 .is_none()
@@ -112,12 +113,15 @@ impl Program<'_> {
         let fields = table.struct_fields(literal.fields);
         let value = |name| -> Checked<ExpressionHandle> {
             let mut matching = fields.iter().filter_map(|written| {
+                if written.name.as_str() != name {
+                    return None;
+                }
                 let field = typed.data_constructor_field(
                     algebra,
                     literal.type_symbol,
                     written.field_symbol,
                 )?;
-                (field.name.as_str() == name && written.name == field.name).then_some(written.value)
+                (written.name == field.name).then_some(written.value)
             });
             let value = matching
                 .next()
