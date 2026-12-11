@@ -1082,11 +1082,18 @@ machine lower_machine_core(
             _ -> {
             }
         };
-        transition seed_params(src, prog, mono, d.first_param, d.param_count, ir) {
-            true -> {
-                let lowered: bool = lex_body(src, prog, mono, prov, d.body_start, d.body_len, ts, ir);
+        let result_declaration: u64 = |psi|::data_decl_id(rty);
+        transition {
+            content_body && |content_projection|::core_content_algebra(src, prog, result_declaration) == |arena|::ALG_NONE ->
+                |psi|::fail_machine_kind(ir, |arena|::CHK_CONTENT_PROJECTION, d.name_start),
+            seed_params(src, prog, mono, d.first_param, d.param_count, ir) -> {
+                let shared_subject: bool = ir.place_count > 0 && ir.places[1].kind == |psi|::PLACE_PARAM && ir.places[1].type_id == |psi|::TY_BORROW;
+                let lowered: bool = match content_body && !shared_subject {
+                    true -> |psi|::fail_machine_kind(ir, |arena|::CHK_CONTENT_PROJECTION, d.name_start),
+                    _ -> lex_body(src, prog, mono, prov, d.body_start, d.body_len, ts, ir)
+                };
                 transition lowered && content_body {
-                    true -> verify_content_instructions(ir, 1, d.name_start),
+                    true -> verify_content_instructions(prog, ir, 1, d.name_start),
                     _ -> lowered
                 }
             },
@@ -1097,6 +1104,7 @@ machine lower_machine_core(
     // Erasure cannot hide a side effect, write through a reference, or
     // transfer control to another block. Construction writes anonymous locals.
     machine verify_content_instructions(
+        program: @|pops|::ProgramArena,
         body: @mutable |psi|::TerminalMachine,
         instruction_index: u64,
         position: u64
@@ -1111,10 +1119,16 @@ machine lower_machine_core(
                 let opcode: u8 = instruction.op;
                 let local_write: bool = (opcode == |psi|::OP_FIELD_WRITE || opcode == |psi|::OP_STORE || opcode == |psi|::OP_MAKE_CASE) && instruction.dst > 0
                     && instruction.dst < |psi|::MAX_PLACES && body.places[instruction.dst].kind == |psi|::PLACE_LOCAL && body.places[instruction.dst].name_len == 0;
+                let embedded_carrier: u16 = match opcode == |psi|::OP_EMBED && instruction.arg0 > 0 && instruction.arg0 < |psi|::MAX_VALS {
+                    true -> |psi|::strip_domains(program, body.vals[instruction.arg0].type_id),
+                    _ -> |psi|::TY_NONE
+                };
+                let embed_ok: bool = embedded_carrier == |psi|::TY_U8 || embedded_carrier == |psi|::TY_U16 || embedded_carrier == |psi|::TY_U32
+                    || embedded_carrier == |psi|::TY_U64 || embedded_carrier == |psi|::TY_ADDRESS;
                 transition local_write || opcode == |psi|::OP_RETURN || opcode == |psi|::OP_CONST_INT || opcode == |psi|::OP_READ || opcode == |psi|::OP_DEREF_FIELD_READ
-                        || opcode == |psi|::OP_FIELD_READ || opcode == |psi|::OP_EMBED || opcode == |psi|::OP_MATH_BINOP || opcode == |psi|::OP_CAST
-                        || opcode == |psi|::OP_ASSUME || opcode == |psi|::OP_ASSERT_REQ {
-                    true -> verify_content_instructions(body, instruction_index + 1, position),
+                        || opcode == |psi|::OP_FIELD_READ || embed_ok || opcode == |psi|::OP_MATH_BINOP || opcode == |psi|::OP_CAST || opcode == |psi|::OP_ASSUME
+                        || opcode == |psi|::OP_ASSERT_REQ {
+                    true -> verify_content_instructions(program, body, instruction_index + 1, position),
                     _ -> |psi|::fail_machine(body, instruction.src_tok)
                 }
             },
