@@ -9,7 +9,6 @@ Lives in `compiler_foundation` so downstream subsystems (`psi-to-native` and
 `interpreter`) can inspect `cs.ok` and emit standard `CHK_*` diagnostic codes
 without depending on `compiler_source_to_psi` or `omega_source`.
 */
-
 // --- Checker verdict codes (0 = OK / ZII) ---
 
 public const CHK_OK: u8 = 0;
@@ -94,141 +93,141 @@ public const CHK_BYTE_VIEW_BOUNDS: u8 = 75;
 public const CHK_WIRE_DECODE_TOTALITY: u8 = 76;
 // M15 IEEE 754 float & fixed-width SIMD checker verdict codes (80..=88):
 public const CHK_FLOAT_WRAP_FORBIDDEN: u8 = 80;
-public const CHK_FLOAT_NOT_FINITE: u8     = 81;
-public const CHK_FLOAT_INT_RANGE: u8      = 82;
-public const CHK_FLOAT_DIV_ZERO: u8       = 83;
-public const CHK_FLOAT_TYPE_MISMATCH: u8  = 84;
-public const CHK_SIMD_LANE_OOB: u8        = 85;
-public const CHK_SIMD_SHAPE_MISMATCH: u8  = 86;
-public const CHK_SIMD_ALIGN: u8           = 87;
-public const CHK_SIMD_ACCESS_BOUNDS: u8   = 88;
+public const CHK_FLOAT_NOT_FINITE: u8 = 81;
+public const CHK_FLOAT_INT_RANGE: u8 = 82;
+public const CHK_FLOAT_DIV_ZERO: u8 = 83;
+public const CHK_FLOAT_TYPE_MISMATCH: u8 = 84;
+public const CHK_SIMD_LANE_OOB: u8 = 85;
+public const CHK_SIMD_SHAPE_MISMATCH: u8 = 86;
+public const CHK_SIMD_ALIGN: u8 = 87;
+public const CHK_SIMD_ACCESS_BOUNDS: u8 = 88;
 // M16 Machine values, some packages, dispatch, eval, reflection, dependent values, constants & addresses (89..=109):
-public const CHK_CALLABLE_INLINE_TYPE: u8     = 89;
-public const CHK_CALLABLE_OPEN_RUNTIME: u8    = 90;
-public const CHK_CALLABLE_REFINE: u8          = 91;
-public const CHK_CALLABLE_UNCLOSED: u8        = 92;
-public const CHK_SOME_NON_UNIFORM: u8         = 93;
-public const CHK_SOME_EXPLICIT_ARG: u8        = 94;
-public const CHK_SOME_WITNESS_MISMATCH: u8    = 95;
-public const CHK_SOME_WITNESS_ESCAPE: u8      = 96;
-public const CHK_SOME_STALE_OPENING: u8       = 97;
-public const CHK_CONST_NON_HERMETIC: u8       = 98;
-public const CHK_CONST_OVER_BUDGET: u8        = 99;
-public const CHK_CONST_NON_COPY: u8           = 100;
+public const CHK_CALLABLE_INLINE_TYPE: u8 = 89;
+public const CHK_CALLABLE_OPEN_RUNTIME: u8 = 90;
+public const CHK_CALLABLE_REFINE: u8 = 91;
+public const CHK_CALLABLE_UNCLOSED: u8 = 92;
+public const CHK_SOME_NON_UNIFORM: u8 = 93;
+public const CHK_SOME_EXPLICIT_ARG: u8 = 94;
+public const CHK_SOME_WITNESS_MISMATCH: u8 = 95;
+public const CHK_SOME_WITNESS_ESCAPE: u8 = 96;
+public const CHK_SOME_STALE_OPENING: u8 = 97;
+public const CHK_CONST_NON_HERMETIC: u8 = 98;
+public const CHK_CONST_OVER_BUDGET: u8 = 99;
+public const CHK_CONST_NON_COPY: u8 = 100;
 public const CHK_CONST_NOT_MATERIALIZABLE: u8 = 101;
-public const CHK_REFLECT_BAD_SELECTOR: u8     = 102;
-public const CHK_REFLECT_VISIBILITY: u8       = 103;
-public const CHK_WITNESS_LOAN_MUTATED: u8     = 104;
+public const CHK_REFLECT_BAD_SELECTOR: u8 = 102;
+public const CHK_REFLECT_VISIBILITY: u8 = 103;
+public const CHK_WITNESS_LOAN_MUTATED: u8 = 104;
 public const CHK_LENDER_DOMAIN_UNRESTORED: u8 = 105;
-public const CHK_ADDR_PROOF_ONLY: u8          = 106;
-public const CHK_ALIGN_EMPTY_SLICE: u8        = 107;
-public const CHK_ADDR_BOUND_OVERFLOW: u8      = 108;
-public const CHK_CODE_LAYOUT_CONST: u8        = 109;
+public const CHK_ADDR_PROOF_ONLY: u8 = 106;
+public const CHK_ALIGN_EMPTY_SLICE: u8 = 107;
+public const CHK_ADDR_BOUND_OVERFLOW: u8 = 108;
+public const CHK_CODE_LAYOUT_CONST: u8 = 109;
 // M17 Async suspension runtime & advanced resources (110..=125):
-public const CHK_SUSP_LOAN_INVALID: u8        = 110;
-public const CHK_SUSP_AFFINITY_VIOLATION: u8  = 111;
-public const CHK_CARRY_FORBIDDEN: u8          = 112;
-public const CHK_TASK_AUTHORITY: u8           = 113;
-public const CHK_TASK_PLAN_MISMATCH: u8       = 114;
-public const CHK_ACT_CLAIM_ORDER: u8          = 115;
-public const CHK_ACT_CLAIM_BOUND: u8          = 116;
-public const CHK_RUN_CUSTODY: u8              = 117;
-public const CHK_DMA_CONFINEMENT: u8          = 118;
-public const CHK_DMA_ORDERING_ROLE: u8        = 119;
-public const CHK_CONTENT_PROJECTION: u8       = 120;
-public const CHK_CONTENT_CONSERVATION: u8     = 121;
-public const CHK_GROWTH_UNBOUNDED: u8         = 122;
-public const CHK_INPUT_INVALID_RESULT: u8     = 123;
-public const CHK_ENTRY_STACK_INVALID: u8      = 124;
-public const CHK_ENTRY_STACK_WCSU: u8         = 125;
+public const CHK_SUSP_LOAN_INVALID: u8 = 110;
+public const CHK_SUSP_AFFINITY_VIOLATION: u8 = 111;
+public const CHK_CARRY_FORBIDDEN: u8 = 112;
+public const CHK_TASK_AUTHORITY: u8 = 113;
+public const CHK_TASK_PLAN_MISMATCH: u8 = 114;
+public const CHK_ACT_CLAIM_ORDER: u8 = 115;
+public const CHK_ACT_CLAIM_BOUND: u8 = 116;
+public const CHK_RUN_CUSTODY: u8 = 117;
+public const CHK_DMA_CONFINEMENT: u8 = 118;
+public const CHK_DMA_ORDERING_ROLE: u8 = 119;
+public const CHK_CONTENT_PROJECTION: u8 = 120;
+public const CHK_CONTENT_CONSERVATION: u8 = 121;
+public const CHK_GROWTH_UNBOUNDED: u8 = 122;
+public const CHK_INPUT_INVALID_RESULT: u8 = 123;
+public const CHK_ENTRY_STACK_INVALID: u8 = 124;
+public const CHK_ENTRY_STACK_WCSU: u8 = 125;
 // M18 Inline assembly, bare-metal, UEFI & FFI / foreign ecosystem (126..=147):
-public const CHK_ASM_UNKNOWN_OP: u8           = 126;
-public const CHK_ASM_CLOBBER_MISMATCH: u8     = 127;
-public const CHK_ASM_REG_INIT: u8             = 128;
-public const CHK_ASM_FP_CONTROL: u8           = 129;
-public const CHK_HW_MAT_SPLIT: u8             = 130;
-public const CHK_HW_VALIDATOR_IMPURE: u8      = 131;
-public const CHK_IRQ_MASK_AUTHORITY: u8       = 132;
-public const CHK_IRQ_ACK_CUSTODY: u8          = 133;
-public const CHK_UEFI_IMAGE_INVALID: u8       = 134;
-public const CHK_FOREIGN_RETIRED_VIA: u8      = 135;
-public const CHK_FOREIGN_BIND_INVALID: u8     = 136;
-public const CHK_FOREIGN_PTR_DEREF: u8        = 137;
-public const CHK_OPAQUE_UNBOUND: u8           = 138;
-public const CHK_OPAQUE_NOT_INERT: u8         = 139;
-public const CHK_CALLBACK_SLOT_INVALID: u8    = 140;
-public const CHK_CALLBACK_INVOKE_CYCLE: u8    = 141;
+public const CHK_ASM_UNKNOWN_OP: u8 = 126;
+public const CHK_ASM_CLOBBER_MISMATCH: u8 = 127;
+public const CHK_ASM_REG_INIT: u8 = 128;
+public const CHK_ASM_FP_CONTROL: u8 = 129;
+public const CHK_HW_MAT_SPLIT: u8 = 130;
+public const CHK_HW_VALIDATOR_IMPURE: u8 = 131;
+public const CHK_IRQ_MASK_AUTHORITY: u8 = 132;
+public const CHK_IRQ_ACK_CUSTODY: u8 = 133;
+public const CHK_UEFI_IMAGE_INVALID: u8 = 134;
+public const CHK_FOREIGN_RETIRED_VIA: u8 = 135;
+public const CHK_FOREIGN_BIND_INVALID: u8 = 136;
+public const CHK_FOREIGN_PTR_DEREF: u8 = 137;
+public const CHK_OPAQUE_UNBOUND: u8 = 138;
+public const CHK_OPAQUE_NOT_INERT: u8 = 139;
+public const CHK_CALLBACK_SLOT_INVALID: u8 = 140;
+public const CHK_CALLBACK_INVOKE_CYCLE: u8 = 141;
 public const CHK_ASSUMED_CONTRACT_REMOVED: u8 = 142;
-public const CHK_EXT_ROOT_DUPLICATE: u8       = 143;
-public const CHK_EXT_ROOT_FENCE: u8           = 144;
-public const CHK_AP_LIFECYCLE: u8             = 145;
-public const CHK_STATE_PLAN_FOOTPRINT: u8     = 146;
-public const CHK_STATE_PLAN_CLOBBER: u8       = 147;
+public const CHK_EXT_ROOT_DUPLICATE: u8 = 143;
+public const CHK_EXT_ROOT_FENCE: u8 = 144;
+public const CHK_AP_LIFECYCLE: u8 = 145;
+public const CHK_STATE_PLAN_FOOTPRINT: u8 = 146;
+public const CHK_STATE_PLAN_CLOBBER: u8 = 147;
 // M19 Package manager, build ecosystem & advanced proofs diagnostic codes (148..=173):
-public const CHK_PKG_KEY_INVALID: u8          = 148;
-public const CHK_LOCK_VERSION_INVALID: u8     = 149;
-public const CHK_LOCK_STALE_INPUT: u8         = 150;
-public const CHK_LOCK_ASSUMED_BINDING: u8     = 151;
-public const CHK_LOCK_CONTROL_STATE: u8       = 152;
-public const CHK_GRAPH_CYCLE: u8              = 153;
-public const CHK_GRAPH_CONFLICT: u8           = 154;
-public const CHK_GRAPH_REACH_CEILING: u8      = 155;
-public const CHK_GRAPH_CARRIED_TYPE: u8       = 156;
-public const CHK_RESOLVER_SECURITY: u8        = 157;
-public const CHK_REVIEW_PRE_EXEC: u8          = 158;
-public const CHK_TEST_COMPARE_MISMATCH: u8    = 159;
-public const CHK_WX_PLACEMENT: u8             = 160;
-public const CHK_MACOS_BUNDLE_ID: u8          = 161;
-public const CHK_PHYS_AUTHORITY: u8           = 162;
-public const CHK_OCREQ_FRAMING: u8            = 163;
-public const CHK_BEHAVIOR_EXCLUDED: u8        = 164;
-public const CHK_OPT_INVALID: u8              = 165;
-public const CHK_BOUNDARY_SHAPE: u8           = 166;
-public const CHK_QUOTIENT_INVALID: u8         = 167;
-public const CHK_CLASSICAL_RULE: u8           = 168;
-public const CHK_KERNEL_PREFIX_ORDER: u8      = 169;
-public const CHK_KERNEL_STRICT_POS: u8        = 170;
-public const CHK_KERNEL_STEP_CEILING: u8      = 171;
-public const CHK_PSI_ADMISSION: u8            = 172;
-public const CHK_STRUCT_PRED_CANON: u8        = 173;
+public const CHK_PKG_KEY_INVALID: u8 = 148;
+public const CHK_LOCK_VERSION_INVALID: u8 = 149;
+public const CHK_LOCK_STALE_INPUT: u8 = 150;
+public const CHK_LOCK_ASSUMED_BINDING: u8 = 151;
+public const CHK_LOCK_CONTROL_STATE: u8 = 152;
+public const CHK_GRAPH_CYCLE: u8 = 153;
+public const CHK_GRAPH_CONFLICT: u8 = 154;
+public const CHK_GRAPH_REACH_CEILING: u8 = 155;
+public const CHK_GRAPH_CARRIED_TYPE: u8 = 156;
+public const CHK_RESOLVER_SECURITY: u8 = 157;
+public const CHK_REVIEW_PRE_EXEC: u8 = 158;
+public const CHK_TEST_COMPARE_MISMATCH: u8 = 159;
+public const CHK_WX_PLACEMENT: u8 = 160;
+public const CHK_MACOS_BUNDLE_ID: u8 = 161;
+public const CHK_PHYS_AUTHORITY: u8 = 162;
+public const CHK_OCREQ_FRAMING: u8 = 163;
+public const CHK_BEHAVIOR_EXCLUDED: u8 = 164;
+public const CHK_OPT_INVALID: u8 = 165;
+public const CHK_BOUNDARY_SHAPE: u8 = 166;
+public const CHK_QUOTIENT_INVALID: u8 = 167;
+public const CHK_CLASSICAL_RULE: u8 = 168;
+public const CHK_KERNEL_PREFIX_ORDER: u8 = 169;
+public const CHK_KERNEL_STRICT_POS: u8 = 170;
+public const CHK_KERNEL_STEP_CEILING: u8 = 171;
+public const CHK_PSI_ADMISSION: u8 = 172;
+public const CHK_STRUCT_PRED_CANON: u8 = 173;
 // M25 Core Psi Opts, Static Deadlock Soundness, Build Eval & Published-Object Verification (189..=202):
-public const CHK_OPT_UNSUPPORTED: u8           = 189;
-public const CHK_OPT_DEFECT: u8                = 190;
-public const CHK_DEADLOCK_SELF_LOOP: u8        = 191;
-public const CHK_DEADLOCK_LOCK_CYCLE: u8       = 192;
-public const CHK_DEADLOCK_SIGNAL_RESET: u8     = 193;
-public const CHK_DEADLOCK_HELD_WAIT: u8        = 194;
+public const CHK_OPT_UNSUPPORTED: u8 = 189;
+public const CHK_OPT_DEFECT: u8 = 190;
+public const CHK_DEADLOCK_SELF_LOOP: u8 = 191;
+public const CHK_DEADLOCK_LOCK_CYCLE: u8 = 192;
+public const CHK_DEADLOCK_SIGNAL_RESET: u8 = 193;
+public const CHK_DEADLOCK_HELD_WAIT: u8 = 194;
 public const CHK_DEADLOCK_CALLBACK_UNPROVED: u8 = 195;
-public const CHK_DEADLOCK_IRQ_PREEMPT: u8      = 196;
-public const CHK_BUILD_EVAL_TICKET: u8         = 197;
-public const CHK_BUILD_EVAL_BUDGET: u8         = 198;
-public const CHK_OBJ_HEADER: u8                = 199;
-public const CHK_OBJ_SECTION_OVERLAP: u8       = 200;
-public const CHK_OBJ_WX_VIOLATION: u8          = 201;
-public const CHK_OBJ_ENTRY_OR_RELOC: u8        = 202;
+public const CHK_DEADLOCK_IRQ_PREEMPT: u8 = 196;
+public const CHK_BUILD_EVAL_TICKET: u8 = 197;
+public const CHK_BUILD_EVAL_BUDGET: u8 = 198;
+public const CHK_OBJ_HEADER: u8 = 199;
+public const CHK_OBJ_SECTION_OVERLAP: u8 = 200;
+public const CHK_OBJ_WX_VIOLATION: u8 = 201;
+public const CHK_OBJ_ENTRY_OR_RELOC: u8 = 202;
 // M28 Bounded Affine/Float Proofs, --floor-only, Counterexamples, Default Args, Backend Verifiers & Pkg Txns (221..=232):
-public const CHK_PROOF_FLOOR_ONLY: u8          = 221;
-public const CHK_AFFINE_UNPROVED: u8           = 222;
-public const CHK_FLOAT_ORDER_EMPTY: u8         = 223;
-public const CHK_FLOAT_EXACTNESS: u8           = 224;
-public const CHK_FLOAT_NEG_ZERO_TRANSP: u8     = 225;
-public const CHK_DEFAULT_ARG_MISMATCH: u8      = 226;
-public const CHK_INSTALL_ADMISSION: u8         = 227;
-public const CHK_PROVIDER_ADMISSION: u8        = 228;
-public const CHK_PROVIDER_CORRESP: u8          = 229;
-public const CHK_BUILD_EDIT_UNSUPPORTED: u8    = 230;
-public const CHK_TXN_JOURNAL_INVALID: u8       = 231;
-public const CHK_SNAPSHOT_DRIFT: u8            = 232;
-public const CHK_DATA_INVARIANT_UNPROVED: u8   = 238;
-public const CHK_UNESTABLISHED: u8             = 233;
+public const CHK_PROOF_FLOOR_ONLY: u8 = 221;
+public const CHK_AFFINE_UNPROVED: u8 = 222;
+public const CHK_FLOAT_ORDER_EMPTY: u8 = 223;
+public const CHK_FLOAT_EXACTNESS: u8 = 224;
+public const CHK_FLOAT_NEG_ZERO_TRANSP: u8 = 225;
+public const CHK_DEFAULT_ARG_MISMATCH: u8 = 226;
+public const CHK_INSTALL_ADMISSION: u8 = 227;
+public const CHK_PROVIDER_ADMISSION: u8 = 228;
+public const CHK_PROVIDER_CORRESP: u8 = 229;
+public const CHK_BUILD_EDIT_UNSUPPORTED: u8 = 230;
+public const CHK_TXN_JOURNAL_INVALID: u8 = 231;
+public const CHK_SNAPSHOT_DRIFT: u8 = 232;
+public const CHK_DATA_INVARIANT_UNPROVED: u8 = 238;
+public const CHK_UNESTABLISHED: u8 = 233;
 
 // M15 per-Val float fact flags (stored in CheckState.val_flt_flags[512]):
-public const FLT_KNOWN_FINITE: u8  = 1;
+public const FLT_KNOWN_FINITE: u8 = 1;
 public const FLT_KNOWN_NONZERO: u8 = 2;
-public const FLT_KNOWN_NAN: u8     = 4;
-public const FLT_KNOWN_INF: u8     = 8;
-public const FLT_KNOWN_ZERO: u8    = 16;
-public const FLT_KNOWN_CONST: u8   = 32;
+public const FLT_KNOWN_NAN: u8 = 4;
+public const FLT_KNOWN_INF: u8 = 8;
+public const FLT_KNOWN_ZERO: u8 = 16;
+public const FLT_KNOWN_CONST: u8 = 32;
 
 public const PSTATE_UNINIT: u8 = 0;
 public const PSTATE_INIT: u8 = 1;
@@ -238,11 +237,11 @@ public const PSTATE_PARTIAL: u8 = 3;
 public const LOAN_DEAD: u8 = 0;
 public const LOAN_ACTIVE: u8 = 1;
 public const LOAN_SUSPENDED: u8 = 2; // suspended by exclusive child reborrow
-public const LOAN_FROZEN: u8 = 3;    // mutation frozen by shared child cohort
+public const LOAN_FROZEN: u8 = 3; // mutation frozen by shared child cohort
 
 public data NllUses {
     place_last_use: [u16; 128]; // max InstId that uses PlaceId p (0 if never used)
-    val_last_use: [u16; 1024];  // max InstId that uses ValId v (0 if never used)
+    val_last_use: [u16; 1024]; // max InstId that uses ValId v (0 if never used)
 }
 
 public data WorkScratch {
@@ -252,8 +251,8 @@ public data WorkScratch {
     has_nofinite: u8;
     max_ret_work: u64;
     max_callee_wcsu: u64;
-    leaf_cnt_cache: [u16; 4096];  // Per-batch cached data_rec_leaf_count(decl_id) (0 = uncached)
-    dfr_seen_mask: [u64; 128];    // Per-machine monotone bitset of (f_idx & 63) ever field-read on pid
+    leaf_cnt_cache: [u16; 4096]; // Per-batch cached data_rec_leaf_count(decl_id) (0 = uncached)
+    dfr_seen_mask: [u64; 128]; // Per-machine monotone bitset of (f_idx & 63) ever field-read on pid
     opt_is_const: [u8; 1024];
     opt_cval: [u64; 1024];
 }
@@ -274,85 +273,85 @@ public data CfgStates {
     // Later lock checks use the same branch facts as the ordinary checker.
     // Bit 0 rules out the true edge and bit 1 rules out the false edge.
     dead_branch_edges: [u8; 512];
-    block_slot: [u8; 512];          // blk_id -> 0 (unreached) or active pool slot 1..=15
-    slot_used: [u8; 16];            // 1 iff pool slot s (1..=15) is assigned to a pending future block
-    place_flags: [u8; 2048];        // slot * 128 + p (bit0=live, bit1=lo_neg, bit2=hi_neg, bit3=unest, bits4..5=place_state, bit6=recast_uninit, bit7=inv_open)
-    place_loan_id: [u8; 2048];      // slot * 128 + pid
-    place_val: [u16; 2048];         // slot * 128 + p
-    slice_len_val: [u16; 2048];     // slot * 128 + pid
-    place_le_val: [u16; 2048];      // slot * 128 + p (ValId rhs where place[p] <= rhs)
-    place_ge_val: [u16; 2048];      // slot * 128 + p (ValId lhs where lhs <= place[p])
-    place_init_mask: [u64; 2048];   // slot * 128 + pid
+    block_slot: [u8; 512]; // blk_id -> 0 (unreached) or active pool slot 1..=15
+    slot_used: [u8; 16]; // 1 iff pool slot s (1..=15) is assigned to a pending future block
+    place_flags: [u8; 2048]; // slot * 128 + p (bit0=live, bit1=lo_neg, bit2=hi_neg, bit3=unest, bits4..5=place_state, bit6=recast_uninit, bit7=inv_open)
+    place_loan_id: [u8; 2048]; // slot * 128 + pid
+    place_val: [u16; 2048]; // slot * 128 + p
+    slice_len_val: [u16; 2048]; // slot * 128 + pid
+    place_le_val: [u16; 2048]; // slot * 128 + p (ValId rhs where place[p] <= rhs)
+    place_ge_val: [u16; 2048]; // slot * 128 + p (ValId lhs where lhs <= place[p])
+    place_init_mask: [u64; 2048]; // slot * 128 + pid
     place_linear_mask: [u64; 2048]; // slot * 128 + pid
-    place_rest_mask: [u64; 2048];   // slot * 128 + pid
-    arr_est_mask: [u64; 2048];      // slot * 128 + pid
-    place_lo: [u64; 2048];          // slot * 128 + p
-    place_hi: [u64; 2048];          // slot * 128 + p
-    place_case: [CaseValue; 2048];    // slot * 128 + pid
-    loan_active_kind: [u8; 512];    // slot * 32 + lid (low 4 bits = active, high 4 bits = kind)
-    loan_root: [u16; 512];          // slot * 32 + lid
-    loan_field_mask: [u64; 512];    // slot * 32 + lid
-    loan_high_field: [u16; 512];    // slot * 32 + lid (exact f_idx >= 63 for single-field loans, else 0)
-    loan_carrier: [u16; 512];       // slot * 32 + lid
-    loan_val: [u16; 512];           // slot * 32 + lid
-    loan_parent: [u8; 512];         // slot * 32 + lid
-    loan_child_cnt: [u8; 512];      // slot * 32 + lid
-    loan_origin_param: [u8; 512];   // slot * 32 + lid
-    loan_count: [u64; 16];          // slot
-    val_flags: [u8; 16384];         // slot * 1024 + vid (bit0=known, bit1=lo_neg, bit2=hi_neg)
-    val_lo: [u64; 16384];           // slot * 1024 + vid
-    val_hi: [u64; 16384];           // slot * 1024 + vid
-    val_max: [u16; 16];             // slot -> highest stored ValId in this slot
-    rel_lhs: [u16; 512];            // slot * 32 + k
-    rel_rhs: [u16; 512];            // slot * 32 + k
-    rel_count: [u64; 16];           // slot
-    rel_le_lhs: [u16; 512];         // slot * 32 + k
-    rel_le_rhs: [u16; 512];         // slot * 32 + k
-    rel_le_count: [u64; 16];        // slot
-    sum_a: [u16; 256];              // slot * 16 + k
-    sum_b: [u16; 256];              // slot * 16 + k
-    sum_hi: [u64; 256];             // slot * 16 + k
-    sum_count: [u64; 16];           // slot
-    elem_arr: [u8; 64];             // slot * 4 + k (cached array/slice PlaceId)
-    elem_idx: [u8; 64];             // slot * 4 + k (cached index PlaceId)
-    elem_val: [u16; 64];            // slot * 4 + k (cached read ValId)
-    elem_cnt: [u8; 16];             // slot
-    cg_guard: [u8; 512];            // slot * 32 + k (witness slot 1..=127)
-    cg_guard2: [u8; 512];           // slot * 32 + k (optional 2nd witness slot, 0 = none)
-    cg_target: [u8; 512];           // slot * 32 + k (target slot 1..=127)
-    cg_flags: [u8; 512];            // slot * 32 + k (bit0=wz1, bit1=lo_neg, bit2=hi_neg, bit3=wz2)
-    cg_lo: [u64; 512];              // slot * 32 + k
-    cg_hi: [u64; 512];              // slot * 32 + k
-    cg_cnt: [u8; 16];               // slot
+    place_rest_mask: [u64; 2048]; // slot * 128 + pid
+    arr_est_mask: [u64; 2048]; // slot * 128 + pid
+    place_lo: [u64; 2048]; // slot * 128 + p
+    place_hi: [u64; 2048]; // slot * 128 + p
+    place_case: [CaseValue; 2048]; // slot * 128 + pid
+    loan_active_kind: [u8; 512]; // slot * 32 + lid (low 4 bits = active, high 4 bits = kind)
+    loan_root: [u16; 512]; // slot * 32 + lid
+    loan_field_mask: [u64; 512]; // slot * 32 + lid
+    loan_high_field: [u16; 512]; // slot * 32 + lid (exact f_idx >= 63 for single-field loans, else 0)
+    loan_carrier: [u16; 512]; // slot * 32 + lid
+    loan_val: [u16; 512]; // slot * 32 + lid
+    loan_parent: [u8; 512]; // slot * 32 + lid
+    loan_child_cnt: [u8; 512]; // slot * 32 + lid
+    loan_origin_param: [u8; 512]; // slot * 32 + lid
+    loan_count: [u64; 16]; // slot
+    val_flags: [u8; 16384]; // slot * 1024 + vid (bit0=known, bit1=lo_neg, bit2=hi_neg)
+    val_lo: [u64; 16384]; // slot * 1024 + vid
+    val_hi: [u64; 16384]; // slot * 1024 + vid
+    val_max: [u16; 16]; // slot -> highest stored ValId in this slot
+    rel_lhs: [u16; 512]; // slot * 32 + k
+    rel_rhs: [u16; 512]; // slot * 32 + k
+    rel_count: [u64; 16]; // slot
+    rel_le_lhs: [u16; 512]; // slot * 32 + k
+    rel_le_rhs: [u16; 512]; // slot * 32 + k
+    rel_le_count: [u64; 16]; // slot
+    sum_a: [u16; 256]; // slot * 16 + k
+    sum_b: [u16; 256]; // slot * 16 + k
+    sum_hi: [u64; 256]; // slot * 16 + k
+    sum_count: [u64; 16]; // slot
+    elem_arr: [u8; 64]; // slot * 4 + k (cached array/slice PlaceId)
+    elem_idx: [u8; 64]; // slot * 4 + k (cached index PlaceId)
+    elem_val: [u16; 64]; // slot * 4 + k (cached read ValId)
+    elem_cnt: [u8; 16]; // slot
+    cg_guard: [u8; 512]; // slot * 32 + k (witness slot 1..=127)
+    cg_guard2: [u8; 512]; // slot * 32 + k (optional 2nd witness slot, 0 = none)
+    cg_target: [u8; 512]; // slot * 32 + k (target slot 1..=127)
+    cg_flags: [u8; 512]; // slot * 32 + k (bit0=wz1, bit1=lo_neg, bit2=hi_neg, bit3=wz2)
+    cg_lo: [u64; 512]; // slot * 32 + k
+    cg_hi: [u64; 512]; // slot * 32 + k
+    cg_cnt: [u8; 16]; // slot
     param_field_written: [u64; 512]; // slot * 32 + pid (written leaf-field mask on borrowed data param pid)
-    place_key: [u16; 2048];         // slot * 128 + p (versioned scalar/field value identity key)
-    place_agg_key: [u16; 2048];     // slot * 128 + pid (versioned whole-aggregate value identity key)
-    math_app_active: [u32; 16];     // slot -> active bitmask of assumed math-app entries
-    bobs_active: [u32; 16];         // slot -> active bitmask of proved byte-observation entries
+    place_key: [u16; 2048]; // slot * 128 + p (versioned scalar/field value identity key)
+    place_agg_key: [u16; 2048]; // slot * 128 + pid (versioned whole-aggregate value identity key)
+    math_app_active: [u32; 16]; // slot -> active bitmask of assumed math-app entries
+    bobs_active: [u32; 16]; // slot -> active bitmask of proved byte-observation entries
 }
 
 public data CheckAux {
     // M17 per-machine tracking (< 2.5 KiB, O(1) dirty-gated reset; 0 bytes added to CfgStates!):
-    act_claim_place: [u16; 16];    // LIFO stack of active activation claim PlaceIds
-    act_claim_bound: [u32; 16];    // Static bound bytes per active claim
-    run_count_val: [u16; 128];     // ValId (or 0) holding element count for Run PlaceId
-    run_stride: [u8; 128];         // Element footprint in bytes (0 = ZST) for Run PlaceId
-    run_live_flags: [u8; 128];     // bit 0 = Run::Live, bit 1 = ZST-occupied, bit 2 = consumed
-    dev_loan_dir: [u8; 32];        // DMA direction (0=none, 1=read, 2=write, 3=bidir)
-    dev_loan_place: [u16; 32];     // Backing PlaceId per DMA loan
-    dev_loan_pub_ver: [u16; 32];   // Captured place_write_ver at Publication event
-    dev_loan_role_mask: [u8; 32];  // Completed DMA ordering roles bitmask
-    carrier_cap: [u32; 128];       // Fixed capacity N for FixedVec<T, N> PlaceId
-    carrier_len_val: [u16; 128];   // Current live_len ValId (or 0)
-    carrier_len_hi: [u32; 128];    // Proved upper bound on live_len
-    place_write_ver: [u16; 128];   // Monotonic CPU write version per PlaceId
-    place_utf8_valid: [u8; 128];   // 1 if byte buffer is currently UTF-8 validated
-    act_claim_depth: u8;           // Current LIFO depth (0..=16)
-    dev_loan_count: u8;            // <= 31
-    crit_sec_depth: u8;            // Active non-suspending critical section depth
-    crit_sec_affinity: u8;         // Active execution-context affinity requirement
-    m17_dirty: u8;                 // 1 if any M17 array touched (O(1) clean skip in reset!)
-    act_claim_wcsu: u32;           // Peak simultaneous claim bound sum
+    act_claim_place: [u16; 16]; // LIFO stack of active activation claim PlaceIds
+    act_claim_bound: [u32; 16]; // Static bound bytes per active claim
+    run_count_val: [u16; 128]; // ValId (or 0) holding element count for Run PlaceId
+    run_stride: [u8; 128]; // Element footprint in bytes (0 = ZST) for Run PlaceId
+    run_live_flags: [u8; 128]; // bit 0 = Run::Live, bit 1 = ZST-occupied, bit 2 = consumed
+    dev_loan_dir: [u8; 32]; // DMA direction (0=none, 1=read, 2=write, 3=bidir)
+    dev_loan_place: [u16; 32]; // Backing PlaceId per DMA loan
+    dev_loan_pub_ver: [u16; 32]; // Captured place_write_ver at Publication event
+    dev_loan_role_mask: [u8; 32]; // Completed DMA ordering roles bitmask
+    carrier_cap: [u32; 128]; // Fixed capacity N for FixedVec<T, N> PlaceId
+    carrier_len_val: [u16; 128]; // Current live_len ValId (or 0)
+    carrier_len_hi: [u32; 128]; // Proved upper bound on live_len
+    place_write_ver: [u16; 128]; // Monotonic CPU write version per PlaceId
+    place_utf8_valid: [u8; 128]; // 1 if byte buffer is currently UTF-8 validated
+    act_claim_depth: u8; // Current LIFO depth (0..=16)
+    dev_loan_count: u8; // <= 31
+    crit_sec_depth: u8; // Active non-suspending critical section depth
+    crit_sec_affinity: u8; // Active execution-context affinity requirement
+    m17_dirty: u8; // 1 if any M17 array touched (O(1) clean skip in reset!)
+    act_claim_wcsu: u32; // Peak simultaneous claim bound sum
 
     // Private nested-machine call-site argument bound join (persists across parent -> child checks; 0 bytes in CfgStates):
     nested_owner_body_start: u64;
@@ -361,14 +360,14 @@ public data CheckAux {
     nested_call_count: u8;
     nested_call_did: [u16; 32];
     nested_call_hits: [u8; 32];
-    nested_arg_lo: [u64; 512];     // entry * 16 + arg_idx
+    nested_arg_lo: [u64; 512]; // entry * 16 + arg_idx
     nested_arg_hi: [u64; 512];
-    nested_arg_flags: [u8; 512];   // bit0=valid, bit1=lo_neg, bit2=hi_neg
+    nested_arg_flags: [u8; 512]; // bit0=valid, bit1=lo_neg, bit2=hi_neg
     nested_fld_count: u8;
     nested_fld_did: [u16; 32];
     nested_fld_param: [u8; 32];
     nested_fld_idx: [u8; 32];
-    nested_fld_flags: [u8; 32];    // bit0=valid, bit1=lo_neg, bit2=hi_neg
+    nested_fld_flags: [u8; 32]; // bit0=valid, bit1=lo_neg, bit2=hi_neg
     nested_fld_off: [u32; 32];
     nested_fld_lo: [u64; 32];
     nested_fld_hi: [u64; 32];
@@ -379,10 +378,10 @@ public data CheckState {
     ascii_inputs: u64;
     nonul_inputs: u64;
     // Engine A: per-Place storage state (indexed by slot 1..=127):
-    place_live: [u8; 128];   // 1 = initialized, 0 = uninitialized.
-    place_val: [u64; 128];   // Current ValId stored in this slot (0 = entry param).
-    place_lo: [u64; 128];    // Sign-magnitude lower bound magnitude for PLACE_PARAM / join.
-    place_hi: [u64; 128];    // Sign-magnitude upper bound magnitude for PLACE_PARAM / join.
+    place_live: [u8; 128]; // 1 = initialized, 0 = uninitialized.
+    place_val: [u64; 128]; // Current ValId stored in this slot (0 = entry param).
+    place_lo: [u64; 128]; // Sign-magnitude lower bound magnitude for PLACE_PARAM / join.
+    place_hi: [u64; 128]; // Sign-magnitude upper bound magnitude for PLACE_PARAM / join.
     place_lo_neg: [u8; 128]; // 0 = nonnegative (ZII), 1 = negative (mag > 0).
     place_hi_neg: [u8; 128]; // 0 = nonnegative (ZII), 1 = negative (mag > 0).
     next_case_key: u64;
@@ -390,52 +389,52 @@ public data CheckState {
     read_case: [CaseValue; 1024];
 
     // Engine A+ (M5): per-PlaceId ownership bitmasks, linear checks, and restoration windows (1..=127):
-    place_state: [u8; 128];        // PSTATE_*
-    place_init_mask: [u64; 128];   // bit f == 1 iff field f (or bit 0 for scalar) is initialized
+    place_state: [u8; 128]; // PSTATE_*
+    place_init_mask: [u64; 128]; // bit f == 1 iff field f (or bit 0 for scalar) is initialized
     place_linear_mask: [u64; 128]; // bit f == 1 iff field f holds an undischarged [linear] obligation
-    place_rest_mask: [u64; 128];   // bit f == 1 iff @mutable borrow has open restoration window on field f
-    place_loan_id: [u8; 128];      // LoanId (1..=31) currently held by this borrow-typed Place, else 0
+    place_rest_mask: [u64; 128]; // bit f == 1 iff @mutable borrow has open restoration window on field f
+    place_loan_id: [u8; 128]; // LoanId (1..=31) currently held by this borrow-typed Place, else 0
     place_recast_uninit: [u8; 128]; // 1 if deferred recast borrow is write-only until target initialized
-    place_recast_dirty: [u8; 128];  // 1 if partial write occurred on deferred recast borrow while uninit
-    place_inv_open: [u8; 128];      // 1 if parent Data invariant window opened by field recast
-    place_unest: [u8; 128];         // 1 if ZII Data or array storage has not yet established its requires
-    arr_est_mask: [u64; 128];       // bit k == 1 iff ZII array element k has established its requires
-    est_failed: u8;                 // non-fatal establishment probe scratch flag
-    place_bits_known: [u8; 128];   // 1 if float place's IEEE bit pattern is pinned in place_bits_lo[]
-    place_bits_lo: [u64; 128];     // Known exact IEEE 754 bit pattern for float place
+    place_recast_dirty: [u8; 128]; // 1 if partial write occurred on deferred recast borrow while uninit
+    place_inv_open: [u8; 128]; // 1 if parent Data invariant window opened by field recast
+    place_unest: [u8; 128]; // 1 if ZII Data or array storage has not yet established its requires
+    arr_est_mask: [u64; 128]; // bit k == 1 iff ZII array element k has established its requires
+    est_failed: u8; // non-fatal establishment probe scratch flag
+    place_bits_known: [u8; 128]; // 1 if float place's IEEE bit pattern is pinned in place_bits_lo[]
+    place_bits_lo: [u64; 128]; // Known exact IEEE 754 bit pattern for float place
 
     // Engine B: per-Val exact sign-magnitude intervals (indexed by ValId 1..=val_count):
     val_lo: [u64; 1024];
     val_hi: [u64; 1024];
     val_lo_neg: [u8; 1024]; // 0 = nonnegative (ZII), 1 = negative (mag > 0).
     val_hi_neg: [u8; 1024]; // 0 = nonnegative (ZII), 1 = negative (mag > 0).
-    val_known: [u8; 1024];  // 1 = interval populated.
+    val_known: [u8; 1024]; // 1 = interval populated.
     val_tag_place: [u64; 1024]; // Owning sum PlaceId if ValId came from OP_GET_TAG (0 otherwise).
-    val_loan_id: [u8; 1024];    // LoanId (1..=31) carried by this borrow-typed Val, else 0.
+    val_loan_id: [u8; 1024]; // LoanId (1..=31) carried by this borrow-typed Val, else 0.
     val_recast_def: [u8; 1024]; // 1 if ValId came from OP_RECAST with RECAST_FLAG_DEFERRED (bit 1 = dirty)
     val_recast_init_mask: [u64; 1024]; // Carried initialized field mask for uninit deferred recast borrows
     val_recast_lo: [u64; 1024]; // Subslice/byte-view recast start byte offset
     val_recast_hi: [u64; 1024]; // Subslice/byte-view recast exclusive end byte offset
 
     // Engine C (M5): per-field NLL Loan Table (LoanId 1..=31):
-    loan_active: [u8; 32];       // LOAN_*
-    loan_kind: [u8; 32];         // ACCESS_SHARED(1) / ACCESS_MUT(2) / ACCESS_WRITE(3)
-    loan_root: [u16; 32];        // root PlaceId (1..=127), or 0 for image-backed literal
-    loan_field_mask: [u64; 32];  // bitmask of borrowed fields on loan_root
-    loan_high_field: [u16; 32];  // exact f_idx >= 63 when single-field loan overflows bit 63, else 0
-    loan_carrier: [u16; 32];     // PlaceId storing this borrow (0 if temp Val only)
-    loan_val: [u16; 32];         // ValId that formed this loan
-    loan_parent: [u8; 32];       // parent LoanId (1..=31) if reborrow, 0 if root borrow
-    loan_child_cnt: [u8; 32];    // active direct child loans (must reach 0 before parent restores)
+    loan_active: [u8; 32]; // LOAN_*
+    loan_kind: [u8; 32]; // ACCESS_SHARED(1) / ACCESS_MUT(2) / ACCESS_WRITE(3)
+    loan_root: [u16; 32]; // root PlaceId (1..=127), or 0 for image-backed literal
+    loan_field_mask: [u64; 32]; // bitmask of borrowed fields on loan_root
+    loan_high_field: [u16; 32]; // exact f_idx >= 63 when single-field loan overflows bit 63, else 0
+    loan_carrier: [u16; 32]; // PlaceId storing this borrow (0 if temp Val only)
+    loan_val: [u16; 32]; // ValId that formed this loan
+    loan_parent: [u8; 32]; // parent LoanId (1..=31) if reborrow, 0 if root borrow
+    loan_child_cnt: [u8; 32]; // active direct child loans (must reach 0 before parent restores)
     loan_origin_param: [u8; 32]; // 0 = local, 1..=param_count = param origin, 255 = caller-chosen/image
-    loan_byte_lo: [u64; 32];     // Byte footprint start offset (0 if whole/field)
-    loan_byte_hi: [u64; 32];     // Byte footprint end offset (0 if whole/field)
-    loan_alias_mask: [u32; 32];  // Bitmask of aliased arg LoanIds kept alive by multi-origin return borrow
-    loan_root_fidx: [u16; 32];   // 65535 if whole-place loan, else field slot offset in loan_root
-    loan_root_fty: [u16; 32];    // Declared scalar/carrier TypeId of root field when loan_root_fidx < 65535
+    loan_byte_lo: [u64; 32]; // Byte footprint start offset (0 if whole/field)
+    loan_byte_hi: [u64; 32]; // Byte footprint end offset (0 if whole/field)
+    loan_alias_mask: [u32; 32]; // Bitmask of aliased arg LoanIds kept alive by multi-origin return borrow
+    loan_root_fidx: [u16; 32]; // 65535 if whole-place loan, else field slot offset in loan_root
+    loan_root_fty: [u16; 32]; // Declared scalar/carrier TypeId of root field when loan_root_fidx < 65535
     loan_root_is_recast: [u8; 32]; // 1 if loan passed through a mutable/write OP_RECAST
-    loan_field_written: [u8; 32];  // 1 if commit_dw or ensures updated loan_root field slot
-    loan_count: u64;             // <= 31
+    loan_field_written: [u8; 32]; // 1 if commit_dw or ensures updated loan_root field slot
+    loan_count: u64; // <= 31
 
     // Engine B+: relational strict-less (`<`), non-strict (`<=`), sum-bound (`a + b <= K`), and slice length:
     rel_lhs: [u64; 32];
@@ -481,48 +480,48 @@ public data CheckState {
     must_done_flags: u8;
 
     // M10 termination & ranking state (per-machine; flushed on check_machine success):
-    entry_rank_val: [u64; 4];   // Captured entry rank ValIds for components 0..entry_rank_arity
+    entry_rank_val: [u64; 4]; // Captured entry rank ValIds for components 0..entry_rank_arity
     entry_rank_floor: [u64; 4]; // Captured entry floor ValIds (0 => const 0)
-    entry_rank_arity: u8;       // 0..=4
+    entry_rank_arity: u8; // 0..=4
     term_edge_id: [u16; 16];
     term_edge_status: [u8; 16];
     term_edge_count: u8;
     term_called_nonterm: u8;
 
     // M11 proof kernel & erasure state (flat 1D SoA, O(active) reset):
-    val_erased: [u8; 1024];         // 1 = erased / proof-only / squash-derived value
+    val_erased: [u8; 1024]; // 1 = erased / proof-only / squash-derived value
     struct_subterm_of: [u16; 1024]; // Parent sum PlaceId if ValId is a strict structural subterm (T10)
-    place_subterm_of: [u16; 128];  // Propagated parent sum PlaceId for locals holding a structural subterm
-    assumed_props: [u16; 64];      // Active PropIds assumed along the current path
-    assumed_prop_count: u8;        // <= 64
-    is_theorem: u8;                // 1 if active machine has FLAG_IS_THEOREM
+    place_subterm_of: [u16; 128]; // Propagated parent sum PlaceId for locals holding a structural subterm
+    assumed_props: [u16; 64]; // Active PropIds assumed along the current path
+    assumed_prop_count: u8; // <= 64
+    is_theorem: u8; // 1 if active machine has FLAG_IS_THEOREM
     // Versioned value identity keys & assumed proof-only math-app forwarding table:
-    next_val_key: u16;             // Monotonic fresh key allocator (reset to 128; 1..127 reserved for entry params)
-    place_key: [u16; 128];         // Current value identity key for scalar/field slot 1..=127
-    place_agg_key: [u16; 128];     // Current value identity key for whole aggregate PlaceId 1..=127
-    val_key: [u16; 1024];          // Value identity key for ValId 1..=1023 (0 => default 32768 + v)
-    math_app_active: u32;          // Active bitmask of assumed math-app entries (bits 0..31)
-    math_app_count: u8;            // Append-only count of recorded math-app entries (0..=32)
-    math_app_decl: [u16; 32];      // DECL_MATH_DEF DeclId for entry e
-    math_app_argc: [u8; 32];       // Ordered argument count (0..=8) for entry e
+    next_val_key: u16; // Monotonic fresh key allocator (reset to 128; 1..127 reserved for entry params)
+    place_key: [u16; 128]; // Current value identity key for scalar/field slot 1..=127
+    place_agg_key: [u16; 128]; // Current value identity key for whole aggregate PlaceId 1..=127
+    val_key: [u16; 1024]; // Value identity key for ValId 1..=1023 (0 => default 32768 + v)
+    math_app_active: u32; // Active bitmask of assumed math-app entries (bits 0..31)
+    math_app_count: u8; // Append-only count of recorded math-app entries (0..=32)
+    math_app_decl: [u16; 32]; // DECL_MATH_DEF DeclId for entry e
+    math_app_argc: [u8; 32]; // Ordered argument count (0..=8) for entry e
     math_app_args_key: [u16; 256]; // e * 8 + k -> canonical val_key of arg k
     math_app_args_val: [u16; 256]; // e * 8 + k -> ValId of arg k (for exact singleton constant matching)
-    tb_save_math_app: u32;         // Saved math_app_active across commit_branch / restore_branch_undo
+    tb_save_math_app: u32; // Saved math_app_active across commit_branch / restore_branch_undo
     // Versioned byte-observation fact table (view key + backing version + hereditary subslice parents):
-    bobs_active: u32;              // Active bitmask of proved byte-observation entries (bits 0..31)
-    bobs_count: u8;                // Append-only count of recorded byte-observation entries (0..=32)
-    bobs_key: [u16; 32];           // Canonical val_key of observed byte view
-    bobs_bit: [u8; 32];            // Predicate bit: 1(no_nul) | 2(valid_utf8) | 4(ascii_only) | 8(non_empty)
-    bobs_val: [u8; 32];            // Proved Boolean value (0 or 1)
-    bobs_root: [u8; 32];           // Mutable backing PlaceId (0 = immutable, 1..127 = tracked root, 255 = unknown)
-    bobs_rver: [u16; 32];          // Snapshot of place_agg_key[root] at observation time
-    tb_save_bobs: u32;             // Saved bobs_active across commit_branch / restore_branch_undo
-    val_bobs_key: [u16; 1024];     // Observed view val_key for OP_BYTE_OBS result ValId
-    val_bobs_root: [u8; 1024];     // Observed backing root for OP_BYTE_OBS result ValId
-    val_bobs_rver: [u16; 1024];    // Snapshot of place_agg_key[root] for OP_BYTE_OBS result ValId
-    sub_link_count: u8;            // Append-only count of immutable subslice parent links (0..=32)
-    sub_child_key: [u16; 32];      // Subslice result val_key
-    sub_parent_key: [u16; 32];     // Parent immutable slice val_key
+    bobs_active: u32; // Active bitmask of proved byte-observation entries (bits 0..31)
+    bobs_count: u8; // Append-only count of recorded byte-observation entries (0..=32)
+    bobs_key: [u16; 32]; // Canonical val_key of observed byte view
+    bobs_bit: [u8; 32]; // Predicate bit: 1(no_nul) | 2(valid_utf8) | 4(ascii_only) | 8(non_empty)
+    bobs_val: [u8; 32]; // Proved Boolean value (0 or 1)
+    bobs_root: [u8; 32]; // Mutable backing PlaceId (0 = immutable, 1..127 = tracked root, 255 = unknown)
+    bobs_rver: [u16; 32]; // Snapshot of place_agg_key[root] at observation time
+    tb_save_bobs: u32; // Saved bobs_active across commit_branch / restore_branch_undo
+    val_bobs_key: [u16; 1024]; // Observed view val_key for OP_BYTE_OBS result ValId
+    val_bobs_root: [u8; 1024]; // Observed backing root for OP_BYTE_OBS result ValId
+    val_bobs_rver: [u16; 1024]; // Snapshot of place_agg_key[root] for OP_BYTE_OBS result ValId
+    sub_link_count: u8; // Append-only count of immutable subslice parent links (0..=32)
+    sub_child_key: [u16; 32]; // Subslice result val_key
+    sub_parent_key: [u16; 32]; // Parent immutable slice val_key
 
     // M12 Build unsafe permissions and Extent split/merge results (not in CfgStates):
     admitted_unsafe_mask: u64;
@@ -536,19 +535,19 @@ public data CheckState {
 
     // M16 per-machine tracking (~2.6 KiB, O(active) reset; 0 bytes added to CfgStates!):
     val_callable_decl: [u16; 1024]; // Known selected machine DeclId per ValId (0 = unknown/joined)
-    val_alias: [u16; 1024];         // Exact SSA ValId equality alias (0 = none; O(active) reset; 0 bytes in CfgStates)
-    place_ver: [u16; 128];         // Monotonic write version per PlaceId (invalidates stale `some` openings)
-    opening_subject: [u16; 32];    // Stable subject PlaceId for opening 1..=opening_count
-    opening_ver: [u16; 32];        // Captured storage version of subject at open
-    opening_idx_val: [u16; 32];    // Captured index ValId (0 if non-indexed)
-    loan_owed_domain: [u64; 32];   // Lender-domain mask owed on `@mutable` lend (1..=31)
+    val_alias: [u16; 1024]; // Exact SSA ValId equality alias (0 = none; O(active) reset; 0 bytes in CfgStates)
+    place_ver: [u16; 128]; // Monotonic write version per PlaceId (invalidates stale `some` openings)
+    opening_subject: [u16; 32]; // Stable subject PlaceId for opening 1..=opening_count
+    opening_ver: [u16; 32]; // Captured storage version of subject at open
+    opening_idx_val: [u16; 32]; // Captured index ValId (0 if non-indexed)
+    loan_owed_domain: [u64; 32]; // Lender-domain mask owed on `@mutable` lend (1..=31)
     witness_loan_place: [u16; 32]; // Pinned witness PlaceIds read-loaned by dependent borrows
-    opening_count: u8;             // <= 31
-    witness_loan_count: u8;        // <= 31
-    param_write_mask: u64;         // Published per-param field write bitmask for this machine
+    opening_count: u8; // <= 31
+    witness_loan_count: u8; // <= 31
+    param_write_mask: u64; // Published per-param field write bitmask for this machine
     param_field_written: [u64; 32]; // Written leaf-field mask on borrowed data param pid (1..=31)
-    param_write_pos: [u64; 32];     // Source byte offset of write leaving param pid's standing invariant unproved
-    has_param_data_write: u8;       // 1 if any borrowed data param had a field write (O(1) clean skip)
+    param_write_pos: [u64; 32]; // Source byte offset of write leaving param pid's standing invariant unproved
+    has_param_data_write: u8; // 1 if any borrowed data param had a field write (O(1) clean skip)
 
     // M18 per-machine scalar/bitmask state (~56 bytes; 0 bytes added to CfgStates!):
     asm_decl_clobbers: u64;
@@ -573,9 +572,9 @@ public data CheckState {
     m19_dirty: u8;
 
     // M28 bounded-proof / --floor-only control (4 scalar bytes; 0 bytes added to CfgStates!):
-    floor_only_mode: u8;       // 1 = --floor-only active (refuse beyond-floor proof steps)
-    proof_tier_used: u8;       // 0 = floor, 1 = bounded-affine, 2 = ieee-float, 3 = cex
-    cex_synthesized: u8;       // 1 = concrete counterexample witness synthesized
+    floor_only_mode: u8; // 1 = --floor-only active (refuse beyond-floor proof steps)
+    proof_tier_used: u8; // 0 = floor, 1 = bounded-affine, 2 = ieee-float, 3 = cex
+    cex_synthesized: u8; // 1 = concrete counterexample witness synthesized
     m28_dirty: u8;
 
     // High-water marks for O(active) reset_check_state:
@@ -585,14 +584,14 @@ public data CheckState {
 
     // Final verdict:
     ok: bool;
-    err_kind: u8;  // CHK_* constant.
+    err_kind: u8; // CHK_* constant.
     err_inst: u64; // Failing InstId (0 if header/setup failure).
-    err_pos: u64;  // Source byte offset from inst.src_tok.
+    err_pos: u64; // Source byte offset from inst.src_tok.
 
     // Per-file verified scalar return-value bound summaries (top-level machines; 0 bytes in CfgStates):
     ret_sum_gen: u64;
     ret_sum_dcount: u64;
-    ret_sum_valid: [u8; 4096];  // bit0=valid, bit1=lo_neg, bit2=hi_neg
+    ret_sum_valid: [u8; 4096]; // bit0=valid, bit1=lo_neg, bit2=hi_neg
     ret_sum_lo: [u64; 4096];
     ret_sum_hi: [u64; 4096];
     ret_ge_param_mask: [u8; 4096]; // bit k (0..7): return value provably >= param[k] on every return path
@@ -674,7 +673,11 @@ public data CheckRefusalLog {
     overflow: u64;
 }
 
-public machine reset_refusal_log(log: @mutable CheckRefusalLog) terminates? {
+public machine reset_refusal_log(
+    log: @mutable CheckRefusalLog
+)
+    terminates?
+{
     log.count = 0;
     log.overflow = 0;
 }
@@ -685,7 +688,9 @@ public machine record_refusal(
     err_kind: u8,
     err_inst: u64,
     err_pos: u64
-) terminates? {
+)
+    terminates?
+{
     let idx: u64 = log.count;
     transition idx < MAX_REFUSALS {
         true -> store(log, decl_id, err_kind, err_inst, err_pos, idx),
@@ -704,7 +709,9 @@ public machine record_refusal(
         err_pos: u64,
         idx: u64
     )
-    requires idx < MAX_REFUSALS terminates? {
+        requires idx < MAX_REFUSALS
+        terminates?
+    {
         log.decl_ids[idx] = decl_id;
         log.err_kinds[idx] = err_kind;
         log.err_insts[idx] = err_inst;

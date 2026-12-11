@@ -478,8 +478,13 @@ public machine stream_failure_stage(
     }
 }
 
-machine write_check_message(code: u8, carrier: u16)
-    reaches |process_authority|::StandardError terminates? {
+machine write_check_message(
+    code: u8,
+    carrier: u16
+)
+    reaches |process_authority|::StandardError
+    terminates?
+{
     mutable message: |diag|::DiagBuffer;
     let ok: bool = |diag|::format_check_message(code, carrier, @mutable message);
     transition ok && message.len <= 1024 {

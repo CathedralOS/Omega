@@ -3223,14 +3223,26 @@ public data BatchRetryState {
     round_passed: u64;
 }
 
-public machine retain_first_check_carrier(stats: @mutable StreamPassStats, file: u64, carrier: u16) terminates? {
+public machine retain_first_check_carrier(
+    stats: @mutable StreamPassStats,
+    file: u64,
+    carrier: u16
+)
+    terminates?
+{
     match stats.fail_stage == 0 {
-        true -> { stats.fail_carrier = carrier; },
-        _ -> {}
+        true -> {
+            stats.fail_carrier = carrier;
+        },
+        _ -> {
+        }
     };
     match file < 256 && stats.file_fail_stage[file] == 0 {
-        true -> { stats.file_fail_carrier[file] = carrier; },
-        _ -> {}
+        true -> {
+            stats.file_fail_carrier[file] = carrier;
+        },
+        _ -> {
+        }
     }
 }
 
