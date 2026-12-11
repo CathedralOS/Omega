@@ -592,7 +592,10 @@ public machine check_move_inst(
                     _ -> 0
                 }
         };
-        let plid: u64 = cs.place_loan_id[pid] as u64;
+        let plid: u64 = match cs.place_loan_id[pid] > 0 {
+            true -> cs.place_loan_id[pid] as u64,
+            _ -> find_carrier_loan(cs, pid, 1)
+        };
         match is_whole && plid > 0 {
             true -> transfer_loan(dst, pid, plid, cs),
             _ -> {
@@ -612,6 +615,22 @@ public machine check_move_inst(
                 }
         };
         set_move_val(dst, slot, bty, cs)
+    }
+    machine find_carrier_loan(
+        cs: @|cst|::CheckState,
+        pid: u64,
+        loan_index: u64
+    ) -> u64
+        terminates?
+    {
+        transition loan_index <= cs.loan_count && loan_index < 32 {
+            true ->
+                match cs.loan_active[loan_index] == |cst|::LOAN_ACTIVE && (cs.loan_carrier[loan_index] as u64) == pid {
+                    true -> loan_index,
+                    _ -> find_carrier_loan(cs, pid, loan_index + 1)
+                },
+            _ -> 0
+        }
     }
     machine transfer_loan(
         dst: u64,

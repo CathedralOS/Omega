@@ -5759,8 +5759,14 @@ machine lower_selected_ensures(
                 mutable clause_tokens: |lex|::SmallTokenStream;
                 let lexed: bool = |lex|::lex_slice_small(@src[start..start + clause.len], @mutable clause_tokens);
                 let no_substitution: |mcor|::TypeSubst = |mcor|::empty_subst();
-                let predicate: |lcor|::ExprResult = match lexed && observation_tokens(@clause_tokens, 1) {
-                    true -> lower_contract_arith_cmp(src, program, @clause_tokens, 1, start, callable, arguments, result, @no_substitution, ir),
+                let is_bool_lit_cmp: bool = lexed && clause_tokens.count == 3 && (|lcor|::ctok_kind(@clause_tokens, 2) == |lex|::TOK_EQ2 || |lcor|::ctok_kind(
+                    @clause_tokens,
+                    2
+                ) == |lex|::TOK_NEQ) && (|lcor|::ctok_kind(@clause_tokens, 3) == |lex|::TOK_TRUE || |lcor|::ctok_kind(@clause_tokens, 3) == |lex|::TOK_FALSE);
+                let predicate: |lcor|::ExprResult = match {
+                    is_bool_lit_cmp -> lower_bool_eq_clause(src, program, @clause_tokens, start, callable, arguments, result, position, ir),
+                    lexed && observation_tokens(@clause_tokens, 1) ->
+                        lower_contract_arith_cmp(src, program, @clause_tokens, 1, start, callable, arguments, result, @no_substitution, ir),
                     _ -> |lcor|::err_expr_d(ir, 112, position)
                 };
                 transition {
@@ -5786,6 +5792,42 @@ machine lower_selected_ensures(
             token > tokens.count -> true,
             token < 127 && kind != |lex|::TOK_LPAREN && kind != |lex|::TOK_COLON2 -> observation_tokens(tokens, token + 1),
             _ -> false
+        }
+    }
+
+    machine lower_bool_eq_clause(
+        src: @[u8],
+        program: @|pops|::ProgramArena,
+        tokens: @|lex|::SmallTokenStream,
+        base: u64,
+        callable: u64,
+        arguments: u64,
+        result: u64,
+        position: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let left: |lcor|::ExprResult = |lidx|::lower_contract_leaf(src, program, tokens, 1, base, |psi|::TY_BOOL, callable, arguments, result, ir);
+        let right_imm: u64 = match |lcor|::ctok_kind(tokens, 3) == |lex|::TOK_TRUE {
+            true -> 1,
+            _ -> 0
+        };
+        let right_val: u64 = match left.val_id > 0 && left.type_id == |psi|::TY_BOOL && left.next_tok == 2 {
+            true -> |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_BOOL, 0, 0, right_imm, position, ir),
+            _ -> 0
+        };
+        let cmp_op: u8 = match |lcor|::ctok_kind(tokens, 2) == |lex|::TOK_EQ2 {
+            true -> |psi|::OP_CMP_EQ,
+            _ -> |psi|::OP_CMP_NEQ
+        };
+        let cmp_val: u64 = match right_val > 0 {
+            true -> |lcor|::emit_val_inst_local(cmp_op, |psi|::TY_BOOL, left.val_id, right_val, 0, position, ir),
+            _ -> 0
+        };
+        transition cmp_val > 0 {
+            true -> |lcor|::ExprResult { val_id: cmp_val, type_id: |psi|::TY_BOOL, next_tok: 4 },
+            _ -> |lcor|::err_expr_d(ir, 112, position)
         }
     }
 }
