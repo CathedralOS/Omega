@@ -26,6 +26,7 @@ pub(crate) struct CallableNamespace {
     pub descriptors: IdTable<MachineDescriptorId, MachineSelection>,
     pub envelopes: IdTable<MachineId, Option<crate::publication::reach::SourceEnvelope>>,
     sources: Vec<Option<(RuntimeCallableContractHandle, CallableContractId)>>,
+    contract_sources: Vec<Option<RuntimeCallableContractHandle>>,
     pub resolving: Vec<RuntimeCallableContractHandle>,
 }
 
@@ -88,10 +89,8 @@ impl CallableNamespace {
         &self,
         contract: CallableContractId,
     ) -> Option<RuntimeCallableContractHandle> {
-        self.sources
-            .iter()
-            .flatten()
-            .find_map(|(source, id)| (*id == contract).then_some(*source))
+        let ordinal = usize::try_from(contract.get() - 1).ok()?;
+        self.contract_sources.get(ordinal).copied().flatten()
     }
 
     pub fn bind_source(
@@ -109,6 +108,15 @@ impl CallableNamespace {
             }
             _ => {
                 self.sources[ordinal] = Some((source, contract));
+                if let Ok(contract_ordinal) = usize::try_from(contract.get() - 1) {
+                    if self.contract_sources.len() <= contract_ordinal {
+                        self.contract_sources.resize(contract_ordinal + 1, None);
+                    }
+                    let slot = &mut self.contract_sources[contract_ordinal];
+                    if slot.is_none_or(|prev| source.arena_index() < prev.arena_index()) {
+                        *slot = Some(source);
+                    }
+                }
                 Ok(())
             }
         }
@@ -161,7 +169,11 @@ impl CallableNamespace {
         qualifications.identities = std::mem::take(&mut module.identities).into_builder();
         let machine_count = u64::try_from(module.machines.len())
             .map_err(|_| foreign("callable contract namespace exceeds its identity width"))?;
-        let mut catalog = TerminalCallableCatalog::default();
+        let mut catalog = TerminalCallableCatalog {
+            contracts: Vec::with_capacity(self.contracts.len()),
+            descriptors: Vec::with_capacity(self.descriptors.len()),
+            ..TerminalCallableCatalog::default()
+        };
         for (id, contract) in self.contracts.iter() {
             let header = crate::lower::signature_header(
                 context,
@@ -414,6 +426,31 @@ mod tests {
             refusal
                 .detail
                 .contains("callable catalog was already published")
+        );
+    }
+
+    #[test]
+    fn source_for_contract_retains_smallest_arena_index_in_constant_time() {
+        let mut namespace = CallableNamespace::default();
+        let contract = CallableContractId::new(2).expect("2 is nonzero");
+        let high = RuntimeCallableContractHandle::from_parts(5, 1);
+        let low = RuntimeCallableContractHandle::from_parts(2, 3);
+        let mid = RuntimeCallableContractHandle::from_parts(4, 2);
+
+        namespace.bind_source(high, contract).expect("bind high");
+        assert_eq!(namespace.source_for_contract(contract), Some(high));
+
+        namespace.bind_source(low, contract).expect("bind low");
+        assert_eq!(namespace.source_for_contract(contract), Some(low));
+
+        namespace.bind_source(mid, contract).expect("bind mid");
+        assert_eq!(namespace.source_for_contract(contract), Some(low));
+
+        assert_eq!(namespace.source_contract(low), Ok(Some(contract)));
+        assert!(
+            namespace
+                .source_contract(RuntimeCallableContractHandle::from_parts(2, 4))
+                .is_err()
         );
     }
 }
