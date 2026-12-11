@@ -1,0 +1,186 @@
+use borrowed_call_frame.omg as bcf;
+
+public trait BorrowedCallFrameTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_numeric_storage_and_opened_callbacks()
+    satisfies BorrowedCallFrameTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_fields: [|bcf|::RecordFieldScalarSpec; 0] = [];
+    assert_true(|bcf|::numeric_storage(|bcf|::SHAPE_PRIMITIVE_SCALAR, |bcf|::SCALAR_BOOL, @empty_fields[..]));
+    assert_true(|bcf|::numeric_storage(|bcf|::SHAPE_PRIMITIVE_SCALAR, |bcf|::SCALAR_FLOAT, @empty_fields[..]));
+    assert_true(|bcf|::numeric_storage(|bcf|::SHAPE_PRIMITIVE_SCALAR, |bcf|::SCALAR_INT_VALUE, @empty_fields[..]));
+    assert_true(!|bcf|::numeric_storage(|bcf|::SHAPE_PRIMITIVE_SCALAR, |bcf|::SCALAR_INT_ADDRESS, @empty_fields[..]));
+    assert_true(!|bcf|::numeric_storage(|bcf|::SHAPE_PRIMITIVE_SCALAR, |bcf|::SCALAR_CALLABLE, @empty_fields[..]));
+
+    // Mirrors Rust test `a_shared_callback_can_mutate_an_atomic_numeric_field`:
+    // atomic bool passes numeric_storage, fails read_only_numeric_storage.
+    let bool_field: [|bcf|::RecordFieldScalarSpec; 2] = [
+        |bcf|::RecordFieldScalarSpec {
+            erased: false,
+            is_scalar: true,
+            scalar_kind: |bcf|::SCALAR_BOOL
+        },
+        |bcf|::RecordFieldScalarSpec {
+            erased: true,
+            is_scalar: false,
+            scalar_kind: |bcf|::SCALAR_CALLABLE
+        }
+    ];
+    assert_true(|bcf|::read_only_numeric_storage(|bcf|::SHAPE_RECORD, 0u8, @bool_field[..], |bcf|::SHARED_MUT_NONE));
+    assert_true(|bcf|::numeric_storage(|bcf|::SHAPE_RECORD, 0u8, @bool_field[..]));
+    assert_true(!|bcf|::read_only_numeric_storage(|bcf|::SHAPE_RECORD, 0u8, @bool_field[..], |bcf|::SHARED_MUT_UNBOUNDED));
+
+    let closed_env: |bcf|::CallableEnvelopeSpec = |bcf|::CallableEnvelopeSpec {
+        service_reach_count: 0u64,
+        invocation_count: 0u64,
+        has_service_invocation: false,
+        suspends: false,
+        blocks: false
+    };
+    assert_true(|bcf|::closed_callback(closed_env));
+
+    let opened_args: [|bcf|::OpenedCallbackArgSpec; 2] = [
+        |bcf|::OpenedCallbackArgSpec {
+            access: |bcf|::ACCESS_SHARED_BORROW,
+            home_is_parameter: true,
+            home_path_static: true,
+            concrete_is_numeric: true,
+            concrete_shared_mut: |bcf|::SHARED_MUT_NONE
+        },
+        |bcf|::OpenedCallbackArgSpec {
+            access: |bcf|::ACCESS_MUTABLE_BORROW,
+            home_is_parameter: false,
+            home_path_static: true,
+            concrete_is_numeric: true,
+            concrete_shared_mut: |bcf|::SHARED_MUT_BOUNDED
+        }
+    ];
+    let ok_open: |bcf|::FrameWriteSummary = |bcf|::evaluate_local_opened_callback(true, closed_env, 0u64, 0u64, 2u64, @opened_args[..]);
+    assert_true(ok_open.ok && ok_open.region_count == 1u64);
+
+    // Atomic shared input must be rejected for an opened callback.
+    let atomic_shared_args: [|bcf|::OpenedCallbackArgSpec; 1] = [|bcf|::OpenedCallbackArgSpec { access: |bcf|::ACCESS_SHARED_BORROW, home_is_parameter: false, home_path_static: true, concrete_is_numeric: true, concrete_shared_mut: |bcf|::SHARED_MUT_UNBOUNDED }];
+    let bad_open: |bcf|::FrameWriteSummary = |bcf|::evaluate_local_opened_callback(true, closed_env, 0u64, 0u64, 1u64, @atomic_shared_args[..]);
+    assert_true(!bad_open.ok);
+}
+
+public machine test_borrowed_call_frame_argument_writes()
+    satisfies BorrowedCallFrameTests::run
+    crashes? Trap
+    terminates?
+{
+    let direct_env: |bcf|::CallableEnvelopeSpec = |bcf|::CallableEnvelopeSpec {
+        service_reach_count: 0u64,
+        invocation_count: 1u64,
+        has_service_invocation: false,
+        suspends: false,
+        blocks: false
+    };
+    let pkg_fields: [|bcf|::PackageFieldSpec; 3] = [
+        |bcf|::PackageFieldSpec {
+            erased: false,
+            kind: |bcf|::FIELD_SCALAR,
+            scalar_kind: |bcf|::SCALAR_CALLABLE,
+            callback_is_closed: true,
+            shared_mutation_kind: |bcf|::SHARED_MUT_NONE,
+            structural_is_numeric: false,
+            homes_found: false,
+            homes_all_static_path: false,
+            homes_all_numeric: false,
+            homes_all_read_only: false,
+            home_count: 0u64
+        },
+        |bcf|::PackageFieldSpec {
+            erased: false,
+            kind: |bcf|::FIELD_SHARED_REF,
+            scalar_kind: 0u8,
+            callback_is_closed: false,
+            shared_mutation_kind: |bcf|::SHARED_MUT_UNBOUNDED,
+            structural_is_numeric: false,
+            homes_found: true,
+            homes_all_static_path: true,
+            homes_all_numeric: true,
+            homes_all_read_only: true,
+            home_count: 1u64
+        },
+        |bcf|::PackageFieldSpec {
+            erased: false,
+            kind: |bcf|::FIELD_MUTABLE_REF,
+            scalar_kind: 0u8,
+            callback_is_closed: false,
+            shared_mutation_kind: |bcf|::SHARED_MUT_UNBOUNDED,
+            structural_is_numeric: false,
+            homes_found: true,
+            homes_all_static_path: true,
+            homes_all_numeric: true,
+            homes_all_read_only: false,
+            home_count: 2u64
+        }
+    ];
+    let args: [|bcf|::FrameArgumentSpec; 2] = [
+        |bcf|::FrameArgumentSpec {
+            access: |bcf|::ACCESS_MUTABLE_BORROW,
+            path_empty: true,
+            is_parameter: false,
+            is_view_descriptor: true,
+            is_package_record: false,
+            storage_origin_is_exact_self: true,
+            view_backings_valid: true,
+            view_backing_count: 2u64,
+            fields_start: 0u64,
+            fields_end: 0u64
+        },
+        |bcf|::FrameArgumentSpec {
+            access: |bcf|::ACCESS_SHARED_BORROW,
+            path_empty: true,
+            is_parameter: false,
+            is_view_descriptor: false,
+            is_package_record: true,
+            storage_origin_is_exact_self: true,
+            view_backings_valid: false,
+            view_backing_count: 0u64,
+            fields_start: 0u64,
+            fields_end: 3u64
+        }
+    ];
+    // View contributes 2 backings + 1 self = 3; shared package contributes 2 mutable-ref homes = 5 total.
+    let res: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(direct_env, @args[..], @pkg_fields[..]);
+    assert_true(res.ok && res.region_count == 5u64);
+
+    // View-only call without any package record returns not-refined (borrows_package == false).
+    let view_only: [|bcf|::FrameArgumentSpec; 1] = [args[0u64]];
+    let v_res: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(direct_env, @view_only[..], @pkg_fields[..]);
+    assert_true(!v_res.ok);
+
+    // Service-reaching envelope is rejected.
+    let service_env: |bcf|::CallableEnvelopeSpec = |bcf|::CallableEnvelopeSpec {
+        service_reach_count: 1u64,
+        invocation_count: 0u64,
+        has_service_invocation: false,
+        suspends: false,
+        blocks: false
+    };
+    let s_res: |bcf|::FrameWriteSummary = |bcf|::evaluate_borrowed_call_frame(service_env, @args[..], @pkg_fields[..]);
+    assert_true(!s_res.ok);
+}

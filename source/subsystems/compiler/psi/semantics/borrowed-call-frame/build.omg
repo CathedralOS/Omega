@@ -1,0 +1,8 @@
+use borrowed_call_frame_test.omg as bcftest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "borrowed_call_frame" };
+    _ = builder.tests.group::<|bcftest|::BorrowedCallFrameTests::run>();
+}

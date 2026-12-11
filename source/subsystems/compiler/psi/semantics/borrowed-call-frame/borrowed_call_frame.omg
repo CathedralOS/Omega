@@ -1,0 +1,351 @@
+// 1:1 Omega port of `invocations/callable_values/{borrowed_call_frame.rs, terminal/local_call_writes.rs}`:
+// - `numeric_storage_indexed` & `read_only_numeric_storage`
+// - `closed_callback` & callee envelope admissibility
+// - `BorrowedCallFrame::argument_writes` (view descriptors with fixed-array numeric backings,
+//   package records with scalar/callback/shared-ref/mutable-ref field write accounting)
+// - `local_call_writes::local_opened_callback` write footprint refinement
+
+public const SCALAR_BOOL: u8 = 0u8;
+public const SCALAR_FLOAT: u8 = 1u8;
+public const SCALAR_INT_VALUE: u8 = 2u8;
+public const SCALAR_INT_ADDRESS: u8 = 3u8;
+public const SCALAR_CALLABLE: u8 = 4u8;
+
+public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
+public const SHAPE_RECORD: u8 = 1u8;
+public const SHAPE_OTHER: u8 = 2u8;
+
+public const SHARED_MUT_NONE: u8 = 0u8;
+public const SHARED_MUT_BOUNDED: u8 = 1u8;
+public const SHARED_MUT_UNBOUNDED: u8 = 2u8;
+
+public const ACCESS_OWNED: u8 = 0u8;
+public const ACCESS_SHARED_BORROW: u8 = 1u8;
+public const ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const FIELD_SCALAR: u8 = 0u8;
+public const FIELD_STRUCTURAL_PLAIN: u8 = 1u8;
+public const FIELD_SHARED_REF: u8 = 2u8;
+public const FIELD_MUTABLE_REF: u8 = 3u8;
+
+public machine is_plain_scalar(
+    scalar_kind: u8
+) -> bool {
+    match scalar_kind {
+        0u8 -> true,
+        1u8 -> true,
+        2u8 -> true,
+        _ -> false
+    }
+}
+
+public data RecordFieldScalarSpec [copy] {
+    erased: bool;
+    is_scalar: bool;
+    scalar_kind: u8;
+}
+
+machine all_record_fields_plain_loop(
+    fields: @[RecordFieldScalarSpec],
+    idx: u64
+) -> bool
+    requires idx <= fields.length
+    terminates by fields.length - idx
+{
+    match idx < fields.length {
+        false -> true,
+        true -> {
+            let f: RecordFieldScalarSpec = fields[idx];
+            match f.erased || (f.is_scalar && is_plain_scalar(f.scalar_kind)) {
+                false -> false,
+                true -> all_record_fields_plain_loop(fields, idx + 1u64)
+            }
+        }
+    }
+}
+
+// 1:1 port of `borrowed_call_frame::numeric_storage_indexed`.
+public machine numeric_storage(
+    shape_kind: u8,
+    primitive_scalar_kind: u8,
+    record_fields: @[RecordFieldScalarSpec]
+) -> bool {
+    match shape_kind {
+        0u8 -> is_plain_scalar(primitive_scalar_kind),
+        1u8 -> all_record_fields_plain_loop(record_fields, 0u64),
+        _ -> false
+    }
+}
+
+// 1:1 port of `local_call_writes::read_only_numeric_storage`.
+public machine read_only_numeric_storage(
+    shape_kind: u8,
+    primitive_scalar_kind: u8,
+    record_fields: @[RecordFieldScalarSpec],
+    shared_mut_kind: u8
+) -> bool {
+    numeric_storage(shape_kind, primitive_scalar_kind, record_fields) && shared_mut_kind == SHARED_MUT_NONE
+}
+
+public data CallableEnvelopeSpec [copy] {
+    service_reach_count: u64;
+    invocation_count: u64;
+    has_service_invocation: bool;
+    suspends: bool;
+    blocks: bool;
+}
+
+// 1:1 port of `borrowed_call_frame::closed_callback`.
+public machine closed_callback(
+    env: CallableEnvelopeSpec
+) -> bool {
+    env.service_reach_count == 0u64 && env.invocation_count == 0u64 && !env.suspends && !env.blocks
+}
+
+// 1:1 port of callee envelope admissibility gate in `BorrowedCallFrame::argument_writes`.
+public machine envelope_admits_borrowed_frame(
+    env: CallableEnvelopeSpec,
+    argument_count: u64
+) -> bool {
+    env.service_reach_count == 0u64 && !env.has_service_invocation && !env.suspends && !env.blocks && argument_count > 0u64
+}
+
+public data PackageFieldSpec [copy] {
+    erased: bool;
+    kind: u8;
+    scalar_kind: u8;
+    callback_is_closed: bool;
+    shared_mutation_kind: u8;
+    structural_is_numeric: bool;
+    homes_found: bool;
+    homes_all_static_path: bool;
+    homes_all_numeric: bool;
+    homes_all_read_only: bool;
+    home_count: u64;
+}
+
+public data FieldWriteCheck [copy] {
+    ok: bool;
+    emitted_regions: u64;
+}
+
+machine sat_add_u64(
+    a: u64,
+    b: u64
+) -> u64 {
+    match a <= 18446744073709551615u64 - b {
+        true -> a + b,
+        false -> 18446744073709551615u64
+    }
+}
+
+// 1:1 port of one field step in `BorrowedCallFrame::argument_writes`.
+public machine check_package_field(
+    field: PackageFieldSpec
+) -> FieldWriteCheck {
+    match field.erased {
+        true -> FieldWriteCheck { ok: true, emitted_regions: 0u64 },
+        false -> {
+            match field.kind {
+                0u8 -> {
+                    match field.scalar_kind {
+                        3u8 -> FieldWriteCheck { ok: false, emitted_regions: 0u64 },
+                        4u8 -> FieldWriteCheck { ok: field.callback_is_closed, emitted_regions: 0u64 },
+                        _ -> FieldWriteCheck { ok: true, emitted_regions: 0u64 }
+                    }
+                },
+                1u8 -> {
+                    match field.shared_mutation_kind != SHARED_MUT_UNBOUNDED {
+                        true -> FieldWriteCheck { ok: field.structural_is_numeric, emitted_regions: 0u64 },
+                        false -> FieldWriteCheck { ok: false, emitted_regions: 0u64 }
+                    }
+                },
+                2u8 -> {
+                    let ok: bool = field.homes_found && field.homes_all_static_path && field.homes_all_numeric && field.homes_all_read_only;
+                    FieldWriteCheck { ok: ok, emitted_regions: 0u64 }
+                },
+                3u8 -> {
+                    let ok: bool = field.homes_found && field.homes_all_static_path && field.homes_all_numeric;
+                    match ok {
+                        true -> FieldWriteCheck { ok: true, emitted_regions: field.home_count },
+                        false -> FieldWriteCheck { ok: false, emitted_regions: 0u64 }
+                    }
+                },
+                _ -> FieldWriteCheck { ok: false, emitted_regions: 0u64 }
+            }
+        }
+    }
+}
+
+machine check_package_fields_loop(
+    fields: @[PackageFieldSpec],
+    idx: u64,
+    end: u64,
+    regions: u64
+) -> FieldWriteCheck
+    requires idx <= end
+    requires end <= fields.length
+    terminates by end - idx
+{
+    match idx < end {
+        false -> FieldWriteCheck { ok: true, emitted_regions: regions },
+        true -> {
+            let res: FieldWriteCheck = check_package_field(fields[idx]);
+            match res.ok {
+                false -> FieldWriteCheck { ok: false, emitted_regions: 0u64 },
+                true -> check_package_fields_loop(fields, idx + 1u64, end, sat_add_u64(regions, res.emitted_regions))
+            }
+        }
+    }
+}
+
+public data FrameArgumentSpec [copy] {
+    access: u8;
+    path_empty: bool;
+    is_parameter: bool;
+    is_view_descriptor: bool;
+    is_package_record: bool;
+    storage_origin_is_exact_self: bool;
+    view_backings_valid: bool;
+    view_backing_count: u64;
+    fields_start: u64;
+    fields_end: u64;
+}
+
+public data FrameWriteSummary [copy] {
+    ok: bool;
+    region_count: u64;
+}
+
+machine eval_frame_args_loop(
+    args: @[FrameArgumentSpec],
+    fields: @[PackageFieldSpec],
+    idx: u64,
+    borrows_package: bool,
+    region_count: u64
+) -> FrameWriteSummary
+    requires idx <= args.length
+    terminates by args.length - idx
+{
+    match idx < args.length {
+        false -> {
+            match borrows_package {
+                true -> FrameWriteSummary { ok: true, region_count: region_count },
+                false -> FrameWriteSummary { ok: false, region_count: 0u64 }
+            }
+        },
+        true -> {
+            let a: FrameArgumentSpec = args[idx];
+            match a.access == ACCESS_WRITE_ONLY_BORROW {
+                true -> FrameWriteSummary { ok: false, region_count: 0u64 },
+                false -> {
+                    let writes_self: bool = a.access == ACCESS_MUTABLE_BORROW;
+                    match a.is_view_descriptor {
+                        true -> {
+                            // Cheap view guards checked before storage_origins.
+                            match writes_self && a.path_empty && !a.is_parameter && a.storage_origin_is_exact_self && a.view_backings_valid {
+                                false -> FrameWriteSummary { ok: false, region_count: 0u64 },
+                                true -> {
+                                    let added: u64 = sat_add_u64(a.view_backing_count, 1u64);
+                                    eval_frame_args_loop(args, fields, idx + 1u64, borrows_package, sat_add_u64(region_count, added))
+                                }
+                            }
+                        },
+                        false -> {
+                            // Cheap is_package check before storage_origins.
+                            match a.is_package_record && a.storage_origin_is_exact_self && a.fields_start <= a.fields_end && a.fields_end <= fields.length {
+                                false -> FrameWriteSummary { ok: false, region_count: 0u64 },
+                                true -> {
+                                    let self_add: u64 = match writes_self {
+                                        true -> 1u64,
+                                        false -> 0u64
+                                    };
+                                    let f_res: FieldWriteCheck = check_package_fields_loop(
+                                        fields,
+                                        a.fields_start,
+                                        a.fields_end,
+                                        sat_add_u64(region_count, self_add)
+                                    );
+                                    match f_res.ok {
+                                        false -> FrameWriteSummary { ok: false, region_count: 0u64 },
+                                        true -> eval_frame_args_loop(args, fields, idx + 1u64, true, f_res.emitted_regions)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `BorrowedCallFrame::argument_writes`.
+public machine evaluate_borrowed_call_frame(
+    callee_env: CallableEnvelopeSpec,
+    args: @[FrameArgumentSpec],
+    fields: @[PackageFieldSpec]
+) -> FrameWriteSummary {
+    match envelope_admits_borrowed_frame(callee_env, args.length) {
+        false -> FrameWriteSummary { ok: false, region_count: 0u64 },
+        true -> eval_frame_args_loop(args, fields, 0u64, false, 0u64)
+    }
+}
+
+public data OpenedCallbackArgSpec [copy] {
+    access: u8;
+    home_is_parameter: bool;
+    home_path_static: bool;
+    concrete_is_numeric: bool;
+    concrete_shared_mut: u8;
+}
+
+machine eval_opened_args_loop(
+    args: @[OpenedCallbackArgSpec],
+    idx: u64,
+    writes: u64
+) -> FrameWriteSummary
+    requires idx <= args.length
+    requires writes <= idx
+    terminates by args.length - idx
+{
+    match idx < args.length {
+        false -> FrameWriteSummary { ok: true, region_count: writes },
+        true -> {
+            let a: OpenedCallbackArgSpec = args[idx];
+            match a.access {
+                1u8 -> {
+                    match a.concrete_is_numeric && a.concrete_shared_mut == SHARED_MUT_NONE {
+                        true -> eval_opened_args_loop(args, idx + 1u64, writes),
+                        false -> FrameWriteSummary { ok: false, region_count: 0u64 }
+                    }
+                },
+                2u8 -> {
+                    match !a.home_is_parameter && a.home_path_static && a.concrete_is_numeric {
+                        true -> eval_opened_args_loop(args, idx + 1u64, writes + 1u64),
+                        false -> FrameWriteSummary { ok: false, region_count: 0u64 }
+                    }
+                },
+                _ -> FrameWriteSummary { ok: false, region_count: 0u64 }
+            }
+        }
+    }
+}
+
+// 1:1 port of `local_call_writes::local_opened_callback`.
+public machine evaluate_local_opened_callback(
+    contract_matches: bool,
+    contract_env: CallableEnvelopeSpec,
+    scalar_arg_count: u64,
+    claim_transfer_count: u64,
+    homes_len: u64,
+    args: @[OpenedCallbackArgSpec]
+) -> FrameWriteSummary {
+    let header_ok: bool = contract_matches && closed_callback(contract_env) && scalar_arg_count == 0u64 && claim_transfer_count == 0u64 && args.length > 0u64
+        && homes_len == args.length;
+    match header_ok {
+        false -> FrameWriteSummary { ok: false, region_count: 0u64 },
+        true -> eval_opened_args_loop(args, 0u64, 0u64)
+    }
+}
