@@ -39,9 +39,7 @@ public machine encode_integer_type_key(
     buf: @mutable [u8],
     off: u64,
     key: IntegerTypeKey
-) -> EncodeIdentityResult
-    terminates?
-{
+) -> EncodeIdentityResult {
     let w0: |cb|::WriteResult = |cb|::write_byte(buf, off, key.sign);
     match !w0.ok {
         true -> EncodeIdentityResult { ok: false, next_offset: off },
@@ -79,9 +77,7 @@ public machine encode_boolean_observation(
     off: u64,
     application_id: u64,
     bit: bool
-) -> EncodeIdentityResult
-    terminates?
-{
+) -> EncodeIdentityResult {
     let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
     let w1: |cb|::WriteResult = match w0.ok {
         true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_BOOLEAN),
@@ -105,9 +101,7 @@ public machine encode_unsigned_integer_observation(
     scalar_type: IntegerTypeKey,
     value_lo: u64,
     value_hi: u64
-) -> EncodeIdentityResult
-    terminates?
-{
+) -> EncodeIdentityResult {
     let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
     let w1: |cb|::WriteResult = match w0.ok {
         true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_INTEGER),
@@ -141,9 +135,7 @@ public machine encode_float32_observation(
     off: u64,
     application_id: u64,
     bits: u32
-) -> EncodeIdentityResult
-    terminates?
-{
+) -> EncodeIdentityResult {
     let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
     let w1: |cb|::WriteResult = match w0.ok {
         true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_FLOAT32),
@@ -161,9 +153,7 @@ public machine encode_float64_observation(
     off: u64,
     application_id: u64,
     bits: u64
-) -> EncodeIdentityResult
-    terminates?
-{
+) -> EncodeIdentityResult {
     let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
     let w1: |cb|::WriteResult = match w0.ok {
         true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_FLOAT64),
@@ -182,9 +172,7 @@ public machine encode_callable_observation(
     application_id: u64,
     contract_id: u64,
     descriptor_id: u64
-) -> EncodeIdentityResult
-    terminates?
-{
+) -> EncodeIdentityResult {
     let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
     let w1: |cb|::WriteResult = match w0.ok {
         true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_CALLABLE),
@@ -206,9 +194,7 @@ public machine encode_undetermined_nan_observation(
     off: u64,
     application_id: u64,
     format: u8
-) -> EncodeIdentityResult
-    terminates?
-{
+) -> EncodeIdentityResult {
     let w0: |cb|::WriteResult = |cb|::write_u64(buf, off, application_id);
     let w1: |cb|::WriteResult = match w0.ok {
         true -> |cb|::write_byte(buf, w0.next_pos, SCALAR_VAL_UNDETERMINED_NAN),
@@ -228,9 +214,7 @@ public machine encode_wide_integer_observation(
     scalar_type: IntegerTypeKey,
     is_negative: bool,
     magnitude_words: @[u64]
-) -> EncodeIdentityResult
-    terminates?
-{
+) -> EncodeIdentityResult {
     match magnitude_words.length > 4294967295u64 {
         true -> EncodeIdentityResult { ok: false, next_offset: off },
         _ -> {
@@ -270,17 +254,17 @@ public machine encode_wide_integer_observation(
         buf: @mutable [u8],
         cur: u64,
         words: @[u64],
-        i: u64
+        word_index: u64
     ) -> EncodeIdentityResult
-        requires i <= words.length
-        terminates?
+        requires word_index <= words.length
+        terminates by words.length - word_index
     {
-        transition i < words.length {
+        transition word_index < words.length {
             true -> {
-                let w: |cb|::WriteResult = |cb|::write_u64(buf, cur, words[i]);
+                let w: |cb|::WriteResult = |cb|::write_u64(buf, cur, words[word_index]);
                 match !w.ok {
                     true -> EncodeIdentityResult { ok: false, next_offset: cur },
-                    _ -> write_words(buf, w.next_pos, words, i + 1u64)
+                    _ -> write_words(buf, w.next_pos, words, word_index + 1u64)
                 }
             },
             _ -> EncodeIdentityResult { ok: true, next_offset: cur }
@@ -291,24 +275,22 @@ public machine encode_wide_integer_observation(
 public machine all_selected_discharged(
     selected_positions: @[u64],
     discharged_flags: @[bool]
-) -> bool
-    terminates?
-{
+) -> bool {
     check(selected_positions, discharged_flags, 0u64)
 
     machine check(
         selected_positions: @[u64],
         discharged_flags: @[bool],
-        i: u64
+        position_index: u64
     ) -> bool
-        requires i <= selected_positions.length
-        terminates?
+        requires position_index <= selected_positions.length
+        terminates by selected_positions.length - position_index
     {
-        transition i < selected_positions.length {
+        transition position_index < selected_positions.length {
             true -> {
-                let pos: u64 = selected_positions[i];
+                let pos: u64 = selected_positions[position_index];
                 match pos < discharged_flags.length && discharged_flags[pos] {
-                    true -> check(selected_positions, discharged_flags, i + 1u64),
+                    true -> check(selected_positions, discharged_flags, position_index + 1u64),
                     _ -> false
                 }
             },

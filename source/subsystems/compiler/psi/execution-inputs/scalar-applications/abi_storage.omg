@@ -36,14 +36,12 @@ public machine new_calling_abi_storage_demand(
     signatures: @[CallingAbiSignatureRow],
     extent_pool: @[u64],
     out: @mutable CallingAbiStorageDemand
-) -> u8
-    terminates?
-{
-    let idx: u64 = find_signature(signatures, declaration_id, 0u64);
-    match idx < signatures.length {
+) -> u8 {
+    let signature_index: u64 = find_signature(signatures, declaration_id, 0u64);
+    match signature_index < signatures.length {
         false -> ABI_ERR_NO_CANONICAL_DECLARATION,
         _ -> {
-            let row: CallingAbiSignatureRow = signatures[idx];
+            let row: CallingAbiSignatureRow = signatures[signature_index];
             match row.key_hash != declaration_key_hash {
                 true -> ABI_ERR_DECLARATION_KEY_MISMATCH,
                 _ ->
@@ -66,16 +64,16 @@ public machine new_calling_abi_storage_demand(
     machine find_signature(
         signatures: @[CallingAbiSignatureRow],
         declaration_id: u64,
-        i: u64
+        signature_index: u64
     ) -> u64
-        requires i <= signatures.length
-        terminates?
+        requires signature_index <= signatures.length
+        terminates by signatures.length - signature_index
     {
-        transition i < signatures.length {
+        transition signature_index < signatures.length {
             true ->
-                match signatures[i].id == declaration_id {
-                    true -> i,
-                    _ -> find_signature(signatures, declaration_id, i + 1u64)
+                match signatures[signature_index].id == declaration_id {
+                    true -> signature_index,
+                    _ -> find_signature(signatures, declaration_id, signature_index + 1u64)
                 },
             _ -> signatures.length
         }
@@ -84,17 +82,17 @@ public machine new_calling_abi_storage_demand(
     machine copy_extents(
         pool: @[u64],
         start: u64,
-        len: u64,
+        extent_count: u64,
         dst: @mutable [u64],
-        i: u64
+        extent_index: u64
     )
-        requires start <= pool.length && len <= pool.length - start && len <= dst.length && i <= len
-        terminates?
+        requires start <= pool.length && extent_count <= pool.length - start && extent_count <= dst.length && extent_index <= extent_count
+        terminates by extent_count - extent_index
     {
-        transition i < len {
+        transition extent_index < extent_count {
             true -> {
-                dst[i] = pool[start + i];
-                copy_extents(pool, start, len, dst, i + 1u64)
+                dst[extent_index] = pool[start + extent_index];
+                copy_extents(pool, start, extent_count, dst, extent_index + 1u64)
             },
             _ -> {
             }

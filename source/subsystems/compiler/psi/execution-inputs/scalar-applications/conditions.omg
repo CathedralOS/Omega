@@ -322,10 +322,9 @@ public machine merge_unique_sorted_u64(
     a: @[u64],
     b: @[u64],
     out: @mutable [u64]
-) -> u64
-    terminates?
-{
-    merge_loop(a, b, out, 0u64, 0u64, 0u64)
+) -> u64 {
+    let total_steps: u128 = (a.length as u128) + (b.length as u128);
+    merge_loop(a, b, out, 0u64, 0u64, 0u64, total_steps)
 
     machine push_if_new(
         out: @mutable [u64],
@@ -365,47 +364,48 @@ public machine merge_unique_sorted_u64(
         a: @[u64],
         b: @[u64],
         out: @mutable [u64],
-        ia: u64,
-        ib: u64,
-        w: u64
+        left_index: u64,
+        right_index: u64,
+        written_count: u64,
+        remaining_steps: u128
     ) -> u64
-        requires ia <= a.length
-        requires ib <= b.length
-        requires w <= out.length
-        terminates?
+        requires left_index <= a.length
+        requires right_index <= b.length
+        requires written_count <= out.length
+        terminates by remaining_steps
     {
-        transition ia < a.length && ib < b.length {
+        transition left_index < a.length && right_index < b.length && remaining_steps > 0u128 {
             true -> {
-                let va: u64 = a[ia];
-                let vb: u64 = b[ib];
-                match va < vb {
+                let left_value: u64 = a[left_index];
+                let right_value: u64 = b[right_index];
+                match left_value < right_value {
                     true -> {
-                        let nw: u64 = push_if_new(out, w, va);
-                        match nw <= out.length {
-                            true -> merge_loop(a, b, out, ia + 1u64, ib, nw),
-                            _ -> w
+                        let next_written: u64 = push_if_new(out, written_count, left_value);
+                        match next_written <= out.length {
+                            true -> merge_loop(a, b, out, left_index + 1u64, right_index, next_written, remaining_steps - 1u128),
+                            _ -> written_count
                         }
                     },
                     _ ->
-                        match vb < va {
+                        match right_value < left_value {
                             true -> {
-                                let nw: u64 = push_if_new(out, w, vb);
-                                match nw <= out.length {
-                                    true -> merge_loop(a, b, out, ia, ib + 1u64, nw),
-                                    _ -> w
+                                let next_written: u64 = push_if_new(out, written_count, right_value);
+                                match next_written <= out.length {
+                                    true -> merge_loop(a, b, out, left_index, right_index + 1u64, next_written, remaining_steps - 1u128),
+                                    _ -> written_count
                                 }
                             },
                             _ -> {
-                                let nw: u64 = push_if_new(out, w, va);
-                                match nw <= out.length {
-                                    true -> merge_loop(a, b, out, ia + 1u64, ib + 1u64, nw),
-                                    _ -> w
+                                let next_written: u64 = push_if_new(out, written_count, left_value);
+                                match next_written <= out.length {
+                                    true -> merge_loop(a, b, out, left_index + 1u64, right_index + 1u64, next_written, remaining_steps - 1u128),
+                                    _ -> written_count
                                 }
                             }
                         }
                 }
             },
-            _ -> drain_a(a, b, out, ia, ib, w)
+            _ -> drain_a(a, b, out, left_index, right_index, written_count)
         }
     }
 

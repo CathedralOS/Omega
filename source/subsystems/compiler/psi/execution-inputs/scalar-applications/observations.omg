@@ -73,9 +73,7 @@ public machine init_observations(
     has_target_layout: bool,
     app_count: u64,
     out: @mutable ScalarObservationsState
-) -> u8
-    terminates?
-{
+) -> u8 {
     match (has_target && artifact_hash != target_terminal_hash) || custody_hash != provider_custody_hash {
         true -> OBS_ERR_ARTIFACT_MISMATCH,
         _ ->
@@ -110,20 +108,20 @@ public machine init_observations(
 
     machine clear_apps(
         out: @mutable ScalarObservationsState,
-        n: u64,
-        i: u64
+        app_count: u64,
+        app_index: u64
     )
-        requires n <= MAX_APPLICATIONS && i <= n
-        terminates?
+        requires app_count <= MAX_APPLICATIONS && app_index <= app_count
+        terminates by app_count - app_index
     {
-        transition i < n {
+        transition app_index < app_count {
             true -> {
-                out.apps[i].has_value = false;
-                out.apps[i].result_count = 0u64;
-                out.inherited_has_value[i] = false;
-                out.inherited_value[i] = 0i64;
-                out.reexecuted[i] = false;
-                clear_apps(out, n, i + 1u64)
+                out.apps[app_index].has_value = false;
+                out.apps[app_index].result_count = 0u64;
+                out.inherited_has_value[app_index] = false;
+                out.inherited_value[app_index] = 0i64;
+                out.reexecuted[app_index] = false;
+                clear_apps(out, app_count, app_index + 1u64)
             },
             _ -> {
             }
@@ -155,9 +153,7 @@ public machine set_target_carriers(
 public machine set_invocation_roots(
     obs: @mutable ScalarObservationsState,
     roots: @[u64]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match obs.has_inherited {
         true -> OBS_ERR_INHERITED_SCOPE_LOCKED,
         _ ->
@@ -180,27 +176,27 @@ public machine set_invocation_roots(
     machine append_unique(
         obs: @mutable ScalarObservationsState,
         roots: @[u64],
-        i: u64
+        root_index: u64
     ) -> u8
-        requires i <= roots.length
-        terminates?
+        requires root_index <= roots.length
+        terminates by roots.length - root_index
     {
-        transition i < roots.length {
+        transition root_index < roots.length {
             true -> {
-                let r: u64 = roots[i];
+                let root_id: u64 = roots[root_index];
                 let count: u64 = match obs.root_count <= MAX_ROOTS {
                     true -> obs.root_count,
                     _ -> MAX_ROOTS
                 };
-                match |cond|::contains_u64(@obs.roots[0u64..count], r) {
-                    true -> append_unique(obs, roots, i + 1u64),
+                match |cond|::contains_u64(@obs.roots[0u64..count], root_id) {
+                    true -> append_unique(obs, roots, root_index + 1u64),
                     _ ->
                         match count < MAX_ROOTS {
                             false -> OBS_ERR_CAPACITY,
                             _ -> {
-                                obs.roots[count] = r;
+                                obs.roots[count] = root_id;
                                 obs.root_count = count + 1u64;
-                                append_unique(obs, roots, i + 1u64)
+                                append_unique(obs, roots, root_index + 1u64)
                             }
                         }
                 }
@@ -246,9 +242,7 @@ public machine request_additional_entry_result(
     obs: @mutable ScalarObservationsState,
     app_idx: u64,
     needed_value_id: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match app_idx < obs.app_count && app_idx < MAX_APPLICATIONS {
         false -> OBS_ERR_UNKNOWN_APPLICATION,
         _ -> {
@@ -319,9 +313,7 @@ public machine record_entry_result_value(
     expected_tag: u8,
     actual_tag: u8,
     value: i64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match app_idx < obs.app_count && app_idx < MAX_APPLICATIONS {
         false -> OBS_ERR_UNKNOWN_APPLICATION,
         _ ->
@@ -434,9 +426,7 @@ public machine discharge_range_observation(
     maximum: i64,
     observed_low: i64,
     observed_high: i64
-) -> u8
-    terminates?
-{
+) -> u8 {
     match has_inherited && |cond|::contains_sorted_u64(inherited_ranges, position) {
         true -> OBS_OK,
         _ ->
