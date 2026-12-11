@@ -865,24 +865,63 @@ public machine publish_write_frame(
 {
     let did: u64 = ir.decl_id;
     match cs.ok && did > 0 && did < |arena|::MAX_DECLS {
-        true -> write_wf(prog, did, cs.param_write_mask),
+        true -> {
+            let preserves_tags: bool = cs.param_write_mask != 0 && preserves_argument_tags(prog, ir, 1);
+            write_wf(prog, did, cs.param_write_mask, preserves_tags)
+        },
         _ -> {
         }
     };
     machine write_wf(
         prog: @mutable |pops|::ProgramArena,
         did: u64,
-        mask: u64
+        mask: u64,
+        preserves_tags: bool
     )
         requires did < |arena|::MAX_DECLS
         terminates?
     {
         prog.write_frames.dirty = 1;
         prog.write_frames.param_write_mask[did] = mask;
-        prog.write_frames.frame_flags[did] = match mask != 0 {
-            true -> |arena|::WFRAMEF_PUBLISHED | |arena|::WFRAMEF_HAS_MUT,
+        prog.write_frames.frame_flags[did] = match {
+            preserves_tags -> |arena|::WFRAMEF_PUBLISHED | |arena|::WFRAMEF_HAS_MUT | |ptab|::WFRAMEF_PRESERVES_TAGS,
+            mask != 0 -> |arena|::WFRAMEF_PUBLISHED | |arena|::WFRAMEF_HAS_MUT,
             _ -> |arena|::WFRAMEF_PUBLISHED
         };
+    }
+}
+
+// A checked typed payload store cannot change byte zero of the borrowed
+// sum. Whole referent stores and unclassified effects withhold this frame.
+machine preserves_argument_tags(
+    program: @|pops|::ProgramArena,
+    body: @|psi|::TerminalMachine,
+    index: u64
+) -> bool
+    terminates?
+{
+    transition {
+        index > body.inst_count -> true,
+        index < |psi|::MAX_INSTS -> {
+            let instruction: |psi|::Inst = body.insts[index];
+            let safe: bool = match instruction.op {
+                |psi|::OP_CALL -> {
+                    let callee: u64 = instruction.arg0;
+                    callee > 0 && callee < |arena|::MAX_DECLS && callee != body.decl_id && (program.write_frames.frame_flags[callee] & |arena|::WFRAMEF_PUBLISHED) != 0
+                        && (program.write_frames.param_write_mask[callee] == 0 || (program.write_frames.frame_flags[callee] & |ptab|::WFRAMEF_PRESERVES_TAGS) != 0)
+                },
+                |psi|::OP_DEREF_FIELD_WRITE -> (instruction.imm & 4294967295u64) > 0,
+                |psi|::OP_STORE -> instruction.dst > 0 && instruction.dst < |psi|::MAX_PLACES && body.places[instruction.dst].kind == |psi|::PLACE_LOCAL,
+                |psi|::OP_NOP | |psi|::OP_RETURN | |psi|::OP_BRANCH | |psi|::OP_JUMP | |psi|::OP_GET_TAG | |psi|::OP_CASE_PAYLOAD | |psi|::OP_EMBED | |psi|::OP_MATH_BINOP | |psi|::OP_SELECT ->
+                    true,
+                _ -> |psi|::observed_place_unchanged(body, index, index + 1)
+            };
+            transition safe {
+                true -> preserves_argument_tags(program, body, index + 1),
+                _ -> false
+            }
+        },
+        _ -> false
     }
 }
 

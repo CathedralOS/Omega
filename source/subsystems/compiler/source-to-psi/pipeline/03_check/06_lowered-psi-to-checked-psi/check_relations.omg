@@ -1718,13 +1718,28 @@ public machine lookup_sum_hi(
     {
         let sa: u64 = cs.sum_a[k];
         let sb: u64 = cs.sum_b[k];
-        let hit: bool = sa > 0 && sb > 0 && ((same_val_source(ir, cs, sa, a) && same_val_source(ir, cs, sb, b)) || (same_val_source(ir, cs, sa, b)
-            && same_val_source(ir, cs, sb, a)));
+        let hit: bool = sa > 0 && sb > 0 && ((same_sum_operand(ir, cs, sa, a) && same_sum_operand(ir, cs, sb, b)) || (same_sum_operand(ir, cs, sa, b)
+            && same_sum_operand(ir, cs, sb, a)));
         transition hit && cs.sum_endpoint[k] == 0 {
             true -> |cint|::SmOpt { ok: true, val: |cint|::SmInt { neg: 0, mag: cs.sum_hi[k] } },
             _ -> scan(ir, cs, a, b, k + 1)
         }
     }
+}
+
+// A field initialized from a scalar value carries that value's snapshot
+// key. Unlike place identity, this survives a copy and changes on overwrite.
+machine same_sum_operand(
+    ir: @|psi|::TerminalMachine,
+    cs: @|cst|::CheckState,
+    left: u64,
+    right: u64
+) -> bool
+    terminates?
+{
+    let same_snapshot: bool = left > 0 && left < |psi|::MAX_VALS && right > 0 && right < |psi|::MAX_VALS && cs.val_known[left] == 1 && cs.val_known[right] == 1
+        && ir.vals[left].type_id == ir.vals[right].type_id && cs.val_key[left] != 0 && cs.val_key[left] == cs.val_key[right];
+    same_snapshot || same_val_source(ir, cs, left, right)
 }
 
 public machine record_rel_lt(

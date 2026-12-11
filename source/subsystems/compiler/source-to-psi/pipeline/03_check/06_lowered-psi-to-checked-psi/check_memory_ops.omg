@@ -3337,7 +3337,10 @@ public machine check_math_app_inst(
         let issued: bool = argc == 1 && first_arg < |psi|::MAX_CALL_ARGS && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DOMAIN
             && stripped_issuance(prog, ir, cs, did, ir.call_args[first_arg], idx);
         let arguments: |crel|::AddressEndpointArguments = |crel|::address_endpoint_arguments(prog, ir, ir.insts[idx], idx);
-        let proved: bool = cs.blk_dead != 0 || issued || |cown|::math_app_is_active(ir, cs, did, first_arg, argc) || proves_address_endpoint(ir, cs, arguments);
+        let selection_proved: bool = argc == 1 && first_arg < |psi|::MAX_CALL_ARGS && did < |arena|::MAX_DECLS && prog.decls[did].kind == |arena|::DECL_DOMAIN
+            && |cown|::indexed_shared_predicate(ir, cs, did, ir.call_args[first_arg], idx);
+        let proved: bool = cs.blk_dead != 0 || issued || |cown|::math_app_is_active(ir, cs, did, first_arg, argc) || proves_address_endpoint(ir, cs, arguments)
+            || selection_proved;
         let lo: u64 = match proved {
             true -> 1,
             _ -> 0

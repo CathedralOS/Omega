@@ -1117,7 +1117,17 @@ public machine forget_borrowed_cases(
 )
     terminates?
 {
-    match root > 0 && root < 128 {
+    forget_borrowed_case_views(root, false, cs);
+}
+
+public machine forget_borrowed_case_views(
+    root: u64,
+    keep_whole: bool,
+    cs: @mutable |cst|::CheckState
+)
+    terminates?
+{
+    match !keep_whole && root > 0 && root < 128 {
         true -> {
             cs.place_case[root] = |cst|::CaseValue { .. };
         },
@@ -1125,19 +1135,20 @@ public machine forget_borrowed_cases(
         }
     };
     transition cs.next_case_key != 0 && cs.loan_count != 0 {
-        true -> walk(root, 1, cs),
+        true -> walk(root, 1, keep_whole, cs),
         _ -> {
         }
     }
     machine walk(
         root: u64,
         i: u64,
+        keep_whole: bool,
         cs: @mutable |cst|::CheckState
     )
         terminates?
     {
         transition i <= cs.dirty_places && i < 128 {
-            true -> visit(root, i, cs),
+            true -> visit(root, i, keep_whole, cs),
             _ -> {
             }
         }
@@ -1145,13 +1156,14 @@ public machine forget_borrowed_cases(
     machine visit(
         root: u64,
         i: u64,
+        keep_whole: bool,
         cs: @mutable |cst|::CheckState
     )
         requires i < 128
         terminates?
     {
         let lid: u64 = cs.place_loan_id[i] as u64;
-        match lid > 0 && lid < 32 && cs.loan_root[lid] as u64 == root {
+        match lid > 0 && lid < 32 && cs.loan_root[lid] as u64 == root && (!keep_whole || cs.loan_root_fidx[lid] != 65535 || cs.loan_root_is_recast[lid] != 0) {
             true -> {
                 cs.place_case[i] = |cst|::CaseValue { .. };
             },
@@ -1159,7 +1171,7 @@ public machine forget_borrowed_cases(
             }
         };
         transition {
-            _ -> walk(root, i + 1, cs)
+            _ -> walk(root, i + 1, keep_whole, cs)
         }
     }
 }

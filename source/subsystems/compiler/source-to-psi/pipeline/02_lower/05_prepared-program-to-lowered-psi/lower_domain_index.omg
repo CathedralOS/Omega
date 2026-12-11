@@ -4,6 +4,7 @@ use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/program_tables.omg as ptab;
 use {compiler_psi}/psi.omg;
+use representations/mono.omg;
 use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 
@@ -377,6 +378,177 @@ public machine check_indexed_domain_let(
             tr_did > 0 -> trait_has_equational_law(src, prog, tr_did),
             c1.ok && c2.ok -> (c1.val == c2.val),
             _ -> true
+        }
+    }
+}
+
+// The legacy qualifier mask records the domain declaration. Compare the
+// application arguments from the selected operation and the destination
+// while both declaration scopes and substitutions are available.
+public machine matches_indexed_call_return(
+    source: @[u8],
+    program: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    body: @|psi|::TerminalMachine,
+    value: u64,
+    place: u64
+) -> bool
+    terminates?
+{
+    let definition: u64 = |psi|::defining_inst(body, value, |psi|::MAX_INSTS);
+    transition definition > 0 && definition < |psi|::MAX_INSTS && place > 0 && place < |psi|::MAX_PLACES {
+        true -> inspect_call(source, program, mono, body.insts[definition], body.places[place], body.inst_contract[definition]),
+        _ -> false
+    }
+    machine inspect_call(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        instruction: |psi|::Inst,
+        place: |psi|::Place,
+        contract: u64
+    ) -> bool
+        terminates?
+    {
+        let callee: u64 = instruction.arg0;
+        let name: u64 = place.name_start;
+        let length: u64 = place.name_len;
+        transition instruction.op == |psi|::OP_CALL && contract > 0 && contract != callee && callee > 0 && callee < |arena|::MAX_DECLS && instruction.type_id == place.type_id
+                && |psi|::type_domain_mask(program, place.type_id) != 0 && length > 0 && name <= source.length && length <= source.length - name {
+            true -> {
+                let callee_decl: |ptab|::Decl = program.decls[callee];
+                compare_return(source, program, mono, callee_decl, name + length)
+            },
+            _ -> false
+        }
+    }
+    machine compare_return(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        callee: |ptab|::Decl,
+        local_start: u64
+    ) -> bool
+        requires local_start <= source.length
+        terminates?
+    {
+        let return_start: u64 = callee.ret_type_start;
+        let return_length: u64 = callee.ret_type_len;
+        transition return_start < source.length && return_length > 0 && return_length <= source.length - return_start {
+            true -> {
+                let local_end: u64 = find_place_type_end(source, local_start, source.length, 0);
+                let destination: SpanPair = terminal_domain_args(source, local_start, local_end);
+                let returned: SpanPair = terminal_domain_args(source, return_start, return_start + return_length);
+                let caller_substitution: |mcor|::TypeSubst = mono.cur_subst;
+                let callee_substitution: |mcor|::TypeSubst = match callee.mono_id > 0 {
+                    true -> |mono|::load_subst(mono, callee.mono_id),
+                    _ -> |mcor|::empty_subst()
+                };
+                let caller_file: u64 = program.mods.active_fid;
+                let saved_error: u8 = mono.err_code;
+                let saved_position: u64 = mono.err_pos;
+                let same: bool = destination.ok && returned.ok && compare_type_arguments(
+                    source,
+                    program,
+                    mono,
+                    destination,
+                    returned,
+                    @caller_substitution,
+                    @callee_substitution,
+                    caller_file,
+                    callee.file_id
+                );
+                program.mods.active_fid = caller_file;
+                mono.err_code = saved_error;
+                mono.err_pos = saved_position;
+                same
+            },
+            _ -> false
+        }
+    }
+    machine terminal_domain_args(
+        source: @[u8],
+        start: u64,
+        end: u64
+    ) -> SpanPair
+        terminates?
+    {
+        let args: SpanPair = find_indexed_dom_arg(source, start, end);
+        // The legacy mask does not associate separate applications with
+        // their argument lists. Only certify a single indexed qualification.
+        let qualifier: u64 = match start <= end && end <= source.length {
+            true -> |mcor|::find_in_kw_mono(source, start, end),
+            _ -> end
+        };
+        let single: bool = qualifier < args.start && |mcor|::find_top_byte(source, qualifier, args.start, 43) == args.start && |mcor|::find_top_byte(
+            source,
+            qualifier,
+            args.start,
+            38
+        ) == args.start;
+
+        transition args.ok && single && args.start < args.end && args.end < end && end <= source.length && |mcor|::trim_start(source, args.end + 1, end) == end {
+            true -> args,
+            _ -> SpanPair { .. }
+        }
+    }
+    machine compare_type_arguments(
+        source: @[u8],
+        program: @mutable |pops|::ProgramArena,
+        mono: @mutable |mcor|::MonoTable,
+        destination: SpanPair,
+        returned: SpanPair,
+        caller_substitution: @|mcor|::TypeSubst,
+        callee_substitution: @|mcor|::TypeSubst,
+        caller_file: u64,
+        callee_file: u64
+    ) -> bool
+        terminates?
+    {
+        let expected_comma: u64 = |mcor|::find_top_byte(source, destination.start, destination.end, 44);
+        let returned_comma: u64 = |mcor|::find_top_byte(source, returned.start, returned.end, 44);
+        transition destination.start < expected_comma && expected_comma <= destination.end && returned.start < returned_comma && returned_comma <= returned.end {
+            true -> {
+                let depth: u64 = mono.cur_depth;
+                program.mods.active_fid = caller_file;
+                let expected_type: u16 = |lcor|::resolve_type_subst(
+                    source,
+                    program,
+                    mono,
+                    destination.start,
+                    expected_comma - destination.start,
+                    caller_substitution,
+                    depth
+                ).type_id;
+                program.mods.active_fid = callee_file;
+                let return_type: u16 = |lcor|::resolve_type_subst(
+                    source,
+                    program,
+                    mono,
+                    returned.start,
+                    returned_comma - returned.start,
+                    callee_substitution,
+                    depth
+                ).type_id;
+                transition {
+                    expected_type == |psi|::TY_NONE || expected_type != return_type -> false,
+                    expected_comma == destination.end && returned_comma == returned.end -> true,
+                    expected_comma < destination.end && returned_comma < returned.end ->
+                        compare_type_arguments(
+                            source,
+                            program,
+                            mono,
+                            SpanPair { ok: true, start: expected_comma + 1, end: destination.end },
+                            SpanPair { ok: true, start: returned_comma + 1, end: returned.end },
+                            caller_substitution,
+                            callee_substitution,
+                            caller_file,
+                            callee_file
+                        ),
+                    _ -> false
+                }
+            },
+            _ -> false
         }
     }
 }
