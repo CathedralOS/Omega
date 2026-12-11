@@ -19,6 +19,20 @@ public const SOURCE_UNAVAILABLE: u32 = 3u32;
 
 public const SEG_OTHER: u32 = 0u32;
 public const SEG_FIXED_INDEX: u32 = 1u32;
+public const SEG_FIXED_RANGE: u32 = 2u32;
+
+public const SCAN_KIND_ZERO: u32 = 0u32;
+public const SCAN_KIND_ONE: u32 = 1u32;
+public const SCAN_KIND_COMPLEX: u32 = 2u32;
+
+public data SegmentScanOutcome [copy] {
+    scan_kind: u32;
+    single_index: u32;
+    single_offset: u64;
+    touched_small_mask: u64;
+    touched_large_flag: bool;
+    singleton_split_mask: u64;
+}
 
 public data PathSeg [copy] {
     kind: u32;
@@ -177,7 +191,7 @@ public machine refine_mask(
     }
 }
 
-/// 1:1 port of `FixedIndexSymmetry::split_singletons`.
+/// 1:1 port of single-pass `FixedIndexSymmetry::split_singletons`.
 public machine split_singletons(
     classes: @mutable [u64],
     class_count: u64,
@@ -186,28 +200,92 @@ public machine split_singletons(
     requires classes.length == MAX_CLASSES && class_count <= MAX_CLASSES
     ensures result <= MAX_CLASSES
 {
-    step(classes, class_count, mask, 0u64)
+    match mask == 0u64 || class_count == MAX_CLASSES {
+        true -> class_count,
+        _ -> walk_classes(classes, class_count, class_count, mask, 0u64)
+    }
 
-    machine step(
-        classes: @mutable [u64],
-        count: u64,
-        mask: u64,
-        bit: u64
+    machine first_set_bit(
+        bits: u64,
+        bit_index: u64
     ) -> u64
-        requires classes.length == MAX_CLASSES && count <= MAX_CLASSES && bit <= 64u64
-        ensures result <= MAX_CLASSES
-        terminates by 64u64 - bit
+        requires bit_index <= 64u64
+        terminates by 64u64 - bit_index
     {
-        transition bit < 64u64 && count < MAX_CLASSES {
+        transition bit_index < 64u64 {
             true -> {
-                let b: u64 = bit_u64(bit);
-                let next_count: u64 = match (mask & b) != 0u64 {
-                    true -> refine_mask(classes, count, b),
-                    _ -> count
-                };
-                step(classes, next_count, mask, bit + 1u64)
+                let candidate_bit: u64 = bit_u64(bit_index);
+                match (bits & candidate_bit) != 0u64 {
+                    true -> candidate_bit,
+                    _ -> first_set_bit(bits, bit_index + 1u64)
+                }
             },
-            _ -> count
+            _ -> 0u64
+        }
+    }
+
+    machine append_singleton_bits(
+        classes: @mutable [u64],
+        current_count: u64,
+        remaining_bits: u64,
+        bit_index: u64
+    ) -> u64
+        requires classes.length == MAX_CLASSES && current_count <= MAX_CLASSES && bit_index <= 64u64
+        ensures result <= MAX_CLASSES
+        terminates by 64u64 - bit_index
+    {
+        transition bit_index < 64u64 && remaining_bits != 0u64 {
+            true -> {
+                let candidate_bit: u64 = bit_u64(bit_index);
+                match (remaining_bits & candidate_bit) != 0u64 && current_count < MAX_CLASSES {
+                    true -> {
+                        classes[current_count] = candidate_bit;
+                        append_singleton_bits(classes, current_count + 1u64, remaining_bits ^ candidate_bit, bit_index + 1u64)
+                    },
+                    _ -> append_singleton_bits(classes, current_count, remaining_bits, bit_index + 1u64)
+                }
+            },
+            _ -> current_count
+        }
+    }
+
+    machine walk_classes(
+        classes: @mutable [u64],
+        existing_count: u64,
+        current_count: u64,
+        singleton_mask: u64,
+        class_index: u64
+    ) -> u64
+        requires classes.length == MAX_CLASSES && existing_count <= MAX_CLASSES && current_count <= MAX_CLASSES && class_index <= existing_count
+        ensures result <= MAX_CLASSES
+        terminates by existing_count - class_index
+    {
+        transition class_index < existing_count {
+            true -> {
+                let class_mask: u64 = classes[class_index];
+                let has_multiple: bool = class_mask != 0u64 && (class_mask & (class_mask - 1u64)) != 0u64;
+                let singletons_in_class: u64 = class_mask & singleton_mask;
+                match has_multiple && singletons_in_class != 0u64 {
+                    false -> walk_classes(classes, existing_count, current_count, singleton_mask, class_index + 1u64),
+                    _ -> {
+                        let remainder_mask: u64 = class_mask & ~singleton_mask;
+                        let tail_singletons: u64 = match remainder_mask != 0u64 {
+                            true -> {
+                                classes[class_index] = remainder_mask;
+                                singletons_in_class
+                            },
+                            _ -> {
+                                let lowest_bit: u64 = first_set_bit(singletons_in_class, 0u64);
+                                classes[class_index] = lowest_bit;
+                                singletons_in_class ^ lowest_bit
+                            }
+                        };
+                        let next_count: u64 = append_singleton_bits(classes, current_count, tail_singletons, 0u64);
+                        walk_classes(classes, existing_count, next_count, singleton_mask, class_index + 1u64)
+                    }
+                }
+            },
+            _ -> current_count
         }
     }
 }
@@ -305,6 +383,153 @@ public machine swap_fixed_index_path(
                 copy(src, dst, a, b, i + 1u64)
             },
             _ -> i
+        }
+    }
+}
+
+/// 1:1 port of `FixedIndexSymmetry::record_touched_and_scan`.
+public machine classify_segment_scan(
+    segment_kinds: @[u32],
+    segment_starts: @[u64],
+    segment_ends: @[u64]
+) -> SegmentScanOutcome
+    requires segment_kinds.length == segment_starts.length && segment_kinds.length == segment_ends.length
+{
+    walk(segment_kinds, segment_starts, segment_ends, 0u64, 0u64, 0u32, 0u64, 0u64, false, false)
+
+    machine walk(
+        segment_kinds: @[u32],
+        segment_starts: @[u64],
+        segment_ends: @[u64],
+        segment_index: u64,
+        index_count: u64,
+        single_index: u32,
+        single_offset: u64,
+        touched_small_mask: u64,
+        touched_large_flag: bool,
+        has_range: bool
+    ) -> SegmentScanOutcome
+        requires segment_kinds.length == segment_starts.length && segment_kinds.length == segment_ends.length
+        requires segment_index <= segment_kinds.length && index_count <= 2u64
+        terminates by segment_kinds.length - segment_index
+    {
+        transition segment_index < segment_kinds.length {
+            false ->
+                match index_count == 0u64 {
+                    true ->
+                        SegmentScanOutcome {
+                            scan_kind: SCAN_KIND_ZERO,
+                            single_index: 0u32,
+                            single_offset: 0u64,
+                            touched_small_mask: touched_small_mask,
+                            touched_large_flag: touched_large_flag,
+                            singleton_split_mask: 0u64
+                        },
+                    _ ->
+                        match index_count == 1u64 && !has_range {
+                            true ->
+                                SegmentScanOutcome {
+                                    scan_kind: SCAN_KIND_ONE,
+                                    single_index: single_index,
+                                    single_offset: single_offset,
+                                    touched_small_mask: touched_small_mask,
+                                    touched_large_flag: touched_large_flag,
+                                    singleton_split_mask: 0u64
+                                },
+                            _ ->
+                                SegmentScanOutcome {
+                                    scan_kind: SCAN_KIND_COMPLEX,
+                                    single_index: 0u32,
+                                    single_offset: 0u64,
+                                    touched_small_mask: touched_small_mask,
+                                    touched_large_flag: touched_large_flag,
+                                    singleton_split_mask: touched_small_mask
+                                }
+                        }
+                },
+            true -> {
+                let kind: u32 = segment_kinds[segment_index];
+                match kind == SEG_FIXED_INDEX {
+                    true -> {
+                        let fixed_value: u64 = segment_starts[segment_index];
+                        match fixed_value < 64u64 {
+                            true -> {
+                                let index_bit: u64 = bit_u64(fixed_value);
+                                let next_single_index: u32 = match index_count == 0u64 {
+                                    true -> fixed_value as u32,
+                                    _ -> single_index
+                                };
+                                let next_single_offset: u64 = match index_count == 0u64 {
+                                    true -> segment_index,
+                                    _ -> single_offset
+                                };
+                                let next_count: u64 = match index_count < 2u64 {
+                                    true -> index_count + 1u64,
+                                    _ -> 2u64
+                                };
+                                walk(
+                                    segment_kinds,
+                                    segment_starts,
+                                    segment_ends,
+                                    segment_index + 1u64,
+                                    next_count,
+                                    next_single_index,
+                                    next_single_offset,
+                                    touched_small_mask | index_bit,
+                                    touched_large_flag,
+                                    has_range
+                                )
+                            },
+                            _ ->
+                                walk(
+                                    segment_kinds,
+                                    segment_starts,
+                                    segment_ends,
+                                    segment_index + 1u64,
+                                    2u64,
+                                    single_index,
+                                    single_offset,
+                                    touched_small_mask,
+                                    true,
+                                    has_range
+                                )
+                        }
+                    },
+                    _ ->
+                        match kind == SEG_FIXED_RANGE {
+                            true -> {
+                                let range_start: u64 = segment_starts[segment_index];
+                                let range_end: u64 = segment_ends[segment_index];
+                                let mask: u64 = range_mask(range_start, range_end);
+                                walk(
+                                    segment_kinds,
+                                    segment_starts,
+                                    segment_ends,
+                                    segment_index + 1u64,
+                                    index_count,
+                                    single_index,
+                                    single_offset,
+                                    touched_small_mask | mask,
+                                    touched_large_flag || range_end > 64u64,
+                                    true
+                                )
+                            },
+                            _ ->
+                                walk(
+                                    segment_kinds,
+                                    segment_starts,
+                                    segment_ends,
+                                    segment_index + 1u64,
+                                    index_count,
+                                    single_index,
+                                    single_offset,
+                                    touched_small_mask,
+                                    touched_large_flag,
+                                    has_range
+                                )
+                        }
+                }
+            }
         }
     }
 }

@@ -230,3 +230,22 @@ public machine test_partition_refinement_and_path_swap()
     require_true(dst[2u64].kind == |fis|::SEG_FIXED_INDEX && dst[2u64].value == 0u64);
     require_true(dst[3u64].kind == |fis|::SEG_FIXED_INDEX && dst[3u64].value == 2u64);
 }
+
+public machine test_segment_scan_classification()
+    satisfies FixedIndexSymmetryTests::run
+    crashes? Trap
+{
+    let one_kinds: [u32; 3] = [|fis|::SEG_OTHER, |fis|::SEG_FIXED_INDEX, |fis|::SEG_OTHER];
+    let one_starts: [u64; 3] = [1u64, 9u64, 2u64];
+    let one_ends: [u64; 3] = [0u64, 0u64, 0u64];
+    let one_scan: |fis|::SegmentScanOutcome = |fis|::classify_segment_scan(@one_kinds[..], @one_starts[..], @one_ends[..]);
+    require_true(one_scan.scan_kind == |fis|::SCAN_KIND_ONE && one_scan.single_index == 9u32 && one_scan.single_offset == 1u64);
+    require_true(one_scan.touched_small_mask == |fis|::bit_u64(9u64) && !one_scan.touched_large_flag);
+
+    let complex_kinds: [u32; 2] = [|fis|::SEG_FIXED_INDEX, |fis|::SEG_FIXED_INDEX];
+    let complex_starts: [u64; 2] = [2u64, 6u64];
+    let complex_ends: [u64; 2] = [0u64, 0u64];
+    let complex_scan: |fis|::SegmentScanOutcome = |fis|::classify_segment_scan(@complex_kinds[..], @complex_starts[..], @complex_ends[..]);
+    require_true(complex_scan.scan_kind == |fis|::SCAN_KIND_COMPLEX);
+    require_true(complex_scan.singleton_split_mask == (|fis|::bit_u64(2u64) | |fis|::bit_u64(6u64)));
+}
