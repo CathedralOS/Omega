@@ -23,16 +23,16 @@ impl TrampolineExits {
             .blocks
             .iter()
             .enumerate()
-            .map(|(idx, block)| (block.block, idx))
+            .map(|(block_index, block)| (block.block, block_index))
             .collect();
         if !positions.is_sorted_by_key(|(id, _)| *id) {
             positions.sort_unstable_by_key(|(id, _)| *id);
         }
-        let pos_of = |id: SelectedBlockId| -> Option<usize> {
+        let find_block_index = |id: SelectedBlockId| -> Option<usize> {
             positions
                 .binary_search_by_key(&id, |(block_id, _)| *block_id)
                 .ok()
-                .map(|pos| positions[pos].1)
+                .map(|block_lookup_index| positions[block_lookup_index].1)
         };
 
         #[derive(Clone, Copy)]
@@ -51,8 +51,8 @@ impl TrampolineExits {
                     && let Some(ResolvedBranchEvidence::Jump(jump)) = row.branch.as_deref()
                     && matches!(row.bytes.as_slice(), [0xe9, _, _, _, _])
                 {
-                    match pos_of(jump.target_block) {
-                        Some(next) => State::Forward(next),
+                    match find_block_index(jump.target_block) {
+                        Some(next_block_index) => State::Forward(next_block_index),
                         None => State::Cycle,
                     }
                 } else {
@@ -62,21 +62,21 @@ impl TrampolineExits {
             .collect();
 
         let mut path = Vec::new();
-        for start in 0..count {
-            let mut cur = start;
+        for start_block_index in 0..count {
+            let mut current_block_index = start_block_index;
             let exit = loop {
-                match states[cur] {
-                    State::Forward(next) => {
-                        path.push(cur);
-                        states[cur] = State::Visiting;
-                        cur = next;
+                match states[current_block_index] {
+                    State::Forward(next_block_index) => {
+                        path.push(current_block_index);
+                        states[current_block_index] = State::Visiting;
+                        current_block_index = next_block_index;
                     }
                     State::Visiting => break State::Cycle,
                     known => break known,
                 }
             };
-            for node in path.drain(..) {
-                states[node] = exit;
+            for visited_block_index in path.drain(..) {
+                states[visited_block_index] = exit;
             }
         }
 
@@ -95,11 +95,11 @@ impl TrampolineExits {
     }
 
     fn get(&self, id: SelectedBlockId) -> Option<(SelectedBlockId, u64)> {
-        let pos = self
+        let block_lookup_index = self
             .positions
             .binary_search_by_key(&id, |(block_id, _)| *block_id)
             .ok()?;
-        self.destinations[self.positions[pos].1]
+        self.destinations[self.positions[block_lookup_index].1]
     }
 }
 
@@ -188,27 +188,29 @@ fn check_row(
     source: &ResolvedSelectedFormRow,
     row: &ResolvedSelectedFormRow,
     previous: &ResolvedBranchEvidence,
-    dest: SelectedBlockId,
-    offset: u64,
+    destination_block: SelectedBlockId,
+    destination_offset: u64,
     form: &machine_code::EncodedBranchAlternative,
 ) -> Result<(), Error> {
     let mut expected = previous.clone();
-    let (target, at, displacement) = match &mut expected {
-        ResolvedBranchEvidence::Jump(j) => (
-            &mut j.target_block,
-            &mut j.target_offset,
-            &mut j.byte_displacement,
+    let (target_block, target_offset, displacement) = match &mut expected {
+        ResolvedBranchEvidence::Jump(jump) => (
+            &mut jump.target_block,
+            &mut jump.target_offset,
+            &mut jump.byte_displacement,
         ),
-        ResolvedBranchEvidence::Conditional(c) => (
-            &mut c.when_taken_block,
-            &mut c.when_taken_offset,
-            &mut c.byte_displacement,
+        ResolvedBranchEvidence::Conditional(conditional) => (
+            &mut conditional.when_taken_block,
+            &mut conditional.when_taken_offset,
+            &mut conditional.byte_displacement,
         ),
     };
-    *target = dest;
-    *at = offset;
+    *target_block = destination_block;
+    *target_offset = destination_offset;
     *displacement = i64::try_from(
-        i128::from(offset) - i128::from(source.offset) - i128::from(form.reference_offset),
+        i128::from(destination_offset)
+            - i128::from(source.offset)
+            - i128::from(form.reference_offset),
     )
     .map_err(|_| Error::OffsetOverflow)?;
     if source.instruction != row.instruction
@@ -218,7 +220,8 @@ fn check_row(
         || source.normalized_foreign_call_fixup != row.normalized_foreign_call_fixup
         || source.image_address_fixup != row.image_address_fixup
         || row.branch.as_deref() != Some(&expected)
-        || form.read_target(&row.bytes, source.offset, Architecture::X86_64) != Some(offset)
+        || form.read_target(&row.bytes, source.offset, Architecture::X86_64)
+            != Some(destination_offset)
     {
         return Err(Error::ArtifactMismatch);
     }
