@@ -24,33 +24,48 @@ pub(crate) fn independent_value_index(
 
 fn independent_type(
     program: &TypedTrees,
-    reference: TypeReferenceHandle,
+    mut reference: TypeReferenceHandle,
     parameter: SymbolHandle,
-    depth: usize,
+    mut depth: usize,
 ) -> bool {
-    if depth > 128 || !program.contains_type_reference(reference) {
-        return false;
-    }
-    let child = |reference| independent_type(program, reference, parameter, depth + 1);
-    match program.type_reference_table.type_reference(reference) {
-        TypeReferenceNode::Named { symbol, .. } => {
-            *symbol != parameter
-                && program
+    loop {
+        if depth > 128 || !program.contains_type_reference(reference) {
+            return false;
+        }
+        match program.type_reference_table.type_reference(reference) {
+            TypeReferenceNode::Named { symbol, .. } => {
+                if *symbol == parameter {
+                    return false;
+                }
+                let Some(origin) = program
                     .data_definition_by_symbol(*symbol)
                     .and_then(|data| data.generic_instance)
-                    .is_none_or(child)
+                else {
+                    return true;
+                };
+                reference = origin;
+                depth += 1;
+            }
+            TypeReferenceNode::Reference { referee, .. } => {
+                reference = *referee;
+                depth += 1;
+            }
+            TypeReferenceNode::Slice { element_type }
+            | TypeReferenceNode::FixedArray {
+                element_type,
+                length: FixedArrayLength::Literal(_),
+            } => {
+                reference = *element_type;
+                depth += 1;
+            }
+            TypeReferenceNode::Generic { arguments, .. } => {
+                return program
+                    .type_reference_handles(*arguments)
+                    .iter()
+                    .all(|argument| independent_type(program, *argument, parameter, depth + 1));
+            }
+            TypeReferenceNode::Unit => return true,
+            _ => return false,
         }
-        TypeReferenceNode::Reference { referee, .. } => child(*referee),
-        TypeReferenceNode::Slice { element_type }
-        | TypeReferenceNode::FixedArray {
-            element_type,
-            length: FixedArrayLength::Literal(_),
-        } => child(*element_type),
-        TypeReferenceNode::Generic { arguments, .. } => program
-            .type_reference_handles(*arguments)
-            .iter()
-            .all(|argument| child(*argument)),
-        TypeReferenceNode::Unit => true,
-        _ => false,
     }
 }

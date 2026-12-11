@@ -43,6 +43,8 @@ pub(crate) fn portable_lifetime_parameter_identity_in_context(
             ("implementation", program.symbols.display_path(owner, "::"))
         } else if let Some(declaration) = program.trait_definition_by_symbol(owner) {
             ("trait", program.trait_declaration_path(declaration))
+        } else if program.data_definition_by_symbol(owner).is_some() {
+            ("data", program.symbols.display_path(owner, "::"))
         } else if program
             .type_aliases()
             .iter()
@@ -52,8 +54,6 @@ pub(crate) fn portable_lifetime_parameter_identity_in_context(
                 "type-alias-parameter",
                 program.symbols.display_path(owner, "::"),
             )
-        } else if program.data_definition_by_symbol(owner).is_some() {
-            ("data", program.symbols.display_path(owner, "::"))
         } else {
             return None;
         };
@@ -77,8 +77,12 @@ pub fn applied_lifetime_parameter_identity_with_supplier(
     name: &str,
     scopes: &[super::AppliedTypeIdentityScope<'_>],
 ) -> Option<(LifetimeParameterIdentity, bool)> {
+    let lexical_region = lifetime_parameter_identity(program, lexical_owner, name);
+    if scopes.is_empty() {
+        return lexical_region.map(|identity| (identity, false));
+    }
     let lexical_declaration = program.lifetime_declaration_owner(lexical_owner);
-    if let Some(region) = lifetime_parameter_identity(program, lexical_owner, name)
+    if let Some(region) = lexical_region
         && region.declaration == lexical_declaration
         && !scopes.iter().any(|scope| {
             program.lifetime_declaration_owner(scope.declaration) == lexical_declaration
@@ -100,7 +104,7 @@ pub fn applied_lifetime_parameter_identity_with_supplier(
             return Some((region, false));
         }
     }
-    lifetime_parameter_identity(program, lexical_owner, name).map(|identity| (identity, false))
+    lexical_region.map(|identity| (identity, false))
 }
 
 pub fn apply_resolved_lifetime_parameter_identity(
@@ -203,13 +207,6 @@ pub fn declaration_lifetime_parameters(
         .map(|owner| owner.lifetime_parameters.as_slice())
         .or_else(|| {
             program
-                .type_aliases()
-                .iter()
-                .find(|alias| alias.symbol == owner)
-                .map(|alias| alias.lifetime_parameters.as_slice())
-        })
-        .or_else(|| {
-            program
                 .conformance_by_symbol(owner)
                 .map(|owner| owner.lifetime_parameters.as_slice())
         })
@@ -227,6 +224,13 @@ pub fn declaration_lifetime_parameters(
             program
                 .trait_machine_signature(owner)
                 .map(|(_, signature)| signature.lifetime_parameters.as_slice())
+        })
+        .or_else(|| {
+            program
+                .type_aliases()
+                .iter()
+                .find(|alias| alias.symbol == owner)
+                .map(|alias| alias.lifetime_parameters.as_slice())
         })
         .or_else(|| {
             let mut rows = program

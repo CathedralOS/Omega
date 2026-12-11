@@ -1,0 +1,275 @@
+public data StorageTypeKind [copy] {
+    case Named;
+    case Reference;
+    case Slice;
+    case FixedArrayLiteral;
+    case Generic;
+    case Unit;
+    case Other;
+}
+
+public data StorageTypeNode [copy] {
+    kind: StorageTypeKind;
+    symbol: u32;
+    child: u64;
+    has_generic_origin: bool;
+    generic_origin: u64;
+    args_start: u64;
+    args_len: u64;
+}
+
+public data DerivedRole [copy] {
+    case None;
+    case DerivedApplication;
+    case PlacedField;
+    case PlacedMachine;
+    case PlacedState;
+    case InvalidOrigin;
+}
+
+public data AccessViewField [copy] {
+    accessor_data_symbol: u32;
+    machine_symbol: u32;
+    state_symbol: u32;
+}
+
+public data AccessViewPlan [copy] {
+    data_symbol: u32;
+    template_symbol: u32;
+    policy_symbol: u32;
+    schema_symbol: u32;
+    origin_valid: bool;
+    fields_start: u64;
+    fields_len: u64;
+}
+
+machine push_generic_args(
+    generic_args: @[u64],
+    work_ref: @mutable [u64],
+    work_depth: @mutable [u64],
+    sp: u64,
+    start: u64,
+    count: u64,
+    offset: u64,
+    next_depth: u64
+) -> u64
+    requires work_ref.length == work_depth.length && sp <= work_ref.length && offset <= count
+    ensures result <= work_ref.length
+    terminates by count - offset
+{
+    match offset == count {
+        true -> sp,
+        false ->
+            match start <= 4294967295u64 && offset <= 4294967295u64 {
+                true -> {
+                    let pos: u64 = start + offset;
+                    match pos < generic_args.length && sp < work_ref.length {
+                        true -> {
+                            work_ref[sp] = generic_args[pos];
+                            work_depth[sp] = next_depth;
+                            push_generic_args(generic_args, work_ref, work_depth, sp + 1u64, start, count, offset + 1u64, next_depth)
+                        },
+                        false -> sp
+                    }
+                },
+                false -> sp
+            }
+    }
+}
+
+machine run_independent_type(
+    nodes: @[StorageTypeNode],
+    generic_args: @[u64],
+    parameter: u32,
+    work_ref: @mutable [u64],
+    work_depth: @mutable [u64],
+    sp: u64,
+    fuel: u64
+) -> bool
+    requires work_ref.length == work_depth.length && sp <= work_ref.length
+    terminates by fuel
+{
+    match fuel == 0u64 {
+        true -> false,
+        false ->
+            match sp == 0u64 {
+                true -> true,
+                false -> {
+                    let cur: u64 = work_ref[sp - 1u64];
+                    let depth: u64 = work_depth[sp - 1u64];
+                    let next_sp: u64 = sp - 1u64;
+                    match depth > 128u64 || cur >= nodes.length {
+                        true -> false,
+                        false -> {
+                            let n: StorageTypeNode = nodes[cur];
+                            let k: StorageTypeKind = n.kind;
+                            match k {
+                                StorageTypeKind::Unit -> run_independent_type(nodes, generic_args, parameter, work_ref, work_depth, next_sp, fuel - 1u64),
+                                StorageTypeKind::Other -> false,
+                                StorageTypeKind::Named ->
+                                    match n.symbol == parameter {
+                                        true -> false,
+                                        false ->
+                                            match n.has_generic_origin {
+                                                true -> {
+                                                    work_ref[next_sp] = n.generic_origin;
+                                                    work_depth[next_sp] = depth + 1u64;
+                                                    run_independent_type(nodes, generic_args, parameter, work_ref, work_depth, next_sp + 1u64, fuel - 1u64)
+                                                },
+                                                false -> run_independent_type(nodes, generic_args, parameter, work_ref, work_depth, next_sp, fuel - 1u64)
+                                            }
+                                    },
+                                StorageTypeKind::Reference -> {
+                                    work_ref[next_sp] = n.child;
+                                    work_depth[next_sp] = depth + 1u64;
+                                    run_independent_type(nodes, generic_args, parameter, work_ref, work_depth, next_sp + 1u64, fuel - 1u64)
+                                },
+                                StorageTypeKind::Slice -> {
+                                    work_ref[next_sp] = n.child;
+                                    work_depth[next_sp] = depth + 1u64;
+                                    run_independent_type(nodes, generic_args, parameter, work_ref, work_depth, next_sp + 1u64, fuel - 1u64)
+                                },
+                                StorageTypeKind::FixedArrayLiteral -> {
+                                    work_ref[next_sp] = n.child;
+                                    work_depth[next_sp] = depth + 1u64;
+                                    run_independent_type(nodes, generic_args, parameter, work_ref, work_depth, next_sp + 1u64, fuel - 1u64)
+                                },
+                                StorageTypeKind::Generic -> {
+                                    let sp_after: u64 = push_generic_args(
+                                        generic_args,
+                                        work_ref,
+                                        work_depth,
+                                        next_sp,
+                                        n.args_start,
+                                        n.args_len,
+                                        0u64,
+                                        depth + 1u64
+                                    );
+                                    run_independent_type(nodes, generic_args, parameter, work_ref, work_depth, sp_after, fuel - 1u64)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine type_is_independent_of_value_param(
+    nodes: @[StorageTypeNode],
+    generic_args: @[u64],
+    root: u64,
+    parameter: u32,
+    work_ref: @mutable [u64],
+    work_depth: @mutable [u64]
+) -> bool {
+    match work_ref.length == work_depth.length && work_ref.length > 0u64 {
+        false -> false,
+        true -> {
+            work_ref[0u64] = root;
+            work_depth[0u64] = 0u64;
+            run_independent_type(nodes, generic_args, parameter, work_ref, work_depth, 1u64, 256u64)
+        }
+    }
+}
+
+machine find_view_field_role(
+    fields: @[AccessViewField],
+    start: u64,
+    count: u64,
+    offset: u64,
+    symbol: u32
+) -> DerivedRole
+    requires offset <= count
+    terminates by count - offset
+{
+    match offset == count {
+        true -> DerivedRole::None,
+        false ->
+            match start <= 4294967295u64 && offset <= 4294967295u64 {
+                true -> {
+                    let pos: u64 = start + offset;
+                    match pos < fields.length {
+                        true -> {
+                            let f: AccessViewField = fields[pos];
+                            match f.accessor_data_symbol == symbol {
+                                true -> DerivedRole::PlacedField,
+                                false ->
+                                    match f.machine_symbol == symbol {
+                                        true -> DerivedRole::PlacedMachine,
+                                        false ->
+                                            match f.state_symbol == symbol {
+                                                true -> DerivedRole::PlacedState,
+                                                false -> find_view_field_role(fields, start, count, offset + 1u64, symbol)
+                                            }
+                                    }
+                            }
+                        },
+                        false -> DerivedRole::None
+                    }
+                },
+                false -> DerivedRole::None
+            }
+    }
+}
+
+machine scan_access_views(
+    views: @[AccessViewPlan],
+    fields: @[AccessViewField],
+    idx: u64,
+    symbol: u32
+) -> DerivedRole
+    requires idx <= views.length
+    terminates by views.length - idx
+{
+    match idx == views.length {
+        true -> DerivedRole::None,
+        false -> {
+            let v: AccessViewPlan = views[idx];
+            let origin_ok: bool = v.origin_valid && v.template_symbol != 0u32 && v.template_symbol != v.data_symbol && v.policy_symbol != v.data_symbol
+                && v.schema_symbol != v.data_symbol;
+            match v.data_symbol == symbol {
+                true ->
+                    match origin_ok {
+                        true -> DerivedRole::DerivedApplication,
+                        false -> DerivedRole::InvalidOrigin
+                    },
+                false -> {
+                    let field_role: DerivedRole = find_view_field_role(fields, v.fields_start, v.fields_len, 0u64, symbol);
+                    let fr: DerivedRole = field_role;
+                    match fr {
+                        DerivedRole::None -> scan_access_views(views, fields, idx + 1u64, symbol),
+                        DerivedRole::PlacedField ->
+                            match origin_ok {
+                                true -> DerivedRole::PlacedField,
+                                false -> DerivedRole::InvalidOrigin
+                            },
+                        DerivedRole::PlacedMachine ->
+                            match origin_ok {
+                                true -> DerivedRole::PlacedMachine,
+                                false -> DerivedRole::InvalidOrigin
+                            },
+                        DerivedRole::PlacedState ->
+                            match origin_ok {
+                                true -> DerivedRole::PlacedState,
+                                false -> DerivedRole::InvalidOrigin
+                            },
+                        DerivedRole::DerivedApplication -> DerivedRole::DerivedApplication,
+                        DerivedRole::InvalidOrigin -> DerivedRole::InvalidOrigin
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine classify_derived_symbol(
+    views: @[AccessViewPlan],
+    fields: @[AccessViewField],
+    symbol: u32
+) -> DerivedRole {
+    match views.length == 0u64 {
+        true -> DerivedRole::None,
+        false -> scan_access_views(views, fields, 0u64, symbol)
+    }
+}
