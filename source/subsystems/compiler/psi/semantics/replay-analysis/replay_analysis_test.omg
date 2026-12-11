@@ -3,8 +3,7 @@ use flow_and_invocations.omg as fi;
 
 public trait PsiSemanticsReplayAnalysisTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_write_target_normalization_and_flow_cache()
     satisfies PsiSemanticsReplayAnalysisTests::run
     crashes? Trap
-    terminates?
 {
     // Target 0: root 1, [Field(2), Case(5), Field(9)] -> truncates to [Field(2)]
     let wt0: |sr|::WriteTarget = |sr|::WriteTarget {
@@ -69,7 +67,6 @@ public machine test_write_target_normalization_and_flow_cache()
 public machine test_local_return_backing_classification()
     satisfies PsiSemanticsReplayAnalysisTests::run
     crashes? Trap
-    terminates?
 {
     let none_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: false, all_local_nonempty: false };
     let alt_obs: |sr|::ReturnSlotObservation = |sr|::ReturnSlotObservation { any_local: true, all_local_nonempty: false };
@@ -90,7 +87,6 @@ public machine test_local_return_backing_classification()
 public machine test_invocation_effect_and_authority_rules()
     satisfies PsiSemanticsReplayAnalysisTests::run
     crashes? Trap
-    terminates?
 {
     // All origins keep incoming -> Noop (0)
     let noop_eff: |fi|::StoredEffectWriteInfo = |fi|::StoredEffectWriteInfo {

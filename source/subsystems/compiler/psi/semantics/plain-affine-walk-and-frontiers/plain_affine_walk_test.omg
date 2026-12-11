@@ -2,15 +2,13 @@ use plain_affine_walk.omg as paw;
 
 public trait PlainAffineWalkTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_root_tracking_and_fast_paths()
     satisfies PlainAffineWalkTests::run
     crashes? Trap
-    terminates?
 {
     // Copyable owned root with no cleanup/reference/retirement needs no region when observe_copyable is false.
     let r_plain: |paw|::RootTracking = |paw|::classify_root_tracking(true, true, false, false, false, true, true, false, false, false, false);
@@ -51,7 +48,6 @@ public machine test_root_tracking_and_fast_paths()
 public machine test_successor_access_and_straight_line()
     satisfies PlainAffineWalkTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|paw|::validate_successor_access(false, |paw|::ACCESS_OWNED, |paw|::ACCESS_OWNED, |paw|::ACCESS_OWNED, true) == |paw|::SUCC_ERR_ARITY);
     assert_true(|paw|::validate_successor_access(true, |paw|::ACCESS_SHARED, |paw|::ACCESS_MUTABLE, |paw|::ACCESS_OWNED, true) == |paw|::SUCC_ERR_ACCESS_COVER);
@@ -69,7 +65,6 @@ public machine test_successor_access_and_straight_line()
 public machine test_must_execute_completion_effect()
     satisfies PlainAffineWalkTests::run
     crashes? Trap
-    terminates?
 {
     // Diamond CFG: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
     // Bits: 0=1, 1=2, 2=4, 3=8.

@@ -3,8 +3,7 @@ use package_requirements_and_owned.omg as pro;
 
 public trait SupplyPackagesAndIssuanceTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_domain_issuance_and_conservation()
     satisfies SupplyPackagesAndIssuanceTests::run
     crashes? Trap
-    terminates?
 {
     mutable routes: [|dic|::IssuerRouteCheck; 2];
     // Specialized ExactMachine authorized via template identity
@@ -101,7 +99,6 @@ public machine test_domain_issuance_and_conservation()
 public machine test_package_requirements_remapping()
     satisfies SupplyPackagesAndIssuanceTests::run
     crashes? Trap
-    terminates?
 {
     mutable pub_f: [u64; 2];
     pub_f[0u64] = 10u64;
@@ -131,7 +128,6 @@ public machine test_package_requirements_remapping()
 public machine test_owned_origin_chain_and_cycle()
     satisfies SupplyPackagesAndIssuanceTests::run
     crashes? Trap
-    terminates?
 {
     // 1: Opening(77), 2: Move(1), 3: Move(2), 4: Move(4) (self-cycle)
     mutable nodes: [|pro|::OwnedOriginNode; 4];

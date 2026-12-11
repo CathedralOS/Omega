@@ -3,15 +3,13 @@ use input_debts_and_provider.omg as idp;
 
 public trait PsiSemanticsReplaySummariesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 machine test_machine_rank_fast_path_and_sparse_lookup()
     satisfies PsiSemanticsReplaySummariesTests::run
     crashes? Trap
-    terminates?
 {
     let dense: |ms|::MachineRoster = |ms|::MachineRoster {
         len: 4u64,
@@ -43,7 +40,6 @@ machine test_machine_rank_fast_path_and_sparse_lookup()
 machine test_reusable_summary_transitive_invalidation()
     satisfies PsiSemanticsReplaySummariesTests::run
     crashes? Trap
-    terminates?
 {
     // Machines 0..4: 0 calls 1 (bit 1 -> 2), 1 calls 2 (bit 2 -> 4), 2 leaf, 3 independent leaf.
     let graph: |ms|::SummaryGraph = |ms|::SummaryGraph {
@@ -93,7 +89,6 @@ machine test_reusable_summary_transitive_invalidation()
 machine test_input_debts_symbolic_array_and_provider_chain()
     satisfies PsiSemanticsReplaySummariesTests::run
     crashes? Trap
-    terminates?
 {
     let shared_rec: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(|idp|::ACCESS_SHARED, false);
     let owned_rec: |idp|::InputDebtFlags = |idp|::retained_input_debt_flags(|idp|::ACCESS_OWNED, false);

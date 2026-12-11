@@ -3,8 +3,7 @@ use resident_custody.omg as rc;
 
 public trait SpinPredicatesAndResidentCustodyTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_observation_lattice_and_predicate_dag()
     satisfies SpinPredicatesAndResidentCustodyTests::run
     crashes? Trap
-    terminates?
 {
     // Observation lattice: Known(false) absorbs, Known(true) is identity, Unproved > Supplied > PendingProvider.
     assert_true(|opd|::obs_and(|opd|::OBS_FALSE, |opd|::OBS_UNPROVED) == |opd|::OBS_FALSE);
@@ -54,7 +52,6 @@ public machine test_observation_lattice_and_predicate_dag()
 public machine test_stable_word_partition_decides_contradictory_retry()
     satisfies SpinPredicatesAndResidentCustodyTests::run
     crashes? Trap
-    terminates?
 {
     // Retry predicate: (word < 5) && (word > 10) on the SAME private word!
     // Each leaf alone is Unproved, so naive reduce returns OBS_UNPROVED.
@@ -124,7 +121,6 @@ public machine test_stable_word_partition_decides_contradictory_retry()
 public machine test_resident_custody_claims_and_operation_gates()
     satisfies SpinPredicatesAndResidentCustodyTests::run
     crashes? Trap
-    terminates?
 {
     let s1: |rc|::ResidentSlot = |rc|::ResidentSlot {
         owner_place: 1u64,

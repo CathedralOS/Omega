@@ -3,8 +3,7 @@ use csr_acyclic.omg as csr;
 
 public trait ValueIdentityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

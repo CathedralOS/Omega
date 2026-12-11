@@ -3,8 +3,7 @@ use suspension_loans.omg as sl;
 
 public trait SuspensionLoansTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

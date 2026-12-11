@@ -2,8 +2,7 @@ use plain_affine_fences_permissions.omg as pafp;
 
 public trait PlainAffineFencesPermissionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

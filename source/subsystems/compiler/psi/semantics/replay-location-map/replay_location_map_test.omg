@@ -3,8 +3,7 @@ use sorted_merge_and_retain.omg as smr;
 
 public trait PsiSemanticsReplayLocationMapTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_page_addressing_and_chunk_splitting()
     satisfies PsiSemanticsReplayLocationMapTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|pc|::page_for_root(1u64) == 0u64);
     assert_true(|pc|::page_for_root(4u64) == 0u64);
@@ -63,7 +61,6 @@ public machine test_page_addressing_and_chunk_splitting()
 public machine test_sorted_page_merge_and_intersect()
     satisfies PsiSemanticsReplayLocationMapTests::run
     crashes? Trap
-    terminates?
 {
     let z: |smr|::RowEntry = |smr|::row_entry(0u64, 0u64);
     let left: |smr|::SortedPage8 = |smr|::SortedPage8 {
@@ -110,7 +107,6 @@ public machine test_sorted_page_merge_and_intersect()
 public machine test_strictly_sorted_roots_fast_path()
     satisfies PsiSemanticsReplayLocationMapTests::run
     crashes? Trap
-    terminates?
 {
     let sorted: [u64; 8] = [1u64, 4u64, 9u64, 15u64, 0u64, 0u64, 0u64, 0u64];
     let dup: [u64; 8] = [1u64, 4u64, 4u64, 15u64, 0u64, 0u64, 0u64, 0u64];

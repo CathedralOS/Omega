@@ -2,15 +2,13 @@ use private_cells_engine.omg as pce;
 
 public trait PrivateCellsEngineTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_modes_recursion_and_registrar_dfs()
     satisfies PrivateCellsEngineTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|pce|::should_skip_private_wait_check(false, false, true, false));
     assert_true(!|pce|::should_skip_private_wait_check(false, true, true, false));
@@ -61,7 +58,6 @@ public machine test_modes_recursion_and_registrar_dfs()
 public machine test_async_intersection_and_unsigned_bounds()
     satisfies PrivateCellsEngineTests::run
     crashes? Trap
-    terminates?
 {
     mutable common: [u64; 4] = [1u64, 3u64, 5u64, 7u64];
     let exit2: [u64; 3] = [2u64, 3u64, 7u64];

@@ -2,8 +2,7 @@ use resident_references.omg;
 
 public trait PsiSemanticsResidentReferencesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

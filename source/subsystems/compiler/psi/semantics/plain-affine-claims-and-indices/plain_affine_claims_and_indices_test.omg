@@ -4,8 +4,7 @@ use claims_plan_tables.omg as cpt;
 
 public trait PlainAffineClaimsAndIndicesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_claims_bindings_and_transport_state()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
-    terminates?
 {
     mutable expected: [u64; 2];
     expected[0u64] = 10u64;
@@ -75,7 +73,6 @@ public machine test_claims_bindings_and_transport_state()
 public machine test_index_bounds_closure_and_comparison()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
-    terminates?
 {
     let x: |irt|::Atom = |irt|::Atom { is_literal: false, val: 1u64 };
     let y: |irt|::Atom = |irt|::Atom { is_literal: false, val: 2u64 };
@@ -106,7 +103,6 @@ public machine test_index_bounds_closure_and_comparison()
 public machine test_transferred_input_second_move_detection()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
-    terminates?
 {
     let p_whole: |csb|::InlinePath = |csb|::InlinePath { len: 0u64, seg0: 0u64, seg1: 0u64 };
     let p_f1: |csb|::InlinePath = |csb|::InlinePath { len: 1u64, seg0: 1u64, seg1: 0u64 };
@@ -164,7 +160,6 @@ public machine test_transferred_input_second_move_detection()
 public machine test_claims_plan_sorted_tables_and_assigned_roster()
     satisfies PlainAffineClaimsAndIndicesTests::run
     crashes? Trap
-    terminates?
 {
     mutable plan: |cpt|::ClaimsPlanSiteTables;
     |cpt|::plan_reset(@mutable plan);

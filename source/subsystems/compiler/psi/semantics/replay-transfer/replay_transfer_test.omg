@@ -3,8 +3,7 @@ use transfer_policy.omg as tp;
 
 public trait PsiSemanticsReplayTransferTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_overlap_tracker_conflicts_and_alternatives()
     satisfies PsiSemanticsReplayTransferTests::run
     crashes? Trap
-    terminates?
 {
     let wp0: |ot|::WeakParams = |ot|::weak_params_none();
     assert_true(!|ot|::weak_params_has_other_than(wp0, 1u64));
@@ -78,7 +76,6 @@ public machine test_overlap_tracker_conflicts_and_alternatives()
 public machine test_exact_storage_and_parameter_init_policy()
     satisfies PsiSemanticsReplayTransferTests::run
     crashes? Trap
-    terminates?
 {
     let exact_clean: |tp|::ProjectionFlags = |tp|::ProjectionFlags {
         exact: true,
@@ -132,7 +129,6 @@ public machine test_exact_storage_and_parameter_init_policy()
 public machine test_cleanup_sequence_validation()
     satisfies PsiSemanticsReplayTransferTests::run
     crashes? Trap
-    terminates?
 {
     let c0: |tp|::CleanupCallMeta = |tp|::CleanupCallMeta {
         is_cleanup_owner: true,

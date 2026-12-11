@@ -4,8 +4,7 @@ use normal_effects_and_cas_attempt.omg as neca;
 
 public trait PrivateCellControlAndEffectsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_coverage_join_and_coordinate_ordering()
     satisfies PrivateCellControlAndEffectsTests::run
     crashes? Trap
-    terminates?
 {
     // Three-arm fork: arm 0 + arm 1 stays Arms(mask=3); adding arm 2 restores parent_kind (All)!
     let arm0: |ccf|::CoverageSpec = |ccf|::CoverageSpec {
@@ -106,7 +104,6 @@ public machine test_coverage_join_and_coordinate_ordering()
 public machine test_compact_stores_assume_and_call_budget()
     satisfies PrivateCellControlAndEffectsTests::run
     crashes? Trap
-    terminates?
 {
     // Events:
     // 0: Write(slot=1)  -> overwritten by 1 => DROPPED
@@ -170,7 +167,6 @@ public machine test_compact_stores_assume_and_call_budget()
 public machine test_atomic_attempt_witness_partitioning()
     satisfies PrivateCellControlAndEffectsTests::run
     crashes? Trap
-    terminates?
 {
     // Equal literals: goes only to matched, never mismatched.
     let eq_lit: |neca|::CompareBranchRes = |neca|::compare_witness_branch(true, true, 5u64, true, 5u64);
@@ -194,7 +190,6 @@ public machine test_atomic_attempt_witness_partitioning()
 public machine test_flat_sync_frontier_stable_words_and_incoming()
     satisfies PrivateCellControlAndEffectsTests::run
     crashes? Trap
-    terminates?
 {
     // DescendingFrontier: out-of-order inserts pop smallest coord first in O(1),
     // duplicate pending coord joins payload, re-queuing visited coord reports cycle!

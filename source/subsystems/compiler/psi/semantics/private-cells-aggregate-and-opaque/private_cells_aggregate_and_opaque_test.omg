@@ -2,8 +2,7 @@ use private_cells_aggregate_and_opaque.omg as pcao;
 
 public trait PrivateCellsAggregateAndOpaqueTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -27,7 +25,6 @@ machine assert_eq_bool(
     expected: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -41,7 +38,6 @@ machine assert_eq_bool(
 public machine test_aggregate_establishment_plans()
     satisfies PrivateCellsAggregateAndOpaqueTests::run
     crashes? Trap
-    terminates?
 {
     let rec: |pcao|::EstablishPlan = |pcao|::plan_establish_aggregate(|pcao|::OP_ESTABLISH_RECORD, 0u64, 3u64, true);
     assert_eq_u64(rec.status, |pcao|::STATUS_OK);
@@ -60,7 +56,6 @@ public machine test_aggregate_establishment_plans()
 public machine test_structural_case_dispatch_and_payload_skip()
     satisfies PrivateCellsAggregateAndOpaqueTests::run
     crashes? Trap
-    terminates?
 {
     let pad: |pcao|::CaseEdgeSpec = |pcao|::CaseEdgeSpec {
         case_id: 0u64,
@@ -119,7 +114,6 @@ public machine test_structural_case_dispatch_and_payload_skip()
 public machine test_opaque_provider_normal_return_and_loan_clobbering()
     satisfies PrivateCellsAggregateAndOpaqueTests::run
     crashes? Trap
-    terminates?
 {
     let base_spec: |pcao|::OpaqueCallSpec = |pcao|::OpaqueCallSpec {
         is_callable_role: true,

@@ -3,15 +3,13 @@ use selected_forwarding_and_owned_steps.omg as sf;
 
 public trait SyncComponentAndOwnedStepsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -82,7 +80,6 @@ machine empty_node(
 public machine test_component_path_and_cell_translation()
     satisfies SyncComponentAndOwnedStepsTests::run
     crashes? Trap
-    terminates?
 {
     let t0: |ct|::CompTypeRow = empty_type();
     let f0: |ct|::CompFieldDecl = empty_field();
@@ -340,7 +337,6 @@ public machine test_component_path_and_cell_translation()
 public machine test_selected_call_progress_and_forwarding_chains()
     satisfies SyncComponentAndOwnedStepsTests::run
     crashes? Trap
-    terminates?
 {
     // owes_import_progress classification
     assert_true(!|sf|::owes_import_progress(|sf|::SelectedCallSpec { kind: |sf|::CALL_LOCAL, effects_require_progress: true, lock_order_has_progress: true }));
@@ -473,7 +469,6 @@ public machine test_selected_call_progress_and_forwarding_chains()
 public machine test_owned_activation_prepare_and_step_transfers()
     satisfies SyncComponentAndOwnedStepsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(!|sf|::is_owned_activation_step(|sf|::ACT_PREPARE));
     assert_true(|sf|::is_owned_activation_step(|sf|::ACT_STEP_FIXED));

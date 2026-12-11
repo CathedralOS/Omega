@@ -3,8 +3,7 @@ use engine_dispatch.omg as edisp;
 
 public trait PsiSemanticsReplayEngineTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_origin_set_operations()
     satisfies PsiSemanticsReplayEngineTests::run
     crashes? Trap
-    terminates?
 {
     let s0: |oset|::OriginSet = |oset|::origin_set_empty();
     assert_true(s0.len == 0u64);
@@ -74,7 +72,6 @@ public machine test_origin_set_operations()
 public machine test_slice_rows_machine_table_and_depth()
     satisfies PsiSemanticsReplayEngineTests::run
     crashes? Trap
-    terminates?
 {
     // Contiguous 1-based unique lookup (hits O(1) fast-path)
     let contiguous: |edisp|::SliceRowsById = |edisp|::SliceRowsById {
@@ -119,7 +116,6 @@ public machine test_slice_rows_machine_table_and_depth()
 public machine test_prepared_worker_dispatch_join_and_empty_interface()
     satisfies PsiSemanticsReplayEngineTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|edisp|::prepared_worker_origin_allowed(0u64));
     assert_true(!|edisp|::prepared_worker_origin_allowed(1u64));

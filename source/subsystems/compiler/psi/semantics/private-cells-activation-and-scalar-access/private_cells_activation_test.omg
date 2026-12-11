@@ -2,15 +2,13 @@ use private_cells_activation.omg as act;
 
 public trait PrivateCellsActivationTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_scalar_access_resolve_and_apply()
     satisfies PrivateCellsActivationTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|act|::destination_of_result(|act|::OP_RESULT_UNIT) == |act|::DEST_UNIT);
     assert_true(|act|::destination_of_result(|act|::OP_RESULT_SCALAR) == |act|::DEST_SCALAR);
@@ -52,7 +49,6 @@ public machine test_scalar_access_resolve_and_apply()
 public machine test_bindings_arguments_and_case_membership()
     satisfies PrivateCellsActivationTests::run
     crashes? Trap
-    terminates?
 {
     let present: [bool; 8] = [true, false, true, false, false, false, false, false];
     let f_acc: [u64; 8] = [
@@ -108,7 +104,6 @@ public machine test_bindings_arguments_and_case_membership()
 public machine test_frame_arrival_and_forget_storage()
     satisfies PrivateCellsActivationTests::run
     crashes? Trap
-    terminates?
 {
     let shared_places: [bool; 8] = [true, false, true, false, false, false, false, false];
     assert_true(|act|::forget_storage_retained_async_places(0u64, 3u64, shared_places) == 0u64);

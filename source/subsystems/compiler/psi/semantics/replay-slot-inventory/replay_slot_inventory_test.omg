@@ -3,8 +3,7 @@ use write_targets_and_overwrites.omg as wto;
 
 public trait PsiSemanticsReplaySlotInventoryTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -24,7 +23,6 @@ machine assert_true(
 public machine test_slot_kind_classification_and_keys()
     satisfies PsiSemanticsReplaySlotInventoryTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|sk|::tracks_views(0u64) && |sk|::tracks_views(2u64));
     assert_true(!|sk|::tracks_views(1u64) && !|sk|::tracks_views(3u64));
@@ -79,7 +77,6 @@ public machine test_slot_kind_classification_and_keys()
 public machine test_write_targets_and_overwrites()
     satisfies PsiSemanticsReplaySlotInventoryTests::run
     crashes? Trap
-    terminates?
 {
     let t_root: |wto|::WriteTarget = |wto|::WriteTarget {
         kind: 0u64,
@@ -164,7 +161,6 @@ public machine test_write_targets_and_overwrites()
 public machine test_writable_path_referent_crossings()
     satisfies PsiSemanticsReplaySlotInventoryTests::run
     crashes? Trap
-    terminates?
 {
     let inl: |wto|::PathAccessStep = |wto|::step_inline();
     let ref_mut: |wto|::PathAccessStep = |wto|::step_referent(2u64);

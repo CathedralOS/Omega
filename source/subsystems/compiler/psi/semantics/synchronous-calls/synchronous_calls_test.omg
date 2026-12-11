@@ -2,8 +2,7 @@ use synchronous_calls.omg as sc;
 
 public trait SynchronousCallsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

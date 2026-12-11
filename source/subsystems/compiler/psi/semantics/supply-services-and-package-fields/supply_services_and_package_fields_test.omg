@@ -3,15 +3,13 @@ use package_storage_versions.omg as psv;
 
 public trait SupplyServicesAndPackageFieldsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -117,7 +115,6 @@ machine empty_between(
 public machine test_uses_any_witness_and_field_needs_opening()
     satisfies SupplyServicesAndPackageFieldsTests::run
     crashes? Trap
-    terminates?
 {
     let t0: |pfg|::TypeRow = empty_type_row();
     let f0: |pfg|::FieldDecl = empty_field_decl();
@@ -369,7 +366,6 @@ public machine test_uses_any_witness_and_field_needs_opening()
 public machine test_hidden_reference_field_and_check_field_accesses()
     satisfies SupplyServicesAndPackageFieldsTests::run
     crashes? Trap
-    terminates?
 {
     let t0: |pfg|::TypeRow = empty_type_row();
     let f0: |pfg|::FieldDecl = empty_field_decl();
@@ -635,7 +631,6 @@ public machine test_hidden_reference_field_and_check_field_accesses()
 public machine test_package_storage_versions_and_witness_preservation()
     satisfies SupplyServicesAndPackageFieldsTests::run
     crashes? Trap
-    terminates?
 {
     let st0: |psv|::StorageTypeRow = empty_storage_type();
     let mp0: |psv|::MachineParamRow = empty_param();

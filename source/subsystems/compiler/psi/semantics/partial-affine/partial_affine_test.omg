@@ -3,8 +3,7 @@ use sum_and_vacancy.omg as sum_vacancy;
 
 public trait PartialAffineTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

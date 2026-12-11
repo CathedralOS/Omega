@@ -2,15 +2,13 @@ use theorems.omg as thm;
 
 public trait TheoremsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_contract_subjects_and_parameter_lookup()
     satisfies TheoremsTests::run
     crashes? Trap
-    terminates?
 {
     let params: [|thm|::ScalarFormalSpec; 2] = [
         |thm|::ScalarFormalSpec {
@@ -103,7 +100,6 @@ public machine test_contract_subjects_and_parameter_lookup()
 public machine test_returns_application_subjects_and_citations()
     satisfies TheoremsTests::run
     crashes? Trap
-    terminates?
 {
     let blocks_ok: [|thm|::BlockSpec; 2] = [
         |thm|::BlockSpec {

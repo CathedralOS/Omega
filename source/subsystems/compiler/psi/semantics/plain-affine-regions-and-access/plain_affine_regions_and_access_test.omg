@@ -5,8 +5,7 @@ use residence_and_decomposition.omg as residence_decomposition;
 
 public trait PlainAffineRegionsAndAccessTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -26,7 +25,6 @@ machine assert_true(
 public machine test_region_tree_availability_partitions_and_meet()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap
-    terminates?
 {
     let r0: |reg|::RegionFlat = |reg|::region_new(true);
     assert_true(|reg|::region_available_root(r0));
@@ -83,7 +81,6 @@ public machine test_region_tree_availability_partitions_and_meet()
 public machine test_argument_transfer_and_erased_retirement()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap
-    terminates?
 {
     // Whole owned transfer ends the root home.
     let t_whole: |acc|::TransferCheckOutcome = |acc|::check_argument_transfer(true, true, true, true, false, true, false, true);
@@ -109,7 +106,6 @@ public machine test_argument_transfer_and_erased_retirement()
 public machine test_placed_stable_accessor_checks()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap
-    terminates?
 {
     // Non-exclusive lender refuses as code 2.
     let p_lender: |acc|::PlacedCheckResult = |acc|::check_placed_accessor(1u64, true, false, true, false, true, true, true, false, 1u64, true);
@@ -135,7 +131,6 @@ public machine test_placed_stable_accessor_checks()
 public machine test_resident_contents_sorted_claims_meet_and_expose()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap
-    terminates?
 {
     mutable contents: |rc|::ResidentContents;
     |rc|::rc_reset(@mutable contents);
@@ -238,7 +233,6 @@ public machine test_resident_contents_sorted_claims_meet_and_expose()
 public machine test_decomposition_residences_backing_and_stable_accessors()
     satisfies PlainAffineRegionsAndAccessTests::run
     crashes? Trap
-    terminates?
 {
     // Decomposition: plain -> sorted qualified fields -> whole-root escalation.
     mutable decomposition: |residence_decomposition|::DecompositionState;

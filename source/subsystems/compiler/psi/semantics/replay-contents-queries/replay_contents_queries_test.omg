@@ -4,8 +4,7 @@ use target_replacement_policy.omg as trp;
 
 public trait PsiSemanticsReplayContentsQueriesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
@@ -25,7 +24,6 @@ machine assert_true(
 public machine test_fixed_range_subslice_collapsing()
     satisfies PsiSemanticsReplayContentsQueriesTests::run
     crashes? Trap
-    terminates?
 {
     let z: |ra|::RawPathSeg = |ra|::seg_field(0u64);
 
@@ -82,7 +80,6 @@ public machine test_fixed_range_subslice_collapsing()
 public machine test_address_hidden_and_access_view_tail()
     satisfies PsiSemanticsReplayContentsQueriesTests::run
     crashes? Trap
-    terminates?
 {
     let steps_all_inline: [bool; 8] = [true, true, true, true, false, false, false, false];
     let steps_ref_at_2: [bool; 8] = [true, true, false, true, false, false, false, false];
@@ -107,7 +104,6 @@ public machine test_address_hidden_and_access_view_tail()
 public machine test_replacement_strength_and_read_dispatch()
     satisfies PsiSemanticsReplayContentsQueriesTests::run
     crashes? Trap
-    terminates?
 {
     let s_live: |trp|::PayloadTargetMeta = |trp|::storage_target(false);
     let s_frozen: |trp|::PayloadTargetMeta = |trp|::storage_target(true);
@@ -201,7 +197,6 @@ public machine test_replacement_strength_and_read_dispatch()
 public machine test_flat_payload_target_set_and_replacement_map()
     satisfies PsiSemanticsReplayContentsQueriesTests::run
     crashes? Trap
-    terminates?
 {
     let s10: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(10u64);
     let s20: |fptr|::PayloadTargetKey = |fptr|::live_storage_key(20u64);

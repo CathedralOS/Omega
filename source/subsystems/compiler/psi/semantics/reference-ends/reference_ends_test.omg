@@ -2,15 +2,13 @@ use reference_ends.omg as re;
 
 public trait ReferenceEndsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_block_graph_cycles_and_dead_tail_cutoff()
     satisfies ReferenceEndsTests::run
     crashes? Trap
-    terminates?
 {
     // Dense 1..=3 with cycle 1 -> 2 -> 1 and exit 2 -> 3 (at non-zero ordinal -> block 3 unsafe).
     let ids: [u64; 3] = [1u64, 2u64, 3u64];
@@ -88,7 +85,6 @@ public machine test_block_graph_cycles_and_dead_tail_cutoff()
 public machine test_live_dep_propagation_and_kahn_ordering()
     satisfies ReferenceEndsTests::run
     crashes? Trap
-    terminates?
 {
     // Live dependency chain: child 2 -> parent 1 -> parent 0.
     let chain_deps: [|re|::DepPair; 2] = [

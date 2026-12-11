@@ -2,8 +2,7 @@ use private_parameters.omg as pp;
 
 public trait PrivateParametersTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(

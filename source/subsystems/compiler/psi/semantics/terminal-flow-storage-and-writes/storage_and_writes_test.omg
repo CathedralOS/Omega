@@ -2,15 +2,13 @@ use storage_and_writes.omg as saw;
 
 public trait StorageAndWritesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     match cond {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_consumption_and_storage_use_classification()
     satisfies StorageAndWritesTests::run
     crashes? Trap
-    terminates?
 {
     let pairs: [|saw|::CallArgParamPair; 3] = [
         // Owned unrestricted WITHOUT ref -> not consumed
@@ -104,7 +101,6 @@ public machine test_consumption_and_storage_use_classification()
 public machine test_payload_queries_and_invalidations()
     satisfies StorageAndWritesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|saw|::classify_payload_query_shape(|saw|::PayloadQueryInput {
         has_runtime_index: true,
