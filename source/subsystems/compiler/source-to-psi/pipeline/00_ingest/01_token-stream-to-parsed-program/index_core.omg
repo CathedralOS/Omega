@@ -3868,7 +3868,15 @@ public machine inherit_dom_access_one(
         requires bit >= 4, bit < 64, pb >= 4, pb < 64
         terminates?
     {
-        prog.access_policies.has_policy[bit] = 1;
+        // Visibility flows to refinements. Only a declared policy introduces
+        // a separate set of issuance routes for the child.
+        match prog.access_policies.has_policy[bit] == 0 {
+            true -> {
+                prog.access_policies.has_policy[bit] = 3;
+            },
+            _ -> {
+            }
+        };
         match prog.access_policies.reader_restricted[bit] == 0 && prog.access_policies.reader_restricted[pb] != 0 {
             true -> {
                 prog.access_policies.reader_restricted[bit] = 1;
