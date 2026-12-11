@@ -1,0 +1,127 @@
+use callable_values_terminal.omg as cvt;
+
+public trait CallableValuesTerminalTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_implementations_and_boundary_reach()
+    satisfies CallableValuesTerminalTests::run
+    crashes? Trap
+    terminates?
+{
+    let ok_impls: [|cvt|::ImplBindingSpec; 2] = [
+        |cvt|::ImplBindingSpec { boundary_present: true, machine_present: true },
+        |cvt|::ImplBindingSpec { boundary_present: true, machine_present: true }
+    ];
+    let bad_impls: [|cvt|::ImplBindingSpec; 1] = [|cvt|::ImplBindingSpec { boundary_present: true, machine_present: false }];
+    assert_true(|cvt|::validate_declared_implementations(@ok_impls[..]) == |cvt|::ERR_OK);
+    assert_true(|cvt|::validate_declared_implementations(@bad_impls[..]) == |cvt|::ERR_ABSENT_BINDING);
+
+    let invocs_ok: [|cvt|::ReachedInvocationSpec; 3] = [
+        |cvt|::ReachedInvocationSpec {
+            has_boundary: true,
+            boundary_id: 20u64,
+            boundary_declared: true,
+            target_kind: |cvt|::REACH_OPAQUE,
+            ceiling_contract_present: true,
+            ceiling_has_invocations: false
+        },
+        |cvt|::ReachedInvocationSpec {
+            has_boundary: true,
+            boundary_id: 10u64,
+            boundary_declared: true,
+            target_kind: |cvt|::REACH_CALLABLE,
+            ceiling_contract_present: true,
+            ceiling_has_invocations: false
+        },
+        |cvt|::ReachedInvocationSpec {
+            has_boundary: true,
+            boundary_id: 20u64,
+            boundary_declared: true,
+            target_kind: |cvt|::REACH_MACHINE,
+            ceiling_contract_present: true,
+            ceiling_has_invocations: false
+        }
+    ];
+    mutable out_b: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let r_ok: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocs_ok[..], @mutable out_b[..]);
+    assert_true(r_ok.status == |cvt|::ERR_OK && r_ok.boundary_count == 2u64);
+    assert_true(out_b[0u64] == 10u64 && out_b[1u64] == 20u64);
+
+    let invocs_opaque_no_b: [|cvt|::ReachedInvocationSpec; 1] = [|cvt|::ReachedInvocationSpec { has_boundary: false, boundary_id: 0u64, boundary_declared: false, target_kind: |cvt|::REACH_OPAQUE, ceiling_contract_present: true, ceiling_has_invocations: false }];
+    let r_err: |cvt|::BoundaryReachResult = |cvt|::collect_reached_boundary_calls(@invocs_opaque_no_b[..], @mutable out_b[..]);
+    assert_true(r_err.status == |cvt|::ERR_OPAQUE_NO_BOUNDARY);
+}
+
+public machine test_definitions_reads_cleanup_and_flow_lookup()
+    satisfies CallableValuesTerminalTests::run
+    crashes? Trap
+    terminates?
+{
+    assert_true(|cvt|::classify_invocation_op(|cvt|::OP_CALL) == |cvt|::TARGET_MACHINE);
+    assert_true(|cvt|::classify_invocation_op(|cvt|::OP_CALL_MACHINE) == |cvt|::TARGET_VALUE);
+    assert_true(|cvt|::classify_invocation_op(|cvt|::OP_BOUNDARY_CALL) == |cvt|::TARGET_OPAQUE);
+    assert_true(|cvt|::classify_invocation_op(|cvt|::OP_OTHER) == |cvt|::TARGET_NONE);
+
+    assert_true(|cvt|::classify_scalar_definition(|cvt|::OP_SELECT_MACHINE, false, false, false, false) == |cvt|::DEF_CONSTRUCTED);
+    assert_true(|cvt|::classify_scalar_definition(|cvt|::OP_PRIMITIVE_SCALAR_READ, true, false, false, false) == |cvt|::DEF_OPENED_STORED);
+    assert_true(|cvt|::classify_scalar_definition(|cvt|::OP_ELEMENT_VIEW_READ, false, true, false, false) == |cvt|::DEF_STORED_ELEM_VIEW);
+    assert_true(|cvt|::classify_scalar_definition(|cvt|::OP_BOUNDARY_CALL, false, false, false, false) == |cvt|::DEF_OPAQUE);
+    assert_true(|cvt|::classify_scalar_definition(|cvt|::OP_OTHER, false, false, false, true) == |cvt|::DEF_STORED);
+
+    let reads: [|cvt|::StoredReadRow; 3] = [
+        |cvt|::StoredReadRow { value_id: 1u64, location_id: 100u64 },
+        |cvt|::StoredReadRow { value_id: 2u64, location_id: 200u64 },
+        |cvt|::StoredReadRow { value_id: 2u64, location_id: 201u64 }
+    ];
+    let u1: |cvt|::LookupResult = |cvt|::resolve_unique_stored_read(@reads[..], 1u64);
+    let u2: |cvt|::LookupResult = |cvt|::resolve_unique_stored_read(@reads[..], 2u64);
+    assert_true(u1.found && u1.value == 100u64);
+    assert_true(!u2.found);
+
+    assert_true(|cvt|::validate_owned_cleanup_match(|cvt|::CleanupMatchSpec {
+        retained_callee_matches: true,
+        retained_scalar_empty: true,
+        arg_count_matches: true,
+        all_args_match: true,
+        actual_count: 1u64,
+        actual_type_matches: true,
+        actual_access: |cvt|::ACCESS_OWNED
+    }) == |cvt|::ERR_OK);
+    assert_true(|cvt|::validate_owned_cleanup_match(|cvt|::CleanupMatchSpec {
+        retained_callee_matches: true,
+        retained_scalar_empty: true,
+        arg_count_matches: true,
+        all_args_match: true,
+        actual_count: 1u64,
+        actual_type_matches: true,
+        actual_access: |cvt|::ACCESS_BORROW
+    }) == |cvt|::ERR_CLEANUP_MISMATCH);
+
+    let flows: [|cvt|::FlowPositionEntry; 3] = [
+        |cvt|::FlowPositionEntry { machine_id: 2u64, flow_pos: 0u64 },
+        |cvt|::FlowPositionEntry { machine_id: 5u64, flow_pos: 1u64 },
+        |cvt|::FlowPositionEntry { machine_id: 5u64, flow_pos: 2u64 }
+    ];
+    let f_hit: |cvt|::LookupResult = |cvt|::lookup_flow_position(@flows[..], 5u64);
+    let f_miss: |cvt|::LookupResult = |cvt|::lookup_flow_position(@flows[..], 4u64);
+    assert_true(f_hit.found && f_hit.value == 1u64);
+    assert_true(!f_miss.found);
+}
