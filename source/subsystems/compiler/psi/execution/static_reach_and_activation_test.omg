@@ -1,0 +1,138 @@
+use static_reach_and_activation.omg as sra;
+
+public trait StaticReachAndActivationTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine require_true(
+    ok: bool
+)
+    crashes? Trap
+    ensures ok
+{
+    match ok {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_static_reach_terms_and_absorption()
+    satisfies StaticReachAndActivationTests::run
+    crashes? Trap
+{
+    mutable s1: |sra|::SortedU64Set16 = |sra|::sorted_set_empty();
+    require_true(|sra|::sorted_set_insert(@mutable s1, 30u64));
+    require_true(|sra|::sorted_set_insert(@mutable s1, 10u64));
+    require_true(!|sra|::sorted_set_insert(@mutable s1, 10u64));
+
+    mutable s2: |sra|::SortedU64Set16 = |sra|::sorted_set_empty();
+    require_true(|sra|::sorted_set_insert(@mutable s2, 20u64));
+    require_true(|sra|::sorted_set_insert(@mutable s2, 30u64));
+
+    let merged: |sra|::SortedU64Set16 = |sra|::sorted_set_union(s1, s2);
+    require_true(merged.len == 3u32);
+    require_true(merged.items[0u64] == 10u64 && merged.items[1u64] == 20u64 && merged.items[2u64] == 30u64);
+
+    // Operational terms: `concrete == true` absorbs all callback parameter projections!
+    let op_cond: |sra|::StaticOperationalTerm = |sra|::StaticOperationalTerm { concrete: false, parameters: s1 };
+    let op_abs: |sra|::StaticOperationalTerm = |sra|::StaticOperationalTerm { concrete: true, parameters: s2 };
+    let op_joined: |sra|::StaticOperationalTerm = |sra|::static_operational_term_union(op_cond, op_abs);
+    require_true(op_joined.concrete && op_joined.parameters.len == 0u32);
+
+    let op_cond2: |sra|::StaticOperationalTerm = |sra|::StaticOperationalTerm { concrete: false, parameters: s2 };
+    let op_both_cond: |sra|::StaticOperationalTerm = |sra|::static_operational_term_union(op_cond, op_cond2);
+    require_true(!op_both_cond.concrete && op_both_cond.parameters.len == 3u32);
+
+    let p1: |sra|::StaticReachParameter = |sra|::StaticReachParameter { owner: 1u64, parameter: 0u32, requirement: 5u64 };
+    let p2: |sra|::StaticReachParameter = |sra|::StaticReachParameter { owner: 1u64, parameter: 1u32, requirement: 2u64 };
+    require_true(|sra|::static_reach_param_cmp(p1, p2) < 0i8);
+    require_true(|sra|::static_reach_param_cmp(p1, p1) == 0i8);
+}
+
+public machine test_dynamic_origin_and_task_activation()
+    satisfies StaticReachAndActivationTests::run
+    crashes? Trap
+{
+    let o_param: |sra|::TerminalDynamicReferenceOrigin = |sra|::TerminalDynamicReferenceOrigin {
+        kind: |sra|::ORIGIN_PARAMETER,
+        argument_index: 2u32,
+        carrier_type: 0u64
+    };
+    let o_inv: |sra|::TerminalDynamicReferenceOrigin = |sra|::TerminalDynamicReferenceOrigin {
+        kind: |sra|::ORIGIN_INVOCATION,
+        argument_index: 0u32,
+        carrier_type: 99u64
+    };
+    require_true(|sra|::dynamic_origin_cmp(o_param, o_inv) < 0i8);
+
+    let decls_ok: |sra|::ExecutionDeclarationsHeader = |sra|::ExecutionDeclarationsHeader {
+        callable_count: 4u32,
+        package_count: 1u32,
+        unoptimized_behavior_count: 0u32,
+        declaration_contract_count: 2u32,
+        suspension_call_plan_count: 3u32,
+        suspension_call_site_count: 3u32,
+        suspension_call_plans_len: 3u32,
+        task_activation_demand_count: 1u32
+    };
+    require_true(|sra|::execution_declarations_consistent(decls_ok));
+
+    let entry: |sra|::TerminalPreparedActivationEntry = |sra|::TerminalPreparedActivationEntry {
+        preparation: 77u64,
+        entry_machine: 12u64,
+        storage: |sra|::STORAGE_SPLIT
+    };
+    let desc_ok: |sra|::BoundaryPrepareDescriptor = |sra|::BoundaryPrepareDescriptor {
+        boundary_id: 77u64,
+        has_declaration: true,
+        execution_kind: |sra|::BOUNDARY_EXEC_OWNED_ACTIVATION_PREPARE,
+        arg_count: 4u32,
+        arg0_kind: |sra|::ARG_KIND_TYPE,
+        arg1_kind: |sra|::ARG_KIND_TYPE,
+        arg2_kind: |sra|::ARG_KIND_MACHINE,
+        arg2_machine: 12u64,
+        arg3_kind: |sra|::ARG_KIND_CONST,
+        arg3_storage_valid: true,
+        arg3_storage: |sra|::STORAGE_SPLIT
+    };
+    require_true(|sra|::prepared_activation_selected_body_ok(entry, desc_ok));
+
+    // Wrong storage mode or wrong entry machine rejected!
+    mutable desc_bad: |sra|::BoundaryPrepareDescriptor = desc_ok;
+    desc_bad.arg3_storage = |sra|::STORAGE_FIXED;
+    require_true(!|sra|::prepared_activation_selected_body_ok(entry, desc_bad));
+
+    desc_bad.arg3_storage = |sra|::STORAGE_SPLIT;
+    desc_bad.arg2_machine = 13u64;
+    require_true(!|sra|::prepared_activation_selected_body_ok(entry, desc_bad));
+
+    let rt_sel: |sra|::TerminalTaskRuntimeSelection = |sra|::TerminalTaskRuntimeSelection {
+        operation: |sra|::START_OP_TRY_START,
+        requirement_callable_identity: 1u32,
+        requirement_owner_path: 2u32,
+        has_owner_package: true,
+        requirement_in_scope: true,
+        authored_requirement_identity: 3u32,
+        storage: |sra|::STORAGE_FIXED
+    };
+    let origin_caller: |sra|::TerminalActivationOrigin = |sra|::TerminalActivationOrigin {
+        kind: |sra|::ACTIVATION_CALLER,
+        task_runtime: rt_sel,
+        caller: entry
+    };
+    let demand: |sra|::TerminalTaskActivationDemandHeader = |sra|::TerminalTaskActivationDemandHeader {
+        origin: origin_caller,
+        report_fingerprint: 1u64,
+        machine_callable_identity: 2u32,
+        entry: 3u32,
+        may_suspend: true,
+        may_block: false,
+        cancellation_required: false,
+        root_frame: 0u64
+    };
+    require_true(|sra|::task_activation_demand_storage(demand) == |sra|::STORAGE_SPLIT);
+}

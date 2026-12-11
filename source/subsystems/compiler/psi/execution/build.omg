@@ -1,5 +1,6 @@
 use psi_execution_test.omg as test;
 use execution_runtime_test.omg as rtest;
+use static_reach_and_activation_test.omg as sratest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -7,4 +8,5 @@ machine build(
     builder.product = BuildProduct::Package { name: "psi_execution" };
     _ = builder.tests.group::<|test|::PsiExecutionTests::run, |test|::with_bufs>();
     _ = builder.tests.group::<|rtest|::PsiExecutionRuntimeTests::run>();
+    _ = builder.tests.group::<|sratest|::StaticReachAndActivationTests::run>();
 }
