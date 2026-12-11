@@ -27,12 +27,8 @@ pub(crate) fn validate(
     if !remainder.is_empty() || !address.is_multiple_of(4) {
         return Err(fail());
     }
-    let words = chunks
-        .iter()
-        .map(|bytes| u32::from_le_bytes(*bytes))
-        .collect::<Vec<_>>();
     let mut reader = Reader {
-        words: &words,
+        words: ReaderWords::Chunks(chunks),
         position: 0,
         address,
         target,
@@ -44,8 +40,7 @@ pub(crate) fn validate(
     reader.address(10, stack_top)?;
     reader.exact(0x9100_015f)?;
     let mut next = allocation;
-    let mut originals = Vec::new();
-    let mut headers = Vec::new();
+    let mut residences = Vec::with_capacity(recipes.len());
     for recipe in recipes {
         let alignment = recipe.alignment();
         if !alignment.is_power_of_two() {
@@ -61,8 +56,7 @@ pub(crate) fn validate(
         next = header
             .checked_add(recipe.observation_header().len() as u64)
             .ok_or_else(fail)?;
-        originals.push(original);
-        headers.push(header);
+        residences.push((original, header));
         reader.initialize(original, recipe.contents())?;
     }
     for ordinal in 0..recipes.len() {
@@ -70,10 +64,10 @@ pub(crate) fn validate(
             return Err(fail());
         }
         let selected = recipe_index_for_runtime_position(recipes, ordinal).ok_or_else(fail)?;
-        reader.address(ordinal as u32, originals[selected])?;
+        reader.address(ordinal as u32, residences[selected].0)?;
     }
     reader.call(selected_entry)?;
-    for ((recipe, original), header) in recipes.iter().zip(originals).zip(headers) {
+    for (recipe, &(original, header)) in recipes.iter().zip(&residences) {
         let metadata = recipe.observation_header();
         reader.initialize(header, &metadata)?;
         for (source, count) in [
@@ -117,7 +111,7 @@ pub(crate) fn validate(
             reader.exact(word)?; // ELF entry completes through exit_group(94).
         }
     }
-    if reader.position != words.len() {
+    if reader.position != chunks.len() {
         return Err(fail());
     }
     Ok(())
@@ -172,11 +166,7 @@ fn validate_windows_arm64_rows(
     if !remainder.is_empty() || !address.is_multiple_of(4) {
         return Err(fail());
     }
-    let words = chunks
-        .iter()
-        .map(|bytes| u32::from_le_bytes(*bytes))
-        .collect::<Vec<_>>();
-    let failed_word = words.len().checked_sub(7).ok_or_else(fail)?;
+    let failed_word = chunks.len().checked_sub(7).ok_or_else(fail)?;
     let failure_address = address
         .checked_add((failed_word as u64).checked_mul(4).ok_or_else(fail)?)
         .ok_or_else(fail)?;
@@ -184,7 +174,7 @@ fn validate_windows_arm64_rows(
         super::expected_addresses(output.final_image_layout.bss_address, partitions, &fail)?;
     let imports = super::windows_receiver_import_addresses(target, output, &fail)?;
     let mut reader = Reader {
-        words: &words,
+        words: ReaderWords::Chunks(chunks),
         position: 0,
         address,
         target,
@@ -234,8 +224,7 @@ fn validate_windows_arm64_rows(
     reader.address(10, stack_top)?;
     reader.exact(0x9100_015f)?;
     let mut end = receiver;
-    let mut originals = Vec::new();
-    let mut headers = Vec::new();
+    let mut residences = Vec::with_capacity(recipes.len());
     for recipe in recipes {
         let alignment = recipe.alignment;
         if !alignment.is_power_of_two() {
@@ -251,8 +240,7 @@ fn validate_windows_arm64_rows(
         end = header
             .checked_add(recipe.observation_header.len() as u64)
             .ok_or_else(fail)?;
-        originals.push(original);
-        headers.push(header);
+        residences.push((original, header));
         reader.initialize(original, recipe.contents)?;
     }
     if end
@@ -272,14 +260,14 @@ fn validate_windows_arm64_rows(
             .iter()
             .position(|recipe| recipe.runtime_position as usize == ordinal)
             .ok_or_else(fail)?;
-        reader.address(ordinal as u32, originals[selected])?;
+        reader.address(ordinal as u32, residences[selected].0)?;
     }
     reader.call(selected_entry)?;
     // Restore the loader stack with a 64-byte Win32 observer frame.
     reader.address(9, saved)?;
     reader.exact(0xf940_012a)?;
     reader.exact(0xd101_015f)?;
-    for ((recipe, original), header) in recipes.iter().zip(originals).zip(headers) {
+    for (recipe, &(original, header)) in recipes.iter().zip(&residences) {
         let metadata = &recipe.observation_header;
         reader.initialize(header, metadata)?;
         for (source, count) in [(header, metadata.len()), (original, recipe.contents.len())] {
@@ -315,25 +303,34 @@ fn validate_windows_arm64_rows(
     for word in [0xf940_012a, 0x9100_015f, 0xa8c1_7bfd, 0xd65f_03c0] {
         reader.exact(word)?;
     }
-    if reader.position != words.len() {
+    if reader.position != chunks.len() {
         return Err(fail());
     }
     Ok(())
 }
 
+enum ReaderWords<'a> {
+    Chunks(&'a [[u8; 4]]),
+    #[cfg(test)]
+    Words(&'a [u32]),
+}
+
 struct Reader<'a> {
-    words: &'a [u32],
+    words: ReaderWords<'a>,
     position: usize,
     address: u64,
     target: target::NativeTarget,
 }
 impl Reader<'_> {
     fn take(&mut self) -> Result<u32, Diagnostic> {
-        let word = self
-            .words
-            .get(self.position)
-            .copied()
-            .ok_or_else(|| invalid(self.target))?;
+        let word = match self.words {
+            ReaderWords::Chunks(chunks) => {
+                chunks.get(self.position).copied().map(u32::from_le_bytes)
+            }
+            #[cfg(test)]
+            ReaderWords::Words(words) => words.get(self.position).copied(),
+        }
+        .ok_or_else(|| invalid(self.target))?;
         self.position += 1;
         Ok(word)
     }

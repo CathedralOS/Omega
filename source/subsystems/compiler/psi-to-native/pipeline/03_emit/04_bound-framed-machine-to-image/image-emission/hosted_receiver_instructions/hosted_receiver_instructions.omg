@@ -1,0 +1,317 @@
+// Hosted receiver instruction address, branch, immediate, and residence verifiers.
+// 1:1 port of image-emission/src/entries/hosted_receiver/instructions/{instructions,aarch64,windows_x86_64}.rs.
+
+public const MAX_U64: u64 = 0xffffffffffffffffu64;
+
+public data HostedEntryPartitions [copy] {
+    saved_continuation_offset: u64;
+    stack_offset: u64;
+    stack_byte_count: u64;
+    allocation_offset: u64;
+    end_offset: u64;
+}
+
+public data ExpectedAddressesResult [copy] {
+    ok: bool;
+    saved_continuation: u64;
+    stack_top: u64;
+    receiver_allocation: u64;
+}
+
+public data U64Result [copy] {
+    ok: bool;
+    value: u64;
+}
+
+public data RecipeExtent [copy] {
+    alignment: u64;
+    contents_len: u64;
+    observation_header_len: u64;
+}
+
+public data RecipeResidence [copy] {
+    original: u64;
+    header: u64;
+}
+
+data U32Result [copy] {
+    ok: bool;
+    value: u32;
+}
+
+machine checked_add_u64(
+    a: u64,
+    b: u64
+) -> U64Result {
+    match b <= MAX_U64 - a {
+        true -> U64Result { ok: true, value: a + b },
+        false -> U64Result { ok: false, value: 0u64 }
+    }
+}
+
+machine u32_at(
+    bytes: @[u8],
+    offset: u64
+) -> U32Result {
+    match offset <= MAX_U64 - 4u64 {
+        false -> U32Result { ok: false, value: 0u32 },
+        true ->
+            match offset + 4u64 <= bytes.length {
+                false -> U32Result { ok: false, value: 0u32 },
+                true -> {
+                    let b0: u32 = bytes[offset] as u32;
+                    let b1: u32 = bytes[offset + 1u64] as u32;
+                    let b2: u32 = bytes[offset + 2u64] as u32;
+                    let b3: u32 = bytes[offset + 3u64] as u32;
+                    U32Result {
+                        ok: true,
+                        value: b0 | (b1 << 8u32) | (b2 << 16u32) | (b3 << 24u32)
+                    }
+                }
+            }
+    }
+}
+
+public machine expected_addresses(
+    bss_address: u64,
+    partitions: HostedEntryPartitions
+) -> ExpectedAddressesResult {
+    let cont: U64Result = checked_add_u64(bss_address, partitions.saved_continuation_offset);
+    let stack_base: U64Result = checked_add_u64(bss_address, partitions.stack_offset);
+    let alloc: U64Result = checked_add_u64(bss_address, partitions.allocation_offset);
+    match !cont.ok || !stack_base.ok || !alloc.ok {
+        true -> ExpectedAddressesResult {
+                ok: false,
+                saved_continuation: 0u64,
+                stack_top: 0u64,
+                receiver_allocation: 0u64
+            },
+        false -> {
+            let stack_top: U64Result = checked_add_u64(stack_base.value, partitions.stack_byte_count);
+            match !stack_top.ok {
+                true -> ExpectedAddressesResult {
+                        ok: false,
+                        saved_continuation: 0u64,
+                        stack_top: 0u64,
+                        receiver_allocation: 0u64
+                    },
+                false -> ExpectedAddressesResult {
+                        ok: true,
+                        saved_continuation: cont.value,
+                        stack_top: stack_top.value,
+                        receiver_allocation: alloc.value
+                    }
+            }
+        }
+    }
+}
+
+public machine rip_relative(
+    bytes: @[u8],
+    address: u64,
+    field: u64
+) -> U64Result {
+    let field_addr: U64Result = checked_add_u64(address, field);
+    let disp_res: U32Result = u32_at(bytes, field);
+    match !field_addr.ok || !disp_res.ok {
+        true -> U64Result { ok: false, value: 0u64 },
+        false -> {
+            let rip: U64Result = checked_add_u64(field_addr.value, 4u64);
+            match !rip.ok {
+                true -> U64Result { ok: false, value: 0u64 },
+                false ->
+                    match (disp_res.value & 0x80000000u32) == 0u32 {
+                        true -> checked_add_u64(rip.value, disp_res.value as u64),
+                        false -> {
+                            let mag: u64 = 0x100000000u64 - (disp_res.value as u64);
+                            match rip.value >= mag {
+                                false -> U64Result { ok: false, value: 0u64 },
+                                true -> U64Result { ok: true, value: rip.value - mag }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine verify_aarch64_adrp_add(
+    pc: u64,
+    page_word: u32,
+    add_word: u32,
+    register: u32,
+    expected: u64
+) -> bool {
+    match register >= 32u32 {
+        true -> false,
+        false ->
+            match (page_word & 0x9f00001fu32) != (0x90000000u32 | register) || (add_word & 0xffc003ffu32) != (0x91000000u32 | (register << 5u32) | register) {
+                true -> false,
+                false -> {
+                    let imm21: u32 = ((((page_word >> 5u32) & 0x7ffffu32) << 2u32) | ((page_word >> 29u32) & 3u32)) & 0x1fffffu32;
+                    let page_base: u64 = pc & (MAX_U64 ^ 0xfffu64);
+                    let add_off: u64 = ((add_word >> 10u32) & 0xfffu32) as u64;
+                    let page_target: U64Result = match (imm21 & 0x100000u32) == 0u32 {
+                        true -> {
+                            let delta: u64 = (imm21 as u64) * 4096u64;
+                            checked_add_u64(page_base, delta)
+                        },
+                        false -> {
+                            let mag_pages: u64 = 0x200000u64 - (imm21 as u64);
+                            let mag_bytes: u64 = mag_pages * 4096u64;
+                            match page_base >= mag_bytes {
+                                false -> U64Result { ok: false, value: 0u64 },
+                                true -> U64Result { ok: true, value: page_base - mag_bytes }
+                            }
+                        }
+                    };
+                    match !page_target.ok {
+                        true -> false,
+                        false -> {
+                            let final_addr: U64Result = checked_add_u64(page_target.value, add_off);
+                            final_addr.ok && final_addr.value == expected
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine verify_aarch64_count_movz_movk(
+    low_word: u32,
+    high_word: u32,
+    register: u32,
+    expected: u64
+) -> bool {
+    match register >= 32u32 {
+        true -> false,
+        false ->
+            match (low_word & 0xffe0001fu32) != (0xd2800000u32 | register) || (high_word & 0xffe0001fu32) != (0xf2a00000u32 | register) {
+                true -> false,
+                false -> {
+                    let lo16: u64 = ((low_word >> 5u32) & 0xffffu32) as u64;
+                    let hi16: u64 = ((high_word >> 5u32) & 0xffffu32) as u64;
+                    (lo16 | (hi16 << 16u64)) == expected
+                }
+            }
+    }
+}
+
+public machine verify_aarch64_cond_branch(
+    word: u32,
+    condition: u32,
+    distance_magnitude_words: u32,
+    is_negative: bool
+) -> bool {
+    match condition >= 16u32 {
+        true -> false,
+        false ->
+            match (word & 0xff00001fu32) != (0x54000000u32 | condition) {
+                true -> false,
+                false -> {
+                    let imm19: u32 = (word >> 5u32) & 0x7ffffu32;
+                    match is_negative {
+                        false -> (imm19 & 0x40000u32) == 0u32 && imm19 == distance_magnitude_words,
+                        true -> (imm19 & 0x40000u32) != 0u32 && (0x80000u32 - imm19) == distance_magnitude_words
+                    }
+                }
+            }
+    }
+}
+
+public machine verify_aarch64_branch26(
+    pc: u64,
+    word: u32,
+    is_call: bool,
+    expected: u64
+) -> bool {
+    let expected_op: u32 = match is_call {
+        true -> 0x94000000u32,
+        false -> 0x14000000u32
+    };
+    match (word & 0xfc000000u32) != expected_op {
+        true -> false,
+        false -> {
+            let imm26: u32 = word & 0x03ffffffu32;
+            match (imm26 & 0x02000000u32) == 0u32 {
+                true -> {
+                    let disp: u64 = (imm26 as u64) * 4u64;
+                    let target: U64Result = checked_add_u64(pc, disp);
+                    target.ok && target.value == expected
+                },
+                false -> {
+                    let mag_words: u64 = 0x04000000u64 - (imm26 as u64);
+                    let mag_bytes: u64 = mag_words * 4u64;
+                    match pc >= mag_bytes {
+                        false -> false,
+                        true -> (pc - mag_bytes) == expected
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine place_residences_loop(
+    recipes: @[RecipeExtent],
+    index: u64,
+    cursor: u64,
+    out_residences: @mutable [RecipeResidence]
+) -> U64Result
+    requires index <= recipes.length
+    requires recipes.length <= out_residences.length
+    terminates by recipes.length - index
+{
+    match index >= recipes.length {
+        true -> U64Result { ok: true, value: cursor },
+        false -> {
+            let recipe: RecipeExtent = recipes[index];
+            let align: u64 = recipe.alignment;
+            match align == 0u64 {
+                true -> U64Result { ok: false, value: 0u64 },
+                false -> {
+                    let mask: u64 = align - 1u64;
+                    match (align & mask) != 0u64 {
+                        true -> U64Result { ok: false, value: 0u64 },
+                        false ->
+                            match mask <= MAX_U64 - cursor {
+                                false -> U64Result { ok: false, value: 0u64 },
+                                true -> {
+                                    let original: u64 = (cursor + mask) & (MAX_U64 ^ mask);
+                                    let header_res: U64Result = checked_add_u64(original, recipe.contents_len);
+                                    match !header_res.ok {
+                                        true -> U64Result { ok: false, value: 0u64 },
+                                        false -> {
+                                            let next_res: U64Result = checked_add_u64(header_res.value, recipe.observation_header_len);
+                                            match !next_res.ok {
+                                                true -> U64Result { ok: false, value: 0u64 },
+                                                false -> {
+                                                    out_residences[index] = RecipeResidence { original: original, header: header_res.value };
+                                                    place_residences_loop(recipes, index + 1u64, next_res.value, out_residences)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine place_recipe_residences(
+    receiver_address: u64,
+    expected_end_address: u64,
+    recipes: @[RecipeExtent],
+    out_residences: @mutable [RecipeResidence]
+) -> bool {
+    match out_residences.length < recipes.length {
+        true -> false,
+        false -> {
+            let end_res: U64Result = place_residences_loop(recipes, 0u64, receiver_address, out_residences);
+            end_res.ok && end_res.value == expected_end_address
+        }
+    }
+}
