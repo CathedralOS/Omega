@@ -1,0 +1,548 @@
+use content_projections.omg as cp;
+use naturals.omg as nat;
+
+public trait Stage05ContentProjectionsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine valid_header_input(
+) -> |cp|::ProjectionHeaderInput {
+    |cp|::ProjectionHeaderInput {
+        machine_present: true,
+        machine_is_entered: true,
+        served: true,
+        attached_domain_symbol: 10u64,
+        domain_symbol: 10u64,
+        domain_semantic_id: 99u64,
+        domain_same_package: true,
+        domain_type_param_count: 0u64,
+        domain_index_arg_count: 0u64,
+        domain_projection_count: 1u64,
+        domain_unique_projection_matches: true,
+        conformance_count: 1u64,
+        first_conformance: |cp|::ConformanceEdge {
+            trait_vocab: |cp|::VOCAB_CONTENT,
+            requirement_is_project: true,
+            requirement_matches_resolved: true,
+            has_resolved_trait: true,
+            has_alias: false,
+            has_via: false,
+            has_external_binding: false,
+            trait_lifetime_arg_count: 0u64,
+            applied_substitution_count: 2u64
+        },
+        subject_param_count: 1u64,
+        subject_is_shared_ref: true,
+        subject_is_const: false,
+        subject_is_mutable: false,
+        subject_is_erased: false,
+        owner_identity_valid: true,
+        owner_identity: 500u64,
+        referee_identity_valid: true,
+        referee_identity: 500u64,
+        domain_target_identity_valid: true,
+        domain_target_identity: 500u64,
+        algebra_identity_valid: true,
+        algebra_identity: 700u64,
+        return_identity_valid: true,
+        return_identity: 700u64,
+        carrier_is_generic_lifetime_data: false,
+        carrier_data_matches_base: false,
+        carrier_data_type_param_count: 0u64,
+        carrier_data_lifetime_count: 0u64,
+        machine_lifetime_count: 0u64,
+        owner_lifetime_arg_count: 0u64,
+        algebra_is_generic: true,
+        algebra_base_vocab: |cp|::VOCAB_INTERVAL_SET,
+        algebra_type_arg_count: 1u64,
+        algebra_lifetime_arg_count: 0u64,
+        algebra_param_identity_valid: true,
+        algebra_param_identity: 701u64
+    }
+}
+
+machine valid_body_input(
+) -> |cp|::ProjectionBodyInput {
+    |cp|::ProjectionBodyInput {
+        has_termination_premises: false,
+        has_ranking_witness: false,
+        supply_is_checked_body: true,
+        purpose_is_runtime: true,
+        structural_type_equations_pending: false,
+        admitted_same_stack_bytes: 0u64,
+        body_is_present: true,
+        body_is_complete: true,
+        type_param_count: 0u64,
+        conformance_bound_count: 0u64,
+        declared_type_equation_count: 0u64,
+        asm_target_is_any: true,
+        owned_data_count: 0u64,
+        invoke_count: 0u64,
+        machine_contract_count: 0u64,
+        state_contract_count: 0u64,
+        suspends: false,
+        blocks: false,
+        has_spelling: false,
+        has_lexical_region_origin: false,
+        service_reach_is_installation_bound: false,
+        service_reach_nonempty: false,
+        has_returned_expr: true,
+        returned_expr_valid: true,
+        returned_is_struct_literal: true,
+        zero_omitted_fields: false,
+        has_case_symbol_or_name: false,
+        has_application_type: true,
+        application_type_identity_valid: true,
+        application_type_identity: 700u64,
+        constructor_definition_exists: true,
+        subject_param_count: 1u64
+    }
+}
+
+public machine test_projection_header_and_contract_projection_classification()
+    satisfies Stage05ContentProjectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable empty_lts: [u64; 1];
+    let base: |cp|::ProjectionHeaderInput = valid_header_input();
+
+    // Valid closed IntervalSet header and matching contract projection.
+    let ok_hdr: |cp|::ProjectionHeaderResult = |cp|::check_contract_projection(base, @empty_lts[..], @empty_lts[..], 700u64);
+    assert_true(ok_hdr.status == |cp|::CP_OK);
+    assert_true(ok_hdr.algebra_kind == |cp|::ALGEBRA_INTERVAL_SET);
+    assert_true(ok_hdr.algebra_param_identity == 701u64);
+    assert_true(ok_hdr.domain_semantic_id == 99u64);
+
+    // Mixing distinct algebra applications is a user Violation.
+    let mix: |cp|::ProjectionHeaderResult = |cp|::check_contract_projection(base, @empty_lts[..], @empty_lts[..], 888u64);
+    assert_true(mix.status == |cp|::CP_ERR_VIOLATION);
+
+    // Non-machine, non-owner, and orphan machine classifications match Rust unit tests.
+    mutable mut_non_machine: |cp|::ProjectionHeaderInput = base;
+    mut_non_machine.machine_is_entered = false;
+    assert_true(|cp|::check_contract_projection(mut_non_machine, @empty_lts[..], @empty_lts[..], 700u64).status == |cp|::CP_ERR_VIOLATION);
+
+    mutable mut_orphan: |cp|::ProjectionHeaderInput = base;
+    mut_orphan.machine_present = false;
+    assert_true(|cp|::check_contract_projection(mut_orphan, @empty_lts[..], @empty_lts[..], 700u64).status == |cp|::CP_ERR_FOREIGN_IDENTITY);
+
+    mutable mut_not_owner: |cp|::ProjectionHeaderInput = base;
+    mut_not_owner.domain_unique_projection_matches = false;
+    assert_true(|cp|::check_contract_projection(mut_not_owner, @empty_lts[..], @empty_lts[..], 700u64).status == |cp|::CP_ERR_VIOLATION);
+
+    // Open domain -> Unsupported; 0 conformances -> ForeignIdentity; 2 conformances -> Unsupported.
+    mutable mut_open: |cp|::ProjectionHeaderInput = base;
+    mut_open.domain_type_param_count = 1u64;
+    assert_true(|cp|::check_projection_header(mut_open, @empty_lts[..], @empty_lts[..]).status == |cp|::CP_ERR_UNSUPPORTED);
+
+    mutable mut_no_edge: |cp|::ProjectionHeaderInput = base;
+    mut_no_edge.conformance_count = 0u64;
+    assert_true(|cp|::check_projection_header(mut_no_edge, @empty_lts[..], @empty_lts[..]).status == |cp|::CP_ERR_FOREIGN_IDENTITY);
+
+    mutable mut_two_edges: |cp|::ProjectionHeaderInput = base;
+    mut_two_edges.conformance_count = 2u64;
+    assert_true(|cp|::check_projection_header(mut_two_edges, @empty_lts[..], @empty_lts[..]).status == |cp|::CP_ERR_UNSUPPORTED);
+
+    // Lifetime-parameterized record carrier accepts distinct bound lifetimes and refuses duplicates.
+    mutable mach_lts: [u64; 2];
+    mach_lts[0u64] = 11u64;
+    mach_lts[1u64] = 22u64;
+    mutable good_owner_lts: [u64; 2];
+    good_owner_lts[0u64] = 11u64;
+    good_owner_lts[1u64] = 22u64;
+    mutable dup_owner_lts: [u64; 2];
+    dup_owner_lts[0u64] = 11u64;
+    dup_owner_lts[1u64] = 11u64;
+
+    mutable lt_carrier: |cp|::ProjectionHeaderInput = base;
+    lt_carrier.carrier_is_generic_lifetime_data = true;
+    lt_carrier.carrier_data_matches_base = true;
+    lt_carrier.carrier_data_type_param_count = 0u64;
+    lt_carrier.carrier_data_lifetime_count = 2u64;
+    lt_carrier.machine_lifetime_count = 2u64;
+    lt_carrier.owner_lifetime_arg_count = 2u64;
+    assert_true(|cp|::check_projection_header(lt_carrier, @mach_lts[..], @good_owner_lts[..]).status == |cp|::CP_OK);
+    assert_true(|cp|::check_projection_header(lt_carrier, @mach_lts[..], @dup_owner_lts[..]).status == |cp|::CP_ERR_VIOLATION);
+}
+
+public machine test_closed_projection_body_admission_and_interval_collapse()
+    satisfies Stage05ContentProjectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    let qty_hdr: |cp|::ProjectionHeaderResult = |cp|::ProjectionHeaderResult {
+        status: |cp|::CP_OK,
+        algebra_kind: |cp|::ALGEBRA_COUNTED_QUANTITY,
+        algebra_param_identity: 702u64,
+        algebra_result_identity: 700u64,
+        domain_symbol: 10u64,
+        domain_semantic_id: 99u64
+    };
+    let iv_hdr: |cp|::ProjectionHeaderResult = |cp|::ProjectionHeaderResult {
+        status: |cp|::CP_OK,
+        algebra_kind: |cp|::ALGEBRA_INTERVAL_SET,
+        algebra_param_identity: 701u64,
+        algebra_result_identity: 700u64,
+        domain_symbol: 10u64,
+        domain_semantic_id: 99u64
+    };
+    let body: |cp|::ProjectionBodyInput = valid_body_input();
+
+    // CountedQuantity with exact `magnitude` field succeeds.
+    mutable qty_fields: [|cp|::BodyFieldEntry; 1];
+    qty_fields[0u64] = |cp|::BodyFieldEntry {
+        written_name: |cp|::FIELD_NAME_MAGNITUDE,
+        declared_name: |cp|::FIELD_NAME_MAGNITUDE,
+        field_resolved: true,
+        expr_id: 41u64
+    };
+    let qty_res: |cp|::ProjectionBodyResult = |cp|::check_closed_projection_body(qty_hdr, body, @qty_fields[..]);
+    assert_true(qty_res.status == |cp|::CP_OK);
+    assert_true(qty_res.first_expr_id == 41u64);
+
+    // Termination premises or ranking witness refuse as Violation.
+    mutable prem_body: |cp|::ProjectionBodyInput = body;
+    prem_body.has_termination_premises = true;
+    assert_true(|cp|::check_closed_projection_body(qty_hdr, prem_body, @qty_fields[..]).status == |cp|::CP_ERR_VIOLATION);
+
+    mutable susp_body: |cp|::ProjectionBodyInput = body;
+    susp_body.suspends = true;
+    assert_true(|cp|::check_closed_projection_body(qty_hdr, susp_body, @qty_fields[..]).status == |cp|::CP_ERR_VIOLATION);
+
+    // IntervalSet: equal endpoints collapse to empty interval; distinct endpoints retain both.
+    mutable iv_same: [|cp|::BodyFieldEntry; 2];
+    iv_same[0u64] = |cp|::BodyFieldEntry {
+        written_name: |cp|::FIELD_NAME_START,
+        declared_name: |cp|::FIELD_NAME_START,
+        field_resolved: true,
+        expr_id: 50u64
+    };
+    iv_same[1u64] = |cp|::BodyFieldEntry {
+        written_name: |cp|::FIELD_NAME_END,
+        declared_name: |cp|::FIELD_NAME_END,
+        field_resolved: true,
+        expr_id: 50u64
+    };
+    let same_res: |cp|::ProjectionBodyResult = |cp|::check_closed_projection_body(iv_hdr, body, @iv_same[..]);
+    assert_true(same_res.status == |cp|::CP_OK);
+    assert_true(same_res.interval_is_empty);
+
+    mutable iv_diff: [|cp|::BodyFieldEntry; 2];
+    iv_diff[0u64] = |cp|::BodyFieldEntry {
+        written_name: |cp|::FIELD_NAME_END,
+        declared_name: |cp|::FIELD_NAME_END,
+        field_resolved: true,
+        expr_id: 62u64
+    };
+    iv_diff[1u64] = |cp|::BodyFieldEntry {
+        written_name: |cp|::FIELD_NAME_START,
+        declared_name: |cp|::FIELD_NAME_START,
+        field_resolved: true,
+        expr_id: 61u64
+    };
+    let diff_res: |cp|::ProjectionBodyResult = |cp|::check_closed_projection_body(iv_hdr, body, @iv_diff[..]);
+    assert_true(diff_res.status == |cp|::CP_OK);
+    assert_true(!diff_res.interval_is_empty);
+    assert_true(diff_res.first_expr_id == 61u64);
+    assert_true(diff_res.second_expr_id == 62u64);
+
+    // Duplicate `start` field refuses as ForeignIdentity.
+    mutable iv_dup: [|cp|::BodyFieldEntry; 2];
+    iv_dup[0u64] = iv_same[0u64];
+    iv_dup[1u64] = iv_same[0u64];
+    assert_true(|cp|::check_closed_projection_body(iv_hdr, body, @iv_dup[..]).status == |cp|::CP_ERR_FOREIGN_IDENTITY);
+}
+
+public machine test_content_natural_peano_and_cast_embed_validation()
+    satisfies Stage05ContentProjectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable exprs: [|nat|::NatExprNode; 12];
+    // 0: Nat::Zero
+    exprs[0u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_NAME_ZERO,
+        a: 0u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 1: Nat::Succ { pred: 0 }
+    exprs[1u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_STRUCT_SUCC,
+        a: 0u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 2: Nat::Succ { pred: 1 }
+    exprs[2u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_STRUCT_SUCC,
+        a: 1u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 3: Name(self) with subject_symbol = 77
+    exprs[3u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_NAME_SUBJECT,
+        a: 77u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 4: Member(self.count)
+    exprs[4u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_MEMBER,
+        a: 3u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 5: embed(self.count)
+    exprs[5u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_CALL_EMBED,
+        a: 4u64,
+        b: 1u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 6: Integer(1)
+    exprs[6u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_INTEGER,
+        a: 1u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 7: Binary(embed(self.count), 1)
+    exprs[7u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_BINARY,
+        a: 5u64,
+        b: 6u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 8: Cast(Nat, value=7)
+    exprs[8u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_CAST_NAT,
+        a: 7u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 9: Non-Nat name -> Unsupported
+    exprs[9u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_NAME_NON_NAT,
+        a: 0u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 10: Arbitrary helper call -> Violation
+    exprs[10u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_CALL_OTHER,
+        a: 0u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+    // 11: Boolean literal -> Unsupported
+    exprs[11u64] = |nat|::NatExprNode {
+        kind: |nat|::EXPR_OTHER,
+        a: 0u64,
+        b: 0u64,
+        flag: false,
+        extra_flag: false
+    };
+
+    let good_cast: |nat|::CastHeaderFlags = |nat|::CastHeaderFlags {
+        is_value_cast: true,
+        is_exact_domain: true,
+        target_is_nat: true,
+        result_is_nat: true,
+        has_semantic_domain: false,
+        value_expr: 7u64
+    };
+
+    // Peano Zero and Succ(Succ(Zero)).
+    let r0: |nat|::ContentNaturalResult = |nat|::lower_content_natural(@exprs[..], good_cast, 77u64, 0u64);
+    assert_true(r0.status == |cp|::CP_OK);
+    assert_true(r0.kind == |nat|::NAT_KIND_LITERAL);
+    assert_true(r0.succ_depth == 0u64);
+
+    let r2: |nat|::ContentNaturalResult = |nat|::lower_content_natural(@exprs[..], good_cast, 77u64, 2u64);
+    assert_true(r2.status == |cp|::CP_OK);
+    assert_true(r2.kind == |nat|::NAT_KIND_SUCCESSOR);
+    assert_true(r2.succ_depth == 2u64);
+
+    // Exact Cast(embed(self.count) + 1) succeeds.
+    let rc: |nat|::ContentNaturalResult = |nat|::lower_content_natural(@exprs[..], good_cast, 77u64, 8u64);
+    assert_true(rc.status == |cp|::CP_OK);
+    assert_true(rc.kind == |nat|::NAT_KIND_EMBED_FIELD);
+
+    // Non-Nat name and Boolean literal refuse as Unsupported.
+    assert_true(|nat|::lower_content_natural(@exprs[..], good_cast, 77u64, 9u64).status == |cp|::CP_ERR_UNSUPPORTED);
+    assert_true(|nat|::lower_content_natural(@exprs[..], good_cast, 77u64, 11u64).status == |cp|::CP_ERR_UNSUPPORTED);
+
+    // Arbitrary helper call inside cast refuses as Violation; boolean inside cast refuses as Unsupported.
+    mutable helper_cast: |nat|::CastHeaderFlags = good_cast;
+    helper_cast.value_expr = 10u64;
+    assert_true(|nat|::lower_content_natural(@exprs[..], helper_cast, 77u64, 8u64).status == |cp|::CP_ERR_VIOLATION);
+
+    mutable bool_cast: |nat|::CastHeaderFlags = good_cast;
+    bool_cast.value_expr = 11u64;
+    assert_true(|nat|::lower_content_natural(@exprs[..], bool_cast, 77u64, 8u64).status == |cp|::CP_ERR_UNSUPPORTED);
+}
+
+public machine test_nonnegative_content_term_lowering_and_refusals()
+    satisfies Stage05ContentProjectionsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable carrier_fields: [|nat|::CarrierFieldRow; 2];
+    // Record 1 field 1 -> nested Record 2 ("inner")
+    carrier_fields[0u64] = |nat|::CarrierFieldRow {
+        record_id: 1u64,
+        field_id: 1u64,
+        field_identity: 101u64,
+        is_scalar: false,
+        next_record_or_carrier: 2u64
+    };
+    // Record 2 field 2 -> scalar u64 ("count")
+    carrier_fields[1u64] = |nat|::CarrierFieldRow {
+        record_id: 2u64,
+        field_id: 2u64,
+        field_identity: 202u64,
+        is_scalar: true,
+        next_record_or_carrier: |nat|::INT_CARRIER_U64
+    };
+
+    mutable steps: [|nat|::PathStep; 3];
+    steps[0u64] = |nat|::PathStep { seg_kind: |nat|::SEG_FIELD, field_id: 1u64 };
+    steps[1u64] = |nat|::PathStep { seg_kind: |nat|::SEG_FIELD, field_id: 2u64 };
+    steps[2u64] = |nat|::PathStep { seg_kind: |nat|::SEG_REFERENT, field_id: 0u64 };
+
+    // Valid post-order term: Add(Embed(self.inner.count), Literal(5)).
+    mutable ok_terms: [|nat|::MathTermNode; 3];
+    ok_terms[0u64] = |nat|::MathTermNode {
+        kind: |nat|::MATH_EMBED_FIELD,
+        a: 0u64,
+        b: 0u64,
+        negative: false,
+        root_place: 1u64,
+        int_carrier: |nat|::INT_CARRIER_U64,
+        path_start: 0u64,
+        path_len: 2u64
+    };
+    ok_terms[1u64] = |nat|::MathTermNode {
+        kind: |nat|::MATH_LITERAL,
+        a: 5u64,
+        b: 0u64,
+        negative: false,
+        root_place: 0u64,
+        int_carrier: 0u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    ok_terms[2u64] = |nat|::MathTermNode {
+        kind: |nat|::MATH_ADD,
+        a: 0u64,
+        b: 1u64,
+        negative: false,
+        root_place: 0u64,
+        int_carrier: 0u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    let ok_res: |nat|::NonnegTermResult = |nat|::lower_nonnegative_content_term(@ok_terms[..], 3u64, @steps[..], @carrier_fields[..], 1u64, 1u64);
+    assert_true(ok_res.status == |cp|::CP_OK);
+    assert_true(ok_res.kind == |nat|::NAT_KIND_ADD);
+    assert_true(ok_res.magnitude_or_field_hash == (101u64 ^ 202u64 ^ 5u64));
+
+    // Negative literal -> Violation.
+    mutable neg_lit: [|nat|::MathTermNode; 1];
+    neg_lit[0u64] = |nat|::MathTermNode {
+        kind: |nat|::MATH_LITERAL,
+        a: 3u64,
+        b: 0u64,
+        negative: true,
+        root_place: 0u64,
+        int_carrier: 0u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    assert_true(|nat|::lower_nonnegative_content_term(@neg_lit[..], 1u64, @steps[..], @carrier_fields[..], 1u64, 1u64).status == |cp|::CP_ERR_VIOLATION);
+
+    // Signed i64 embed -> Violation.
+    mutable signed_embed: [|nat|::MathTermNode; 1];
+    signed_embed[0u64] = |nat|::MathTermNode {
+        kind: |nat|::MATH_EMBED_FIELD,
+        a: 0u64,
+        b: 0u64,
+        negative: false,
+        root_place: 1u64,
+        int_carrier: |nat|::INT_CARRIER_I64,
+        path_start: 0u64,
+        path_len: 2u64
+    };
+    assert_true(|nat|::lower_nonnegative_content_term(@signed_embed[..], 1u64, @steps[..], @carrier_fields[..], 1u64, 1u64).status == |cp|::CP_ERR_VIOLATION);
+
+    // Non-Field Referent segment -> Unsupported; indexed StructuralRead -> Unsupported; Subtract -> Unsupported.
+    mutable deref_embed: [|nat|::MathTermNode; 1];
+    deref_embed[0u64] = |nat|::MathTermNode {
+        kind: |nat|::MATH_EMBED_FIELD,
+        a: 0u64,
+        b: 0u64,
+        negative: false,
+        root_place: 1u64,
+        int_carrier: |nat|::INT_CARRIER_U64,
+        path_start: 2u64,
+        path_len: 1u64
+    };
+    assert_true(|nat|::lower_nonnegative_content_term(@deref_embed[..], 1u64, @steps[..], @carrier_fields[..], 1u64, 1u64).status == |cp|::CP_ERR_UNSUPPORTED);
+
+    mutable indexed_read: [|nat|::MathTermNode; 1];
+    indexed_read[0u64] = |nat|::MathTermNode {
+        kind: |nat|::MATH_EMBED_STRUCTURAL_READ,
+        a: 0u64,
+        b: 0u64,
+        negative: true,
+        root_place: 1u64,
+        int_carrier: |nat|::INT_CARRIER_U64,
+        path_start: 0u64,
+        path_len: 1u64
+    };
+    assert_true(|nat|::lower_nonnegative_content_term(@indexed_read[..], 1u64, @steps[..], @carrier_fields[..], 1u64, 1u64).status == |cp|::CP_ERR_UNSUPPORTED);
+
+    mutable sub_term: [|nat|::MathTermNode; 1];
+    sub_term[0u64] = |nat|::MathTermNode {
+        kind: |nat|::MATH_SUBTRACT,
+        a: 0u64,
+        b: 0u64,
+        negative: false,
+        root_place: 0u64,
+        int_carrier: 0u64,
+        path_start: 0u64,
+        path_len: 0u64
+    };
+    assert_true(|nat|::lower_nonnegative_content_term(@sub_term[..], 1u64, @steps[..], @carrier_fields[..], 1u64, 1u64).status == |cp|::CP_ERR_UNSUPPORTED);
+}
