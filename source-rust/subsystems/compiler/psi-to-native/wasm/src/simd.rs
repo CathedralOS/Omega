@@ -649,7 +649,8 @@ pub fn emit_packed_integer_unary(
                 ]);
             }
         }
-        PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
+        PackedIntegerUnaryOperation::LoadLeI32x8
+        | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
         | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => {
             for off in [0u64, 16u64] {
                 out.extend([

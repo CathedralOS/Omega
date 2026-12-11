@@ -710,7 +710,7 @@ mod tests {
                 .ordinal(),
             )
             .unwrap();
-        let owner = declarations.handles().last().unwrap();
+        let owner = declarations.handles().next_back().unwrap();
         let parameter = symbols
             .insert_children(
                 owner,

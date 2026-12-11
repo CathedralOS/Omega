@@ -311,6 +311,7 @@ field!(
             bytes.u8(71);
             bytes.u8(*count);
         }
+        semantic_vocabulary::PackedIntegerUnaryOperation::LoadLeI32x8 => bytes.u8(75),
         semantic_vocabulary::PackedIntegerUnaryOperation::BitcastI32x8ToU8x32 => bytes.u8(72),
         semantic_vocabulary::PackedIntegerUnaryOperation::ShiftLeftI16x16 { count } => {
             bytes.u8(73);

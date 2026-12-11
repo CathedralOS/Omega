@@ -231,6 +231,7 @@ pub enum PackedIntegerUnaryOperation {
     BitcastI32x8ToU8x32,
     ShiftLeftI16x16 { count: u8 },
     BitcastI16x16ToU8x32,
+    LoadLeI32x8,
 }
 
 /// Ternary packed integer operations taking three fixed-array inputs and returning a fixed array.

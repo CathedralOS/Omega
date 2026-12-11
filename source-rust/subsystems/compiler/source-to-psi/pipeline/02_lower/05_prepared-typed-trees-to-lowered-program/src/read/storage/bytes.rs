@@ -1715,7 +1715,10 @@ mod tests {
                 .ordinal(),
             )
             .expect("u8 builtin exists");
-        let domain_symbol = children.handles().last().expect("domain symbol exists");
+        let domain_symbol = children
+            .handles()
+            .next_back()
+            .expect("domain symbol exists");
         let mut typed = TypedTrees {
             symbols: symbols.finish(),
             ..Default::default()

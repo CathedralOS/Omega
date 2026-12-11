@@ -246,7 +246,8 @@ public const PACKED_INT_UNARY_SHIFT_RIGHT_LOGICAL_I32X8: u8 = 71u8;
 public const PACKED_INT_UNARY_BITCAST_I32X8_TO_U8X32: u8 = 72u8;
 public const PACKED_INT_UNARY_SHIFT_LEFT_I16X16: u8 = 73u8;
 public const PACKED_INT_UNARY_BITCAST_I16X16_TO_U8X32: u8 = 74u8;
-public const PACKED_INT_UNARY_MAX_TAG: u8 = 74u8;
+public const PACKED_INT_UNARY_LOAD_LE_I32X8: u8 = 75u8;
+public const PACKED_INT_UNARY_MAX_TAG: u8 = 75u8;
 
 // PackedIntegerTernaryOperation canonical wire tags (0..=8).
 public const PACKED_INT_TERNARY_TABLE_LOOKUP_2_U8X16: u8 = 0u8;

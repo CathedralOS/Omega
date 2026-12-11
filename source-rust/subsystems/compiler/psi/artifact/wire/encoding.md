@@ -1326,6 +1326,8 @@ addition requires both operands and the result to share an integer carrier.
 | 157 | StoreStructuralField (streaming discardable replacement) | destination place id + structural path + field id + structural argument |
 | 158 | BorrowAt (bounded slice) | base address value id (u64) + element count value id (u64); affine shared or mutable slice result specifies element type and access |
 
+PackedIntegerUnary selector 75 reads 32 unsigned bytes as eight consecutive little-endian signed 32-bit integers. It has no immediate operand.
+
 Tag 142 selects wrapping 16-bit addition (0), wrapping 16-bit subtraction
 (1), a two-input shuffle (2), wrapping 16-byte unsigned addition (3),
 signed 16-bit minimum (4), signed 16-bit greater-than mask (5), bitwise

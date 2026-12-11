@@ -519,6 +519,7 @@ impl TerminalExecution<'_> {
                     | Un::BitcastI16x16ToU8x32
                     | Un::ShiftRightArithmeticI32x8 { .. }
                     | Un::ShiftRightLogicalI32x8 { .. }
+                    | Un::LoadLeI32x8
                     | Un::BitcastI32x8ToU8x32
                     | Un::WidenU8x16ToI16x16
                     | Un::WidenI16x8ToI32x8
@@ -1176,6 +1177,23 @@ impl TerminalExecution<'_> {
                         value: IntegerValue::Signed(i128::from(
                             ((raw as i32 as u32) >> count) as i32,
                         )),
+                    })
+                    .collect()
+            }
+            LoadLeI32x8 => {
+                let bytes: [u64; 32] = self.packed_input_u64_lanes(source, input_check)?;
+                bytes
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|word| TerminalScalarValue::Integer {
+                        scalar_type: result_int,
+                        value: IntegerValue::Signed(i128::from(i32::from_le_bytes([
+                            word[0] as u8,
+                            word[1] as u8,
+                            word[2] as u8,
+                            word[3] as u8,
+                        ]))),
                     })
                     .collect()
             }

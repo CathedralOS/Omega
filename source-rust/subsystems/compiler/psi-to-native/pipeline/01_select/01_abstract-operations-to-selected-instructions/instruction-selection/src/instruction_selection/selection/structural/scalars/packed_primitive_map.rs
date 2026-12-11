@@ -331,6 +331,7 @@ pub(super) fn packed_instruction_primitive(
                 PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. } => {
                     P::ShiftRightLogicalI32x8
                 }
+                PackedIntegerUnaryOperation::LoadLeI32x8 => P::LoadLeI32x8,
                 PackedIntegerUnaryOperation::BitcastI32x8ToU8x32 => P::BitcastI32x8ToU8x32,
                 PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. } => P::ShiftLeftI16x16,
                 PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => P::BitcastI16x16ToU8x32,
@@ -1317,6 +1318,7 @@ pub(super) fn packed_consumer_admits_vector(
                 | PackedIntegerUnaryOperation::LowHalfU8x32
                 | PackedIntegerUnaryOperation::HighHalfU8x32
                 | PackedIntegerUnaryOperation::ShiftRightLogicalI32x8 { .. }
+                | PackedIntegerUnaryOperation::LoadLeI32x8
                 | PackedIntegerUnaryOperation::BitcastI32x8ToU8x32
                 | PackedIntegerUnaryOperation::ShiftLeftI16x16 { .. }
                 | PackedIntegerUnaryOperation::BitcastI16x16ToU8x32 => return false,

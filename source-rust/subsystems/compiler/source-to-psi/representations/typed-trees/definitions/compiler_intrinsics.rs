@@ -1357,6 +1357,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::UnpackHighBytesInLanesU8x32
             | PackedIntegerPrimitive::UnpackLowWordsInLanesU8x32
             | PackedIntegerPrimitive::UnpackHighWordsInLanesU8x32
+            | PackedIntegerPrimitive::LoadLeI32x8
             | PackedIntegerPrimitive::AlignRightBytesU8x32 => (u8_atom, 32),
             _ => (i16_atom, 8),
         };
@@ -1559,6 +1560,7 @@ fn packed_integer_header(
             | PackedIntegerPrimitive::BitOrI32x8
             | PackedIntegerPrimitive::ShiftRightLogicalI32x8
             | PackedIntegerPrimitive::PermuteVarI32x8
+            | PackedIntegerPrimitive::LoadLeI32x8
             | PackedIntegerPrimitive::ConvertF32x8ToI32x8Saturating => (i32_atom, 8),
             PackedIntegerPrimitive::WrappingAddI32x4
             | PackedIntegerPrimitive::WrappingMulI32x4

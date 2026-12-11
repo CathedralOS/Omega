@@ -282,7 +282,7 @@ mod tests {
                 .into_iter()
                 .chain([(SymbolKind::BuiltinType, SymbolNameRef::Static("u"))]),
         );
-        let u_family = children.handles().last().unwrap();
+        let u_family = children.handles().next_back().unwrap();
         let mut typed = TypedTrees {
             symbols: builder.finish(),
             ..Default::default()
