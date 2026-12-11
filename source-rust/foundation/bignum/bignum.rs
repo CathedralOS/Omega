@@ -212,8 +212,9 @@ impl BigInt {
         if word_shift >= self.magnitude.len() {
             return Self::from_i64(if self.negative { -1 } else { 0 });
         }
-        let discarded = self.magnitude[..word_shift].iter().any(|word| *word != 0)
-            || (bit_shift != 0 && self.magnitude[word_shift] & ((1u64 << bit_shift) - 1) != 0);
+        let discarded = self.negative
+            && (self.magnitude[..word_shift].iter().any(|word| *word != 0)
+                || (bit_shift != 0 && self.magnitude[word_shift] & ((1u64 << bit_shift) - 1) != 0));
         let magnitude = if bit_shift == 0 {
             self.magnitude[word_shift..].to_vec()
         } else {
@@ -845,12 +846,13 @@ impl BigRational {
                 }
             };
         }
-        let numerator = self
-            .numerator
-            .mul(&other.denominator)
-            .add(&other.numerator.mul(&self.denominator));
-        Self::new(numerator, self.denominator.mul(&other.denominator))
-            .expect("rational denominators are nonzero")
+        Self::add_or_sub_different_denominators(
+            &self.numerator,
+            &self.denominator,
+            &other.numerator,
+            &other.denominator,
+            false,
+        )
     }
 
     pub fn sub(&self, other: &Self) -> Self {
@@ -897,12 +899,72 @@ impl BigRational {
                 }
             };
         }
-        let numerator = self
-            .numerator
-            .mul(&other.denominator)
-            .sub(&other.numerator.mul(&self.denominator));
-        Self::new(numerator, self.denominator.mul(&other.denominator))
-            .expect("rational denominators are nonzero")
+        Self::add_or_sub_different_denominators(
+            &self.numerator,
+            &self.denominator,
+            &other.numerator,
+            &other.denominator,
+            true,
+        )
+    }
+
+    /// Knuth TAOCP Vol. 2 §4.5.1 reduced rational addition/subtraction:
+    /// factors `g = gcd(d1, d2)` before cross-multiplying so coprime denominators
+    /// skip any post-reduction GCD and shared factors reduce against `g` instead of `d1 * d2`.
+    fn add_or_sub_different_denominators(
+        left_num: &BigInt,
+        left_den: &BigInt,
+        right_num: &BigInt,
+        right_den: &BigInt,
+        subtract: bool,
+    ) -> Self {
+        let g = left_den.gcd(right_den);
+        if g.is_one() {
+            let left_term = left_num.mul(right_den);
+            let right_term = right_num.mul(left_den);
+            let numerator = if subtract {
+                left_term.sub(&right_term)
+            } else {
+                left_term.add(&right_term)
+            };
+            return if numerator.is_zero() {
+                Self::zero()
+            } else {
+                Self {
+                    numerator,
+                    denominator: left_den.mul(right_den),
+                    negative_zero: false,
+                }
+            };
+        }
+        let left_den_reduced = left_den.div_rem(&g).expect("gcd is nonzero").0;
+        let right_den_reduced = right_den.div_rem(&g).expect("gcd is nonzero").0;
+        let left_term = left_num.mul(&right_den_reduced);
+        let right_term = right_num.mul(&left_den_reduced);
+        let combined_num = if subtract {
+            left_term.sub(&right_term)
+        } else {
+            left_term.add(&right_term)
+        };
+        if combined_num.is_zero() {
+            return Self::zero();
+        }
+        let g2 = combined_num.gcd(&g);
+        if g2.is_one() {
+            Self {
+                numerator: combined_num,
+                denominator: left_den_reduced.mul(right_den),
+                negative_zero: false,
+            }
+        } else {
+            let numerator = combined_num.div_rem(&g2).expect("gcd is nonzero").0;
+            let right_den_final = right_den.div_rem(&g2).expect("gcd is nonzero").0;
+            Self {
+                numerator,
+                denominator: left_den_reduced.mul(&right_den_final),
+                negative_zero: false,
+            }
+        }
     }
 
     pub fn mul(&self, other: &Self) -> Self {
@@ -954,6 +1016,12 @@ impl BigRational {
     pub fn cmp_value(&self, other: &Self) -> Ordering {
         if self.denominator == other.denominator {
             return self.numerator.cmp(&other.numerator);
+        }
+        if self.numerator.is_zero() {
+            return BigInt::zero().cmp(&other.numerator);
+        }
+        if other.numerator.is_zero() {
+            return self.numerator.cmp(&BigInt::zero());
         }
         match (self.numerator.is_negative(), other.numerator.is_negative()) {
             (true, false) => Ordering::Less,

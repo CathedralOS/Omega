@@ -111,8 +111,8 @@ public machine bi_shr_bits(
             _ -> {
             }
         };
-        let discarded: bool = has_low_words(a, ws, 0) || has_low_bits(a, ws, bs);
-        match a.neg != 0 && discarded {
+        let discarded: bool = a.neg != 0 && (has_low_words(a, ws, 0) || has_low_bits(a, ws, bs));
+        match discarded {
             true -> |bn|::bi_sub(signed, |bn|::bi_one()),
             _ -> signed
         }
@@ -174,6 +174,33 @@ public machine bi_bitwise(
     }
 
     machine run_bitwise(
+        a: |bn|::BigInt,
+        b: |bn|::BigInt,
+        op: u8
+    ) -> |bn|::BigInt {
+        // O(1) fast path for non-negative <= 1-limb operands (mirrors Rust `BigInt::bitwise`).
+        match a.neg == 0 && b.neg == 0 && (a.len as u64) <= 1 && (b.len as u64) <= 1 {
+            true -> {
+                let lw: u64 = match a.len == 1 {
+                    true -> a.limbs[0],
+                    _ -> 0u64
+                };
+                let rw: u64 = match b.len == 1 {
+                    true -> b.limbs[0],
+                    _ -> 0u64
+                };
+                let out_w: u64 = match op {
+                    0u8 -> lw & rw,
+                    1u8 -> lw | rw,
+                    _ -> lw ^ rw
+                };
+                |bn|::bi_from_u64(out_w)
+            },
+            _ -> run_bitwise_multi(a, b, op)
+        }
+    }
+
+    machine run_bitwise_multi(
         a: |bn|::BigInt,
         b: |bn|::BigInt,
         op: u8
