@@ -15,23 +15,30 @@ enum Source {
     Move(PlaceId),
 }
 
-fn writes(
+fn write_locations(
     machine: &TerminalMachine,
     at: DescriptorPosition,
     origins: &ProjectedOrigins,
-) -> Vec<(PlaceId, Source)> {
+) -> Vec<(DescriptorLocation, (DescriptorPosition, Source))> {
     let Some(op) = machine
         .block(&at.0)
         .and_then(|b| b.operations.get(at.1 as usize))
     else {
         return Vec::new();
     };
+    let entry = |destination: PlaceId, source: Source| {
+        machine
+            .structural_place_type(destination)
+            .map(|_| (DescriptorLocation::whole(destination), (at, source)))
+    };
     if let Some(result) = op.result.structural()
         && let Some(&(opening, producer)) =
             origins.get(&(machine.id, Projected::Owner(result.place)))
         && producer == op.id
     {
-        return vec![(result.place, Source::Opening(opening, producer))];
+        return entry(result.place, Source::Opening(opening, producer))
+            .into_iter()
+            .collect();
     }
     if let OperationKind::CallMachine {
         structural_arguments,
@@ -41,7 +48,7 @@ fn writes(
         return structural_arguments
             .iter()
             .filter(|arg| arg.access == StructuralAccess::MutableBorrow && arg.path.is_empty())
-            .map(|arg| (arg.place, Source::Move(arg.place)))
+            .filter_map(|arg| entry(arg.place, Source::Move(arg.place)))
             .collect();
     }
     let (destination, input) = match &op.kind {
@@ -76,7 +83,10 @@ fn writes(
         .zip(machine.structural_place_type(input.place))
         .is_some_and(|(dest_ty, input_ty)| dest_ty == input_ty);
     if same_type {
-        vec![(destination, Source::Move(input.place))]
+        vec![(
+            DescriptorLocation::whole(destination),
+            (at, Source::Move(input.place)),
+        )]
     } else {
         Vec::new()
     }
@@ -89,9 +99,9 @@ pub(super) fn origin(
     mut place: PlaceId,
     use_site: OperationId,
 ) -> Option<(u32, OperationId)> {
-    let graph = terminal_borrowed_storage_graph_from(module, [machine.id], &[]).ok()?;
-    let types = &module.types.structural_types;
-    let mut analysis = DescriptorAnalysis::with_reference_slots(types, &graph);
+    if origins.is_empty() {
+        return None;
+    }
     let mut cut = machine.blocks.iter().find_map(|block| {
         let index = block.operations.iter().position(|op| op.id == use_site)?;
         Some((block.id, u32::try_from(index).ok()?))
@@ -101,24 +111,20 @@ pub(super) fn origin(
             .structural_place_type(root)
             .map(|_| DescriptorLocation::whole(root))
     };
+    let mut current_location = location(place)?;
+    let graph = terminal_borrowed_storage_graph_from(module, [machine.id], &[]).ok()?;
+    let types = &module.types.structural_types;
+    let mut analysis = DescriptorAnalysis::with_reference_slots(types, &graph);
     let mut seen = Vec::new();
-    while !seen.contains(&(place, cut)) {
-        seen.push((place, cut));
+    loop {
         let sources = unchanged_stored_projection_sources_in(
             types,
             &graph,
             &mut analysis,
             machine.id,
             cut,
-            &location(place)?,
-            |at| {
-                writes(machine, at, origins)
-                    .into_iter()
-                    .filter_map(|(destination, source)| {
-                        Some((location(destination)?, (at, source)))
-                    })
-                    .collect()
-            },
+            &current_location,
+            |at| write_locations(machine, at, origins),
         )?;
         let &[(at, source)] = sources.as_slice() else {
             return None;
@@ -126,10 +132,14 @@ pub(super) fn origin(
         match source {
             Source::Opening(index, producer) => return Some((index, producer)),
             Source::Move(input) => {
+                if (input, at) == (place, cut) || seen.contains(&(input, at)) {
+                    return None;
+                }
+                seen.push((place, cut));
                 place = input;
                 cut = at;
+                current_location = location(place)?;
             }
         }
     }
-    None
 }
