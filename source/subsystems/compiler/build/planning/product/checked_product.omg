@@ -1,0 +1,503 @@
+// CheckedProduct target partitioning, unrequested-row settlement, and deployment queries.
+// Mirrors `source-rust/subsystems/compiler/build/planning/product/{checked,product}.rs` 1:1.
+
+use observations.omg as obs;
+
+public const CHECKED_OK: u8 = 0u8;
+public const CHECKED_ERR_INVALID_REQUESTED_SUBSET: u8 = 1u8;
+public const CHECKED_ERR_DEPLOYMENT_NOT_SELECTED: u8 = 2u8;
+public const CHECKED_ERR_DEPLOYMENT_FAILED: u8 = 3u8;
+public const CHECKED_ERR_UNREQUESTED_ROW_FAILED: u8 = 4u8;
+public const CHECKED_ERR_NO_CHECKED_PROGRAM: u8 = 5u8;
+public const CHECKED_ERR_CAPACITY_EXHAUSTED: u8 = 6u8;
+
+// Supported TargetProfile bitmask (`0..=10`: 11 profiles total).
+public const ALL_SUPPORTED_PROFILES_MASK: u16 = 2047u16;
+// 64-bit profiles: bits 0,1,2,3,4,5 (native hosted) and 9,10 (wasm64_*).
+public const PTR64_PROFILES_MASK: u16 = 1599u16;
+// 32-bit profiles: bits 6,7,8 (wasm32_wasi, wasm32_freestanding, wasm32_wasi_p2).
+public const PTR32_PROFILES_MASK: u16 = 448u16;
+
+public data TargetCheckPlan [copy] {
+    status: u8;
+    checked_mask: u16;
+    realization_targets_mask: u16;
+    checked_64_mask: u16;
+    checked_32_mask: u16;
+    partition_count: u8;
+    publishes_shared_psi: bool;
+}
+
+public data CheckedDeploymentRow [copy] {
+    target: u8;
+    ok: bool;
+    has_program: bool;
+    advisory_count: u64;
+    error_count: u64;
+    program_id: u64;
+}
+
+public data CheckedProductState [copy] {
+    source_advisory_count: u64;
+    unrequested_ok: bool;
+    unrequested_advisory_count: u64;
+    unrequested_error_count: u64;
+    has_published_psi: bool;
+    deployment_count: u64;
+}
+
+public data TargetQueryOutcome [copy] {
+    status: u8;
+    advisory_count: u64;
+    error_count: u64;
+}
+
+public data ProgramQueryOutcome [copy] {
+    status: u8;
+    program_id: u64;
+    error_count: u64;
+}
+
+public machine target_profile_bit(
+    profile: u8
+) -> u16 {
+    match profile < 11u8 {
+        true -> 1u16 << (profile as u16),
+        false -> 0u16
+    }
+}
+
+public machine target_pointer_size(
+    profile: u8
+) -> u8 {
+    match profile == |obs|::TARGET_PROFILE_WASM32_WASI || profile == |obs|::TARGET_PROFILE_WASM32_FREESTANDING || profile == |obs|::TARGET_PROFILE_WASM32_WASI_P2 {
+        true -> 4u8,
+        false ->
+            match profile < 11u8 {
+                true -> 8u8,
+                false -> 0u8
+            }
+    }
+}
+
+// Mirrors `product.rs:133-142`: shared libraries never adopt a default `main` entry.
+public machine uses_default_product_entry(
+    has_default_main: bool,
+    is_shared_library: bool
+) -> bool {
+    has_default_main && !is_shared_library
+}
+
+// Mirrors `product.rs:170-209`: union of all supported profiles referenced by
+// deployments, root bindings, non-test product selections, native bindings, and exports.
+public machine collect_bound_profiles_mask(
+    deployments_mask: u16,
+    root_binding_profiles_mask: u16,
+    selection_profiles_mask: u16,
+    native_binding_profiles_mask: u16,
+    native_export_profiles_mask: u16
+) -> u16 {
+    (deployments_mask | root_binding_profiles_mask | selection_profiles_mask | native_binding_profiles_mask | native_export_profiles_mask) & ALL_SUPPORTED_PROFILES_MASK
+}
+
+// Validates that `requested_mask` is a nonempty subset of `stage_deployments_mask`
+// (`checked.rs:167-178`).
+public machine validate_requested_deployments(
+    stage_deployments_mask: u16,
+    requested_mask: u16
+) -> u8 {
+    let clean_stage: u16 = stage_deployments_mask & ALL_SUPPORTED_PROFILES_MASK;
+    match requested_mask == 0u16 || (requested_mask & clean_stage) != requested_mask {
+        true -> CHECKED_ERR_INVALID_REQUESTED_SUBSET,
+        false -> CHECKED_OK
+    }
+}
+
+// Partitions checked targets into 64-bit and 32-bit pointer-size groups and computes
+// shared-Psi retention (`checked.rs:167-292`).
+public machine plan_checked_targets(
+    stage_deployments_mask: u16,
+    requested_mask: u16,
+    bound_entries_mask: u16,
+    physical_contract_mask: u16,
+    is_application_or_shared_lib: bool
+) -> TargetCheckPlan {
+    let valid: u8 = validate_requested_deployments(stage_deployments_mask, requested_mask);
+    match valid != CHECKED_OK {
+        true ->
+            TargetCheckPlan {
+                status: valid,
+                checked_mask: 0u16,
+                realization_targets_mask: 0u16,
+                checked_64_mask: 0u16,
+                checked_32_mask: 0u16,
+                partition_count: 0u8,
+                publishes_shared_psi: false
+            },
+        false -> {
+            let clean_bound: u16 = bound_entries_mask & ALL_SUPPORTED_PROFILES_MASK;
+            let clean_physical: u16 = physical_contract_mask & ALL_SUPPORTED_PROFILES_MASK;
+            let needs_check_mask: u16 = match is_application_or_shared_lib {
+                true -> ALL_SUPPORTED_PROFILES_MASK,
+                false -> clean_bound
+            };
+            let realization_mask: u16 = requested_mask & needs_check_mask;
+            let declared_mask: u16 = clean_bound & clean_physical;
+            let checked_mask: u16 = realization_mask | declared_mask;
+            let checked_64: u16 = checked_mask & PTR64_PROFILES_MASK;
+            let checked_32: u16 = checked_mask & PTR32_PROFILES_MASK;
+            let has_64: bool = checked_64 != 0u16;
+            let has_32: bool = checked_32 != 0u16;
+            let part_count: u8 = match has_64 && has_32 {
+                true -> 2u8,
+                false ->
+                    match has_64 || has_32 {
+                        true -> 1u8,
+                        false -> 0u8
+                    }
+            };
+            TargetCheckPlan {
+                status: CHECKED_OK,
+                checked_mask: checked_mask,
+                realization_targets_mask: realization_mask,
+                checked_64_mask: checked_64,
+                checked_32_mask: checked_32,
+                partition_count: part_count,
+                publishes_shared_psi: part_count == 1u8
+            }
+        }
+    }
+}
+
+// Returns the calling-targets mask for `partition_index` (`checked.rs:240-273`).
+public machine partition_calling_mask(
+    plan: TargetCheckPlan,
+    partition_index: u8
+) -> u16 {
+    match plan.partition_count == 2u8 {
+        true ->
+            match partition_index == 0u8 {
+                true -> plan.checked_64_mask,
+                false ->
+                    match partition_index == 1u8 {
+                        true -> plan.checked_32_mask,
+                        false -> 0u16
+                    }
+            },
+        false ->
+            match plan.partition_count == 1u8 && partition_index == 0u8 {
+                true -> plan.checked_mask,
+                false -> 0u16
+            }
+    }
+}
+
+// Returns the realization-targets mask for `partition_index` (`checked.rs:257-266`).
+public machine partition_realization_mask(
+    plan: TargetCheckPlan,
+    partition_index: u8
+) -> u16 {
+    plan.realization_targets_mask & partition_calling_mask(plan, partition_index)
+}
+
+// Mirrors `checked.rs:275-279`: only the final partition consumes retained typing by move.
+public machine partition_takes_retained_typing(
+    partition_index: u8,
+    partition_count: u8
+) -> bool {
+    partition_count > 0u8 && partition_index < partition_count && (partition_index + 1u8) == partition_count
+}
+
+public machine checked_product_init(
+    source_advisory_count: u64,
+    has_published_psi: bool
+) -> CheckedProductState {
+    CheckedProductState {
+        source_advisory_count: source_advisory_count,
+        unrequested_ok: true,
+        unrequested_advisory_count: 0u64,
+        unrequested_error_count: 0u64,
+        has_published_psi: has_published_psi,
+        deployment_count: 0u64
+    }
+}
+
+// Incorporates one checked target result into `CheckedProductState` (`checked.rs:332-360`).
+public machine checked_product_apply_row(
+    state: @mutable CheckedProductState,
+    rows: @mutable [CheckedDeploymentRow],
+    target: u8,
+    selected: bool,
+    ok: bool,
+    has_program: bool,
+    advisory_count: u64,
+    error_count: u64,
+    program_id: u64
+) -> u8 {
+    match selected {
+        true ->
+            match state.deployment_count < rows.length {
+                true -> {
+                    let row_index: u64 = state.deployment_count;
+                    rows[row_index] = CheckedDeploymentRow {
+                        target: target,
+                        ok: ok,
+                        has_program: ok && has_program,
+                        advisory_count: match ok {
+                            true -> advisory_count,
+                            false -> 0u64
+                        },
+                        error_count: match ok {
+                            true -> 0u64,
+                            false -> error_count
+                        },
+                        program_id: match ok && has_program {
+                            true -> program_id,
+                            false -> 0u64
+                        }
+                    };
+                    state.deployment_count = row_index + 1u64;
+                    CHECKED_OK
+                },
+                false -> CHECKED_ERR_CAPACITY_EXHAUSTED
+            },
+        false ->
+            match !state.unrequested_ok {
+                true -> CHECKED_OK,
+                false ->
+                    match ok {
+                        true -> {
+                            state.unrequested_advisory_count = saturating_add(state.unrequested_advisory_count, advisory_count);
+                            CHECKED_OK
+                        },
+                        false -> {
+                            state.unrequested_ok = false;
+                            state.unrequested_advisory_count = 0u64;
+                            state.unrequested_error_count = error_count;
+                            CHECKED_OK
+                        }
+                    }
+            }
+    }
+}
+
+machine saturating_add(
+    left: u64,
+    right: u64
+) -> u64 {
+    let max_u64: u64 = 18446744073709551615u64;
+    match left <= max_u64 - right {
+        true -> left + right,
+        false -> max_u64
+    }
+}
+
+machine find_deployment_index(
+    rows: @[CheckedDeploymentRow],
+    count: u64,
+    target: u8,
+    row_index: u64
+) -> u64
+    requires count <= rows.length && row_index <= count
+    ensures result <= count
+    terminates by count - row_index
+{
+    match row_index < count {
+        true ->
+            match rows[row_index].target == target {
+                true -> row_index,
+                false -> find_deployment_index(rows, count, target, row_index + 1u64)
+            },
+        false -> count
+    }
+}
+
+// Backfills requested deployments that did not require target checking (`checked.rs:362-370`).
+public machine checked_product_backfill_requested(
+    state: @mutable CheckedProductState,
+    rows: @mutable [CheckedDeploymentRow],
+    requested_mask: u16
+) -> u8 {
+    walk(state, rows, requested_mask & ALL_SUPPORTED_PROFILES_MASK, 0u8)
+
+    machine walk(
+        st: @mutable CheckedProductState,
+        dst: @mutable [CheckedDeploymentRow],
+        req_mask: u16,
+        profile: u8
+    ) -> u8
+        requires profile <= 11u8
+        terminates by 11u8 - profile
+    {
+        match profile < 11u8 {
+            true -> {
+                let bit: u16 = target_profile_bit(profile);
+                match (req_mask & bit) != 0u16 {
+                    true ->
+                        match st.deployment_count <= dst.length {
+                            true -> {
+                                let found: u64 = find_deployment_index(dst, st.deployment_count, profile, 0u64);
+                                match found < st.deployment_count {
+                                    true -> walk(st, dst, req_mask, profile + 1u8),
+                                    false ->
+                                        match st.deployment_count < dst.length {
+                                            true -> {
+                                                let idx: u64 = st.deployment_count;
+                                                dst[idx] = CheckedDeploymentRow {
+                                                    target: profile,
+                                                    ok: true,
+                                                    has_program: false,
+                                                    advisory_count: 0u64,
+                                                    error_count: 0u64,
+                                                    program_id: 0u64
+                                                };
+                                                st.deployment_count = idx + 1u64;
+                                                walk(st, dst, req_mask, profile + 1u8)
+                                            },
+                                            false -> CHECKED_ERR_CAPACITY_EXHAUSTED
+                                        }
+                                }
+                            },
+                            false -> CHECKED_ERR_CAPACITY_EXHAUSTED
+                        },
+                    false -> walk(st, dst, req_mask, profile + 1u8)
+                }
+            },
+            false -> CHECKED_OK
+        }
+    }
+}
+
+// Mirrors `CheckedProduct::shared_advisories` (`checked.rs:35-41`).
+public machine checked_product_shared_advisories_count(
+    state: CheckedProductState
+) -> u64 {
+    match state.unrequested_ok {
+        true -> saturating_add(state.source_advisory_count, state.unrequested_advisory_count),
+        false -> state.source_advisory_count
+    }
+}
+
+// Mirrors `CheckedProduct::for_target` (`checked.rs:46-65`).
+public machine checked_product_for_target(
+    state: CheckedProductState,
+    rows: @[CheckedDeploymentRow],
+    target: u8
+) -> TargetQueryOutcome {
+    match state.deployment_count <= rows.length {
+        false -> TargetQueryOutcome {
+                status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
+                advisory_count: 0u64,
+                error_count: 0u64
+            },
+        true -> {
+            let found: u64 = find_deployment_index(rows, state.deployment_count, target, 0u64);
+            match found < state.deployment_count {
+                false -> TargetQueryOutcome {
+                        status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
+                        advisory_count: 0u64,
+                        error_count: 0u64
+                    },
+                true -> {
+                    let row: CheckedDeploymentRow = rows[found];
+                    match !row.ok {
+                        true -> TargetQueryOutcome {
+                                status: CHECKED_ERR_DEPLOYMENT_FAILED,
+                                advisory_count: 0u64,
+                                error_count: row.error_count
+                            },
+                        false ->
+                            match !state.unrequested_ok {
+                                true ->
+                                    TargetQueryOutcome {
+                                        status: CHECKED_ERR_UNREQUESTED_ROW_FAILED,
+                                        advisory_count: 0u64,
+                                        error_count: state.unrequested_error_count
+                                    },
+                                false -> TargetQueryOutcome {
+                                        status: CHECKED_OK,
+                                        advisory_count: row.advisory_count,
+                                        error_count: 0u64
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CheckedProduct::outgoing_operations` target resolution order (`checked.rs:69-103`):
+// checks deployment selected -> deployment ok -> unrequested rows ok -> program present.
+public machine checked_product_outgoing_operations_program(
+    state: CheckedProductState,
+    rows: @[CheckedDeploymentRow],
+    target: u8
+) -> ProgramQueryOutcome {
+    match state.deployment_count <= rows.length {
+        false -> ProgramQueryOutcome {
+                status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
+                program_id: 0u64,
+                error_count: 0u64
+            },
+        true -> {
+            let found: u64 = find_deployment_index(rows, state.deployment_count, target, 0u64);
+            match found < state.deployment_count {
+                false -> ProgramQueryOutcome {
+                        status: CHECKED_ERR_DEPLOYMENT_NOT_SELECTED,
+                        program_id: 0u64,
+                        error_count: 0u64
+                    },
+                true -> {
+                    let row: CheckedDeploymentRow = rows[found];
+                    match !row.ok {
+                        true -> ProgramQueryOutcome {
+                                status: CHECKED_ERR_DEPLOYMENT_FAILED,
+                                program_id: 0u64,
+                                error_count: row.error_count
+                            },
+                        false ->
+                            match !state.unrequested_ok {
+                                true ->
+                                    ProgramQueryOutcome {
+                                        status: CHECKED_ERR_UNREQUESTED_ROW_FAILED,
+                                        program_id: 0u64,
+                                        error_count: state.unrequested_error_count
+                                    },
+                                false ->
+                                    match !row.has_program {
+                                        true -> ProgramQueryOutcome {
+                                                status: CHECKED_ERR_NO_CHECKED_PROGRAM,
+                                                program_id: 0u64,
+                                                error_count: 0u64
+                                            },
+                                        false -> ProgramQueryOutcome {
+                                                status: CHECKED_OK,
+                                                program_id: row.program_id,
+                                                error_count: 0u64
+                                            }
+                                    }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `CheckedProduct::into_native_program` check order (`checked.rs:107-135`):
+// checks unrequested rows ok FIRST -> deployment selected -> deployment ok -> program present.
+public machine checked_product_into_native_program(
+    state: CheckedProductState,
+    rows: @[CheckedDeploymentRow],
+    target: u8
+) -> ProgramQueryOutcome {
+    match !state.unrequested_ok {
+        true -> ProgramQueryOutcome {
+                status: CHECKED_ERR_UNREQUESTED_ROW_FAILED,
+                program_id: 0u64,
+                error_count: state.unrequested_error_count
+            },
+        false -> checked_product_outgoing_operations_program(state, rows, target)
+    }
+}
