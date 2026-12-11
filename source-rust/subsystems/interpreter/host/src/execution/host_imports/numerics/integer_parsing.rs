@@ -38,7 +38,7 @@ impl IntegerParsingImport {
         binding: &NormalizedForeignCallBinding,
         layouts: &[NativeBorrowedStorageLayout],
     ) -> Result<Option<Self>, TerminalRuntimeError> {
-        if !matches_locator(binding)? {
+        if !matches_locator(binding) {
             return Ok(None);
         }
         let invalid = TerminalRuntimeError::InvalidProvision;
@@ -46,14 +46,13 @@ impl IntegerParsingImport {
             .map_err(|_| invalid("strtol base requires i32"))?;
         let result_type = IntegerType::new(IntegerSign::Signed, 64)
             .map_err(|_| invalid("strtol result requires Unix C long"))?;
-        let signature = TerminalImportSignature::from(declaration);
-        let [input, output] = signature.structural_parameters.as_slice() else {
+        let [input, output] = declaration.structural_parameters.as_slice() else {
             return Err(invalid(
                 "strtol requires input and output storage arguments",
             ));
         };
-        if signature.scalar_parameters != [ScalarType::Integer(base_type)]
-            || signature.result
+        if declaration.scalar_parameters != [ScalarType::Integer(base_type)]
+            || declaration.result
                 != BoundaryMachineResult::Scalar(ScalarType::Integer(result_type).into())
             || declaration.parameter_order
                 != [
@@ -159,6 +158,7 @@ impl IntegerParsingImport {
                 ),
             )
         })?;
+        let signature = TerminalImportSignature::from(declaration);
         super::super::admit_exact_foreign_call(
             &signature,
             declaration,
@@ -268,40 +268,40 @@ impl TerminalEffectHandler for IntegerParsingImport {
     }
 }
 
-fn matches_locator(binding: &NormalizedForeignCallBinding) -> Result<bool, TerminalRuntimeError> {
+fn matches_locator(binding: &NormalizedForeignCallBinding) -> bool {
     let Some(locator) = binding.foreign_import_locator() else {
-        return Ok(false);
+        return false;
     };
     let target = locator.target();
-    let (host, candidate) = match target {
-        TargetProfile::MacosArm64 | TargetProfile::MacosX64 => (
-            TargetProfile::host_if_supported() == Some(target),
-            target::ForeignLocatorCandidate::MachODylibSymbol {
-                install_name: b"/usr/lib/libSystem.B.dylib".to_vec(),
-                symbol: b"_strtol".to_vec(),
-            },
-        ),
-        TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => (
-            TargetProfile::host_if_supported() == Some(target),
-            target::ForeignLocatorCandidate::ElfVersioned {
-                object: b"libc.so.6".to_vec(),
-                symbol: b"strtol".to_vec(),
-                version: if target == TargetProfile::LinuxX64 {
-                    b"GLIBC_2.2.5".to_vec()
-                } else {
-                    b"GLIBC_2.17".to_vec()
-                },
-            },
-        ),
-        _ => return Ok(false),
-    };
-    if !host {
-        return Ok(false);
+    if TargetProfile::host_if_supported() != Some(target) {
+        return false;
     }
-    let offered = target::normalize_foreign_locator(candidate, target).map_err(|_| {
-        TerminalRuntimeError::InvalidProvision(
-            "strtol implementation has an invalid native locator",
-        )
-    })?;
-    Ok(offered == *locator)
+    match target {
+        TargetProfile::MacosArm64 | TargetProfile::MacosX64 => matches!(
+            locator.locator(),
+            target::ForeignLocatorCandidate::MachODylibSymbol {
+                install_name,
+                symbol,
+            } if install_name.as_slice() == b"/usr/lib/libSystem.B.dylib"
+                && symbol.as_slice() == b"_strtol"
+        ),
+        TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
+            let expected_version: &[u8] = if target == TargetProfile::LinuxX64 {
+                b"GLIBC_2.2.5"
+            } else {
+                b"GLIBC_2.17"
+            };
+            matches!(
+                locator.locator(),
+                target::ForeignLocatorCandidate::ElfVersioned {
+                    object,
+                    symbol,
+                    version,
+                } if object.as_slice() == b"libc.so.6"
+                    && symbol.as_slice() == b"strtol"
+                    && version.as_slice() == expected_version
+            )
+        }
+        _ => false,
+    }
 }

@@ -286,6 +286,15 @@ pub(super) fn matches_platform_c_symbol(
     matches_c_library_symbol(binding, symbol, darwin_install_names, windows_library)
 }
 
+fn validate_hosted_c_coordinate(bytes: &[u8]) -> Result<(), TerminalRuntimeError> {
+    if bytes.is_empty() || bytes.contains(&0) {
+        return Err(TerminalRuntimeError::InvalidProvision(
+            "a hosted C symbol spelling is not a valid locator for its target",
+        ));
+    }
+    Ok(())
+}
+
 /// Whether the binding names the C library `symbol` of its target: glibc's
 /// versioned `libc.so.6` on Linux, one of `darwin_install_names` on macOS, or
 /// `windows_library` on Windows. An import that computes the same value on
@@ -300,44 +309,52 @@ pub(super) fn matches_c_library_symbol(
         return Ok(false);
     };
     let target = locator.target();
-    let matches = |candidate| {
-        target::normalize_foreign_locator(candidate, target)
-            .map(|offered| offered == *locator)
-            .map_err(|_| {
-                TerminalRuntimeError::InvalidProvision(
-                    "a hosted C symbol spelling is not a valid locator for its target",
-                )
-            })
-    };
     match target {
         TargetProfile::LinuxX64 | TargetProfile::LinuxArm64 => {
-            matches(target::ForeignLocatorCandidate::ElfVersioned {
-                object: b"libc.so.6".to_vec(),
-                symbol: symbol.to_vec(),
-                version: if target == TargetProfile::LinuxX64 {
-                    b"GLIBC_2.2.5".to_vec()
-                } else {
-                    b"GLIBC_2.17".to_vec()
-                },
-            })
+            validate_hosted_c_coordinate(symbol)?;
+            let expected_version: &[u8] = if target == TargetProfile::LinuxX64 {
+                b"GLIBC_2.2.5"
+            } else {
+                b"GLIBC_2.17"
+            };
+            Ok(matches!(
+                locator.locator(),
+                target::ForeignLocatorCandidate::ElfVersioned {
+                    object,
+                    symbol: candidate_symbol,
+                    version,
+                } if object.as_slice() == b"libc.so.6"
+                    && candidate_symbol.as_slice() == symbol
+                    && version.as_slice() == expected_version
+            ))
         }
         TargetProfile::MacosArm64 | TargetProfile::MacosX64 => {
-            let darwin_symbol = [b"_".as_slice(), symbol].concat();
-            for install_name in darwin_install_names {
-                if matches(target::ForeignLocatorCandidate::MachODylibSymbol {
-                    install_name: install_name.to_vec(),
-                    symbol: darwin_symbol.clone(),
-                })? {
+            validate_hosted_c_coordinate(symbol)?;
+            for expected_install_name in darwin_install_names {
+                validate_hosted_c_coordinate(expected_install_name)?;
+                if matches!(
+                    locator.locator(),
+                    target::ForeignLocatorCandidate::MachODylibSymbol {
+                        install_name,
+                        symbol: candidate_symbol,
+                    } if install_name.as_slice() == *expected_install_name
+                        && candidate_symbol.strip_prefix(b"_") == Some(symbol)
+                ) {
                     return Ok(true);
                 }
             }
             Ok(false)
         }
         TargetProfile::WindowsX64 | TargetProfile::WindowsArm64 => match windows_library {
-            Some(library) => matches(target::ForeignLocatorCandidate::PeByName {
-                library: library.to_vec(),
-                export: symbol.to_vec(),
-            }),
+            Some(expected_library) => {
+                validate_hosted_c_coordinate(expected_library)?;
+                validate_hosted_c_coordinate(symbol)?;
+                Ok(matches!(
+                    locator.locator(),
+                    target::ForeignLocatorCandidate::PeByName { library, export }
+                        if library.as_slice() == expected_library && export.as_slice() == symbol
+                ))
+            }
             None => Ok(false),
         },
         _ => Ok(false),

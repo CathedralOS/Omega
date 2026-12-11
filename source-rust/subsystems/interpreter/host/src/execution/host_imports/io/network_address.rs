@@ -94,8 +94,7 @@ impl NetworkAddressImport {
         let Some(operation) = select(binding)? else {
             return Ok(None);
         };
-        let signature = TerminalImportSignature::from(declaration);
-        let contract = validate(declaration, binding, application, &signature, operation)?;
+        let (signature, contract) = validate(declaration, binding, application, operation)?;
         Ok(Some(Self {
             signature,
             operation,
@@ -128,9 +127,8 @@ fn validate(
     declaration: &BoundaryMachineDeclaration,
     binding: &NormalizedForeignCallBinding,
     application: Option<&BoundaryCallingApplication>,
-    signature: &TerminalImportSignature,
     operation: AddressOperation,
-) -> Result<AddressContract, TerminalRuntimeError> {
+) -> Result<(TerminalImportSignature, AddressContract), TerminalRuntimeError> {
     let invalid = TerminalRuntimeError::InvalidProvision;
     let application = application.ok_or(TerminalRuntimeError::InvalidProvision(
         "inet adapter requires the complete admitted opaque calling application",
@@ -140,11 +138,11 @@ fn validate(
     let scalar = ScalarType::Integer(word);
     let (structural_type, root, multiplicity) = match operation {
         AddressOperation::Make => {
-            let BoundaryMachineResult::Structural(result) = &signature.result else {
+            let BoundaryMachineResult::Structural(result) = &declaration.result else {
                 return Err(invalid("inet_makeaddr requires one structural result"));
             };
-            if signature.scalar_parameters != [scalar, scalar]
-                || !signature.structural_parameters.is_empty()
+            if declaration.scalar_parameters != [scalar, scalar]
+                || !declaration.structural_parameters.is_empty()
                 || !result.qualifications.is_empty()
                 || !result.projected_qualifications.is_empty()
                 || declaration.parameter_order != [BoundaryParameterKind::Scalar; 2]
@@ -179,13 +177,13 @@ fn validate(
             )
         }
         AddressOperation::Host => {
-            let [parameter] = signature.structural_parameters.as_slice() else {
+            let [parameter] = declaration.structural_parameters.as_slice() else {
                 return Err(invalid(
                     "inet_lnaof requires exactly one structural argument",
                 ));
             };
-            if !signature.scalar_parameters.is_empty()
-                || signature.result != BoundaryMachineResult::Scalar(scalar.into())
+            if !declaration.scalar_parameters.is_empty()
+                || declaration.result != BoundaryMachineResult::Scalar(scalar.into())
                 || parameter.access != StructuralAccess::Owned
                 || !parameter.qualifications.is_empty()
                 || !parameter.projected_qualifications.is_empty()
@@ -256,12 +254,16 @@ fn validate(
                 invalid("inet native shape cannot be classified under the selected calling policy")
             })?,
     };
-    super::super::admit_exact_foreign_call(signature, declaration, binding, &native_signature)?;
-    Ok(AddressContract {
-        structural_type,
-        application: application.opaque_applications[0].selected_application_commitment,
-        multiplicity,
-    })
+    let signature = TerminalImportSignature::from(declaration);
+    super::super::admit_exact_foreign_call(&signature, declaration, binding, &native_signature)?;
+    Ok((
+        signature,
+        AddressContract {
+            structural_type,
+            application: application.opaque_applications[0].selected_application_commitment,
+            multiplicity,
+        },
+    ))
 }
 
 impl TerminalImportAdapter for NetworkAddressImport {

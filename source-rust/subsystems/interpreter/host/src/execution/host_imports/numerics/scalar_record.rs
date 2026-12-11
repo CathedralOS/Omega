@@ -29,12 +29,11 @@ pub(in crate::execution::host_imports) fn admit_c_word_record<const FIELD_COUNT:
     field_types: [ScalarType; FIELD_COUNT],
 ) -> Result<ScalarRecordAdmission<FIELD_COUNT>, TerminalRuntimeError> {
     let invalid = TerminalRuntimeError::InvalidProvision;
-    let signature = TerminalImportSignature::from(declaration);
-    let BoundaryMachineResult::Structural(result) = &signature.result else {
+    let BoundaryMachineResult::Structural(result) = &declaration.result else {
         return Err(invalid("C word-record import requires a structural result"));
     };
-    if signature.scalar_parameters.as_slice() != scalar_parameters
-        || !signature.structural_parameters.is_empty()
+    if declaration.scalar_parameters.as_slice() != scalar_parameters
+        || !declaration.structural_parameters.is_empty()
         || declaration.parameter_order.len() != scalar_parameters.len()
         || declaration
             .parameter_order
@@ -219,6 +218,7 @@ pub(in crate::execution::host_imports) fn admit_c_word_record<const FIELD_COUNT:
             )
         })?),
     };
+    let signature = TerminalImportSignature::from(declaration);
     super::super::admit_exact_foreign_call(&signature, declaration, binding, &native)?;
     Ok(ScalarRecordAdmission {
         structural_type: result.structural_type,
