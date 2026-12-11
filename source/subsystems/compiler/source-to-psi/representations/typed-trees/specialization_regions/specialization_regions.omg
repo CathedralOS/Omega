@@ -1,0 +1,215 @@
+// Pure-Omega port of typed-trees specialization region generalization and
+// consistency invariants: union-find with pinned declared lifetimes,
+// executable lifetime ownership / extra-formal counting, and shared-formal
+// region binding agreement.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/callable_applications/specialization_regions.rs`
+
+public const NO_REGION: u32 = 0u32;
+
+// Shared region binding validation outcomes.
+public const BIND_OK: u8 = 0u8;
+public const BIND_ERR_LEN: u8 = 1u8;
+public const BIND_ERR_DISAGREE: u8 = 2u8;
+
+public data RegionBindingEntry [copy] {
+    formal_id: u32;
+    actual_region: u32;
+}
+
+// 1:1 port of `RegionUnionFind::find` (read-only root walk bounded by `parent.length`).
+public machine uf_find(
+    parent: @[u64],
+    node: u64
+) -> u64
+    requires node < parent.length
+    ensures result < parent.length
+    reaches none
+{
+    walk(parent, node, parent.length)
+
+    machine walk(
+        p: @[u64],
+        cur: u64,
+        fuel: u64
+    ) -> u64
+        requires cur < p.length
+        ensures result < p.length
+        reaches none
+        terminates by fuel
+    {
+        match fuel == 0u64 {
+            true -> cur,
+            false -> {
+                let next: u64 = p[cur];
+                match next == cur || next >= p.length {
+                    true -> cur,
+                    false -> walk(p, next, fuel - 1u64)
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `RegionUnionFind::union` with pinned declared-lifetime conflict detection.
+// Returns `true` on merge (or same class), `false` when two roots have distinct pinned lifetimes.
+public machine uf_union(
+    parent: @mutable [u64],
+    pinned: @mutable [u32],
+    a: u64,
+    b: u64
+) -> bool
+    requires parent.length == pinned.length
+    requires a < parent.length
+    requires b < parent.length
+    reaches none
+{
+    let ra: u64 = uf_find(parent, a);
+    let rb: u64 = uf_find(parent, b);
+    match ra == rb {
+        true -> true,
+        false -> {
+            let pa: u32 = pinned[ra];
+            let pb: u32 = pinned[rb];
+            match pa != NO_REGION && pb != NO_REGION && pa != pb {
+                true -> false,
+                false -> {
+                    match pa == NO_REGION && pb != NO_REGION {
+                        true -> {
+                            pinned[ra] = pb;
+                        },
+                        false -> {
+                        }
+                    };
+                    parent[rb] = ra;
+                    true
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `RegionUnionFind::pin`.
+// Returns `false` if the class root is already pinned to a different declared lifetime.
+public machine uf_pin(
+    parent: @[u64],
+    pinned: @mutable [u32],
+    a: u64,
+    formal_region: u32
+) -> bool
+    requires parent.length == pinned.length
+    requires a < parent.length
+    reaches none
+{
+    let ra: u64 = uf_find(parent, a);
+    let existing: u32 = pinned[ra];
+    match existing != NO_REGION && existing != formal_region {
+        true -> false,
+        false -> {
+            pinned[ra] = formal_region;
+            true
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::executable_lifetime_parameters` owner attribution at `ordinal`.
+public machine executable_lifetime_owner_at(
+    declaration_owner: u32,
+    instance_owner: u32,
+    declared_count: u64,
+    ordinal: u64
+) -> u32
+    reaches none
+{
+    match ordinal < declared_count {
+        true -> declaration_owner,
+        false -> instance_owner
+    }
+}
+
+// 1:1 port of extra instance-owned formal count in `specialization_type_argument_regions`.
+public machine extra_instance_lifetime_count(
+    declaration_owner: u32,
+    instance_owner: u32,
+    declared_count: u64,
+    instance_lifetime_len: u64
+) -> u64
+    reaches none
+{
+    let total: u64 = match instance_lifetime_len > declared_count {
+        true -> instance_lifetime_len,
+        false -> declared_count
+    };
+    match declaration_owner == instance_owner {
+        true -> total,
+        false -> total - declared_count
+    }
+}
+
+// 1:1 port of shared-formal agreement validation in `specialization_type_argument_regions`.
+// Skips elided actuals (`actual_region == NO_REGION`), and fails closed with `BIND_ERR_DISAGREE`
+// if two positions sharing the same formal receive distinct non-elided actual regions.
+public machine validate_shared_region_bindings(
+    formals: @[u32],
+    actuals: @[u32]
+) -> u8
+    reaches none
+{
+    match formals.length != actuals.length {
+        true -> BIND_ERR_LEN,
+        false -> check_outer(formals, actuals, 0u64)
+    }
+
+    machine check_prior(
+        f: @[u32],
+        a: @[u32],
+        target_formal: u32,
+        target_actual: u32,
+        limit: u64,
+        j: u64
+    ) -> bool
+        requires f.length == a.length
+        requires limit <= f.length
+        requires j <= limit
+        reaches none
+        terminates by limit - j
+    {
+        match j < limit {
+            false -> true,
+            true -> {
+                let prior_actual: u32 = a[j];
+                match prior_actual != NO_REGION && f[j] == target_formal && prior_actual != target_actual {
+                    true -> false,
+                    false -> check_prior(f, a, target_formal, target_actual, limit, j + 1u64)
+                }
+            }
+        }
+    }
+
+    machine check_outer(
+        f: @[u32],
+        a: @[u32],
+        i: u64
+    ) -> u8
+        requires f.length == a.length
+        requires i <= f.length
+        reaches none
+        terminates by f.length - i
+    {
+        match i < f.length {
+            false -> BIND_OK,
+            true -> {
+                let actual_reg: u32 = a[i];
+                match actual_reg == NO_REGION {
+                    true -> check_outer(f, a, i + 1u64),
+                    false ->
+                        match check_prior(f, a, f[i], actual_reg, i, 0u64) {
+                            false -> BIND_ERR_DISAGREE,
+                            true -> check_outer(f, a, i + 1u64)
+                        }
+                }
+            }
+        }
+    }
+}
