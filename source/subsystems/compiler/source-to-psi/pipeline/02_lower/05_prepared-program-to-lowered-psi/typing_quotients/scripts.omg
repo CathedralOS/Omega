@@ -1,0 +1,207 @@
+// Stage 05 law proof script dispatch classification and split-case scope planning.
+// Mirrors source-rust/.../05_prepared-typed-trees-to-lowered-program/src/read/typing/signature/laws/scripts.rs.
+
+public const STATUS_OK: u64 = 0u64;
+public const STATUS_VIOLATION: u64 = 1u64;
+public const STATUS_FOREIGN_IDENTITY: u64 = 2u64;
+
+public const MODE_DIRECT: u64 = 0u64;
+public const MODE_FUEL: u64 = 1u64;
+public const MODE_CASES: u64 = 2u64;
+
+public data ScriptDispatchInput [copy] {
+    has_dispatch: bool;
+    subject_is_slot: bool;
+    resolved_slot: u64;
+    formal_count: u64;
+    has_default_arm: bool;
+    has_fuel: bool;
+    callable_param_count: u64;
+}
+
+public data ScriptDispatchPlan [copy] {
+    mode: u64;
+    induction_formal: u64;
+}
+
+public data SplitArmRow [copy] {
+    case_index: u64;
+    has_condition: bool;
+    is_crash_target: bool;
+}
+
+public data SplitPlanOutcome [copy] {
+    status: u64;
+    emitted_cases: u64;
+    zero_arity_reused_count: u64;
+    shifted_slot_writes: u64;
+}
+
+public machine classify_law_script_dispatch(
+    input: ScriptDispatchInput
+) -> ScriptDispatchPlan {
+    let on_formal: bool = input.has_dispatch && input.subject_is_slot && input.resolved_slot < input.formal_count && !input.has_default_arm;
+    match on_formal && !input.has_fuel {
+        true -> {
+            let formal_idx: u64 = match input.callable_param_count <= 18446744073709551615u64 - input.resolved_slot {
+                true -> input.callable_param_count + input.resolved_slot,
+                false -> 18446744073709551615u64
+            };
+            ScriptDispatchPlan { mode: MODE_CASES, induction_formal: formal_idx }
+        },
+        false ->
+            match input.has_fuel {
+                true -> ScriptDispatchPlan { mode: MODE_FUEL, induction_formal: 0u64 },
+                false -> ScriptDispatchPlan { mode: MODE_DIRECT, induction_formal: 0u64 }
+            }
+    }
+}
+
+machine any_arm_out_of_range_loop(
+    arms: @[SplitArmRow],
+    case_count: u64,
+    pos: u64
+) -> bool
+    requires pos <= arms.length
+    terminates by arms.length - pos
+{
+    match pos >= arms.length {
+        true -> false,
+        false ->
+            match arms[pos].case_index >= case_count {
+                true -> true,
+                false -> any_arm_out_of_range_loop(arms, case_count, pos + 1u64)
+            }
+    }
+}
+
+machine find_unique_arm_loop(
+    arms: @[SplitArmRow],
+    target_case: u64,
+    pos: u64,
+    found_count: u64,
+    first_idx: u64
+) -> u64
+    requires pos <= arms.length
+    requires found_count <= 2u64
+    terminates by arms.length - pos
+{
+    match pos >= arms.length {
+        true ->
+            match found_count == 1u64 {
+                true -> first_idx,
+                false -> 18446744073709551615u64
+            },
+        false ->
+            match arms[pos].case_index == target_case {
+                true ->
+                    match found_count == 0u64 {
+                        true -> find_unique_arm_loop(arms, target_case, pos + 1u64, 1u64, pos),
+                        false -> 18446744073709551615u64
+                    },
+                false -> find_unique_arm_loop(arms, target_case, pos + 1u64, found_count, first_idx)
+            }
+    }
+}
+
+// Mirrors `Converter::split` + `split_case`.
+// Fast path: when a constructor case has `arity == 0` (e.g. Zero, Nil, None),
+// reuses the outer `scope.slots` directly without shifting or allocating a new slots Vec.
+machine plan_split_cases_loop(
+    case_arities: @[u64],
+    arms: @[SplitArmRow],
+    outer_slot_count: u64,
+    case_pos: u64,
+    zero_reused: u64,
+    shifted_writes: u64
+) -> SplitPlanOutcome
+    requires case_pos <= case_arities.length
+    requires zero_reused <= case_pos
+    terminates by case_arities.length - case_pos
+{
+    match case_pos >= case_arities.length {
+        true ->
+            SplitPlanOutcome {
+                status: STATUS_OK,
+                emitted_cases: case_arities.length,
+                zero_arity_reused_count: zero_reused,
+                shifted_slot_writes: shifted_writes
+            },
+        false -> {
+            let arm_idx: u64 = find_unique_arm_loop(arms, case_pos, 0u64, 0u64, 0u64);
+            match arm_idx >= arms.length {
+                true ->
+                    SplitPlanOutcome {
+                        status: STATUS_VIOLATION,
+                        emitted_cases: case_pos,
+                        zero_arity_reused_count: zero_reused,
+                        shifted_slot_writes: shifted_writes
+                    },
+                false -> {
+                    let arm: SplitArmRow = arms[arm_idx];
+                    match arm.has_condition || arm.is_crash_target {
+                        true ->
+                            SplitPlanOutcome {
+                                status: STATUS_VIOLATION,
+                                emitted_cases: case_pos,
+                                zero_arity_reused_count: zero_reused,
+                                shifted_slot_writes: shifted_writes
+                            },
+                        false -> {
+                            let arity: u64 = case_arities[case_pos];
+                            match arity == 0u64 {
+                                true -> plan_split_cases_loop(case_arities, arms, outer_slot_count, case_pos + 1u64, zero_reused + 1u64, shifted_writes),
+                                false -> {
+                                    let next_writes: u64 = match shifted_writes <= 18446744073709551615u64 - outer_slot_count {
+                                        true -> shifted_writes + outer_slot_count,
+                                        false -> 18446744073709551615u64
+                                    };
+                                    plan_split_cases_loop(case_arities, arms, outer_slot_count, case_pos + 1u64, zero_reused, next_writes)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine plan_split_case_scopes(
+    has_default_arm: bool,
+    already_has_split: bool,
+    case_arities: @[u64],
+    arms: @[SplitArmRow],
+    outer_slot_count: u64
+) -> SplitPlanOutcome {
+    match has_default_arm || already_has_split {
+        true -> SplitPlanOutcome {
+                status: STATUS_VIOLATION,
+                emitted_cases: 0u64,
+                zero_arity_reused_count: 0u64,
+                shifted_slot_writes: 0u64
+            },
+        false ->
+            match any_arm_out_of_range_loop(arms, case_arities.length, 0u64) {
+                true -> SplitPlanOutcome {
+                        status: STATUS_FOREIGN_IDENTITY,
+                        emitted_cases: 0u64,
+                        zero_arity_reused_count: 0u64,
+                        shifted_slot_writes: 0u64
+                    },
+                false -> {
+                    let res: SplitPlanOutcome = plan_split_cases_loop(case_arities, arms, outer_slot_count, 0u64, 0u64, 0u64);
+                    match res.status == STATUS_OK && arms.length != res.emitted_cases {
+                        true ->
+                            SplitPlanOutcome {
+                                status: STATUS_FOREIGN_IDENTITY,
+                                emitted_cases: res.emitted_cases,
+                                zero_arity_reused_count: res.zero_arity_reused_count,
+                                shifted_slot_writes: res.shifted_slot_writes
+                            },
+                        false -> res
+                    }
+                }
+            }
+    }
+}

@@ -1,0 +1,357 @@
+use quotients.omg as q;
+use scripts.omg as sc;
+
+public data Trap {}
+
+public trait Stage05TypingQuotientsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+{
+    match actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+public machine test_quotient_lookup_and_custody_free_carrier()
+    satisfies Stage05TypingQuotientsTests::run
+    crashes? Trap
+{
+    let table: [|q|::QuotientEntry; 2] = [
+        |q|::QuotientEntry { record_id: 10u64, carrier_id: 2u64, relation_symbol: 100u64 },
+        |q|::QuotientEntry { record_id: 20u64, carrier_id: 3u64, relation_symbol: 200u64 }
+    ];
+    // Empty fast path returns NOT_FOUND.
+    assert_eq_u64(|q|::lookup_executable_quotient(@table[0u64..0u64], true, false, false, 10u64), |q|::NOT_FOUND);
+    // Domain-qualified or borrowed record skips lookup.
+    assert_eq_u64(|q|::lookup_executable_quotient(@table[..], true, true, false, 10u64), |q|::NOT_FOUND);
+    assert_eq_u64(|q|::lookup_executable_quotient(@table[..], true, false, true, 10u64), |q|::NOT_FOUND);
+    // Exact match returns index 1.
+    assert_eq_u64(|q|::lookup_executable_quotient(@table[..], true, false, false, 20u64), 1u64);
+
+    // Custody-free copyable record over two plain scalars passes.
+    let clean_nodes: [|q|::CarrierShapeNode; 3] = [
+        |q|::CarrierShapeNode {
+            kind: |q|::SHAPE_SCALAR,
+            has_domains: false,
+            has_borrows: false,
+            is_unrestricted: true,
+            has_cleanup: false,
+            child_start: 0u64,
+            child_len: 0u64
+        },
+        |q|::CarrierShapeNode {
+            kind: |q|::SHAPE_SCALAR,
+            has_domains: false,
+            has_borrows: false,
+            is_unrestricted: true,
+            has_cleanup: false,
+            child_start: 0u64,
+            child_len: 0u64
+        },
+        |q|::CarrierShapeNode {
+            kind: |q|::SHAPE_RECORD,
+            has_domains: false,
+            has_borrows: false,
+            is_unrestricted: true,
+            has_cleanup: false,
+            child_start: 0u64,
+            child_len: 2u64
+        }
+    ];
+    mutable ok_flags: [bool; 3] = [false, false, false];
+    assert_eq_u64(|q|::check_custody_free_copy_carrier_arena(@clean_nodes[..], @mutable ok_flags[..]), |q|::STATUS_OK);
+
+    // Negative twin: domain-qualified scalar field inside record refuses with Violation.
+    let qualified_nodes: [|q|::CarrierShapeNode; 2] = [
+        |q|::CarrierShapeNode {
+            kind: |q|::SHAPE_SCALAR,
+            has_domains: true,
+            has_borrows: false,
+            is_unrestricted: true,
+            has_cleanup: false,
+            child_start: 0u64,
+            child_len: 0u64
+        },
+        |q|::CarrierShapeNode {
+            kind: |q|::SHAPE_RECORD,
+            has_domains: false,
+            has_borrows: false,
+            is_unrestricted: true,
+            has_cleanup: false,
+            child_start: 0u64,
+            child_len: 1u64
+        }
+    ];
+    mutable ok2: [bool; 2] = [false, false];
+    assert_eq_u64(|q|::check_custody_free_copy_carrier_arena(@qualified_nodes[..], @mutable ok2[..]), |q|::STATUS_VIOLATION);
+
+    // Negative twin: affine record or cleanup-bearing carrier refuses.
+    let affine_nodes: [|q|::CarrierShapeNode; 1] = [|q|::CarrierShapeNode { kind: |q|::SHAPE_RECORD, has_domains: false, has_borrows: false, is_unrestricted: false, has_cleanup: false, child_start: 0u64, child_len: 0u64 }];
+    mutable ok1: [bool; 1] = [false];
+    assert_eq_u64(|q|::check_custody_free_copy_carrier_arena(@affine_nodes[..], @mutable ok1[..]), |q|::STATUS_VIOLATION);
+}
+
+public machine test_quotient_equivalence_validation()
+    satisfies Stage05TypingQuotientsTests::run
+    crashes? Trap
+{
+    assert_eq_u64(
+        |q|::check_quotient_equivalence(|q|::EquivalenceInput {
+            has_selection: true,
+            selection_relation: 50u64,
+            quotient_relation: 50u64,
+            conformance_exists: true,
+            conformance_trait_matches: true,
+            is_mere_equivalence: true,
+            type_params_empty: true,
+            conformance_arg_count: 2u64,
+            arg_carrier_matches: true,
+            arg_relation_symbol: 50u64
+        }),
+        |q|::STATUS_OK
+    );
+
+    // Open generic conformance refuses.
+    assert_eq_u64(
+        |q|::check_quotient_equivalence(|q|::EquivalenceInput {
+            has_selection: true,
+            selection_relation: 50u64,
+            quotient_relation: 50u64,
+            conformance_exists: true,
+            conformance_trait_matches: true,
+            is_mere_equivalence: true,
+            type_params_empty: false,
+            conformance_arg_count: 2u64,
+            arg_carrier_matches: true,
+            arg_relation_symbol: 50u64
+        }),
+        |q|::STATUS_VIOLATION
+    );
+
+    // Different relation symbol in conformance argument refuses.
+    assert_eq_u64(
+        |q|::check_quotient_equivalence(|q|::EquivalenceInput {
+            has_selection: true,
+            selection_relation: 50u64,
+            quotient_relation: 50u64,
+            conformance_exists: true,
+            conformance_trait_matches: true,
+            is_mere_equivalence: true,
+            type_params_empty: true,
+            conformance_arg_count: 2u64,
+            arg_carrier_matches: true,
+            arg_relation_symbol: 51u64
+        }),
+        |q|::STATUS_VIOLATION
+    );
+}
+
+public machine test_executable_quotient_call_and_congruence_schema()
+    satisfies Stage05TypingQuotientsTests::run
+    crashes? Trap
+{
+    let pure_val: |q|::MachinePurityMeta = |q|::MachinePurityMeta {
+        has_crashes: false,
+        has_reaches: false,
+        has_invokes: false,
+        suspends: false,
+        blocks: false,
+        has_result: true,
+        has_erased: false,
+        has_borrowed: false
+    };
+    let pure_thm: |q|::MachinePurityMeta = |q|::MachinePurityMeta {
+        has_crashes: false,
+        has_reaches: false,
+        has_invokes: false,
+        suspends: false,
+        blocks: false,
+        has_result: false,
+        has_erased: false,
+        has_borrowed: false
+    };
+    // 2 args: first is a quotient class, second is pass-through -> expects 3 congruence params.
+    let arg_flags: [bool; 2] = [true, false];
+    let ok_plan: |q|::QuotientCallPlan = |q|::plan_executable_quotient_call(
+        |q|::CongruenceCheckInput {
+            op_kind: |q|::OP_LIFT,
+            theorem_evidence_count: 2u64,
+            rep_purity: pure_val,
+            cong_purity: pure_thm,
+            transport_purity: pure_thm,
+            rep_param_count: 2u64,
+            rep_requires_count: 1u64,
+            call_arg_count: 2u64,
+            cong_param_count: 3u64,
+            cong_requires_count: 3u64,
+            cong_ensures_count: 1u64,
+            ensures_kind: |q|::ENSURES_RELATION,
+            has_result_quotient: true,
+            ensures_relation_matches: true,
+            left_side_matches: true,
+            right_side_matches: true
+        },
+        @arg_flags[..]
+    );
+    assert_eq_u64(ok_plan.status, |q|::STATUS_OK);
+    assert_eq_u64(ok_plan.quotient_arg_count, 1u64);
+    assert_eq_u64(ok_plan.expected_cong_params, 3u64);
+    assert_eq_u64(ok_plan.max_cong_requires, 3u64);
+    assert_true(ok_plan.wraps_result_record);
+
+    // Negative twin 1: extra unallowed requires premise refuses.
+    let extra_req: |q|::QuotientCallPlan = |q|::plan_executable_quotient_call(
+        |q|::CongruenceCheckInput {
+            op_kind: |q|::OP_LIFT,
+            theorem_evidence_count: 2u64,
+            rep_purity: pure_val,
+            cong_purity: pure_thm,
+            transport_purity: pure_thm,
+            rep_param_count: 2u64,
+            rep_requires_count: 1u64,
+            call_arg_count: 2u64,
+            cong_param_count: 3u64,
+            cong_requires_count: 4u64,
+            cong_ensures_count: 1u64,
+            ensures_kind: |q|::ENSURES_RELATION,
+            has_result_quotient: true,
+            ensures_relation_matches: true,
+            left_side_matches: true,
+            right_side_matches: true
+        },
+        @arg_flags[..]
+    );
+    assert_eq_u64(extra_req.status, |q|::STATUS_VIOLATION);
+
+    // Negative twin 2: Quotient::define with 2 theorems (transport only allowed on lift) refuses.
+    let bad_define: |q|::QuotientCallPlan = |q|::plan_executable_quotient_call(
+        |q|::CongruenceCheckInput {
+            op_kind: |q|::OP_DEFINE,
+            theorem_evidence_count: 2u64,
+            rep_purity: pure_val,
+            cong_purity: pure_thm,
+            transport_purity: pure_thm,
+            rep_param_count: 2u64,
+            rep_requires_count: 1u64,
+            call_arg_count: 2u64,
+            cong_param_count: 3u64,
+            cong_requires_count: 1u64,
+            cong_ensures_count: 1u64,
+            ensures_kind: |q|::ENSURES_BINARY_EQUAL,
+            has_result_quotient: false,
+            ensures_relation_matches: false,
+            left_side_matches: true,
+            right_side_matches: true
+        },
+        @arg_flags[..]
+    );
+    assert_eq_u64(bad_define.status, |q|::STATUS_VIOLATION);
+}
+
+public machine test_law_script_dispatch_and_split_zero_arity_reuse()
+    satisfies Stage05TypingQuotientsTests::run
+    crashes? Trap
+{
+    let cases_plan: |sc|::ScriptDispatchPlan = |sc|::classify_law_script_dispatch(|sc|::ScriptDispatchInput {
+        has_dispatch: true,
+        subject_is_slot: true,
+        resolved_slot: 1u64,
+        formal_count: 2u64,
+        has_default_arm: false,
+        has_fuel: false,
+        callable_param_count: 3u64
+    });
+    assert_eq_u64(cases_plan.mode, |sc|::MODE_CASES);
+    assert_eq_u64(cases_plan.induction_formal, 4u64);
+
+    let fuel_plan: |sc|::ScriptDispatchPlan = |sc|::classify_law_script_dispatch(|sc|::ScriptDispatchInput {
+        has_dispatch: true,
+        subject_is_slot: true,
+        resolved_slot: 1u64,
+        formal_count: 2u64,
+        has_default_arm: false,
+        has_fuel: true,
+        callable_param_count: 3u64
+    });
+    assert_eq_u64(fuel_plan.mode, |sc|::MODE_FUEL);
+
+    // Nat-like split: case 0 has arity 0 (reuses outer slots), case 1 has arity 1 (shifts 5 outer slots).
+    let arities: [u64; 2] = [0u64, 1u64];
+    let arms: [|sc|::SplitArmRow; 2] = [
+        |sc|::SplitArmRow {
+            case_index: 1u64,
+            has_condition: false,
+            is_crash_target: false
+        },
+        |sc|::SplitArmRow {
+            case_index: 0u64,
+            has_condition: false,
+            is_crash_target: false
+        }
+    ];
+    let ok_split: |sc|::SplitPlanOutcome = |sc|::plan_split_case_scopes(false, false, @arities[..], @arms[..], 5u64);
+    assert_eq_u64(ok_split.status, |sc|::STATUS_OK);
+    assert_eq_u64(ok_split.emitted_cases, 2u64);
+    assert_eq_u64(ok_split.zero_arity_reused_count, 1u64);
+    assert_eq_u64(ok_split.shifted_slot_writes, 5u64);
+
+    // Negative twins: default arm -> Violation, out-of-range case -> ForeignIdentity, duplicate case arm -> Violation.
+    let def_split: |sc|::SplitPlanOutcome = |sc|::plan_split_case_scopes(true, false, @arities[..], @arms[..], 5u64);
+    assert_eq_u64(def_split.status, |sc|::STATUS_VIOLATION);
+
+    let bad_case_arms: [|sc|::SplitArmRow; 2] = [
+        |sc|::SplitArmRow {
+            case_index: 0u64,
+            has_condition: false,
+            is_crash_target: false
+        },
+        |sc|::SplitArmRow {
+            case_index: 7u64,
+            has_condition: false,
+            is_crash_target: false
+        }
+    ];
+    let oob_split: |sc|::SplitPlanOutcome = |sc|::plan_split_case_scopes(false, false, @arities[..], @bad_case_arms[..], 5u64);
+    assert_eq_u64(oob_split.status, |sc|::STATUS_FOREIGN_IDENTITY);
+
+    let dup_arms: [|sc|::SplitArmRow; 2] = [
+        |sc|::SplitArmRow {
+            case_index: 0u64,
+            has_condition: false,
+            is_crash_target: false
+        },
+        |sc|::SplitArmRow {
+            case_index: 0u64,
+            has_condition: false,
+            is_crash_target: false
+        }
+    ];
+    let dup_split: |sc|::SplitPlanOutcome = |sc|::plan_split_case_scopes(false, false, @arities[..], @dup_arms[..], 5u64);
+    assert_eq_u64(dup_split.status, |sc|::STATUS_VIOLATION);
+}
