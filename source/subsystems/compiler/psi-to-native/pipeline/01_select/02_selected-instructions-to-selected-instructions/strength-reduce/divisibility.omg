@@ -30,7 +30,7 @@ machine refine_inverse(
     inverse: u64,
     rounds: u8
 ) -> u64
-    terminates?
+    terminates by rounds
 {
     match rounds == 0u8 {
         true -> inverse,
@@ -42,9 +42,7 @@ machine refine_inverse(
 // t trailing zeros, rotating the product by t maps d*k to k.
 public machine plan_divisibility(
     input: DivisibilityInput
-) -> DivisibilityPlan
-    terminates?
-{
+) -> DivisibilityPlan {
     let d: u64 = input.divisor;
     let power_of_two: bool = |md|::is_power_of_two_u64(d);
     let equality: bool = input.condition == |rs|::COND_EQ;
@@ -114,9 +112,7 @@ public data DivisibilityRewrite [copy] {
 public machine lower_divisibility(
     input: DivisibilityInput,
     registers: DivisibilityRegisters
-) -> DivisibilityRewrite
-    terminates?
-{
+) -> DivisibilityRewrite {
     let plan: DivisibilityPlan = plan_divisibility(input);
     let empty: DivisibilityStep = DivisibilityStep { kind: 0u8, lhs: 0u32, rhs: 0u32, dst: 0u32, immediate: 0u64 };
     match plan.folded {

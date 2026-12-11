@@ -237,7 +237,7 @@ machine walk_fallthrough_acyclic(
     b2_idx: u64,
     fallthrough_next: @[u64]
 ) -> bool
-    terminates?
+    terminates by steps_left
 {
     transition cursor == NONE_IDX {
         true -> true,
@@ -298,7 +298,6 @@ public machine can_assign_folded_fallthrough(
     requires b2_idx < fallthrough_next.length
     requires target_idx < dead_blocks.length
     requires target_idx < fallthrough_pred_counts.length
-    terminates?
 {
     transition target_idx == b1_idx || target_idx == b2_idx || target_idx == entry_idx || dead_blocks[target_idx] != 0u8 {
         true -> false,
@@ -340,9 +339,7 @@ public machine immediate_shift_dir(
 
 public machine ubfx_mask_width(
     inst: FuseInst
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition inst.kind == IK_AND_MASK && inst.width >= 1u8 && inst.width <= 63u8 {
         true -> inst.width,
         false -> {
@@ -405,23 +402,24 @@ machine set_u32_if(
 
 machine is_settlement_blocked_loop(
     settlements: @[u64],
-    s_idx: u64,
+    settlement_index: u64,
     s_count: u64,
     sh_pos: u64,
     k: u64,
     has_work: bool
 ) -> bool
     requires s_count <= settlements.length
-    terminates?
+    requires settlement_index <= s_count
+    terminates by s_count - settlement_index
 {
-    transition s_idx >= s_count {
+    transition settlement_index >= s_count {
         true -> false,
         false -> {
-            let pos: u64 = settlements[s_idx];
+            let pos: u64 = settlements[settlement_index];
             let hit: bool = pos == sh_pos || (has_work && pos > sh_pos && pos <= k);
             transition hit {
                 true -> true,
-                false -> is_settlement_blocked_loop(settlements, s_idx + 1u64, s_count, sh_pos, k, has_work)
+                false -> is_settlement_blocked_loop(settlements, settlement_index + 1u64, s_count, sh_pos, k, has_work)
             }
         }
     }
@@ -454,27 +452,28 @@ machine inst_value_def(
 machine is_intervening_blocked_loop(
     insts: @[FuseInst],
     deleted: @[u8],
-    m: u64,
+    scan_index: u64,
     k: u64,
     src_reg: u32,
     has_work: bool
 ) -> bool
     requires k <= insts.length
     requires k <= deleted.length
-    terminates?
+    requires scan_index <= k
+    terminates by k - scan_index
 {
-    transition m >= k {
+    transition scan_index >= k {
         true -> false,
         false -> {
-            transition deleted[m] != 0u8 {
-                true -> is_intervening_blocked_loop(insts, deleted, m + 1u64, k, src_reg, has_work),
+            transition deleted[scan_index] != 0u8 {
+                true -> is_intervening_blocked_loop(insts, deleted, scan_index + 1u64, k, src_reg, has_work),
                 false -> {
-                    let mid: FuseInst = insts[m];
+                    let mid: FuseInst = insts[scan_index];
                     let redefs_src: bool = inst_def_reg(mid) == src_reg;
                     let barrier: bool = has_work && mid.kind == IK_BARRIER;
                     transition redefs_src || barrier {
                         true -> true,
-                        false -> is_intervening_blocked_loop(insts, deleted, m + 1u64, k, src_reg, has_work)
+                        false -> is_intervening_blocked_loop(insts, deleted, scan_index + 1u64, k, src_reg, has_work)
                     }
                 }
             }
@@ -490,7 +489,7 @@ machine find_shift_producer_rev(
 ) -> u64
     requires p_plus1 <= insts.length
     requires p_plus1 <= deleted.length
-    terminates?
+    terminates by p_plus1
 {
     transition p_plus1 == 0u64 {
         true -> NONE_IDX,
@@ -560,7 +559,6 @@ machine try_fuse_alu_operand(
     requires k < insts.length
     requires k < deleted.length
     requires settlement_count <= settlements.length
-    terminates?
 {
     transition get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
         true -> false,
@@ -637,7 +635,6 @@ machine try_fuse_ubfx_at(
     requires k < insts.length
     requires k < deleted.length
     requires settlement_count <= settlements.length
-    terminates?
 {
     let inst: FuseInst = insts[k];
     let width: u8 = ubfx_mask_width(inst);
@@ -696,17 +693,18 @@ machine try_fuse_ubfx_at(
 
 machine reset_u8_loop(
     buf: @mutable [u8],
-    idx: u64,
+    elem_index: u64,
     count: u64
 ) -> u64
     requires count <= buf.length
-    terminates?
+    requires elem_index <= count
+    terminates by count - elem_index
 {
-    transition idx >= count {
+    transition elem_index >= count {
         true -> 0u64,
         false -> {
-            buf[idx] = 0u8;
-            reset_u8_loop(buf, idx + 1u64, count)
+            buf[elem_index] = 0u8;
+            reset_u8_loop(buf, elem_index + 1u64, count)
         }
     }
 }
@@ -730,30 +728,31 @@ machine build_prefix_and_compact(
     insts: @mutable [FuseInst],
     deleted: @[u8],
     prefix_map: @mutable [u64],
-    r: u64,
-    w: u64,
+    read_index: u64,
+    write_index: u64,
     len: u64
 ) -> u64
     requires len <= insts.length
     requires len <= deleted.length
     requires len < prefix_map.length
-    requires w <= r
-    terminates?
+    requires write_index <= read_index
+    requires read_index <= len
+    terminates by len - read_index
 {
-    transition r >= len {
+    transition read_index >= len {
         true -> {
-            prefix_map[len] = w;
-            w
+            prefix_map[len] = write_index;
+            write_index
         },
         false -> {
-            prefix_map[r] = w;
-            transition deleted[r] == 0u8 {
+            prefix_map[read_index] = write_index;
+            transition deleted[read_index] == 0u8 {
                 true -> {
-                    let cur: FuseInst = insts[r];
-                    _ = copy_fuse_inst_if(insts, w, cur);
-                    build_prefix_and_compact(insts, deleted, prefix_map, r + 1u64, w + 1u64, len)
+                    let cur: FuseInst = insts[read_index];
+                    _ = copy_fuse_inst_if(insts, write_index, cur);
+                    build_prefix_and_compact(insts, deleted, prefix_map, read_index + 1u64, write_index + 1u64, len)
                 },
-                false -> build_prefix_and_compact(insts, deleted, prefix_map, r + 1u64, w, len)
+                false -> build_prefix_and_compact(insts, deleted, prefix_map, read_index + 1u64, write_index, len)
             }
         }
     }
@@ -776,7 +775,8 @@ machine fuse_block_loop(
     requires len <= deleted.length
     requires settlement_count <= settlements.length
     requires fused_acc <= k
-    terminates?
+    requires k <= len
+    terminates by len - k
 {
     transition k >= len {
         true -> fused_acc,
@@ -923,7 +923,6 @@ public machine fuse_block_shifted_alu_and_ubfx(
     requires len <= deleted.length
     requires len < prefix_map.length
     requires settlement_count <= settlements.length
-    terminates?
 {
     transition len < 2u64 {
         true -> FuseResult { changed: false, new_len: len, fused_count: 0u64 },
@@ -972,7 +971,7 @@ machine find_definition(
 ) -> u64
     requires before <= insts.length
     requires before <= deleted.length
-    terminates?
+    terminates by before
 {
     match before {
         0u64 -> NONE_IDX,
@@ -997,7 +996,7 @@ machine word_shift_at(
 ) -> WordShift
     requires before <= insts.length
     requires before <= deleted.length
-    terminates?
+    terminates by before
 {
     let missing: WordShift = WordShift {
         direction: SH_NONE,
@@ -1043,7 +1042,6 @@ machine low_word_direction(
 ) -> u8
     requires sh.producer <= insts.length
     requires sh.producer <= deleted.length
-    terminates?
 {
     match {
         sh.shift >= 32u8 -> SH_NONE,
@@ -1072,19 +1070,20 @@ machine low_word_direction(
 machine settled_between(
     settlements: @[u64],
     count: u64,
-    index: u64,
+    settlement_index: u64,
     start: u64,
     end: u64
 ) -> bool
     requires count <= settlements.length
-    terminates?
+    requires settlement_index <= count
+    terminates by count - settlement_index
 {
-    match index < count {
+    match settlement_index < count {
         true -> {
-            let pos: u64 = settlements[index];
+            let pos: u64 = settlements[settlement_index];
             match pos >= start && pos <= end {
                 true -> true,
-                false -> settled_between(settlements, count, index + 1u64, start, end)
+                false -> settled_between(settlements, count, settlement_index + 1u64, start, end)
             }
         },
         false -> false
@@ -1103,7 +1102,6 @@ machine word_alu_operand(
 ) -> WordShift
     requires alu_pos < insts.length
     requires alu_pos < deleted.length
-    terminates?
 {
     let row: FuseInst = insts[alu_pos];
     let pre_fused: bool = row.kind == IK_SHIFTED_ALU || row.kind == IK_ADD_SHIFTED_LEFT;
@@ -1156,7 +1154,6 @@ machine stable_operand(
 ) -> bool
     requires end <= insts.length
     requires end <= deleted.length
-    terminates?
 {
     let pos: u64 = find_definition(insts, deleted, end, reg);
     pos == NONE_IDX || pos < start
@@ -1174,7 +1171,6 @@ machine try_narrow_fold(
     requires end < insts.length
     requires end < deleted.length
     requires settlement_count <= settlements.length
-    terminates?
 {
     let row: FuseInst = insts[end];
     match {
@@ -1244,7 +1240,8 @@ machine crosses_barrier(
     moves_work: bool
 ) -> bool
     requires end <= insts.length
-    terminates?
+    requires pos <= end
+    terminates by end - pos
 {
     match moves_work && pos < end {
         true ->
@@ -1273,7 +1270,6 @@ machine install_word_fold(
     requires sh.producer <= alu_pos
     requires alu_pos < end
     requires settlement_count <= settlements.length
-    terminates?
 {
     let dir: u8 = low_word_direction(insts, deleted, sh);
     let row: FuseInst = insts[end];
@@ -1348,7 +1344,6 @@ machine try_test_fold(
     requires end < insts.length
     requires end < deleted.length
     requires settlement_count <= settlements.length
-    terminates?
 {
     let row: FuseInst = insts[end];
     let producer: u64 = find_definition(insts, deleted, end, row.op0);

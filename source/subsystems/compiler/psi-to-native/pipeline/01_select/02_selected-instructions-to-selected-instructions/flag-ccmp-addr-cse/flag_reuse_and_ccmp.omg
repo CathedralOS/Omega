@@ -111,7 +111,6 @@ machine scan_select_targets(
     term_reads_nzcv: bool
 ) -> u8
     requires start <= insts.length
-    terminates?
 {
     walk(insts, start, term_reads_nzcv, 0u8)
 
@@ -123,7 +122,7 @@ machine scan_select_targets(
         found_any: u8
     ) -> u8
         requires pos <= insts.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {
@@ -161,7 +160,6 @@ machine rewrite_select_targets(
     nonzero_is_true: bool
 ) -> u32
     requires start <= insts.length
-    terminates?
 {
     walk(insts, start, orig_cond, nonzero_is_true, 0u32)
 
@@ -173,7 +171,7 @@ machine rewrite_select_targets(
         count: u32
     ) -> u32
         requires pos <= insts.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {
@@ -234,7 +232,6 @@ public machine fold_block_flag_reuse(
 ) -> FlagReuseStats
     requires const_stamps.length == const_vals.length
     requires bool_stamps.length == bool_conds.length
-    terminates?
 {
     walk(insts, term_reads_nzcv, const_stamps, const_vals, bool_stamps, bool_conds, 0u64, 1u32, 1u32, 0u8, 0u32, 0u32, 0u64, 0u32, 0u32, 0u32)
 
@@ -259,7 +256,7 @@ public machine fold_block_flag_reuse(
         requires const_stamps.length == const_vals.length
         requires bool_stamps.length == bool_conds.length
         requires pos <= insts.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {

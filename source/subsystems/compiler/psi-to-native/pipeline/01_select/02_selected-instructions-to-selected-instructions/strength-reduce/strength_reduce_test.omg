@@ -22,15 +22,13 @@ public trait StrengthReduceTests {
     machine run(
         bufs: @mutable TestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: TestBufs;
     Test(@mutable bufs);
@@ -104,7 +102,6 @@ machine test_mul_decomp_and_magic_div_multipliers(
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
-    terminates?
 {
     bufs.dead_blocks[0u64] = 0u8;
 
@@ -164,7 +161,6 @@ machine test_range_check_combine_and_fallthrough_forest(
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
-    terminates?
 {
     // ASCII digit range: 48 <= x && x <= 57 -> lo=48, width=10
     let b_lo: |rs|::Bound = |rs|::true_bound_for_select_cond(|rs|::COND_UGE, 48u64, 0i64);
@@ -229,15 +225,16 @@ machine test_range_check_combine_and_fallthrough_forest(
 
 machine zero_u32_buf(
     buf: @mutable [u32],
-    idx: u64
+    elem_index: u64
 ) -> u64
-    terminates?
+    requires elem_index <= buf.length
+    terminates by buf.length - elem_index
 {
-    transition idx >= buf.length {
+    transition elem_index >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = 0u32;
-            zero_u32_buf(buf, idx + 1u64)
+            buf[elem_index] = 0u32;
+            zero_u32_buf(buf, elem_index + 1u64)
         }
     }
 }
@@ -248,7 +245,6 @@ machine test_fuse_ubfx_and_shifted_alu_with_settlement_remap(
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
-    terminates?
 {
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
@@ -324,7 +320,6 @@ machine test_signed_ubfx_sign_fill_boundary(
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
-    terminates?
 {
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
@@ -386,7 +381,6 @@ machine test_conditional_select_arithmetic_arms(
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
-    terminates?
 {
     bufs.dead_blocks[0u64] = 0u8;
     let plain: |cs|::SelectArm = make_select_arm(1u32, |cs|::ARM_PLAIN, false, 0u64, false, 0u64);
@@ -438,7 +432,6 @@ machine test_modular_inverse_divisibility(
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
-    terminates?
 {
     bufs.dead_blocks[0u64] = 0u8;
     let odd: |div|::DivisibilityPlan = |div|::plan_divisibility(divisibility_input(3u64, 1u32, true));
@@ -486,7 +479,6 @@ machine test_shifted_add_cmp_tst_and_word_alu(
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
-    terminates?
 {
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
@@ -576,7 +568,6 @@ machine test_word_compare_signed_flag_observation(
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
-    terminates?
 {
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);
@@ -624,7 +615,6 @@ machine test_word_tst_preserves_observed_nzcv(
 )
     satisfies StrengthReduceTests::run
     crashes? Trap
-    terminates?
 {
     _ = zero_u32_buf(@mutable bufs.defs[..], 0u64);
     _ = zero_u32_buf(@mutable bufs.uses[..], 0u64);

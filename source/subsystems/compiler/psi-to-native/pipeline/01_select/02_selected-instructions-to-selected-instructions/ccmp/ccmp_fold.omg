@@ -15,24 +15,26 @@ public data BlockFoldResult [copy] {
 machine clear_u8_val(
     buf: @mutable [u8],
     val: u8,
-    idx: u64
+    elem_index: u64
 ) -> u64
-    terminates?
+    requires elem_index <= buf.length
+    terminates by buf.length - elem_index
 {
-    transition idx >= buf.length {
+    transition elem_index >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = val;
-            clear_u8_val(buf, val, idx + 1u64)
+            buf[elem_index] = val;
+            clear_u8_val(buf, val, elem_index + 1u64)
         }
     }
 }
 
 machine clear_chains_loop(
     buf: @mutable [|cm|::ActiveBoolChain],
-    idx: u64
+    chain_index: u64
 ) -> u64
-    terminates?
+    requires chain_index <= buf.length
+    terminates by buf.length - chain_index
 {
     let empty_m: |cm|::ChainMeta = |cm|::ChainMeta {
         inst_id: 0u64,
@@ -49,11 +51,11 @@ machine clear_chains_loop(
         last_idx: 0u64,
         meta: empty_m
     };
-    transition idx >= buf.length {
+    transition chain_index >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = empty_c;
-            clear_chains_loop(buf, idx + 1u64)
+            buf[chain_index] = empty_c;
+            clear_chains_loop(buf, chain_index + 1u64)
         }
     }
 }
@@ -120,16 +122,17 @@ machine find_chain_meta(
     metas: @[|cm|::ChainMeta],
     meta_len: u64,
     inst_id: u64,
-    idx: u64
+    meta_index: u64
 ) -> u64
-    terminates?
+    requires meta_index <= metas.length
+    terminates by metas.length - meta_index
 {
-    transition idx >= meta_len || idx >= metas.length {
+    transition meta_index >= meta_len || meta_index >= metas.length {
         true -> |cm|::EMPTY_IDX,
         false -> {
-            transition metas[idx].inst_id == inst_id {
-                true -> idx,
-                false -> find_chain_meta(metas, meta_len, inst_id, idx + 1u64)
+            transition metas[meta_index].inst_id == inst_id {
+                true -> meta_index,
+                false -> find_chain_meta(metas, meta_len, inst_id, meta_index + 1u64)
             }
         }
     }
@@ -139,9 +142,7 @@ machine upsert_chain_meta(
     metas: @mutable [|cm|::ChainMeta],
     meta_len: u64,
     m: |cm|::ChainMeta
-) -> u64
-    terminates?
-{
+) -> u64 {
     let pos: u64 = find_chain_meta(metas, meta_len, m.inst_id, 0u64);
     transition pos != |cm|::EMPTY_IDX && pos < metas.length {
         true -> {
@@ -163,14 +164,12 @@ machine upsert_chain_meta(
 machine remove_inst_at(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
-    idx: u64
-) -> u64
-    terminates?
-{
-    transition idx >= inst_count || inst_count == 0u64 || idx >= insts.length {
+    inst_index: u64
+) -> u64 {
+    transition inst_index >= inst_count || inst_count == 0u64 || inst_index >= insts.length {
         true -> inst_count,
         false -> {
-            _ = shift_left_loop(insts, idx, inst_count - 1u64);
+            _ = shift_left_loop(insts, inst_index, inst_count - 1u64);
             inst_count - 1u64
         }
     }
@@ -178,16 +177,17 @@ machine remove_inst_at(
 
 machine shift_left_loop(
     insts: @mutable [|cm|::InstRec],
-    idx: u64,
+    inst_index: u64,
     last: u64
 ) -> u64
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition idx >= last || idx + 1u64 >= insts.length {
+    transition inst_index >= last || inst_index + 1u64 >= insts.length {
         true -> 0u64,
         false -> {
-            insts[idx] = insts[idx + 1u64];
-            shift_left_loop(insts, idx + 1u64, last)
+            insts[inst_index] = insts[inst_index + 1u64];
+            shift_left_loop(insts, inst_index + 1u64, last)
         }
     }
 }
@@ -197,9 +197,7 @@ machine hoist_inst_before(
     insts: @mutable [|cm|::InstRec],
     head_idx: u64,
     cmp2_idx: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition head_idx >= cmp2_idx || cmp2_idx >= insts.length {
         true -> 0u64,
         false -> {
@@ -216,7 +214,7 @@ machine shift_right_loop(
     head_idx: u64,
     cur: u64
 ) -> u64
-    terminates?
+    terminates by cur
 {
     transition cur <= head_idx || cur >= insts.length {
         true -> 0u64,
@@ -411,7 +409,8 @@ machine gap_flags_clean(
     end: u64,
     skip_idx: u64
 ) -> bool
-    terminates?
+    requires start <= insts.length
+    terminates by insts.length - start
 {
     transition start >= end || start >= insts.length {
         true -> true,
@@ -433,7 +432,8 @@ machine span_flags_clean_case_b(
     mat_idx: u64,
     last_idx: u64
 ) -> bool
-    terminates?
+    requires start <= insts.length
+    terminates by insts.length - start
 {
     transition start >= end || start >= insts.length {
         true -> true,
@@ -464,7 +464,8 @@ machine range_avoids_write_vreg(
     end: u64,
     v: u64
 ) -> bool
-    terminates?
+    requires start <= insts.length
+    terminates by insts.length - start
 {
     transition start >= end || start >= insts.length {
         true -> true,
@@ -481,10 +482,8 @@ machine cmp2_inputs_safe_to_hoist(
     insts: @[|cm|::InstRec],
     head_idx: u64,
     cmp2_idx: u64
-) -> bool
-    terminates?
-{
-    transition cmp2_idx >= insts.length {
+) -> bool {
+    transition head_idx > insts.length || cmp2_idx >= insts.length {
         true -> false,
         false -> {
             let c2: |cm|::InstRec = insts[cmp2_idx];
@@ -588,9 +587,7 @@ machine seed_chain_or_const(
     meta_len: u64,
     const_01: @mutable [u8],
     bool_chains: @mutable [|cm|::ActiveBoolChain]
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition !ins.simple {
         true -> 0u64,
         false -> {
@@ -668,9 +665,7 @@ machine try_fold_select_at(
     bool_chains: @[|cm|::ActiveBoolChain],
     metas: @mutable [|cm|::ChainMeta],
     meta_len: u64
-) -> StepOutcome
-    terminates?
-{
+) -> StepOutcome {
     let no_fold: StepOutcome = StepOutcome {
         folded: false,
         new_inst_count: inst_count,
@@ -747,9 +742,7 @@ machine try_case_a_then_b(
     use_counts: @mutable [u64],
     metas: @mutable [|cm|::ChainMeta],
     meta_len: u64
-) -> StepOutcome
-    terminates?
-{
+) -> StepOutcome {
     let no_fold: StepOutcome = StepOutcome {
         folded: false,
         new_inst_count: inst_count,
@@ -833,7 +826,7 @@ machine sat_inc_u64(
 }
 
 machine scan_one_select_loop(
-    i: u64,
+    inst_index: u64,
     inst_count: u64,
     term_reads_nzcv: bool,
     ft: FlagTrack,
@@ -845,9 +838,10 @@ machine scan_one_select_loop(
     metas: @mutable [|cm|::ChainMeta],
     meta_len: u64
 ) -> StepOutcome
-    terminates?
+    requires inst_index <= insts.length
+    terminates by insts.length - inst_index
 {
-    transition i >= inst_count || i >= insts.length {
+    transition inst_index >= inst_count || inst_index >= insts.length {
         true -> StepOutcome {
                 folded: false,
                 new_inst_count: inst_count,
@@ -855,7 +849,7 @@ machine scan_one_select_loop(
             },
         false -> {
             let out: StepOutcome = try_fold_select_at(
-                i,
+                inst_index,
                 inst_count,
                 term_reads_nzcv,
                 ft,
@@ -870,13 +864,25 @@ machine scan_one_select_loop(
             transition out.folded {
                 true -> out,
                 false -> {
-                    let ins: |cm|::InstRec = insts[i];
-                    let ft1: FlagTrack = advance_flag_track(ins, i, ft);
+                    let ins: |cm|::InstRec = insts[inst_index];
+                    let ft1: FlagTrack = advance_flag_track(ins, inst_index, ft);
                     _ = invalidate_vreg_on_write(ins.op0, ins.op0_access, const_01, bool_chains);
                     _ = invalidate_vreg_on_write(ins.op1, ins.op1_access, const_01, bool_chains);
                     _ = invalidate_vreg_on_write(ins.op2, ins.op2_access, const_01, bool_chains);
-                    _ = seed_chain_or_const(ins, i, ft1, metas, meta_len, const_01, bool_chains);
-                    scan_one_select_loop(i + 1u64, inst_count, term_reads_nzcv, ft1, insts, is_multi_def, use_counts, const_01, bool_chains, metas, meta_len)
+                    _ = seed_chain_or_const(ins, inst_index, ft1, metas, meta_len, const_01, bool_chains);
+                    scan_one_select_loop(
+                        inst_index + 1u64,
+                        inst_count,
+                        term_reads_nzcv,
+                        ft1,
+                        insts,
+                        is_multi_def,
+                        use_counts,
+                        const_01,
+                        bool_chains,
+                        metas,
+                        meta_len
+                    )
                 }
             }
         }
@@ -887,33 +893,35 @@ machine scan_one_select_loop(
 
 machine clear_bool_limit(
     buf: @mutable [bool],
-    idx: u64,
+    elem_index: u64,
     limit: u64
 ) -> u64
-    terminates?
+    requires elem_index <= buf.length
+    terminates by buf.length - elem_index
 {
-    transition idx >= limit || idx >= buf.length {
+    transition elem_index >= limit || elem_index >= buf.length {
         true -> 0u64,
         false -> {
-            buf[idx] = false;
-            clear_bool_limit(buf, idx + 1u64, limit)
+            buf[elem_index] = false;
+            clear_bool_limit(buf, elem_index + 1u64, limit)
         }
     }
 }
 
 machine has_later_kept(
     delete_flags: @[bool],
-    idx: u64,
+    flag_index: u64,
     limit: u64
 ) -> bool
-    terminates?
+    requires flag_index <= delete_flags.length
+    terminates by delete_flags.length - flag_index
 {
-    transition idx >= limit || idx >= delete_flags.length {
+    transition flag_index >= limit || flag_index >= delete_flags.length {
         true -> false,
         false -> {
-            transition !delete_flags[idx] {
+            transition !delete_flags[flag_index] {
                 true -> true,
-                false -> has_later_kept(delete_flags, idx + 1u64, limit)
+                false -> has_later_kept(delete_flags, flag_index + 1u64, limit)
             }
         }
     }
@@ -928,21 +936,22 @@ machine cleanup_dead_mat_loop(
     use_counts: @[u64],
     delete_flags: @mutable [bool]
 ) -> u64
-    terminates?
+    terminates by rem
 {
     transition rem == 0u64 {
         true -> 0u64,
         false -> {
-            let i: u64 = rem - 1u64;
-            transition i >= insts.length || i >= delete_flags.length {
-                true -> cleanup_dead_mat_loop(i, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags),
+            let inst_index: u64 = rem - 1u64;
+            transition inst_index >= insts.length || inst_index >= delete_flags.length {
+                true -> cleanup_dead_mat_loop(inst_index, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags),
                 false -> {
-                    let ins: |cm|::InstRec = insts[i];
+                    let ins: |cm|::InstRec = insts[inst_index];
                     let ok: bool = ins.kind == |cm|::INST_MAT_I64 && ins.simple && !ins.writes_nzcv && ins.op_count == 1u8 && ins.op0_access == |cm|::ACCESS_DEF
                         && !ins.other_origin_dep && use_count_at(use_counts, ins.op0) == 0u64 && !is_multi_def_at(is_multi_def, ins.op0);
-                    let host_ok: bool = has_later_kept(delete_flags, i + 1u64, inst_count) || (!ins.has_edge_prov && (can_transfer_work || !ins.has_work_prov));
-                    _ = set_delete_if(ok && host_ok, delete_flags, i);
-                    cleanup_dead_mat_loop(i, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags)
+                    let host_ok: bool = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (can_transfer_work
+                        || !ins.has_work_prov));
+                    _ = set_delete_if(ok && host_ok, delete_flags, inst_index);
+                    cleanup_dead_mat_loop(inst_index, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags)
                 }
             }
         }
@@ -967,20 +976,21 @@ machine compact_insts_loop(
     insts: @mutable [|cm|::InstRec],
     delete_flags: @[bool],
     inst_count: u64,
-    r: u64,
-    w: u64
+    read_index: u64,
+    write_index: u64
 ) -> u64
-    terminates?
+    requires read_index <= insts.length
+    terminates by insts.length - read_index
 {
-    transition r >= inst_count || r >= insts.length || r >= delete_flags.length {
-        true -> w,
+    transition read_index >= inst_count || read_index >= insts.length || read_index >= delete_flags.length {
+        true -> write_index,
         false -> {
-            transition delete_flags[r] {
-                true -> compact_insts_loop(insts, delete_flags, inst_count, r + 1u64, w),
+            transition delete_flags[read_index] {
+                true -> compact_insts_loop(insts, delete_flags, inst_count, read_index + 1u64, write_index),
                 false -> {
-                    let cur: |cm|::InstRec = insts[r];
-                    let next_w: u64 = write_inst_if(insts, w, cur);
-                    compact_insts_loop(insts, delete_flags, inst_count, r + 1u64, next_w)
+                    let cur: |cm|::InstRec = insts[read_index];
+                    let next_w: u64 = write_inst_if(insts, write_index, cur);
+                    compact_insts_loop(insts, delete_flags, inst_count, read_index + 1u64, next_w)
                 }
             }
         }
@@ -1014,9 +1024,7 @@ public machine fold_block_ccmp_chains(
     bool_chains: @mutable [|cm|::ActiveBoolChain],
     metas: @mutable [|cm|::ChainMeta],
     delete_flags: @mutable [bool]
-) -> BlockFoldResult
-    terminates?
-{
+) -> BlockFoldResult {
     transition inst_count < 4u64 {
         true -> BlockFoldResult { changed: false, kept_len: inst_count, fold_count: 0u64 },
         false ->
@@ -1053,7 +1061,7 @@ machine fixpoint_loop(
     folds: u64,
     fuel: u64
 ) -> BlockFoldResult
-    terminates?
+    terminates by fuel
 {
     transition fuel == 0u64 || inst_count < 4u64 {
         true -> finish_block_fold(insts, inst_count, can_transfer_work, is_multi_def, use_counts, delete_flags, folds),
@@ -1110,9 +1118,7 @@ machine finish_block_fold(
     use_counts: @[u64],
     delete_flags: @mutable [bool],
     folds: u64
-) -> BlockFoldResult
-    terminates?
-{
+) -> BlockFoldResult {
     transition folds == 0u64 {
         true -> BlockFoldResult { changed: false, kept_len: inst_count, fold_count: 0u64 },
         false -> {

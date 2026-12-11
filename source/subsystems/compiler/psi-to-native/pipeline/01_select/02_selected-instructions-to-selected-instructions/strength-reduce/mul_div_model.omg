@@ -85,7 +85,8 @@ machine ctz_loop(
     v: u64,
     acc: u8
 ) -> u8
-    terminates?
+    requires acc <= 64u8
+    terminates by 64u8 - acc
 {
     transition acc >= 64u8 || (v & 1u64) != 0u64 {
         true -> acc,
@@ -95,9 +96,7 @@ machine ctz_loop(
 
 public machine trailing_zeros_u64(
     x: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition x == 0u64 {
         true -> 64u8,
         false -> ctz_loop(x, 0u8)
@@ -108,7 +107,7 @@ machine shr_u64_loop(
     v: u64,
     rem: u8
 ) -> u64
-    terminates?
+    terminates by rem
 {
     transition rem == 0u8 {
         true -> v,
@@ -119,9 +118,7 @@ machine shr_u64_loop(
 public machine shr_u64(
     v: u64,
     shift: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition shift >= 64u8 {
         true -> 0u64,
         false -> shr_u64_loop(v, shift)
@@ -132,9 +129,7 @@ public machine decompose_mul_constant(
     c: u64,
     max_add_shift: u8,
     max_final_shift: u8
-) -> MulDecomp
-    terminates?
-{
+) -> MulDecomp {
     let none: MulDecomp = MulDecomp { kind: MUL_NONE, a: 0u8, b: 0u8 };
     transition c == 0u64 {
         true -> MulDecomp { kind: MUL_ZERO, a: 0u8, b: 0u8 },
@@ -238,7 +233,7 @@ machine magic_unsigned_loop(
 ) -> MagicUnsigned
     requires p >= 63u8
     requires p <= 128u8
-    terminates?
+    terminates by 128u8 - p
 {
     transition p >= 128u8 {
         true -> MagicUnsigned { magic: wrap_add_u64(q2, 1u64), shift: 64u8, add: add },
@@ -264,7 +259,6 @@ public machine magic_unsigned_u64(
     d: u64
 ) -> MagicUnsigned
     requires d >= 3u64
-    terminates?
 {
     let rem_neg_d: u64 = wrap_neg_u64(d) % d;
     let nc: u64 = MAX_U64 - rem_neg_d;
@@ -303,7 +297,7 @@ machine magic_signed_loop(
 ) -> MagicSigned
     requires p >= 63u8
     requires p <= 128u8
-    terminates?
+    terminates by 128u8 - p
 {
     transition p >= 128u8 {
         true -> {
@@ -332,7 +326,6 @@ public machine magic_signed_i64(
 ) -> MagicSigned
     requires d >= 3u64
     requires d <= MAX_I64_AS_U64
-    terminates?
 {
     let rem: u64 = TWO63 % d;
     let nc: u64 = (TWO63 - 1u64) - rem;

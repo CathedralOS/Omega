@@ -153,34 +153,36 @@ machine record_outgoing_escape_for_op(
 
 machine reset_u8_loop(
     buf: @mutable [u8],
-    idx: u64,
+    elem_index: u64,
     count: u64
 ) -> u64
     requires count <= buf.length
-    terminates?
+    requires elem_index <= count
+    terminates by count - elem_index
 {
-    transition idx >= count {
+    transition elem_index >= count {
         true -> 0u64,
         false -> {
-            buf[idx] = 0u8;
-            reset_u8_loop(buf, idx + 1u64, count)
+            buf[elem_index] = 0u8;
+            reset_u8_loop(buf, elem_index + 1u64, count)
         }
     }
 }
 
 machine reset_escape_loop(
     buf: @mutable [u64],
-    idx: u64,
+    elem_index: u64,
     count: u64
 ) -> u64
     requires count <= buf.length
-    terminates?
+    requires elem_index <= count
+    terminates by count - elem_index
 {
-    transition idx >= count {
+    transition elem_index >= count {
         true -> 0u64,
         false -> {
-            buf[idx] = |pm|::MAX_ESCAPE_IDX;
-            reset_escape_loop(buf, idx + 1u64, count)
+            buf[elem_index] = |pm|::MAX_ESCAPE_IDX;
+            reset_escape_loop(buf, elem_index + 1u64, count)
         }
     }
 }
@@ -259,7 +261,7 @@ machine track_disjoint_def(
 
 machine build_disjoint_loop(
     insts: @[|pm|::InstRec],
-    idx: u64,
+    inst_index: u64,
     inst_count: u64,
     non_escaping_locals: @[u8],
     multi_def: @[u8],
@@ -272,18 +274,19 @@ machine build_disjoint_loop(
     outgoing_escape: @mutable [u64]
 ) -> u64
     requires inst_count <= insts.length
-    terminates?
+    requires inst_index <= inst_count
+    terminates by inst_count - inst_index
 {
-    transition idx >= inst_count {
+    transition inst_index >= inst_count {
         true -> 0u64,
         false -> {
-            let inst: |pm|::InstRec = insts[idx];
+            let inst: |pm|::InstRec = insts[inst_index];
             _ = track_disjoint_def(inst, non_escaping_locals, multi_def, global_kind, global_id, global_off, vreg_kind, vreg_id, vreg_off);
-            _ = record_outgoing_escape_for_op(vreg_kind, vreg_id, vreg_off, outgoing_escape, inst.kind, inst.op0, inst.op0_reads, 0u8, idx);
-            _ = record_outgoing_escape_for_op(vreg_kind, vreg_id, vreg_off, outgoing_escape, inst.kind, inst.op1, inst.op1_reads, 1u8, idx);
+            _ = record_outgoing_escape_for_op(vreg_kind, vreg_id, vreg_off, outgoing_escape, inst.kind, inst.op0, inst.op0_reads, 0u8, inst_index);
+            _ = record_outgoing_escape_for_op(vreg_kind, vreg_id, vreg_off, outgoing_escape, inst.kind, inst.op1, inst.op1_reads, 1u8, inst_index);
             build_disjoint_loop(
                 insts,
-                idx + 1u64,
+                inst_index + 1u64,
                 inst_count,
                 non_escaping_locals,
                 multi_def,
@@ -313,7 +316,6 @@ public machine build_block_disjoint_info(
     outgoing_escape: @mutable [u64]
 ) -> u64
     requires inst_count <= insts.length
-    terminates?
 {
     let vlen: u64 = vreg_kind.length;
     let olen: u64 = outgoing_escape.length;
@@ -631,7 +633,8 @@ machine verify_intervening_loop(
 ) -> bool
     requires i2 <= insts.length
     requires i2 <= removed.length
-    terminates?
+    requires k <= i2
+    terminates by i2 - k
 {
     transition k >= i2 {
         true -> true,
@@ -775,7 +778,9 @@ machine search_pair_loop(
     requires limit <= insts.length
     requires limit <= removed.length
     requires i1 < limit
-    terminates?
+    requires i2 > i1
+    requires i2 <= limit
+    terminates by limit - i2
 {
     transition i2 >= limit {
         true -> empty_search_hit(),
@@ -939,7 +944,6 @@ machine search_pair_partner(
     requires inst_count <= insts.length
     requires inst_count <= removed.length
     requires i1 < inst_count
-    terminates?
 {
     let stride: u32 = |pm|::pair_kind_stride(c1.kind);
     let max_off: u32 = |pm|::pair_kind_max_offset(c1.kind);
@@ -988,22 +992,23 @@ machine search_pair_partner(
 
 machine count_pairable_loop(
     insts: @[|pm|::InstRec],
-    idx: u64,
+    inst_index: u64,
     inst_count: u64,
     caps: |pm|::PairCapabilities,
     acc: u64
 ) -> u64
     requires inst_count <= insts.length
-    terminates?
+    requires inst_index <= inst_count
+    terminates by inst_count - inst_index
 {
-    transition idx >= inst_count || acc >= 2u64 {
+    transition inst_index >= inst_count || acc >= 2u64 {
         true -> acc,
         false -> {
-            let inst: |pm|::InstRec = insts[idx];
+            let inst: |pm|::InstRec = insts[inst_index];
             let c: |pm|::PairCandidate = |pm|::classify_candidate(inst);
             transition inst.is_protected == 0u8 && c.valid != 0u8 && |pm|::pair_kind_is_enabled(c.kind, caps) {
-                true -> count_pairable_loop(insts, idx + 1u64, inst_count, caps, acc + 1u64),
-                false -> count_pairable_loop(insts, idx + 1u64, inst_count, caps, acc)
+                true -> count_pairable_loop(insts, inst_index + 1u64, inst_count, caps, acc + 1u64),
+                false -> count_pairable_loop(insts, inst_index + 1u64, inst_count, caps, acc)
             }
         }
     }
@@ -1057,25 +1062,26 @@ machine copy_inst_if(
 machine compact_loop(
     insts: @mutable [|pm|::InstRec],
     removed: @[u8],
-    r: u64,
-    w: u64,
+    read_index: u64,
+    write_index: u64,
     inst_count: u64
 ) -> u64
     requires inst_count <= insts.length
     requires inst_count <= removed.length
-    requires w <= r
-    terminates?
+    requires write_index <= read_index
+    requires read_index <= inst_count
+    terminates by inst_count - read_index
 {
-    transition r >= inst_count {
-        true -> w,
+    transition read_index >= inst_count {
+        true -> write_index,
         false -> {
-            transition removed[r] == 0u8 {
+            transition removed[read_index] == 0u8 {
                 true -> {
-                    let cur: |pm|::InstRec = insts[r];
-                    _ = copy_inst_if(insts, w, cur);
-                    compact_loop(insts, removed, r + 1u64, w + 1u64, inst_count)
+                    let cur: |pm|::InstRec = insts[read_index];
+                    _ = copy_inst_if(insts, write_index, cur);
+                    compact_loop(insts, removed, read_index + 1u64, write_index + 1u64, inst_count)
                 },
-                false -> compact_loop(insts, removed, r + 1u64, w, inst_count)
+                false -> compact_loop(insts, removed, read_index + 1u64, write_index, inst_count)
             }
         }
     }
@@ -1089,7 +1095,6 @@ machine maybe_compact_block_insts(
 ) -> u64
     requires inst_count <= insts.length
     requires inst_count <= removed.length
-    terminates?
 {
     transition block_changed != 0u8 {
         true -> compact_loop(insts, removed, 0u64, 0u64, inst_count),
@@ -1213,7 +1218,8 @@ machine pair_block_loop(
 ) -> LoopState
     requires inst_count <= insts.length
     requires inst_count <= removed.length
-    terminates?
+    requires i1 <= inst_count
+    terminates by inst_count - i1
 {
     transition i1 >= inst_count {
         true -> st,
@@ -1350,7 +1356,6 @@ public machine pair_block_loads_and_stores(
 ) -> PairResult
     requires inst_count <= insts.length
     requires inst_count <= removed.length
-    terminates?
 {
     let cand_count: u64 = count_pairable_loop(insts, 0u64, inst_count, caps, 0u64);
     transition inst_count < 2u64 || cand_count < 2u64 {

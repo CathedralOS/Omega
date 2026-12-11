@@ -46,7 +46,6 @@ public machine split_aarch64_large_offsets_in_block(
     cands: @mutable [SplitCandidateMeta]
 ) -> SplitSummary
     requires cand_stamps.length == cand_slots.length
-    terminates?
 {
     let cand_count: u64 = collect_candidates(@insts[..], cand_stamps, cand_slots, cands, 1u32);
     match cand_count == 0u64 {
@@ -67,7 +66,6 @@ machine collect_candidates(
 ) -> u64
     requires cand_stamps.length == cand_slots.length
     ensures result <= cands.length
-    terminates?
 {
     walk(insts, cand_stamps, cand_slots, cands, gen, 0u64, 0u64)
 
@@ -84,7 +82,7 @@ machine collect_candidates(
         requires pos <= insts.length
         requires count <= cands.length
         ensures result <= cands.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {
@@ -124,7 +122,6 @@ machine verify_uses(
     gen: u32
 )
     requires cand_stamps.length == cand_slots.length
-    terminates?
 {
     walk(insts, cand_stamps, cand_slots, cands, gen, 0u64)
 
@@ -138,7 +135,7 @@ machine verify_uses(
     )
         requires cand_stamps.length == cand_slots.length
         requires pos <= insts.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {
@@ -229,7 +226,6 @@ machine apply_splits(
 ) -> SplitSummary
     requires cand_stamps.length == cand_slots.length
     requires cand_count <= cands.length
-    terminates?
 {
     let split_defs: u32 = rewrite_defs(insts, cands, cand_count);
     let updated_users: u32 = rewrite_users(insts, cand_stamps, cand_slots, cands, gen);
@@ -242,7 +238,6 @@ machine rewrite_defs(
     cand_count: u64
 ) -> u32
     requires cand_count <= cands.length
-    terminates?
 {
     walk(insts, cands, cand_count, 0u64, 0u32)
 
@@ -255,7 +250,7 @@ machine rewrite_defs(
     ) -> u32
         requires cand_count <= cands.length
         requires pos <= cand_count
-        terminates?
+        terminates by cand_count - pos
     {
         transition pos < cand_count {
             true -> {
@@ -300,7 +295,6 @@ machine rewrite_users(
     gen: u32
 ) -> u32
     requires cand_stamps.length == cand_slots.length
-    terminates?
 {
     walk(insts, cand_stamps, cand_slots, cands, gen, 0u64, 0u32)
 
@@ -315,7 +309,7 @@ machine rewrite_users(
     ) -> u32
         requires cand_stamps.length == cand_slots.length
         requires pos <= insts.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {
@@ -393,7 +387,6 @@ machine find_seen_match(
     scalar_type: u16
 ) -> u64
     requires seen_len <= seen.length
-    terminates?
 {
     walk(seen, seen_len, kind, base, byte_offset, imm_value, vreg_class, scalar_type, 0u64)
 
@@ -410,7 +403,7 @@ machine find_seen_match(
     ) -> u64
         requires seen_len <= seen.length
         requires pos <= seen_len
-        terminates?
+        terminates by seen_len - pos
     {
         transition pos < seen_len {
             true -> {
@@ -436,7 +429,6 @@ public machine cse_same_block_pure_defs(
     repl_vals: @mutable [u32]
 ) -> CseSummary
     requires repl_stamps.length == repl_vals.length
-    terminates?
 {
     let eliminated: u32 = collect_cse(insts, seen, repl_stamps, repl_vals, 1u32);
     match eliminated == 0u32 {
@@ -456,7 +448,6 @@ machine collect_cse(
     gen: u32
 ) -> u32
     requires repl_stamps.length == repl_vals.length
-    terminates?
 {
     walk(insts, seen, repl_stamps, repl_vals, gen, 0u64, 0u64, 0u32)
 
@@ -473,7 +464,7 @@ machine collect_cse(
         requires repl_stamps.length == repl_vals.length
         requires pos <= insts.length
         requires seen_len <= seen.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {
@@ -585,7 +576,6 @@ machine rewrite_cse_uses(
     gen: u32
 ) -> u32
     requires repl_stamps.length == repl_vals.length
-    terminates?
 {
     walk(insts, repl_stamps, repl_vals, gen, 0u64, 0u32)
 
@@ -599,7 +589,7 @@ machine rewrite_cse_uses(
     ) -> u32
         requires repl_stamps.length == repl_vals.length
         requires pos <= insts.length
-        terminates?
+        terminates by insts.length - pos
     {
         transition pos < insts.length {
             true -> {

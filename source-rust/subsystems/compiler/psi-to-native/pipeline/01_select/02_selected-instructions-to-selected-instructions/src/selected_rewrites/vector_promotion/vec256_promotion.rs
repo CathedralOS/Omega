@@ -241,6 +241,29 @@ struct WideSlotAnalysis {
     structural_edge_written_slots: Vec<Vec<LocalStorageSlotId>>,
 }
 
+fn lookup_block_pos(
+    blocks: &selected_instructions::SelectedBlocks,
+    block_id: selected_instructions::SelectedBlockId,
+) -> Option<usize> {
+    let direct = block_id.0 as usize;
+    if let Some(block) = blocks.get(direct)
+        && block.id == block_id
+    {
+        return Some(direct);
+    }
+    let mut low = 0usize;
+    let mut high = blocks.len();
+    while low < high {
+        let mid = low + (high - low) / 2;
+        match blocks[mid].id.cmp(&block_id) {
+            std::cmp::Ordering::Less => low = mid + 1,
+            std::cmp::Ordering::Greater => high = mid,
+            std::cmp::Ordering::Equal => return Some(mid),
+        }
+    }
+    None
+}
+
 /// Analyze local slots that can safely be promoted to wide registers.
 /// Unlike the 128-bit slot analysis, this also admits `StructuralBlockParameter`
 /// and `EdgeSnapshot` slots so loop-carried `[f32; 8]` state parameters and
@@ -255,10 +278,13 @@ fn analyze_wide_slots(
     let mut escaped: Vec<LocalStorageSlotId> = Vec::new();
     let mut structural_edge_read_slots: Vec<Vec<LocalStorageSlotId>> = vec![Vec::new(); n];
     let mut structural_edge_written_slots: Vec<Vec<LocalStorageSlotId>> = vec![Vec::new(); n];
+    let blocks_sorted = function.blocks.iter().is_sorted_by_key(|block| block.id);
     let mut block_id_to_idx: StampMap<usize> = StampMap::new();
-    block_id_to_idx.prepare_len(n);
-    for (i, b) in function.blocks.iter().enumerate() {
-        block_id_to_idx.insert(b.id.0, i);
+    if !blocks_sorted {
+        block_id_to_idx.prepare_len(n);
+        for (block_index, block) in function.blocks.iter().enumerate() {
+            block_id_to_idx.insert(block.id.0, block_index);
+        }
     }
 
     for (&slot, &size) in slot_sizes.iter() {
@@ -338,12 +364,18 @@ fn analyze_wide_slots(
             sorted_set_insert(&mut escaped, s);
         }
         for succ in terminator_successors(&block.terminator) {
-            if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation) {
+            if matches!(succ.role, SelectedSuccessorRole::EdgeTransferContinuation)
+                || succ.structural_bindings.is_empty()
+            {
                 // EdgeTransfer blocks have already materialized their structural_bindings
                 // as explicit Load/Store instructions in the block body.
                 continue;
             }
-            let target_idx = block_id_to_idx.get(succ.block.0).copied();
+            let target_idx = if blocks_sorted {
+                lookup_block_pos(&function.blocks, succ.block)
+            } else {
+                block_id_to_idx.get(succ.block.0).copied()
+            };
             for sb in &succ.structural_bindings {
                 match sb.transport {
                     selected_instructions::SelectedStructuralTransport::Address {
@@ -388,64 +420,78 @@ fn analyze_wide_slots(
     }
 
     let mut ptr_to_slot_global: VregMap<(usize, LocalStorageSlotId, u32)> = VregMap::new();
+    let mut ptr_copies: Vec<(usize, VirtualRegisterId, VirtualRegisterId, Option<u32>)> =
+        Vec::new();
     for (block_idx, block) in function.blocks.iter().enumerate() {
         for inst in &block.instructions {
-            if let SelectedInstructionKind::FrameAddress {
-                slot: FrameStorageSlotId::Local(s),
-                byte_offset,
-            } = &inst.kind
-                && !sorted_set_contains(&escaped, *s)
-                && inst.operands.len() == 1
-                && !multi_def_vregs.contains(&inst.operands[0].virtual_register)
-            {
-                ptr_to_slot_global.insert(
-                    inst.operands[0].virtual_register,
-                    (block_idx, *s, *byte_offset),
-                );
+            #[allow(clippy::wildcard_enum_match_arm)]
+            // Pointer roots and propagation inspect only FrameAddress, CopyI64, and AddressOffset.
+            match &inst.kind {
+                SelectedInstructionKind::FrameAddress {
+                    slot: FrameStorageSlotId::Local(s),
+                    byte_offset,
+                } if !sorted_set_contains(&escaped, *s)
+                    && inst.operands.len() == 1
+                    && !multi_def_vregs.contains(&inst.operands[0].virtual_register) =>
+                {
+                    ptr_to_slot_global.insert(
+                        inst.operands[0].virtual_register,
+                        (block_idx, *s, *byte_offset),
+                    );
+                }
+                SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
+                    ptr_copies.push((
+                        block_idx,
+                        inst.operands[0].virtual_register,
+                        inst.operands[1].virtual_register,
+                        None,
+                    ));
+                }
+                SelectedInstructionKind::AddressOffset { byte_offset }
+                    if inst.operands.len() == 2 =>
+                {
+                    ptr_copies.push((
+                        block_idx,
+                        inst.operands[0].virtual_register,
+                        inst.operands[1].virtual_register,
+                        Some(*byte_offset),
+                    ));
+                }
+                _ => {}
             }
         }
     }
-    for _ in 0..8 {
-        let prev = ptr_to_slot_global.len();
-        for (block_idx, block) in function.blocks.iter().enumerate() {
-            for inst in &block.instructions {
-                #[allow(clippy::wildcard_enum_match_arm)]
-                // Pointer-propagation recognizes only CopyI64 and AddressOffset; other ops do not propagate pointers.
-                match &inst.kind {
-                    SelectedInstructionKind::CopyI64 if inst.operands.len() == 2 => {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let Some(&(_, s, off)) = ptr_to_slot_global.get(&src) {
-                            if !multi_def_vregs.contains(&dst) {
-                                ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, off));
-                            } else {
-                                sorted_set_insert(&mut escaped, s);
-                            }
+    if ptr_to_slot_global.len() > 0 && !ptr_copies.is_empty() {
+        for _ in 0..8 {
+            let prev = ptr_to_slot_global.len();
+            for &(block_idx, src, dst, maybe_offset) in &ptr_copies {
+                let Some(&(_, s, off)) = ptr_to_slot_global.get(&src) else {
+                    continue;
+                };
+                match maybe_offset {
+                    None => {
+                        if !multi_def_vregs.contains(&dst) {
+                            ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, off));
+                        } else {
+                            sorted_set_insert(&mut escaped, s);
                         }
                     }
-                    SelectedInstructionKind::AddressOffset { byte_offset }
-                        if inst.operands.len() == 2 =>
-                    {
-                        let src = inst.operands[0].virtual_register;
-                        let dst = inst.operands[1].virtual_register;
-                        if let Some(&(_, s, off)) = ptr_to_slot_global.get(&src) {
-                            let size = slot_sizes.get(&s).copied().unwrap_or(0);
-                            if !multi_def_vregs.contains(&dst)
-                                && let Some(sum) = off.checked_add(*byte_offset)
-                                && (sum as usize) <= size
-                            {
-                                ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, sum));
-                            } else {
-                                sorted_set_insert(&mut escaped, s);
-                            }
+                    Some(byte_offset) => {
+                        let size = slot_sizes.get(&s).copied().unwrap_or(0);
+                        if !multi_def_vregs.contains(&dst)
+                            && let Some(sum) = off.checked_add(byte_offset)
+                            && (sum as usize) <= size
+                        {
+                            ptr_to_slot_global.insert_if_vacant(dst, (block_idx, s, sum));
+                        } else {
+                            sorted_set_insert(&mut escaped, s);
                         }
                     }
-                    _ => {}
                 }
             }
-        }
-        if ptr_to_slot_global.len() == prev {
-            break;
+            if ptr_to_slot_global.len() == prev {
+                break;
+            }
         }
     }
 
@@ -577,7 +623,9 @@ fn compute_wide_chunk_liveness(
             }
         }
     }
-    chunks.sort_unstable();
+    if !chunks.is_sorted() {
+        chunks.sort_unstable();
+    }
     chunks.dedup();
     let m = chunks.len();
     let n = function.blocks.len();

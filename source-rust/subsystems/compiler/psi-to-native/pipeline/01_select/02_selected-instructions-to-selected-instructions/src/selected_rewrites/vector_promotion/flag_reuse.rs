@@ -342,7 +342,9 @@ pub(super) fn fold_select_flag_reuse(
             origin_pairs.push((inst_id, r.id));
         }
     }
-    origin_pairs.sort_unstable();
+    if !origin_pairs.is_sorted() {
+        origin_pairs.sort_unstable();
+    }
     let (mut use_counts, is_multi_def) = count_function_vreg_uses_and_multi_def(function);
     let mut changed = false;
 
