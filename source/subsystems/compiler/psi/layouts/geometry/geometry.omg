@@ -96,46 +96,46 @@ public machine is_aligned_pow2(
 }
 
 public machine max_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> u64 {
-    match a >= b {
-        true -> a,
-        _ -> b
+    match left >= right {
+        true -> left,
+        _ -> right
     }
 }
 
 public machine checked_add_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    match b <= U64_MAX - a {
-        true -> CheckedU64 { ok: true, value: a + b },
+    match right <= U64_MAX - left {
+        true -> CheckedU64 { ok: true, value: left + right },
         _ -> CheckedU64 { ok: false, value: 0u64 }
     }
 }
 
 public machine checked_mul_u64(
-    a: u64,
-    b: u64
+    left: u64,
+    right: u64
 ) -> CheckedU64 {
-    match a == 0u64 || b == 0u64 {
+    match left == 0u64 || right == 0u64 {
         true -> CheckedU64 { ok: true, value: 0u64 },
-        _ -> check_nonzero(a, b)
+        _ -> check_nonzero(left, right)
     }
 
     machine check_nonzero(
-        a: u64,
-        b: u64
+        left: u64,
+        right: u64
     ) -> CheckedU64
-        requires a > 0u64, b > 0u64
+        requires left > 0u64, right > 0u64
     {
-        match a <= U64_MAX / b {
+        match left <= U64_MAX / right {
             true -> {
-                let aw: u64 in |numeric_policy|::Wrapping = a as + |numeric_policy|::Wrapping;
-                let bw: u64 in |numeric_policy|::Wrapping = b as + |numeric_policy|::Wrapping;
-                let prod: u64 in |numeric_policy|::Wrapping = aw * bw;
-                CheckedU64 { ok: true, value: prod as - |numeric_policy|::Wrapping }
+                let left_wrapping: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
+                let right_wrapping: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
+                let product: u64 in |numeric_policy|::Wrapping = left_wrapping * right_wrapping;
+                CheckedU64 { ok: true, value: product as - |numeric_policy|::Wrapping }
             },
             _ -> CheckedU64 { ok: false, value: 0u64 }
         }
@@ -196,9 +196,7 @@ public machine case_for_tag(
     header: ConventionalSumHeader,
     case_tag_values: @[u64],
     value: u64
-) -> TagLookupResult
-    terminates?
-{
+) -> TagLookupResult {
     transition header.discriminant == SUM_DISC_TAGGED {
         true -> lookup(header, case_tag_values, value),
         _ -> TagLookupResult { found: false, value: 0u64 }
@@ -208,9 +206,7 @@ public machine case_for_tag(
         header: ConventionalSumHeader,
         case_tag_values: @[u64],
         value: u64
-    ) -> TagLookupResult
-        terminates?
-    {
+    ) -> TagLookupResult {
         transition header.has_case_tag_values {
             true -> scan_tags(case_tag_values, header.case_count, value, 0u64),
             _ -> lookup_ordinal(header.case_count, value)
@@ -231,28 +227,19 @@ public machine case_for_tag(
         case_tag_values: @[u64],
         case_count: u64,
         value: u64,
-        i: u64
+        tag_index: u64
     ) -> TagLookupResult
-        terminates?
+        requires tag_index <= case_tag_values.length
+        terminates by case_tag_values.length - tag_index
     {
-        transition i < case_count && i < case_tag_values.length {
-            true -> check_tag(case_tag_values, case_count, value, i),
-            _ -> TagLookupResult { found: false, value: 0u64 }
-        }
-    }
-
-    machine check_tag(
-        case_tag_values: @[u64],
-        case_count: u64,
-        value: u64,
-        i: u64
-    ) -> TagLookupResult
-        requires i < case_tag_values.length
-        terminates?
-    {
-        transition case_tag_values[i] == value {
-            true -> TagLookupResult { found: true, value: i },
-            _ -> scan_tags(case_tag_values, case_count, value, i + 1u64)
+        transition tag_index < case_count && tag_index < case_tag_values.length {
+            false -> TagLookupResult { found: false, value: 0u64 },
+            true -> {
+                transition case_tag_values[tag_index] == value {
+                    true -> TagLookupResult { found: true, value: tag_index },
+                    _ -> scan_tags(case_tag_values, case_count, value, tag_index + 1u64)
+                }
+            }
         }
     }
 }
@@ -262,9 +249,7 @@ public machine read_tag(
     case_tag_values: @[u64],
     image: @[u8],
     order: u8
-) -> TagReadResult
-    terminates?
-{
+) -> TagReadResult {
     let width: u64 = header.tag.byte_size;
     transition width >= 1u64 && width <= 8u64 {
         true -> check_bounds(header, case_tag_values, image, order, width),
@@ -279,7 +264,6 @@ public machine read_tag(
         width: u64
     ) -> TagReadResult
         requires width >= 1u64, width <= 8u64
-        terminates?
     {
         let offset: u64 = header.tag_byte_offset;
         transition offset <= image.length && width <= image.length - offset {
@@ -297,13 +281,12 @@ public machine read_tag(
         width: u64
     ) -> TagReadResult
         requires width >= 1u64, width <= 8u64, offset <= image.length, width <= image.length - offset
-        terminates?
     {
-        let tag_val: u64 = match order == BYTE_ORDER_LE {
+        let tag_value: u64 = match order == BYTE_ORDER_LE {
             true -> decode_le(image, offset, width, 0u64, 0u64),
             _ -> decode_be(image, offset, width, 0u64, 0u64)
         };
-        let found: TagLookupResult = case_for_tag(header, case_tag_values, tag_val);
+        let found: TagLookupResult = case_for_tag(header, case_tag_values, tag_value);
         match found.found {
             true -> TagReadResult { error: TAG_ERR_NONE, ordinal: found.value },
             _ -> TagReadResult { error: TAG_ERR_UNKNOWN_CASE, ordinal: 0u64 }
@@ -314,19 +297,19 @@ public machine read_tag(
         image: @[u8],
         offset: u64,
         width: u64,
-        i: u64,
-        acc: u64
+        byte_index: u64,
+        accumulator: u64
     ) -> u64
-        requires width <= 8u64, offset <= image.length, width <= image.length - offset, i <= width
-        terminates?
+        requires width <= 8u64, offset <= image.length, width <= image.length - offset, byte_index <= width
+        terminates by width - byte_index
     {
-        transition i < width {
+        transition byte_index < width {
             true -> {
-                let b: u64 = image[offset + i] as u64;
-                let shift: u64 = i * 8u64;
-                decode_le(image, offset, width, i + 1u64, acc | (b << shift))
+                let byte_value: u64 = image[offset + byte_index] as u64;
+                let shift_bits: u64 = byte_index * 8u64;
+                decode_le(image, offset, width, byte_index + 1u64, accumulator | (byte_value << shift_bits))
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 
@@ -334,19 +317,19 @@ public machine read_tag(
         image: @[u8],
         offset: u64,
         width: u64,
-        i: u64,
-        acc: u64
+        byte_index: u64,
+        accumulator: u64
     ) -> u64
-        requires width <= 8u64, offset <= image.length, width <= image.length - offset, i <= width
-        terminates?
+        requires width <= 8u64, offset <= image.length, width <= image.length - offset, byte_index <= width
+        terminates by width - byte_index
     {
-        transition i < width {
+        transition byte_index < width {
             true -> {
-                let b: u64 = image[offset + i] as u64;
-                let shift: u64 = (width - 1u64 - i) * 8u64;
-                decode_be(image, offset, width, i + 1u64, acc | (b << shift))
+                let byte_value: u64 = image[offset + byte_index] as u64;
+                let shift_bits: u64 = (width - 1u64 - byte_index) * 8u64;
+                decode_be(image, offset, width, byte_index + 1u64, accumulator | (byte_value << shift_bits))
             },
-            _ -> acc
+            _ -> accumulator
         }
     }
 }
@@ -357,9 +340,7 @@ public machine write_tag(
     image: @mutable [u8],
     order: u8,
     ordinal: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     let width: u64 = header.tag.byte_size;
     transition width >= 1u64 && width <= 8u64 {
         true -> check_bounds(header, case_tag_values, image, order, ordinal, width),
@@ -375,7 +356,6 @@ public machine write_tag(
         width: u64
     ) -> u8
         requires width >= 1u64, width <= 8u64
-        terminates?
     {
         let offset: u64 = header.tag_byte_offset;
         transition offset <= image.length && width <= image.length - offset {
@@ -394,7 +374,6 @@ public machine write_tag(
         width: u64
     ) -> u8
         requires width >= 1u64, width <= 8u64, offset <= image.length, width <= image.length - offset
-        terminates?
     {
         let found: TagLookupResult = tag_for_case(header, case_tag_values, ordinal);
         transition found.found {
@@ -411,7 +390,6 @@ public machine write_tag(
         width: u64
     ) -> u8
         requires width >= 1u64, width <= 8u64, offset <= image.length, width <= image.length - offset
-        terminates?
     {
         transition tag_fits_width(tag, width) {
             true -> do_write(tag, image, order, offset, width),
@@ -427,7 +405,6 @@ public machine write_tag(
         width: u64
     ) -> u8
         requires width >= 1u64, width <= 8u64, offset <= image.length, width <= image.length - offset
-        terminates?
     {
         transition order == BYTE_ORDER_LE {
             true -> {
@@ -446,17 +423,17 @@ public machine write_tag(
         image: @mutable [u8],
         offset: u64,
         width: u64,
-        i: u64
+        byte_index: u64
     )
-        requires width <= 8u64, offset <= image.length, width <= image.length - offset, i <= width
-        terminates?
+        requires width <= 8u64, offset <= image.length, width <= image.length - offset, byte_index <= width
+        terminates by width - byte_index
     {
-        transition i < width {
+        transition byte_index < width {
             true -> {
-                let shift: u64 = i * 8u64;
-                let byte_val: u8 = ((tag >> shift) & 255u64) as u8;
-                image[offset + i] = byte_val;
-                encode_le(tag, image, offset, width, i + 1u64)
+                let shift_bits: u64 = byte_index * 8u64;
+                let byte_value: u8 = ((tag >> shift_bits) & 255u64) as u8;
+                image[offset + byte_index] = byte_value;
+                encode_le(tag, image, offset, width, byte_index + 1u64)
             },
             _ -> {
             }
@@ -468,17 +445,17 @@ public machine write_tag(
         image: @mutable [u8],
         offset: u64,
         width: u64,
-        i: u64
+        byte_index: u64
     )
-        requires width <= 8u64, offset <= image.length, width <= image.length - offset, i <= width
-        terminates?
+        requires width <= 8u64, offset <= image.length, width <= image.length - offset, byte_index <= width
+        terminates by width - byte_index
     {
-        transition i < width {
+        transition byte_index < width {
             true -> {
-                let shift: u64 = (width - 1u64 - i) * 8u64;
-                let byte_val: u8 = ((tag >> shift) & 255u64) as u8;
-                image[offset + i] = byte_val;
-                encode_be(tag, image, offset, width, i + 1u64)
+                let shift_bits: u64 = (width - 1u64 - byte_index) * 8u64;
+                let byte_value: u8 = ((tag >> shift_bits) & 255u64) as u8;
+                image[offset + byte_index] = byte_value;
+                encode_be(tag, image, offset, width, byte_index + 1u64)
             },
             _ -> {
             }
