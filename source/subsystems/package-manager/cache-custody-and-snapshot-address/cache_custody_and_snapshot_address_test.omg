@@ -2,15 +2,13 @@ use cache_custody_and_snapshot_address.omg as cc;
 
 public trait CacheCustodyAndSnapshotAddressTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -95,7 +93,6 @@ machine make_id64(
 public machine test_local_snapshot_address_names_and_single_alloc()
     satisfies CacheCustodyAndSnapshotAddressTests::run
     crashes? Trap
-    terminates?
 {
     let id: [u8; 64] = make_id64(97u8);
 
@@ -118,7 +115,6 @@ public machine test_local_snapshot_address_names_and_single_alloc()
 public machine test_cache_custody_limits_capacity_and_unix_ancestry()
     satisfies CacheCustodyAndSnapshotAddressTests::run
     crashes? Trap
-    terminates?
 {
     // Git custody byte limit: 3 * 10 MiB + 64 MiB = 94 MiB
     assert_true(|cc|::git_cache_custody_byte_limit(10485760u64) == 98566144u64);
@@ -144,7 +140,6 @@ public machine test_cache_custody_limits_capacity_and_unix_ancestry()
 public machine test_retain_private_cache_directory_mode_fast_path_and_direct_child()
     satisfies CacheCustodyAndSnapshotAddressTests::run
     crashes? Trap
-    terminates?
 {
     // Already mode 0o700 (448) -> skips set_permissions + symlink_metadata + dir_metadata!
     let fast: |cc|::RetainPrivateDirResult = |cc|::retain_private_cache_directory_plan(true, true, 448u64, true, 448u64);

@@ -3,15 +3,13 @@ use subject_selection_encoding.omg as sse;
 
 public trait SubjectEncodingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_true(
 public machine test_bounded_encoder_framing_and_budget_limits()
     satisfies SubjectEncodingTests::run
     crashes? Trap
-    terminates?
 {
     mutable enc: |fs|::BoundedEncoder = |fs|::encoder_new(64u64, 128u64);
     _ = |fs|::encoder_u16_le(@mutable enc, 0x1234u16);
@@ -54,7 +51,6 @@ public machine test_bounded_encoder_framing_and_budget_limits()
 public machine test_source_lineage_key_and_resolution_wire_tags()
     satisfies SubjectEncodingTests::run
     crashes? Trap
-    terminates?
 {
     mutable enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
     let git_lin: |fs|::EncSourceLineage = |fs|::EncSourceLineage {
@@ -113,7 +109,6 @@ public machine test_source_lineage_key_and_resolution_wire_tags()
 public machine test_subject_selection_and_envelope_encoding()
     satisfies SubjectEncodingTests::run
     crashes? Trap
-    terminates?
 {
     mutable enc: |fs|::BoundedEncoder = |fs|::encoder_new(256u64, 512u64);
     let limits: |sse|::EncLimits = |sse|::EncLimits {

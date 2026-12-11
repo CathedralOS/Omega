@@ -2,8 +2,7 @@ use selection.omg as sel;
 
 public trait SourceSelectionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine require_true(
@@ -27,7 +26,6 @@ machine require_true(
 public machine test_source_capture_request_and_selected_table()
     satisfies SourceSelectionTests::run
     crashes? Trap
-    terminates?
 {
     // Path validation: portable vs malformed/drive-prefixed/invalid UTF-8.
     require_true(|sel|::source_snapshot_path_is_canonical("src/main.omg", false));

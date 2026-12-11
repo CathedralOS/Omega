@@ -2,15 +2,13 @@ use git_object_and_cache_identity.omg as gi;
 
 public trait GitObjectAndCacheIdentityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -164,7 +162,6 @@ machine sample_sha256_oid(
 public machine test_stack_decimal_header_and_zero_alloc_verification()
     satisfies GitObjectAndCacheIdentityTests::run
     crashes? Trap
-    terminates?
 {
     let d0: |gi|::Decimal20 = |gi|::format_decimal_u64(0u64);
     assert_true(d0.len == 1u64);
@@ -195,7 +192,6 @@ public machine test_stack_decimal_header_and_zero_alloc_verification()
 public machine test_single_pass_oid_decode_and_error_precedence()
     satisfies GitObjectAndCacheIdentityTests::run
     crashes? Trap
-    terminates?
 {
     let oid1: [u8; 64] = sample_sha1_oid();
     let oid256: [u8; 64] = sample_sha256_oid();
@@ -222,7 +218,6 @@ public machine test_single_pass_oid_decode_and_error_precedence()
 public machine test_git_cache_metadata_exact_capacity()
     satisfies GitObjectAndCacheIdentityTests::run
     crashes? Trap
-    terminates?
 {
     let layout: |gi|::CacheMetaResult = |gi|::compute_git_cache_metadata_layout(40u64, 40u64, 5u64);
     // 4 policy + 24 length headers + 40 + 40 + 5 = 113 bytes, 0 reallocations

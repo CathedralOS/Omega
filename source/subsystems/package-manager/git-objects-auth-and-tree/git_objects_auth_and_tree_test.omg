@@ -2,8 +2,7 @@ use git_objects_auth_and_tree.omg as goat;
 
 public trait GitObjectsAuthAndTreeTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_eq_u64(
 public machine test_git_canonical_tree_entry_ordering()
     satisfies GitObjectsAuthAndTreeTests::run
     crashes? Trap
-    terminates?
 {
     // "foo" (dir -> "foo/", '/'=47) vs "foo-bar" (file, '-'=45) -> foo-bar < foo/
     let foo: [u8; 16] = [
@@ -95,7 +92,6 @@ public machine test_git_canonical_tree_entry_ordering()
 public machine test_portable_component_and_reserved_windows_devices()
     satisfies GitObjectsAuthAndTreeTests::run
     crashes? Trap
-    terminates?
 {
     // "main.omg" -> OK
     let main_omg: [u8; 16] = [
@@ -244,7 +240,6 @@ public machine test_portable_component_and_reserved_windows_devices()
 public machine test_mode_classification_and_symlink_depth_confinement()
     satisfies GitObjectsAuthAndTreeTests::run
     crashes? Trap
-    terminates?
 {
     assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_GITLINK, true), |goat|::CLASS_GITLINK_REJECT);
     assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_GITLINK, false), |goat|::CLASS_GITLINK_SELECTED);

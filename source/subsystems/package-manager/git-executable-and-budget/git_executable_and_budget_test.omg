@@ -2,15 +2,13 @@ use git_executable_and_budget.omg as geb;
 
 public trait GitExecutableAndBudgetTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -24,7 +22,6 @@ machine assert_true(
 public machine test_git_command_deadline_and_error_projection()
     satisfies GitExecutableAndBudgetTests::run
     crashes? Trap
-    terminates?
 {
     // Remaining > GIT_COMMAND_TIMEOUT_MS (120s): capped to 120s, does NOT project to resolution timeout
     let plenty: |geb|::GitCommandDeadline = |geb|::git_command_deadline_new(300000u64, 600000u64);
@@ -49,7 +46,6 @@ public machine test_git_command_deadline_and_error_projection()
 public machine test_git_executor_begin_launch_single_clock_and_output_ceiling()
     satisfies GitExecutableAndBudgetTests::run
     crashes? Trap
-    terminates?
 {
     mutable budget: |geb|::GitExecutorBudget = |geb|::GitExecutorBudget {
         timeout_ms: 100000u64,
@@ -85,7 +81,6 @@ public machine test_git_executor_begin_launch_single_clock_and_output_ceiling()
 public machine test_primary_git_launchability_and_windows_git_exe()
     satisfies GitExecutableAndBudgetTests::run
     crashes? Trap
-    terminates?
 {
     // "GiT.ExE" (7 bytes) accepted on Windows; "git.cmd" rejected
     mutable name: [u8; 16] = [

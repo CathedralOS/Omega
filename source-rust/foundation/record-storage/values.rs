@@ -16,6 +16,39 @@ impl Record for u8 {
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         input.take_byte()
     }
+    #[inline]
+    fn write_slice(slice: &[Self], output: &mut RecordWriter) -> Result<(), RecordError> {
+        output.extend(slice)
+    }
+    #[inline]
+    fn read_vec<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Vec<Self>, RecordError> {
+        Ok(input.take(length)?.to_vec())
+    }
+    #[inline]
+    fn read_boxed_slice<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Box<[Self]>, RecordError> {
+        Ok(Box::<[u8]>::from(input.take(length)?))
+    }
+    #[inline]
+    fn read_arc_slice<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Arc<[Self]>, RecordError> {
+        Ok(Arc::<[u8]>::from(input.take(length)?))
+    }
+    #[inline]
+    fn read_array<Context, const N: usize>(
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<[Self; N], RecordError> {
+        let mut values = [0u8; N];
+        values.copy_from_slice(input.take(N)?);
+        Ok(values)
+    }
 }
 
 impl Record for i8 {
@@ -152,20 +185,13 @@ impl<T: Record> Record for Vec<T> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.record(|output| {
             output.sequence(self.len())?;
-            for value in self {
-                value.write(output)?;
-            }
-            Ok(())
+            T::write_slice(self, output)
         })
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         input.record(|input| {
             let length = input.sequence::<T>()?;
-            let mut values = Vec::with_capacity(length);
-            for _ in 0..length {
-                values.push(T::read(input)?);
-            }
-            Ok(values)
+            T::read_vec(length, input)
         })
     }
 }
@@ -173,23 +199,14 @@ impl<T: Record> Record for Vec<T> {
 impl<T: Record, const N: usize> Record for [T; N] {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.sequence(N)?;
-        for value in self {
-            value.write(output)?;
-        }
-        Ok(())
+        T::write_slice(self, output)
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
         let length = input.sequence::<T>()?;
         if length != N {
             return Err(input.error("fixed array has another length"));
         }
-        let mut values = Vec::with_capacity(N);
-        for _ in 0..N {
-            values.push(T::read(input)?);
-        }
-        values
-            .try_into()
-            .map_err(|_| input.error("fixed array construction failed"))
+        T::read_array(input)
     }
 }
 
@@ -232,14 +249,14 @@ impl<T: Record> Record for Box<[T]> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.record(|output| {
             output.sequence(self.len())?;
-            for value in self {
-                value.write(output)?;
-            }
-            Ok(())
+            T::write_slice(self, output)
         })
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {
-        Vec::<T>::read(input).map(Vec::into_boxed_slice)
+        input.record(|input| {
+            let length = input.sequence::<T>()?;
+            T::read_boxed_slice(length, input)
+        })
     }
 }
 
@@ -308,10 +325,7 @@ impl<T: Record + 'static> Record for Arc<[T]> {
         if first {
             output.record(|output| {
                 output.sequence(self.len())?;
-                for value in self.iter() {
-                    value.write(output)?;
-                }
-                Ok(())
+                T::write_slice(self, output)
             })?;
         }
         Ok(())
@@ -322,13 +336,16 @@ impl<T: Record + 'static> Record for Arc<[T]> {
             return input.shared::<Self>(identity);
         }
         input.begin_shared(identity)?;
-        let values = Vec::<T>::read(input)?;
+        let values = input.record(|input| {
+            let length = input.sequence::<T>()?;
+            T::read_arc_slice(length, input)
+        })?;
         let allocation = std::alloc::Layout::array::<T>(values.len())
             .ok()
             .and_then(crate::shared_allocation_bytes)
             .ok_or_else(|| input.error("shared slice allocation layout overflow"))?;
         input.allocate(allocation)?;
-        input.finish_shared(identity, Arc::<[T]>::from(values))
+        input.finish_shared(identity, values)
     }
 }
 
@@ -619,10 +636,7 @@ impl<T: Clone + Record> Record for Cow<'_, [T]> {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError> {
         output.record(|output| {
             output.sequence(self.len())?;
-            for value in self.iter() {
-                value.write(output)?;
-            }
-            Ok(())
+            T::write_slice(self, output)
         })
     }
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError> {

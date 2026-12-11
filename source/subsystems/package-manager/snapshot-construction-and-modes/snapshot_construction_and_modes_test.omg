@@ -2,15 +2,13 @@ use snapshot_construction_and_modes.omg as scm;
 
 public trait SnapshotConstructionAndModesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -34,7 +32,6 @@ machine empty_entry(
 public machine test_snapshot_directory_open_first_and_root_borrow()
     satisfies SnapshotConstructionAndModesTests::run
     crashes? Trap
-    terminates?
 {
     let outcomes_existing: [u64; 4] = [|scm|::OPEN_OK, |scm|::OPEN_OK, |scm|::OPEN_OK, |scm|::OPEN_OK];
 
@@ -75,7 +72,6 @@ public machine test_snapshot_directory_open_first_and_root_borrow()
 public machine test_canonical_snapshot_directory_and_file_modes()
     satisfies SnapshotConstructionAndModesTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|scm|::snapshot_file_target_mode(false) == |scm|::CANONICAL_FILE_RO_MODE);
     assert_true(|scm|::snapshot_file_target_mode(true) == |scm|::CANONICAL_FILE_EXEC_MODE);
@@ -97,7 +93,6 @@ public machine test_canonical_snapshot_directory_and_file_modes()
 public machine test_snapshot_tree_verification_metadata_reuse_and_drift()
     satisfies SnapshotConstructionAndModesTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|scm|::SnapshotTreeEntry; 4] = [empty_entry(), empty_entry(), empty_entry(), empty_entry()];
     entries[0u64] = |scm|::SnapshotTreeEntry {

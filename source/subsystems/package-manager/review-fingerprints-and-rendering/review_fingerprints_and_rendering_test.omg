@@ -3,15 +3,13 @@ use review_rendering.omg as rend;
 
 public trait ReviewFingerprintsAndRenderingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -74,7 +72,6 @@ machine tok4(
 public machine test_package_context_single_compute_and_row_prefix_reuse()
     satisfies ReviewFingerprintsAndRenderingTests::run
     crashes? Trap
-    terminates?
 {
     mutable ctx_no_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
     mutable ctx_with_timings: |fp|::HashState = |fp|::comparison_context(true, 100u64, 200u64);
@@ -152,7 +149,6 @@ public machine test_package_context_single_compute_and_row_prefix_reuse()
 public machine test_source_replacement_distinguishes_root_and_dependency()
     satisfies ReviewFingerprintsAndRenderingTests::run
     crashes? Trap
-    terminates?
 {
     let root_site: |fp|::ReplacementSiteInput = |fp|::ReplacementSiteInput {
         kind: |fp|::SITE_ROOT,
@@ -183,7 +179,6 @@ public machine test_source_replacement_distinguishes_root_and_dependency()
 public machine test_git_lineage_labels_and_streaming_hex_rendering()
     satisfies ReviewFingerprintsAndRenderingTests::run
     crashes? Trap
-    terminates?
 {
     let git_lineage: |rend|::LineageRenderInput = |rend|::LineageRenderInput {
         kind: |rend|::LINEAGE_GIT,

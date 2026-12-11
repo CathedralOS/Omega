@@ -3,15 +3,13 @@ use git_pin_policy.omg as gpp;
 
 public trait SubjectValidationAndPinsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -56,7 +54,6 @@ machine empty_git_entry(
 public machine test_dependency_selection_kind_rules()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
-    terminates?
 {
     // Bundled request valid vs name mismatch
     assert_true(|sv|::validate_dependency_selection_kind(|sv|::SelectionKindSpec {
@@ -182,7 +179,6 @@ public machine test_dependency_selection_kind_rules()
 public machine test_subject_order_and_alias_uniqueness()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
-    terminates?
 {
     let p0: |sv|::SubjectPackageRow = empty_pkg();
     let e0: |sv|::SubjectEdgeRow = empty_edge();
@@ -346,7 +342,6 @@ public machine test_subject_order_and_alias_uniqueness()
 public machine test_git_pin_updates_and_exact_revision_policy()
     satisfies SubjectValidationAndPinsTests::run
     crashes? Trap
-    terminates?
 {
     let accepted_pkgs: [u64; 16] = [
         10u64,

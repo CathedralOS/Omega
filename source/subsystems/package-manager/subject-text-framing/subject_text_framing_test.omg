@@ -3,15 +3,13 @@ use source_and_requests.omg as sr;
 
 public trait SubjectTextFramingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -117,7 +115,6 @@ machine b32_6(
 public machine test_writer_coalesced_runs_verifying_and_escapes()
     satisfies SubjectTextFramingTests::run
     crashes? Trap
-    terminates?
 {
     mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
     let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
@@ -159,7 +156,6 @@ public machine test_writer_coalesced_runs_verifying_and_escapes()
 public machine test_reader_fast_copy_and_single_pass_number()
     satisfies SubjectTextFramingTests::run
     crashes? Trap
-    terminates?
 {
     mutable w: |fr|::WriterState = |fr|::writer_new(160u64, 512u64);
     let label: |fr|::Bytes32 = b32_4(110u8, 97u8, 109u8, 101u8);
@@ -214,7 +210,6 @@ public machine test_reader_fast_copy_and_single_pass_number()
 public machine test_source_resolution_and_request_roundtrip()
     satisfies SubjectTextFramingTests::run
     crashes? Trap
-    terminates?
 {
     let res: |sr|::ResolutionRecord = |sr|::ResolutionRecord {
         kind: |sr|::RES_WORKSPACE,

@@ -81,6 +81,60 @@ use std::fmt;
 pub trait Record: Sized {
     fn write(&self, output: &mut RecordWriter) -> Result<(), RecordError>;
     fn read<Context>(input: &mut RecordReader<'_, Context>) -> Result<Self, RecordError>;
+
+    #[doc(hidden)]
+    #[inline]
+    fn write_slice(slice: &[Self], output: &mut RecordWriter) -> Result<(), RecordError> {
+        for value in slice {
+            value.write(output)?;
+        }
+        Ok(())
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn read_vec<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Vec<Self>, RecordError> {
+        let mut values = Vec::with_capacity(length);
+        for _ in 0..length {
+            values.push(Self::read(input)?);
+        }
+        Ok(values)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn read_boxed_slice<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<Box<[Self]>, RecordError> {
+        Self::read_vec(length, input).map(Vec::into_boxed_slice)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn read_arc_slice<Context>(
+        length: usize,
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<std::sync::Arc<[Self]>, RecordError>
+    where
+        Self: 'static,
+    {
+        Self::read_vec(length, input).map(std::sync::Arc::<[Self]>::from)
+    }
+
+    #[doc(hidden)]
+    #[inline]
+    fn read_array<Context, const N: usize>(
+        input: &mut RecordReader<'_, Context>,
+    ) -> Result<[Self; N], RecordError> {
+        let values = Self::read_vec(N, input)?;
+        values
+            .try_into()
+            .map_err(|_| input.error("fixed array construction failed"))
+    }
 }
 
 /// Bytes in one Arc allocation, including its reference counts and alignment

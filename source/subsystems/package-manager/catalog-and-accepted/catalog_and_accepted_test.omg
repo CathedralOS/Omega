@@ -3,15 +3,13 @@ use accepted_source_admission.omg as asa;
 
 public trait CatalogAndAcceptedTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -90,7 +88,6 @@ machine empty_lcat(
 public machine test_catalog_dependency_validation_and_custody_consistency()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
-    terminates?
 {
     let d0: |cv|::CatalogDepRow = empty_dep();
     let s0: |cv|::SourceCustodyEntry = empty_src();
@@ -306,7 +303,6 @@ public machine test_catalog_dependency_validation_and_custody_consistency()
 public machine test_admit_locked_source_request_and_mutable_root()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
-    terminates?
 {
     let p0: |asa|::LockedPackageRow = empty_lpkg();
     let e0: |asa|::LockedEdgeRow = empty_ledge();
@@ -400,7 +396,6 @@ public machine test_admit_locked_source_request_and_mutable_root()
 public machine test_issued_source_request_and_build_activation()
     satisfies CatalogAndAcceptedTests::run
     crashes? Trap
-    terminates?
 {
     let p0: |asa|::LockedPackageRow = empty_lpkg();
     let e0: |asa|::LockedEdgeRow = empty_ledge();

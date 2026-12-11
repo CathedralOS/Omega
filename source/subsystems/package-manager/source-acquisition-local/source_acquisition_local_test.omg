@@ -2,15 +2,13 @@ use local_lineage_and_digests.omg as loc;
 
 public trait SourceAcquisitionLocalTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -106,7 +104,6 @@ machine path_from8(
 public machine test_source_relative_path_single_pass_validation()
     satisfies SourceAcquisitionLocalTests::run
     crashes? Trap
-    terminates?
 {
     // "pkg/core" (8 bytes) -> valid
     let ok_p: |loc|::Path64 = path_from8(112u8, 107u8, 103u8, 47u8, 99u8, 111u8, 114u8, 101u8, 8u64);
@@ -132,7 +129,6 @@ public machine test_source_relative_path_single_pass_validation()
 public machine test_external_canonical_path_precheck_and_workspace_recursion()
     satisfies SourceAcquisitionLocalTests::run
     crashes? Trap
-    terminates?
 {
     // Relative path "rel/pkg" fails pre-check with 0 norm_allocs!
     let rel: |loc|::Path64 = path_from8(114u8, 101u8, 108u8, 47u8, 112u8, 107u8, 103u8, 0u8, 7u64);
@@ -169,7 +165,6 @@ public machine test_external_canonical_path_precheck_and_workspace_recursion()
 public machine test_domain_digest_stack_hex_roundtrip()
     satisfies SourceAcquisitionLocalTests::run
     crashes? Trap
-    terminates?
 {
     let mixed_hex: [u8; 64] = [
         48u8,

@@ -2,15 +2,13 @@ use local_capture_policy_and_identity.omg as lc;
 
 public trait LocalCapturePolicyAndIdentityTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -34,7 +32,6 @@ machine empty_frozen_entry(
 public machine test_excluded_from_capture_and_root_control_file()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
-    terminates?
 {
     mutable name: [u8; 64] = |lc|::zero64();
 
@@ -76,7 +73,6 @@ public machine test_excluded_from_capture_and_root_control_file()
 public machine test_canonical_relative_path_bytes_single_alloc()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
-    terminates?
 {
     mutable src: [u8; 64] = |lc|::zero64();
     // "src\\sub//a.omg/" (15 bytes) -> "src/sub/a.omg" (13 bytes)
@@ -108,7 +104,6 @@ public machine test_canonical_relative_path_bytes_single_alloc()
 public machine test_frozen_package_identity_and_fast_paths()
     satisfies LocalCapturePolicyAndIdentityTests::run
     crashes? Trap
-    terminates?
 {
     mutable entries: [|lc|::FrozenEntry; 4] = [
         empty_frozen_entry(),

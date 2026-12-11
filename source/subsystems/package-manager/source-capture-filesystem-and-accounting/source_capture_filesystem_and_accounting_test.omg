@@ -2,8 +2,7 @@ use source_capture_filesystem_and_accounting.omg as scfa;
 
 public trait SourceCaptureFilesystemAndAccountingTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_eq_u64(
@@ -11,7 +10,6 @@ machine assert_eq_u64(
     expected: u64
 )
     crashes? Trap
-    terminates?
 {
     transition (actual == expected) {
         true -> {
@@ -25,7 +23,6 @@ machine assert_eq_u64(
 public machine test_capture_root_validation_and_exact_mounts()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
     crashes? Trap
-    terminates?
 {
     let good_desc: |scfa|::CaptureRootDescriptor = |scfa|::CaptureRootDescriptor {
         is_absolute: true,
@@ -101,7 +98,6 @@ public machine test_capture_root_validation_and_exact_mounts()
 public machine test_capture_routing_deepest_mount_and_escape_refusal()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
     crashes? Trap
-    terminates?
 {
     let empty_m: |scfa|::MountedCapture = |scfa|::MountedCapture {
         root_id: 0u64,
@@ -187,7 +183,6 @@ public machine test_capture_routing_deepest_mount_and_escape_refusal()
 public machine test_read_accounting_monotonic_counter()
     satisfies SourceCaptureFilesystemAndAccountingTests::run
     crashes? Trap
-    terminates?
 {
     let s0: |scfa|::ReadAccountingState = |scfa|::ReadAccountingState { read_count: 0u64, total_bytes: 0u64 };
     let s1: |scfa|::ReadAccountingState = |scfa|::record_source_file_read(s0, 11u64);

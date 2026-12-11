@@ -3,15 +3,13 @@ use subject_construction_and_budget.omg as scb;
 
 public trait SubjectRequestsAndConstructionTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -57,7 +55,6 @@ machine make_source_id(
 public machine test_root_and_source_identity_validation()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
-    terminates?
 {
     let bundled_lin: |req|::SourceLineageInfo = make_lineage(|req|::LINEAGE_BUNDLED, 10u64, 1u64, 0u64);
     let bundled_src: |req|::SourceIdentityInfo = make_source_id(100u64, bundled_lin, |req|::RES_BUNDLED, 10u64);
@@ -180,7 +177,6 @@ public machine test_root_and_source_identity_validation()
 public machine test_dependency_request_and_selection_validation()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
-    terminates?
 {
     mutable b: |req|::RecoveryBudget = |req|::budget_new(256u64);
     let empty_alias_req: |req|::DependencySourceRequest = |req|::DependencySourceRequest {
@@ -247,7 +243,6 @@ public machine test_dependency_request_and_selection_validation()
 public machine test_recovery_budget_and_single_pass_subject_construction()
     satisfies SubjectRequestsAndConstructionTests::run
     crashes? Trap
-    terminates?
 {
     mutable b: |req|::RecoveryBudget = |req|::budget_new(100u64);
     assert_true(|req|::budget_reserve(@mutable b, 4u64, 16u64) == |req|::VALID_OK);

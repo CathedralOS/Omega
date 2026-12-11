@@ -2,15 +2,13 @@ use historical_decisions.omg as hd;
 
 public trait HistoricalDecisionsTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine assert_true(
     cond: bool
 )
     crashes? Trap
-    terminates?
 {
     transition (cond) {
         true -> {
@@ -34,7 +32,6 @@ machine empty_dec(
 public machine test_canonical_text_length_and_strict_order()
     satisfies HistoricalDecisionsTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|hd|::decimal_digit_count(0u64) == 1u64);
     assert_true(|hd|::decimal_digit_count(9u64) == 1u64);
@@ -145,7 +142,6 @@ public machine test_canonical_text_length_and_strict_order()
 public machine test_capture_policy_zero_alloc_ceiling_and_mismatches()
     satisfies HistoricalDecisionsTests::run
     crashes? Trap
-    terminates?
 {
     let d0: |hd|::PolicyDecisionRow = empty_dec();
     let supplied: [|hd|::PolicyDecisionRow; 16] = [
@@ -200,7 +196,6 @@ public machine test_capture_policy_zero_alloc_ceiling_and_mismatches()
 public machine test_recovery_usage_framing_and_decimal_parser()
     satisfies HistoricalDecisionsTests::run
     crashes? Trap
-    terminates?
 {
     // Decimal parser tests.
     let zero_buf: [u8; 16] = [
