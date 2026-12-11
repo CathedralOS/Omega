@@ -3358,6 +3358,22 @@ fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
     };
     let operands = views(physical, &["rax", "rcx", "rdx", "r8", "r9"]);
     let encoded = encode_x86_64_selected_form(physical, kind, alternative, &operands).unwrap();
+    let expected_clobbers =
+        register_model::sorted_units(["condition_flags", "xmm0", "xmm1"].into_iter().flat_map(
+            |name| {
+                physical
+                    .model()
+                    .view_named(name)
+                    .unwrap()
+                    .units
+                    .iter()
+                    .copied()
+            },
+        ));
+    assert_eq!(
+        encoded.footprint().encoded.implicit_unit_clobbers,
+        expected_clobbers
+    );
     for bytes in [
         &[0x40, 0xf6, 0xc1, 15][..],
         &[0x40, 0xf6, 0xc1, 31],

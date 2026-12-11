@@ -199,6 +199,11 @@ fn finish(
                 .implicit_unit_clobbers
                 .extend(&view.units);
         }
+        encoded
+            .footprint
+            .encoded
+            .implicit_unit_clobbers
+            .sort_unstable();
     }
     Ok(encoded)
 }
