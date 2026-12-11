@@ -1,0 +1,8 @@
+use primitive_local_and_case_edge_transfers_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "primitive_local_and_case_edge_transfers" };
+    _ = builder.tests.group::<|tests|::PrimitiveLocalAndCaseEdgeTransfersTests::run>();
+}

@@ -48,6 +48,12 @@ pub(crate) fn snapshot(
         } => (place, byte_size),
     };
     let source = case.source;
+    let edge_provenance = SelectedInstructionProvenance::from_data(
+        selected_instructions::SelectedInstructionProvenanceData {
+            edges: vec![psi_edge],
+            ..Default::default()
+        },
+    );
     for payload in &mut case.payloads {
         let parameter = match payload.transport {
             SelectedCasePayloadTransport::Unused => {
@@ -84,10 +90,14 @@ pub(crate) fn snapshot(
             SelectedCasePayloadTransport::Unmaterialized { parameter } => parameter,
             SelectedCasePayloadTransport::Registers { .. } => return Err(invalid()),
         };
-        let destination = registers
-            .get(parameter.0 as usize)
-            .cloned()
-            .ok_or_else(invalid)?;
+        let (destination_scalar_type, destination_definition_site, destination_class) = {
+            let destination = registers.get(parameter.0 as usize).ok_or_else(invalid)?;
+            (
+                destination.scalar_type,
+                destination.definition_site,
+                destination.class,
+            )
+        };
         let shape = scalar_shape(payload.semantic.parameter.scalar_type).ok_or_else(invalid)?;
         let byte_count = shape.byte_size;
         let field_offset = payload.semantic.field_byte_offset;
@@ -98,8 +108,8 @@ pub(crate) fn snapshot(
         };
         let (load_kind, load_key) =
             load_transfer(&constraints.keys, byte_count, displacement).ok_or_else(invalid)?;
-        if destination.scalar_type != payload.semantic.parameter.scalar_type.as_checking()
-            || destination.definition_site != Some(payload.semantic.parameter.definition_site)
+        if destination_scalar_type != payload.semantic.parameter.scalar_type.as_checking()
+            || destination_definition_site != Some(payload.semantic.parameter.definition_site)
             || payload
                 .semantic
                 .field_byte_offset
@@ -109,14 +119,6 @@ pub(crate) fn snapshot(
         {
             return Err(invalid());
         }
-        let provenance = || {
-            SelectedInstructionProvenance::from_data(
-                selected_instructions::SelectedInstructionProvenanceData {
-                    edges: vec![psi_edge],
-                    ..Default::default()
-                },
-            )
-        };
         let pointer = match source {
             selected_instructions::SelectedCaseDispatchSource::Local { slot } => {
                 let address_instruction =
@@ -128,7 +130,7 @@ pub(crate) fn snapshot(
                     scalar_type: ScalarType::Integer(
                         IntegerType::new(IntegerSign::Unsigned, 64).map_err(|_| invalid())?,
                     ),
-                    class: destination.class,
+                    class: destination_class,
                     origin: VirtualRegisterOrigin::AbiTransport {
                         instruction: address_instruction,
                         place,
@@ -146,7 +148,7 @@ pub(crate) fn snapshot(
                         },
                         constraints.keys.frame_address.ok_or_else(invalid)?,
                         &[pointer],
-                        provenance(),
+                        edge_provenance.clone(),
                         catalog,
                     )?,
                 );
@@ -175,18 +177,18 @@ pub(crate) fn snapshot(
         let pointer = if displacement == field_offset {
             pointer
         } else {
-            let input = registers
-                .get(pointer.0 as usize)
-                .cloned()
-                .ok_or_else(invalid)?;
+            let (input_scalar_type, input_class) = {
+                let input = registers.get(pointer.0 as usize).ok_or_else(invalid)?;
+                (input.scalar_type, input.class)
+            };
             let address_instruction =
                 SelectedInstructionId((*next_instruction).try_into().map_err(|_| invalid())?);
             *next_instruction += 1;
             let address = VirtualRegisterId(registers.len().try_into().map_err(|_| invalid())?);
             registers.push(VirtualRegister {
                 id: address,
-                scalar_type: input.scalar_type,
-                class: input.class,
+                scalar_type: input_scalar_type,
+                class: input_class,
                 origin: VirtualRegisterOrigin::AbiTransport {
                     instruction: address_instruction,
                     place,
@@ -203,7 +205,7 @@ pub(crate) fn snapshot(
                     },
                     constraints.keys.address_offset.ok_or_else(invalid)?,
                     &[pointer, address],
-                    provenance(),
+                    edge_provenance.clone(),
                     catalog,
                 )?,
             );
@@ -215,8 +217,8 @@ pub(crate) fn snapshot(
         let loaded = VirtualRegisterId(registers.len().try_into().map_err(|_| invalid())?);
         registers.push(VirtualRegister {
             id: loaded,
-            scalar_type: destination.scalar_type,
-            class: destination.class,
+            scalar_type: destination_scalar_type,
+            class: destination_class,
             origin: VirtualRegisterOrigin::StructuralObservation {
                 instruction: load_instruction,
                 place,
@@ -231,7 +233,7 @@ pub(crate) fn snapshot(
                 load_kind,
                 load_key.ok_or_else(invalid)?,
                 &[pointer, loaded],
-                provenance(),
+                edge_provenance.clone(),
                 catalog,
             )?,
         );
@@ -253,8 +255,8 @@ pub(crate) fn snapshot(
             let normalized = VirtualRegisterId(registers.len().try_into().map_err(|_| invalid())?);
             registers.push(VirtualRegister {
                 id: normalized,
-                scalar_type: destination.scalar_type,
-                class: destination.class,
+                scalar_type: destination_scalar_type,
+                class: destination_class,
                 origin: VirtualRegisterOrigin::AbiTransport {
                     instruction: normalization,
                     place,
@@ -274,7 +276,7 @@ pub(crate) fn snapshot(
                     kind,
                     key,
                     &[loaded, normalized],
-                    provenance(),
+                    edge_provenance.clone(),
                     catalog,
                 )?,
             );

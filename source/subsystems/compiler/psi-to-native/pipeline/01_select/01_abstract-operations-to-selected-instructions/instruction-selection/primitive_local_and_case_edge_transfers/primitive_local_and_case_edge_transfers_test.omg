@@ -1,0 +1,104 @@
+use primitive_local_and_case_edge_transfers.omg as plce;
+
+public trait PrimitiveLocalAndCaseEdgeTransfersTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_primitive_local_inputs()
+    satisfies PrimitiveLocalAndCaseEdgeTransfersTests::run
+    crashes? Trap
+{
+    assert_true(|plce|::validate_primitive_local_result(1u64, false, true, false, true, true));
+    assert_true(!|plce|::validate_primitive_local_result(2u64, false, true, false, true, true));
+    assert_true(!|plce|::validate_primitive_local_result(1u64, true, true, false, true, true));
+
+    let bv: |plce|::LengthOffsetResult = |plce|::byte_sequence_length_offset(|plce|::ByteSeqCarrierKind::BorrowedView);
+    assert_true(bv.valid && bv.offset == 8u64);
+    let bo: |plce|::LengthOffsetResult = |plce|::byte_sequence_length_offset(|plce|::ByteSeqCarrierKind::BoundedOwned);
+    assert_true(bo.valid && bo.offset == 0u64);
+    let bdv: |plce|::LengthOffsetResult = |plce|::byte_sequence_length_offset(|plce|::ByteSeqCarrierKind::BoundedView);
+    assert_true(!bdv.valid);
+
+    let acc_ref: |plce|::ResultAccessKind = |plce|::expected_field_read_access(|plce|::ResultShapeFamily::Reference, |plce|::ResultAccessKind::MutableBorrow);
+    match acc_ref {
+        |plce|::ResultAccessKind::MutableBorrow -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let acc_ev: |plce|::ResultAccessKind = |plce|::expected_field_read_access(|plce|::ResultShapeFamily::ElementView, |plce|::ResultAccessKind::Owned);
+    match acc_ev {
+        |plce|::ResultAccessKind::SharedBorrow -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+    let acc_agg: |plce|::ResultAccessKind = |plce|::expected_field_read_access(|plce|::ResultShapeFamily::Aggregate, |plce|::ResultAccessKind::SharedBorrow);
+    match acc_agg {
+        |plce|::ResultAccessKind::Owned -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    };
+
+    assert_true(|plce|::primitive_scalar_read_types_compatible(3u64, 3u64, false, false));
+    assert_true(|plce|::primitive_scalar_read_types_compatible(1u64, 2u64, true, true));
+    assert_true(!|plce|::primitive_scalar_read_types_compatible(1u64, 2u64, false, true));
+}
+
+public machine test_case_payload_and_scalar_ref_edge_snapshots()
+    satisfies PrimitiveLocalAndCaseEdgeTransfersTests::run
+    crashes? Trap
+{
+    let p_ok: |plce|::CasePayloadPlan = |plce|::plan_case_payload_snapshot(8u64, 4u64, 24u64, true, true, 32u64);
+    assert_true(p_ok.valid && p_ok.displacement == 8u64 && !p_ok.needs_address_offset && p_ok.needs_sign_extension);
+
+    let p_off: |plce|::CasePayloadPlan = |plce|::plan_case_payload_snapshot(8u64, 8u64, 24u64, false, false, 64u64);
+    assert_true(p_off.valid && p_off.displacement == 0u64 && p_off.needs_address_offset && !p_off.needs_sign_extension);
+
+    let p_unaligned: |plce|::CasePayloadPlan = |plce|::plan_case_payload_snapshot(6u64, 4u64, 24u64, true, false, 32u64);
+    assert_true(!p_unaligned.valid);
+
+    let p_oob: |plce|::CasePayloadPlan = |plce|::plan_case_payload_snapshot(24u64, 4u64, 24u64, true, false, 32u64);
+    assert_true(!p_oob.valid);
+
+    assert_true(|plce|::validate_wide_case_payload(16u64, 32u64, 128u64, false));
+    assert_true(!|plce|::validate_wide_case_payload(8u64, 32u64, 128u64, false));
+    assert_true(!|plce|::validate_wide_case_payload(16u64, 32u64, 128u64, true));
+
+    let sr_desc: |plce|::ScalarRefEdgePlan = |plce|::plan_scalar_ref_edge_snapshot(
+        |plce|::ScalarRefEdgeBaseKind::Register,
+        0u64,
+        |plce|::ScalarRefEdgeSourceKind::Descriptor,
+        0u64
+    );
+    assert_true(sr_desc.source_extent == 16u64 && sr_desc.uses_copy_i64 && !sr_desc.uses_address_offset && sr_desc.load_count == 2u64 && sr_desc.materialize_count == 0u64
+        && sr_desc.store_count == 2u64);
+
+    let sr_canon: |plce|::ScalarRefEdgePlan = |plce|::plan_scalar_ref_edge_snapshot(
+        |plce|::ScalarRefEdgeBaseKind::Register,
+        16u64,
+        |plce|::ScalarRefEdgeSourceKind::Canonical,
+        4u64
+    );
+    assert_true(sr_canon.source_extent == 4u64 && !sr_canon.uses_copy_i64 && sr_canon.uses_address_offset && sr_canon.load_count == 0u64 && sr_canon.materialize_count == 1u64
+        && sr_canon.store_count == 2u64);
+}

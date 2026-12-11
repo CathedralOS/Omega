@@ -1,0 +1,173 @@
+public data ByteSeqCarrierKind [copy] {
+    case BorrowedView;
+    case BoundedOwned;
+    case BoundedView;
+}
+
+public data LengthOffsetResult [copy] {
+    valid: bool;
+    offset: u64;
+}
+
+public data ResultAccessKind [copy] {
+    case Owned;
+    case SharedBorrow;
+    case MutableBorrow;
+    case WriteOnlyBorrow;
+}
+
+public data ResultShapeFamily [copy] {
+    case Reference;
+    case ElementView;
+    case Aggregate;
+}
+
+public data CasePayloadPlan [copy] {
+    valid: bool;
+    displacement: u64;
+    needs_address_offset: bool;
+    needs_sign_extension: bool;
+}
+
+public data ScalarRefEdgeBaseKind [copy] {
+    case LocalSlot;
+    case Register;
+}
+
+public data ScalarRefEdgeSourceKind [copy] {
+    case Descriptor;
+    case Canonical;
+}
+
+public data ScalarRefEdgePlan [copy] {
+    source_extent: u64;
+    uses_copy_i64: bool;
+    uses_address_offset: bool;
+    load_count: u64;
+    materialize_count: u64;
+    store_count: u64;
+}
+
+public machine validate_primitive_local_result(
+    candidate_count: u64,
+    has_scalar_result: bool,
+    is_unrestricted: bool,
+    has_qualifications_or_claims: bool,
+    declared_operation_result: bool,
+    shape_matches_primitive: bool
+) -> bool {
+    candidate_count == 1u64 && !has_scalar_result && is_unrestricted && !has_qualifications_or_claims && declared_operation_result && shape_matches_primitive
+}
+
+public machine byte_sequence_length_offset(
+    carrier: ByteSeqCarrierKind
+) -> LengthOffsetResult {
+    match carrier {
+        ByteSeqCarrierKind::BorrowedView -> LengthOffsetResult { valid: true, offset: 8u64 },
+        ByteSeqCarrierKind::BoundedOwned -> LengthOffsetResult { valid: true, offset: 0u64 },
+        ByteSeqCarrierKind::BoundedView -> LengthOffsetResult { valid: false, offset: 0u64 }
+    }
+}
+
+public machine expected_field_read_access(
+    family: ResultShapeFamily,
+    reference_access: ResultAccessKind
+) -> ResultAccessKind {
+    match family {
+        ResultShapeFamily::Reference -> reference_access,
+        ResultShapeFamily::ElementView -> ResultAccessKind::SharedBorrow,
+        ResultShapeFamily::Aggregate -> ResultAccessKind::Owned
+    }
+}
+
+public machine primitive_scalar_read_types_compatible(
+    storage_tag: u64,
+    loaded_tag: u64,
+    storage_is_callable: bool,
+    loaded_is_callable: bool
+) -> bool {
+    storage_tag == loaded_tag || (storage_is_callable && loaded_is_callable)
+}
+
+public machine plan_case_payload_snapshot(
+    field_offset: u64,
+    byte_count: u64,
+    byte_bound: u64,
+    admits_displacement: bool,
+    is_signed_int: bool,
+    int_bits: u64
+) -> CasePayloadPlan
+    requires field_offset <= 1073741824u64
+    requires byte_count <= 16u64
+{
+    let bounds_ok: bool = byte_count >= 1u64 && field_offset + byte_count <= byte_bound && (field_offset % byte_count) == 0u64;
+    match bounds_ok {
+        false -> CasePayloadPlan {
+                valid: false,
+                displacement: 0u64,
+                needs_address_offset: false,
+                needs_sign_extension: false
+            },
+        true -> {
+            let displacement: u64 = match admits_displacement {
+                true -> field_offset,
+                false -> 0u64
+            };
+            let needs_offset: bool = displacement != field_offset;
+            let needs_sext: bool = is_signed_int && (int_bits == 8u64 || int_bits == 16u64 || int_bits == 32u64);
+            CasePayloadPlan {
+                valid: true,
+                displacement: displacement,
+                needs_address_offset: needs_offset,
+                needs_sign_extension: needs_sext
+            }
+        }
+    }
+}
+
+public machine validate_wide_case_payload(
+    field_offset: u64,
+    byte_bound: u64,
+    int_bits: u64,
+    is_address: bool
+) -> bool
+    requires field_offset <= 1073741824u64
+{
+    int_bits == 128u64 && !is_address && (field_offset % 16u64) == 0u64 && field_offset + 16u64 <= byte_bound
+}
+
+public machine plan_scalar_ref_edge_snapshot(
+    base: ScalarRefEdgeBaseKind,
+    byte_offset: u64,
+    source: ScalarRefEdgeSourceKind,
+    canonical_codec_bytes: u64
+) -> ScalarRefEdgePlan {
+    let source_extent: u64 = match source {
+        ScalarRefEdgeSourceKind::Descriptor -> 16u64,
+        ScalarRefEdgeSourceKind::Canonical -> canonical_codec_bytes
+    };
+    let uses_copy_i64: bool = match base {
+        ScalarRefEdgeBaseKind::Register -> byte_offset == 0u64,
+        ScalarRefEdgeBaseKind::LocalSlot -> false
+    };
+    let uses_address_offset: bool = match base {
+        ScalarRefEdgeBaseKind::Register -> byte_offset != 0u64,
+        ScalarRefEdgeBaseKind::LocalSlot -> false
+    };
+    let load_count: u64 = match source {
+        ScalarRefEdgeSourceKind::Descriptor -> 2u64,
+        ScalarRefEdgeSourceKind::Canonical -> 0u64
+    };
+    let materialize_count: u64 = match source {
+        ScalarRefEdgeSourceKind::Descriptor -> 0u64,
+        ScalarRefEdgeSourceKind::Canonical -> 1u64
+    };
+    ScalarRefEdgePlan {
+        source_extent: source_extent,
+        uses_copy_i64: uses_copy_i64,
+        uses_address_offset: uses_address_offset,
+        load_count: load_count,
+        materialize_count: materialize_count,
+        store_count: 2u64
+    }
+}
