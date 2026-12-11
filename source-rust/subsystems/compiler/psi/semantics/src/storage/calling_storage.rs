@@ -71,6 +71,11 @@ pub(crate) fn foreign_storage_extent_dependencies(
                         .ok_or("boundary value has no canonical storage declaration")?;
                     if let Some(slot) = dense_slot(subject) {
                         dense_state[slot] = Visit::Active;
+                    } else if sparse_state
+                        .last()
+                        .is_none_or(|(last_id, _)| *last_id < subject)
+                    {
+                        sparse_state.push((subject, Visit::Active));
                     } else if let Err(pos) =
                         sparse_state.binary_search_by_key(&subject, |(id, _)| *id)
                     {
@@ -286,10 +291,12 @@ fn storage_has_slots(
         Ok(false)
     })();
     active.pop();
-    if matches!(result, Ok(false))
-        && let Err(pos) = clear_records.binary_search(&record)
-    {
-        clear_records.insert(pos, record);
+    if matches!(result, Ok(false)) {
+        if clear_records.last().is_none_or(|last| *last < record) {
+            clear_records.push(record);
+        } else if let Err(pos) = clear_records.binary_search(&record) {
+            clear_records.insert(pos, record);
+        }
     }
     result
 }

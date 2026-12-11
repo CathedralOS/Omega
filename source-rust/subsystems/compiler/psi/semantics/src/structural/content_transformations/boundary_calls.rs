@@ -301,7 +301,9 @@ impl Call<'_, '_> {
             let target = match source.version {
                 ContentPlaceVersion::Entry => {
                     let (claim, actual) = self.input(source, projection, &mut origins)?;
-                    if let Err(index) = inputs.binary_search(&claim) {
+                    if inputs.last().is_none_or(|last_claim| *last_claim < claim) {
+                        inputs.push(claim);
+                    } else if let Err(index) = inputs.binary_search(&claim) {
                         inputs.insert(index, claim);
                     }
                     actual
@@ -311,15 +313,25 @@ impl Call<'_, '_> {
                     self.output(source, carrier)?
                 }
             };
-            match substitutions.binary_search_by(|entry| entry.source.cmp(source)) {
-                Ok(index) => substitutions[index].target = target,
-                Err(index) => substitutions.insert(
-                    index,
-                    ContentPlaceSubstitution {
-                        source: source.clone(),
-                        target,
-                    },
-                ),
+            if substitutions
+                .last()
+                .is_none_or(|last_entry| last_entry.source < *source)
+            {
+                substitutions.push(ContentPlaceSubstitution {
+                    source: source.clone(),
+                    target,
+                });
+            } else {
+                match substitutions.binary_search_by(|entry| entry.source.cmp(source)) {
+                    Ok(index) => substitutions[index].target = target,
+                    Err(index) => substitutions.insert(
+                        index,
+                        ContentPlaceSubstitution {
+                            source: source.clone(),
+                            target,
+                        },
+                    ),
+                }
             }
             Ok(())
         })?;

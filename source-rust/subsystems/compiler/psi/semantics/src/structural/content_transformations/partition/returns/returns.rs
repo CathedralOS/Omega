@@ -8,6 +8,7 @@ use semantic_vocabulary::{
     IntegerMathTerm as Term, IntegerSign, IntegerValue, PlaceId, Proposition, ScalarTerm,
     ScalarType, StructuralDomainId, StructuralFieldId, StructuralTypeId, ValueId,
 };
+use std::collections::BTreeSet;
 use std::rc::Rc;
 use terminal_psi::{
     Operation, OperationKind as Op, RecordFieldValue, StructuralAccess, StructuralArgument,
@@ -256,6 +257,10 @@ impl<K: Ord, V> SortedMap<K, V> {
     }
 
     fn insert(&mut self, key: K, value: V) -> Option<V> {
+        if self.0.last().is_none_or(|(last_key, _)| *last_key < key) {
+            self.0.push((key, value));
+            return None;
+        }
         match self.0.binary_search_by(|(k, _)| k.cmp(&key)) {
             Ok(position) => Some(std::mem::replace(&mut self.0[position].1, value)),
             Err(position) => {
@@ -983,11 +988,18 @@ pub(super) fn check(
         .collect::<Vec<_>>();
     let mut returned = false;
     let mut retained = super::Casts::new();
-    let mut lost: Vec<(EdgeId, PlaceId)> = Vec::new();
+    let mut lost: BTreeSet<(EdgeId, PlaceId)> = BTreeSet::new();
     while let Some((current, mut flow, mut visited)) = pending.pop() {
-        match visited.binary_search(&current) {
-            Ok(_) => return Err("content partition requires a loop invariant".into()),
-            Err(position) => visited.insert(position, current),
+        if visited
+            .last()
+            .is_none_or(|last_block| *last_block < current)
+        {
+            visited.push(current);
+        } else {
+            match visited.binary_search(&current) {
+                Ok(_) => return Err("content partition requires a loop invariant".into()),
+                Err(position) => visited.insert(position, current),
+            }
         }
         let block = machine
             .block(&current)
@@ -1070,7 +1082,7 @@ pub(super) fn check(
                 // Returning exactly the pieces one conserving call produced
                 // restates that call's law: the same records stand on both
                 // sides, and the callee proved them separate.
-                if forwarded.len() > 1 {
+                if forwarded.windows(2).any(|pair| pair[0] > pair[1]) {
                     forwarded.sort();
                 }
                 let restated = flow.consumed.is_empty()
@@ -1096,8 +1108,8 @@ pub(super) fn check(
                 for (arrival, origin) in flow.arrivals.iter() {
                     if let Some(&domain) = origins.get(origin) {
                         retained.insert((arrival.0, arrival.1, domain));
-                    } else if let Err(position) = lost.binary_search(arrival) {
-                        lost.insert(position, *arrival);
+                    } else {
+                        lost.insert(*arrival);
                     }
                 }
                 returned = true;
@@ -1194,6 +1206,6 @@ pub(super) fn check(
     if !returned {
         return Err("content partition has no checked normal return".into());
     }
-    retained.retain(|(edge, place, _)| lost.binary_search(&(*edge, *place)).is_err());
+    retained.retain(|(edge, place, _)| !lost.contains(&(*edge, *place)));
     Ok(retained)
 }
