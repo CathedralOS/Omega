@@ -1,0 +1,284 @@
+// Pure-Omega port of typed-trees Build static environment capture invariants:
+// sorted handle memoization lookup, DAG cycle detection, alias application
+// capture rules, and static call capture validation.
+//
+// Mirrors:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/definitions/product_operand/static_environment.rs`
+
+public const NO_NODE: u64 = 18446744073709551615u64;
+
+public const STATE_UNSEEN: u8 = 0u8;
+public const STATE_ACTIVE: u8 = 1u8;
+public const STATE_DONE: u8 = 2u8;
+
+public const CAPTURE_OK: u8 = 0u8;
+public const CAPTURE_CYCLE: u8 = 1u8;
+public const CAPTURE_INVALID_EDGE: u8 = 2u8;
+
+public data HandleMemoEntry [copy] {
+    arena_index: u32;
+    generation: u32;
+    output_handle: u64;
+}
+
+public data MemoLookup [copy] {
+    found: bool;
+    output_handle: u64;
+}
+
+public data CaptureTypeAliasPacket [copy] {
+    has_lexical_owner: bool;
+    arguments_empty: bool;
+    lifetime_arguments_empty: bool;
+    declaration_is_public: bool;
+    declaration_type_params_empty: bool;
+    declaration_lifetime_params_empty: bool;
+    declaration_conformance_bounds_empty: bool;
+    instance_equals_application: bool;
+    application_is_live: bool;
+    origin_is_product_input: bool;
+}
+
+public data CaptureCallPacket [copy] {
+    has_runtime_call: bool;
+    has_native_code_layout: bool;
+    has_authored_call_selection: bool;
+    authored_selection_exists: bool;
+    authored_selection_is_call: bool;
+    authored_selection_attached_to_expr: bool;
+}
+
+public data DagNode [copy] {
+    left: u64;
+    right: u64;
+}
+
+public data DagCaptureResult [copy] {
+    status: u8;
+    unique_count: u64;
+}
+
+// 1:1 port of `Capture::lookup_type` / `lookup_expression`: O(log N) binary
+// search over `(arena_index, generation)` sorted memo entries.
+public machine lookup_sorted_memo(
+    entries: @[HandleMemoEntry],
+    arena_index: u32,
+    generation: u32
+) -> MemoLookup
+    reaches none
+{
+    search(entries, arena_index, generation, 0u64, entries.length)
+
+    machine key_lt(
+        a_idx: u32,
+        a_gen: u32,
+        b_idx: u32,
+        b_gen: u32
+    ) -> bool
+        reaches none
+    {
+        a_idx < b_idx || (a_idx == b_idx && a_gen < b_gen)
+    }
+
+    machine search(
+        rows: @[HandleMemoEntry],
+        idx_key: u32,
+        gen_key: u32,
+        lo: u64,
+        len: u64
+    ) -> MemoLookup
+        requires lo <= rows.length
+        requires len <= rows.length - lo
+        reaches none
+        terminates by len
+    {
+        match len == 0u64 {
+            true -> MemoLookup { found: false, output_handle: NO_NODE },
+            false -> {
+                let half: u64 = len / 2u64;
+                let rem: u64 = len - half;
+                match half < len && half <= rows.length - lo {
+                    false -> MemoLookup { found: false, output_handle: NO_NODE },
+                    true -> {
+                        let mid: u64 = lo + half;
+                        let entry: HandleMemoEntry = rows[mid];
+                        match entry.arena_index == idx_key && entry.generation == gen_key {
+                            true -> MemoLookup { found: true, output_handle: entry.output_handle },
+                            false ->
+                                match key_lt(entry.arena_index, entry.generation, idx_key, gen_key) {
+                                    true ->
+                                        match rem >= 1u64 {
+                                            false -> MemoLookup { found: false, output_handle: NO_NODE },
+                                            true -> {
+                                                let right_lo: u64 = mid + 1u64;
+                                                let right_len: u64 = rem - 1u64;
+                                                match right_lo <= rows.length && right_len <= rows.length - right_lo {
+                                                    true -> search(rows, idx_key, gen_key, right_lo, right_len),
+                                                    false -> MemoLookup { found: false, output_handle: NO_NODE }
+                                                }
+                                            }
+                                        },
+                                    false -> search(rows, idx_key, gen_key, lo, half)
+                                }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of the type-alias capture guard in `Capture::ty`:
+// without a lexical owner (closed Product snapshot) only public parameterless
+// obligation-free aliases pass; with a lexical owner (Build helper) the alias
+// must keep a distinct live non-ProductInput source application.
+public machine validate_captured_type_alias(
+    p: CaptureTypeAliasPacket
+) -> bool
+    reaches none
+{
+    match p.has_lexical_owner {
+        false ->
+            p.arguments_empty && p.lifetime_arguments_empty && p.declaration_is_public && p.declaration_type_params_empty && p.declaration_lifetime_params_empty
+                && p.declaration_conformance_bounds_empty,
+        true -> !p.instance_equals_application && p.application_is_live && !p.origin_is_product_input
+    }
+}
+
+// 1:1 port of `ExpressionNode::Call` capture guards in `Capture::expression`.
+public machine validate_static_call_capture(
+    p: CaptureCallPacket
+) -> bool
+    reaches none
+{
+    !p.has_runtime_call && !p.has_native_code_layout && (!p.has_authored_call_selection || (p.authored_selection_exists && p.authored_selection_is_call
+        && p.authored_selection_attached_to_expr))
+}
+
+// 1:1 port of DAG memoization + active-stack cycle detection in `Capture::ty`
+// and `Capture::expression`. Reuses DONE nodes without re-visiting children
+// and fails closed with `CAPTURE_CYCLE` when an ACTIVE ancestor is revisited.
+public machine capture_dag_checked(
+    nodes: @[DagNode],
+    root: u64,
+    states: @mutable [u8],
+    stack_nodes: @mutable [u64],
+    stack_phase: @mutable [u8]
+) -> DagCaptureResult
+    requires nodes.length == states.length
+    requires nodes.length == stack_nodes.length
+    requires nodes.length == stack_phase.length
+    requires nodes.length <= 1000000u64
+    reaches none
+{
+    match root < nodes.length {
+        false -> DagCaptureResult { status: CAPTURE_INVALID_EDGE, unique_count: 0u64 },
+        true -> {
+            states[root] = STATE_ACTIVE;
+            stack_nodes[0u64] = root;
+            stack_phase[0u64] = 0u8;
+            let max_steps: u64 = nodes.length * 4u64 + 1u64;
+            let status: u8 = step(nodes, states, stack_nodes, stack_phase, 1u64, max_steps);
+            match status == CAPTURE_OK {
+                false -> DagCaptureResult { status: status, unique_count: 0u64 },
+                true -> DagCaptureResult {
+                        status: CAPTURE_OK,
+                        unique_count: count_done(states, 0u64, 0u64)
+                    }
+            }
+        }
+    }
+
+    machine step(
+        ns: @[DagNode],
+        st: @mutable [u8],
+        s_nodes: @mutable [u64],
+        s_phase: @mutable [u8],
+        sp: u64,
+        fuel: u64
+    ) -> u8
+        requires ns.length == st.length
+        requires ns.length == s_nodes.length
+        requires ns.length == s_phase.length
+        requires sp <= ns.length
+        reaches none
+        terminates by fuel
+    {
+        match sp == 0u64 {
+            true -> CAPTURE_OK,
+            false ->
+                match fuel == 0u64 {
+                    true -> CAPTURE_CYCLE,
+                    false -> {
+                        let top: u64 = sp - 1u64;
+                        let cur: u64 = s_nodes[top];
+                        let phase: u8 = s_phase[top];
+                        match cur < ns.length {
+                            false -> CAPTURE_INVALID_EDGE,
+                            true ->
+                                match phase == 2u8 {
+                                    true -> {
+                                        st[cur] = STATE_DONE;
+                                        step(ns, st, s_nodes, s_phase, top, fuel - 1u64)
+                                    },
+                                    false -> {
+                                        let node: DagNode = ns[cur];
+                                        let child: u64 = match phase == 0u8 {
+                                            true -> node.left,
+                                            false -> node.right
+                                        };
+                                        s_phase[top] = match phase == 0u8 {
+                                            true -> 1u8,
+                                            false -> 2u8
+                                        };
+                                        match child == NO_NODE {
+                                            true -> step(ns, st, s_nodes, s_phase, sp, fuel - 1u64),
+                                            false ->
+                                                match child < ns.length {
+                                                    false -> CAPTURE_INVALID_EDGE,
+                                                    true -> {
+                                                        let c_state: u8 = st[child];
+                                                        match c_state == STATE_DONE {
+                                                            true -> step(ns, st, s_nodes, s_phase, sp, fuel - 1u64),
+                                                            false ->
+                                                                match c_state == STATE_ACTIVE || sp == ns.length {
+                                                                    true -> CAPTURE_CYCLE,
+                                                                    false -> {
+                                                                        st[child] = STATE_ACTIVE;
+                                                                        s_nodes[sp] = child;
+                                                                        s_phase[sp] = 0u8;
+                                                                        step(ns, st, s_nodes, s_phase, sp + 1u64, fuel - 1u64)
+                                                                    }
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                        }
+                                    }
+                                }
+                        }
+                    }
+                }
+        }
+    }
+
+    machine count_done(
+        st: @[u8],
+        idx: u64,
+        acc: u64
+    ) -> u64
+        requires idx <= st.length
+        requires acc <= idx
+        reaches none
+        terminates by st.length - idx
+    {
+        match idx < st.length {
+            false -> acc,
+            true ->
+                match st[idx] == STATE_DONE {
+                    true -> count_done(st, idx + 1u64, acc + 1u64),
+                    false -> count_done(st, idx + 1u64, acc)
+                }
+        }
+    }
+}

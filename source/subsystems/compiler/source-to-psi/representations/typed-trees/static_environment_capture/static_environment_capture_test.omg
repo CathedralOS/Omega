@@ -1,0 +1,148 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/static_environment_capture/`.
+
+use static_environment_capture.omg as sec;
+
+public trait StaticEnvironmentCaptureTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_sorted_memo_and_dag_cycle_capture()
+    satisfies StaticEnvironmentCaptureTests::run
+    crashes? Trap
+    terminates?
+{
+    let memo: [|sec|::HandleMemoEntry; 3] = [
+        |sec|::HandleMemoEntry { arena_index: 2u32, generation: 1u32, output_handle: 10u64 },
+        |sec|::HandleMemoEntry { arena_index: 5u32, generation: 1u32, output_handle: 20u64 },
+        |sec|::HandleMemoEntry { arena_index: 5u32, generation: 2u32, output_handle: 30u64 }
+    ];
+    let hit1: |sec|::MemoLookup = |sec|::lookup_sorted_memo(@memo[..], 5u32, 2u32);
+    require_true(hit1.found && hit1.output_handle == 30u64);
+    let hit2: |sec|::MemoLookup = |sec|::lookup_sorted_memo(@memo[..], 2u32, 1u32);
+    require_true(hit2.found && hit2.output_handle == 10u64);
+    require_true(!|sec|::lookup_sorted_memo(@memo[..], 5u32, 3u32).found);
+
+    // Diamond DAG: 0 -> (1, 2), 1 -> (3, NONE), 2 -> (3, NONE), 3 -> (NONE, NONE) => 4 unique nodes.
+    let dag: [|sec|::DagNode; 4] = [
+        |sec|::DagNode { left: 1u64, right: 2u64 },
+        |sec|::DagNode { left: 3u64, right: |sec|::NO_NODE },
+        |sec|::DagNode { left: 3u64, right: |sec|::NO_NODE },
+        |sec|::DagNode { left: |sec|::NO_NODE, right: |sec|::NO_NODE }
+    ];
+    mutable st_dag: [u8; 4] = [
+        |sec|::STATE_UNSEEN,
+        |sec|::STATE_UNSEEN,
+        |sec|::STATE_UNSEEN,
+        |sec|::STATE_UNSEEN
+    ];
+    mutable sn_dag: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    mutable sp_dag: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
+    let res_dag: |sec|::DagCaptureResult = |sec|::capture_dag_checked(@dag[..], 0u64, @mutable st_dag[..], @mutable sn_dag[..], @mutable sp_dag[..]);
+    require_true(res_dag.status == |sec|::CAPTURE_OK && res_dag.unique_count == 4u64);
+
+    // Cycle: 0 -> 1 -> 0 fails closed with CAPTURE_CYCLE.
+    let cyc: [|sec|::DagNode; 2] = [
+        |sec|::DagNode { left: 1u64, right: |sec|::NO_NODE },
+        |sec|::DagNode { left: 0u64, right: |sec|::NO_NODE }
+    ];
+    mutable st_cyc: [u8; 2] = [|sec|::STATE_UNSEEN, |sec|::STATE_UNSEEN];
+    mutable sn_cyc: [u64; 2] = [0u64, 0u64];
+    mutable sp_cyc: [u8; 2] = [0u8, 0u8];
+    let res_cyc: |sec|::DagCaptureResult = |sec|::capture_dag_checked(@cyc[..], 0u64, @mutable st_cyc[..], @mutable sn_cyc[..], @mutable sp_cyc[..]);
+    require_true(res_cyc.status == |sec|::CAPTURE_CYCLE);
+}
+
+machine test_alias_and_call_capture_rules()
+    satisfies StaticEnvironmentCaptureTests::run
+    crashes? Trap
+    terminates?
+{
+    let closed_ok: |sec|::CaptureTypeAliasPacket = |sec|::CaptureTypeAliasPacket {
+        has_lexical_owner: false,
+        arguments_empty: true,
+        lifetime_arguments_empty: true,
+        declaration_is_public: true,
+        declaration_type_params_empty: true,
+        declaration_lifetime_params_empty: true,
+        declaration_conformance_bounds_empty: true,
+        instance_equals_application: false,
+        application_is_live: true,
+        origin_is_product_input: false
+    };
+    let closed_private: |sec|::CaptureTypeAliasPacket = |sec|::CaptureTypeAliasPacket {
+        has_lexical_owner: false,
+        arguments_empty: true,
+        lifetime_arguments_empty: true,
+        declaration_is_public: false,
+        declaration_type_params_empty: true,
+        declaration_lifetime_params_empty: true,
+        declaration_conformance_bounds_empty: true,
+        instance_equals_application: false,
+        application_is_live: true,
+        origin_is_product_input: false
+    };
+    let helper_ok: |sec|::CaptureTypeAliasPacket = |sec|::CaptureTypeAliasPacket {
+        has_lexical_owner: true,
+        arguments_empty: false,
+        lifetime_arguments_empty: false,
+        declaration_is_public: false,
+        declaration_type_params_empty: false,
+        declaration_lifetime_params_empty: false,
+        declaration_conformance_bounds_empty: false,
+        instance_equals_application: false,
+        application_is_live: true,
+        origin_is_product_input: false
+    };
+    let helper_product_input: |sec|::CaptureTypeAliasPacket = |sec|::CaptureTypeAliasPacket {
+        has_lexical_owner: true,
+        arguments_empty: false,
+        lifetime_arguments_empty: false,
+        declaration_is_public: false,
+        declaration_type_params_empty: false,
+        declaration_lifetime_params_empty: false,
+        declaration_conformance_bounds_empty: false,
+        instance_equals_application: false,
+        application_is_live: true,
+        origin_is_product_input: true
+    };
+    require_true(|sec|::validate_captured_type_alias(closed_ok));
+    require_true(!|sec|::validate_captured_type_alias(closed_private));
+    require_true(|sec|::validate_captured_type_alias(helper_ok));
+    require_true(!|sec|::validate_captured_type_alias(helper_product_input));
+
+    let good_call: |sec|::CaptureCallPacket = |sec|::CaptureCallPacket {
+        has_runtime_call: false,
+        has_native_code_layout: false,
+        has_authored_call_selection: true,
+        authored_selection_exists: true,
+        authored_selection_is_call: true,
+        authored_selection_attached_to_expr: true
+    };
+    let runtime_call: |sec|::CaptureCallPacket = |sec|::CaptureCallPacket {
+        has_runtime_call: true,
+        has_native_code_layout: false,
+        has_authored_call_selection: false,
+        authored_selection_exists: false,
+        authored_selection_is_call: false,
+        authored_selection_attached_to_expr: false
+    };
+    require_true(|sec|::validate_static_call_capture(good_call));
+    require_true(!|sec|::validate_static_call_capture(runtime_call));
+}

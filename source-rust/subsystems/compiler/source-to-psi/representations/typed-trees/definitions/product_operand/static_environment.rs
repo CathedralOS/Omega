@@ -320,10 +320,56 @@ impl Capture<'_> {
             .collect::<Result<Vec<_>, _>>()?;
         Ok(self.environment.graph.type_arguments.insert_many(values))
     }
+    fn lookup_type(
+        &self,
+        reference: types::TypeReferenceHandle,
+    ) -> Result<Handle<ProductOperandType>, usize> {
+        let key = (reference.arena_index(), reference.generation());
+        self.types
+            .binary_search_by_key(&key, |(source, _)| {
+                (source.arena_index(), source.generation())
+            })
+            .map(|index| self.types[index].1)
+    }
+    fn insert_type(
+        &mut self,
+        reference: types::TypeReferenceHandle,
+        value: Handle<ProductOperandType>,
+    ) {
+        if let Err(position) = self.lookup_type(reference) {
+            self.types.insert(position, (reference, value));
+        }
+    }
+    fn lookup_expression(
+        &self,
+        expression: expr::ExpressionHandle,
+    ) -> Result<Handle<ProductOperandExpression>, usize> {
+        let key = (expression.arena_index(), expression.generation());
+        self.expressions
+            .binary_search_by_key(&key, |(source, _)| {
+                (source.arena_index(), source.generation())
+            })
+            .map(|index| self.expressions[index].1)
+    }
+    fn insert_expression(
+        &mut self,
+        expression: expr::ExpressionHandle,
+        value: Handle<ProductOperandExpression>,
+    ) {
+        if let Err(position) = self.lookup_expression(expression) {
+            self.expressions.insert(position, (expression, value));
+        }
+    }
     fn ty(
         &mut self,
         reference: types::TypeReferenceHandle,
     ) -> Result<Handle<ProductOperandType>, String> {
+        if let Ok(value) = self.lookup_type(reference) {
+            return Ok(value);
+        }
+        if self.active_types.contains(&reference) {
+            return Err("Build static actual type contains a cycle".into());
+        }
         let program = self.program;
         for alias in program
             .type_reference_table
@@ -367,12 +413,6 @@ impl Capture<'_> {
                 );
             }
         }
-        if let Some((_, value)) = self.types.iter().find(|(source, _)| *source == reference) {
-            return Ok(*value);
-        }
-        if self.active_types.contains(&reference) {
-            return Err("Build static actual type contains a cycle".into());
-        }
         self.active_types.push(reference);
         let value = match program.type_reference_table.type_reference(reference) {
             types::TypeReferenceNode::Callable { .. } => return Err(
@@ -392,7 +432,7 @@ impl Capture<'_> {
                         .types
                         .insert(ProductOperandType::CanonicalConst(value));
                     self.active_types.pop();
-                    self.types.push((reference, value));
+                    self.insert_type(reference, value);
                     return Ok(value);
                 }
                 if let Some(application) = symbol
@@ -403,7 +443,7 @@ impl Capture<'_> {
                 {
                     let value = self.ty(application)?;
                     self.active_types.pop();
-                    self.types.push((reference, value));
+                    self.insert_type(reference, value);
                     return Ok(value);
                 }
                 if let Some(literal) =
@@ -473,20 +513,17 @@ impl Capture<'_> {
                 constraints,
             } => {
                 let base = self.ty(*base_type)?;
-                let constraints = program
-                    .type_reference_table
-                    .constraints(*constraints)
-                    .iter()
-                    .map(|constraint| self.constraint(constraint))
-                    .collect::<Result<Vec<_>, _>>()?;
-                ProductOperandType::Constrained {
-                    base,
-                    constraints: self
-                        .environment
-                        .graph
-                        .constraints
-                        .insert_many(constraints),
-                }
+                let raw_constraints = program.type_reference_table.constraints(*constraints);
+                let constraints = if raw_constraints.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let values = raw_constraints
+                        .iter()
+                        .map(|constraint| self.constraint(constraint))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    self.environment.graph.constraints.insert_many(values)
+                };
+                ProductOperandType::Constrained { base, constraints }
             }
             types::TypeReferenceNode::ConstExpression(expression) => {
                 ProductOperandType::ConstExpression(self.expression(*expression)?)
@@ -494,7 +531,7 @@ impl Capture<'_> {
         };
         let value = self.environment.graph.types.insert(value);
         self.active_types.pop();
-        self.types.push((reference, value));
+        self.insert_type(reference, value);
         Ok(value)
     }
     fn constraint(
@@ -510,12 +547,16 @@ impl Capture<'_> {
             }
 
             types::TypeConstraintNode::Domain(domain) => {
-                let args = domain
-                    .arguments
-                    .iter()
-                    .map(|reference| self.ty(*reference))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let arguments = self.environment.graph.type_arguments.insert_many(args);
+                let arguments = if domain.arguments.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let args = domain
+                        .arguments
+                        .iter()
+                        .map(|reference| self.ty(*reference))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    self.environment.graph.type_arguments.insert_many(args)
+                };
                 ProductOperandConstraint::Domain {
                     name: self.name(domain.name.as_str(), domain.symbol),
                     arguments,
@@ -566,12 +607,8 @@ impl Capture<'_> {
         expression: expr::ExpressionHandle,
     ) -> Result<Handle<ProductOperandExpression>, String> {
         let program = self.program;
-        if let Some((_, value)) = self
-            .expressions
-            .iter()
-            .find(|(source, _)| *source == expression)
-        {
-            return Ok(*value);
+        if let Ok(value) = self.lookup_expression(expression) {
+            return Ok(value);
         }
         if self.active_expressions.contains(&expression) {
             return Err("Build static actual expression contains a cycle".into());
@@ -586,21 +623,26 @@ impl Capture<'_> {
             expr::ExpressionNode::String(value) => ProductExpressionKind::Text(value.to_vec()),
             expr::ExpressionNode::Name(path) => {
                 let members = program.expression_table.name_path_members(path.members);
-                let values = members
-                    .iter()
-                    .enumerate()
-                    .map(|(index, name)| {
-                        self.build_name(
-                            name.as_str(),
-                            if index + 1 == members.len() {
-                                path.symbol
-                            } else {
-                                SymbolHandle::invalid()
-                            },
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                ProductExpressionKind::Name(self.environment.graph.names.insert_many(values))
+                let names = if members.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let values = members
+                        .iter()
+                        .enumerate()
+                        .map(|(index, name)| {
+                            self.build_name(
+                                name.as_str(),
+                                if index + 1 == members.len() {
+                                    path.symbol
+                                } else {
+                                    SymbolHandle::invalid()
+                                },
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    self.environment.graph.names.insert_many(values)
+                };
+                ProductExpressionKind::Name(names)
             }
             expr::ExpressionNode::StructLiteral(literal) => {
                 let name = self.name(literal.type_name.as_str(), literal.type_symbol);
@@ -608,37 +650,43 @@ impl Capture<'_> {
                     .case_name
                     .as_ref()
                     .map(|name| self.name(name.as_str(), literal.case_symbol.unwrap_or_default()));
-                let fields = program
-                    .expression_table
-                    .struct_fields(literal.fields)
-                    .iter()
-                    .map(|field| {
-                        Ok(ProductOperandField {
-                            name: self.name(field.name.as_str(), field.field_symbol),
-                            value: self.expression(field.value)?,
+                let raw_fields = program.expression_table.struct_fields(literal.fields);
+                let fields = if raw_fields.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let values = raw_fields
+                        .iter()
+                        .map(|field| {
+                            Ok(ProductOperandField {
+                                name: self.name(field.name.as_str(), field.field_symbol),
+                                value: self.expression(field.value)?,
+                            })
                         })
-                    })
-                    .collect::<Result<Vec<_>, String>>()?;
+                        .collect::<Result<Vec<_>, String>>()?;
+                    self.environment.graph.fields.insert_many(values)
+                };
                 ProductExpressionKind::Record {
                     zero_omitted_fields: literal.zero_omitted_fields,
                     name,
                     case,
-                    fields: self.environment.graph.fields.insert_many(fields),
+                    fields,
                 }
             }
             expr::ExpressionNode::ArrayLiteral(elements) => {
-                let values = program
-                    .expression_table
-                    .expression_handles(*elements)
-                    .iter()
-                    .map(|value| self.expression(*value))
-                    .collect::<Result<Vec<_>, _>>()?;
-                ProductExpressionKind::Array(
+                let raw_elements = program.expression_table.expression_handles(*elements);
+                let values = if raw_elements.is_empty() {
+                    HandleSpan::empty()
+                } else {
+                    let items = raw_elements
+                        .iter()
+                        .map(|value| self.expression(*value))
+                        .collect::<Result<Vec<_>, _>>()?;
                     self.environment
                         .graph
                         .expression_arguments
-                        .insert_many(values),
-                )
+                        .insert_many(items)
+                };
+                ProductExpressionKind::Array(values)
             }
             expr::ExpressionNode::UndeterminedNaN(format) => {
                 ProductExpressionKind::UndeterminedNaN(*format)
@@ -691,12 +739,7 @@ impl Capture<'_> {
                 index: self.expression(indexed.index)?,
             },
             expr::ExpressionNode::Cast(cast) => {
-                let arguments = program
-                    .type_reference_handles(cast.semantic_domain_arguments)
-                    .iter()
-                    .map(|reference| self.ty(*reference))
-                    .collect::<Result<Vec<_>, _>>()?;
-                let domain_arguments = self.environment.graph.type_arguments.insert_many(arguments);
+                let domain_arguments = self.type_arguments(cast.semantic_domain_arguments)?;
                 let members = program
                     .expression_table
                     .name_path_members(cast.semantic_domain);
@@ -798,7 +841,7 @@ impl Capture<'_> {
                 kind,
             });
         self.active_expressions.pop();
-        self.expressions.push((expression, value));
+        self.insert_expression(expression, value);
         Ok(value)
     }
 }
