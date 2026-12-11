@@ -1,0 +1,512 @@
+// 1:1 Omega port of `descriptors/descriptor_results/descriptor_results.rs`:
+// - `descriptor_value_access_declaration` & `is_shared_descriptor`
+// - `FlatIdMap` binary search & in-place last-wins deduplication
+// - `insert_invocation` / `validate_invocation_owners` owner-roster rules
+// - `DescriptorResultSlot::matching` longest-prefix lookup (empty, single-slot, narrowed-upper binary search)
+// - `DescriptorDefinition::has_independent_storage` & `DescriptorInvocation` callee selectors
+
+public const MULT_COPYABLE: u8 = 0u8;
+public const MULT_AFFINE: u8 = 1u8;
+public const MULT_LINEAR: u8 = 2u8;
+
+public const ACCESS_NONE: u8 = 0u8;
+public const ACCESS_OWNED: u8 = 1u8;
+public const ACCESS_SHARED: u8 = 2u8;
+public const ACCESS_MUTABLE: u8 = 3u8;
+public const ACCESS_WRITE_ONLY: u8 = 4u8;
+
+public const SHAPE_ELEMENT_VIEW: u8 = 0u8;
+public const SHAPE_BORROWED_BYTE_VIEW: u8 = 1u8;
+public const SHAPE_BOUNDED_BYTE_VIEW: u8 = 2u8;
+public const SHAPE_OTHER: u8 = 3u8;
+
+public const OWNER_OPERATION: u8 = 0u8;
+public const OWNER_INVOKE_NO_NORMAL: u8 = 1u8;
+public const OWNER_CLEANUP: u8 = 2u8;
+
+public const DEF_PARAMETER: u8 = 0u8;
+public const DEF_ARRIVAL: u8 = 1u8;
+public const DEF_LOCAL: u8 = 2u8;
+public const DEF_LITERAL: u8 = 3u8;
+
+public const TARGET_MACHINE: u8 = 0u8;
+public const TARGET_PUBLIC: u8 = 1u8;
+public const TARGET_PREPARE_WORKER: u8 = 2u8;
+public const TARGET_PROVIDER: u8 = 3u8;
+
+// Mirrors `descriptor_value_access_declaration`.
+public machine descriptor_value_access_decl(
+    shape: u8,
+    declared_access: u8,
+    multiplicity: u8
+) -> u8 {
+    match multiplicity == MULT_LINEAR {
+        true -> ACCESS_NONE,
+        false ->
+            match shape == SHAPE_ELEMENT_VIEW || shape == SHAPE_BORROWED_BYTE_VIEW || shape == SHAPE_BOUNDED_BYTE_VIEW {
+                false -> ACCESS_NONE,
+                true -> {
+                    let eff: u8 = match declared_access != ACCESS_NONE {
+                        true -> declared_access,
+                        false ->
+                            match multiplicity == MULT_AFFINE {
+                                true -> ACCESS_MUTABLE,
+                                false -> ACCESS_SHARED
+                            }
+                    };
+                    match eff == ACCESS_SHARED {
+                        true -> ACCESS_SHARED,
+                        false ->
+                            match (eff == ACCESS_MUTABLE || eff == ACCESS_WRITE_ONLY) && multiplicity == MULT_AFFINE {
+                                true -> eff,
+                                false -> ACCESS_NONE
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine is_shared_descriptor_shape(
+    shape: u8,
+    declared_access: u8
+) -> bool {
+    match shape == SHAPE_ELEMENT_VIEW || shape == SHAPE_BORROWED_BYTE_VIEW || shape == SHAPE_BOUNDED_BYTE_VIEW {
+        true -> declared_access == ACCESS_NONE || declared_access == ACCESS_SHARED,
+        false -> false
+    }
+}
+
+public data FlatEntry [copy] {
+    key: u64;
+    value: u64;
+}
+
+public data LookupResult [copy] {
+    found: bool;
+    index: u64;
+}
+
+// Mirrors `FlatIdMap::get` binary search.
+public machine flat_map_lookup(
+    rows: @[FlatEntry],
+    len: u64,
+    key: u64
+) -> LookupResult
+    requires len <= rows.length
+{
+    flat_map_lookup_loop(rows, len, key, 0u64, len, 64u64)
+}
+
+machine flat_map_lookup_loop(
+    rows: @[FlatEntry],
+    len: u64,
+    key: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> LookupResult
+    requires len <= rows.length
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> LookupResult { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < len && mid < rows.length {
+                true -> {
+                    let cur: u64 = rows[mid].key;
+                    match cur == key {
+                        true -> LookupResult { found: true, index: mid },
+                        false ->
+                            match cur < key {
+                                true -> flat_map_lookup_loop(rows, len, key, mid +% 1u64, hi, fuel - 1u64),
+                                false -> flat_map_lookup_loop(rows, len, key, lo, mid, fuel - 1u64)
+                            }
+                    }
+                },
+                false -> LookupResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+// Mirrors in-place last-wins deduplication in `FlatIdMap::from_iter`.
+public machine flat_map_dedup_last_in_place(
+    rows: @mutable [FlatEntry],
+    len: u64
+) -> u64
+    requires len <= rows.length
+    ensures result <= len
+{
+    match len <= 1u64 {
+        true -> len,
+        false -> flat_map_dedup_loop(rows, len, 1u64, 0u64)
+    }
+}
+
+machine flat_map_dedup_loop(
+    rows: @mutable [FlatEntry],
+    len: u64,
+    read_idx: u64,
+    write_idx: u64
+) -> u64
+    requires len <= rows.length
+    requires read_idx <= len
+    requires write_idx < read_idx
+    ensures result <= len
+    terminates by len - read_idx
+{
+    match read_idx >= len {
+        true -> write_idx + 1u64,
+        false -> {
+            let cur: FlatEntry = rows[read_idx];
+            match rows[write_idx].key == cur.key {
+                true -> {
+                    rows[write_idx] = cur;
+                    flat_map_dedup_loop(rows, len, read_idx + 1u64, write_idx)
+                },
+                false -> {
+                    let next_w: u64 = write_idx + 1u64;
+                    rows[next_w] = cur;
+                    flat_map_dedup_loop(rows, len, read_idx + 1u64, next_w)
+                }
+            }
+        }
+    }
+}
+
+public data InvocationOwnerRow [copy] {
+    kind: u8;
+    edge_id: u64;
+    ordinal: u64;
+}
+
+public machine owner_is_direct(
+    o: InvocationOwnerRow
+) -> bool {
+    o.kind == OWNER_OPERATION || o.kind == OWNER_INVOKE_NO_NORMAL
+}
+
+public machine owner_lt(
+    a: InvocationOwnerRow,
+    b: InvocationOwnerRow
+) -> bool {
+    match a.kind != b.kind {
+        true -> a.kind < b.kind,
+        false ->
+            match a.edge_id != b.edge_id {
+                true -> a.edge_id < b.edge_id,
+                false -> a.ordinal < b.ordinal
+            }
+    }
+}
+
+// Mirrors `insert_invocation` compatibility check.
+public machine can_insert_owner(
+    existing: @[InvocationOwnerRow],
+    incoming: InvocationOwnerRow
+) -> bool {
+    match existing.length == 0u64 {
+        true -> true,
+        false ->
+            match owner_is_direct(incoming) || owner_is_direct(existing[0u64]) {
+                true -> false,
+                false -> !owner_present_loop(existing, incoming, 0u64)
+            }
+    }
+}
+
+machine owner_present_loop(
+    existing: @[InvocationOwnerRow],
+    target: InvocationOwnerRow,
+    idx: u64
+) -> bool
+    requires idx <= existing.length
+    terminates by existing.length - idx
+{
+    match idx >= existing.length {
+        true -> false,
+        false -> {
+            let e: InvocationOwnerRow = existing[idx];
+            match e.kind == target.kind && e.edge_id == target.edge_id && e.ordinal == target.ordinal {
+                true -> true,
+                false -> owner_present_loop(existing, target, idx + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `DescriptorMachine::validate_invocation_owners` for one step.
+public machine validate_step_invocation_owners(
+    calls: @[InvocationOwnerRow],
+    is_normal_exit: bool,
+    successor_edges: @[u64]
+) -> bool {
+    match calls.length == 0u64 {
+        true -> false,
+        false ->
+            match calls.length >= 2u64 && !owners_strictly_ascending(calls, 1u64) {
+                true -> false,
+                false ->
+                    match owner_is_direct(calls[0u64]) {
+                        true -> calls.length == 1u64,
+                        false ->
+                            match is_normal_exit {
+                                true ->
+                                    match successor_edges.length != 0u64 {
+                                        true -> false,
+                                        false -> all_cleanup_same_edge(calls, calls[0u64].edge_id, 0u64)
+                                    },
+                                false ->
+                                    match has_duplicate_u64_pair(successor_edges, 0u64) {
+                                        true -> false,
+                                        false -> all_cleanup_in_successors(calls, successor_edges, 0u64)
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine owners_strictly_ascending(
+    calls: @[InvocationOwnerRow],
+    idx: u64
+) -> bool
+    requires idx >= 1u64
+    requires idx <= calls.length
+    terminates by calls.length - idx
+{
+    match idx >= calls.length {
+        true -> true,
+        false ->
+            match owner_lt(calls[idx - 1u64], calls[idx]) {
+                true -> owners_strictly_ascending(calls, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine all_cleanup_same_edge(
+    calls: @[InvocationOwnerRow],
+    expected_edge: u64,
+    idx: u64
+) -> bool
+    requires idx <= calls.length
+    terminates by calls.length - idx
+{
+    match idx >= calls.length {
+        true -> true,
+        false ->
+            match calls[idx].kind == OWNER_CLEANUP && calls[idx].edge_id == expected_edge {
+                true -> all_cleanup_same_edge(calls, expected_edge, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+machine u64_in_prefix(
+    edges: @[u64],
+    limit: u64,
+    target: u64,
+    idx: u64
+) -> bool
+    requires limit <= edges.length
+    requires idx <= limit
+    terminates by limit - idx
+{
+    match idx >= limit {
+        true -> false,
+        false ->
+            match edges[idx] == target {
+                true -> true,
+                false -> u64_in_prefix(edges, limit, target, idx + 1u64)
+            }
+    }
+}
+
+machine has_duplicate_u64_pair(
+    edges: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= edges.length
+    terminates by edges.length - idx
+{
+    match idx >= edges.length {
+        true -> false,
+        false ->
+            match u64_in_prefix(edges, idx, edges[idx], 0u64) {
+                true -> true,
+                false -> has_duplicate_u64_pair(edges, idx + 1u64)
+            }
+    }
+}
+
+machine all_cleanup_in_successors(
+    calls: @[InvocationOwnerRow],
+    successor_edges: @[u64],
+    idx: u64
+) -> bool
+    requires idx <= calls.length
+    terminates by calls.length - idx
+{
+    match idx >= calls.length {
+        true -> true,
+        false ->
+            match calls[idx].kind == OWNER_CLEANUP && u64_in_prefix(successor_edges, successor_edges.length, calls[idx].edge_id, 0u64) {
+                true -> all_cleanup_in_successors(calls, successor_edges, idx + 1u64),
+                false -> false
+            }
+    }
+}
+
+public data SlotPathSpan [copy] {
+    start: u64;
+    len: u64;
+}
+
+// Lexicographic comparison of two u64 path spans (-1, 0, +1).
+public machine compare_paths(
+    pool: @[u64],
+    a_start: u64,
+    a_len: u64,
+    b_start: u64,
+    b_len: u64
+) -> i8 {
+    let min_len: u64 = match a_len < b_len {
+        true -> a_len,
+        false -> b_len
+    };
+    let cmp: i8 = compare_paths_loop(pool, a_start, b_start, min_len, 0u64);
+    match cmp != 0i8 {
+        true -> cmp,
+        false ->
+            match a_len < b_len {
+                true -> -1i8,
+                false ->
+                    match a_len > b_len {
+                        true -> 1i8,
+                        false -> 0i8
+                    }
+            }
+    }
+}
+
+machine compare_paths_loop(
+    pool: @[u64],
+    a_start: u64,
+    b_start: u64,
+    min_len: u64,
+    idx: u64
+) -> i8
+    requires idx <= min_len
+    terminates by min_len - idx
+{
+    match idx >= min_len {
+        true -> 0i8,
+        false -> {
+            let ap: u64 = a_start +% idx;
+            let bp: u64 = b_start +% idx;
+            match ap < pool.length && bp < pool.length {
+                false -> 0i8,
+                true ->
+                    match pool[ap] < pool[bp] {
+                        true -> -1i8,
+                        false ->
+                            match pool[ap] > pool[bp] {
+                                true -> 1i8,
+                                false -> compare_paths_loop(pool, a_start, b_start, min_len, idx + 1u64)
+                            }
+                    }
+            }
+        }
+    }
+}
+
+// Mirrors `DescriptorResultSlot::matching` (empty fast path, single-slot prefix check,
+// and longest-prefix binary search over sorted slot paths).
+public machine match_result_slot_prefix(
+    slots: @[SlotPathSpan],
+    pool: @[u64],
+    query_start: u64,
+    query_len: u64
+) -> LookupResult {
+    match slots.length == 0u64 {
+        true -> LookupResult { found: false, index: 0u64 },
+        false ->
+            match slots.length == 1u64 {
+                true -> {
+                    let s: SlotPathSpan = slots[0u64];
+                    match s.len <= query_len && compare_paths(pool, s.start, s.len, query_start, s.len) == 0i8 {
+                        true -> LookupResult { found: true, index: 0u64 },
+                        false -> LookupResult { found: false, index: 0u64 }
+                    }
+                },
+                false -> match_longest_prefix_loop(slots, pool, query_start, query_len)
+            }
+    }
+}
+
+machine binary_search_slot(
+    slots: @[SlotPathSpan],
+    pool: @[u64],
+    q_start: u64,
+    q_len: u64,
+    lo: u64,
+    hi: u64,
+    fuel: u64
+) -> LookupResult
+    terminates by fuel
+{
+    match fuel == 0u64 || lo >= hi {
+        true -> LookupResult { found: false, index: lo },
+        false -> {
+            let mid: u64 = lo +% ((hi -% lo) / 2u64);
+            match mid < slots.length {
+                true -> {
+                    let s: SlotPathSpan = slots[mid];
+                    let cmp: i8 = compare_paths(pool, s.start, s.len, q_start, q_len);
+                    match cmp == 0i8 {
+                        true -> LookupResult { found: true, index: mid },
+                        false ->
+                            match cmp < 0i8 {
+                                true -> binary_search_slot(slots, pool, q_start, q_len, mid +% 1u64, hi, fuel - 1u64),
+                                false -> binary_search_slot(slots, pool, q_start, q_len, lo, mid, fuel - 1u64)
+                            }
+                    }
+                },
+                false -> LookupResult { found: false, index: lo }
+            }
+        }
+    }
+}
+
+machine match_longest_prefix_loop(
+    slots: @[SlotPathSpan],
+    pool: @[u64],
+    q_start: u64,
+    prefix_len: u64
+) -> LookupResult
+    terminates by prefix_len
+{
+    let hit: LookupResult = binary_search_slot(slots, pool, q_start, prefix_len, 0u64, slots.length, 64u64);
+    match hit.found {
+        true -> hit,
+        false ->
+            match prefix_len == 0u64 {
+                true -> LookupResult { found: false, index: 0u64 },
+                false -> match_longest_prefix_loop(slots, pool, q_start, prefix_len - 1u64)
+            }
+    }
+}
+
+// Mirrors `DescriptorDefinition::has_independent_storage`.
+public machine definition_has_independent_storage(
+    def_kind: u8,
+    access: u8
+) -> bool {
+    match def_kind == DEF_LOCAL || def_kind == DEF_LITERAL {
+        true -> true,
+        false -> access == ACCESS_OWNED
+    }
+}

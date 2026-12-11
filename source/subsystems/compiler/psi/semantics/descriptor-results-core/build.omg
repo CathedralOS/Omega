@@ -1,0 +1,8 @@
+use descriptor_results_core_test.omg as test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "descriptor_results_core" };
+    _ = builder.tests.group::<|test|::DescriptorResultsCoreTests::run>();
+}
