@@ -1,0 +1,149 @@
+// Stage 02 receiver-kind call dispatch, terminal transition target normalization,
+// and binder-role static argument lookup routing.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/declarations/targets/{calls.rs,transitions.rs}.
+
+public const CALL_SYMBOL_ABSENT: u32 = 4294967295u32;
+
+public const RECEIVER_KIND_LOCAL: u32 = 0u32;
+public const RECEIVER_KIND_FIELD: u32 = 1u32;
+public const RECEIVER_KIND_MODULE: u32 = 2u32;
+public const RECEIVER_KIND_TYPE_PARAMETER: u32 = 3u32;
+public const RECEIVER_KIND_PARAMETER: u32 = 4u32;
+public const RECEIVER_KIND_BUILTIN_TYPE: u32 = 5u32;
+public const RECEIVER_KIND_DATA: u32 = 6u32;
+public const RECEIVER_KIND_DOMAIN: u32 = 7u32;
+public const RECEIVER_KIND_MACHINE: u32 = 8u32;
+public const RECEIVER_KIND_TRAIT: u32 = 9u32;
+public const RECEIVER_KIND_CONFORMANCE_PARAMETER: u32 = 10u32;
+
+public const DISPATCH_ROUTE_NONE: u32 = 0u32;
+public const DISPATCH_ROUTE_LOCAL_TYPE: u32 = 1u32;
+public const DISPATCH_ROUTE_FIELD_TYPE: u32 = 2u32;
+public const DISPATCH_ROUTE_MODULE_QUALIFIED: u32 = 3u32;
+public const DISPATCH_ROUTE_CONST_TYPE_PARAMETER: u32 = 4u32;
+public const DISPATCH_ROUTE_PARAMETER_TYPE: u32 = 5u32;
+public const DISPATCH_ROUTE_BUILTIN_METHOD: u32 = 6u32;
+public const DISPATCH_ROUTE_DATA_ATTACHED: u32 = 7u32;
+public const DISPATCH_ROUTE_DOMAIN_DIRECT: u32 = 8u32;
+public const DISPATCH_ROUTE_DOMAIN_QUALIFIED_LEAF: u32 = 9u32;
+public const DISPATCH_ROUTE_SELF_ATTACHED_DATA: u32 = 10u32;
+public const DISPATCH_ROUTE_TRAIT_REQUIREMENT: u32 = 11u32;
+public const DISPATCH_ROUTE_CONFORMANCE_STATE: u32 = 12u32;
+
+public const BINDER_ROLE_TYPE: u32 = 0u32;
+public const BINDER_ROLE_VALUE: u32 = 1u32;
+public const BINDER_ROLE_IMPLEMENTATION: u32 = 2u32;
+public const BINDER_ROLE_CALLABLE: u32 = 3u32;
+public const BINDER_ROLE_DECLARATION: u32 = 4u32;
+
+public const LOOKUP_PLAN_TYPE_CARRIER: u32 = 0u32;
+public const LOOKUP_PLAN_VALUE_OR_VARIANT: u32 = 1u32;
+public const LOOKUP_PLAN_IMPLEMENTATION_BINDER: u32 = 2u32;
+public const LOOKUP_PLAN_CALLABLE_ENTRY: u32 = 3u32;
+public const LOOKUP_PLAN_GENERAL_DECLARATION: u32 = 4u32;
+
+public data TransitionTargetOutcome [copy] {
+    head_symbol: u32;
+    target_symbol: u32;
+}
+
+// Single-match receiver-kind dispatch: routes directly to the owning handler for
+// `receiver_kind` and avoids duplicate leaf lookups on unqualified domain names.
+public machine route_receiver_call_dispatch(
+    receiver_kind: u32,
+    domain_direct_found: bool,
+    domain_name_has_separator: bool,
+    machine_is_self_with_attached_data: bool
+) -> u32 {
+    match receiver_kind {
+        0u32 -> DISPATCH_ROUTE_LOCAL_TYPE,
+        1u32 -> DISPATCH_ROUTE_FIELD_TYPE,
+        2u32 -> DISPATCH_ROUTE_MODULE_QUALIFIED,
+        3u32 -> DISPATCH_ROUTE_CONST_TYPE_PARAMETER,
+        4u32 -> DISPATCH_ROUTE_PARAMETER_TYPE,
+        5u32 -> DISPATCH_ROUTE_BUILTIN_METHOD,
+        6u32 -> DISPATCH_ROUTE_DATA_ATTACHED,
+        7u32 ->
+            match domain_direct_found {
+                true -> DISPATCH_ROUTE_DOMAIN_DIRECT,
+                false ->
+                    match domain_name_has_separator {
+                        true -> DISPATCH_ROUTE_DOMAIN_QUALIFIED_LEAF,
+                        false -> DISPATCH_ROUTE_NONE
+                    }
+            },
+        8u32 ->
+            match machine_is_self_with_attached_data {
+                true -> DISPATCH_ROUTE_SELF_ATTACHED_DATA,
+                false -> DISPATCH_ROUTE_NONE
+            },
+        9u32 -> DISPATCH_ROUTE_TRAIT_REQUIREMENT,
+        10u32 -> DISPATCH_ROUTE_CONFORMANCE_STATE,
+        _ -> DISPATCH_ROUTE_NONE
+    }
+}
+
+// A callable entry state symbol stands for its owning machine at terminal transitions.
+public machine normalize_terminal_call_target(
+    target_symbol: u32,
+    target_is_state: bool,
+    parent_symbol: u32,
+    parent_is_machine: bool
+) -> u32 {
+    match target_is_state && parent_is_machine {
+        true -> parent_symbol,
+        false -> target_symbol
+    }
+}
+
+// Compute the resulting head and target symbols for a named transition target:
+// call-target hits normalize entry states to their owning machine, while lexical
+// fallback suppresses body-coordinate states so they never leak as source names.
+public machine resolve_named_transition_outcome(
+    call_target_symbol: u32,
+    call_target_is_state: bool,
+    call_target_parent_symbol: u32,
+    call_target_parent_is_machine: bool,
+    lexical_head_symbol: u32,
+    lexical_symbol: u32,
+    lexical_symbol_is_body_coordinate: bool
+) -> TransitionTargetOutcome {
+    match call_target_symbol != CALL_SYMBOL_ABSENT {
+        true -> {
+            let invocation: u32 = normalize_terminal_call_target(
+                call_target_symbol,
+                call_target_is_state,
+                call_target_parent_symbol,
+                call_target_parent_is_machine
+            );
+            TransitionTargetOutcome { head_symbol: invocation, target_symbol: invocation }
+        },
+        false ->
+            match lexical_symbol != CALL_SYMBOL_ABSENT && (lexical_symbol_is_body_coordinate == false) {
+                true -> TransitionTargetOutcome {
+                        head_symbol: lexical_head_symbol,
+                        target_symbol: lexical_symbol
+                    },
+                false -> {
+                    let cleared_head: u32 = match lexical_symbol_is_body_coordinate && lexical_head_symbol == lexical_symbol {
+                        true -> CALL_SYMBOL_ABSENT,
+                        false -> lexical_head_symbol
+                    };
+                    TransitionTargetOutcome { head_symbol: cleared_head, target_symbol: CALL_SYMBOL_ABSENT }
+                }
+            }
+    }
+}
+
+// Select the static argument lookup plan strictly from the declared binder role.
+public machine select_static_argument_lookup_plan(
+    binder_role: u32
+) -> u32 {
+    match binder_role {
+        0u32 -> LOOKUP_PLAN_TYPE_CARRIER,
+        1u32 -> LOOKUP_PLAN_VALUE_OR_VARIANT,
+        2u32 -> LOOKUP_PLAN_IMPLEMENTATION_BINDER,
+        3u32 -> LOOKUP_PLAN_CALLABLE_ENTRY,
+        _ -> LOOKUP_PLAN_GENERAL_DECLARATION
+    }
+}

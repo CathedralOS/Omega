@@ -81,7 +81,7 @@ pub(in crate::names) fn assign_transition_target_symbols(
         1,
         "stage 01 names a transition successor only by a bare machine name"
     );
-    let target_name = path.last().cloned();
+    let target_name = path.last();
     named.unresolved_name = if let Some((target, receiver)) = path.split_last() {
         crate::names::expressions::unresolved_call_name(
             symbols, machine, parameters, receiver, target,
@@ -90,7 +90,7 @@ pub(in crate::names) fn assign_transition_target_symbols(
         Default::default()
     };
 
-    if let Some(target_name) = target_name.as_ref() {
+    if let Some(target_name) = target_name {
         let target_symbol = super::calls::resolve_call_target_symbol(
             machine,
             parameters,

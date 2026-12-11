@@ -45,198 +45,206 @@ pub(in crate::names) fn resolve_call_target_symbol(
     symbols: &SymbolTable,
 ) -> SymbolHandle {
     if has_receiver && receiver_symbol.is_valid() {
-        if matches!(symbols.get(receiver_symbol).kind, SymbolKind::Local) {
-            let Some(mut reference) =
-                machine
-                    .prior_statements
-                    .iter()
-                    .find_map(|statement| match statement {
-                        Statement::LocalData(local) if local.symbol == receiver_symbol => {
-                            Some(&local.type_reference)
+        match symbols.get(receiver_symbol).kind {
+            SymbolKind::Local => {
+                let Some(mut reference) =
+                    machine
+                        .prior_statements
+                        .iter()
+                        .find_map(|statement| match statement {
+                            Statement::LocalData(local) if local.symbol == receiver_symbol => {
+                                Some(&local.type_reference)
+                            }
+                            _ => None,
+                        })
+                else {
+                    return SymbolHandle::invalid();
+                };
+                loop {
+                    use crate::source_resolved::types::TypeReference;
+                    reference = match reference {
+                        TypeReference::Reference(reference) => {
+                            child_type_references.get(reference.referee)
                         }
-                        _ => None,
-                    })
-            else {
+                        TypeReference::Constrained(constrained) => {
+                            child_type_references.get(constrained.base_type)
+                        }
+                        TypeReference::FixedArray(_) | TypeReference::Slice(_) => {
+                            return SymbolHandle::invalid();
+                        }
+                        _ => break,
+                    };
+                }
+                return call_target_for_type_reference(
+                    machine,
+                    symbols,
+                    child_type_references,
+                    reference,
+                    target,
+                );
+            }
+            SymbolKind::Field => {
+                if let Some(field_type_reference) =
+                    machine.field_type_reference(symbols, receiver_symbol)
+                {
+                    return call_target_for_type_reference(
+                        machine,
+                        symbols,
+                        child_type_references,
+                        field_type_reference,
+                        target,
+                    );
+                }
                 return SymbolHandle::invalid();
-            };
-            loop {
-                use crate::source_resolved::types::TypeReference;
-                reference = match reference {
-                    TypeReference::Reference(reference) => {
-                        child_type_references.get(reference.referee)
-                    }
-                    TypeReference::Constrained(constrained) => {
-                        child_type_references.get(constrained.base_type)
-                    }
-                    TypeReference::FixedArray(_) | TypeReference::Slice(_) => {
-                        return SymbolHandle::invalid();
-                    }
-                    _ => break,
+            }
+            SymbolKind::Module => {
+                /*
+                    The same declaration the static pass selects. A child whose
+                    stored name is only the leaf misses `machine kit::work`,
+                    whose name is the qualified spelling and whose state is
+                    `work`; asking that miss for `entry` was a third answer.
+                */
+                let qualified = format!(
+                    "{}::{}",
+                    symbols.display_path(receiver_symbol, "::"),
+                    target.as_str()
+                );
+                let callable = symbols
+                    .find_top_level_by_name_and_kinds_from_source(
+                        &qualified,
+                        SOURCE_CALL_KINDS,
+                        target.source_span(),
+                    )
+                    .unwrap_or_else(SymbolHandle::invalid);
+                return match symbols.get(callable).kind {
+                    SymbolKind::Machine => machine_entry_symbol(symbols, callable, target.as_str()),
+                    SymbolKind::Operator
+                    | SymbolKind::Proposition
+                    | SymbolKind::MathematicalDefinition => callable,
+                    _ => SymbolHandle::invalid(),
                 };
             }
-            return call_target_for_type_reference(
-                machine,
-                symbols,
-                child_type_references,
-                reference,
-                target,
-            );
-        }
-        if let Some(field_type_reference) = machine.field_type_reference(symbols, receiver_symbol) {
-            let symbol = call_target_for_type_reference(
-                machine,
-                symbols,
-                child_type_references,
-                field_type_reference,
-                target,
-            );
-            return symbol;
-        }
-
-        let receiver_kind = symbols.get(receiver_symbol).kind;
-        if receiver_kind == SymbolKind::Module {
-            /*
-                The same declaration the static pass selects. A child whose
-                stored name is only the leaf misses `machine kit::work`,
-                whose name is the qualified spelling and whose state is
-                `work`; asking that miss for `entry` was a third answer.
-            */
-            let qualified = format!(
-                "{}::{}",
-                symbols.display_path(receiver_symbol, "::"),
-                target.as_str()
-            );
-            let callable = symbols
-                .find_top_level_by_name_and_kinds_from_source(
-                    &qualified,
-                    SOURCE_CALL_KINDS,
-                    target.source_span(),
-                )
-                .unwrap_or_else(SymbolHandle::invalid);
-            match symbols.get(callable).kind {
-                SymbolKind::Machine => {
-                    return machine_entry_symbol(symbols, callable, target.as_str());
+            SymbolKind::TypeParameter => {
+                // A typed static record keeps its Const binder. Select its
+                // member from the exact declared schema just as for an ordinary
+                // parameter; specialization supplies the record value later.
+                if let Some(type_reference) = machine.type_parameters.iter().find_map(|parameter| {
+                    if parameter.symbol != receiver_symbol {
+                        return None;
+                    }
+                    match &parameter.kind {
+                        TypeParameterKind::Const { type_reference } => Some(type_reference),
+                        _ => None,
+                    }
+                }) {
+                    return call_target_for_type_reference(
+                        machine,
+                        symbols,
+                        child_type_references,
+                        type_reference,
+                        target,
+                    );
                 }
-                SymbolKind::Operator
-                | SymbolKind::Proposition
-                | SymbolKind::MathematicalDefinition => {
-                    return callable;
+                return SymbolHandle::invalid();
+            }
+            SymbolKind::Parameter => {
+                if let Some(parameter) = parameters
+                    .iter()
+                    .find(|parameter| parameter.symbol == receiver_symbol)
+                {
+                    let direct = call_target_for_type_reference(
+                        machine,
+                        symbols,
+                        child_type_references,
+                        &parameter.type_reference,
+                        target,
+                    );
+                    if direct.is_valid() {
+                        return direct;
+                    }
                 }
-                _ => return SymbolHandle::invalid(),
+                return SymbolHandle::invalid();
             }
-        }
-        // A typed static record keeps its Const binder. Select its
-        // member from the exact declared schema just as for an ordinary
-        // parameter; specialization supplies the record value later.
-        if let Some(type_reference) = machine.type_parameters.iter().find_map(|parameter| {
-            if parameter.symbol != receiver_symbol {
-                return None;
-            }
-            match &parameter.kind {
-                TypeParameterKind::Const { type_reference } => Some(type_reference),
-                _ => None,
-            }
-        }) {
-            return call_target_for_type_reference(
-                machine,
-                symbols,
-                child_type_references,
-                type_reference,
-                target,
-            );
-        }
-        if let Some(parameter) = parameters
-            .iter()
-            .find(|parameter| parameter.symbol == receiver_symbol)
-        {
-            let direct = call_target_for_type_reference(
-                machine,
-                symbols,
-                child_type_references,
-                &parameter.type_reference,
-                target,
-            );
-            if direct.is_valid() {
-                return direct;
-            }
-        }
-        if matches!(receiver_kind, SymbolKind::BuiltinType) {
-            return child_symbol_by_kinds(
-                symbols,
-                receiver_symbol,
-                &[SymbolKind::BuiltinFunction],
-                target.as_str(),
-            );
-        }
-        if matches!(receiver_kind, SymbolKind::Data) {
-            let target_symbol = machine.attached_call_target(symbols, receiver_symbol, target);
-            if target_symbol.is_valid() {
-                return target_symbol;
-            }
-            if let Some(operator) = symbols
-                .lookup_signature_free_top_level_from_source_matching(
-                    &format!(
-                        "{}::{}",
-                        symbols.display_path(receiver_symbol, "::"),
-                        target.as_str()
-                    ),
-                    &[SymbolKind::Operator],
-                    target.source_span(),
-                    |_| true,
-                )
-                .unique()
-            {
-                return operator;
-            }
-        }
-        if matches!(receiver_kind, SymbolKind::Domain) {
-            let owner = symbols.name(receiver_symbol);
-            let direct = call_target_for_attached_data(
-                symbols,
-                owner,
-                target.as_str(),
-                target.source_span(),
-            );
-            if direct.is_valid() {
-                return direct;
-            }
-            if let Some(leaf) = owner.rsplit("::").next() {
-                let leaf = call_target_for_attached_data(
+            SymbolKind::BuiltinType => {
+                return child_symbol_by_kinds(
                     symbols,
-                    leaf,
+                    receiver_symbol,
+                    &[SymbolKind::BuiltinFunction],
                     target.as_str(),
-                    target.source_span(),
                 );
-                if leaf.is_valid() {
-                    return leaf;
-                }
             }
-        }
-        if receiver_kind == SymbolKind::Machine {
-            if receiver_symbol == machine.symbol && machine.attached_data_symbol.is_valid() {
-                let target_symbol =
-                    machine.attached_call_target(symbols, machine.attached_data_symbol, target);
+            SymbolKind::Data => {
+                let target_symbol = machine.attached_call_target(symbols, receiver_symbol, target);
                 if target_symbol.is_valid() {
                     return target_symbol;
                 }
+                if let Some(operator) = symbols
+                    .lookup_signature_free_top_level_from_source_matching(
+                        &format!(
+                            "{}::{}",
+                            symbols.display_path(receiver_symbol, "::"),
+                            target.as_str()
+                        ),
+                        &[SymbolKind::Operator],
+                        target.source_span(),
+                        |_| true,
+                    )
+                    .unique()
+                {
+                    return operator;
+                }
+                return SymbolHandle::invalid();
             }
-
-            return SymbolHandle::invalid();
-        }
-        if receiver_kind == SymbolKind::Trait {
-            return machine.lexical_requirements.select_in(
-                symbols,
-                receiver_symbol,
-                target.as_str(),
-            );
-        }
-        if receiver_kind == SymbolKind::ConformanceParameter {
-            return child_symbol_by_kinds(
-                symbols,
-                receiver_symbol,
-                &[SymbolKind::State],
-                target.as_str(),
-            );
+            SymbolKind::Domain => {
+                let owner = symbols.name(receiver_symbol);
+                let direct = call_target_for_attached_data(
+                    symbols,
+                    owner,
+                    target.as_str(),
+                    target.source_span(),
+                );
+                if direct.is_valid() {
+                    return direct;
+                }
+                if let Some((_, leaf)) = owner.rsplit_once("::") {
+                    let leaf = call_target_for_attached_data(
+                        symbols,
+                        leaf,
+                        target.as_str(),
+                        target.source_span(),
+                    );
+                    if leaf.is_valid() {
+                        return leaf;
+                    }
+                }
+                return SymbolHandle::invalid();
+            }
+            SymbolKind::Machine => {
+                if receiver_symbol == machine.symbol && machine.attached_data_symbol.is_valid() {
+                    let target_symbol =
+                        machine.attached_call_target(symbols, machine.attached_data_symbol, target);
+                    if target_symbol.is_valid() {
+                        return target_symbol;
+                    }
+                }
+                return SymbolHandle::invalid();
+            }
+            SymbolKind::Trait => {
+                return machine.lexical_requirements.select_in(
+                    symbols,
+                    receiver_symbol,
+                    target.as_str(),
+                );
+            }
+            SymbolKind::ConformanceParameter => {
+                return child_symbol_by_kinds(
+                    symbols,
+                    receiver_symbol,
+                    &[SymbolKind::State],
+                    target.as_str(),
+                );
+            }
+            _ => return SymbolHandle::invalid(),
         }
     }
 
@@ -385,14 +393,14 @@ pub(in crate::names) fn resolve_static_machine_argument_symbol(
         return SymbolHandle::invalid();
     };
     let reference = diagnostic_path_source_span(path);
-    let rendered = if owner.is_empty() {
-        target.as_str().to_owned()
+    let rendered: std::borrow::Cow<'_, str> = if owner.is_empty() {
+        std::borrow::Cow::Borrowed(target.as_str())
     } else {
-        format!("{}::{}", owner.joined_path(), target.as_str())
+        std::borrow::Cow::Owned(format!("{}::{}", owner.joined_path(), target.as_str()))
     };
     let top_level = |kinds: &[SymbolKind]| {
         symbols
-            .find_top_level_by_name_and_kinds_from_source(&rendered, kinds, reference)
+            .find_top_level_by_name_and_kinds_from_source(rendered.as_ref(), kinds, reference)
             .unwrap_or_else(SymbolHandle::invalid)
     };
     match role {
