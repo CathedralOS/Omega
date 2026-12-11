@@ -1,0 +1,723 @@
+// 1:1 port of instruction-selection `selection/bytes/`:
+//   - `extent_copy.rs`: greedy 32/16/8/4/2/1-byte extent chunk planning and
+//     5-operand bulk copy/zero operand validation + scratch allocation.
+//   - `byte_view_homes.rs` & `element_view_homes.rs`: own-root classification
+//     and transitive backing-root resolution through BlockParameter edges into
+//     a single shared flat root buffer (zero intermediate allocations).
+//   - `field_bytes.rs`: structural byte-field access coverage, multiplicity,
+//     descriptor vs inline length+8 offset resolution.
+
+public const INLINE_MAX_BYTES: u64 = 64u64;
+public const VECTOR128_MIN_BYTES: u64 = 32u64;
+public const NO_ID: u64 = 18446744073709551615u64;
+
+public const ACCESS_USE: u64 = 0u64;
+public const ACCESS_DEF: u64 = 1u64;
+
+public const SLOT_KIND_PARAM: u64 = 0u64;
+public const SLOT_KIND_LITERAL: u64 = 1u64;
+public const SLOT_KIND_OP_RESULT: u64 = 2u64;
+public const SLOT_KIND_BLOCK_PARAM: u64 = 3u64;
+public const SLOT_KIND_OTHER: u64 = 4u64;
+
+public const STRUCT_ACCESS_SHARED: u64 = 0u64;
+public const STRUCT_ACCESS_MUTABLE: u64 = 1u64;
+public const STRUCT_ACCESS_OWNED: u64 = 2u64;
+public const STRUCT_ACCESS_WRITE_ONLY: u64 = 3u64;
+
+public const ORIGIN_PARAM: u64 = 0u64;
+public const ORIGIN_ELEMENT_VIEW: u64 = 1u64;
+public const ORIGIN_AGGREGATE_RESULT: u64 = 2u64;
+
+// ============================================================================
+// Part 1: extent_copy.rs
+// ============================================================================
+
+public data ExtentChunk [copy] {
+    offset: u64;
+    width: u64;
+}
+
+public data BulkOpSpec [copy] {
+    operand: u64;
+    access: u64;
+    has_tied: bool;
+    early_clobber: bool;
+    has_fixed_view: bool;
+}
+
+public data BulkOperandsResult [copy] {
+    ok: bool;
+    r0: u64;
+    r1: u64;
+    r2: u64;
+    r3: u64;
+    r4: u64;
+    next_vreg: u64;
+}
+
+machine pick_chunk_width(
+    remaining: u64,
+    max_width: u64
+) -> u64 {
+    match 32u64 <= max_width && 32u64 <= remaining {
+        true -> 32u64,
+        false ->
+            match 16u64 <= max_width && 16u64 <= remaining {
+                true -> 16u64,
+                false ->
+                    match 8u64 <= max_width && 8u64 <= remaining {
+                        true -> 8u64,
+                        false ->
+                            match 4u64 <= max_width && 4u64 <= remaining {
+                                true -> 4u64,
+                                false ->
+                                    match 2u64 <= max_width && 2u64 <= remaining {
+                                        true -> 2u64,
+                                        false ->
+                                            match 1u64 <= max_width && 1u64 <= remaining {
+                                                true -> 1u64,
+                                                false -> 0u64
+                                            }
+                                    }
+                            }
+                    }
+            }
+    }
+}
+
+machine plan_chunks_loop(
+    byte_size: u64,
+    max_width: u64,
+    offset: u64,
+    out: @mutable [ExtentChunk],
+    out_len: u64
+) -> u64
+    requires offset <= byte_size && out_len <= out.length
+    terminates by out.length - out_len
+{
+    match offset >= byte_size || out_len >= out.length {
+        true -> out_len,
+        false -> {
+            let rem: u64 = byte_size - offset;
+            let w: u64 = pick_chunk_width(rem, max_width);
+            match w == 0u64 || w > rem {
+                true -> out_len,
+                false -> {
+                    out[out_len] = ExtentChunk { offset: offset, width: w };
+                    plan_chunks_loop(byte_size, max_width, offset + w, out, out_len + 1u64)
+                }
+            }
+        }
+    }
+}
+
+public machine plan_extent_chunks(
+    byte_size: u64,
+    max_width: u64,
+    out: @mutable [ExtentChunk]
+) -> u64 {
+    plan_chunks_loop(byte_size, max_width, 0u64, out, 0u64)
+}
+
+machine validate_bulk_specs_loop(
+    specs: @[BulkOpSpec],
+    idx: u64
+) -> bool
+    requires idx <= specs.length
+    terminates by specs.length - idx
+{
+    match idx >= specs.length {
+        true -> true,
+        false -> {
+            let s: BulkOpSpec = specs[idx];
+            let expected_access: u64 = match idx < 3u64 {
+                true -> ACCESS_USE,
+                false -> ACCESS_DEF
+            };
+            let scratch_ok: bool = idx < 3u64 || (s.early_clobber && !s.has_fixed_view);
+            match s.operand == idx && s.access == expected_access && !s.has_tied && scratch_ok {
+                false -> false,
+                true -> validate_bulk_specs_loop(specs, idx + 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_bulk_operands(
+    specs: @[BulkOpSpec],
+    in0: u64,
+    in1: u64,
+    in2: u64,
+    next_vreg: u64
+) -> BulkOperandsResult {
+    match specs.length == 5u64 && validate_bulk_specs_loop(specs, 0u64) && next_vreg <= 1000000000u64 {
+        false -> BulkOperandsResult {
+                ok: false,
+                r0: 0u64,
+                r1: 0u64,
+                r2: 0u64,
+                r3: 0u64,
+                r4: 0u64,
+                next_vreg: next_vreg
+            },
+        true -> BulkOperandsResult {
+                ok: true,
+                r0: in0,
+                r1: in1,
+                r2: in2,
+                r3: next_vreg,
+                r4: next_vreg + 1u64,
+                next_vreg: next_vreg + 2u64
+            }
+    }
+}
+
+// ============================================================================
+// Part 2: byte_view_homes.rs & element_view_homes.rs
+// ============================================================================
+
+public data ByteViewHome [copy] {
+    slot_id: u64;
+    source_slot: u64;
+    root_slot: u64;
+    root_length: u64;
+}
+
+public data ElementViewHome [copy] {
+    slot_id: u64;
+    backing_ptr: u64;
+    byte_offset: u64;
+    element_length: u64;
+    root_length: u64;
+    element_stride: u64;
+}
+
+public data SlotDecl [copy] {
+    slot_id: u64;
+    kind: u64;
+    block_id: u64;
+}
+
+public data EdgeSlotBinding [copy] {
+    target_block: u64;
+    param_slot: u64;
+    arg_slot: u64;
+    empty_steps: bool;
+}
+
+public data BackingRootEntry [copy] {
+    root_slot: u64;
+    extent_val: u64;
+}
+
+public data RootResolveResult [copy] {
+    ok: bool;
+    count: u64;
+}
+
+public machine own_view_root(
+    slot_kind: u64,
+    slot_id: u64
+) -> u64 {
+    match slot_kind == SLOT_KIND_BLOCK_PARAM {
+        true -> NO_ID,
+        false -> slot_id
+    }
+}
+
+machine find_view_loop(
+    views: @[ByteViewHome],
+    idx: u64,
+    slot_id: u64
+) -> u64
+    requires idx <= views.length
+    terminates by views.length - idx
+{
+    match idx >= views.length {
+        true -> NO_ID,
+        false ->
+            match views[idx].slot_id == slot_id {
+                true -> idx,
+                false -> find_view_loop(views, idx + 1u64, slot_id)
+            }
+    }
+}
+
+machine find_slot_decl_loop(
+    decls: @[SlotDecl],
+    idx: u64,
+    slot_id: u64
+) -> u64
+    requires idx <= decls.length
+    terminates by decls.length - idx
+{
+    match idx >= decls.length {
+        true -> NO_ID,
+        false ->
+            match decls[idx].slot_id == slot_id {
+                true -> idx,
+                false -> find_slot_decl_loop(decls, idx + 1u64, slot_id)
+            }
+    }
+}
+
+machine contains_u64_loop(
+    buf: @[u64],
+    len: u64,
+    idx: u64,
+    needle: u64
+) -> bool
+    requires len <= buf.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        false ->
+            match buf[idx] == needle {
+                true -> true,
+                false -> contains_u64_loop(buf, len, idx + 1u64, needle)
+            }
+    }
+}
+
+machine contains_root_loop(
+    roots: @[BackingRootEntry],
+    len: u64,
+    idx: u64,
+    slot_id: u64,
+    extent_val: u64
+) -> bool
+    requires len <= roots.length && idx <= len
+    terminates by len - idx
+{
+    match idx >= len {
+        true -> false,
+        false ->
+            match roots[idx].root_slot == slot_id && roots[idx].extent_val == extent_val {
+                true -> true,
+                false -> contains_root_loop(roots, len, idx + 1u64, slot_id, extent_val)
+            }
+    }
+}
+
+machine push_unique_root(
+    roots: @mutable [BackingRootEntry],
+    root_len: u64,
+    slot_id: u64,
+    extent_val: u64
+) -> u64
+    requires root_len <= roots.length
+{
+    match contains_root_loop(roots, root_len, 0u64, slot_id, extent_val) {
+        true -> root_len,
+        false ->
+            match root_len < roots.length {
+                true -> {
+                    roots[root_len] = BackingRootEntry { root_slot: slot_id, extent_val: extent_val };
+                    root_len + 1u64
+                },
+                false -> root_len
+            }
+    }
+}
+
+public data ExploreCounts [copy] {
+    ok: bool;
+    root_len: u64;
+    work_len: u64;
+    explored_len: u64;
+}
+
+machine enqueue_edges_for_param_loop(
+    edges: @[EdgeSlotBinding],
+    idx: u64,
+    target_block: u64,
+    param_slot: u64,
+    extent_val: u64,
+    views: @[ByteViewHome],
+    decls: @[SlotDecl],
+    roots: @mutable [BackingRootEntry],
+    root_len: u64,
+    work_slots: @mutable [u64],
+    work_extents: @mutable [u64],
+    work_len: u64,
+    bound_edges: u64,
+    unbound_edges: u64
+) -> ExploreCounts
+    requires idx <= edges.length && root_len <= roots.length && work_len <= work_slots.length && work_slots.length == work_extents.length
+    terminates by edges.length - idx
+{
+    match idx >= edges.length {
+        true -> ExploreCounts {
+                ok: bound_edges > 0u64 && unbound_edges == 0u64,
+                root_len: root_len,
+                work_len: work_len,
+                explored_len: 0u64
+            },
+        false -> {
+            let e: EdgeSlotBinding = edges[idx];
+            match e.target_block != target_block {
+                true ->
+                    enqueue_edges_for_param_loop(
+                        edges,
+                        idx + 1u64,
+                        target_block,
+                        param_slot,
+                        extent_val,
+                        views,
+                        decls,
+                        roots,
+                        root_len,
+                        work_slots,
+                        work_extents,
+                        work_len,
+                        bound_edges,
+                        unbound_edges
+                    ),
+                false ->
+                    match e.param_slot == param_slot && e.empty_steps {
+                        false -> {
+                            let next_unbound: u64 = match unbound_edges < 1000000u64 {
+                                true -> unbound_edges + 1u64,
+                                false -> unbound_edges
+                            };
+                            enqueue_edges_for_param_loop(
+                                edges,
+                                idx + 1u64,
+                                target_block,
+                                param_slot,
+                                extent_val,
+                                views,
+                                decls,
+                                roots,
+                                root_len,
+                                work_slots,
+                                work_extents,
+                                work_len,
+                                bound_edges,
+                                next_unbound
+                            )
+                        },
+                        true -> {
+                            let next_bound: u64 = match bound_edges < 1000000u64 {
+                                true -> bound_edges + 1u64,
+                                false -> bound_edges
+                            };
+                            let has_view: bool = find_view_loop(views, 0u64, e.arg_slot) != NO_ID;
+                            match has_view {
+                                true ->
+                                    match work_len < work_slots.length {
+                                        false -> ExploreCounts {
+                                                ok: false,
+                                                root_len: root_len,
+                                                work_len: work_len,
+                                                explored_len: 0u64
+                                            },
+                                        true -> {
+                                            work_slots[work_len] = e.arg_slot;
+                                            work_extents[work_len] = extent_val;
+                                            enqueue_edges_for_param_loop(
+                                                edges,
+                                                idx + 1u64,
+                                                target_block,
+                                                param_slot,
+                                                extent_val,
+                                                views,
+                                                decls,
+                                                roots,
+                                                root_len,
+                                                work_slots,
+                                                work_extents,
+                                                work_len + 1u64,
+                                                next_bound,
+                                                unbound_edges
+                                            )
+                                        }
+                                    },
+                                false -> {
+                                    let d_idx: u64 = find_slot_decl_loop(decls, 0u64, e.arg_slot);
+                                    match d_idx == NO_ID || d_idx >= decls.length {
+                                        true -> ExploreCounts {
+                                                ok: false,
+                                                root_len: root_len,
+                                                work_len: work_len,
+                                                explored_len: 0u64
+                                            },
+                                        false -> {
+                                            let dk: u64 = decls[d_idx].kind;
+                                            match dk == SLOT_KIND_PARAM || dk == SLOT_KIND_LITERAL || dk == SLOT_KIND_OP_RESULT {
+                                                true -> {
+                                                    let next_rlen: u64 = push_unique_root(roots, root_len, e.arg_slot, extent_val);
+                                                    match next_rlen <= roots.length {
+                                                        true ->
+                                                            enqueue_edges_for_param_loop(
+                                                                edges,
+                                                                idx + 1u64,
+                                                                target_block,
+                                                                param_slot,
+                                                                extent_val,
+                                                                views,
+                                                                decls,
+                                                                roots,
+                                                                next_rlen,
+                                                                work_slots,
+                                                                work_extents,
+                                                                work_len,
+                                                                next_bound,
+                                                                unbound_edges
+                                                            ),
+                                                        false -> ExploreCounts {
+                                                                ok: false,
+                                                                root_len: root_len,
+                                                                work_len: work_len,
+                                                                explored_len: 0u64
+                                                            }
+                                                    }
+                                                },
+                                                false ->
+                                                    match dk == SLOT_KIND_BLOCK_PARAM && work_len < work_slots.length {
+                                                        true -> {
+                                                            work_slots[work_len] = e.arg_slot;
+                                                            work_extents[work_len] = extent_val;
+                                                            enqueue_edges_for_param_loop(
+                                                                edges,
+                                                                idx + 1u64,
+                                                                target_block,
+                                                                param_slot,
+                                                                extent_val,
+                                                                views,
+                                                                decls,
+                                                                roots,
+                                                                root_len,
+                                                                work_slots,
+                                                                work_extents,
+                                                                work_len + 1u64,
+                                                                next_bound,
+                                                                unbound_edges
+                                                            )
+                                                        },
+                                                        false -> ExploreCounts {
+                                                                ok: false,
+                                                                root_len: root_len,
+                                                                work_len: work_len,
+                                                                explored_len: 0u64
+                                                            }
+                                                    }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine resolve_worklist_loop(
+    views: @[ByteViewHome],
+    decls: @[SlotDecl],
+    edges: @[EdgeSlotBinding],
+    roots: @mutable [BackingRootEntry],
+    root_len: u64,
+    work_slots: @mutable [u64],
+    work_extents: @mutable [u64],
+    work_len: u64,
+    explored: @mutable [u64],
+    explored_len: u64,
+    fuel: u64
+) -> RootResolveResult
+    requires root_len <= roots.length && work_len <= work_slots.length && work_slots.length == work_extents.length && explored_len <= explored.length
+    terminates by fuel
+{
+    match work_len == 0u64 {
+        true -> RootResolveResult { ok: root_len > 0u64, count: root_len },
+        false ->
+            match fuel == 0u64 {
+                true -> RootResolveResult { ok: false, count: 0u64 },
+                false -> {
+                    let top: u64 = work_len - 1u64;
+                    let cur_slot: u64 = work_slots[top];
+                    let cur_extent: u64 = work_extents[top];
+                    match contains_u64_loop(explored, explored_len, 0u64, cur_slot) {
+                        true -> resolve_worklist_loop(views, decls, edges, roots, root_len, work_slots, work_extents, top, explored, explored_len, fuel - 1u64),
+                        false ->
+                            match explored_len >= explored.length {
+                                true -> RootResolveResult { ok: false, count: 0u64 },
+                                false -> {
+                                    explored[explored_len] = cur_slot;
+                                    let next_exp: u64 = explored_len + 1u64;
+                                    let v_idx: u64 = find_view_loop(views, 0u64, cur_slot);
+                                    match v_idx != NO_ID && v_idx < views.length {
+                                        true -> {
+                                            let v: ByteViewHome = views[v_idx];
+                                            match v.root_slot != NO_ID {
+                                                true -> {
+                                                    let next_rlen: u64 = push_unique_root(roots, root_len, v.root_slot, v.root_length);
+                                                    match next_rlen <= roots.length {
+                                                        true ->
+                                                            resolve_worklist_loop(
+                                                                views,
+                                                                decls,
+                                                                edges,
+                                                                roots,
+                                                                next_rlen,
+                                                                work_slots,
+                                                                work_extents,
+                                                                top,
+                                                                explored,
+                                                                next_exp,
+                                                                fuel - 1u64
+                                                            ),
+                                                        false -> RootResolveResult { ok: false, count: 0u64 }
+                                                    }
+                                                },
+                                                false -> {
+                                                    work_slots[top] = v.source_slot;
+                                                    work_extents[top] = v.root_length;
+                                                    resolve_worklist_loop(
+                                                        views,
+                                                        decls,
+                                                        edges,
+                                                        roots,
+                                                        root_len,
+                                                        work_slots,
+                                                        work_extents,
+                                                        top + 1u64,
+                                                        explored,
+                                                        next_exp,
+                                                        fuel - 1u64
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        false -> {
+                                            let d_idx: u64 = find_slot_decl_loop(decls, 0u64, cur_slot);
+                                            match d_idx == NO_ID || d_idx >= decls.length || decls[d_idx].kind != SLOT_KIND_BLOCK_PARAM {
+                                                true -> RootResolveResult { ok: false, count: 0u64 },
+                                                false -> {
+                                                    let ec: ExploreCounts = enqueue_edges_for_param_loop(
+                                                        edges,
+                                                        0u64,
+                                                        decls[d_idx].block_id,
+                                                        cur_slot,
+                                                        cur_extent,
+                                                        views,
+                                                        decls,
+                                                        roots,
+                                                        root_len,
+                                                        work_slots,
+                                                        work_extents,
+                                                        top,
+                                                        0u64,
+                                                        0u64
+                                                    );
+                                                    match ec.ok && ec.root_len <= roots.length && ec.work_len <= work_slots.length {
+                                                        false -> RootResolveResult { ok: false, count: 0u64 },
+                                                        true ->
+                                                            resolve_worklist_loop(
+                                                                views,
+                                                                decls,
+                                                                edges,
+                                                                roots,
+                                                                ec.root_len,
+                                                                work_slots,
+                                                                work_extents,
+                                                                ec.work_len,
+                                                                explored,
+                                                                next_exp,
+                                                                fuel - 1u64
+                                                            )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine resolve_view_backing_roots(
+    start_slot: u64,
+    start_extent: u64,
+    views: @[ByteViewHome],
+    decls: @[SlotDecl],
+    edges: @[EdgeSlotBinding],
+    roots: @mutable [BackingRootEntry],
+    work_slots: @mutable [u64],
+    work_extents: @mutable [u64],
+    explored: @mutable [u64]
+) -> RootResolveResult {
+    match work_slots.length == 0u64 || work_slots.length != work_extents.length || roots.length == 0u64 {
+        true -> RootResolveResult { ok: false, count: 0u64 },
+        false -> {
+            work_slots[0u64] = start_slot;
+            work_extents[0u64] = start_extent;
+            resolve_worklist_loop(views, decls, edges, roots, 0u64, work_slots, work_extents, 1u64, explored, 0u64, 32u64)
+        }
+    }
+}
+
+// ============================================================================
+// Part 3: field_bytes.rs — Field byte offset & access coverage resolution
+// ============================================================================
+
+public data FieldBytesResult [copy] {
+    ok: bool;
+    offset: u64;
+    is_descriptor: bool;
+}
+
+public machine access_covers(
+    available: u64,
+    requested: u64
+) -> bool {
+    match available == STRUCT_ACCESS_OWNED {
+        true -> requested <= STRUCT_ACCESS_OWNED,
+        false ->
+            match available == STRUCT_ACCESS_MUTABLE {
+                true -> requested == STRUCT_ACCESS_SHARED || requested == STRUCT_ACCESS_MUTABLE,
+                false -> available == requested
+            }
+    }
+}
+
+public machine resolve_field_bytes(
+    origin_kind: u64,
+    available_access: u64,
+    requested_access: u64,
+    is_linear: bool,
+    has_claims: bool,
+    runtime_indices_ok: bool,
+    has_descriptor_offset: bool,
+    descriptor_offset: u64,
+    has_capacity: bool,
+    length_offset: u64
+) -> FieldBytesResult {
+    let origin_ok: bool = match origin_kind == ORIGIN_PARAM {
+        true -> access_covers(available_access, requested_access) && !is_linear,
+        false ->
+            match origin_kind == ORIGIN_ELEMENT_VIEW {
+                true -> access_covers(available_access, requested_access),
+                false -> origin_kind == ORIGIN_AGGREGATE_RESULT && access_covers(STRUCT_ACCESS_OWNED, requested_access) && !is_linear && !has_claims
+            }
+    };
+    match !origin_ok || requested_access == STRUCT_ACCESS_WRITE_ONLY || !runtime_indices_ok {
+        true -> FieldBytesResult { ok: false, offset: 0u64, is_descriptor: false },
+        false ->
+            match has_descriptor_offset {
+                true -> FieldBytesResult { ok: true, offset: descriptor_offset, is_descriptor: true },
+                false ->
+                    match has_capacity && length_offset <= 18446744073709551607u64 {
+                        true -> FieldBytesResult { ok: true, offset: length_offset + 8u64, is_descriptor: false },
+                        false -> FieldBytesResult { ok: false, offset: 0u64, is_descriptor: false }
+                    }
+            }
+    }
+}
