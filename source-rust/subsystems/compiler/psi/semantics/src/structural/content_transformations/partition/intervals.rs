@@ -1,17 +1,27 @@
 //! Prove equality of disjoint unions of half-open intervals.
 use super::Failure;
 use semantic_vocabulary::IntegerMathTerm as Term;
-use std::collections::{BTreeMap, BTreeSet};
 use std::{cell::Cell, cmp::Ordering, rc::Rc};
 
 pub(super) type Interval = (Term, Term);
 
+fn sorted_pair_contains(rows: &[(Term, Term)], a: &Term, b: &Term) -> bool {
+    rows.binary_search_by(|(x, y)| x.cmp(a).then_with(|| y.cmp(b)))
+        .is_ok()
+}
+
+fn sorted_pair_insert(rows: &mut Vec<(Term, Term)>, a: Term, b: Term) {
+    if let Err(position) = rows.binary_search_by(|(x, y)| x.cmp(&a).then_with(|| y.cmp(&b))) {
+        rows.insert(position, (a, b));
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Bounds {
     comparisons: Rc<Cell<usize>>,
-    nonnegative: BTreeSet<Term>,
-    orders: BTreeSet<(Term, Term)>,
-    equal: BTreeMap<Term, Term>,
+    nonnegative: Vec<Term>,
+    orders: Vec<(Term, Term)>,
+    equal: Vec<(Term, Term)>,
 }
 
 impl Bounds {
@@ -20,14 +30,16 @@ impl Bounds {
     }
 
     pub(super) fn nonnegative(&mut self, term: Term) {
-        self.nonnegative.insert(term);
+        if let Err(position) = self.nonnegative.binary_search(&term) {
+            self.nonnegative.insert(position, term);
+        }
     }
 
     pub(super) fn order(&mut self, lower: Term, upper: Term) {
         if lower == upper {
             return;
         }
-        if self.orders.contains(&(upper.clone(), lower.clone())) {
+        if sorted_pair_contains(&self.orders, &upper, &lower) {
             // Two opposite bounds identify the atoms on this branch. Give
             // the class a stable representative before ring normalization.
             let atom = |t: &Term| {
@@ -41,17 +53,20 @@ impl Bounds {
                 let b = self.representative(&upper).clone();
                 if a != b {
                     let (smaller, larger) = if a < b { (a, b) } else { (b, a) };
-                    self.equal.insert(larger, smaller);
+                    match self.equal.binary_search_by(|(k, _)| k.cmp(&larger)) {
+                        Ok(position) => self.equal[position].1 = smaller,
+                        Err(position) => self.equal.insert(position, (larger, smaller)),
+                    }
                 }
             }
         }
-        self.orders.insert((lower, upper));
+        sorted_pair_insert(&mut self.orders, lower, upper);
     }
 
     fn representative<'a>(&'a self, term: &'a Term) -> &'a Term {
         let mut current = term;
-        while let Some(next) = self.equal.get(current) {
-            current = next;
+        while let Ok(position) = self.equal.binary_search_by(|(k, _)| k.cmp(current)) {
+            current = &self.equal[position].1;
         }
         current
     }
@@ -94,7 +109,7 @@ impl Bounds {
         // subtracting the same expression from both sides (e.g. endpoints).
         let difference = Term::Subtract(Box::new(a.clone()), Box::new(b.clone()));
         for (left, right) in &self.orders {
-            if self.orders.contains(&(right.clone(), left.clone())) {
+            if sorted_pair_contains(&self.orders, right, left) {
                 let equal_to_zero = Term::Subtract(Box::new(left.clone()), Box::new(right.clone()));
                 if self.ring_compare(&difference, &equal_to_zero)? == Some(Ordering::Equal) {
                     return Ok(Some(Ordering::Equal));
