@@ -112,24 +112,41 @@ pub fn plan_hosted_entry(
     ))
 }
 
-fn runtime_order(storage: &[ReceiverStorage], maximum: usize) -> Result<Vec<usize>, &'static str> {
-    if storage.len() > maximum {
+const MAX_RUNTIME_SLOTS: usize = 8;
+
+struct RuntimeOrder {
+    slots: [usize; MAX_RUNTIME_SLOTS],
+    len: usize,
+}
+
+impl RuntimeOrder {
+    fn as_slice(&self) -> &[usize] {
+        &self.slots[..self.len]
+    }
+}
+
+fn runtime_order(
+    storage: &[ReceiverStorage],
+    maximum: usize,
+) -> Result<RuntimeOrder, &'static str> {
+    if storage.len() > maximum || maximum > MAX_RUNTIME_SLOTS {
         return Err("hosted receiver exceeds its admitted parameter registers");
     }
-    let mut order = vec![usize::MAX; storage.len()];
+    let mut slots = [usize::MAX; MAX_RUNTIME_SLOTS];
     for (index, row) in storage.iter().enumerate() {
-        let slot = order
-            .get_mut(row.runtime_position as usize)
-            .ok_or("hosted receiver parameter is outside its telescope")?;
-        if *slot != usize::MAX {
+        let pos = row.runtime_position as usize;
+        if pos >= storage.len() {
+            return Err("hosted receiver parameter is outside its telescope");
+        }
+        if slots[pos] != usize::MAX {
             return Err("hosted receiver repeats a parameter");
         }
-        *slot = index;
+        slots[pos] = index;
     }
-    if order.contains(&usize::MAX) {
-        return Err("hosted receiver has an incomplete parameter telescope");
-    }
-    Ok(order)
+    Ok(RuntimeOrder {
+        slots,
+        len: storage.len(),
+    })
 }
 
 fn reference(
@@ -224,7 +241,12 @@ fn plan_aarch64(
             contents: row.contents.clone(),
         });
     }
-    for (register, index) in runtime_order(storage, 8)?.into_iter().enumerate() {
+    for (register, index) in runtime_order(storage, 8)?
+        .as_slice()
+        .iter()
+        .copied()
+        .enumerate()
+    {
         ops.push(Operation::A64Address {
             register: register as u8,
             destination: EntrySymbol::PrivateRam(index),
@@ -290,7 +312,12 @@ fn plan_linux(storage: &[ReceiverStorage], ops: &mut Vec<Operation>) -> Result<(
             contents: row.contents.clone(),
         });
     }
-    for (ordinal, index) in runtime_order(storage, 6)?.into_iter().enumerate() {
+    for (ordinal, index) in runtime_order(storage, 6)?
+        .as_slice()
+        .iter()
+        .copied()
+        .enumerate()
+    {
         reference(
             ops,
             X86Reference::Address(
@@ -382,7 +409,12 @@ fn plan_windows_aarch64(
             contents: row.contents.clone(),
         });
     }
-    for (register, index) in runtime_order(storage, 8)?.into_iter().enumerate() {
+    for (register, index) in runtime_order(storage, 8)?
+        .as_slice()
+        .iter()
+        .copied()
+        .enumerate()
+    {
         ops.push(Operation::A64Address {
             register: register as u8,
             destination: EntrySymbol::PrivateRam(index),
@@ -500,7 +532,12 @@ fn plan_windows(
             contents: row.contents.clone(),
         });
     }
-    for (ordinal, index) in runtime_order(storage, 5)?.into_iter().enumerate() {
+    for (ordinal, index) in runtime_order(storage, 5)?
+        .as_slice()
+        .iter()
+        .copied()
+        .enumerate()
+    {
         reference(
             ops,
             X86Reference::Address([R::X86Rcx, R::X86Rdx, R::X86R8, R::X86R9, R::X86Rax][ordinal]),
@@ -558,22 +595,30 @@ fn plan_windows(
     Ok(())
 }
 
+fn add_state(set: &mut MachineStateSet, state: S) {
+    *set = set.union(MachineStateSet::new([state]));
+}
+
+fn add_states(set: &mut MachineStateSet, states: [S; 2]) {
+    *set = set.union(MachineStateSet::new(states));
+}
+
 fn operation_effects(architecture: Architecture, operations: &[Operation]) -> StateEffectsEvidence {
     let mut reads = Vec::new();
     let mut writes = Vec::new();
-    let mut used = Vec::new();
-    let mut clobbered = Vec::new();
+    let mut used = MachineStateSet::empty();
+    let mut clobbered = MachineStateSet::empty();
     for operation in operations {
         match operation {
             Operation::X86Reference { operation, .. } => match operation {
                 X86Reference::StoreRsp => {
                     reads.push(R::X86Rsp);
-                    used.push(S::StackPointer);
+                    add_state(&mut used, S::StackPointer);
                 }
                 X86Reference::StoreRax => reads.push(R::X86Rax),
                 X86Reference::LoadRsp | X86Reference::Address(R::X86Rsp) => {
                     writes.push(R::X86Rsp);
-                    clobbered.push(S::StackPointer);
+                    add_state(&mut clobbered, S::StackPointer);
                 }
                 X86Reference::LoadRcx => writes.push(R::X86Rcx),
                 X86Reference::Address(register) => writes.push(*register),
@@ -581,27 +626,27 @@ fn operation_effects(architecture: Architecture, operations: &[Operation]) -> St
             Operation::X86Stack { .. } => {
                 reads.push(R::X86Rsp);
                 writes.push(R::X86Rsp);
-                used.push(S::StackPointer);
-                clobbered.extend([S::StackPointer, S::Flags]);
+                add_state(&mut used, S::StackPointer);
+                add_states(&mut clobbered, [S::StackPointer, S::Flags]);
             }
             Operation::X86StackConstant { .. } => {
                 reads.push(R::X86Rsp);
-                used.push(S::StackPointer);
+                add_state(&mut used, S::StackPointer);
             }
             Operation::X86WriteLength { windows, .. } => {
                 writes.push(if *windows { R::X86R8 } else { R::X86Rdx })
             }
             Operation::X86CompareLength { windows, .. } => {
-                clobbered.push(S::Flags);
+                add_state(&mut clobbered, S::Flags);
                 if *windows {
                     reads.push(R::X86Rsp);
-                    used.push(S::StackPointer);
+                    add_state(&mut used, S::StackPointer);
                 } else {
                     reads.extend([R::X86Rax, R::X86Rdi, R::X86Rsi, R::X86Rdx]);
                     writes.extend([R::X86Rax, R::X86Rcx, R::X86R11]);
                 }
             }
-            Operation::Failure(_) => used.push(S::Flags),
+            Operation::Failure(_) => add_state(&mut used, S::Flags),
             Operation::X86Initialize { .. } | Operation::FailureLabel => {}
             Operation::A64Address { register, .. } => {
                 reads.push(R::Aarch64X(*register));
@@ -619,8 +664,8 @@ fn operation_effects(architecture: Architecture, operations: &[Operation]) -> St
                 Architecture::X86_64 => {
                     reads.push(R::X86Rsp);
                     writes.push(R::X86Rsp);
-                    used.push(S::StackPointer);
-                    clobbered.push(S::StackPointer);
+                    add_state(&mut used, S::StackPointer);
+                    add_state(&mut clobbered, S::StackPointer);
                 }
                 Architecture::Aarch64 => writes.push(R::Aarch64X(30)),
                 Architecture::Wasm32 | Architecture::Wasm64 => {}
@@ -644,8 +689,8 @@ fn operation_effects(architecture: Architecture, operations: &[Operation]) -> St
     StateEffectsEvidence::new(
         RegisterSet::new(reads),
         RegisterSet::new(writes),
-        MachineStateSet::new(used),
-        MachineStateSet::new(clobbered),
+        used,
+        clobbered,
     )
 }
 
@@ -653,8 +698,8 @@ fn x86_template_effects(
     template: X86Template,
     reads: &mut Vec<R>,
     writes: &mut Vec<R>,
-    used: &mut Vec<S>,
-    clobbered: &mut Vec<S>,
+    used: &mut MachineStateSet,
+    clobbered: &mut MachineStateSet,
 ) {
     use X86Template::*;
     match template {
@@ -682,64 +727,64 @@ fn x86_template_effects(
                 R::X86Rcx,
                 R::X86R11,
             ]);
-            used.extend([S::StackPointer, S::Flags]);
-            clobbered.extend([S::StackPointer, S::Flags]);
+            add_states(used, [S::StackPointer, S::Flags]);
+            add_states(clobbered, [S::StackPointer, S::Flags]);
         }
         AlignStack | ObserverFrame | ObserverStack => {
             reads.push(R::X86Rsp);
             writes.push(R::X86Rsp);
-            used.push(S::StackPointer);
-            clobbered.extend([S::StackPointer, S::Flags]);
+            add_state(used, S::StackPointer);
+            add_states(clobbered, [S::StackPointer, S::Flags]);
         }
         EnvironmentArgument => {
             reads.push(R::X86Rsp);
             writes.extend([R::X86Rcx, R::X86Rdx, R::X86R8]);
-            used.push(S::StackPointer);
+            add_state(used, S::StackPointer);
         }
         OpenFileArguments => {
             reads.extend([R::X86Rsp, R::X86R8, R::X86R9]);
             writes.extend([R::X86Rcx, R::X86Rdx, R::X86R8, R::X86R9]);
-            used.push(S::StackPointer);
-            clobbered.push(S::Flags);
+            add_state(used, S::StackPointer);
+            add_state(clobbered, S::Flags);
         }
         FifthPointer => {
             reads.extend([R::X86Rsp, R::X86Rax]);
-            used.push(S::StackPointer);
+            add_state(used, S::StackPointer);
         }
         TestEax | CheckEnvironmentExtent | CheckFileHandle => {
             reads.push(R::X86Rax);
-            clobbered.push(S::Flags);
+            add_state(clobbered, S::Flags);
         }
         WriteArguments => {
             reads.push(R::X86Rsp);
             writes.push(R::X86R9);
-            used.push(S::StackPointer);
+            add_state(used, S::StackPointer);
         }
         ReturnZero => {
             reads.extend([R::X86Rax, R::X86Rsp]);
             writes.extend([R::X86Rax, R::X86Rsp]);
-            used.push(S::StackPointer);
-            clobbered.extend([S::StackPointer, S::Flags]);
+            add_state(used, S::StackPointer);
+            add_states(clobbered, [S::StackPointer, S::Flags]);
         }
         Return => {
             reads.push(R::X86Rsp);
             writes.push(R::X86Rsp);
-            used.push(S::StackPointer);
-            clobbered.push(S::StackPointer);
+            add_state(used, S::StackPointer);
+            add_state(clobbered, S::StackPointer);
         }
         LinuxExitZero | LinuxUnitExitZero | LinuxWriteCheck => {
             reads.extend([R::X86Rdi, R::X86Rax]);
             writes.extend([R::X86Rdi, R::X86Rax, R::X86Rcx, R::X86R11]);
-            clobbered.push(S::Flags);
+            add_state(clobbered, S::Flags);
             if matches!(template, LinuxWriteCheck) {
-                used.push(S::Flags);
+                add_state(used, S::Flags);
             }
         }
         LinuxWriteStart => writes.extend([R::X86Rax, R::X86Rdi]),
         ObserverSuccess => {
             reads.push(R::X86Rax);
             writes.push(R::X86Rax);
-            clobbered.push(S::Flags);
+            add_state(clobbered, S::Flags);
         }
         ObserverFailure => writes.push(R::X86Rax),
     }
@@ -748,8 +793,8 @@ fn a64_template_effects(
     template: A64Template,
     reads: &mut Vec<R>,
     writes: &mut Vec<R>,
-    used: &mut Vec<S>,
-    clobbered: &mut Vec<S>,
+    used: &mut MachineStateSet,
+    clobbered: &mut MachineStateSet,
 ) {
     use A64Template::*;
     let x = R::Aarch64X;
@@ -757,11 +802,11 @@ fn a64_template_effects(
         SaveStackLink => {
             reads.extend([x(9), x(10), x(30)]);
             writes.push(x(10));
-            used.push(S::StackPointer);
+            add_state(used, S::StackPointer);
         }
         SwitchStack => {
             reads.push(x(10));
-            clobbered.push(S::StackPointer);
+            add_state(clobbered, S::StackPointer);
         }
         LoadFd => writes.push(x(0)),
         DarwinWrite | LinuxWrite => {
@@ -773,14 +818,14 @@ fn a64_template_effects(
             reads.extend([x(0), x(1), x(2), x(selector)]);
             writes.extend([x(0), x(selector)]);
             if selector == 16 {
-                clobbered.push(S::Flags);
-                used.push(S::Flags);
+                add_state(clobbered, S::Flags);
+                add_state(used, S::Flags);
             }
         }
         CheckWrite => {
             reads.extend([x(0), x(9)]);
-            used.push(S::Flags);
-            clobbered.push(S::Flags);
+            add_state(used, S::Flags);
+            add_state(clobbered, S::Flags);
         }
         DarwinFailure | LinuxFailure | LinuxExitZero => {
             let selector = if matches!(template, DarwinFailure) {
@@ -791,13 +836,13 @@ fn a64_template_effects(
             reads.extend([x(0), x(selector)]);
             writes.extend([x(0), x(selector)]);
             if selector == 16 {
-                clobbered.push(S::Flags);
+                add_state(clobbered, S::Flags);
             }
         }
         DarwinComplete | LinuxComplete => {
             reads.extend([x(9), x(10), x(30)]);
             writes.extend([x(0), x(10), x(30)]);
-            clobbered.push(S::StackPointer);
+            add_state(clobbered, S::StackPointer);
             if matches!(template, LinuxComplete) {
                 reads.extend([x(0), x(8)]);
                 writes.push(x(8));
@@ -806,19 +851,19 @@ fn a64_template_effects(
         LinuxArgumentViews => {
             reads.extend((0..=8).map(x));
             writes.extend((0..=8).map(x));
-            used.extend([S::StackPointer, S::Flags]);
-            clobbered.extend([S::StackPointer, S::Flags]);
+            add_states(used, [S::StackPointer, S::Flags]);
+            add_states(clobbered, [S::StackPointer, S::Flags]);
         }
         SaveLoaderFrame => {
             reads.extend([x(29), x(30)]);
             writes.push(x(29));
-            used.push(S::StackPointer);
-            clobbered.push(S::StackPointer);
+            add_state(used, S::StackPointer);
+            add_state(clobbered, S::StackPointer);
         }
         RestoreLoaderFrame => {
             writes.extend([x(29), x(30)]);
-            used.push(S::StackPointer);
-            clobbered.push(S::StackPointer);
+            add_state(used, S::StackPointer);
+            add_state(clobbered, S::StackPointer);
         }
         ReturnZero => {
             writes.push(x(0));
@@ -827,21 +872,21 @@ fn a64_template_effects(
         WindowsSaveLoaderStack => {
             reads.extend([x(9), x(10)]);
             writes.push(x(10));
-            used.push(S::StackPointer);
-            clobbered.push(S::StackPointer);
+            add_state(used, S::StackPointer);
+            add_state(clobbered, S::StackPointer);
         }
         WindowsEnvironmentArguments => {
             reads.push(x(10));
             writes.extend([x(0), x(1), x(2), x(10)]);
-            used.push(S::StackPointer);
+            add_state(used, S::StackPointer);
         }
         WindowsCheckBool | WindowsCheckEnvironmentExtent | WindowsCheckFileHandle => {
             reads.push(x(0));
-            clobbered.push(S::Flags);
+            add_state(clobbered, S::Flags);
         }
         WindowsOpenFileArguments => {
             writes.extend([x(0), x(1), x(2), x(3), x(4), x(5), x(6)]);
-            used.push(S::StackPointer);
+            add_state(used, S::StackPointer);
         }
         WindowsStoreHandle => {
             reads.extend([x(0), x(9)]);
@@ -849,7 +894,7 @@ fn a64_template_effects(
         WindowsRestoreObserverStack => {
             reads.extend([x(9), x(10)]);
             writes.push(x(10));
-            clobbered.push(S::StackPointer);
+            add_state(clobbered, S::StackPointer);
         }
         WindowsLoadHandle => {
             reads.push(x(9));
@@ -857,13 +902,13 @@ fn a64_template_effects(
         }
         WindowsWriteArguments => {
             writes.extend([x(3), x(4)]);
-            used.push(S::StackPointer);
+            add_state(used, S::StackPointer);
         }
         WindowsCheckWritten => {
             reads.extend([x(9), x(10)]);
             writes.push(x(9));
-            used.push(S::StackPointer);
-            clobbered.push(S::Flags);
+            add_state(used, S::StackPointer);
+            add_state(clobbered, S::Flags);
         }
         WindowsObserverSuccess | WindowsObserverFailure => {
             writes.push(x(0));
@@ -871,11 +916,34 @@ fn a64_template_effects(
         WindowsRestoreAndReturn => {
             reads.extend([x(9), x(10), x(30)]);
             writes.extend([x(10), x(29), x(30)]);
-            used.push(S::StackPointer);
-            clobbered.push(S::StackPointer);
+            add_state(used, S::StackPointer);
+            add_state(clobbered, S::StackPointer);
         }
     }
 }
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod runtime_order_tests {
+    use super::*;
+
+    fn slot(runtime_position: u32) -> ReceiverStorage {
+        ReceiverStorage {
+            contents: Vec::new(),
+            observation_header: Vec::new(),
+            runtime_position,
+        }
+    }
+
+    #[test]
+    fn runtime_order_permutes_and_rejects_invalid_telescopes() {
+        let storage = [slot(2), slot(0), slot(1)];
+        let order = runtime_order(&storage, 6).expect("valid permutation");
+        assert_eq!(order.as_slice(), &[1, 2, 0]);
+        assert!(runtime_order(&[slot(0), slot(0)], 6).is_err());
+        assert!(runtime_order(&[slot(0), slot(2)], 6).is_err());
+        assert!(runtime_order(&storage, 2).is_err());
+    }
+}

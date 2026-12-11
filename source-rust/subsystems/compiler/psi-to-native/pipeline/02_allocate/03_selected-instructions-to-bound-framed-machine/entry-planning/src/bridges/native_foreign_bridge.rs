@@ -105,23 +105,22 @@ pub(crate) fn plan_call(
     if request.scalar_parameters.len() != foreign.parameters.len() {
         return Err(Error::ScalarParameterMismatch);
     }
-    let scalar_parameters = request
-        .scalar_parameters
-        .iter()
-        .zip(&foreign.parameters)
-        .map(|(scalar, parameter)| {
-            scalar
-                .map(|scalar| {
-                    let closed = ClosedScalarType::try_from(scalar)
-                        .map_err(|_| Error::ScalarParameterMismatch)?;
-                    if ValueShape::for_closed_scalar(closed) != Some(parameter.shape) {
-                        return Err(Error::ScalarParameterMismatch);
-                    }
-                    Ok(closed)
-                })
-                .transpose()
-        })
-        .collect::<Result<Vec<_>, Error>>()?;
+    let mut has_signed_narrow = false;
+    for (scalar, parameter) in request.scalar_parameters.iter().zip(&foreign.parameters) {
+        if let Some(scalar) = scalar {
+            let closed =
+                ClosedScalarType::try_from(*scalar).map_err(|_| Error::ScalarParameterMismatch)?;
+            if ValueShape::for_closed_scalar(closed) != Some(parameter.shape) {
+                return Err(Error::ScalarParameterMismatch);
+            }
+            if let ClosedScalarType::Integer(integer) = closed
+                && integer.sign() == IntegerSign::Signed
+                && matches!(integer.bits(), 8 | 16)
+            {
+                has_signed_narrow = true;
+            }
+        }
+    }
     if foreign.policy != policy
         || foreign.entry_control != EntryControl::CallReturn
         || foreign.stack_alignment != 16
@@ -166,7 +165,7 @@ pub(crate) fn plan_call(
         aligned_homes: Vec::new(),
     };
     let mut cursor = u32::from(foreign.shadow_bytes);
-    let mut placements = Vec::with_capacity(foreign.parameters.len());
+    let mut arguments = Vec::with_capacity(foreign.parameters.len());
     for parameter in &foreign.parameters {
         let size = extent(parameter.shape);
         let placement = value_storage(parameter, size)?;
@@ -202,27 +201,25 @@ pub(crate) fn plan_call(
                 });
             }
         }
-        placements.push((placement, size));
+        arguments.push(Argument {
+            placement,
+            extent: size,
+            snapshot: 0,
+        });
     }
     let frame_pointer = allocate_word(&mut cursor)?;
-    let input_table = if retained.is_none() && !placements.is_empty() {
+    let input_table = if retained.is_none() && !arguments.is_empty() {
         Some((allocate_word(&mut cursor)?, allocate_word(&mut cursor)?))
     } else {
         None
     };
-    let mut arguments = Vec::with_capacity(placements.len());
-    for ((placement, size), parameter) in placements.into_iter().zip(&foreign.parameters) {
-        let snapshot = allocate_home(
+    for (argument, parameter) in arguments.iter_mut().zip(&foreign.parameters) {
+        argument.snapshot = allocate_home(
             &mut cursor,
-            size,
+            argument.extent,
             parameter.shape.alignment.max(8),
             &mut encoding.aligned_homes,
         )?;
-        arguments.push(Argument {
-            placement,
-            extent: size,
-            snapshot,
-        });
     }
     let result = foreign
         .result
@@ -382,14 +379,17 @@ pub(crate) fn plan_call(
             encoding.address_register(&mut bytes, register, snapshot)?;
         }
     }
-    for (argument, scalar) in arguments.iter().zip(&scalar_parameters) {
-        if let Some(ClosedScalarType::Integer(integer)) = scalar
-            && integer.sign() == IntegerSign::Signed
-            && matches!(integer.bits(), 8 | 16)
-        {
-            for piece in argument.placement.pieces() {
-                if let WordLocation::Register(register) = piece.location {
-                    extend_signed_scalar(&encoding, &mut bytes, register, integer.bits())?;
+    if has_signed_narrow {
+        for (argument, scalar) in arguments.iter().zip(&request.scalar_parameters) {
+            if let Some(Ok(ClosedScalarType::Integer(integer))) =
+                scalar.map(ClosedScalarType::try_from)
+                && integer.sign() == IntegerSign::Signed
+                && matches!(integer.bits(), 8 | 16)
+            {
+                for piece in argument.placement.pieces() {
+                    if let WordLocation::Register(register) = piece.location {
+                        extend_signed_scalar(&encoding, &mut bytes, register, integer.bits())?;
+                    }
                 }
             }
         }
