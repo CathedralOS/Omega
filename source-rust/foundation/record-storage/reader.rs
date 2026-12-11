@@ -75,7 +75,7 @@ impl<'bytes, Context> RecordReader<'bytes, Context> {
         })
     }
 
-    pub fn take(&mut self, byte_count: usize) -> Result<&'record_slice [u8], RecordError> {
+    pub fn take(&mut self, byte_count: usize) -> Result<&'bytes [u8], RecordError> {
         let slice_end = self
             .position
             .checked_add(byte_count)
