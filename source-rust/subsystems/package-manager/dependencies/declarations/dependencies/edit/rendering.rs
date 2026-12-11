@@ -83,7 +83,7 @@ fn local_base(location: &str) -> String {
         .next()
         .unwrap_or_default()
         .trim_end_matches(".git");
-    let mut base = String::new();
+    let mut base = String::with_capacity(segment.len());
     for character in segment.chars() {
         let character = character.to_ascii_lowercase();
         if character.is_ascii_lowercase() || character.is_ascii_digit() {
@@ -92,9 +92,11 @@ fn local_base(location: &str) -> String {
             base.push('_');
         }
     }
-    let base = base.trim_end_matches('_');
-    if base.starts_with(|character: char| character.is_ascii_lowercase()) {
-        base.to_owned()
+    while base.ends_with('_') {
+        base.pop();
+    }
+    if base.as_bytes().first().is_some_and(u8::is_ascii_lowercase) {
+        base
     } else {
         "package".to_owned()
     }
@@ -102,18 +104,41 @@ fn local_base(location: &str) -> String {
 
 // The first of `name`, `name_2`, ... that no identifier in `source` spells.
 fn fresh_local(source: &str, name: &str) -> String {
-    let taken = |candidate: &str| {
-        source
-            .split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
-            .any(|word| word == candidate)
-    };
-    if !taken(name) {
+    let mut base_taken = false;
+    let mut used_suffixes = Vec::new();
+    for word in
+        source.split(|character: char| !(character.is_ascii_alphanumeric() || character == '_'))
+    {
+        if word == name {
+            base_taken = true;
+        } else if let Some(rest) = word
+            .strip_prefix(name)
+            .and_then(|rest| rest.strip_prefix('_'))
+            && !rest.is_empty()
+            && !rest.starts_with('0')
+            && rest.bytes().all(|byte| byte.is_ascii_digit())
+            && let Ok(suffix) = rest.parse::<u32>()
+            && suffix >= 2
+        {
+            used_suffixes.push(suffix);
+        }
+    }
+    if !base_taken {
         return name.to_owned();
     }
-    (2u32..)
-        .map(|suffix| format!("{name}_{suffix}"))
-        .find(|candidate| !taken(candidate))
-        .expect("an unbounded suffix sequence has an unused name")
+    used_suffixes.sort_unstable();
+    used_suffixes.dedup();
+    let mut next = 2u32;
+    for suffix in used_suffixes {
+        if suffix == next {
+            next = next
+                .checked_add(1)
+                .expect("an unbounded suffix sequence has an unused name");
+        } else if suffix > next {
+            break;
+        }
+    }
+    format!("{name}_{next}")
 }
 
 pub(super) fn source_digest(source: &str) -> [u8; 32] {
