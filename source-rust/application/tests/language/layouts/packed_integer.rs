@@ -118,6 +118,13 @@ fn packed_rows_keep_resident_and_copied_slice_descriptors() {
 }
 
 #[test]
+fn cache_memory_hints_and_streaming_stores_agree_in_psi_and_native() {
+    assert_silent_return_under_each_selection(include_str!(
+        "../../fixtures/simd/positive/cache_memory_hints/main.omg"
+    ));
+}
+
+#[test]
 fn dependent_additions_wrap_each_lane() {
     assert_silent_return_under_each_selection(&fixture_source(false));
 }

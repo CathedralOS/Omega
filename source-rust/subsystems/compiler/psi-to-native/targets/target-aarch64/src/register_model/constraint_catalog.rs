@@ -356,6 +356,16 @@ pub fn aarch64_register_constraint_catalog(
         ),
         instruction_row(
             RegisterConstraintId(0),
+            crate::AARCH64_CPU_PAUSE,
+            Vec::new(),
+        ),
+        instruction_row(
+            RegisterConstraintId(0),
+            crate::AARCH64_PREFETCH_READ,
+            vec![allocatable(0, RegisterOperandAccess::Use, GPR64)],
+        ),
+        instruction_row(
+            RegisterConstraintId(0),
             crate::AARCH64_ATOMIC_FENCE,
             Vec::new(),
         ),
@@ -2290,6 +2300,11 @@ pub fn aarch64_register_constraint_catalog(
             clobbers: Vec::new(),
         });
     }
+    constraints.push(nzcv_clobbering_row(
+        RegisterConstraintId(0),
+        crate::AARCH64_STREAMING_COPY,
+        use_then_early_clobber(5, 3),
+    ));
     constraints.push(nzcv_clobbering_row(
         RegisterConstraintId(0),
         AARCH64_COPY_BYTES,

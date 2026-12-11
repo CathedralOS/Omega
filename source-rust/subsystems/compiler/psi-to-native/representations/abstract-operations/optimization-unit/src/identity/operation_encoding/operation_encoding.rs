@@ -804,6 +804,9 @@ field!(terminal_psi::TrappingIntegerOperation, |bytes, value| {
 field!(terminal_psi::RegisterAccessEvent, |bytes, value| {
     bytes.u16(value.operation().catalog_tag());
     bytes.len(value.inputs().count());
+    if let terminal_psi::RegisterAccessEvent::PrefetchRead { source, .. } = value {
+        bytes.id(*source);
+    }
     for input in value.inputs() {
         bytes.id(*input);
     }

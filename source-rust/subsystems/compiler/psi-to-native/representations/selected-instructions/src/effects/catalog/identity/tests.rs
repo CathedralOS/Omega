@@ -1106,6 +1106,8 @@ macro_rules! row {
 const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 579] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
+    (MachineAlternativeFamily::CpuPause, 1902),
+    (MachineAlternativeFamily::PrefetchRead, 1903),
     (MachineAlternativeFamily::InvokeNoNormal, 258),
     (MachineAlternativeFamily::GlobalDescriptorTableLoad, 259),
     (MachineAlternativeFamily::GlobalDescriptorTableStore, 260),
@@ -1657,6 +1659,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 579] = [
     (MachineAlternativeFamily::PackedLoad128Pair, 649),
     (MachineAlternativeFamily::PackedStore128Pair, 650),
     (MachineAlternativeFamily::CopyBytes, 59),
+    (MachineAlternativeFamily::StreamingCopy, 1904),
     (MachineAlternativeFamily::BitwiseAndI64, 51),
     (MachineAlternativeFamily::BitwiseXorI64, 52),
     (MachineAlternativeFamily::CallAggregate, 35),

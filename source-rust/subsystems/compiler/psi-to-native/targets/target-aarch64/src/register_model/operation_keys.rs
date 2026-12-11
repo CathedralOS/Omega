@@ -5,6 +5,8 @@ use crate::register_model::{
 };
 use register_model::RegisterConstraintKey;
 
+pub const AARCH64_PREFETCH_READ: RegisterConstraintKey = RegisterConstraintKey::instruction(1903);
+pub const AARCH64_CPU_PAUSE: RegisterConstraintKey = RegisterConstraintKey::instruction(1902);
 pub const AARCH64_MEMORY_FENCE: RegisterConstraintKey = RegisterConstraintKey::instruction(801);
 
 pub const AARCH64_ATOMIC_FENCE: RegisterConstraintKey = RegisterConstraintKey::instruction(800);
@@ -37,6 +39,7 @@ pub const AARCH64_FLOAT_RESULT_TRAPPING: RegisterConstraintKey =
 pub const AARCH64_FLOAT_RESULT_SATURATING: RegisterConstraintKey =
     RegisterConstraintKey::instruction(789);
 
+pub const AARCH64_STREAMING_COPY: RegisterConstraintKey = RegisterConstraintKey::instruction(1904);
 pub const AARCH64_COPY_BYTES: RegisterConstraintKey = RegisterConstraintKey::instruction(752);
 
 pub const AARCH64_LOAD_ENCODED_SCALAR: RegisterConstraintKey =
@@ -753,7 +756,7 @@ pub const AARCH64_FRAME_ADDRESS: RegisterConstraintKey = RegisterConstraintKey::
 pub const AARCH64_BYTE_LITERAL_IMAGE_ADDRESS: RegisterConstraintKey =
     RegisterConstraintKey::instruction(791);
 
-pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 421] = [
+pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 424] = [
     AARCH64_AAPCS64_CALL,
     AARCH64_DARWIN_CALL,
     AARCH64_AAPCS64_CALL_I64_PAIR_TO_I64,
@@ -1175,6 +1178,9 @@ pub const AARCH64_REQUIRED_REGISTER_CONSTRAINTS: [RegisterConstraintKey; 421] = 
     AARCH64_PACKED_DOT_ADD_U8X16_TO_U32X4_REG_NEON,
     AARCH64_PACKED_REDUCE_INT_REG,
     AARCH64_PACKED_SHIFT_LANES_I16X8_REG,
+    AARCH64_CPU_PAUSE,
+    AARCH64_PREFETCH_READ,
+    AARCH64_STREAMING_COPY,
 ];
 
 pub const AARCH64_SYSTEM_REGISTER_READ: RegisterConstraintKey =

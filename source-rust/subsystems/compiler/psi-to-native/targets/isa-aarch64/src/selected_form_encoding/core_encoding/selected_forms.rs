@@ -266,6 +266,9 @@ fn simple_form(kind: Kind) -> Option<(Fam, SimpleForm)> {
     use SimpleForm as S;
     Some(match kind {
         Kind::AtomicFence => (Fam::AtomicFence, S::Fixed(enc::DMB_ISH)),
+        Kind::RegisterAccess { operation: RegisterOperation::CpuPause } => {
+            (Fam::CpuPause, S::Fixed(0xd503_203f))
+        }
         Kind::Crash => (Fam::Crash, S::Fixed(enc::BRK_0)),
         Kind::MaterializeBooleanEqual => (Fam::MaterializeBooleanEqual, S::Cset(enc::EQ)),
         Kind::MaterializeBooleanU64LessThan => (Fam::MaterializeBooleanU64LessThan, S::Cset(enc::LO)),
@@ -442,6 +445,9 @@ fn family_and_operand_count(kind: Kind) -> Result<(Fam, usize), Error> {
             }
             (Fam::MemoryFence, 0)
         }
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrefetchRead { .. },
+        } => (Fam::PrefetchRead, 1),
         Kind::RegisterAccess { operation } => (
             if operation.produces_value() {
                 Fam::SystemRegisterRead
@@ -611,6 +617,18 @@ fn encode_words(kind: Kind, r: &[u8]) -> Result<Vec<u8>, Error> {
             }
             return super::super::register_access::encode_fence(fence)
                 .ok_or(Error::AlternativeMismatch);
+        }
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrefetchRead { streaming },
+        } => {
+            let [base] = r else {
+                return Err(Error::OperandCountMismatch);
+            };
+            if *base > 30 {
+                return Err(Error::AlternativeMismatch);
+            }
+            let word = 0xf980_0000 | (u32::from(*base) << 5) | u32::from(streaming);
+            return Ok(word.to_le_bytes().to_vec());
         }
         Kind::RegisterAccess { operation } => {
             return super::super::register_access::encode(operation, r);
@@ -831,6 +849,9 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
             | Kind::ConditionalBranchI64GreaterOrEqual
             | Kind::ConditionalBranchU64LessOrEqual
             | Kind::ConditionalBranchU64GreaterThan => (vec![], vec![], false),
+            Kind::RegisterAccess {
+                operation: RegisterOperation::PrefetchRead { .. },
+            } => (vec![0], vec![], false),
             Kind::RegisterAccess { operation } => {
                 if operation.produces_value() {
                     (vec![], vec![0], false)
@@ -871,6 +892,12 @@ pub(crate) fn footprint(kind: Kind, operands: &[RegisterViewId]) -> Footprint {
     let physical = aarch64_physical_register_model_ref();
     let units = |name: &str| physical.view_named(name).unwrap().units.clone();
     let encoded = match kind {
+        Kind::RegisterAccess {
+            operation: RegisterOperation::PrefetchRead { .. },
+        } => MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new()),
+        Kind::RegisterAccess {
+            operation: RegisterOperation::CpuPause,
+        } => MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
         Kind::RegisterAccess {
             operation: RegisterOperation::MemoryFence(_),
         } => MachineEncodedEffects::catalog_fence_v1(),

@@ -800,7 +800,9 @@ pub(crate) fn select_function(
             if structural::global_descriptor_table(source, &mut builder, operation)? {
                 continue;
             }
-            if register_access::emit(function, operation, &mut builder)? {
+            if register_access::emit_prefetch(function, source, operation, &mut builder)?
+                || register_access::emit(function, operation, &mut builder)?
+            {
                 continue;
             }
             if accessor_scalar_access::emit(source, operation, &mut builder)? {

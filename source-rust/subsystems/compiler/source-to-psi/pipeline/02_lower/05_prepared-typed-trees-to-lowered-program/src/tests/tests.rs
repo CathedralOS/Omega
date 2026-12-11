@@ -3527,6 +3527,7 @@ fn a_field_store_is_one_operation_and_one_row_on_its_exact_leaf() {
             path,
             field: None,
             value,
+            ..
         } if *destination == l
             // The stored field is the one step of the path, by identity.
             && path.len() == 1

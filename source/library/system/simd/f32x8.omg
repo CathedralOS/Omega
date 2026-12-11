@@ -1,6 +1,7 @@
 use simd/f32x4.omg as f32x4;
 use simd/mask.omg as mask;
 use simd/simd.omg as simd;
+use {omega}/language/core/hardware/cache_memory.omg as hints;
 
 // Portable 8-lane IEEE binary32 SIMD operations (256-bit width).
 // Core arithmetic (`splat`, `add`, `sub`, `mul`, `fma`, `reduce_sum`) lowers
@@ -37,6 +38,14 @@ public machine load(source: @[f32; 8]) -> |simd|::Lanes<f32, 8> {
 
 public machine store(destination: @mutable [f32; 8], value: @|simd|::Lanes<f32, 8>) {
     $destination = value.values;
+}
+
+// Store eight binary32 values with a non-temporal hint for write-once buffers.
+public machine store_stream(
+    destination: @mutable [f32; 8],
+    value: @|simd|::Lanes<f32, 8>
+) {
+    |hints|::store_stream_f32x8(destination, @value.values);
 }
 
 public machine splat(value: f32) -> |simd|::Lanes<f32, 8> {

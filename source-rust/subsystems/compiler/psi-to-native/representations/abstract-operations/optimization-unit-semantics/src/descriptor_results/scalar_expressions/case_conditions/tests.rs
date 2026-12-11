@@ -35,6 +35,7 @@ fn parameter(
 
 fn replacement(destination: u64, source: u64) -> Operation {
     Operation::StoreStructuralField {
+        streaming: false,
         disposition: StructuralStoreDisposition::ReplaceDiscardable,
         psi_operation: OperationId::new(2).unwrap(),
         destination: parameter(destination, 0, StructuralAccess::MutableBorrow).into(),

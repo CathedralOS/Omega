@@ -582,6 +582,7 @@ fn package_sites_only_retires_a_saved_descriptor_after_its_subject_changes() {
                 operation_id(2),
                 OperationResult::Unit,
                 O::StoreStructuralField {
+                    streaming: false,
                     destination: place(destination),
                     path: vec![],
                     field: None,
@@ -825,6 +826,7 @@ fn dependent_store_requires_a_projected_reference_from_its_destination_opening()
         operation_id(3),
         OperationResult::Unit,
         O::StoreStructuralField {
+            streaming: false,
             destination: place(1),
             path: vec![],
             field: Some(field(1)),
@@ -877,6 +879,7 @@ fn dependent_store_requires_a_projected_reference_from_its_destination_opening()
                 operation_id(3),
                 OperationResult::Unit,
                 O::StoreStructuralField {
+                    streaming: false,
                     destination,
                     path: vec![],
                     field: None,
@@ -1294,6 +1297,7 @@ fn a_saved_callback_at_a_join_requires_both_paths_to_keep_the_same_package() {
         .expect("the saved callback survives a checked field update on one path");
 
     program.machines[0].blocks[2].operations[0].kind = O::StoreStructuralField {
+        streaming: false,
         destination: place(1),
         path: vec![],
         field: None,

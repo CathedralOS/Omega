@@ -300,6 +300,7 @@ pub enum OperationKind {
         field: Option<StructuralFieldId>,
     },
     StoreStructuralField {
+        streaming: bool,
         disposition: StructuralStoreDisposition,
         destination: PlaceId,
         path: Vec<StructuralPathSegment>,

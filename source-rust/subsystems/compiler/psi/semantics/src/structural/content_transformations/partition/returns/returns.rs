@@ -651,6 +651,7 @@ impl Flow {
                 path,
                 field: None,
                 value,
+                ..
             } if path.is_empty()
                 && self.vacant.contains(*destination)
                 && self.storage.get(destination).is_none() =>

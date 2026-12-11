@@ -460,6 +460,9 @@ impl Lowering<'_> {
                             lowered.push(continuing!(self.scalar(input)));
                         }
                         let event = match (*operation, lowered.as_slice()) {
+                            (AsmRegisterOperation::CpuPause, []) => {
+                                terminal_psi::RegisterAccessEvent::CpuPause
+                            }
                             (AsmRegisterOperation::ProcessorHalt, []) => {
                                 terminal_psi::RegisterAccessEvent::ProcessorHalt
                             }

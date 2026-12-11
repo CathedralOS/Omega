@@ -217,6 +217,7 @@ fn deferred_local_aliases_across_single_predecessor_jump() {
                 instructions: vec![test_instruction(
                     3,
                     Kind::StoreStructuralField {
+                        streaming: false,
                         destination: StructuralWindowRoot::OwnedResult {
                             producer: OperationId::new(1).unwrap(),
                             result: dest_res,
@@ -253,6 +254,7 @@ fn deferred_local_rejects_second_store_or_intervening_read() {
         test_instruction(
             op,
             Kind::StoreStructuralField {
+                streaming: false,
                 destination: StructuralWindowRoot::OwnedResult {
                     producer: OperationId::new(1).unwrap(),
                     result: dest_res.clone(),
@@ -798,6 +800,7 @@ fn overwritten_before_read_marks_full_overwrite_and_rejects_intervening_mention(
         test_instruction(
             op,
             Kind::StoreStructuralField {
+                streaming: false,
                 destination: StructuralWindowRoot::OwnedResult {
                     producer: OperationId::new(producer).unwrap(),
                     result: test_result(dest, rec_ty, StructuralMultiplicity::Unrestricted),
@@ -940,6 +943,7 @@ fn packed_result_gpr_pair_return_accepts_direct_chain_and_rejects_extra_use_or_h
             test_instruction(
                 3,
                 Kind::StoreStructuralField {
+                    streaming: false,
                     destination: StructuralWindowRoot::OwnedResult {
                         producer: op_local,
                         result: test_result(local, arr_ty, StructuralMultiplicity::Unrestricted),
@@ -1147,6 +1151,7 @@ fn packed_local_vector_only_accepts_deferred_chain_and_rejects_escape() {
             test_instruction(
                 3,
                 Kind::StoreStructuralField {
+                    streaming: false,
                     destination: StructuralWindowRoot::OwnedResult {
                         producer: op_local,
                         result: test_result(
@@ -1427,6 +1432,7 @@ fn direct_indirect_return_record_accepts_direct_and_deferred_and_rejects_extra_u
             instructions.push(test_instruction(
                 13,
                 Kind::StoreStructuralField {
+                    streaming: false,
                     destination: StructuralWindowRoot::OwnedResult {
                         producer: op_local,
                         result: test_result(
@@ -1610,6 +1616,7 @@ fn same_block_leaf_copy_accepts_read_before_mutation_and_owned_call_and_rejects_
         test_instruction(
             op,
             Kind::StoreStructuralField {
+                streaming: false,
                 destination: StructuralWindowRoot::OwnedResult {
                     producer: OperationId::new(1).unwrap(),
                     result: test_result(src_place, arr_ty, StructuralMultiplicity::Unrestricted),

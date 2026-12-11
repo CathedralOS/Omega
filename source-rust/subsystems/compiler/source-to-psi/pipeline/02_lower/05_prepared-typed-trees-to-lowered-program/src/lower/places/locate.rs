@@ -1026,6 +1026,7 @@ impl<'a> Lowering<'a> {
             | ExpressionKind::ByteElement { .. }
             | ExpressionKind::ByteWordLoad { .. }
             | ExpressionKind::ByteWordStore { .. }
+            | ExpressionKind::CpuHint { .. }
             | ExpressionKind::StorageLocation { .. }
             | ExpressionKind::MachineAddress { .. }
             | ExpressionKind::CollectionMeasure { .. }

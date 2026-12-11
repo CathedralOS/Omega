@@ -526,6 +526,8 @@ fn encoded_effects(
         }
         Semantic::PortWrite => crate::form_effects::port_write::effects(),
         Semantic::MemoryFence => MachineEncodedEffects::catalog_fence_v1(),
+        Semantic::CpuPause => MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new()),
+        Semantic::PrefetchRead => MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new()),
         Semantic::AtomicFence => MachineEncodedEffects::atomic_fence_v1(),
         Semantic::CompareI64Zero | Semantic::CompareI64Immediate | Semantic::CompareI64 => {
             let reads = if semantic == Semantic::CompareI64 {
@@ -1013,6 +1015,8 @@ fn size(semantic: Semantic) -> Size {
             Size::ExactBytes(crate::form_effects::port_write::IMMEDIATE_PORT_WRITE_WIDTH as u16)
         }
         Semantic::AtomicFence | Semantic::MemoryFence | Semantic::SwapGsBase => Size::ExactBytes(3),
+        Semantic::CpuPause => Size::ExactBytes(2),
+        Semantic::PrefetchRead => crate::encoder_resolved(3, Some(5)),
         Semantic::SoftwareInterrupt => Size::ExactBytes(2),
         Semantic::ProcessorHalt | Semantic::InterruptControl => Size::ExactBytes(1),
         Semantic::FloatResultPolicy(form) => crate::form_effects::float_result_policy::size(form),

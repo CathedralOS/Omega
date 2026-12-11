@@ -30,6 +30,7 @@ fn replace_pair(machine: &mut TerminalMachine, offset: usize, operation: u64, de
             operation_id(operation),
             OperationResult::Unit,
             O::StoreStructuralField {
+                streaming: false,
                 disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
                 destination: place(destination),
                 path: vec![],
@@ -162,6 +163,7 @@ fn a_copy_can_supply_a_shared_reference_to_the_original_package() {
     let mut program = original_and_copy();
     let op = &mut program.machines[0].blocks[0].operations[3];
     op.kind = O::StoreStructuralField {
+        streaming: false,
         disposition: terminal_psi::StructuralStoreDisposition::ReplaceDiscardable,
         destination: place(1),
         path: vec![],

@@ -1,5 +1,6 @@
 use simd/mask.omg as mask;
 use simd/simd.omg as simd;
+use {omega}/language/core/hardware/cache_memory.omg as hints;
 
 public machine load(source: @[u8; 16]) -> |simd|::Lanes<u8, 16> {
     |simd|::Lanes { values: $source }
@@ -7,6 +8,14 @@ public machine load(source: @[u8; 16]) -> |simd|::Lanes<u8, 16> {
 
 public machine store(destination: @mutable [u8; 16], value: @|simd|::Lanes<u8, 16>) {
     $destination = value.values;
+}
+
+// Store sixteen bytes with a non-temporal hint for write-once buffers.
+public machine store_stream(
+    destination: @mutable [u8; 16],
+    value: @|simd|::Lanes<u8, 16>
+) {
+    |hints|::store_stream_u8x16(destination, @value.values);
 }
 
 public machine wrapping_add(left: @|simd|::Lanes<u8, 16>, right: @|simd|::Lanes<u8, 16>) -> |simd|::Lanes<u8, 16> {

@@ -1930,6 +1930,60 @@ fn execute_observed(accepted: Box<crate::AcceptedClosure>, target: Option<&str>)
     );
 }
 
+const CACHE_MEMORY: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../../../../../../source/library/core/hardware/cache_memory.omg"
+));
+
+#[test]
+fn streaming_store_is_a_checked_replacement_and_writes_all_bytes_in_psi() {
+    let typed = crate::tests::build_purpose::frontier_with_core(
+        r#"
+use {omega}/language/core/hardware/cache_memory.omg as hints;
+
+machine main() crashes? Trap {
+    let input: [u8; 16] = [
+        255u8, 126u8, 13u8, 45u8, 221u8, 98u8, 155u8, 27u8,
+        31u8, 210u8, 57u8, 88u8, 67u8, 19u8, 10u8, 128u8
+    ];
+    mutable output: [u8; 16] = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
+    ];
+    |hints|::store_stream_u8x16(@mutable output, @input);
+    transition
+        output[0] == 255u8 && output[1] == 126u8 && output[2] == 13u8 && output[3] == 45u8 &&
+        output[4] == 221u8 && output[5] == 98u8 && output[6] == 155u8 && output[7] == 27u8 &&
+        output[8] == 31u8 && output[9] == 210u8 && output[10] == 57u8 && output[11] == 88u8 &&
+        output[12] == 67u8 && output[13] == 19u8 && output[14] == 10u8 && output[15] == 128u8
+    { true -> done(), false -> wrong() }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#,
+        "machine build_entry() {}",
+        source_provenance::DependencyScope::Product,
+        &[("hardware/cache_memory.omg", "hints", CACHE_MEMORY)],
+    );
+    let verdicts = judge_observed(&typed);
+    assert!(!verdicts.is_empty());
+    for verdict in verdicts {
+        let Ok(crate::RouteVerdict::Accepted(accepted)) = verdict else {
+            panic!("streaming store must pass the checker: {verdict:?}");
+        };
+        assert!(accepted.elaboration.module.operations().any(|operation| {
+            matches!(
+                operation.kind,
+                terminal_psi::OperationKind::StoreStructuralField {
+                    streaming: true,
+                    ..
+                }
+            )
+        }));
+        execute_observed(accepted, Some("linux_x86_64"));
+    }
+}
+
 const PACKED_INTEGER: &str = include_str!(concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../../../../../../source/library/core/hardware/assembly_packed_integer.omg"

@@ -463,6 +463,7 @@ define_abstract_operations! {
         package_storage_type: Option<semantic_vocabulary::StructuralTypeId>,
     },
     StoreStructuralField {
+        streaming: bool,
         disposition: terminal_psi::StructuralStoreDisposition,
         psi_operation: OperationId,
         destination: super::StructuralWindowRoot,

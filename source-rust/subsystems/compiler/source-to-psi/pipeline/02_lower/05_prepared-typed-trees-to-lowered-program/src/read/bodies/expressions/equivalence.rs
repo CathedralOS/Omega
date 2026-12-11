@@ -271,6 +271,7 @@ fn same_under_captures(
         | ExpressionKind::StorageLocation { .. }
             | ExpressionKind::CollectionMeasure { .. }
             | ExpressionKind::PackedInteger { .. }
+            | ExpressionKind::CpuHint { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
                 | ExpressionKind::ByteElement { .. }
                 | ExpressionKind::ByteWordLoad { .. }

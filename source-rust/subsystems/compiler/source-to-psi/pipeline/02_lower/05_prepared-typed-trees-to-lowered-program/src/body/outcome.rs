@@ -810,7 +810,10 @@ impl<'b> Walk<'b> {
                     expression.result,
                 ))
             }
-            ExpressionKind::PackedInteger {
+            ExpressionKind::CpuHint {
+                operands: elements, ..
+            }
+            | ExpressionKind::PackedInteger {
                 operands: elements, ..
             } => {
                 for element in elements {

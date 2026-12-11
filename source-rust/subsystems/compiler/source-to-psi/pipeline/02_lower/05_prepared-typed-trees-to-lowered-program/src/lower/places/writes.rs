@@ -153,6 +153,16 @@ impl<'a> Lowering<'a> {
         value: &Expression,
         source: SourceOrigin,
     ) -> Evaluation<()> {
+        self.store_with_streaming(destination, value, source, false)
+    }
+
+    pub(in crate::lower) fn store_with_streaming(
+        &mut self,
+        destination: &Expression,
+        value: &Expression,
+        source: SourceOrigin,
+        streaming: bool,
+    ) -> Evaluation<()> {
         // A byte of a view held directly by a binding keeps its descriptor
         // through any right-hand side, which can only lend the view. A view
         // held in a field can be replaced there by a call on the right-hand
@@ -294,6 +304,7 @@ impl<'a> Lowering<'a> {
                         }
                     }
                     None => OperationKind::StoreStructuralField {
+                        streaming,
                         disposition: StructuralStoreDisposition::ReplaceDiscardable,
                         destination: root,
                         path: storage,

@@ -764,7 +764,10 @@ fn spans(
         | ExpressionKind::Zero
         | ExpressionKind::Boolean(_)
         | ExpressionKind::Slot(_) => {}
-        ExpressionKind::PackedInteger {
+        ExpressionKind::CpuHint {
+            operands: elements, ..
+        }
+        | ExpressionKind::PackedInteger {
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {

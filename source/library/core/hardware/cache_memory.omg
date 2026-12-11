@@ -10,10 +10,14 @@ public machine store_stream_f32x8<'into, 'from>(
 )
     reaches none;
 
-public machine prefetch_read_t0<'from>(source: @'from[u8])
+public machine prefetch_read_t0<'from>(
+    source: @'from[u8]
+)
     reaches none;
 
-public machine prefetch_read_nta<'from>(source: @'from[u8])
+public machine prefetch_read_nta<'from>(
+    source: @'from[u8]
+)
     reaches none;
 
 public machine cpu_pause()

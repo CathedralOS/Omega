@@ -1108,7 +1108,10 @@ fn expression_homes<'b>(
         | ExpressionKind::IsCase {
             subject: operand, ..
         } => expression_homes(operand, slots, homes),
-        ExpressionKind::PackedInteger {
+        ExpressionKind::CpuHint {
+            operands: elements, ..
+        }
+        | ExpressionKind::PackedInteger {
             operands: elements, ..
         }
         | ExpressionKind::Array { elements } => {

@@ -658,6 +658,7 @@ fn diagnosing_a_second_move_requires_the_same_owned_field() {
             id(3),
             OperationResult::Unit,
             OperationKind::StoreStructuralField {
+                streaming: false,
                 disposition: StructuralStoreDisposition::Vacant,
                 destination: id(1),
                 path: Vec::new(),
@@ -912,6 +913,7 @@ fn a_direct_initialization_store_transfers_the_omitted_field_to_the_destination(
             id(ordinal),
             OperationResult::Unit,
             OperationKind::StoreStructuralField {
+                streaming: false,
                 disposition,
                 destination: id(1),
                 path: vec![],

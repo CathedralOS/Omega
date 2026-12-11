@@ -25,6 +25,7 @@ pub(crate) fn lower(
             field,
         } => lower_move(operation, machine, structural_types, *source, path, *field),
         OperationKind::StoreStructuralField {
+            streaming,
             disposition,
             destination,
             path,
@@ -37,6 +38,7 @@ pub(crate) fn lower(
             packages.stored_type(machine.id, operation.id),
             *destination,
             *disposition,
+            *streaming,
             path,
             *field,
             value,
@@ -141,6 +143,7 @@ fn lower_store(
     opened_value_type: Option<StructuralTypeId>,
     destination: PlaceId,
     disposition: terminal_psi::StructuralStoreDisposition,
+    streaming: bool,
     path: &[StructuralPathSegment],
     field: Option<StructuralFieldId>,
     value: &StructuralArgument,
@@ -226,6 +229,7 @@ fn lower_store(
         ));
     }
     Ok(AbstractOperation::StoreStructuralField {
+        streaming,
         disposition,
         psi_operation: operation.id,
         destination,

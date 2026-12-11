@@ -166,6 +166,33 @@ impl<'t> Program<'t> {
         self.pure_primitive_contract_with(id, machine, state, &[])
     }
 
+    pub(in crate::read) fn cache_memory_signature(
+        &mut self,
+        id: MachineId,
+        target: SymbolHandle,
+    ) -> Checked<Signature> {
+        use language_core::sealed_intrinsics::CompilerPrimitive;
+        if !matches!(
+            self.typed.compiler_primitive_schema(target).map_err(|_| {
+                foreign(id, "cache operation has no complete authenticated schema")
+            })?,
+            Some((CompilerPrimitive::CpuHint(_), _))
+        ) {
+            return Err(foreign(id, "cache operation has no exact catalog custody"));
+        }
+        self.served(id, target)?;
+        let (machine, state) = self.declaration(id, target)?;
+        let elision = std::mem::replace(
+            &mut self.elision,
+            crate::read::regions::Elision::Inputs(target),
+        );
+        let owner = std::mem::replace(&mut self.lifetime_owner, target);
+        let read = self.pure_primitive_contract(id, machine, state);
+        self.lifetime_owner = owner;
+        self.elision = elision;
+        read
+    }
+
     pub(in crate::read) fn packed_integer_signature(
         &mut self,
         id: MachineId,

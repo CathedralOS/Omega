@@ -826,6 +826,7 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
             &[],
         ),
         (RegisterOperation::ProcessorHalt, &[]),
+        (RegisterOperation::CpuPause, &[]),
         (RegisterOperation::SwapGsBase, &[]),
         (RegisterOperation::SoftwareInterrupt(0x30), &[]),
         (
@@ -869,6 +870,9 @@ fn exhaustive_families_encode_validate_and_reject_corruptions() {
         let key = Key { family, variant: 0 };
         let ops = views(p, names);
         let enc = encode_x86_64_selected_form(p, kind, key, &ops).unwrap();
+        if op == RegisterOperation::CpuPause {
+            assert_eq!(enc.bytes(), &[0xf3, 0x90]);
+        }
         assert_eq!(
             validate_x86_64_selected_form_encoding(p, kind, key, &ops, enc.bytes()).unwrap(),
             enc
@@ -3320,4 +3324,62 @@ fn wave_z2_simd_reg_ops_encode_validate_and_fit_max_bytes() {
             );
         }
     }
+}
+
+#[test]
+fn prefetch_encodes_both_localities_and_extended_base() {
+    let physical = phys();
+    let alternative = Key {
+        family: Family::PrefetchRead,
+        variant: 0,
+    };
+    for (streaming, base, expected) in [
+        (false, "rax", &[0x0f, 0x18, 0x08][..]),
+        (true, "r13", &[0x41, 0x0f, 0x18, 0x45, 0x00]),
+    ] {
+        let kind = Kind::RegisterAccess {
+            operation: RegisterOperation::PrefetchRead { streaming },
+        };
+        let operands = views(physical, &[base]);
+        let encoded = encode_x86_64_selected_form(physical, kind, alternative, &operands).unwrap();
+        assert_eq!(encoded.bytes(), expected);
+        validate_x86_64_selected_form_encoding(physical, kind, alternative, &operands, expected)
+            .unwrap();
+    }
+}
+
+#[test]
+fn streaming_copy_encodes_alignment_checks_and_both_non_temporal_stores() {
+    let physical = phys();
+    let kind = Kind::StreamingCopy;
+    let alternative = Key {
+        family: Family::StreamingCopy,
+        variant: 0,
+    };
+    let operands = views(physical, &["rax", "rcx", "rdx", "r8", "r9"]);
+    let encoded = encode_x86_64_selected_form(physical, kind, alternative, &operands).unwrap();
+    for bytes in [
+        &[0x40, 0xf6, 0xc1, 15][..],
+        &[0x40, 0xf6, 0xc1, 31],
+        &[0xc5, 0xf9, 0xe7, 0x01, 0x0f, 0xae, 0xf8],
+        &[0xc5, 0xfc, 0x2b, 0x01, 0x0f, 0xae, 0xf8],
+    ] {
+        assert!(
+            encoded
+                .bytes()
+                .windows(bytes.len())
+                .any(|window| window == bytes)
+        );
+    }
+    assert_eq!(
+        validate_x86_64_selected_form_encoding(
+            physical,
+            kind,
+            alternative,
+            &operands,
+            encoded.bytes()
+        )
+        .unwrap(),
+        encoded
+    );
 }

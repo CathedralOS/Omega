@@ -65,6 +65,8 @@ pub fn semantic(operation: Operation) -> Option<Semantic> {
         Operation::MemoryFence(kind) if kind.target() == RegisterTargetApplicability::X86_64 => {
             Semantic::MemoryFence
         }
+        Operation::CpuPause => Semantic::CpuPause,
+        Operation::PrefetchRead { .. } => Semantic::PrefetchRead,
         Operation::ProcessorHalt => Semantic::ProcessorHalt,
         Operation::SwapGsBase => Semantic::SwapGsBase,
         Operation::SoftwareInterrupt(_) => Semantic::SoftwareInterrupt,
@@ -114,6 +116,8 @@ pub fn operation(semantic: Semantic) -> Option<Operation> {
         Semantic::ModelSpecificWrite => Operation::ModelSpecificWrite,
         Semantic::TimeStampCounterRead => Operation::TimeStampCounterRead,
         Semantic::MemoryFence => Operation::MemoryFence(MemoryFenceKind::Full),
+        Semantic::CpuPause => Operation::CpuPause,
+        Semantic::PrefetchRead => Operation::PrefetchRead { streaming: false },
         Semantic::ProcessorHalt => Operation::ProcessorHalt,
         Semantic::SwapGsBase => Operation::SwapGsBase,
         Semantic::SoftwareInterrupt => Operation::SoftwareInterrupt(0),
@@ -169,8 +173,14 @@ pub fn scratch(operation: Operation) -> &'static [&'static str] {
 }
 
 pub fn effects(operation: Operation) -> MachineEncodedEffects {
+    if operation == Operation::CpuPause {
+        return MachineEncodedEffects::fallthrough_v1(Vec::new(), Vec::new());
+    }
     if matches!(operation, Operation::MemoryFence(_)) {
         return MachineEncodedEffects::catalog_fence_v1();
+    }
+    if matches!(operation, Operation::PrefetchRead { .. }) {
+        return MachineEncodedEffects::fallthrough_v1(vec![0], Vec::new());
     }
     let cached = super::cached_units();
     let mut encoded = MachineEncodedEffects {
@@ -309,6 +319,15 @@ pub fn declaration(
 ) -> MachineEffectDeclaration {
     if matches!(operation, Operation::MemoryFence(_)) {
         return super::memory_fence::declaration(constraint);
+    }
+    if operation == Operation::CpuPause {
+        return MachineEffectDeclaration::cpu_pause(constraint, 2);
+    }
+    if matches!(operation, Operation::PrefetchRead { .. }) {
+        return MachineEffectDeclaration::prefetch_read(
+            constraint,
+            crate::encoder_resolved(3, Some(5)),
+        );
     }
     MachineEffectDeclaration::single(
         semantic(operation).expect("x86 register operation"),

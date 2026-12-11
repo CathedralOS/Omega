@@ -88,7 +88,7 @@ impl TypedTrees {
             )
             .with_refusal_kind(TypingRefusalKind::SealedCompilerPrimitiveInvalid));
         }
-        if let CompilerPrimitive::CacheMemory(primitive) = operation
+        if let CompilerPrimitive::CpuHint(primitive) = operation
             && !cache_memory_header(self, machine, primitive)
         {
             return Err(Diagnostic::error(
@@ -903,18 +903,18 @@ fn byte_word_access_header(
 fn cache_memory_header(
     program: &TypedTrees,
     machine: &Machine,
-    primitive: language_core::sealed_intrinsics::CacheMemoryPrimitive,
+    primitive: language_core::sealed_intrinsics::CpuHintPrimitive,
 ) -> bool {
     use crate::source_state::types::{FixedArrayLength, TypeReferenceNode};
     use language_core::ReferenceAccess;
-    use language_core::sealed_intrinsics::CacheMemoryPrimitive::*;
-    use symbols::BuiltinTypeAtom::{F32, U8};
+    use language_core::sealed_intrinsics::CpuHintPrimitive::*;
+    use symbols::BuiltinTypeAtom;
 
     let (arity, atom, lanes) = match primitive {
-        StoreStreamU8x16 => (2, U8, Some(16)),
-        StoreStreamF32x8 => (2, F32, Some(8)),
-        PrefetchReadT0 | PrefetchReadNta => (1, U8, None),
-        CpuPause => (0, U8, None),
+        StoreStreamU8x16 => (2, BuiltinTypeAtom::U8, Some(16)),
+        StoreStreamF32x8 => (2, BuiltinTypeAtom::F32, Some(8)),
+        PrefetchReadT0 | PrefetchReadNta => (1, BuiltinTypeAtom::U8, None),
+        CpuPause => (0, BuiltinTypeAtom::U8, None),
     };
     let Some(entry) = pure_runtime_entry(program, machine, arity, 0) else {
         return false;

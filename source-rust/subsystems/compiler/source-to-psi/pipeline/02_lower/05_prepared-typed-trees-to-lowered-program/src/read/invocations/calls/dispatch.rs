@@ -1140,6 +1140,37 @@ impl<'t> Program<'t> {
                 semantic_vocabulary::PackedFloatUnaryOperation::StoreLeF64x2,
             ),
         };
+        let operands =
+            self.read_primitive_loans(id, slots, target, &signature, arguments, source)?;
+        Ok(Expression {
+            source,
+            call_context: None,
+            result: signature.result,
+            kind: ExpressionKind::PackedInteger {
+                operation,
+                operands,
+            },
+        })
+    }
+
+    pub(super) fn read_primitive_loans(
+        &mut self,
+        id: MachineId,
+        slots: &[Slot],
+        target: SymbolHandle,
+        signature: &crate::body::Signature,
+        arguments: &[ExpressionHandle],
+        source: SourceOrigin,
+    ) -> Checked<Vec<Expression>> {
+        if arguments.len() != signature.parameters.len()
+            || signature.borrowed.len() != signature.parameters.len()
+        {
+            return Err(crate::reject(
+                id,
+                source,
+                "primitive operand count mismatch",
+            ));
+        }
         let free = self.machine_lifetimes(target);
         let mut bound = crate::read::regions::Substitution::new();
         let mut operands = Vec::with_capacity(arguments.len());
@@ -1153,7 +1184,7 @@ impl<'t> Program<'t> {
                 return Err(crate::reject(
                     id,
                     argument_source(&lent),
-                    "packed operation operand must be a shared borrow",
+                    "primitive operand must borrow its declared storage",
                 ));
             };
             let actual = self.loan_regions(id, slots, place)?;
@@ -1173,21 +1204,13 @@ impl<'t> Program<'t> {
                     crate::read::rejections::Destination::Parameter,
                     Some(expected),
                     lent.result,
-                    "packed operation operand",
+                    "primitive operand",
                 ));
             }
             operands.push(lent);
         }
         self.check_lent_actuals(id, slots, &operands)?;
-        Ok(Expression {
-            source,
-            call_context: None,
-            result: signature.result,
-            kind: ExpressionKind::PackedInteger {
-                operation,
-                operands,
-            },
-        })
+        Ok(operands)
     }
 
     /// A lexical helper uses its enclosing declaration's exact static binders.

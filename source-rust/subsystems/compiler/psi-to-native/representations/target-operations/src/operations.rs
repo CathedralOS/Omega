@@ -301,6 +301,7 @@ pub enum TargetUnitOperation {
         indices: Vec<TargetStructuralRuntimeIndex>,
     },
     StoreStructuralField {
+        streaming: bool,
         psi_operation: OperationId,
         destination: operation_operands::structural_stores::StructuralWindowRoot,
         path: Vec<StructuralPathSegment>,

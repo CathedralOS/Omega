@@ -257,6 +257,7 @@ pub(crate) fn validate_store_structural_field(
         path,
         field,
         value,
+        ..
     } = &operation.kind
     else {
         unreachable!("dispatched validate_store_structural_field")

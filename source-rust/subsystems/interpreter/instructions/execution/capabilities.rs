@@ -590,6 +590,10 @@ fn check_reach(
                         None
                     }
                     OperationKind::RegisterAccess {
+                        event: terminal_psi::RegisterAccessEvent::CpuPause | terminal_psi::RegisterAccessEvent::PrefetchRead { .. },
+                        ..
+                    } => None,
+                    OperationKind::RegisterAccess {
                         event: terminal_psi::RegisterAccessEvent::MemoryFence { kind },
                         ..
                     } if installation

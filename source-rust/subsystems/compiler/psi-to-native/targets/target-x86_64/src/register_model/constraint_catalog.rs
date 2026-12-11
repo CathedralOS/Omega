@@ -489,6 +489,12 @@ pub fn x86_64_register_constraint_catalog(
             crate::X86_64_MEMORY_FENCE,
             Vec::new(),
         ),
+        instruction_row(RegisterConstraintId(0), crate::X86_64_CPU_PAUSE, Vec::new()),
+        instruction_row(
+            RegisterConstraintId(0),
+            crate::X86_64_PREFETCH_READ,
+            vec![allocatable(0, Access::Use, GPR64)],
+        ),
         flags_snapshot,
         flags_restore,
         global_descriptor_table,
@@ -1323,6 +1329,15 @@ pub fn x86_64_register_constraint_catalog(
     super::vector_calls::append_constraints(&mut constraints, model);
     packed_constraints::append_constraints(&mut constraints, model);
     packed_memory::append_constraints(&mut constraints, model);
+    let mut streaming_copy = condition_clobbering_row(
+        RegisterConstraintId(0),
+        crate::X86_64_STREAMING_COPY,
+        super::operand_lane(5, 3),
+    );
+    streaming_copy
+        .clobbers
+        .extend(view("ymm0").units.iter().copied());
+    constraints.push(streaming_copy);
     constraints.push(condition_clobbering_row(
         RegisterConstraintId(0),
         X86_64_COPY_BYTES,

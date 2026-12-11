@@ -107,6 +107,8 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             time_stamp_counter_read: None,
             software_interrupt: None,
             interrupt_control: None,
+            prefetch_read: Some(crate::AARCH64_PREFETCH_READ),
+            cpu_pause: Some(crate::AARCH64_CPU_PAUSE),
             memory_fence: Some(crate::AARCH64_MEMORY_FENCE),
             atomic_fence: Some(crate::AARCH64_ATOMIC_FENCE),
             access_read: Some(crate::AARCH64_ACCESSOR_READ),
@@ -513,6 +515,7 @@ fn build_aarch64_selected_constraint_keys(target: NativeTarget) -> Option<Select
             packed_interleave4_u8x8_regs_to_mem: Some(
                 crate::AARCH64_PACKED_INTERLEAVE4_U8X8_REGS_TO_MEM,
             ),
+            streaming_copy: Some(crate::AARCH64_STREAMING_COPY),
             copy_bytes: Some(crate::AARCH64_COPY_BYTES),
             zero_bytes: Some(crate::AARCH64_ZERO_BYTES),
             scan_byte_sequence: Some(crate::AARCH64_SCAN_BYTE_SEQUENCE),

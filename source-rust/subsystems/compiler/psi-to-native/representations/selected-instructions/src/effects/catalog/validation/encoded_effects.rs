@@ -604,16 +604,18 @@ pub(super) fn validate_encoded_effects(
             return Err(());
         }
     }
-    if declaration.semantic == MachineSemanticKind::CopyBytes
-        && (declaration.memory != crate::MachineMemoryEffect::CopyBytesV1
-            || !matches!(
-                encoded.memory,
-                MachineEncodedMemoryEffect::CopyBytesV1 { .. }
-            )
-            || declaration.call != crate::MachineCallEffect::NoneV1
-            || !constraint.implicit_uses.is_empty()
-            || !constraint.implicit_defs.is_empty()
-            || constraint.clobbers.is_empty())
+    if matches!(
+        declaration.semantic,
+        MachineSemanticKind::CopyBytes | MachineSemanticKind::StreamingCopy
+    ) && (declaration.memory != crate::MachineMemoryEffect::CopyBytesV1
+        || !matches!(
+            encoded.memory,
+            MachineEncodedMemoryEffect::CopyBytesV1 { .. }
+        )
+        || declaration.call != crate::MachineCallEffect::NoneV1
+        || !constraint.implicit_uses.is_empty()
+        || !constraint.implicit_defs.is_empty()
+        || constraint.clobbers.is_empty())
     {
         return Err(());
     }

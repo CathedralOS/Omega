@@ -386,6 +386,10 @@ pub enum ExpressionKind {
     },
     /// Writes an unaligned little-endian 32-bit or 64-bit unsigned integer to a
     /// mutable byte view at `index`, requiring `embed(index) + (bits / 8) <= embed(length)`.
+    CpuHint {
+        primitive: language_core::sealed_intrinsics::CpuHintPrimitive,
+        operands: Vec<Expression>,
+    },
     ByteWordStore {
         base: Box<Expression>,
         index: Box<Expression>,

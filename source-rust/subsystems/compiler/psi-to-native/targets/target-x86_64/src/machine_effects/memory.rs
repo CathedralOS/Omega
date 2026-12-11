@@ -159,6 +159,7 @@ macro_rules! declared_semantics {
             | Semantic::PackedLoad128Indexed
             | Semantic::PackedStore128Indexed
             | Semantic::CopyBytes
+            | Semantic::StreamingCopy
             | Semantic::ZeroBytes
             | Semantic::LoadEncodedScalar
             | Semantic::StoreEncodedScalar
@@ -790,7 +791,7 @@ pub(super) fn declaration(
             },
             crate::encoder_resolved(25, Some(33)),
         ),
-        Semantic::CopyBytes => (
+        Semantic::CopyBytes | Semantic::StreamingCopy => (
             MachineMemoryEffect::CopyBytesV1,
             MachineTrapBehavior::MayArchitecturalFaultV1,
             vec![0, 1, 2],
@@ -800,7 +801,11 @@ pub(super) fn declaration(
                 destination_pointer_operand: 1,
                 count_operand: 2,
             },
-            Size::ExactBytes(60),
+            if semantic == Semantic::StreamingCopy {
+                crate::encoder_resolved(120, Some(160))
+            } else {
+                Size::ExactBytes(60)
+            },
         ),
         Semantic::ZeroBytes => (
             MachineMemoryEffect::ZeroBytesV1,

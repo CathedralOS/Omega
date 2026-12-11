@@ -692,7 +692,7 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::None,
             },
-            Self::CopyBytes | Self::ZeroBytes => InstructionEffect {
+            Self::CopyBytes | Self::StreamingCopy | Self::ZeroBytes => InstructionEffect {
                 memory: MemoryEffect::Write,
                 may_trap: false,
                 touches_flags: true,
@@ -701,7 +701,7 @@ impl SelectedInstructionKind {
                 licm_hoistable: false,
                 if_convert_pure: false,
                 pure_flag_setter: false,
-                call_or_barrier: false,
+                call_or_barrier: matches!(self, Self::StreamingCopy),
                 control_flow: false,
                 rematerialization: RematerializationClass::None,
             },
@@ -1449,6 +1449,7 @@ impl SelectedInstructionKind {
             | Self::PackedInterleave4U8x16RegsToMem
             | Self::PackedInterleave4U8x8RegsToMem
             | Self::CopyBytes
+            | Self::StreamingCopy
             | Self::ZeroBytes
             | Self::LoadEncodedScalar
             | Self::StoreEncodedScalar

@@ -327,7 +327,9 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
             crate::MachineMemoryEffect::PackedVectorStoreBytesV1
         }
-        MachineSemanticKind::CopyBytes => crate::MachineMemoryEffect::CopyBytesV1,
+        MachineSemanticKind::CopyBytes | MachineSemanticKind::StreamingCopy => {
+            crate::MachineMemoryEffect::CopyBytesV1
+        }
         MachineSemanticKind::ZeroBytes => crate::MachineMemoryEffect::ZeroBytesV1,
         MachineSemanticKind::ScanByteSequence => crate::MachineMemoryEffect::ScanByteSequenceV1,
         MachineSemanticKind::LoadEncodedScalar => crate::MachineMemoryEffect::ReadEncodedScalarV1,
@@ -577,6 +579,7 @@ pub(super) fn validate_declaration_header(
         | MachineSemanticKind::PackedInterleave4U8x16RegsToMem
         | MachineSemanticKind::PackedInterleave4U8x8RegsToMem
         | MachineSemanticKind::CopyBytes
+        | MachineSemanticKind::StreamingCopy
         | MachineSemanticKind::ZeroBytes
         | MachineSemanticKind::ScanByteSequence
         | MachineSemanticKind::LoadEncodedScalar

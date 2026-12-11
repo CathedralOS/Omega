@@ -921,6 +921,7 @@ impl PlaceAliasingFacts {
                 'walk: loop {
                     for later in &source.blocks[cur_block].instructions[start_idx..] {
                         if let Kind::StoreStructuralField {
+                            streaming,
                             destination,
                             path,
                             field,
@@ -942,7 +943,8 @@ impl PlaceAliasingFacts {
                                 && *value != dest;
                             if is_full_overwrite {
                                 found_full_overwrite = true;
-                                if deferred_eligible
+                                if !streaming
+                                    && deferred_eligible
                                     && store_shape.alignment >= dest_shape.alignment
                                     && mutated.binary_search(value).is_err()
                                 {

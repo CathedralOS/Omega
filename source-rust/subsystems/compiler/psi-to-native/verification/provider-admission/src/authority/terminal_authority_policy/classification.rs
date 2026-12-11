@@ -306,6 +306,9 @@ fn classify_builtin_function(function: BuiltinFunction) -> TerminalAuthorityDisp
         | BuiltinFunction::AsmSendEvent
         | BuiltinFunction::AsmSendEventLocal
         | BuiltinFunction::AsmSnapshotFlags
+        | BuiltinFunction::CpuPause
+        | BuiltinFunction::PrefetchReadT0
+        | BuiltinFunction::PrefetchReadNta
         | BuiltinFunction::AsmReadTsc
         | BuiltinFunction::AsmFxSave64
         | BuiltinFunction::AsmFxRstor64

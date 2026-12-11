@@ -387,6 +387,12 @@ impl<'artifact> TerminalExecution<'artifact> {
                                     | OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::PortWrite { .. }, .. } => {
                                         self.execute_port_write(operation, handler)?
                                     }
+                                    OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::CpuPause | terminal_psi::RegisterAccessEvent::PrefetchRead { .. }, .. } => {
+                                        if operation.result != terminal_psi::OperationResult::Unit {
+                                            return Err(malformed());
+                                        }
+                                        OperationFlow::Advance
+                                    }
                                     OperationKind::RegisterAccess { event: terminal_psi::RegisterAccessEvent::MemoryFence { kind }, .. } => {
                                         if !matches!(operation.result, terminal_psi::OperationResult::Unit) { return Err(malformed()); }
                                         if self.memory_ordering.is_none_or(|model| !model.supports(kind)) {

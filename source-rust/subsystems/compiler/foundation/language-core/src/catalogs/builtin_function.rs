@@ -229,11 +229,14 @@ pub enum BuiltinFunction {
     AsmPortOut32,
     /// `asm { rdtsc dst }`: reads the unprivileged 64-bit x86-64 timestamp counter.
     AsmReadTsc,
+    CpuPause,
+    PrefetchReadT0,
+    PrefetchReadNta,
 }
 
 macro_rules! define_builtin_roster {
     ($(($index:literal, $variant:ident, $spelling:literal)),+ $(,)?) => {
-        pub const COUNT: usize = 123;
+        pub const COUNT: usize = 126;
 
         /*
             The closed inventory in slot order: every compiler-installed builtin
@@ -418,6 +421,9 @@ impl BuiltinFunction {
         (120, AsmPortIn32, "asm#port_in32"),
         (121, AsmPortOut32, "asm#port_out32"),
         (122, AsmReadTsc, "asm#rdtsc"),
+        (123, CpuPause, "cpu#pause"),
+        (124, PrefetchReadT0, "cpu#prefetch_read_t0"),
+        (125, PrefetchReadNta, "cpu#prefetch_read_nta"),
     }
 
     /// Each source form checks its operands at the operation that owns it.

@@ -124,12 +124,12 @@ pub enum CompilerPrimitive {
     NativeBorrow(NativeBorrow),
     ScalarBit(ScalarBitPrimitive),
     ByteWordAccess(ByteWordAccessPrimitive),
-    CacheMemory(CacheMemoryPrimitive),
+    CpuHint(CpuHintPrimitive),
 }
 
 /// Portable cache and spin hints with checked memory operands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum CacheMemoryPrimitive {
+pub enum CpuHintPrimitive {
     StoreStreamU8x16,
     StoreStreamF32x8,
     PrefetchReadT0,
@@ -533,41 +533,39 @@ const ROWS: &[SealedIntrinsicRow] = &[
         "hardware/cache_memory.omg",
         "store_stream_u8x16",
         BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
-            CacheMemoryPrimitive::StoreStreamU8x16,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(
+            CpuHintPrimitive::StoreStreamU8x16,
         )),
     ),
     row(
         "hardware/cache_memory.omg",
         "store_stream_f32x8",
         BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
-            CacheMemoryPrimitive::StoreStreamF32x8,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(
+            CpuHintPrimitive::StoreStreamF32x8,
         )),
     ),
     row(
         "hardware/cache_memory.omg",
         "prefetch_read_t0",
         BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
-            CacheMemoryPrimitive::PrefetchReadT0,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(
+            CpuHintPrimitive::PrefetchReadT0,
         )),
     ),
     row(
         "hardware/cache_memory.omg",
         "prefetch_read_nta",
         BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
-            CacheMemoryPrimitive::PrefetchReadNta,
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(
+            CpuHintPrimitive::PrefetchReadNta,
         )),
     ),
     row(
         "hardware/cache_memory.omg",
         "cpu_pause",
         BundledFile::CoreCacheMemory,
-        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CacheMemory(
-            CacheMemoryPrimitive::CpuPause,
-        )),
+        SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::CpuHint(CpuHintPrimitive::CpuPause)),
     ),
     row(
         "numeric/integer.omg",

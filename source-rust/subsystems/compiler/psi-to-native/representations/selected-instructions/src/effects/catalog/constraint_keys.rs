@@ -233,6 +233,8 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::TimeStampCounterRead => return self.rows.time_stamp_counter_read,
             MachineSemanticKind::SoftwareInterrupt => return self.rows.software_interrupt,
             MachineSemanticKind::InterruptControl => return self.rows.interrupt_control,
+            MachineSemanticKind::PrefetchRead => return self.rows.prefetch_read,
+            MachineSemanticKind::CpuPause => return self.rows.cpu_pause,
             MachineSemanticKind::MemoryFence => return self.rows.memory_fence,
             MachineSemanticKind::AtomicFence => return self.rows.atomic_fence,
             MachineSemanticKind::AtomicAccess(form) => {
@@ -964,6 +966,7 @@ impl SelectedConstraintKeys {
             MachineSemanticKind::PackedInterleave4U8x8RegsToMem => {
                 return self.rows.packed_interleave4_u8x8_regs_to_mem;
             }
+            MachineSemanticKind::StreamingCopy => return self.rows.streaming_copy,
             MachineSemanticKind::CopyBytes => return self.rows.copy_bytes,
             MachineSemanticKind::ZeroBytes => return self.rows.zero_bytes,
             MachineSemanticKind::ScanByteSequence => return self.rows.scan_byte_sequence,

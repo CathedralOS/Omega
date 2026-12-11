@@ -49,6 +49,7 @@ pub(in crate::read) fn walk<'a, E>(
             | ExpressionKind::StorageLocation { .. }
             | ExpressionKind::CollectionMeasure { .. }
             | ExpressionKind::PackedInteger { .. }
+            | ExpressionKind::CpuHint { .. }
             | ExpressionKind::ByteSequencePredicate { .. }
             | ExpressionKind::CollectionView { .. }
             | ExpressionKind::CollectionFixedArray { .. }

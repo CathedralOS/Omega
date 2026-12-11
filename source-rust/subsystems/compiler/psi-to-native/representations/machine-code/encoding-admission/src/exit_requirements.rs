@@ -912,7 +912,7 @@ fn validate_non_return_effects(
                 && effects.trap == MachineEncodedTrapBehavior::MayArchitecturalFaultV1
         }
         (
-            SelectedInstructionKind::CopyBytes,
+            SelectedInstructionKind::CopyBytes | SelectedInstructionKind::StreamingCopy,
             MachineEncodedMemoryEffect::CopyBytesV1 {
                 source_pointer_operand: 0,
                 destination_pointer_operand: 1,
@@ -1883,6 +1883,7 @@ fn validate_non_return_effects(
         (_, MachineEncodedMemoryEffect::NoneV1, _) => !matches!(
             kind,
             SelectedInstructionKind::CopyBytes
+                | SelectedInstructionKind::StreamingCopy
                 | SelectedInstructionKind::ZeroBytes
                 | SelectedInstructionKind::ScanByteSequence { .. }
                 | SelectedInstructionKind::LoadEncodedScalar

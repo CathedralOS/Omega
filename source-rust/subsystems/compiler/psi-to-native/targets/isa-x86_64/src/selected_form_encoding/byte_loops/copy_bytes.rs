@@ -91,20 +91,106 @@ fn request(
     alternative: MachineAlternativeKey,
     operands: &[RegisterViewId],
     displacement: u32,
+    family: Family,
 ) -> Result<[u8; 5], Error> {
-    let regs = byte_loop_registers::<5>(physical, alternative, Family::CopyBytes, operands, 3)?;
+    let regs = byte_loop_registers::<5>(physical, alternative, family, operands, 3)?;
     if displacement != 0 {
         return Err(Error::EncodedFormMismatch);
     }
     Ok(regs)
 }
 
+fn encode_streaming_bytes(regs: [u8; 5]) -> Result<Vec<u8>, Error> {
+    use crate::selected_form_encoding::emit::{
+        append_jcc_rel32, append_jmp_rel32, assemble_labeled_stream,
+    };
+    use crate::x86_64_encoding::packed_integer::Instruction as Vex;
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Label {
+        Check32,
+        Fallback,
+        End,
+    }
+    #[derive(Clone, Copy)]
+    enum Step<'a> {
+        Bytes(&'a [u8]),
+        JumpIfNotEqual(Label),
+        Jump(Label),
+    }
+    let [src, dst, count, _, _] = regs;
+    let cmp_count = |value| [rex64(0, 0, count), 0x83, modrm(3, 7, count), value];
+    let test_alignment = |mask| [rex(false, 0, 0, dst), 0xf6, modrm(3, 0, dst), mask];
+    let mut short = Vec::new();
+    for instruction in [
+        Vex::VmovdquLoad {
+            destination_xmm: 0,
+            base: src,
+            disp: 0,
+        },
+        Vex::VmovntdqStore {
+            base: dst,
+            disp: 0,
+            source_xmm: 0,
+        },
+    ] {
+        instruction
+            .encode(&mut short)
+            .ok_or(Error::EncodedFormMismatch)?;
+    }
+    let mut wide = Vec::new();
+    for instruction in [
+        Vex::VmovupsYmmLoad {
+            destination_ymm: 0,
+            base: src,
+            disp: 0,
+        },
+        Vex::VmovntpsYmmStore {
+            base: dst,
+            disp: 0,
+            source_ymm: 0,
+        },
+    ] {
+        instruction
+            .encode(&mut wide)
+            .ok_or(Error::EncodedFormMismatch)?;
+    }
+    // Complete the non-temporal stores before returning to ordinary program memory effects.
+    let fence = [0x0f, 0xae, 0xf8];
+    short.extend(fence);
+    wide.extend(fence);
+    assemble_labeled_stream(
+        &[
+            (None, Step::Bytes(&cmp_count(16))),
+            (None, Step::JumpIfNotEqual(Label::Check32)),
+            (None, Step::Bytes(&test_alignment(15))),
+            (None, Step::JumpIfNotEqual(Label::Fallback)),
+            (None, Step::Bytes(&short)),
+            (None, Step::Jump(Label::End)),
+            (Some(Label::Check32), Step::Bytes(&cmp_count(32))),
+            (None, Step::JumpIfNotEqual(Label::Fallback)),
+            (None, Step::Bytes(&test_alignment(31))),
+            (None, Step::JumpIfNotEqual(Label::Fallback)),
+            (None, Step::Bytes(&wide)),
+            (None, Step::Jump(Label::End)),
+            (Some(Label::Fallback), Step::Bytes(&encode_bytes(regs))),
+            (Some(Label::End), Step::Bytes(&[])),
+        ],
+        |bytes, step, patches| match step {
+            Step::Bytes(part) => bytes.extend_from_slice(part),
+            Step::JumpIfNotEqual(target) => append_jcc_rel32(bytes, 0x85, target, patches),
+            Step::Jump(target) => append_jmp_rel32(bytes, target, patches),
+        },
+    )
+}
+
 fn finish(
     physical: &ValidatedPhysicalRegisterModel,
     operands: &[RegisterViewId],
     bytes: &[u8],
+    streaming: bool,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    canonical_effects_encoding(
+    let mut encoded = canonical_effects_encoding(
         physical,
         operands,
         bytes,
@@ -114,7 +200,19 @@ fn finish(
             destination_pointer_operand: 1,
             count_operand: 2,
         },
-    )
+    )?;
+    if streaming {
+        let view = physical
+            .model()
+            .view_named("ymm0")
+            .ok_or(Error::NonCanonicalPhysicalModel)?;
+        encoded
+            .footprint
+            .encoded
+            .implicit_unit_clobbers
+            .extend(&view.units);
+    }
+    Ok(encoded)
 }
 
 pub(in super::super) fn encode(
@@ -123,8 +221,16 @@ pub(in super::super) fn encode(
     operands: &[RegisterViewId],
     displacement: u32,
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let regs = request(physical, alternative, operands, displacement)?;
-    finish(physical, operands, &encode_bytes(regs))
+    let family = alternative.family;
+    if !matches!(family, Family::CopyBytes | Family::StreamingCopy) {
+        return Err(Error::AlternativeMismatch);
+    }
+    let regs = request(physical, alternative, operands, displacement, family)?;
+    if family == Family::StreamingCopy {
+        finish(physical, operands, &encode_streaming_bytes(regs)?, true)
+    } else {
+        finish(physical, operands, &encode_bytes(regs), false)
+    }
 }
 
 pub(in super::super) fn validate(
@@ -134,7 +240,7 @@ pub(in super::super) fn validate(
     displacement: u32,
     bytes: &[u8],
 ) -> Result<ValidatedX86_64SelectedFormEncoding, Error> {
-    let regs = request(physical, alternative, operands, displacement)?;
-    check_canonical(&encode_bytes(regs), bytes)?;
-    finish(physical, operands, bytes)
+    let expected = encode(physical, alternative, operands, displacement)?;
+    check_canonical(expected.bytes(), bytes)?;
+    Ok(expected)
 }

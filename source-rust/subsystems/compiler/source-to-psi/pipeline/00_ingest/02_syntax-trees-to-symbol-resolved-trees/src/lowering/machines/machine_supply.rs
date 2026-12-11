@@ -48,7 +48,7 @@ pub(crate) fn require_catalog_signature(
             | CompilerPrimitive::RunPartition(_)
             | CompilerPrimitive::RunSlice(_)
             | CompilerPrimitive::ByteRun(_)
-            | CompilerPrimitive::CacheMemory(_)
+            | CompilerPrimitive::CpuHint(_)
             | CompilerPrimitive::ZeroedRun),
         )) => Some(CatalogFamily::Typed(operation)),
         Some(SealedIntrinsic::CompilerPrimitive(CompilerPrimitive::NativeBorrow(operation))) => {
