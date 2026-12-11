@@ -1,0 +1,8 @@
+use provider_identity_and_defaults_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_provider_identity_and_defaults" };
+    _ = builder.tests.group::<|provider_identity_and_defaults_test|::BuildProviderIdentityAndDefaultsTests::run>();
+}

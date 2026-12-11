@@ -6,11 +6,23 @@ use retained_product_selections::{
 };
 use semantic_vocabulary::source_selections::{CompositionMode, ProductTarget};
 use source_admission::{RetainedDeclaration, SourceFile, SourceOrigin, SourceResolutionStratum};
+use source_declarations::declaration_selection::product_operands::ProductExpressionKind;
 use source_provenance::DependencyScope;
 use source_text::SourceId;
+use std::sync::Arc;
 use symbols::SymbolKind;
 
 const UNQUALIFIED_TARGET: u64 = u64::MAX;
+
+fn same_source_ignoring_id(existing: &SourceFile, candidate: &SourceFile) -> bool {
+    existing.origin == candidate.origin
+        && existing.resolution_stratum == candidate.resolution_stratum
+        && existing.dependency_scope == candidate.dependency_scope
+        && existing.package_identity == candidate.package_identity
+        && existing.path == candidate.path
+        && existing.package_root == candidate.package_root
+        && (Arc::ptr_eq(&existing.source, &candidate.source) || existing.source == candidate.source)
+}
 
 struct SelectionSources {
     sources: Vec<SourceFile>,
@@ -41,28 +53,71 @@ impl SelectionSources {
     }
 
     fn intern_application(&mut self, application: &RetainedProductApplication) {
-        let mut graph = application.graph.clone();
-        graph.remap_source_spans(|span| {
+        let mut seen_source_ids: Vec<SourceId> = Vec::new();
+        let mut visit_span = |span: source_text::SourceSpan| {
+            if seen_source_ids.contains(&span.source_id) {
+                return;
+            }
+            seen_source_ids.push(span.source_id);
             let source = application
                 .sources
                 .get(span.source_id)
                 .expect("captured application source coordinates belong to their retained map");
-            source_text::SourceSpan::new(self.intern_source(source), span.span)
-        });
+            self.intern_source(source);
+        };
+        let graph = &application.graph;
+        for (_, name) in graph.names.iter() {
+            visit_span(name.source_span);
+            if let Some(declaration) = name.declaration {
+                visit_span(declaration);
+            }
+        }
+        for (_, operand) in graph.operands.iter() {
+            if let Some(declaration) = operand.declaration {
+                visit_span(declaration);
+            }
+        }
+        for (_, expression) in graph.expressions.iter() {
+            visit_span(expression.source_span);
+            if let ProductExpressionKind::Membership {
+                declaration,
+                case_type,
+                case,
+                ..
+            } = &expression.kind
+            {
+                if let Some(span) = *declaration {
+                    visit_span(span);
+                }
+                if let Some(span) = *case_type {
+                    visit_span(span);
+                }
+                if let Some(span) = *case {
+                    visit_span(span);
+                }
+            }
+        }
+        for (_, selection) in graph.selections.iter() {
+            visit_span(selection.source_span);
+        }
+        for (_, arm) in graph.match_arms.iter() {
+            visit_span(arm.source_span);
+        }
     }
 
     fn intern_source(&mut self, source: &SourceFile) -> SourceId {
-        let mut source = source.clone();
-        source.source_id = SourceId(0);
-        let index = match self.sources.iter().position(|existing| *existing == source) {
-            Some(index) => index,
-            None => {
-                let index = self.sources.len();
-                self.sources.push(source);
-                index
-            }
-        };
-        SourceId(index)
+        if let Some(slot) = self
+            .sources
+            .iter()
+            .position(|existing| same_source_ignoring_id(existing, source))
+        {
+            return SourceId(slot);
+        }
+        let slot = self.sources.len();
+        let mut normalized = source.clone();
+        normalized.source_id = SourceId(0);
+        self.sources.push(normalized);
+        SourceId(slot)
     }
 
     fn application(&self, application: Option<&RetainedProductApplication>, output: &mut Vec<u8>) {
@@ -72,20 +127,29 @@ impl SelectionSources {
         };
         output.push(1);
         push_framed(output, application.identity.as_bytes());
+        let mut remapped_ids: Vec<(SourceId, SourceId)> = Vec::new();
         let mut graph = application.graph.clone();
         graph.remap_source_spans(|span| {
-            let mut source = application
-                .sources
-                .get(span.source_id)
-                .expect("captured application retains its source coordinates")
-                .clone();
-            source.source_id = SourceId(0);
-            let index = self
-                .sources
+            let mapped_source_id = if let Some(&(_, mapped)) = remapped_ids
                 .iter()
-                .position(|existing| *existing == source)
-                .expect("selection source pool contains every closed application coordinate");
-            source_text::SourceSpan::new(SourceId(index), span.span)
+                .find(|&&(original, _)| original == span.source_id)
+            {
+                mapped
+            } else {
+                let source = application
+                    .sources
+                    .get(span.source_id)
+                    .expect("captured application retains its source coordinates");
+                let slot = self
+                    .sources
+                    .iter()
+                    .position(|existing| same_source_ignoring_id(existing, source))
+                    .expect("selection source pool contains every closed application coordinate");
+                let mapped = SourceId(slot);
+                remapped_ids.push((span.source_id, mapped));
+                mapped
+            };
+            source_text::SourceSpan::new(mapped_source_id, span.span)
         });
         let limits = record_storage::RecordLimits {
             bytes: usize::MAX,
@@ -102,7 +166,7 @@ impl SelectionSources {
         let source_position = self
             .sources
             .iter()
-            .position(|source| source == anchor.source())
+            .position(|source| same_source_ignoring_id(source, anchor.source()))
             .expect("selection source pool contains every retained anchor");
         integer(output, source_position as u64);
         integer(output, anchor.span().start as u64);
@@ -195,7 +259,7 @@ pub(super) fn retained_declarations_digest(anchors: &[&RetainedDeclaration]) -> 
     let mut digest =
         crate::digest_encoder::DomainDigestEncoder::new(b"omega-retained-declarations-v1\0");
     digest_sources(&pool.sources, &mut digest);
-    let mut rows = Vec::new();
+    let mut rows = Vec::with_capacity(8 + anchors.len() * 25);
     integer(&mut rows, anchors.len() as u64);
     for anchor in anchors {
         pool.anchor(anchor, &mut rows);
@@ -213,12 +277,16 @@ enum ChoiceEncoding {
 
 impl ChoiceEncoding {
     fn for_rows(rows: &[RetainedProviderSelection]) -> Self {
-        if rows.iter().any(|row| !row.record_constants.is_empty()) {
-            Self::RecordConstants
-        } else if rows
-            .iter()
-            .any(|row| matches!(row.subject, RetainedProviderSubject::OperatorFamily(_)))
-        {
+        let mut has_operator_family = false;
+        for row in rows {
+            if !row.record_constants.is_empty() {
+                return Self::RecordConstants;
+            }
+            if matches!(row.subject, RetainedProviderSubject::OperatorFamily(_)) {
+                has_operator_family = true;
+            }
+        }
+        if has_operator_family {
             Self::OperatorFamilies
         } else {
             Self::Declarations
@@ -228,13 +296,14 @@ impl ChoiceEncoding {
 
 fn digest_sources(sources: &[SourceFile], digest: &mut crate::digest_encoder::DomainDigestEncoder) {
     digest.u64(sources.len() as u64);
+    let mut owner = Vec::with_capacity(36);
     for source in sources {
         let relative = source
             .path
             .strip_prefix(&source.package_root)
             .unwrap_or(&source.path);
         digest.bytes(relative.as_os_str().as_encoded_bytes());
-        let mut owner = Vec::new();
+        owner.clear();
         source_owner(source, &mut owner);
         digest.bytes(&owner);
         digest.raw(&crate::digest_encoder::content_identity(
@@ -440,6 +509,83 @@ mod tests {
         assert_ne!(
             package_provider_selections_digest(&original, observation),
             package_provider_selections_digest(&[single.clone(), family(changed)], observation)
+        );
+    }
+
+    #[test]
+    fn product_applications_digest_normalizes_local_source_ids_across_repeated_spans() {
+        use source_declarations::declaration_selection::product_operands::{
+            ProductOperandName, ProductStaticOperand, ProductStaticOperandGraph,
+        };
+        use source_symbol_table::source_inputs::SourceMap;
+        use source_text::SourceSpan;
+
+        let make_application = |prepend_unused: bool, source_text: &str| {
+            let source_id = SourceId(usize::from(prepend_unused));
+            let file = SourceFile {
+                source_id,
+                package_root: PathBuf::from("root"),
+                path: PathBuf::from("root/source.omg"),
+                package_identity: None,
+                dependency_scope: DependencyScope::Product,
+                origin: SourceOrigin::User,
+                resolution_stratum: SourceResolutionStratum::Base,
+                source: Arc::from(source_text),
+            };
+            let mut files = Vec::new();
+            if prepend_unused {
+                files.push(SourceFile {
+                    source_id: SourceId(0),
+                    package_root: PathBuf::from("root"),
+                    path: PathBuf::from("root/unused.omg"),
+                    package_identity: None,
+                    dependency_scope: DependencyScope::Product,
+                    origin: SourceOrigin::User,
+                    resolution_stratum: SourceResolutionStratum::Base,
+                    source: Arc::from("unused"),
+                });
+            }
+            files.push(file);
+            let span_a = SourceSpan::new(source_id, Span::new(0, 4));
+            let span_b = SourceSpan::new(source_id, Span::new(5, 9));
+            let mut graph = ProductStaticOperandGraph::default();
+            let path = graph.names.insert_many([
+                ProductOperandName {
+                    text: "demo".into(),
+                    source_span: span_a,
+                    declaration: Some(span_b),
+                    ..Default::default()
+                },
+                ProductOperandName {
+                    text: "item".into(),
+                    source_span: span_b,
+                    declaration: Some(span_a),
+                    ..Default::default()
+                },
+            ]);
+            graph.root = graph.operands.insert(ProductStaticOperand {
+                path,
+                declaration: Some(span_a),
+                ..Default::default()
+            });
+            RetainedProductApplication {
+                graph,
+                sources: Arc::new(SourceMap::from_files(files)),
+                identity: "demo::item".into(),
+            }
+        };
+
+        let first = make_application(false, "demo item");
+        let reindexed = make_application(true, "demo item");
+        let modified = make_application(false, "demo other");
+
+        assert_eq!(
+            product_applications_digest(&[Some(&first)]),
+            product_applications_digest(&[Some(&reindexed)])
+        );
+        assert_ne!(
+            product_applications_digest(&[Some(&first)]),
+            product_applications_digest(&[Some(&modified)])
         );
     }
 }

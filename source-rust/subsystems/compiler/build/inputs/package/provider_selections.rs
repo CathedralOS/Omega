@@ -48,17 +48,7 @@ impl PackageCompilationInputs {
         &self,
         loaded_sources: Option<&SourceMap>,
     ) -> Result<Vec<PathBuf>, Vec<Diagnostic>> {
-        let selected_index = loaded_sources.map(|sources| {
-            let mut packages = HashSet::new();
-            let mut paths = HashSet::new();
-            for file in sources.selected_files() {
-                if let Some(identity) = file.package_identity {
-                    packages.insert(identity);
-                }
-                paths.insert(file.path.as_path());
-            }
-            (packages, paths)
-        });
+        let mut selected_index = None;
         let mut verified_sources = VerifiedSourceTable::default();
         let mut paths = Vec::new();
         let mut needed = Vec::new();
@@ -67,7 +57,23 @@ impl PackageCompilationInputs {
                 continue;
             }
             self.admit_provider_activation(bundle)?;
-            let package_sliced = selected_index
+            if bundle.native_declarations().is_empty() && bundle.provider_selections().is_empty() {
+                continue;
+            }
+            let selected = selected_index.get_or_insert_with(|| {
+                loaded_sources.map(|sources| {
+                    let mut packages = HashSet::new();
+                    let mut selected_paths = HashSet::new();
+                    for file in sources.selected_files() {
+                        if let Some(identity) = file.package_identity {
+                            packages.insert(identity);
+                        }
+                        selected_paths.insert(file.path.as_path());
+                    }
+                    (packages, selected_paths)
+                })
+            });
+            let package_sliced = selected
                 .as_ref()
                 .is_some_and(|(packages, _)| packages.contains(&bundle.package()));
             for declaration in bundle.native_declarations() {
@@ -79,7 +85,7 @@ impl PackageCompilationInputs {
                 if source.resolution_stratum == SourceResolutionStratum::Base {
                     let reached = !package_sliced
                         || declaration.dependency_alias.is_some()
-                        || selected_index.as_ref().is_none_or(|(_, selected_paths)| {
+                        || selected.as_ref().is_none_or(|(_, selected_paths)| {
                             selected_paths.contains(source.path.as_path())
                         });
                     if reached {
@@ -88,8 +94,10 @@ impl PackageCompilationInputs {
                             needed.clear();
                             needed
                                 .extend(application.declaration_spans().map(|span| span.source_id));
-                            needed.sort_unstable_by_key(|id| id.0);
-                            needed.dedup();
+                            if needed.len() > 1 {
+                                needed.sort_unstable_by_key(|id| id.0);
+                                needed.dedup();
+                            }
                             for &source_id in &needed {
                                 let file =
                                     application.sources.get(source_id).ok_or_else(|| {
@@ -118,7 +126,7 @@ impl PackageCompilationInputs {
                     )]
                 })?
             {
-                let selected_paths = selected_index.as_ref().map(|(_, paths)| paths);
+                let selected_paths = selected.as_ref().map(|(_, selected_paths)| selected_paths);
                 defaults.reached_source_seeds_into(
                     self,
                     package_sliced,
@@ -129,8 +137,10 @@ impl PackageCompilationInputs {
                 )?;
             }
         }
-        paths.sort();
-        paths.dedup();
+        if paths.len() > 1 {
+            paths.sort();
+            paths.dedup();
+        }
         Ok(paths)
     }
 
@@ -249,13 +259,18 @@ impl PackageCompilationInputs {
         application: &RetainedProductApplication,
         verified_sources: &mut VerifiedSourceTable,
     ) -> Result<RetainedProductApplication, Vec<Diagnostic>> {
-        let mut admitted = application.clone();
         let mut needed = application
             .declaration_spans()
             .map(|span| span.source_id)
             .collect::<Vec<_>>();
-        needed.sort_unstable_by_key(|id| id.0);
-        needed.dedup();
+        if needed.is_empty() {
+            return Ok(application.clone());
+        }
+        if needed.len() > 1 {
+            needed.sort_unstable_by_key(|id| id.0);
+            needed.dedup();
+        }
+        let mut admitted = application.clone();
         let files = application
             .sources
             .files()
@@ -292,11 +307,16 @@ impl PackageCompilationInputs {
         };
         if let Some((path, package_root, resolution_stratum)) = verified_sources.verified.get(&key)
         {
-            let mut source = original.clone();
-            source.path = path.clone();
-            source.package_root = package_root.clone();
-            source.resolution_stratum = *resolution_stratum;
-            return Ok(source);
+            return Ok(source_admission::SourceFile {
+                source_id: original.source_id,
+                path: path.clone(),
+                package_root: package_root.clone(),
+                package_identity: original.package_identity,
+                dependency_scope: original.dependency_scope,
+                origin: original.origin,
+                resolution_stratum: *resolution_stratum,
+                source: std::sync::Arc::clone(&original.source),
+            });
         }
         let admitted = self.admit_retained_product_source(bundle, original)?;
         verified_sources.verified.insert(
@@ -321,29 +341,37 @@ impl PackageCompilationInputs {
                     .with_refusal_kind(diagnostics::BuildRefusalKind::PackageConstructionInvalid),
             ]
         };
-        let mut source = original.clone();
-        let relative = source
+        let relative = original
             .path
-            .strip_prefix(&source.package_root)
-            .map_err(|_| refuse("provider source is outside its package root".into()))?
-            .to_path_buf();
-        if source.origin == SourceOrigin::Toolchain {
+            .strip_prefix(&original.package_root)
+            .map_err(|_| refuse("provider source is outside its package root".into()))?;
+        let (path, package_root) = if original.origin == SourceOrigin::Toolchain {
             let core = crate::source::source_imports::bundled_core_root()?;
-            if !source.path.starts_with(core) {
+            if !original.path.starts_with(core) {
                 return Err(refuse(
                     "provider anchor is outside the core toolchain".into(),
                 ));
             }
+            (original.path.clone(), original.package_root.clone())
         } else {
-            let owner = source.package_identity.ok_or_else(|| {
+            let owner = original.package_identity.ok_or_else(|| {
                 refuse("provider declaration has no immutable supplying package".into())
             })?;
             let root = self.package_root(owner).ok_or_else(|| refuse(
                 "internal compiler error: saved provider declaration belongs to a package outside the accepted dependency set".into(),
             ))?;
-            source.path = root.join(&relative);
-            source.package_root = root.to_path_buf();
-        }
+            (root.join(relative), root.to_path_buf())
+        };
+        let mut source = source_admission::SourceFile {
+            source_id: original.source_id,
+            path,
+            package_root,
+            package_identity: original.package_identity,
+            dependency_scope: original.dependency_scope,
+            origin: original.origin,
+            resolution_stratum: original.resolution_stratum,
+            source: std::sync::Arc::clone(&original.source),
+        };
         match source.resolution_stratum {
             SourceResolutionStratum::Base => {
                 let current = self

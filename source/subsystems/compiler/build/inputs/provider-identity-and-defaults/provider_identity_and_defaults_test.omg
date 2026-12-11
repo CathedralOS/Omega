@@ -1,0 +1,231 @@
+use provider_identity_and_defaults.omg;
+
+public trait BuildProviderIdentityAndDefaultsTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_choice_encoding_and_tags()
+    satisfies BuildProviderIdentityAndDefaultsTests::run
+    crashes? Trap
+{
+    let declaration_rows: [|provider_identity_and_defaults|::SelectionRowShape; 2] = [
+        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 },
+        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 }
+    ];
+    let declarations_code: u8 = |provider_identity_and_defaults|::select_choice_encoding(@declaration_rows[..], 2u64);
+    assert_true(declarations_code == |provider_identity_and_defaults|::CHOICE_ENCODING_DECLARATIONS);
+
+    let family_rows: [|provider_identity_and_defaults|::SelectionRowShape; 2] = [
+        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 0u64 },
+        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: true, record_constant_count: 0u64 }
+    ];
+    let family_code: u8 = |provider_identity_and_defaults|::select_choice_encoding(@family_rows[..], 2u64);
+    assert_true(family_code == |provider_identity_and_defaults|::CHOICE_ENCODING_OPERATOR_FAMILIES);
+
+    let constant_rows: [|provider_identity_and_defaults|::SelectionRowShape; 2] = [
+        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: true, record_constant_count: 0u64 },
+        |provider_identity_and_defaults|::SelectionRowShape { is_operator_family: false, record_constant_count: 2u64 }
+    ];
+    let constant_code: u8 = |provider_identity_and_defaults|::select_choice_encoding(@constant_rows[..], 2u64);
+    assert_true(constant_code == |provider_identity_and_defaults|::CHOICE_ENCODING_RECORD_CONSTANTS);
+
+    let anonymous_owner: |provider_identity_and_defaults|::SourceOwnerFrame = |provider_identity_and_defaults|::encode_source_owner(
+        false,
+        |provider_identity_and_defaults|::DEPENDENCY_SCOPE_PRODUCT,
+        |provider_identity_and_defaults|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT,
+        |provider_identity_and_defaults|::STRATUM_BASE
+    );
+    assert_true(anonymous_owner.valid && anonymous_owner.byte_count == 4u64 && anonymous_owner.presence_tag == 0u8 && anonymous_owner.origin_tag == |provider_identity_and_defaults|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT);
+
+    let named_owner: |provider_identity_and_defaults|::SourceOwnerFrame = |provider_identity_and_defaults|::encode_source_owner(
+        true,
+        |provider_identity_and_defaults|::DEPENDENCY_SCOPE_BUILD,
+        |provider_identity_and_defaults|::SOURCE_ORIGIN_TOOLCHAIN_LIBRARY,
+        |provider_identity_and_defaults|::STRATUM_DEPENDENCY_ACTIVATION_EXTENSION
+    );
+    assert_true(named_owner.valid && named_owner.byte_count == 36u64 && named_owner.presence_tag == 1u8);
+
+    let invalid_owner: |provider_identity_and_defaults|::SourceOwnerFrame = |provider_identity_and_defaults|::encode_source_owner(false, 0u8, 9u8, 0u8);
+    assert_true(!invalid_owner.valid && invalid_owner.byte_count == 0u64);
+
+    let const_tag: u8 = |provider_identity_and_defaults|::encode_declaration_kind_tag(|provider_identity_and_defaults|::DECLARATION_KIND_CONST);
+    let bad_kind_tag: u8 = |provider_identity_and_defaults|::encode_declaration_kind_tag(7u8);
+    let wasm_tag: u8 = |provider_identity_and_defaults|::encode_native_locator_tag(|provider_identity_and_defaults|::LOCATOR_WASM_IMPORT);
+    let bad_locator_tag: u8 = |provider_identity_and_defaults|::encode_native_locator_tag(7u8);
+    assert_true(const_tag == 6u8 && bad_kind_tag == |provider_identity_and_defaults|::DECLARATION_KIND_INVALID && wasm_tag == 6u8 && bad_locator_tag == |provider_identity_and_defaults|::LOCATOR_INVALID);
+}
+
+machine test_source_pool_interning()
+    satisfies BuildProviderIdentityAndDefaultsTests::run
+    crashes? Trap
+{
+    let empty_entry: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
+        source_identifier: 0u64,
+        path_digest: 0u64,
+        package_root_digest: 0u64,
+        has_package_identity: false,
+        package_identity_digest: 0u64,
+        dependency_scope: 0u8,
+        source_origin: 0u8,
+        resolution_stratum: 0u8,
+        content_digest: 0u64
+    };
+    mutable pool: [|provider_identity_and_defaults|::SourceIdentityEntry; 2] = [empty_entry, empty_entry];
+
+    let first_source: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
+        source_identifier: 17u64,
+        path_digest: 101u64,
+        package_root_digest: 201u64,
+        has_package_identity: true,
+        package_identity_digest: 301u64,
+        dependency_scope: |provider_identity_and_defaults|::DEPENDENCY_SCOPE_PRODUCT,
+        source_origin: |provider_identity_and_defaults|::SOURCE_ORIGIN_USER,
+        resolution_stratum: |provider_identity_and_defaults|::STRATUM_BASE,
+        content_digest: 401u64
+    };
+    let first_outcome: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+        @mutable pool[..],
+        0u64,
+        first_source
+    );
+    assert_true(first_outcome.status == |provider_identity_and_defaults|::INTERN_STATUS_INSERTED && first_outcome.slot_identifier == 0u64 && first_outcome.next_pool_count == 1u64
+        && pool[0u64].source_identifier == 0u64);
+
+    let same_different_identifier: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
+        source_identifier: 99u64,
+        path_digest: 101u64,
+        package_root_digest: 201u64,
+        has_package_identity: true,
+        package_identity_digest: 301u64,
+        dependency_scope: |provider_identity_and_defaults|::DEPENDENCY_SCOPE_PRODUCT,
+        source_origin: |provider_identity_and_defaults|::SOURCE_ORIGIN_USER,
+        resolution_stratum: |provider_identity_and_defaults|::STRATUM_BASE,
+        content_digest: 401u64
+    };
+    let hit_outcome: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+        @mutable pool[..],
+        first_outcome.next_pool_count,
+        same_different_identifier
+    );
+    assert_true(hit_outcome.status == |provider_identity_and_defaults|::INTERN_STATUS_HIT && hit_outcome.slot_identifier == 0u64 && hit_outcome.next_pool_count == 1u64);
+
+    let contract_source: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
+        source_identifier: 4u64,
+        path_digest: 101u64,
+        package_root_digest: 201u64,
+        has_package_identity: true,
+        package_identity_digest: 301u64,
+        dependency_scope: |provider_identity_and_defaults|::DEPENDENCY_SCOPE_PRODUCT,
+        source_origin: |provider_identity_and_defaults|::SOURCE_ORIGIN_TOOLCHAIN_CONTRACT,
+        resolution_stratum: |provider_identity_and_defaults|::STRATUM_BASE,
+        content_digest: 401u64
+    };
+    let second_outcome: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+        @mutable pool[..],
+        hit_outcome.next_pool_count,
+        contract_source
+    );
+    assert_true(second_outcome.status == |provider_identity_and_defaults|::INTERN_STATUS_INSERTED && second_outcome.slot_identifier == 1u64 && second_outcome.next_pool_count == 2u64);
+
+    let overflow_source: |provider_identity_and_defaults|::SourceIdentityEntry = |provider_identity_and_defaults|::SourceIdentityEntry {
+        source_identifier: 5u64,
+        path_digest: 555u64,
+        package_root_digest: 201u64,
+        has_package_identity: true,
+        package_identity_digest: 301u64,
+        dependency_scope: |provider_identity_and_defaults|::DEPENDENCY_SCOPE_PRODUCT,
+        source_origin: |provider_identity_and_defaults|::SOURCE_ORIGIN_USER,
+        resolution_stratum: |provider_identity_and_defaults|::STRATUM_BASE,
+        content_digest: 401u64
+    };
+    let full_outcome: |provider_identity_and_defaults|::SourceInternOutcome = |provider_identity_and_defaults|::intern_selection_source(
+        @mutable pool[..],
+        second_outcome.next_pool_count,
+        overflow_source
+    );
+    assert_true(full_outcome.status == |provider_identity_and_defaults|::INTERN_STATUS_CAPACITY_EXCEEDED && full_outcome.next_pool_count == 2u64);
+}
+
+machine test_default_reach_and_custody()
+    satisfies BuildProviderIdentityAndDefaultsTests::run
+    crashes? Trap
+{
+    let subjects: [u64; 2] = [10u64, 20u64];
+    let matching_selected: [u64; 2] = [99u64, 20u64];
+    let disjoint_selected: [u64; 2] = [99u64, 88u64];
+
+    let absent: |provider_identity_and_defaults|::DefaultSeedDecision = |provider_identity_and_defaults|::evaluate_default_selection_reach(
+        0u64,
+        false,
+        false,
+        false,
+        @subjects[..],
+        2u64,
+        @matching_selected[..],
+        2u64
+    );
+    assert_true(absent.defaults_status == |provider_identity_and_defaults|::DEFAULTS_ABSENT && !absent.reached);
+
+    let missing_observation: |provider_identity_and_defaults|::DefaultSeedDecision = |provider_identity_and_defaults|::evaluate_default_selection_reach(
+        2u64,
+        false,
+        false,
+        false,
+        @subjects[..],
+        2u64,
+        @matching_selected[..],
+        2u64
+    );
+    assert_true(missing_observation.defaults_status == |provider_identity_and_defaults|::DEFAULTS_MISSING_OBSERVATION && !missing_observation.reached);
+
+    let unsliced: |provider_identity_and_defaults|::DefaultSeedDecision = |provider_identity_and_defaults|::evaluate_default_selection_reach(
+        2u64,
+        true,
+        false,
+        true,
+        @subjects[..],
+        2u64,
+        @disjoint_selected[..],
+        2u64
+    );
+    assert_true(unsliced.defaults_status == |provider_identity_and_defaults|::DEFAULTS_READY && unsliced.reached && !unsliced.requires_subject_filter);
+
+    let sliced_hit: |provider_identity_and_defaults|::DefaultSeedDecision = |provider_identity_and_defaults|::evaluate_default_selection_reach(
+        2u64,
+        true,
+        true,
+        true,
+        @subjects[..],
+        2u64,
+        @matching_selected[..],
+        2u64
+    );
+    assert_true(sliced_hit.defaults_status == |provider_identity_and_defaults|::DEFAULTS_READY && sliced_hit.reached && sliced_hit.requires_subject_filter);
+
+    let sliced_miss: |provider_identity_and_defaults|::DefaultSeedDecision = |provider_identity_and_defaults|::evaluate_default_selection_reach(
+        2u64,
+        true,
+        true,
+        true,
+        @subjects[..],
+        2u64,
+        @disjoint_selected[..],
+        2u64
+    );
+    assert_true(sliced_miss.defaults_status == |provider_identity_and_defaults|::DEFAULTS_READY && !sliced_miss.reached && sliced_miss.requires_subject_filter);
+}
