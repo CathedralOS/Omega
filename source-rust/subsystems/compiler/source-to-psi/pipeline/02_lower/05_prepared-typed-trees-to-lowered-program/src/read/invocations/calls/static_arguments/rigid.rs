@@ -75,10 +75,11 @@ impl<'t> Program<'t> {
             }
         };
         let receiver = match call {
-            StaticArgumentCall::Expression(_, call) => self
-                .typed
-                .expression_table
-                .name_path_node(call.receiver)
+            StaticArgumentCall::Expression(_, call) => call
+                .receiver
+                .is_valid()
+                .then(|| self.typed.expression_table.name_path_node(call.receiver))
+                .flatten()
                 .map(|path| path.symbol),
             StaticArgumentCall::Statement(call) => call
                 .receiver_symbol
@@ -278,12 +279,17 @@ impl<'t> Program<'t> {
                     supplied.push((parameter.symbol, self.value_type(id, reference)?));
                 }
             }
-            let enclosing = self.scope.len();
-            self.scope.extend(supplied);
             let previous = self.clause_supplier.replace(supplier);
-            let callee = self.binder_requirement(target, requirement, &value_arguments);
+            let callee = if supplied.is_empty() {
+                self.binder_requirement(target, requirement, &value_arguments)
+            } else {
+                let enclosing = self.scope.len();
+                self.scope.extend(supplied);
+                let callee = self.binder_requirement(target, requirement, &value_arguments);
+                self.scope.truncate(enclosing);
+                callee
+            };
             self.clause_supplier = previous;
-            self.scope.truncate(enclosing);
             callee?
         } else if self
             .typed
