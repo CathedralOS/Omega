@@ -56,11 +56,10 @@ public data MachoTestBufs {
     install_buf: [u8; 96];
 }
 
-public data MachoTestFn = machine(bufs: @mutable MachoTestBufs) crashes? Trap terminates?;
+public data MachoTestFn = machine(bufs: @mutable MachoTestBufs) crashes? Trap;
 
 public machine with_macho_bufs<const Test: MachoTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: MachoTestBufs;
     Test(@mutable bufs);
@@ -159,8 +158,7 @@ public trait ImageMachoTests {
     machine run(
         bufs: @mutable MachoTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public machine test_macho_isa_and_container_plan(
@@ -168,7 +166,6 @@ public machine test_macho_isa_and_container_plan(
 )
     satisfies ImageMachoTests::run
     crashes? Trap
-    terminates?
 {
     let _unused: u64 = bufs.code.length;
     assert_true(|misa|::macho_isa_from_format(|tp|::FMT_MACHO, |tp|::ARCH_AARCH64) == |misa|::MACHO_ISA_AARCH64);
@@ -243,7 +240,6 @@ public machine test_code_signature_sha256_and_identifier_roundtrip(
 )
     satisfies ImageMachoTests::run
     crashes? Trap
-    terminates?
 {
     // Verify precomputed EMPTY_REQUIREMENTS_SHA256 matches live core SHA-256!
     let live_req_hash: [u8; 32] = |cs|::sha256_small_bytes(@mutable bufs.sha_state, @|cs|::REQUIREMENTS_BLOB[..]);
@@ -294,7 +290,6 @@ public machine test_macho_rebase_encoding_and_pointer_validation(
 )
     satisfies ImageMachoTests::run
     crashes? Trap
-    terminates?
 {
     // Mirrors Rust `data_absolute_relocations_become_exact_dyld_pointer_sites`:
     // offsets [0x90, 0x08] -> exact golden bytes [0x11, 0x22, 0x08, 0x51, 0x22, 0x90, 0x01, 0x51, 0x00]!
@@ -391,7 +386,6 @@ public machine test_macho_load_commands(
 )
     satisfies ImageMachoTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|mlc|::alignment_power(1u64) == 0u32 && |mlc|::alignment_power(8u64) == 3u32 && |mlc|::alignment_power(4096u64) == 12u32);
 
@@ -439,7 +433,6 @@ public machine test_macho_export_trie_encode_and_validate(
 )
     satisfies ImageMachoTests::run
     crashes? Trap
-    terminates?
 {
     assert_true(|mexp|::uleb128_encoded_len(0u64) == 1u64 && |mexp|::uleb128_encoded_len(127u64) == 1u64 && |mexp|::uleb128_encoded_len(128u64) == 2u64
         && |mexp|::uleb128_encoded_len(16384u64) == 3u64);
@@ -492,7 +485,6 @@ public machine test_macho_import_bind_and_thunk_pairing(
 )
     satisfies ImageMachoTests::run
     crashes? Trap
-    terminates?
 {
     // Plan deduplicated dylib roster starting with libSystem at ordinal 1.
     copy_slice("/usr/lib/libSystem.B.dylib", @mutable bufs.export_pool[..], 0u64);
@@ -582,7 +574,6 @@ public machine test_macho_loader_fixups_validation(
 )
     satisfies ImageMachoTests::run
     crashes? Trap
-    terminates?
 {
     // Build a complete Mach-O load-command envelope + LINKEDIT rebase & bind streams:
     // 7 load commands: __PAGEZERO (0), __TEXT (1), __DATA (2), __LINKEDIT (3),
@@ -681,7 +672,6 @@ public machine test_macho_end_to_end_executable_emission_and_loader_mapping(
 )
     satisfies ImageMachoTests::run
     crashes? Trap
-    terminates?
 {
     let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
     copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);
@@ -899,7 +889,6 @@ public machine test_macho_shared_component_dylib_emission_and_export_validation(
 )
     satisfies ImageMachoTests::run
     crashes? Trap
-    terminates?
 {
     let libsys: @[u8] = "/usr/lib/libSystem.B.dylib";
     copy_slice(libsys, @mutable bufs.export_pool[..], 0u64);

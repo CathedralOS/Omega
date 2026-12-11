@@ -179,7 +179,6 @@ public machine validate_macho_loader_fixups_for_segment(
     scratch: @mutable FixupValidateScratch
 ) -> u8
     reaches none
-    terminates?
 {
     match expected_data_segment > 0xfu8 || bytes.length < 32u64 {
         true -> FIXUP_ERR_INVALID,

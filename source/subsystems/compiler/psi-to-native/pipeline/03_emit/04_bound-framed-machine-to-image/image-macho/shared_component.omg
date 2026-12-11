@@ -440,7 +440,6 @@ public machine compute_shared_component_identity(
     out_install_name: @mutable [u8]
 ) -> ComponentIdentityResult
     ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length
-    terminates?
 {
     match exports.length == 0u64 || exports.length > order_scratch.length || out_label.length < 80u64 || out_install_name.length < 96u64 {
         true -> ComponentIdentityResult {
@@ -557,17 +556,17 @@ public machine compute_shared_component_identity(
         pool: @[u8],
         exports: @[MachoComponentExportInput],
         order: @[u64],
-        n: u64,
-        i: u64
+        export_count: u64,
+        export_index: u64
     )
-        requires n == exports.length && n <= order.length && i <= n
-        terminates?
+        requires export_count == exports.length && export_count <= order.length && export_index <= export_count
+        terminates by export_count - export_index
     {
-        transition i < n {
+        transition export_index < export_count {
             false -> {
             },
             true -> {
-                let idx: u64 = order[i];
+                let idx: u64 = order[export_index];
                 match idx < exports.length {
                     true -> {
                         let e: MachoComponentExportInput = exports[idx];
@@ -583,7 +582,7 @@ public machine compute_shared_component_identity(
                     false -> {
                     }
                 };
-                hash_ordered(enc, pool, exports, order, n, i + 1u64)
+                hash_ordered(enc, pool, exports, order, export_count, export_index + 1u64)
             }
         }
     }
@@ -626,7 +625,6 @@ public machine emit_macho_dylib_image(
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= 4096u64
     ensures result.bytes_written <= out.length
-    terminates?
 {
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
     let id_cmd_sz_raw: u64 = |mplan|::macho_dylib_command_size(install_name.length);
@@ -847,9 +845,7 @@ data TrieIntervalScan [copy] {
 public machine validate_macho_export_trie_interval(
     bytes: @[u8],
     val_scratch: @mutable |mexp|::ExportValidateScratch
-) -> ExportIntervalResult
-    terminates?
-{
+) -> ExportIntervalResult {
     match bytes.length < 32u64 {
         true -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 },
         false -> {
