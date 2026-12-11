@@ -143,6 +143,20 @@ impl Program<'_> {
         if !self.rigid {
             return;
         }
+        let has_candidate = required
+            .parameters
+            .iter()
+            .zip(&supplied.parameters)
+            .chain(required.result.iter().zip(supplied.result.iter()))
+            .any(|(actual, expected)| {
+                matches!(
+                    (actual, expected),
+                    (ValueType::Record(a, ..), ValueType::Record(e, ..)) if a != e
+                )
+            });
+        if !has_candidate {
+            return;
+        }
         let inputs = required.formal_values();
         let formals = supplied.formal_values();
         let forwarded = |actual_length: &ArrayExtent, expected_length: &ArrayExtent| {
@@ -176,7 +190,9 @@ impl Program<'_> {
             else {
                 continue;
             };
-            if self.array_argument_storage_matches(*actual, *expected, forwarded) {
+            if *actual != *expected
+                && self.array_argument_storage_matches(*actual, *expected, forwarded)
+            {
                 *expected = *actual;
             }
         }

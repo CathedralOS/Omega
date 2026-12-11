@@ -220,56 +220,66 @@ impl Program<'_> {
     ) -> Vec<(String, TypeReferenceHandle)> {
         use crate::source_state::types::TypeReferenceNode;
         let typed = self.typed;
-        let mut pending: Vec<TypeReferenceHandle> = types.collect();
-        pending.reverse();
+        let mut pending = Vec::new();
         let mut identities = Vec::new();
         let mut applications = Vec::new();
-        while let Some(reference) = pending.pop() {
-            if !reference.is_valid() || !typed.contains_type_reference(reference) {
-                continue;
-            }
-            match typed.type_reference_table.type_reference(reference) {
-                TypeReferenceNode::Reference { referee, .. } => pending.push(*referee),
-                TypeReferenceNode::Constrained { base_type, .. } => pending.push(*base_type),
-                TypeReferenceNode::Slice { element_type } => pending.push(*element_type),
-                TypeReferenceNode::FixedArray {
-                    element_type,
-                    length: FixedArrayLength::Expression(argument),
-                } if typed.closed_fixed_array_length(reference).is_none()
-                    && typed.declared_array_extent(reference).is_none() =>
-                {
-                    let identity = typed.normalized_type_identity_text(reference);
-                    if !identities.iter().any(|(known, _)| *known == identity) {
-                        identities.push((identity, *argument));
+        for root in types {
+            let mut next = Some(root);
+            while let Some(mut reference) = next.take().or_else(|| pending.pop()) {
+                loop {
+                    if !reference.is_valid() || !typed.contains_type_reference(reference) {
+                        break;
                     }
-                    pending.push(*element_type);
-                }
-                TypeReferenceNode::FixedArray { element_type, .. } => pending.push(*element_type),
-                TypeReferenceNode::Generic { .. } => {
-                    if !applications.contains(&reference)
-                        && let Some(data) = typed.data_application_definition(reference)
-                    {
-                        applications.push(reference);
-                        let start = pending.len();
-                        pending.extend(
-                            typed
-                                .data_member_fields(typed.data_members(data))
-                                .map(|field| field.type_reference),
-                        );
-                        pending[start..].reverse();
+                    match typed.type_reference_table.type_reference(reference) {
+                        TypeReferenceNode::Reference { referee, .. } => reference = *referee,
+                        TypeReferenceNode::Constrained { base_type, .. } => reference = *base_type,
+                        TypeReferenceNode::Slice { element_type } => reference = *element_type,
+                        TypeReferenceNode::FixedArray {
+                            element_type,
+                            length: FixedArrayLength::Expression(argument),
+                        } if typed.closed_fixed_array_length(reference).is_none()
+                            && typed.declared_array_extent(reference).is_none() =>
+                        {
+                            let identity = typed.normalized_type_identity_text(reference);
+                            if !identities.iter().any(|(known, _)| *known == identity) {
+                                identities.push((identity, *argument));
+                            }
+                            reference = *element_type;
+                        }
+                        TypeReferenceNode::FixedArray { element_type, .. } => {
+                            reference = *element_type;
+                        }
+                        TypeReferenceNode::Generic { .. } => {
+                            if !applications.contains(&reference)
+                                && let Some(data) = typed.data_application_definition(reference)
+                            {
+                                applications.push(reference);
+                                let start = pending.len();
+                                pending.extend(
+                                    typed
+                                        .data_member_fields(typed.data_members(data))
+                                        .map(|field| field.type_reference),
+                                );
+                                pending[start..].reverse();
+                            }
+                            break;
+                        }
+                        TypeReferenceNode::Named { symbol, .. } => {
+                            if let Some(argument) =
+                                self.source_scope.argument_for_parameter(*symbol)
+                                && let Ok(supplied) = argument
+                                    .scope
+                                    .supplied_type_reference(typed, argument.reference)
+                                && supplied.reference != reference
+                            {
+                                reference = supplied.reference;
+                            } else {
+                                break;
+                            }
+                        }
+                        _ => break,
                     }
                 }
-                TypeReferenceNode::Named { symbol, .. } => {
-                    if let Some(argument) = self.source_scope.argument_for_parameter(*symbol)
-                        && let Ok(supplied) = argument
-                            .scope
-                            .supplied_type_reference(typed, argument.reference)
-                        && supplied.reference != reference
-                    {
-                        pending.push(supplied.reference);
-                    }
-                }
-                _ => {}
             }
         }
         identities
@@ -298,63 +308,73 @@ impl Program<'_> {
     ) -> Vec<(String, TypeReferenceHandle)> {
         use crate::source_state::types::TypeReferenceNode;
         let typed = self.typed;
-        let mut pending: Vec<TypeReferenceHandle> = types.collect();
-        pending.reverse();
+        let mut pending = Vec::new();
         let mut identities = Vec::new();
         let mut applications = Vec::new();
-        while let Some(reference) = pending.pop() {
-            if !reference.is_valid() || !typed.contains_type_reference(reference) {
-                continue;
-            }
-            match typed.type_reference_table.type_reference(reference) {
-                TypeReferenceNode::Reference { referee, .. } => pending.push(*referee),
-                TypeReferenceNode::Constrained { base_type, .. } => pending.push(*base_type),
-                TypeReferenceNode::Slice { element_type }
-                | TypeReferenceNode::FixedArray { element_type, .. } => pending.push(*element_type),
-                TypeReferenceNode::Generic {
-                    base_symbol,
-                    arguments,
-                    lifetime_arguments,
-                    ..
-                } => {
-                    if typed.symbols.integer_family(*base_symbol).is_some()
-                        && lifetime_arguments.is_empty()
-                        && let [argument] = typed
-                            .type_reference_table
-                            .type_reference_handles(*arguments)
-                        && matches!(
-                            typed.type_reference_table.type_reference(*argument),
-                            TypeReferenceNode::ConstExpression(_)
-                        )
-                    {
-                        let identity = typed.normalized_type_identity_text(*argument);
-                        if !identities.iter().any(|(known, _)| *known == identity) {
-                            identities.push((identity, *argument));
+        for root in types {
+            let mut next = Some(root);
+            while let Some(mut reference) = next.take().or_else(|| pending.pop()) {
+                loop {
+                    if !reference.is_valid() || !typed.contains_type_reference(reference) {
+                        break;
+                    }
+                    match typed.type_reference_table.type_reference(reference) {
+                        TypeReferenceNode::Reference { referee, .. } => reference = *referee,
+                        TypeReferenceNode::Constrained { base_type, .. } => reference = *base_type,
+                        TypeReferenceNode::Slice { element_type }
+                        | TypeReferenceNode::FixedArray { element_type, .. } => {
+                            reference = *element_type;
                         }
-                    } else if !applications.contains(&reference)
-                        && let Some(data) = typed.data_application_definition(reference)
-                    {
-                        applications.push(reference);
-                        let start = pending.len();
-                        pending.extend(
-                            typed
-                                .data_member_fields(typed.data_members(data))
-                                .map(|field| field.type_reference),
-                        );
-                        pending[start..].reverse();
+                        TypeReferenceNode::Generic {
+                            base_symbol,
+                            arguments,
+                            lifetime_arguments,
+                            ..
+                        } => {
+                            if typed.symbols.integer_family(*base_symbol).is_some()
+                                && lifetime_arguments.is_empty()
+                                && let [argument] = typed
+                                    .type_reference_table
+                                    .type_reference_handles(*arguments)
+                                && matches!(
+                                    typed.type_reference_table.type_reference(*argument),
+                                    TypeReferenceNode::ConstExpression(_)
+                                )
+                            {
+                                let identity = typed.normalized_type_identity_text(*argument);
+                                if !identities.iter().any(|(known, _)| *known == identity) {
+                                    identities.push((identity, *argument));
+                                }
+                            } else if !applications.contains(&reference)
+                                && let Some(data) = typed.data_application_definition(reference)
+                            {
+                                applications.push(reference);
+                                let start = pending.len();
+                                pending.extend(
+                                    typed
+                                        .data_member_fields(typed.data_members(data))
+                                        .map(|field| field.type_reference),
+                                );
+                                pending[start..].reverse();
+                            }
+                            break;
+                        }
+                        TypeReferenceNode::Named { symbol, .. } => {
+                            if let Some(argument) =
+                                self.source_scope.argument_for_parameter(*symbol)
+                                && let Ok(supplied) = argument
+                                    .scope
+                                    .supplied_type_reference(typed, argument.reference)
+                                && supplied.reference != reference
+                            {
+                                reference = supplied.reference;
+                            } else {
+                                break;
+                            }
+                        }
+                        _ => break,
                     }
                 }
-                TypeReferenceNode::Named { symbol, .. } => {
-                    if let Some(argument) = self.source_scope.argument_for_parameter(*symbol)
-                        && let Ok(supplied) = argument
-                            .scope
-                            .supplied_type_reference(typed, argument.reference)
-                        && supplied.reference != reference
-                    {
-                        pending.push(supplied.reference);
-                    }
-                }
-                _ => {}
             }
         }
         identities
@@ -490,11 +510,10 @@ impl Program<'_> {
             crate::source_state::references::collect_expression_references(self.typed, expression);
         let mut operands = Vec::new();
         for symbol in referenced.symbols {
-            let Some(TypeParameterKind::Const { type_reference }) = self
-                .typed
-                .data_type_parameter_by_symbol(symbol)
-                .map(|parameter| parameter.kind.clone())
-            else {
+            let Some(parameter) = self.typed.data_type_parameter_by_symbol(symbol) else {
+                continue;
+            };
+            let TypeParameterKind::Const { type_reference } = parameter.kind else {
                 continue;
             };
             let scalar_type = self.scalar_type(machine, type_reference)?;
@@ -636,11 +655,10 @@ impl Program<'_> {
             crate::source_state::references::collect_expression_references(self.typed, expression);
         let mut operands = Vec::new();
         for symbol in referenced.symbols {
-            let Some(TypeParameterKind::Const { type_reference }) = self
-                .typed
-                .data_type_parameter_by_symbol(symbol)
-                .map(|parameter| parameter.kind.clone())
-            else {
+            let Some(parameter) = self.typed.data_type_parameter_by_symbol(symbol) else {
+                continue;
+            };
+            let TypeParameterKind::Const { type_reference } = parameter.kind else {
                 continue;
             };
             let scalar_type = self.scalar_type(machine, type_reference)?;
@@ -755,63 +773,60 @@ impl Program<'_> {
         use semantic_vocabulary::{IntegerValue, ScalarTerm};
 
         let key = (symbol.arena_index(), symbol.generation());
-        let own_const = self
+        let found_const = self
             .const_scope
             .binary_search_by_key(&key, |binding| {
                 (binding.symbol.arena_index(), binding.symbol.generation())
             })
             .ok()
-            .map(|position| self.const_scope[position])
-            .filter(|binding| binding.owner == machine);
-        let (term, owner) = if let Some(binding) = own_const {
-            (
-                ScalarTerm::value(binding.value, binding.scalar_type),
-                binding.owner,
-            )
-        } else if let Some(argument) = self.source_scope.argument_for_parameter(symbol) {
-            let argument = argument
-                .scope
-                .supplied_type_reference(self.typed, argument.reference)
-                .map_err(|detail| foreign(machine, detail))?;
-            if !self.typed.symbols.symbols().nodes().is_valid(symbol) {
-                return Err(foreign(machine, "array extent lost its declared parameter"));
-            }
-            let parent = self.typed.symbols.get(symbol).parent;
-            let declared = self.typed.declaration_type_parameters(parent);
-            let Some(parameter) = declared
-                .iter()
-                .find(|parameter| parameter.symbol == symbol)
-                .or_else(|| self.typed.data_type_parameter_by_symbol(symbol))
-            else {
-                return Err(foreign(machine, "array extent lost its declared parameter"));
-            };
-            let (TypeParameterKind::Const { type_reference }
-            | TypeParameterKind::Value { type_reference }) = parameter.kind
-            else {
+            .map(|position| self.const_scope[position]);
+        let (term, owner) =
+            if let Some(binding) = found_const.filter(|binding| binding.owner == machine) {
+                (
+                    ScalarTerm::value(binding.value, binding.scalar_type),
+                    binding.owner,
+                )
+            } else if let Some(argument) = self.source_scope.argument_for_parameter(symbol) {
+                let argument = argument
+                    .scope
+                    .supplied_type_reference(self.typed, argument.reference)
+                    .map_err(|detail| foreign(machine, detail))?;
+                if !self.typed.symbols.symbols().nodes().is_valid(symbol) {
+                    return Err(foreign(machine, "array extent lost its declared parameter"));
+                }
+                let parent = self.typed.symbols.get(symbol).parent;
+                let declared = self.typed.declaration_type_parameters(parent);
+                let Some(parameter) = declared
+                    .iter()
+                    .find(|parameter| parameter.symbol == symbol)
+                    .or_else(|| self.typed.data_type_parameter_by_symbol(symbol))
+                else {
+                    return Err(foreign(machine, "array extent lost its declared parameter"));
+                };
+                let (TypeParameterKind::Const { type_reference }
+                | TypeParameterKind::Value { type_reference }) = parameter.kind
+                else {
+                    return Err(foreign(
+                        machine,
+                        "array extent parameter has no declared scalar carrier",
+                    ));
+                };
+                let scalar = self.scalar_type(machine, type_reference)?;
+                (
+                    self.bound_scalar_value(machine, scalar, argument.reference, true)?,
+                    machine,
+                )
+            } else if let Some(binding) = found_const {
+                (
+                    ScalarTerm::value(binding.value, binding.scalar_type),
+                    binding.owner,
+                )
+            } else {
                 return Err(foreign(
                     machine,
-                    "array extent parameter has no declared scalar carrier",
+                    "array extent without an owned const input",
                 ));
             };
-            let scalar = self.scalar_type(machine, type_reference)?;
-            (
-                self.bound_scalar_value(machine, scalar, argument.reference, true)?,
-                machine,
-            )
-        } else {
-            let key = (symbol.arena_index(), symbol.generation());
-            let position = self
-                .const_scope
-                .binary_search_by_key(&key, |binding| {
-                    (binding.symbol.arena_index(), binding.symbol.generation())
-                })
-                .map_err(|_| foreign(machine, "array extent without an owned const input"))?;
-            let binding = self.const_scope[position];
-            (
-                ScalarTerm::value(binding.value, binding.scalar_type),
-                binding.owner,
-            )
-        };
         let Some(integer) = term.scalar_type().as_integer() else {
             return Err(reject_unpositioned(
                 machine,
