@@ -5911,13 +5911,10 @@ public machine lower_field_assign(
         requires pid < |fir|::MAX_PLACES
         terminates?
     {
-        let pty: u16 = |fir|::strip_domains(prog, ir.places[pid].type_id);
+        let is_mut: u8 = ir.places[pid].mutable_flag;
+        let pty: u16 = ir.places[pid].type_id;
         let ety: u16 = ir.places[pid].elem_type;
         let is_deref: bool = pty == |fir|::TY_BORROW_MUT || pty == |fir|::TY_BORROW_WRITE;
-        let is_mut: u8 = match is_deref {
-            true -> 1,
-            _ -> ir.places[pid].mutable_flag
-        };
         let rec_ty: u16 = |fir|::strip_domains(
             prog,
             match is_deref {
@@ -5967,7 +5964,7 @@ public machine lower_field_assign(
             true -> prog.types[ltid].decl_id,
             _ -> 0
         };
-        let is_dyn_arr: bool = is_mut == 1 && !is_deref && fp.ok && fp.type_id == |fir|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS
+        let is_dyn_arr: bool = is_mut == 1 && fp.ok && fp.type_id == |fir|::TY_ARRAY && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS
             && fp.next_tok < 4092 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_LBRACKET;
         let is_sl_idx: bool = fp.ok && fp.type_id == |fir|::TY_SLICE && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS && |ldin|::is_mut_slice_member(
             src,
@@ -5987,11 +5984,9 @@ public machine lower_field_assign(
             },
             is_sl_idx && fp.next_tok < 4092 -> do_sl_fld_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, is_deref, fp, n_pos, base, ir),
             is_dyn_arr && fp.next_tok < 4092 -> do_dyn_arr_assign(src, prog, mono, prov, ts, fp.next_tok + 1, pid, fp.byte_off, fp.member_slot, n_pos, base, ir),
-            is_mut == 1 && is_bits && plan_id > 0 && plan_id < 64 && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ -> {
-                let member_ty: u16 = layout_bit_assignment_type(src, prog, fp);
-                do_bits_field_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, rec_ty, plan_id, fidx, member_ty, is_deref, n_pos, base, ir)
-            },
-            is_mut == 1 && !is_bits && fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ ->
+            is_mut == 1 && is_bits && plan_id < 64 && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ ->
+                do_bits_field_rhs(src, prog, mono, prov, ts, fp.next_tok + 1, pid, rec_ty, plan_id, fidx, fp.type_id, is_deref, n_pos, base, ir),
+            is_mut == 1 && fp.ok && fp.next_tok < 4094 && |lcor|::tok_kind(ts, fp.next_tok) == |lex|::TOK_EQ ->
                 do_rhs(
                     src,
                     prog,
@@ -6014,30 +6009,6 @@ public machine lower_field_assign(
                     ir
                 ),
             _ -> |lcor|::fail_zero_d(ir, 194, n_pos)
-        }
-    }
-    machine layout_bit_assignment_type(
-        src: @[u8],
-        prog: @mutable |pops|::ProgramArena,
-        fp: |lcor|::FieldPathResult
-    ) -> u16
-        terminates?
-    {
-        transition fp.owner_did > 0 && fp.owner_did < |arena|::MAX_DECLS && fp.member_slot > 0 && fp.member_slot < |arena|::MAX_MEMBERS {
-            true -> {
-                let member: |ptab|::Member = prog.members[fp.member_slot];
-                let file: u64 = prog.decls[fp.owner_did].file_id;
-                let mask: u64 = |lcor|::field_domain_mask(src, prog, member, file, fp.type_id);
-                let carrier: u16 = |fir|::strip_domains(prog, fp.type_id);
-                transition mask != 0 && mask != |fir|::type_domain_mask(prog, fp.type_id) {
-                    true -> {
-                        let cleanup: u64 = |fir|::resolve_mask_cleanup(prog, carrier, mask);
-                        |fir|::intern_qual_type(prog, carrier, mask, cleanup)
-                    },
-                    _ -> fp.type_id
-                }
-            },
-            _ -> fp.type_id
         }
     }
     machine do_sl_fld_assign(
