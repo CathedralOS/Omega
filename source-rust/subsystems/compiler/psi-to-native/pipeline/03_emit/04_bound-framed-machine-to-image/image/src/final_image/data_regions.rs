@@ -96,12 +96,38 @@ pub fn place_data_regions(
     image: &FinalImage,
     layout: FinalImageLayout,
 ) -> Result<PlacedDataRegionInventory, Diagnostic> {
-    place_data_extent(
-        &image.memory.data,
-        image.data_regions.clone(),
-        layout.data_address,
-        "initialized-data",
-    )
+    let regions = image.data_regions.as_slice();
+    let place_borrowed = |region: &FinalDataRegion,
+                          address,
+                          byte_digest,
+                          byte_report_fingerprint| PlacedDataRegion {
+        origin: region.origin,
+        section_offset: region.section_offset,
+        address,
+        byte_count: region.byte_count,
+        byte_digest,
+        byte_report_fingerprint,
+        symbol: region.symbol.clone(),
+    };
+    if regions.is_sorted_by_key(|region| region.section_offset) {
+        place_data_extent_iter(
+            &image.memory.data,
+            regions.iter(),
+            layout.data_address,
+            "initialized-data",
+            place_borrowed,
+        )
+    } else {
+        let mut order: Vec<usize> = (0..regions.len()).collect();
+        order.sort_by_key(|&region_index| regions[region_index].section_offset);
+        place_data_extent_iter(
+            &image.memory.data,
+            order.into_iter().map(|region_index| &regions[region_index]),
+            layout.data_address,
+            "initialized-data",
+            place_borrowed,
+        )
+    }
 }
 
 pub fn place_data_extent(
@@ -113,11 +139,11 @@ pub fn place_data_extent(
     if !regions.is_sorted_by_key(|region| region.section_offset) {
         regions.sort_by_key(|region| region.section_offset);
     }
-    let (regions, unclassified_gaps) = DATA.place(
-        extent_name,
+    place_data_extent_iter(
         extent_bytes,
-        base_address,
         regions,
+        base_address,
+        extent_name,
         |region, address, byte_digest, byte_report_fingerprint| PlacedDataRegion {
             origin: region.origin,
             section_offset: region.section_offset,
@@ -127,7 +153,18 @@ pub fn place_data_extent(
             byte_report_fingerprint,
             symbol: region.symbol,
         },
-    )?;
+    )
+}
+
+fn place_data_extent_iter<R: Region>(
+    extent_bytes: &[u8],
+    regions: impl IntoIterator<Item = R, IntoIter: ExactSizeIterator>,
+    base_address: u64,
+    extent_name: &'static str,
+    build: impl Fn(R, u64, PlacedDataRegionBytesDigest, u64) -> PlacedDataRegion,
+) -> Result<PlacedDataRegionInventory, Diagnostic> {
+    let (regions, unclassified_gaps) =
+        DATA.place(extent_name, extent_bytes, base_address, regions, build)?;
     let data_digest = DATA.extent_digest(extent_bytes);
     let data_report_fingerprint = byte_report_fingerprint(extent_bytes);
     Ok(PlacedDataRegionInventory {

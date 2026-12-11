@@ -32,6 +32,18 @@ pub(crate) trait Region {
     fn symbol(&self) -> &str;
 }
 
+impl<T: Region> Region for &T {
+    fn section_offset(&self) -> usize {
+        (*self).section_offset()
+    }
+    fn byte_count(&self) -> usize {
+        (*self).byte_count()
+    }
+    fn symbol(&self) -> &str {
+        (*self).symbol()
+    }
+}
+
 /// A placed region row and the evidence its inventory digests.
 pub(crate) trait PlacedRegion: Region {
     type Digest: ImageDigest;
@@ -100,9 +112,10 @@ impl ExtentKind {
         extent_name: &str,
         bytes: &[u8],
         base_address: u64,
-        regions: Vec<R>,
+        regions: impl IntoIterator<Item = R, IntoIter: ExactSizeIterator>,
         place: impl Fn(R, u64, D, u64) -> P,
     ) -> Result<(Vec<P>, Vec<PlacedGap<G>>), Diagnostic> {
+        let regions = regions.into_iter();
         let mut placed = Vec::with_capacity(regions.len());
         let mut gaps = Vec::new();
         let mut cursor = 0usize;

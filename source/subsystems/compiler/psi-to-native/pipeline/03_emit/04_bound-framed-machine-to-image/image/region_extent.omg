@@ -363,9 +363,7 @@ machine digest_domain_bytes(
     enc: @mutable |de|::DomainDigestEncoder,
     domain: @[u8],
     bytes: @[u8]
-) -> [u8; 32]
-    terminates?
-{
+) -> [u8; 32] {
     |de|::dde_init(enc, domain);
     |de|::dde_bytes(enc, bytes);
     |de|::dde_finish(enc)
@@ -373,9 +371,7 @@ machine digest_domain_bytes(
 
 machine byte_fp(
     bytes: @[u8]
-) -> u64
-    terminates?
-{
+) -> u64 {
     mutable h: |fnv|::Fnv1a = |fnv|::fnv1a_new();
     |fnv|::fnv1a_bytes(@mutable h, bytes);
     h.state
@@ -394,9 +390,7 @@ machine compute_inventory_evidence(
     inv_domain: @[u8],
     inv: @PlacedExtentInventory,
     out_digest: @mutable [u8; 32]
-) -> u64
-    terminates?
-{
+) -> u64 {
     |de|::dde_init(enc, inv_domain);
     |de|::dde_u64(enc, inv.base_address);
     |de|::dde_u64(enc, inv.byte_count);
@@ -421,13 +415,13 @@ machine compute_inventory_evidence(
     let d: [u8; 32] = |de|::dde_finish(enc);
     copy_d32(out_digest, @d, 0u64);
     fp.
-    state machine copy_d32(dst: @mutable [u8; 32], src: @[u8; 32], i: u64)
-        requires i <= 32u64 terminates by 32u64 - i
+    state machine copy_d32(dst: @mutable [u8; 32], src: @[u8; 32], byte_index: u64)
+        requires byte_index <= 32u64 terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true -> {
-                dst[i] = src[i];
-                copy_d32(dst, src, i + 1u64)
+                dst[byte_index] = src[byte_index];
+                copy_d32(dst, src, byte_index + 1u64)
             },
             _ -> {
             }
@@ -438,15 +432,15 @@ machine compute_inventory_evidence(
         enc: @mutable |de|::DomainDigestEncoder,
         fp: @mutable |fnv|::Fnv1a,
         inv: @PlacedExtentInventory,
-        i: u64,
-        n: u64
+        region_index: u64,
+        region_count: u64
     )
-        requires n <= MAX_PLACED_REGIONS && i <= n
-        terminates?
+        requires region_count <= MAX_PLACED_REGIONS && region_index <= region_count
+        terminates by region_count - region_index
     {
-        transition i < n {
+        transition region_index < region_count {
             true -> {
-                let r: @PlacedRegion = @inv.regions[i];
+                let r: @PlacedRegion = @inv.regions[region_index];
                 let rd: [u8; 32] = r.byte_digest;
                 |de|::dde_byte(enc, r.origin_tag);
                 |de|::dde_u64(enc, r.section_offset);
@@ -460,7 +454,7 @@ machine compute_inventory_evidence(
                 |fnv|::fnv1a_u64(fp, r.byte_count);
                 |fnv|::fnv1a_u64(fp, r.byte_report_fingerprint);
                 |fnv|::fnv1a_u32(fp, r.symbol_id);
-                feed_regions(enc, fp, inv, i + 1u64, n)
+                feed_regions(enc, fp, inv, region_index + 1u64, region_count)
             },
             _ -> {
             }
@@ -471,15 +465,15 @@ machine compute_inventory_evidence(
         enc: @mutable |de|::DomainDigestEncoder,
         fp: @mutable |fnv|::Fnv1a,
         inv: @PlacedExtentInventory,
-        i: u64,
-        n: u64
+        gap_index: u64,
+        gap_count: u64
     )
-        requires n <= MAX_PLACED_GAPS && i <= n
-        terminates?
+        requires gap_count <= MAX_PLACED_GAPS && gap_index <= gap_count
+        terminates by gap_count - gap_index
     {
-        transition i < n {
+        transition gap_index < gap_count {
             true -> {
-                let g: @PlacedGap = @inv.gaps[i];
+                let g: @PlacedGap = @inv.gaps[gap_index];
                 let gd: [u8; 32] = g.byte_digest;
                 |de|::dde_u64(enc, g.section_offset);
                 |de|::dde_u64(enc, g.address);
@@ -489,7 +483,7 @@ machine compute_inventory_evidence(
                 |fnv|::fnv1a_u64(fp, g.address);
                 |fnv|::fnv1a_u64(fp, g.byte_count);
                 |fnv|::fnv1a_u64(fp, g.byte_report_fingerprint);
-                feed_gaps(enc, fp, inv, i + 1u64, n)
+                feed_gaps(enc, fp, inv, gap_index + 1u64, gap_count)
             },
             _ -> {
             }
@@ -507,9 +501,7 @@ public machine place_extent(
     bytes: @[u8],
     regions: @[RegionSpec],
     out: @mutable PlacedExtentInventory
-) -> u8
-    terminates?
-{
+) -> u8 {
     match regions.length > MAX_PLACED_REGIONS {
         true -> EXTENT_ERR_CAPACITY,
         _ -> {
@@ -543,7 +535,6 @@ public machine place_extent(
         out: @mutable PlacedExtentInventory
     ) -> u8
         requires offset <= bytes.length && len <= bytes.length - offset
-        terminates?
     {
         match out.gap_count >= MAX_PLACED_GAPS {
             true -> EXTENT_ERR_CAPACITY,
@@ -574,16 +565,16 @@ public machine place_extent(
         base_address: u64,
         bytes: @[u8],
         regions: @[RegionSpec],
-        i: u64,
+        region_index: u64,
         cursor: u64,
         out: @mutable PlacedExtentInventory
     ) -> u8
-        requires regions.length <= MAX_PLACED_REGIONS && i <= regions.length && cursor <= bytes.length
-        terminates?
+        requires regions.length <= MAX_PLACED_REGIONS && region_index <= regions.length && cursor <= bytes.length
+        terminates by regions.length - region_index
     {
-        transition i < regions.length {
+        transition region_index < regions.length {
             true -> {
-                let spec: RegionSpec = regions[i];
+                let spec: RegionSpec = regions[region_index];
                 match spec.byte_count == 0u64 {
                     true -> EXTENT_ERR_ZERO_WIDTH,
                     _ ->
@@ -619,7 +610,17 @@ public machine place_extent(
                                                                     byte_report_fingerprint: byte_fp(rs)
                                                                 };
                                                                 out.region_count = ri + 1u64;
-                                                                walk_place(enc, region_domain, gap_domain, base_address, bytes, regions, i + 1u64, end, out)
+                                                                walk_place(
+                                                                    enc,
+                                                                    region_domain,
+                                                                    gap_domain,
+                                                                    base_address,
+                                                                    bytes,
+                                                                    regions,
+                                                                    region_index + 1u64,
+                                                                    end,
+                                                                    out
+                                                                )
                                                             }
                                                         }
                                                 }
@@ -648,9 +649,7 @@ public machine replay_extent(
     inv_domain: @[u8],
     inv: @PlacedExtentInventory,
     bytes: @[u8]
-) -> u8
-    terminates?
-{
+) -> u8 {
     match inv.byte_count != bytes.length {
         true -> EXTENT_ERR_BYTE_COUNT_MISMATCH,
         _ -> {
@@ -694,15 +693,14 @@ public machine replay_extent(
         bytes: @[u8],
         offset: u64,
         len: u64,
-        gap_idx: u64
+        gap_index: u64
     ) -> u8
         requires offset <= bytes.length && len <= bytes.length - offset && inv.gap_count <= MAX_PLACED_GAPS
-        terminates?
     {
         match offset > 18446744073709551615u64 - inv.base_address {
             true -> EXTENT_ERR_ADDRESS_OVERFLOW,
             _ ->
-                match gap_idx < inv.gap_count {
+                match gap_index < inv.gap_count {
                     false -> EXTENT_ERR_GAP_PARTITION_MISMATCH,
                     _ -> {
                         let gs: @[u8] = @bytes[offset..offset + len];
@@ -713,7 +711,7 @@ public machine replay_extent(
                             byte_digest: digest_domain_bytes(enc, gap_domain, gs),
                             byte_report_fingerprint: byte_fp(gs)
                         };
-                        match gap_eq(@inv.gaps[gap_idx], @expected) {
+                        match gap_eq(@inv.gaps[gap_index], @expected) {
                             true -> EXTENT_OK,
                             _ -> EXTENT_ERR_GAP_PARTITION_MISMATCH
                         }
@@ -728,17 +726,21 @@ public machine replay_extent(
         gap_domain: @[u8],
         inv: @PlacedExtentInventory,
         bytes: @[u8],
-        i: u64,
+        region_index: u64,
         cursor: u64,
-        gap_idx: u64,
+        gap_index: u64,
         gaps_ok: bool
     ) -> u8
-        requires inv.region_count <= MAX_PLACED_REGIONS && inv.gap_count <= MAX_PLACED_GAPS && i <= inv.region_count && gap_idx <= i && cursor <= bytes.length
-        terminates?
+        requires inv.region_count <= MAX_PLACED_REGIONS
+            && inv.gap_count <= MAX_PLACED_GAPS
+            && region_index <= inv.region_count
+            && gap_index <= region_index
+            && cursor <= bytes.length
+        terminates by inv.region_count - region_index
     {
-        transition i < inv.region_count {
+        transition region_index < inv.region_count {
             true -> {
-                let r: @PlacedRegion = @inv.regions[i];
+                let r: @PlacedRegion = @inv.regions[region_index];
                 match r.byte_count == 0u64 {
                     true -> EXTENT_ERR_ZERO_WIDTH,
                     _ ->
@@ -748,12 +750,12 @@ public machine replay_extent(
                                 match r.section_offset < cursor {
                                     true -> EXTENT_ERR_OVERLAP_OR_ORDER,
                                     _ -> {
-                                        let next_gap_idx: u64 = match r.section_offset > cursor {
-                                            true -> gap_idx + 1u64,
-                                            _ -> gap_idx
+                                        let next_gap_index: u64 = match r.section_offset > cursor {
+                                            true -> gap_index + 1u64,
+                                            _ -> gap_index
                                         };
                                         let gap_res: u8 = match r.section_offset > cursor && gaps_ok {
-                                            true -> check_gap(enc, gap_domain, inv, bytes, cursor, r.section_offset - cursor, gap_idx),
+                                            true -> check_gap(enc, gap_domain, inv, bytes, cursor, r.section_offset - cursor, gap_index),
                                             _ -> EXTENT_OK
                                         };
                                         match gap_res == EXTENT_ERR_ADDRESS_OVERFLOW {
@@ -781,9 +783,9 @@ public machine replay_extent(
                                                                                     gap_domain,
                                                                                     inv,
                                                                                     bytes,
-                                                                                    i + 1u64,
+                                                                                    region_index + 1u64,
                                                                                     end,
-                                                                                    next_gap_idx,
+                                                                                    next_gap_index,
                                                                                     next_gaps_ok
                                                                                 )
                                                                         }
@@ -799,18 +801,18 @@ public machine replay_extent(
                 }
             },
             _ -> {
-                let tail_idx: u64 = match cursor < bytes.length {
-                    true -> gap_idx + 1u64,
-                    _ -> gap_idx
+                let tail_index: u64 = match cursor < bytes.length {
+                    true -> gap_index + 1u64,
+                    _ -> gap_index
                 };
                 let tail_res: u8 = match cursor < bytes.length && gaps_ok {
-                    true -> check_gap(enc, gap_domain, inv, bytes, cursor, bytes.length - cursor, gap_idx),
+                    true -> check_gap(enc, gap_domain, inv, bytes, cursor, bytes.length - cursor, gap_index),
                     _ -> EXTENT_OK
                 };
                 match tail_res == EXTENT_ERR_ADDRESS_OVERFLOW {
                     true -> EXTENT_ERR_ADDRESS_OVERFLOW,
                     _ ->
-                        match gaps_ok && tail_res == EXTENT_OK && tail_idx == inv.gap_count {
+                        match gaps_ok && tail_res == EXTENT_OK && tail_index == inv.gap_count {
                             true -> EXTENT_OK,
                             _ -> EXTENT_ERR_GAP_PARTITION_MISMATCH
                         }
