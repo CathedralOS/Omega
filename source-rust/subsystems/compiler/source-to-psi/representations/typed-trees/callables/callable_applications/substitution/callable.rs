@@ -111,45 +111,59 @@ impl CallableApplication {
         // The callable's formals bind inside the surrounding application. Keep
         // outer substitutions, but give these formals their own fresh frame.
         let previous_types = std::mem::take(&mut self.types);
-        self.types.extend(
-            previous_types
-                .iter()
-                .copied()
-                .filter(|(symbol, _)| !own_symbols.contains(symbol)),
-        );
+        if !previous_types.is_empty() {
+            self.types.extend(
+                previous_types
+                    .iter()
+                    .copied()
+                    .filter(|(symbol, _)| !own_symbols.contains(symbol)),
+            );
+        }
         let previous_static = std::mem::take(&mut self.static_arguments);
-        self.static_arguments.extend(
-            previous_static
-                .iter()
-                .filter(|(symbol, _)| !own_symbols.contains(symbol))
-                .cloned(),
-        );
+        if !previous_static.is_empty() {
+            self.static_arguments.extend(
+                previous_static
+                    .iter()
+                    .filter(|(symbol, _)| !own_symbols.contains(symbol))
+                    .cloned(),
+            );
+        }
         let previous_symbols = std::mem::take(&mut self.symbols);
-        self.symbols.extend(
-            previous_symbols
-                .iter()
-                .copied()
-                .filter(|(symbol, _)| !own_symbols.contains(symbol)),
-        );
+        if !previous_symbols.is_empty() {
+            self.symbols.extend(
+                previous_symbols
+                    .iter()
+                    .copied()
+                    .filter(|(symbol, _)| !own_symbols.contains(symbol)),
+            );
+        }
         let previous_runtime = std::mem::take(&mut self.runtime_values);
-        self.runtime_values.extend(
-            previous_runtime
-                .iter()
-                .copied()
-                .filter(|symbol| !own_symbols.contains(symbol)),
-        );
+        if !previous_runtime.is_empty() {
+            self.runtime_values.extend(
+                previous_runtime
+                    .iter()
+                    .copied()
+                    .filter(|symbol| !own_symbols.contains(symbol)),
+            );
+        }
         let previous_lifetimes = std::mem::take(&mut self.lifetimes);
-        self.lifetimes.extend(
-            previous_lifetimes
-                .iter()
-                .filter(|binding| {
-                    !declared
-                        .signature
-                        .lifetime_parameters
-                        .contains(&binding.parameter)
-                })
-                .cloned(),
-        );
+        if !previous_lifetimes.is_empty() {
+            if declared.signature.lifetime_parameters.is_empty() {
+                self.lifetimes.clone_from(&previous_lifetimes);
+            } else {
+                self.lifetimes.extend(
+                    previous_lifetimes
+                        .iter()
+                        .filter(|binding| {
+                            !declared
+                                .signature
+                                .lifetime_parameters
+                                .contains(&binding.parameter)
+                        })
+                        .cloned(),
+                );
+            }
+        }
         let previous_owned = self.owned_signature;
         let owner = program.symbols.insert_generated_root_from(
             declared.signature.symbol,
@@ -335,22 +349,24 @@ impl CallableApplication {
             }
             return Err("resolved callable region lost its declaration ordinal");
         }
-        let owner = program
-            .type_reference_table
-            .operand_lifetime_owner(reference);
-        if owner.is_valid()
-            && let Some(region) = lifetime_parameter_identity(program, owner, original.as_str())
-            && let Some((_, argument, target_region)) = self
-                .region_remappings
-                .iter()
-                .rev()
-                .find(|(src, _, _)| *src == region)
-        {
-            return Ok(ScopedCallableLifetime {
-                name: argument.clone(),
-                region: *target_region,
-                origin: CallableLifetimeOrigin::Rigid,
-            });
+        if !self.region_remappings.is_empty() {
+            let owner = program
+                .type_reference_table
+                .operand_lifetime_owner(reference);
+            if owner.is_valid()
+                && let Some(region) = lifetime_parameter_identity(program, owner, original.as_str())
+                && let Some((_, argument, target_region)) = self
+                    .region_remappings
+                    .iter()
+                    .rev()
+                    .find(|(src, _, _)| *src == region)
+            {
+                return Ok(ScopedCallableLifetime {
+                    name: argument.clone(),
+                    region: *target_region,
+                    origin: CallableLifetimeOrigin::Rigid,
+                });
+            }
         }
         if let Some(binding) = self
             .lifetimes
@@ -491,9 +507,7 @@ impl CallableApplication {
         if program.trait_type_parameters(definition).len() != arguments.len() {
             return Ok(None);
         }
-        let Some(declared) = program
-            .trait_machine_signature_by_symbol(definition, requirement)
-            .cloned()
+        let Some(declared_ref) = program.trait_machine_signature_by_symbol(definition, requirement)
         else {
             return Ok(None);
         };
@@ -505,6 +519,7 @@ impl CallableApplication {
                 "recursive nominal callable application is not yet represented by cycle-aware applied telescopes",
             );
         }
+        let declared = declared_ref.clone();
         let previous_types = self.types.len();
         let previous_binders = self.source_binders.len();
         let parameters = program.trait_type_parameters(definition);
