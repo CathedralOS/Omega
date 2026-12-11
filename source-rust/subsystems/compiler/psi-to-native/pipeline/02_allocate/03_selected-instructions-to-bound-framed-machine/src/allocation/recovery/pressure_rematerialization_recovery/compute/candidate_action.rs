@@ -96,8 +96,14 @@ pub(crate) fn derive(
     }
     let range = ranges
         .virtual_registers
-        .iter()
-        .find(|range| range.virtual_register == candidate.victim)
+        .get(candidate.victim.0 as usize)
+        .filter(|range| range.virtual_register == candidate.victim)
+        .or_else(|| {
+            ranges
+                .virtual_registers
+                .iter()
+                .find(|range| range.virtual_register == candidate.victim)
+        })
         .ok_or(PressureRematerializationError::MaterializeMismatch {
             function: function_index,
         })?;
@@ -115,16 +121,19 @@ pub(crate) fn derive(
             .ok_or(PressureRematerializationError::FutureUseMismatch {
                 function: function_index,
             })?;
-        let matching = future_instruction
+        let mut matching = future_instruction
             .operands
             .iter()
-            .filter(|operand| operand.operand == future.operand)
-            .collect::<Vec<_>>();
-        if matching.len() != 1
-            || matching[0].virtual_register != candidate.victim
-            || matching[0].access != RegisterOperandAccess::Use
-            || matching[0].fixed_view.is_some()
-            || matching[0].class != candidate.class
+            .filter(|operand| operand.operand == future.operand);
+        let (Some(matched), None) = (matching.next(), matching.next()) else {
+            return Err(PressureRematerializationError::FutureUseMismatch {
+                function: function_index,
+            });
+        };
+        if matched.virtual_register != candidate.victim
+            || matched.access != RegisterOperandAccess::Use
+            || matched.fixed_view.is_some()
+            || matched.class != candidate.class
         {
             return Err(PressureRematerializationError::FutureUseMismatch {
                 function: function_index,

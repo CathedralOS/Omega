@@ -53,28 +53,36 @@ pub(crate) fn apply_fixed_view_copy(
                 register: copy.source_virtual_register.0,
             });
         }
-        let destination_block = function
+        let dest_block_pos = if function
             .blocks
-            .iter_mut()
-            .find(|block| block.id == destination.block)
-            .ok_or(FixedViewCopyError::MissingDestination {
-                function: function_index,
-                instruction: instruction.0,
-            })?;
+            .get(destination.block.0 as usize)
+            .is_some_and(|block| block.id == destination.block)
+        {
+            destination.block.0 as usize
+        } else {
+            function
+                .blocks
+                .iter()
+                .position(|block| block.id == destination.block)
+                .ok_or(FixedViewCopyError::MissingDestination {
+                    function: function_index,
+                    instruction: instruction.0,
+                })?
+        };
+        let destination_block = &mut function.blocks[dest_block_pos];
         let site_instruction =
             if selected_instructions::terminator_instruction(&destination_block.terminator).id
                 == instruction
             {
                 selected_instructions::terminator_instruction_mut(&mut destination_block.terminator)
             } else {
-                destination_block
-                    .instructions
-                    .iter_mut()
-                    .find(|candidate| candidate.id == instruction)
-                    .ok_or(FixedViewCopyError::MissingDestination {
+                let index = destination_block.instruction_index(instruction).ok_or(
+                    FixedViewCopyError::MissingDestination {
                         function: function_index,
                         instruction: instruction.0,
-                    })?
+                    },
+                )?;
+                &mut destination_block.instructions[index]
             };
         site_instruction
             .operands
@@ -87,14 +95,23 @@ pub(crate) fn apply_fixed_view_copy(
             .virtual_register = copy.result_virtual_register;
     }
     let contracts = std::sync::Arc::make_mut(&mut function.contracts);
-    let block = function
+    let insert_block_pos = if function
         .blocks
-        .iter_mut()
-        .find(|block| block.id == copy.insertion_block)
-        .ok_or(FixedViewCopyError::MissingDestination {
-            function: function_index,
-            instruction: copy.before_instruction.0,
-        })?;
+        .get(copy.insertion_block.0 as usize)
+        .is_some_and(|block| block.id == copy.insertion_block)
+    {
+        copy.insertion_block.0 as usize
+    } else {
+        function
+            .blocks
+            .iter()
+            .position(|block| block.id == copy.insertion_block)
+            .ok_or(FixedViewCopyError::MissingDestination {
+                function: function_index,
+                instruction: copy.before_instruction.0,
+            })?
+    };
+    let block = &mut function.blocks[insert_block_pos];
     let insertion_index = if selected_instructions::terminator_instruction(&block.terminator).id
         == copy.before_instruction
     {
