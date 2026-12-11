@@ -17,15 +17,13 @@ public trait ClosedPredicatesTests {
     machine run(
         bufs: @mutable ClosedTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ClosedTestFn = machine(bufs: @mutable ClosedTestBufs) crashes? Trap terminates?;
+public data ClosedTestFn = machine(bufs: @mutable ClosedTestBufs) crashes? Trap;
 
 public machine with_closed_test_bufs<const Test: ClosedTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ClosedTestBufs;
     Test(@mutable bufs);
@@ -35,7 +33,6 @@ machine require_true(
     ok: bool
 )
     crashes? Trap
-    terminates?
 {
     transition ok {
         true -> {
@@ -163,7 +160,6 @@ machine test_wide_literals_and_kleene_guard(
 )
     satisfies ClosedPredicatesTests::run
     crashes? Trap
-    terminates?
 {
     let one: |bn|::BigInt = |bn|::bi_one();
     let high: |bn|::BigInt = |bn|::bi_shl_bits(one, 256u64);
@@ -359,7 +355,6 @@ machine test_ieee_fma_meaning_and_raw_identity(
 )
     satisfies ClosedPredicatesTests::run
     crashes? Trap
-    terminates?
 {
     let scalars: [|bud|::ScalarNode; 15] = [
         scalar_f32(1065353217u64), // 0: 0x3f80_0001
@@ -514,7 +509,6 @@ machine test_closed_integer_evaluator(
 )
     satisfies ClosedPredicatesTests::run
     crashes? Trap
-    terminates?
 {
     let u64_max: u64 = 18446744073709551615u64;
     let i128_min_hi: u64 = 9223372036854775808u64;
@@ -663,9 +657,7 @@ machine test_closed_integer_evaluator(
         val_stack: @mutable [|bn|::BigInt],
         l: u32,
         r: u32
-    ) -> |int_eval|::EvalCompareResult
-        terminates?
-    {
+    ) -> |int_eval|::EvalCompareResult {
         mutable ev: |int_eval|::ClosedIntegerEvaluator = |int_eval|::evaluator_new();
         |int_eval|::evaluator_compare(@mutable ev, maths, scalars, wide_pool, val_stack, l, r)
     }
@@ -676,15 +668,16 @@ machine test_closed_integer_evaluator(
         scalars: @[|bud|::ScalarNode],
         wide_pool: @[|bn|::BigInt],
         val_stack: @mutable [|bn|::BigInt],
-        i: u64
+        iteration_index: u64
     ) -> bool
-        terminates?
+        requires iteration_index <= 4096u64
+        terminates by 4096u64 - iteration_index
     {
-        transition i < 4096u64 {
+        transition iteration_index < 4096u64 {
             true -> {
                 let r: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(ev, maths, scalars, wide_pool, val_stack, 1u32, 1u32);
                 transition r.status == |int_eval|::EVAL_OK && r.ordering == |bn|::CMP_EQ {
-                    true -> run_repeated(ev, maths, scalars, wide_pool, val_stack, i + 1u64),
+                    true -> run_repeated(ev, maths, scalars, wide_pool, val_stack, iteration_index + 1u64),
                     _ -> false
                 }
             },
@@ -699,7 +692,6 @@ machine test_depth_and_shared_node_budget(
 )
     satisfies ClosedPredicatesTests::run
     crashes? Trap
-    terminates?
 {
     let no_scalars: [|bud|::ScalarNode; 0] = [];
     let no_wide: [|bn|::BigInt; 0] = [];
@@ -751,19 +743,19 @@ machine test_depth_and_shared_node_budget(
 
     machine build_chain(
         arr: @mutable [|bud|::MathNode],
-        i: u64
+        node_index: u64
     )
-        requires arr.length == 130u64, i >= 2u64, i <= 130u64
-        terminates?
+        requires arr.length == 130u64, node_index >= 2u64, node_index <= 130u64
+        terminates by 130u64 - node_index
     {
-        transition i < 130u64 {
+        transition node_index < 130u64 {
             true -> {
-                let prev: u32 = match i == 2u64 {
+                let prev: u32 = match node_index == 2u64 {
                     true -> 0u32,
-                    _ -> (i - 1u64) as u32
+                    _ -> (node_index - 1u64) as u32
                 };
-                arr[i] = math_bin(|bud|::MATH_ADD, prev, 1u32);
-                build_chain(arr, i + 1u64)
+                arr[node_index] = math_bin(|bud|::MATH_ADD, prev, 1u32);
+                build_chain(arr, node_index + 1u64)
             },
             _ -> {
             }
@@ -772,16 +764,16 @@ machine test_depth_and_shared_node_budget(
 
     machine build_tree(
         arr: @mutable [|bud|::MathNode],
-        i: u64
+        node_index: u64
     )
-        requires arr.length == 14u64, i >= 1u64, i <= 13u64
-        terminates?
+        requires arr.length == 14u64, node_index >= 1u64, node_index <= 13u64
+        terminates by 13u64 - node_index
     {
-        transition i <= 12u64 {
+        transition node_index <= 12u64 {
             true -> {
-                let prev: u32 = (i - 1u64) as u32;
-                arr[i] = math_bin(|bud|::MATH_ADD, prev, prev);
-                build_tree(arr, i + 1u64)
+                let prev: u32 = (node_index - 1u64) as u32;
+                arr[node_index] = math_bin(|bud|::MATH_ADD, prev, prev);
+                build_tree(arr, node_index + 1u64)
             },
             _ -> {
             }
