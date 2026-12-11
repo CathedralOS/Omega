@@ -152,6 +152,13 @@ public machine test_borrowed_storage_coalescing_coverage_and_vm_policy()
     require_true(!|bsv|::range_is_covered_coalesced(@intervals[..], coalesced_count, 12u64, 16u64));
     require_true(!|bsv|::range_is_covered_coalesced(@intervals[..], coalesced_count, 16u64, 33u64));
 
+    // Zero-allocation coverage with written prefix [0, written_prefix) bridging gaps.
+    require_true(|bsv|::range_is_covered_coalesced_with_prefix(@intervals[..], coalesced_count, 16u64, 10u64, 32u64));
+    require_true(!|bsv|::range_is_covered_coalesced_with_prefix(@intervals[..], coalesced_count, 15u64, 10u64, 32u64));
+    require_true(|bsv|::range_is_covered_coalesced_with_prefix(@intervals[..], coalesced_count, 20u64, 0u64, 20u64));
+    require_true(|bsv|::range_is_covered_coalesced_with_prefix(@intervals[..], coalesced_count, 0u64, 16u64, 32u64));
+    require_true(!|bsv|::range_is_covered_coalesced_with_prefix(@intervals[..], coalesced_count, 0u64, 12u64, 16u64));
+
     // 3. Terminated prefix checks against coalesced coverage.
     let c_text: [u8; 6] = [111u8, 107u8, 0u8, 120u8, 121u8, 0u8];
     let ok_prefix: |bsv|::TerminatedPrefixResult = |bsv|::find_terminated_prefix_end(@c_text[..], 6u64, @intervals[..], coalesced_count);

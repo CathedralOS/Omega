@@ -159,6 +159,25 @@ public machine range_is_covered_coalesced(
     }
 }
 
+// Zero-allocation coverage query over `coalesced ∪ [0, written_prefix)`
+// (mirrors `borrowed_storage.rs::covered_range_coalesced_with_prefix`).
+public machine range_is_covered_coalesced_with_prefix(
+    coalesced: @[ByteRangeInterval],
+    interval_count: u64,
+    written_prefix: u64,
+    start_offset: u64,
+    end_offset: u64
+) -> bool {
+    let uncovered_start: u64 = match start_offset >= written_prefix {
+        true -> start_offset,
+        false -> written_prefix
+    };
+    match uncovered_start >= end_offset {
+        true -> true,
+        false -> range_is_covered_coalesced(coalesced, interval_count, uncovered_start, end_offset)
+    }
+}
+
 machine find_nul_byte_loop(
     bytes: @[u8],
     byte_index: u64,
