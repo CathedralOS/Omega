@@ -28,6 +28,7 @@ pub fn layout_target_scopes(
     checked_targets: &[&str],
 ) -> Result<Vec<FixedLayoutTargetScope>, Vec<Diagnostic>> {
     let mut profiles = Vec::new();
+    let mut binding_target_names = Vec::with_capacity(root_bindings.len());
     for binding in root_bindings {
         let (owner, _) = binding.slot.rsplit_once("::").ok_or_else(|| {
             vec![
@@ -36,6 +37,7 @@ pub fn layout_target_scopes(
             ]
         })?;
         let profile = target_owner(targets, owner).map_err(|error| vec![error])?;
+        binding_target_names.push(profile.name);
         include_profile(&mut profiles, profile);
     }
     for choice in provider_selections {
@@ -61,23 +63,19 @@ pub fn layout_target_scopes(
         let profile = target_named(targets, target).map_err(|error| vec![error])?;
         include_profile(&mut profiles, profile);
     }
-    let mut scopes = Vec::new();
+    let mut scopes = Vec::with_capacity(profiles.len());
     for profile in profiles {
+        let checks_subject = checked_targets.contains(&profile.name);
         let mut entries = Vec::new();
-        for binding in root_bindings {
-            let (owner, _) = binding
-                .slot
-                .rsplit_once("::")
-                .expect("root slots were validated above");
-            let declared = target_owner(targets, owner).map_err(|error| vec![error])?;
-            if declared.name == profile.name {
+        for (binding, &declared_target_name) in root_bindings.iter().zip(&binding_target_names) {
+            if declared_target_name == profile.name {
                 if !entries.contains(&binding.implementation_symbol) {
                     entries.push(binding.implementation_symbol);
                 }
                 let boundary_schema = profile
                     .entry_slot_for_binding(&binding.slot)
                     .and_then(|slot| slot.boundary_schema);
-                if checked_targets.contains(&profile.name)
+                if checks_subject
                     && let Some(schema) =
                         super::super::entries::entry_contracts::selected_program_entry_schema_symbol(
                             typed,
@@ -117,7 +115,7 @@ pub fn layout_target_scopes(
         scopes.push(FixedLayoutTargetScope {
             target: profile.name.to_owned(),
             facts: profile.layout.clone(),
-            checks_subject: checked_targets.contains(&profile.name),
+            checks_subject,
             entry_declarations: entries,
             provider_declarations: providers,
         });

@@ -1,0 +1,523 @@
+/*
+source-to-psi/driver/layout_scopes_and_unit_table/layout_scopes_and_unit_table.omg:
+1:1 Omega port of target layout scope assembly and retained parsed-unit indexing from
+`source-rust/subsystems/compiler/source-to-psi/driver/compile_product/policy/layout_scopes.rs`
+and `source-rust/subsystems/compiler/source-to-psi/driver/parse_source_batch/parsed_unit_table.rs`:
+- Unique target profile collection across root bindings, provider selections, chosen
+  defaults, claimed native bindings, layout-bearing fallback targets, and checked targets,
+- Per-profile entry and claimed native symbol deduplication,
+- Flat open-addressing retained parsed-unit table (`retained_unit_find`, `retained_unit_insert`,
+  capacity eviction) avoiding heap key allocations on lookup.
+*/
+
+public const EMPTY_UNIT_BUCKET: u32 = 4294967295u32;
+
+public data RetainedUnitKey [copy] {
+    path_id: u64;
+    byte_length: u64;
+    digest_low: u64;
+    origin_tag: u8;
+}
+
+public data RetainedUnitEntry [copy] {
+    hash: u64;
+    key: RetainedUnitKey;
+    unit_id: u64;
+}
+
+public data UnitLookupOutcome [copy] {
+    found: bool;
+    unit_id: u64;
+}
+
+public data UnitInsertOutcome [copy] {
+    evicted: bool;
+    inserted_new: bool;
+    next_entry_count: u64;
+}
+
+machine contains_u64(
+    values: @[u64],
+    value_count: u64,
+    target_value: u64
+) -> bool
+    reaches none
+    requires value_count <= values.length
+{
+    walk(values, value_count, target_value, 0u64)
+
+    machine walk(
+        values: @[u64],
+        value_count: u64,
+        target_value: u64,
+        item_index: u64
+    ) -> bool
+        reaches none
+        requires value_count <= values.length
+        requires item_index <= value_count
+        terminates by value_count - item_index
+    {
+        transition item_index < value_count {
+            false -> false,
+            true ->
+                match values[item_index] == target_value {
+                    true -> true,
+                    _ -> walk(values, value_count, target_value, item_index + 1u64)
+                }
+        }
+    }
+}
+
+public machine include_unique_id(
+    output_ids: @mutable [u64],
+    current_count: u64,
+    candidate_id: u64
+) -> u64
+    reaches none
+    requires current_count <= output_ids.length
+    ensures result <= output_ids.length
+{
+    match contains_u64(@output_ids[..], current_count, candidate_id) {
+        true -> current_count,
+        _ ->
+            match current_count < output_ids.length {
+                true -> {
+                    output_ids[current_count] = candidate_id;
+                    current_count + 1u64
+                },
+                _ -> current_count
+            }
+    }
+}
+
+machine append_unique_ids(
+    output_ids: @mutable [u64],
+    current_count: u64,
+    incoming_ids: @[u64]
+) -> u64
+    reaches none
+    requires current_count <= output_ids.length
+    ensures result <= output_ids.length
+{
+    walk(output_ids, current_count, incoming_ids, 0u64)
+
+    machine walk(
+        output_ids: @mutable [u64],
+        current_count: u64,
+        incoming_ids: @[u64],
+        incoming_index: u64
+    ) -> u64
+        reaches none
+        requires current_count <= output_ids.length
+        requires incoming_index <= incoming_ids.length
+        ensures result <= output_ids.length
+        terminates by incoming_ids.length - incoming_index
+    {
+        transition incoming_index < incoming_ids.length {
+            false -> current_count,
+            true -> {
+                let next_count: u64 = include_unique_id(output_ids, current_count, incoming_ids[incoming_index]);
+                walk(output_ids, next_count, incoming_ids, incoming_index + 1u64)
+            }
+        }
+    }
+}
+
+// Collect the ordered, deduplicated list of target profiles that demand layout
+// preparation (1:1 port of lines 30-63 in `layout_scopes.rs`).
+public machine collect_layout_target_profiles(
+    binding_targets: @[u64],
+    provider_targets: @[u64],
+    chosen_default_targets: @[u64],
+    claimed_native_targets: @[u64],
+    all_targets: @[u64],
+    all_target_has_layout: @[bool],
+    checked_targets: @[u64],
+    output_profiles: @mutable [u64]
+) -> u64
+    reaches none
+    requires all_targets.length == all_target_has_layout.length
+    ensures result <= output_profiles.length
+{
+    let after_bindings: u64 = append_unique_ids(output_profiles, 0u64, binding_targets);
+    let after_providers: u64 = append_unique_ids(output_profiles, after_bindings, provider_targets);
+    let after_defaults: u64 = append_unique_ids(output_profiles, after_providers, chosen_default_targets);
+    let after_claimed: u64 = append_unique_ids(output_profiles, after_defaults, claimed_native_targets);
+    let after_fallback: u64 = match after_claimed == 0u64 {
+        true -> append_layout_bearing_targets(output_profiles, 0u64, all_targets, all_target_has_layout, 0u64),
+        _ -> after_claimed
+    };
+    append_unique_ids(output_profiles, after_fallback, checked_targets)
+
+    machine append_layout_bearing_targets(
+        output_profiles: @mutable [u64],
+        current_count: u64,
+        all_targets: @[u64],
+        all_target_has_layout: @[bool],
+        target_index: u64
+    ) -> u64
+        reaches none
+        requires all_targets.length == all_target_has_layout.length
+        requires current_count <= output_profiles.length
+        requires target_index <= all_targets.length
+        ensures result <= output_profiles.length
+        terminates by all_targets.length - target_index
+    {
+        transition target_index < all_targets.length {
+            false -> current_count,
+            true -> {
+                let next_count: u64 = match all_target_has_layout[target_index] {
+                    true -> include_unique_id(output_profiles, current_count, all_targets[target_index]),
+                    _ -> current_count
+                };
+                append_layout_bearing_targets(output_profiles, next_count, all_targets, all_target_has_layout, target_index + 1u64)
+            }
+        }
+    }
+}
+
+// Collect unique entry declarations and claimed native symbols for one target
+// profile (1:1 port of lines 65-102 in `layout_scopes.rs`).
+public machine collect_profile_entry_declarations(
+    profile_target_id: u64,
+    checks_subject: bool,
+    binding_targets: @[u64],
+    binding_symbols: @[u64],
+    binding_has_schema: @[bool],
+    binding_schema_symbols: @[u64],
+    claimed_targets: @[u64],
+    claimed_subjects: @[u64],
+    claimed_requirements: @[u64],
+    output_symbols: @mutable [u64]
+) -> u64
+    reaches none
+    requires binding_targets.length == binding_symbols.length
+    requires binding_targets.length == binding_has_schema.length
+    requires binding_targets.length == binding_schema_symbols.length
+    requires claimed_targets.length == claimed_subjects.length
+    requires claimed_targets.length == claimed_requirements.length
+    ensures result <= output_symbols.length
+{
+    let after_bindings: u64 = walk_bindings(
+        profile_target_id,
+        checks_subject,
+        binding_targets,
+        binding_symbols,
+        binding_has_schema,
+        binding_schema_symbols,
+        output_symbols,
+        0u64,
+        0u64
+    );
+    walk_claimed(profile_target_id, claimed_targets, claimed_subjects, claimed_requirements, output_symbols, after_bindings, 0u64)
+
+    machine walk_bindings(
+        profile_target_id: u64,
+        checks_subject: bool,
+        binding_targets: @[u64],
+        binding_symbols: @[u64],
+        binding_has_schema: @[bool],
+        binding_schema_symbols: @[u64],
+        output_symbols: @mutable [u64],
+        current_count: u64,
+        binding_index: u64
+    ) -> u64
+        reaches none
+        requires binding_targets.length == binding_symbols.length
+        requires binding_targets.length == binding_has_schema.length
+        requires binding_targets.length == binding_schema_symbols.length
+        requires current_count <= output_symbols.length
+        requires binding_index <= binding_targets.length
+        ensures result <= output_symbols.length
+        terminates by binding_targets.length - binding_index
+    {
+        transition binding_index < binding_targets.length {
+            false -> current_count,
+            true -> {
+                let next_count: u64 = match binding_targets[binding_index] == profile_target_id {
+                    false -> current_count,
+                    _ -> {
+                        let with_impl: u64 = include_unique_id(output_symbols, current_count, binding_symbols[binding_index]);
+                        match checks_subject && binding_has_schema[binding_index] {
+                            true -> include_unique_id(output_symbols, with_impl, binding_schema_symbols[binding_index]),
+                            _ -> with_impl
+                        }
+                    }
+                };
+                walk_bindings(
+                    profile_target_id,
+                    checks_subject,
+                    binding_targets,
+                    binding_symbols,
+                    binding_has_schema,
+                    binding_schema_symbols,
+                    output_symbols,
+                    next_count,
+                    binding_index + 1u64
+                )
+            }
+        }
+    }
+
+    machine walk_claimed(
+        profile_target_id: u64,
+        claimed_targets: @[u64],
+        claimed_subjects: @[u64],
+        claimed_requirements: @[u64],
+        output_symbols: @mutable [u64],
+        current_count: u64,
+        claim_index: u64
+    ) -> u64
+        reaches none
+        requires claimed_targets.length == claimed_subjects.length
+        requires claimed_targets.length == claimed_requirements.length
+        requires current_count <= output_symbols.length
+        requires claim_index <= claimed_targets.length
+        ensures result <= output_symbols.length
+        terminates by claimed_targets.length - claim_index
+    {
+        transition claim_index < claimed_targets.length {
+            false -> current_count,
+            true -> {
+                let next_count: u64 = match claimed_targets[claim_index] == profile_target_id {
+                    false -> current_count,
+                    _ -> {
+                        let with_subject: u64 = include_unique_id(output_symbols, current_count, claimed_subjects[claim_index]);
+                        include_unique_id(output_symbols, with_subject, claimed_requirements[claim_index])
+                    }
+                };
+                walk_claimed(profile_target_id, claimed_targets, claimed_subjects, claimed_requirements, output_symbols, next_count, claim_index + 1u64)
+            }
+        }
+    }
+}
+
+public machine unit_keys_equal(
+    left: RetainedUnitKey,
+    right: RetainedUnitKey
+) -> bool
+    reaches none
+{
+    left.path_id == right.path_id && left.byte_length == right.byte_length && left.digest_low == right.digest_low && left.origin_tag == right.origin_tag
+}
+
+public machine hash_retained_unit_key(
+    key: RetainedUnitKey
+) -> u64
+    reaches none
+{
+    let combined: u64 = (key.path_id *% 11400714819323198485u64) ^ (key.byte_length *% 14029467366897019727u64) ^ key.digest_low ^ (key.origin_tag as u64);
+    let mixed: u64 = combined *% 11400714819323198485u64;
+    mixed ^ (mixed >> 32u64)
+}
+
+machine clear_unit_buckets(
+    buckets: @mutable [u32],
+    bucket_index: u64
+)
+    reaches none
+    requires bucket_index <= buckets.length
+    terminates by buckets.length - bucket_index
+{
+    transition bucket_index < buckets.length {
+        false -> {
+        },
+        true -> {
+            buckets[bucket_index] = EMPTY_UNIT_BUCKET;
+            clear_unit_buckets(buckets, bucket_index + 1u64)
+        }
+    }
+}
+
+// Flat open-addressing lookup for a retained parsed unit (1:1 port of
+// `ParsedUnitTable::find_slot`).
+public machine retained_unit_find(
+    entries: @[RetainedUnitEntry],
+    entry_count: u64,
+    buckets: @[u32],
+    key: RetainedUnitKey
+) -> UnitLookupOutcome
+    reaches none
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+{
+    match entry_count == 0u64 {
+        true -> UnitLookupOutcome { found: false, unit_id: 0u64 },
+        _ -> {
+            let hash: u64 = hash_retained_unit_key(key);
+            let raw_start: u64 = hash & (buckets.length - 1u64);
+            let start_bucket: u64 = match raw_start < buckets.length {
+                true -> raw_start,
+                _ -> 0u64
+            };
+            probe(entries, entry_count, buckets, hash, key, start_bucket, buckets.length)
+        }
+    }
+
+    machine probe(
+        entries: @[RetainedUnitEntry],
+        entry_count: u64,
+        buckets: @[u32],
+        hash: u64,
+        key: RetainedUnitKey,
+        bucket_index: u64,
+        remaining_probes: u64
+    ) -> UnitLookupOutcome
+        reaches none
+        requires entry_count <= entries.length
+        requires buckets.length > 0u64
+        requires bucket_index < buckets.length
+        requires remaining_probes <= buckets.length
+        terminates by remaining_probes
+    {
+        transition remaining_probes > 0u64 {
+            false -> UnitLookupOutcome { found: false, unit_id: 0u64 },
+            true -> {
+                let slot: u32 = buckets[bucket_index];
+                match slot == EMPTY_UNIT_BUCKET {
+                    true -> UnitLookupOutcome { found: false, unit_id: 0u64 },
+                    _ -> {
+                        let entry_index: u64 = slot as u64;
+                        match entry_index < entry_count && entry_index < entries.length {
+                            true -> {
+                                let candidate: RetainedUnitEntry = entries[entry_index];
+                                match candidate.hash == hash && unit_keys_equal(candidate.key, key) {
+                                    true -> UnitLookupOutcome { found: true, unit_id: candidate.unit_id },
+                                    _ -> {
+                                        let next_bucket: u64 = match bucket_index < buckets.length - 1u64 {
+                                            true -> bucket_index + 1u64,
+                                            _ -> 0u64
+                                        };
+                                        probe(entries, entry_count, buckets, hash, key, next_bucket, remaining_probes - 1u64)
+                                    }
+                                }
+                            },
+                            _ -> {
+                                let next_bucket: u64 = match bucket_index < buckets.length - 1u64 {
+                                    true -> bucket_index + 1u64,
+                                    _ -> 0u64
+                                };
+                                probe(entries, entry_count, buckets, hash, key, next_bucket, remaining_probes - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Flat open-addressing insert with bounded-capacity reset (1:1 port of
+// `ParsedUnitTable::insert_retained` + eviction guard in `parse`).
+public machine retained_unit_insert(
+    entries: @mutable [RetainedUnitEntry],
+    entry_count: u64,
+    buckets: @mutable [u32],
+    max_retained_units: u64,
+    key: RetainedUnitKey,
+    unit_id: u64
+) -> UnitInsertOutcome
+    reaches none
+    requires entry_count <= entries.length
+    requires buckets.length > 0u64
+    ensures result.next_entry_count <= entries.length
+{
+    let should_evict: bool = entry_count >= max_retained_units || entry_count >= entries.length;
+    let active_count: u64 = match should_evict {
+        true -> {
+            clear_unit_buckets(buckets, 0u64);
+            0u64
+        },
+        _ -> entry_count
+    };
+    let hash: u64 = hash_retained_unit_key(key);
+    let bucket_capacity: u64 = buckets.length;
+    let raw_start: u64 = hash & (bucket_capacity - 1u64);
+    let start_bucket: u64 = match raw_start < bucket_capacity {
+        true -> raw_start,
+        _ -> 0u64
+    };
+    probe_insert(entries, active_count, buckets, should_evict, hash, key, unit_id, start_bucket, bucket_capacity)
+
+    machine probe_insert(
+        entries: @mutable [RetainedUnitEntry],
+        active_count: u64,
+        buckets: @mutable [u32],
+        evicted: bool,
+        hash: u64,
+        key: RetainedUnitKey,
+        unit_id: u64,
+        bucket_index: u64,
+        remaining_probes: u64
+    ) -> UnitInsertOutcome
+        reaches none
+        requires active_count <= entries.length
+        requires buckets.length > 0u64
+        requires bucket_index < buckets.length
+        requires remaining_probes <= buckets.length
+        ensures result.next_entry_count <= entries.length
+        terminates by remaining_probes
+    {
+        transition remaining_probes > 0u64 {
+            false -> UnitInsertOutcome {
+                    evicted: evicted,
+                    inserted_new: false,
+                    next_entry_count: active_count
+                },
+            true -> {
+                let slot: u32 = buckets[bucket_index];
+                match slot == EMPTY_UNIT_BUCKET {
+                    true ->
+                        match active_count < entries.length && active_count < 4294967294u64 {
+                            true -> {
+                                entries[active_count] = RetainedUnitEntry { hash: hash, key: key, unit_id: unit_id };
+                                buckets[bucket_index] = active_count as u32;
+                                UnitInsertOutcome {
+                                    evicted: evicted,
+                                    inserted_new: true,
+                                    next_entry_count: active_count + 1u64
+                                }
+                            },
+                            _ -> UnitInsertOutcome {
+                                    evicted: evicted,
+                                    inserted_new: false,
+                                    next_entry_count: active_count
+                                }
+                        },
+                    _ -> {
+                        let entry_index: u64 = slot as u64;
+                        match entry_index < active_count && entry_index < entries.length {
+                            true -> {
+                                let existing: RetainedUnitEntry = entries[entry_index];
+                                match existing.hash == hash && unit_keys_equal(existing.key, key) {
+                                    true -> {
+                                        entries[entry_index] = RetainedUnitEntry { hash: hash, key: key, unit_id: unit_id };
+                                        UnitInsertOutcome {
+                                            evicted: evicted,
+                                            inserted_new: false,
+                                            next_entry_count: active_count
+                                        }
+                                    },
+                                    _ -> {
+                                        let next_bucket: u64 = match bucket_index < buckets.length - 1u64 {
+                                            true -> bucket_index + 1u64,
+                                            _ -> 0u64
+                                        };
+                                        probe_insert(entries, active_count, buckets, evicted, hash, key, unit_id, next_bucket, remaining_probes - 1u64)
+                                    }
+                                }
+                            },
+                            _ -> {
+                                let next_bucket: u64 = match bucket_index < buckets.length - 1u64 {
+                                    true -> bucket_index + 1u64,
+                                    _ -> 0u64
+                                };
+                                probe_insert(entries, active_count, buckets, evicted, hash, key, unit_id, next_bucket, remaining_probes - 1u64)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
