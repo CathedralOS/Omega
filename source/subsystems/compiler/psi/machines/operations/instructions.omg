@@ -39,7 +39,7 @@ machine find_machine_step(
 ) -> u64
     requires idx <= len
     requires len <= machines.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> len,
@@ -59,7 +59,7 @@ machine any_external_completion_step(
 ) -> bool
     requires idx <= len
     requires len <= machines.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -77,7 +77,6 @@ public machine psi_can_end_the_process(
     len: u64
 ) -> bool
     requires len <= machines.length
-    terminates?
 {
     any_external_completion_step(machines, 0u64, len)
 }
@@ -94,7 +93,6 @@ machine push_if_unvisited(
     requires len <= 16u64
     requires pending_len <= 16u64
     ensures result <= 16u64
-    terminates?
 {
     transition pending_len == 16u64 {
         true -> pending_len,
@@ -133,7 +131,7 @@ machine push_callees_step(
     requires callees_len <= 4u64
     requires pending_len <= 16u64
     ensures result <= 16u64
-    terminates?
+    terminates by callees_len - ci
 {
     transition ci == callees_len {
         true -> pending_len,
@@ -161,7 +159,7 @@ machine push_providers_for_boundary_step(
     requires providers_len <= providers.length
     requires pending_len <= 16u64
     ensures result <= 16u64
-    terminates?
+    terminates by providers_len - pi
 {
     transition pi == providers_len {
         true -> pending_len,
@@ -197,7 +195,7 @@ machine push_boundaries_step(
     requires providers_len <= providers.length
     requires pending_len <= 16u64
     ensures result <= 16u64
-    terminates?
+    terminates by boundaries_len - bi
 {
     transition bi == boundaries_len || providers_len == 0u64 {
         true -> pending_len,
@@ -222,7 +220,7 @@ machine reach_dfs_step(
     requires len <= 16u64
     requires providers_len <= providers.length
     requires pending_len <= 16u64
-    terminates?
+    terminates by fuel
 {
     transition pending_len == 0u64 || fuel == 0u64 {
         true -> false,
@@ -277,7 +275,6 @@ public machine psi_can_end_the_process_from(
     requires len <= machines.length
     requires len <= 16u64
     requires providers_len <= providers.length
-    terminates?
 {
     mutable visited: [bool; 16];
     mutable pending: [u64; 16];

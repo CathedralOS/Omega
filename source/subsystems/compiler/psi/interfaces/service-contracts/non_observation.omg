@@ -63,8 +63,9 @@ public machine write_only_bytes(
 data NonObsScratch [copy] {
     pending: [u64; 64];
     pending_len: u64;
-    visited: [u64; 64];
-    visited_len: u64;
+    visited_dense: [bool; 64];
+    visited_sparse: [u64; 64];
+    visited_sparse_len: u64;
 }
 
 machine scratch_push(
@@ -90,7 +91,7 @@ machine contains_u64(
 ) -> bool
     requires idx <= len
     requires len <= items.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -106,23 +107,34 @@ machine contains_u64(
 machine mark_visited(
     st: @mutable NonObsScratch,
     id: u64
-) -> bool
-    terminates?
-{
-    let n: u64 = st.visited_len;
-    transition n <= 64u64 {
-        false -> false,
+) -> bool {
+    transition id < 64u64 {
         true -> {
-            transition contains_u64(@st.visited[..], 0u64, n, id) {
+            transition st.visited_dense[id] {
                 true -> false,
                 false -> {
-                    transition n < 64u64 {
-                        true -> {
-                            st.visited[n] = id;
-                            st.visited_len = n + 1u64;
-                            true
-                        },
-                        false -> false
+                    st.visited_dense[id] = true;
+                    true
+                }
+            }
+        },
+        false -> {
+            let n: u64 = st.visited_sparse_len;
+            transition n <= 64u64 {
+                false -> false,
+                true -> {
+                    transition contains_u64(@st.visited_sparse[..], 0u64, n, id) {
+                        true -> false,
+                        false -> {
+                            transition n < 64u64 {
+                                true -> {
+                                    st.visited_sparse[n] = id;
+                                    st.visited_sparse_len = n + 1u64;
+                                    true
+                                },
+                                false -> false
+                            }
+                        }
                     }
                 }
             }
@@ -138,7 +150,7 @@ machine find_type_step(
 ) -> u64
     requires idx <= len
     requires len <= types.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> len,
@@ -159,7 +171,7 @@ machine fields_require_step(
 ) -> bool
     requires idx <= end
     requires end <= fields.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> false,
@@ -191,9 +203,7 @@ machine fields_require_range(
     start: u64,
     len: u64,
     st: @mutable NonObsScratch
-) -> bool
-    terminates?
-{
+) -> bool {
     transition start <= fields.length {
         false -> false,
         true -> {
@@ -214,7 +224,7 @@ machine cases_require_step(
 ) -> bool
     requires idx <= end
     requires end <= cases.length
-    terminates?
+    terminates by end - idx
 {
     transition idx == end {
         true -> false,
@@ -234,9 +244,7 @@ machine cases_require_range(
     start: u64,
     len: u64,
     st: @mutable NonObsScratch
-) -> bool
-    terminates?
-{
+) -> bool {
     transition start <= cases.length {
         false -> false,
         true -> {
@@ -253,9 +261,7 @@ machine step_type(
     cases: @[CaseSummary],
     fields: @[FieldSummary],
     st: @mutable NonObsScratch
-) -> bool
-    terminates?
-{
+) -> bool {
     let sh: u8 = d.shape;
     transition sh == SHAPE_REFERENCE {
         true -> {
@@ -325,7 +331,7 @@ machine seed_params_step(
 ) -> bool
     requires idx <= len
     requires len <= params.length
-    terminates?
+    terminates by len - idx
 {
     transition idx == len {
         true -> false,
@@ -351,7 +357,7 @@ machine walk_non_obs(
     fuel: u64
 ) -> bool
     requires types_len <= types.length
-    terminates?
+    terminates by fuel
 {
     let plen: u64 = st.pending_len;
     transition fuel == 0u64 || plen == 0u64 {
@@ -395,7 +401,6 @@ public machine requires_checked_non_observation(
 ) -> bool
     requires params_len <= params.length
     requires types_len <= types.length
-    terminates?
 {
     transition params_len == 0u64 {
         true -> false,

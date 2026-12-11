@@ -4,6 +4,42 @@ use crate::{
 };
 use semantic_vocabulary::StructuralTypeId;
 
+const DENSE_TYPE_LIMIT: usize = 65_536;
+
+#[derive(Default)]
+struct DenseTypeSet {
+    dense: Vec<bool>,
+    sparse: Vec<StructuralTypeId>,
+}
+
+impl DenseTypeSet {
+    fn insert(&mut self, id: StructuralTypeId) -> bool {
+        let raw = id.get() - 1;
+        if raw < DENSE_TYPE_LIMIT as u64 {
+            let index = raw as usize;
+            if index >= self.dense.len() {
+                self.dense.resize(index + 1, false);
+            }
+            if self.dense[index] {
+                return false;
+            }
+            self.dense[index] = true;
+            true
+        } else if self.sparse.last().is_some_and(|&last| last < id) {
+            self.sparse.push(id);
+            true
+        } else {
+            match self.sparse.binary_search(&id) {
+                Ok(_) => false,
+                Err(slot) => {
+                    self.sparse.insert(slot, id);
+                    true
+                }
+            }
+        }
+    }
+}
+
 impl BoundaryMachineDeclaration {
     pub fn requires_checked_non_observation<'types>(
         &self,
@@ -24,11 +60,10 @@ impl BoundaryMachineDeclaration {
             .iter()
             .map(|parameter| parameter.structural_type)
             .collect();
-        let mut visited = Vec::new();
+        let mut visited = DenseTypeSet::default();
         while let Some(current) = pending.pop() {
-            match visited.binary_search(&current) {
-                Ok(_) => continue,
-                Err(slot) => visited.insert(slot, current),
+            if !visited.insert(current) {
+                continue;
             }
             let Some(declaration) = lookup(current) else {
                 continue;
