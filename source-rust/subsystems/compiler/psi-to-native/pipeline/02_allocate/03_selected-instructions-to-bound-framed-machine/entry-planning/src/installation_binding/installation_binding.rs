@@ -53,7 +53,9 @@ impl RetainedHandlerMeasurements {
             }
             collected.push(row);
         }
-        collected.sort_unstable_by_key(handler_key);
+        if collected.len() > 1 && !collected.is_sorted_by_key(handler_key) {
+            collected.sort_unstable_by_key(handler_key);
+        }
         if collected
             .windows(2)
             .any(|pair| handler_key(&pair[0]) == handler_key(&pair[1]))
@@ -152,11 +154,15 @@ fn bind_frame(
     handlers: &RetainedHandlerMeasurements,
     root: Option<InstalledPhysicalStackRoot>,
 ) -> Result<BoundInstallationAuthority, &'static str> {
-    let measured = resources
-        .installed_stack_requirements()
-        .iter()
-        .map(|guard| handlers.measure_guard(guard))
-        .collect::<Result<Vec<_>, _>>()?;
+    let requirements = resources.installed_stack_requirements();
+    let measured = if requirements.is_empty() {
+        Vec::new()
+    } else {
+        requirements
+            .iter()
+            .map(|guard| handlers.measure_guard(guard))
+            .collect::<Result<Vec<_>, _>>()?
+    };
     BoundInstallationAuthority::verify(&frame.instructions, &frame.frame, resources, measured, root)
 }
 
