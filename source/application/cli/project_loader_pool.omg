@@ -86,7 +86,7 @@ public data ProjectPool {
     //   [META_CAP .. POOL_CAP) : contiguous source bytes (small/medium projects) OR streaming window (large projects)
     buf: [u8; 262144];
     meta_len: u64;
-    retained_constant_bytes: u64; // Quoted constant spans grow down from META_CAP.
+    retained_constant_bytes: u64; // Array constant spans grow down from META_CAP.
     // These import spans live in the metadata area until the current file finishes.
     saved_imports: [SavedImport; 512];
     saved_import_count: u64;

@@ -3345,11 +3345,11 @@ public machine stream_decl_record_batch(
         sidx.entries[slot] = |ptab|::StreamDeclSummary {
             name_hash: nh,
             const_val: cval,
-            ret_lo: match is_quoted_array {
+            ret_lo: match is_arr_const {
                 true -> d.ret_type_start,
                 _ -> ret_tgt
             },
-            ret_dom_hash: match is_quoted_array {
+            ret_dom_hash: match is_arr_const {
                 true -> d.ret_type_len,
                 _ -> ret_dhash
             },

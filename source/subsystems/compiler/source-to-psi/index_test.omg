@@ -1000,3 +1000,23 @@ machine index_stream_signature_name_visibility(
 {
     require_true(stream_signature_name_visibility(ts, prog));
 }
+
+machine index_stream_array_constant_spans(
+    ts: @mutable |lex|::TokenStream,
+    prog: @mutable |pops|::ProgramArena
+)
+    satisfies IndexTests::run
+    crashes? Trap
+    terminates?
+{
+    let source: @[u8] = "const SPLAT: [u8; 16] = [32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8, 32u8];";
+    mutable declarations: |pops|::StreamDeclIndex;
+    |arena|::reset_stream_decl_index(@mutable declarations);
+    require_true(|index|::scan_file(source, ts, prog));
+    let constant: |tables|::Decl = prog.decls[1];
+    |arena|::stream_decl_record_batch(source, prog, 0, 1, true, @mutable declarations);
+    let summary: |tables|::StreamDeclSummary = declarations.entries[1];
+    require_true(declarations.count == 1 && summary.kind == |arena|::DECL_CONST && summary.ret_ty == |psi|::TY_ARRAY && constant.ret_type_len > 0
+        && summary.ret_lo == constant.ret_type_start && summary.ret_dom_hash == constant.ret_type_len && (summary.const_val >> 24) == constant.alias_type_start
+        && (summary.const_val & 16777215) == constant.alias_type_len);
+}

@@ -146,8 +146,8 @@ public machine pool_copy_span_to_meta(
     }
 }
 
-// Keep both spans alive across window refills and per-file import cleanup.
-public machine retain_stream_quoted_constants(
+// Keep array constant types and initializers alive across window refills and batch resets.
+public machine retain_stream_array_constants(
     pool: @mutable |pl_pool|::ProjectPool,
     prog: @mutable |pops|::ProgramArena,
     window_end: u64,
@@ -182,8 +182,8 @@ public machine retain_stream_quoted_constants(
         let low_watermark: u64 = pool.meta_len;
         transition {
             entry.kind != |arena|::DECL_CONST || type_length == 0 || literal_length < 2 ->
-                retain_stream_quoted_constants(pool, prog, window_end, declaration_count, declaration + 1),
-            type_start < window_end && type_length <= window_end - type_start && literal_start < window_end && literal_length <= window_end - literal_start && type_start >= |pl_pool|::META_CAP && literal_start >= |pl_pool|::META_CAP && pool.buf[type_start] == 91 && pool.buf[literal_start] == 34 -> {
+                retain_stream_array_constants(pool, prog, window_end, declaration_count, declaration + 1),
+            type_start < window_end && type_length <= window_end - type_start && literal_start < window_end && literal_length <= window_end - literal_start && type_start >= |pl_pool|::META_CAP && literal_start >= |pl_pool|::META_CAP && (pool.buf[literal_start] == 91 || (pool.buf[type_start] == 91 && pool.buf[literal_start] == 34)) -> {
                 transition limit <= |pl_pool|::META_CAP && type_length <= limit {
                     true -> {
                         let type_destination: u64 = limit - type_length;
@@ -196,7 +196,7 @@ public machine retain_stream_quoted_constants(
                                         pool.retained_constant_bytes = |pl_pool|::META_CAP - literal_destination;
                                         prog.decls[declaration].ret_type_start = type_destination;
                                         prog.decls[declaration].alias_type_start = literal_destination;
-                                        retain_stream_quoted_constants(pool, prog, window_end, declaration_count, declaration + 1)
+                                        retain_stream_array_constants(pool, prog, window_end, declaration_count, declaration + 1)
                                     },
                                     _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
                                 }
@@ -207,7 +207,7 @@ public machine retain_stream_quoted_constants(
                     _ -> |pl_pool|::pool_fail(pool, |pl_pool|::LOAD_ERR_POOL_CAP)
                 }
             },
-            _ -> retain_stream_quoted_constants(pool, prog, window_end, declaration_count, declaration + 1)
+            _ -> retain_stream_array_constants(pool, prog, window_end, declaration_count, declaration + 1)
         }
     }
 

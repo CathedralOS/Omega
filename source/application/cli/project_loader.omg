@@ -1187,7 +1187,7 @@ machine do_stream_scan(
                 prog.ok = true;
                 prog.err_kind = 0;
                 prog.err_pos = 0;
-                transition |pl_stm|::retain_stream_quoted_constants(pool, prog, |pl_pool|::META_CAP + win_len, orig_decls, 1) {
+                transition |pl_stm|::retain_stream_array_constants(pool, prog, |pl_pool|::META_CAP + win_len, orig_decls, 1) {
                     true -> {
                         |arena|::stream_decl_record_batch(@pool.buf[0..|pl_pool|::META_CAP + win_len], prog, pkg_id, fhash, inc_priv, sidx);
                         match pool.stream_indexed_decls <= 1000000000 && orig_decls <= 1000000 {
