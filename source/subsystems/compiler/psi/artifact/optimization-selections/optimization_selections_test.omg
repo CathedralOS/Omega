@@ -14,15 +14,13 @@ public trait PsiOptSelTests {
     machine run(
         bufs: @mutable PsiOptSelTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data PsiOptSelTestFn = machine(bufs: @mutable PsiOptSelTestBufs) crashes? Trap terminates?;
+public data PsiOptSelTestFn = machine(bufs: @mutable PsiOptSelTestBufs) crashes? Trap;
 
 public machine with_psi_opt_sel_bufs<const Test: PsiOptSelTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: PsiOptSelTestBufs;
     Test(@mutable bufs);
@@ -47,25 +45,23 @@ machine require_true(
 }
 
 machine digest_eq(
-    a: @[u8; 32],
-    b: @[u8; 32]
-) -> bool
-    terminates?
-{
-    cmp(a, b, 0u64)
+    left: @[u8; 32],
+    right: @[u8; 32]
+) -> bool {
+    compare_bytes(left, right, 0u64)
 
-    machine cmp(
-        a: @[u8; 32],
-        b: @[u8; 32],
-        i: u64
+    machine compare_bytes(
+        left: @[u8; 32],
+        right: @[u8; 32],
+        byte_index: u64
     ) -> bool
-        requires i <= 32u64
-        terminates?
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
     {
-        transition i < 32u64 {
+        transition byte_index < 32u64 {
             true ->
-                match a[i] == b[i] {
-                    true -> cmp(a, b, i + 1u64),
+                match left[byte_index] == right[byte_index] {
+                    true -> compare_bytes(left, right, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
@@ -78,7 +74,6 @@ public machine test_vocabulary_and_round_trip(
 )
     satisfies PsiOptSelTests::run
     crashes? Trap
-    terminates?
 {
     // Stable contiguous tags 1..=9.
     require_true(|osel|::psi_opt_is_valid_tag(|osel|::PSI_OPT_CONTROL_FLOW_CLEANUP));
@@ -127,7 +122,6 @@ public machine test_refusals_and_error_cases(
 )
     satisfies PsiOptSelTests::run
     crashes? Trap
-    terminates?
 {
     // Duplicate refusal reports lowest duplicate tag.
     let dup_in: [u8; 2] = [
