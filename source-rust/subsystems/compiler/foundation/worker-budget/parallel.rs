@@ -686,16 +686,16 @@ impl<'a, T: Sync> IndexedParallelIterator for ParSlice<'a, T> {
         F: Fn(&mut S, usize, &'a T) + Sync,
     {
         let slice = self.slice;
-        execute_indexed(slice.len(), step, |next_idx, total, step| {
+        execute_indexed(slice.len(), step, |next_item_index, item_count, step| {
             let mut state = init();
             loop {
-                let start = next_idx.fetch_add(step, Ordering::Relaxed);
-                if start >= total {
+                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
+                if first_item_index >= item_count {
                     return;
                 }
-                let end = (start + step).min(total);
-                for (offset, item) in slice[start..end].iter().enumerate() {
-                    consumer(&mut state, start + offset, item);
+                let end_item_index = (first_item_index + step).min(item_count);
+                for (offset, item) in slice[first_item_index..end_item_index].iter().enumerate() {
+                    consumer(&mut state, first_item_index + offset, item);
                 }
             }
         });
@@ -773,18 +773,18 @@ impl<'a, T: Send> IndexedParallelIterator for ParSliceMut<'a, T> {
     {
         let len = self.slice.len();
         let shared = MutSliceRef::new(self.slice);
-        execute_indexed(len, step, |next_idx, total, step| {
+        execute_indexed(len, step, |next_item_index, item_count, step| {
             let mut state = init();
             loop {
-                let start = next_idx.fetch_add(step, Ordering::Relaxed);
-                if start >= total {
+                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
+                if first_item_index >= item_count {
                     return;
                 }
-                let end = (start + step).min(total);
-                for idx in start..end {
-                    // SAFETY: `idx` is uniquely claimed.
-                    let item = unsafe { shared.get_mut(idx) };
-                    consumer(&mut state, idx, item);
+                let end_item_index = (first_item_index + step).min(item_count);
+                for item_index in first_item_index..end_item_index {
+                    // SAFETY: `item_index` is uniquely claimed.
+                    let item = unsafe { shared.get_mut(item_index) };
+                    consumer(&mut state, item_index, item);
                 }
             }
         });
@@ -831,16 +831,16 @@ impl IndexedParallelIterator for ParRange {
     {
         let start_val = self.range.start;
         let len = self.len();
-        execute_indexed(len, step, |next_idx, total, step| {
+        execute_indexed(len, step, |next_item_index, item_count, step| {
             let mut state = init();
             loop {
-                let start = next_idx.fetch_add(step, Ordering::Relaxed);
-                if start >= total {
+                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
+                if first_item_index >= item_count {
                     return;
                 }
-                let end = (start + step).min(total);
-                for idx in start..end {
-                    consumer(&mut state, idx, start_val + idx);
+                let end_item_index = (first_item_index + step).min(item_count);
+                for item_index in first_item_index..end_item_index {
+                    consumer(&mut state, item_index, start_val + item_index);
                 }
             }
         });
