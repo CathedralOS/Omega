@@ -68,9 +68,9 @@ impl TerminalArtifactManifest {
 
     /// Publication facts participate in host authorization even when executable code is identical.
     pub fn with_publication(mut self, section: &[u8]) -> Self {
-        let fingerprint = hash_section(b"psi-publication-section\0", section);
-        let mut subject = [0u8; 64];
-        let base = if self.publication.is_some() {
+        let publication_fingerprint = hash_section(b"psi-publication-section\0", section);
+        let mut identity_input = [0u8; 64];
+        let unpublished_identity = if self.publication.is_some() {
             artifact_identity(
                 self.semantic,
                 self.optimization,
@@ -80,10 +80,11 @@ impl TerminalArtifactManifest {
         } else {
             self.identity
         };
-        subject[..32].copy_from_slice(base.as_bytes());
-        self.publication = Some(fingerprint);
-        subject[32..].copy_from_slice(fingerprint.as_bytes());
-        self.identity = TerminalArtifactIdentity(hash(b"psi-published-artifact\0", &subject));
+        identity_input[..32].copy_from_slice(unpublished_identity.as_bytes());
+        self.publication = Some(publication_fingerprint);
+        identity_input[32..].copy_from_slice(publication_fingerprint.as_bytes());
+        self.identity =
+            TerminalArtifactIdentity(hash(b"psi-published-artifact\0", &identity_input));
         self
     }
 }
@@ -171,26 +172,27 @@ fn artifact_identity(
     debug: Option<SectionFingerprint>,
 ) -> TerminalArtifactIdentity {
     // 2 (format) + 2 (vocabulary) + 32 (semantic) + 32 (optimization) + 2 * (1 + 32) = 134 bytes max.
-    let mut bytes = [0u8; 134];
-    bytes[0..2].copy_from_slice(&MANIFEST_FORMAT_MARKER.to_le_bytes());
-    bytes[2..4].copy_from_slice(&semantic.vocabulary_marker.get().to_le_bytes());
-    bytes[4..36].copy_from_slice(semantic.program_fingerprint.as_bytes());
-    bytes[36..68].copy_from_slice(optimization.as_bytes());
-    let mut len = 68;
+    let mut identity_bytes = [0u8; 134];
+    identity_bytes[0..2].copy_from_slice(&MANIFEST_FORMAT_MARKER.to_le_bytes());
+    identity_bytes[2..4].copy_from_slice(&semantic.vocabulary_marker.get().to_le_bytes());
+    identity_bytes[4..36].copy_from_slice(semantic.program_fingerprint.as_bytes());
+    identity_bytes[36..68].copy_from_slice(optimization.as_bytes());
+    let mut used_byte_count = 68;
     for fingerprint in [installation, debug] {
         match fingerprint {
             None => {
-                bytes[len] = 0;
-                len += 1;
+                identity_bytes[used_byte_count] = 0;
+                used_byte_count += 1;
             }
-            Some(fp) => {
-                bytes[len] = 1;
-                bytes[len + 1..len + 33].copy_from_slice(fp.as_bytes());
-                len += 33;
+            Some(section_fingerprint) => {
+                identity_bytes[used_byte_count] = 1;
+                identity_bytes[used_byte_count + 1..used_byte_count + 33]
+                    .copy_from_slice(section_fingerprint.as_bytes());
+                used_byte_count += 33;
             }
         }
     }
-    TerminalArtifactIdentity(hash(ARTIFACT_DOMAIN, &bytes[..len]))
+    TerminalArtifactIdentity(hash(ARTIFACT_DOMAIN, &identity_bytes[..used_byte_count]))
 }
 
 fn hash(domain: &[u8], bytes: &[u8]) -> [u8; 32] {
