@@ -140,7 +140,9 @@ fn ordered_bindings<'source>(
     let mut ordered = Vec::new();
     super::limits::reserve(&mut ordered, selections.len())?;
     ordered.extend(selections);
-    ordered.sort_unstable_by(|left, right| binding(left).cmp(&binding(right)));
+    if ordered.len() > 1 && !ordered.is_sorted_by(|left, right| binding(left) <= binding(right)) {
+        ordered.sort_unstable_by(|left, right| binding(left).cmp(&binding(right)));
+    }
     Ok(ordered)
 }
 

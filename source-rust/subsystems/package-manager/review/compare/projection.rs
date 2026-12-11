@@ -17,7 +17,13 @@ pub(super) fn candidate<'a>(
     sources: &ExactTargetPackageSourceClosure<'_>,
     source: &CanonicalSourceClosureSubject,
     budget: &mut Budget,
-) -> Result<Vec<&'a CompilerIssuedPackageReview>, Error> {
+) -> Result<
+    (
+        Vec<&'a CompilerIssuedPackageReview>,
+        PackageOccurrenceRoster,
+    ),
+    Error,
+> {
     let count = candidate.reviews().len();
     if count
         > budget
@@ -36,7 +42,12 @@ pub(super) fn candidate<'a>(
     let mut reviews = Vec::new();
     super::limits::reserve(&mut reviews, count)?;
     reviews.extend(candidate.reviews());
-    if reviews.len() > 1 {
+    if reviews.len() > 1
+        && !reviews.is_sorted_by(|left, right| {
+            (left.key(), left.checked_context().purpose())
+                <= (right.key(), right.checked_context().purpose())
+        })
+    {
         reviews.sort_unstable_by(|left, right| {
             (left.key(), left.checked_context().purpose())
                 .cmp(&(right.key(), right.checked_context().purpose()))
@@ -45,7 +56,7 @@ pub(super) fn candidate<'a>(
     let mut custodies = Vec::new();
     super::limits::reserve(&mut custodies, sources.source_closure().custodies().len())?;
     custodies.extend(sources.source_closure().custodies());
-    if custodies.len() > 1 {
+    if custodies.len() > 1 && !custodies.is_sorted_by(|left, right| left.key() <= right.key()) {
         custodies.sort_unstable_by(|left, right| left.key().cmp(right.key()));
     }
     if let Some(pair) = reviews.windows(2).find(|pair| {
@@ -125,7 +136,7 @@ pub(super) fn candidate<'a>(
     if let Some(unexpected) = reviews.get(review_index) {
         return Err(invalid(unexpected.key(), "unexpected review"));
     }
-    Ok(reviews)
+    Ok((reviews, roster))
 }
 
 pub(super) fn rows(

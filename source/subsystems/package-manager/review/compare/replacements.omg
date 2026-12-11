@@ -67,11 +67,29 @@ machine sort_dep_indices(
     requires n <= deps.length && n <= order.length
 {
     init_order(order, n, 0u64);
-    match n > 1u64 {
+    match n > 1u64 && !is_already_sorted(deps, n, 1u64) {
         true -> sort_loop(deps, order, n, 1u64),
         _ -> {
         }
     };
+
+    machine is_already_sorted(
+        deps: @[DependencySelectionRecord],
+        n: u64,
+        entry_index: u64
+    ) -> bool
+        requires n <= deps.length && entry_index <= n
+        terminates by n - entry_index
+    {
+        transition entry_index < n && entry_index > 0u64 {
+            true ->
+                match binding_cmp(@deps[entry_index - 1u64], @deps[entry_index]) <= 0i8 {
+                    true -> is_already_sorted(deps, n, entry_index + 1u64),
+                    _ -> false
+                },
+            _ -> true
+        }
+    }
 
     machine init_order(
         order: @mutable [u64],
