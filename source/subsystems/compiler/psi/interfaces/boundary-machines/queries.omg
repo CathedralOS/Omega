@@ -48,26 +48,37 @@ public data BoundaryAbiLookup [copy] {
 
 machine bsearch_callback_step(
     rows: @[CallbackApplicationRow],
-    lo: u64,
-    hi: u64,
+    low: u64,
+    high: u64,
     target: u32,
     not_found: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= rows.length
-    terminates?
+    requires low <= high
+    requires high <= rows.length
+    terminates by high - low
 {
-    transition lo == hi {
+    transition low == high {
         true -> not_found,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let mid: u64 = low + ((high - low) / 2u64);
             let found: u32 = rows[mid].application_index;
             transition found == target {
                 true -> mid,
                 false -> {
                     transition found < target {
-                        true -> bsearch_callback_step(rows, mid + 1u64, hi, target, not_found),
-                        false -> bsearch_callback_step(rows, lo, mid, target, not_found)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            transition high - next_low < high - low {
+                                true -> bsearch_callback_step(rows, next_low, high, target, not_found),
+                                false -> not_found
+                            }
+                        },
+                        false -> {
+                            transition mid - low < high - low {
+                                true -> bsearch_callback_step(rows, low, mid, target, not_found),
+                                false -> not_found
+                            }
+                        }
                     }
                 }
             }
@@ -77,35 +88,35 @@ machine bsearch_callback_step(
 
 machine scan_interrupt_callbacks_step(
     interrupts: @[InstalledInterruptRow],
-    idx: u64,
+    interrupt_index: u64,
     len: u64,
     interrupt_callbacks: @[CallbackApplicationRow],
     target: u32
 ) -> u64
-    requires idx <= len
+    requires interrupt_index <= len
     requires len <= interrupts.length
-    terminates?
+    terminates by len - interrupt_index
 {
-    transition idx == len {
+    transition interrupt_index == len {
         true -> interrupt_callbacks.length,
         false -> {
-            let reg: InstalledInterruptRow = interrupts[idx];
-            transition reg.callbacks_start <= interrupt_callbacks.length {
-                false -> scan_interrupt_callbacks_step(interrupts, idx + 1u64, len, interrupt_callbacks, target),
+            let registration: InstalledInterruptRow = interrupts[interrupt_index];
+            transition registration.callbacks_start <= interrupt_callbacks.length {
+                false -> scan_interrupt_callbacks_step(interrupts, interrupt_index + 1u64, len, interrupt_callbacks, target),
                 true -> {
-                    transition reg.callbacks_len <= interrupt_callbacks.length - reg.callbacks_start {
-                        false -> scan_interrupt_callbacks_step(interrupts, idx + 1u64, len, interrupt_callbacks, target),
+                    transition registration.callbacks_len <= interrupt_callbacks.length - registration.callbacks_start {
+                        false -> scan_interrupt_callbacks_step(interrupts, interrupt_index + 1u64, len, interrupt_callbacks, target),
                         true -> {
                             let hit: u64 = bsearch_callback_step(
                                 interrupt_callbacks,
-                                reg.callbacks_start,
-                                reg.callbacks_start + reg.callbacks_len,
+                                registration.callbacks_start,
+                                registration.callbacks_start + registration.callbacks_len,
                                 target,
                                 interrupt_callbacks.length
                             );
                             transition hit < interrupt_callbacks.length {
                                 true -> hit,
-                                false -> scan_interrupt_callbacks_step(interrupts, idx + 1u64, len, interrupt_callbacks, target)
+                                false -> scan_interrupt_callbacks_step(interrupts, interrupt_index + 1u64, len, interrupt_callbacks, target)
                             }
                         }
                     }
@@ -132,7 +143,6 @@ public machine find_callback_application(
 ) -> CallbackLookup
     requires direct_len <= direct_callbacks.length
     requires interrupts_len <= interrupts.length
-    terminates?
 {
     let direct_hit: u64 = bsearch_callback_step(direct_callbacks, 0u64, direct_len, target_index, direct_len);
     transition direct_hit < direct_len {
@@ -149,26 +159,37 @@ public machine find_callback_application(
 
 machine bsearch_calling_abi_step(
     rows: @[CallingAbiRow],
-    lo: u64,
-    hi: u64,
+    low: u64,
+    high: u64,
     target_id: u64,
     not_found: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= rows.length
-    terminates?
+    requires low <= high
+    requires high <= rows.length
+    terminates by high - low
 {
-    transition lo == hi {
+    transition low == high {
         true -> not_found,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let mid: u64 = low + ((high - low) / 2u64);
             let found: u64 = rows[mid].id;
             transition found == target_id {
                 true -> mid,
                 false -> {
                     transition found < target_id {
-                        true -> bsearch_calling_abi_step(rows, mid + 1u64, hi, target_id, not_found),
-                        false -> bsearch_calling_abi_step(rows, lo, mid, target_id, not_found)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            transition high - next_low < high - low {
+                                true -> bsearch_calling_abi_step(rows, next_low, high, target_id, not_found),
+                                false -> not_found
+                            }
+                        },
+                        false -> {
+                            transition mid - low < high - low {
+                                true -> bsearch_calling_abi_step(rows, low, mid, target_id, not_found),
+                                false -> not_found
+                            }
+                        }
                     }
                 }
             }
@@ -183,33 +204,43 @@ public machine find_calling_abi_signature(
     target_id: u64
 ) -> u64
     requires len <= rows.length
-    terminates?
 {
     bsearch_calling_abi_step(rows, 0u64, len, target_id, len)
 }
 
 machine bsearch_calling_sig_step(
     rows: @[CallingSignatureRow],
-    lo: u64,
-    hi: u64,
+    low: u64,
+    high: u64,
     boundary: u64,
     not_found: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= rows.length
-    terminates?
+    requires low <= high
+    requires high <= rows.length
+    terminates by high - low
 {
-    transition lo == hi {
+    transition low == high {
         true -> not_found,
         false -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
+            let mid: u64 = low + ((high - low) / 2u64);
             let found: u64 = rows[mid].boundary;
             transition found == boundary {
                 true -> mid,
                 false -> {
                     transition found < boundary {
-                        true -> bsearch_calling_sig_step(rows, mid + 1u64, hi, boundary, not_found),
-                        false -> bsearch_calling_sig_step(rows, lo, mid, boundary, not_found)
+                        true -> {
+                            let next_low: u64 = mid + 1u64;
+                            transition high - next_low < high - low {
+                                true -> bsearch_calling_sig_step(rows, next_low, high, boundary, not_found),
+                                false -> not_found
+                            }
+                        },
+                        false -> {
+                            transition mid - low < high - low {
+                                true -> bsearch_calling_sig_step(rows, low, mid, boundary, not_found),
+                                false -> not_found
+                            }
+                        }
                     }
                 }
             }
@@ -262,7 +293,6 @@ public machine boundary_calling_abi(
 ) -> BoundaryAbiLookup
     requires sigs_len <= sigs.length
     requires abis_len <= abis.length
-    terminates?
 {
     let pos: u64 = bsearch_calling_sig_step(sigs, 0u64, sigs_len, boundary, sigs_len);
     transition pos < sigs_len {
@@ -292,20 +322,20 @@ public machine boundary_calling_abi(
 
 machine find_service_step(
     services: @[ServiceRow],
-    idx: u64,
+    service_index: u64,
     len: u64,
     target_id: u64
 ) -> u64
-    requires idx <= len
+    requires service_index <= len
     requires len <= services.length
-    terminates?
+    terminates by len - service_index
 {
-    transition idx == len {
+    transition service_index == len {
         true -> len,
         false -> {
-            transition services[idx].id == target_id {
-                true -> idx,
-                false -> find_service_step(services, idx + 1u64, len, target_id)
+            transition services[service_index].id == target_id {
+                true -> service_index,
+                false -> find_service_step(services, service_index + 1u64, len, target_id)
             }
         }
     }
@@ -318,35 +348,34 @@ public machine find_service(
     target_id: u64
 ) -> u64
     requires len <= services.length
-    terminates?
 {
     find_service_step(services, 0u64, len, target_id)
 }
 
 machine installation_reach_step(
     decls: @[|bm|::BoundaryMachineDeclaration],
-    idx: u64,
+    declaration_index: u64,
     len: u64,
-    out: @mutable [u64],
-    out_len: u64
+    output: @mutable [u64],
+    output_len: u64
 ) -> u64
-    requires idx <= len
+    requires declaration_index <= len
     requires len <= decls.length
-    requires out_len <= out.length
-    terminates?
+    requires output_len <= output.length
+    terminates by len - declaration_index
 {
-    transition idx == len {
-        true -> out_len,
+    transition declaration_index == len {
+        true -> output_len,
         false -> {
-            let row: |bm|::BoundaryMachineDeclaration = decls[idx];
+            let row: |bm|::BoundaryMachineDeclaration = decls[declaration_index];
             transition row.service_reach_is_installation_bound {
-                false -> installation_reach_step(decls, idx + 1u64, len, out, out_len),
+                false -> installation_reach_step(decls, declaration_index + 1u64, len, output, output_len),
                 true -> {
-                    transition out_len < out.length {
-                        false -> out_len,
+                    transition output_len < output.length {
+                        false -> output_len,
                         true -> {
-                            out[out_len] = row.id;
-                            installation_reach_step(decls, idx + 1u64, len, out, out_len + 1u64)
+                            output[output_len] = row.id;
+                            installation_reach_step(decls, declaration_index + 1u64, len, output, output_len + 1u64)
                         }
                     }
                 }
@@ -359,10 +388,9 @@ machine installation_reach_step(
 public machine collect_installation_reach_requirements(
     decls: @[|bm|::BoundaryMachineDeclaration],
     len: u64,
-    out: @mutable [u64]
+    output: @mutable [u64]
 ) -> u64
     requires len <= decls.length
-    terminates?
 {
-    installation_reach_step(decls, 0u64, len, out, 0u64)
+    installation_reach_step(decls, 0u64, len, output, 0u64)
 }

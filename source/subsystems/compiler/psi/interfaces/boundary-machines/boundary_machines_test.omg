@@ -3,16 +3,15 @@ use queries.omg as q;
 
 public trait PsiInterfacesBoundaryMachinesTests {
     machine run()
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 machine expect(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {
         },
         false -> {
@@ -24,7 +23,6 @@ machine expect(
 machine boundary_execution_and_contract_queries_test()
     satisfies PsiInterfacesBoundaryMachinesTests::run
     crashes? Trap
-    terminates?
 {
     // CheckedBoundaryExecution predicates
     expect(!|bm|::execution_compiler_owned(|bm|::CheckedBoundaryExecution::Provider));
@@ -148,7 +146,6 @@ machine boundary_execution_and_contract_queries_test()
 machine interface_queries_binary_search_and_uniqueness_test()
     satisfies PsiInterfacesBoundaryMachinesTests::run
     crashes? Trap
-    terminates?
 {
     let direct_cbs: [|q|::CallbackApplicationRow; 2] = [
         |q|::CallbackApplicationRow {
@@ -280,7 +277,6 @@ machine interface_queries_binary_search_and_uniqueness_test()
 machine root_introduction_report_identity_test()
     satisfies PsiInterfacesBoundaryMachinesTests::run
     crashes? Trap
-    terminates?
 {
     let domain_tag: [u8; 38] = [
         112u8,
