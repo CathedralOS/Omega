@@ -97,6 +97,7 @@ data OmegaEntryBoundKind {
     case VariableSum(limit: i32, relation: OmegaSumRelation);
     case SliceExtent(term: i32, relation: OmegaSumRelation, width: i32);
     case LiteralPair;
+    case DifferenceOrder(strength: i32);
 }
 
 data OmegaEntryBound {

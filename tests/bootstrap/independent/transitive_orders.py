@@ -6617,6 +6617,247 @@ machine main() -> u8 {
     )
 
 
+def word_ceiling_lit_add_ne_max_derived_lower_and_diff_order_cases():
+    pos_src = rb"""
+machine narrow_succ(count: u64, idx: u64) -> u32
+    requires count <= 4294967295u64
+{
+    match idx < count {
+        true -> (idx + 1u64) as u32,
+        false -> 0u32
+    }
+}
+
+machine inc_u32_ne_max(x: u32) -> u32 {
+    match x == 4294967295u32 {
+        true -> 0u32,
+        false -> x + 1u32
+    }
+}
+
+machine inc_u64_ne_max(x: u64) -> u64 {
+    match x != 0xFFFF_FFFF_FFFF_FFFFu64 {
+        true -> x + 1u64,
+        false -> 0u64
+    }
+}
+
+machine clamped_span(base: u64, rs: u64, re: u64) -> u64 {
+    let lo: u64 = match rs > base { true -> rs, false -> base };
+    match lo < re {
+        true -> re - base,
+        false -> 0u64
+    }
+}
+
+machine copy_diff(dst: @[u64], split: u64, total: u64, idx: u64) -> u64
+    requires split <= total
+    requires (total - split) <= dst.length
+    terminates?
+{
+    match idx < total - split {
+        false -> idx,
+        true -> copy_diff(dst, split, total, idx + 1u64)
+    }
+}
+
+machine run_diff(dst: @[u64], split: u64, total: u64) -> u64 terminates? {
+    match split <= total {
+        false -> 0u64,
+        true -> {
+            let taken: u64 = total - split;
+            match taken <= dst.length {
+                true -> copy_diff(dst, split, total, 0u64),
+                false -> 0u64
+            }
+        }
+    }
+}
+
+machine main() -> u8 terminates? {
+    let buf: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let a: u32 = narrow_succ(100u64, 41u64);
+    let b: u32 = inc_u32_ne_max(41u32);
+    let c: u64 = inc_u64_ne_max(41u64);
+    let d: u64 = clamped_span(10u64, 20u64, 52u64);
+    let e: u64 = run_diff(@buf[..], 10u64, 13u64);
+    match (a == 42u32) && (b == 42u32) && (c == 42u64) && (d == 42u64) && (e == 3u64) {
+        true -> 42,
+        _ -> 1
+    }
+}
+"""
+
+    neg_word_ceil_off_by_one = rb"""
+machine f(count: u64, idx: u64) -> u32
+    requires count <= 4294967296u64
+{
+    match idx < count {
+        true -> (idx + 1u64) as u32,
+        false -> 0u32
+    }
+}
+machine main() -> u8 { _ = f(100u64, 41u64); 0 }
+"""
+
+    neg_word_ceil_non_strict = rb"""
+machine f(count: u64, idx: u64) -> u32
+    requires count <= 4294967295u64
+{
+    match idx <= count {
+        true -> (idx + 1u64) as u32,
+        false -> 0u32
+    }
+}
+machine main() -> u8 { _ = f(100u64, 41u64); 0 }
+"""
+
+    neg_ne_u32_non_max = rb"""
+machine inc(x: u32) -> u32 {
+    match x == 4294967294u32 {
+        true -> 0u32,
+        false -> x + 1u32
+    }
+}
+machine main() -> u8 { _ = inc(41u32); 0 }
+"""
+
+    neg_ne_u64_plus_two = rb"""
+machine inc2(x: u64) -> u64 {
+    match x != 0xFFFF_FFFF_FFFF_FFFFu64 {
+        true -> x + 2u64,
+        false -> 0u64
+    }
+}
+machine main() -> u8 { _ = inc2(41u64); 0 }
+"""
+
+    neg_derived_lower_mut_lo = rb"""
+machine span(base: u64, rs: u64, re: u64) -> u64 {
+    mutable lo: u64 = match rs > base { true -> rs, false -> base };
+    lo = 0u64;
+    match lo < re {
+        true -> re - base,
+        false -> 0u64
+    }
+}
+machine main() -> u8 { _ = span(10u64, 20u64, 5u64); 0 }
+"""
+
+    neg_derived_lower_strict_from_incl = rb"""
+machine need_lt(a: u64, b: u64) -> u64 requires a < b { b - a }
+machine span(base: u64, rs: u64, re: u64) -> u64 {
+    let lo: u64 = match rs > base { true -> rs, false -> base };
+    match lo <= re {
+        true -> need_lt(base, re),
+        false -> 0u64
+    }
+}
+machine main() -> u8 { _ = span(10u64, 5u64, 10u64); 0 }
+"""
+
+    neg_diff_unguarded = rb"""
+machine need_diff(dst: @[u64], split: u64, total: u64) -> u64
+    requires split <= total
+    requires (total - split) <= dst.length
+{
+    total - split
+}
+machine run(dst: @[u64], split: u64, total: u64) -> u64 {
+    match split <= total {
+        true -> need_diff(dst, split, total),
+        false -> 0u64
+    }
+}
+machine main() -> u8 {
+    let buf: [u64; 2] = [0u64, 0u64];
+    _ = run(@buf[..], 0u64, 10u64);
+    0
+}
+"""
+
+    neg_diff_mut_split = rb"""
+machine need_diff(dst: @[u64], split: u64, total: u64) -> u64
+    requires split <= total
+    requires (total - split) <= dst.length
+{
+    total - split
+}
+machine run(dst: @[u64], split0: u64, total: u64) -> u64 {
+    mutable split: u64 = split0;
+    match split <= total {
+        false -> 0u64,
+        true -> {
+            let taken: u64 = total - split;
+            split = 0u64;
+            match taken <= dst.length {
+                true -> need_diff(dst, split, total),
+                false -> 0u64
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    let buf: [u64; 2] = [0u64, 0u64];
+    _ = run(@buf[..], 9u64, 10u64);
+    0
+}
+"""
+
+    neg_diff_strict_mismatch = rb"""
+machine need_diff(dst: @[u64], split: u64, total: u64) -> u64
+    requires split <= total
+    requires (total - split) < dst.length
+{
+    total - split
+}
+machine run(dst: @[u64], split: u64, total: u64) -> u64 {
+    match split <= total {
+        false -> 0u64,
+        true -> {
+            let taken: u64 = total - split;
+            match taken <= dst.length {
+                true -> need_diff(dst, split, total),
+                false -> 0u64
+            }
+        }
+    }
+}
+machine main() -> u8 {
+    let buf: [u64; 2] = [0u64, 0u64];
+    _ = run(@buf[..], 0u64, 2u64);
+    0
+}
+"""
+
+    return (
+        [
+            ("word-ceiling-lit-add-ne-max-derived-lower-and-diff-order",
+             encode([("app", 0)], [], [(0, pos_src)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("word-ceil-lit-add-off-by-one-refused",
+             encode([("app", 0)], [], [(0, neg_word_ceil_off_by_one)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("word-ceil-lit-add-non-strict-refused",
+             encode([("app", 0)], [], [(0, neg_word_ceil_non_strict)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("ne-u32-non-max-succ-refused",
+             encode([("app", 0)], [], [(0, neg_ne_u32_non_max)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("ne-u64-max-plus-two-refused",
+             encode([("app", 0)], [], [(0, neg_ne_u64_plus_two)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("derived-lower-guard-mut-lo-refused",
+             encode([("app", 0)], [], [(0, neg_derived_lower_mut_lo)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("derived-lower-guard-strict-from-incl-refused",
+             encode([("app", 0)], [], [(0, neg_derived_lower_strict_from_incl)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("diff-order-entry-unguarded-refused",
+             encode([("app", 0)], [], [(0, neg_diff_unguarded)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("diff-order-entry-mut-split-refused",
+             encode([("app", 0)], [], [(0, neg_diff_mut_split)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("diff-order-entry-strict-mismatch-refused",
+             encode([("app", 0)], [], [(0, neg_diff_strict_mismatch)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -6773,4 +7014,7 @@ if __name__ == "__main__":
     sr_pos, sr_neg = slice_read_bitand_midpoint_joined_match_and_transitive_length_cases()
     programs.extend(sr_pos)
     refusals.extend(sr_neg)
+    wc_pos, wc_neg = word_ceiling_lit_add_ne_max_derived_lower_and_diff_order_cases()
+    programs.extend(wc_pos)
+    refusals.extend(wc_neg)
     run_cases(__doc__, programs, refusals)

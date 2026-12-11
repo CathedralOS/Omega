@@ -1078,15 +1078,162 @@ machine OmegaScalarCompiler::derived_scalar_order(
     machine shifted_left() {
         transition strict == 0 {
             true -> shifted_left_base(self.shifted_order_base(left))
-            _ -> return 0
+            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
         }
     }
     machine shifted_left_base(base: i32) {
-        transition (base != left) && (self.order_shift(left, base) == 1) {
-            true -> return self.derived_scalar_order(source, state_index, before, base, right, guard, truth, 1)
+        transition (base != left) && (self.order_shift(left, base) == 1) &&
+            (self.derived_scalar_order(source, state_index, before, base, right, guard, truth, 1) == 1) {
+            true -> return 1
+            _ -> return self.guard_derived_lower_order(source, state_index, before, left, right, guard, truth, strict)
+        }
+    }
+}
+
+// Chain a derived lower order `left <= mid` (e.g. from a MatchExpr clamping `mid`)
+// with a guarded comparison `mid <= right` (or `mid < right`) when all three
+// operands are stable. Passing guard == -2 prevents recursive re-entry.
+machine OmegaScalarCompiler::guard_derived_lower_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    left: i32, right: i32, guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition (guard != -2) &&
+        (self.stable_predicate(state_index, left) == 1) &&
+        (self.stable_predicate(state_index, right) == 1) {
+        true -> direct_guard()
+        _ -> return 0
+    }
+    machine direct_guard() {
+        transition (guard >= 0) &&
+            (self.predicate_derived_lower_order(source, state_index, before, left, right, guard, truth, strict, 0) == 1) {
+            true -> return 1
+            _ -> active_facts()
+        }
+    }
+    machine active_facts() {
+        transition (guard >= 0) && (guard == self.value_guard.condition) && (truth == self.value_guard.truth) {
+            true -> next_fact(self.operand_fact_count)
+            _ -> stmt_start()
+        }
+    }
+    machine next_fact(count: i32) {
+        transition count > self.first_operand_fact {
+            true -> check_fact(count - 1, self.operand_facts[count - 1])
+            _ -> stmt_start()
+        }
+    }
+    machine check_fact(idx: i32, row: OmegaBranchFact) {
+        transition self.predicate_derived_lower_order(source, state_index, before, left, right,
+            row.condition, row.truth, strict, 0) {
+            1 -> return 1
+            _ -> next_fact(idx)
+        }
+    }
+    machine stmt_start() {
+        let body: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
+        transition (before >= 0) && (before < body.statement_count) {
+            true -> next_edge(self.enclosing_match_edges[body.first_statement + before])
             _ -> return 0
         }
     }
+    machine next_edge(edge: i32) {
+        transition edge > 0 { true -> check_edge(edge - 1, 1) _ -> neg_edge(edge) }
+    }
+    machine neg_edge(edge: i32) {
+        transition edge < 0 { true -> check_edge(-1 - edge, 0) _ -> return 0 }
+    }
+    machine check_edge(test: i32, ctruth: i32) {
+        let cond: i32 = self.parser.statements[test].item_index;
+        transition self.predicate_derived_lower_order(source, state_index, before, left, right,
+            cond, ctruth, strict, 1) {
+            1 -> return 1
+            _ -> next_edge(self.enclosing_match_edges[test])
+        }
+    }
+}
+
+machine OmegaScalarCompiler::predicate_derived_lower_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    left: i32, right: i32, pred: i32, truth: i32, strict: i32, stable_only: i32
+) -> i32 {
+    transition pred >= 0 {
+        true -> kind()
+        _ -> return 0
+    }
+    machine kind() {
+        transition self.value_kinds[pred] {
+            OmegaCheckedValueKind::Place -> snapshot(self.stable_boolean_initializer(state_index, pred))
+            OmegaCheckedValueKind::LogicalNot -> return self.predicate_derived_lower_order(
+                source, state_index, before, left, right, self.value_payloads[pred], 1 - truth, strict, stable_only)
+            OmegaCheckedValueKind::BooleanBinary -> binary(self.parser.binary_expressions[self.value_payloads[pred]])
+            _ -> return 0
+        }
+    }
+    machine snapshot(origin: i32) {
+        transition origin >= 0 {
+            true -> return self.predicate_derived_lower_order(
+                source, state_index, before, left, right, origin, truth, strict, stable_only)
+            _ -> return 0
+        }
+    }
+    machine binary(row: OmegaBinaryExpressionSyntax) {
+        transition row.operator {
+            OmegaBinaryOperatorKind::And -> conjunct(row)
+            OmegaBinaryOperatorKind::Or -> disjunct(row)
+            OmegaBinaryOperatorKind::Less -> directed(row.left, row.right, truth)
+            OmegaBinaryOperatorKind::LessEqual -> directed(row.left, row.right, 1 - truth)
+            OmegaBinaryOperatorKind::Greater -> directed(row.right, row.left, truth)
+            OmegaBinaryOperatorKind::GreaterEqual -> directed(row.right, row.left, 1 - truth)
+            OmegaBinaryOperatorKind::Equal -> equal_sides(row)
+            _ -> return 0
+        }
+    }
+    machine conjunct(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> return (self.predicate_derived_lower_order(source, state_index, before, left, right, row.left, 1, strict, stable_only) == 1) ||
+                (self.predicate_derived_lower_order(source, state_index, before, left, right, row.right, 1, strict, stable_only) == 1)
+            _ -> return 0
+        }
+    }
+    machine disjunct(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 0 {
+            true -> return (self.predicate_derived_lower_order(source, state_index, before, left, right, row.left, 0, strict, stable_only) == 1) ||
+                (self.predicate_derived_lower_order(source, state_index, before, left, right, row.right, 0, strict, stable_only) == 1)
+            _ -> return 0
+        }
+    }
+    machine directed(a: i32, b: i32, cstrict: i32) {
+        transition truth == 1 {
+            true -> compare(a, b, cstrict)
+            _ -> compare(b, a, cstrict)
+        }
+    }
+    machine equal_sides(row: OmegaBinaryExpressionSyntax) {
+        transition truth == 1 {
+            true -> equal_first(row)
+            _ -> return 0
+        }
+    }
+    machine equal_first(row: OmegaBinaryExpressionSyntax) {
+        transition self.predicate_compare_derived_lower(source, state_index, before, left, right, pred, row.left, row.right, 0, strict, stable_only) {
+            1 -> return 1
+            _ -> return self.predicate_compare_derived_lower(source, state_index, before, left, right, pred, row.right, row.left, 0, strict, stable_only)
+        }
+    }
+    machine compare(subject: i32, other: i32, cstrict: i32) {
+        return self.predicate_compare_derived_lower(source, state_index, before, left, right, pred, subject, other, cstrict, strict, stable_only);
+    }
+}
+
+machine OmegaScalarCompiler::predicate_compare_derived_lower(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    left: i32, right: i32, pred: i32, subject: i32, other: i32, cstrict: i32, strict: i32, stable_only: i32
+) -> i32 {
+    let need_strict: i32 = (strict == 1) && (cstrict == 0);
+    return ((stable_only == 0) || ((self.pure_value(pred) == 1) && (self.stable_predicate(state_index, pred) == 1))) &&
+        (self.same_unsigned_value(other, right) == 1) &&
+        (self.stable_predicate(state_index, subject) == 1) &&
+        (self.prove_actual_scalar_order(source, state_index, before, left, subject, -2, 0, need_strict) == 1);
 }
 
 // Check whether an ArmResult statement belongs to the block-armed match rooted

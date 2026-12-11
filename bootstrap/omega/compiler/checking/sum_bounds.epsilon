@@ -21,6 +21,7 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         transition operation.operator {
             OmegaBinaryOperatorKind::Add -> add(low, high, strict, operation)
             OmegaBinaryOperatorKind::Multiply -> tree(low, high, strict)
+            OmegaBinaryOperatorKind::Subtract -> diff_bound(high, strict, operation)
             _ -> upper(low, high, strict, reversible)
         }
     }
@@ -298,7 +299,124 @@ machine OmegaScalarCompiler::decode_sum_bound(@mutable self, source: @[u8], stat
         self.bound_total = self.bound_total + 1;
         return 1;
     }
+    machine diff_bound(high: i32, strict: i32, operation: OmegaBinaryExpressionSyntax) {
+        let a: i32 = self.unsigned_formal(source, state, 0, operation.left, 1);
+        let b: i32 = self.unsigned_formal(source, state, 0, operation.right, 1);
+        transition (strict < 2) && (self.bound_total < 16384) &&
+            (a >= 0) && (b >= 0) && (self.parameter_types[a] == 64) && (self.parameter_types[b] == 64) {
+            true -> diff_limit(high, strict, a, b, self.slice_length_cell(source, state, 0, high))
+            _ -> unsupported()
+        }
+    }
+    machine diff_limit(high: i32, strict: i32, a: i32, b: i32, slice: i32) {
+        let first: i32 = self.state_first_parameter(state);
+        transition (slice >= first) && (slice - first < self.state_parameter_count(state)) {
+            true -> retain_difference(strict, a, b, slice, 8)
+            _ -> diff_scalar_limit(strict, a, b, self.unsigned_formal(source, state, 0, high, 1))
+        }
+    }
+    machine diff_scalar_limit(strict: i32, a: i32, b: i32, scalar: i32) {
+        transition (scalar >= 0) && (self.parameter_types[scalar] == 64) {
+            true -> retain_difference(strict, a, b, scalar, 0)
+            _ -> unsupported()
+        }
+    }
+    machine retain_difference(strict: i32, a: i32, b: i32, limit: i32, limit_off: i32) {
+        self.entry_bounds[self.bound_total].kind = OmegaEntryBoundKind::DifferenceOrder(strict);
+        self.entry_bounds[self.bound_total].root = a;
+        self.entry_bounds[self.bound_total].offset = 0;
+        self.entry_bounds[self.bound_total].field = -1;
+        self.entry_bounds[self.bound_total].right = b;
+        self.entry_bounds[self.bound_total].right_offset = 0;
+        self.entry_bounds[self.bound_total].right_field = -1;
+        self.entry_bounds[self.bound_total].minimum = limit;
+        self.entry_bounds[self.bound_total].maximum = limit_off;
+        self.entry_bounds[self.bound_total].ceiling_high = 0;
+        self.bound_total = self.bound_total + 1;
+        return 1;
+    }
     machine unsupported() { self.record_incomplete(4, row.operator_start); return 0; }
+}
+
+// Prove `(arg_a - arg_b) <= limit` (or `<` when strict == 1) at a call site.
+// First proves `arg_b <= arg_a` so the unsigned difference cannot underflow.
+machine OmegaScalarCompiler::prove_difference_order(
+    @mutable self, source: @[u8], state_index: i32, before: i32,
+    arg_a: i32, arg_b: i32, arg_limit: i32, limit_off: i32,
+    guard: i32, truth: i32, strict: i32
+) -> i32 {
+    transition self.prove_actual_scalar_order(source, state_index, before, arg_b, arg_a, guard, truth, 0) {
+        1 -> direct()
+        _ -> return 0
+    }
+    machine direct() {
+        transition limit_off {
+            8 -> direct_slice()
+            0 -> direct_scalar()
+            _ -> return 0
+        }
+    }
+    machine direct_slice() {
+        transition self.prove_actual_slice_index(source, state_index, before, arg_a, arg_limit, guard, truth, strict) {
+            1 -> return 1
+            _ -> slice_kind()
+        }
+    }
+    machine direct_scalar() {
+        transition self.prove_actual_scalar_order(source, state_index, before, arg_a, arg_limit, guard, truth, strict) {
+            1 -> return 1
+            _ -> guard_check(arg_limit, 0, self.ordered_scalar_cell(source, state_index, before, arg_limit, 1, 1))
+        }
+    }
+    machine slice_kind() {
+        transition self.value_kinds[arg_limit] {
+            OmegaCheckedValueKind::ForwardedReference -> guard_check(self.value_payloads[arg_limit], 8, self.value_payloads[arg_limit])
+            _ -> known_slice(self.known_slice_length(source, arg_limit))
+        }
+    }
+    machine known_slice(count: i32) {
+        let la: i32 = self.interval_literal(arg_a);
+        let lb: i32 = self.interval_literal(arg_b);
+        return (count >= strict) && (la >= 0) && (lb >= 0) && (la >= lb) && (la - lb <= count - strict);
+    }
+    machine guard_check(limit_ref: i32, loff: i32, lcell: i32) {
+        let goal: OmegaGuardGoal = OmegaGuardGoal::DiffAtBound(state_index, arg_a, arg_b, limit_ref, loff, strict);
+        transition (self.guard_implies(goal, guard, truth) == 1) ||
+            (self.statement_arm_stable_goal(state_index, before, goal) == 1) {
+            true -> return 1
+            _ -> inherited(lcell, loff)
+        }
+    }
+    machine inherited(lcell: i32, loff: i32) {
+        let acell: i32 = self.ordered_scalar_cell(source, state_index, before, arg_a, 1, 1);
+        let bcell: i32 = self.ordered_scalar_cell(source, state_index, before, arg_b, 1, 1);
+        transition (acell >= 0) && (bcell >= 0) && (lcell >= 0) &&
+            (self.preserve_entry_place(state_index, before, acell, 0) == 1) &&
+            (self.preserve_entry_place(state_index, before, bcell, 0) == 1) &&
+            (self.preserve_entry_place(state_index, before, lcell, loff) == 1) {
+            true -> scan(acell, bcell, lcell, loff, 0)
+            _ -> return 0
+        }
+    }
+    machine scan(acell: i32, bcell: i32, lcell: i32, loff: i32, idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> check_bound(acell, bcell, lcell, loff, idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> return 0
+        }
+    }
+    machine check_bound(acell: i32, bcell: i32, lcell: i32, loff: i32, idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::DifferenceOrder{strength} -> match_bound(acell, bcell, lcell, loff, idx, row, strength)
+            _ -> scan(acell, bcell, lcell, loff, idx + 1)
+        }
+    }
+    machine match_bound(acell: i32, bcell: i32, lcell: i32, loff: i32, idx: i32, row: OmegaEntryBound, s: i32) {
+        transition (s >= strict) && (row.root == acell) && (row.right == bcell) &&
+            (row.minimum == lcell) && (row.maximum == loff) {
+            true -> return 1
+            _ -> scan(acell, bcell, lcell, loff, idx + 1)
+        }
+    }
 }
 
 // Both operands must denote their checked values from the comparison. A
