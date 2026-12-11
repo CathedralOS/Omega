@@ -1,4 +1,6 @@
-use super::spelled_declarations::{SpanEnvelope, insert_handle_ordered, roster_offset};
+use super::spelled_declarations::{
+    SpanEnvelope, insert_handle_ordered, remove_handle_ordered, roster_offset,
+};
 use crate::source_state::machine::Machine;
 use crate::source_state::signature::StateParameter;
 use crate::source_state::state::State;
@@ -55,14 +57,14 @@ fn unrecord_state_statement_span(
     if let Some((generation, first_bucket, last_bucket)) = statement_span_buckets(span) {
         for bucket in first_bucket..=last_bucket {
             if let Some(rows) = by_bucket.get_mut(&(generation, bucket)) {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     by_bucket.remove(&(generation, bucket));
                 }
             }
         }
     } else {
-        large.retain(|&existing| existing != handle);
+        remove_handle_ordered(large, handle);
     }
 }
 
@@ -176,6 +178,9 @@ impl MachineDeclarationTable {
     pub fn from_rooted_arena(arena: RootedArena<Machine>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<Machine>>> =
             HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         let mut by_state: HandleKeyMap<Handle<State>, Vec<Handle<Machine>>> =
             HandleKeyMap::default();
         let mut states_envelope = SpanEnvelope::default();
@@ -270,7 +275,7 @@ impl MachineDeclarationTable {
         if freed {
             let map = Arc::make_mut(&mut self.by_symbol);
             if let Some(rows) = map.get_mut(&old_symbol) {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     map.remove(&old_symbol);
                 }
@@ -280,7 +285,7 @@ impl MachineDeclarationTable {
                 let by_state = Arc::make_mut(&mut self.by_state);
                 for state in old_states.handles() {
                     if let Some(rows) = by_state.get_mut(&state) {
-                        rows.retain(|&existing| existing != handle);
+                        remove_handle_ordered(rows, handle);
                         if rows.is_empty() {
                             by_state.remove(&state);
                         }
@@ -382,7 +387,7 @@ impl MachineDeclarationTable {
     ) {
         let map = Arc::make_mut(&mut self.by_symbol);
         if let Some(rows) = map.get_mut(&old_symbol) {
-            rows.retain(|&existing| existing != handle);
+            remove_handle_ordered(rows, handle);
             if rows.is_empty() {
                 map.remove(&old_symbol);
             }
@@ -402,7 +407,7 @@ impl MachineDeclarationTable {
         let map = Arc::make_mut(&mut self.by_state);
         for state in old_states.handles() {
             if let Some(rows) = map.get_mut(&state) {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     map.remove(&state);
                 }
@@ -551,6 +556,9 @@ impl MachineStateTable {
 
     pub fn from_rooted_arena(arena: RootedArena<State>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<State>>> = HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         let mut by_statement_bucket: HandleKeyMap<(u32, u32), Vec<Handle<State>>> =
             HandleKeyMap::default();
         let mut large_statement_spans = Vec::new();
@@ -668,7 +676,7 @@ impl MachineStateTable {
         if freed {
             let map = Arc::make_mut(&mut self.by_symbol);
             if let Some(rows) = map.get_mut(&old_symbol) {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     map.remove(&old_symbol);
                 }
@@ -763,7 +771,7 @@ impl MachineStateTable {
     ) {
         let map = Arc::make_mut(&mut self.by_symbol);
         if let Some(rows) = map.get_mut(&old_symbol) {
-            rows.retain(|&existing| existing != handle);
+            remove_handle_ordered(rows, handle);
             if rows.is_empty() {
                 map.remove(&old_symbol);
             }
@@ -915,6 +923,9 @@ impl StateParameterTable {
     pub fn from_rooted_arena(arena: RootedArena<StateParameter>) -> Self {
         let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<StateParameter>>> =
             HandleKeyMap::default();
+        if !arena.is_empty() {
+            by_symbol.reserve(arena.len());
+        }
         for (handle, parameter) in arena.iter() {
             by_symbol.entry(parameter.symbol).or_default().push(handle);
         }
@@ -994,7 +1005,7 @@ impl StateParameterTable {
         if freed {
             let map = Arc::make_mut(&mut self.by_symbol);
             if let Some(rows) = map.get_mut(&old_symbol) {
-                rows.retain(|&existing| existing != handle);
+                remove_handle_ordered(rows, handle);
                 if rows.is_empty() {
                     map.remove(&old_symbol);
                 }
@@ -1022,7 +1033,7 @@ impl StateParameterTable {
     ) {
         let map = Arc::make_mut(&mut self.by_symbol);
         if let Some(rows) = map.get_mut(&old_symbol) {
-            rows.retain(|&existing| existing != handle);
+            remove_handle_ordered(rows, handle);
             if rows.is_empty() {
                 map.remove(&old_symbol);
             }

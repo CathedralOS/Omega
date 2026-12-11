@@ -1,0 +1,395 @@
+public data StatementSpan [copy] {
+    generation: u32;
+    start_index: u32;
+    count: u32;
+}
+
+public data StatementBucketRange [copy] {
+    valid: bool;
+    generation: u32;
+    first_bucket: u32;
+    last_bucket: u32;
+}
+
+public data StateHandle [copy] {
+    generation: u32;
+    arena_index: u32;
+}
+
+public machine state_handle_lt(
+    left: StateHandle,
+    right: StateHandle
+) -> bool {
+    match left.generation < right.generation {
+        true -> true,
+        false ->
+            match left.generation == right.generation {
+                true -> left.arena_index < right.arena_index,
+                false -> false
+            }
+    }
+}
+
+public machine state_handle_eq(
+    left: StateHandle,
+    right: StateHandle
+) -> bool {
+    left.generation == right.generation && left.arena_index == right.arena_index
+}
+
+machine empty_bucket_range(
+) -> StatementBucketRange {
+    StatementBucketRange {
+        valid: false,
+        generation: 0u32,
+        first_bucket: 0u32,
+        last_bucket: 0u32
+    }
+}
+
+public machine statement_span_buckets(
+    span: StatementSpan
+) -> StatementBucketRange {
+    match span.count == 0u32 {
+        true -> empty_bucket_range(),
+        false -> {
+            let offset: u32 = span.count - 1u32;
+            let max_start: u32 = 4294967295u32 - offset;
+            match span.start_index <= max_start {
+                false -> empty_bucket_range(),
+                true -> {
+                    let end_inclusive: u32 = span.start_index + offset;
+                    let first_bucket: u32 = span.start_index / 64u32;
+                    let last_bucket: u32 = end_inclusive / 64u32;
+                    match last_bucket >= first_bucket {
+                        false -> empty_bucket_range(),
+                        true -> {
+                            let bucket_span: u32 = last_bucket - first_bucket;
+                            match bucket_span <= 1024u32 {
+                                true -> StatementBucketRange {
+                                        valid: true,
+                                        generation: span.generation,
+                                        first_bucket: first_bucket,
+                                        last_bucket: last_bucket
+                                    },
+                                false -> empty_bucket_range()
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine partition_point_loop(
+    rows: @[StateHandle],
+    lo: u64,
+    size: u64,
+    limit: u64,
+    target: StateHandle
+) -> u64
+    requires lo <= limit && limit <= rows.length && size <= limit - lo
+    ensures result <= limit
+    terminates by size
+{
+    match size == 0u64 {
+        true -> lo,
+        false -> {
+            let half: u64 = size / 2u64;
+            match half < size {
+                false -> lo,
+                true ->
+                    match half <= limit - lo {
+                        false -> lo,
+                        true -> {
+                            let mid: u64 = lo + half;
+                            let rem: u64 = size - half;
+                            match rem >= 1u64 {
+                                false -> lo,
+                                true ->
+                                    match state_handle_lt(rows[mid], target) {
+                                        true -> partition_point_loop(rows, mid + 1u64, rem - 1u64, limit, target),
+                                        false -> partition_point_loop(rows, lo, half, limit, target)
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}
+
+public machine partition_point_states(
+    rows: @[StateHandle],
+    len: u64,
+    target: StateHandle
+) -> u64
+    requires len <= rows.length
+    ensures result <= len
+{
+    partition_point_loop(rows, 0u64, len, len, target)
+}
+
+machine shift_right_states(
+    rows: @mutable [StateHandle],
+    pos: u64,
+    cursor: u64
+)
+    requires pos <= cursor && cursor < rows.length
+    terminates by cursor - pos
+{
+    match cursor > pos {
+        false -> {
+        },
+        true -> {
+            let prev: u64 = cursor - 1u64;
+            rows[cursor] = rows[prev];
+            shift_right_states(rows, pos, prev)
+        }
+    }
+}
+
+public machine insert_handle_ordered(
+    rows: @mutable [StateHandle],
+    len: u64,
+    handle: StateHandle
+) -> u64
+    requires len <= rows.length
+    ensures result <= rows.length
+{
+    let pos: u64 = partition_point_states(@rows[..], len, handle);
+    match pos < len {
+        true ->
+            match state_handle_eq(rows[pos], handle) {
+                true -> len,
+                false ->
+                    match len < rows.length {
+                        false -> len,
+                        true -> {
+                            shift_right_states(rows, pos, len);
+                            rows[pos] = handle;
+                            len + 1u64
+                        }
+                    }
+            },
+        false ->
+            match len < rows.length {
+                false -> len,
+                true -> {
+                    rows[pos] = handle;
+                    len + 1u64
+                }
+            }
+    }
+}
+
+machine shift_left_states(
+    rows: @mutable [StateHandle],
+    cursor: u64,
+    last: u64
+)
+    requires cursor <= last && last < rows.length
+    terminates by last - cursor
+{
+    match cursor < last {
+        false -> {
+        },
+        true -> {
+            let next: u64 = cursor + 1u64;
+            rows[cursor] = rows[next];
+            shift_left_states(rows, next, last)
+        }
+    }
+}
+
+public machine remove_handle_ordered(
+    rows: @mutable [StateHandle],
+    len: u64,
+    handle: StateHandle
+) -> u64
+    requires len <= rows.length
+    ensures result <= len
+{
+    let pos: u64 = partition_point_states(@rows[..], len, handle);
+    match pos < len {
+        false -> len,
+        true ->
+            match state_handle_eq(rows[pos], handle) {
+                false -> len,
+                true -> {
+                    let new_len: u64 = len - 1u64;
+                    shift_left_states(rows, pos, new_len);
+                    new_len
+                }
+            }
+    }
+}
+
+public machine record_bucket_range_route(
+    span: StatementSpan,
+    bucket_rows: @mutable [StateHandle],
+    bucket_lens: @mutable [u64],
+    bucket_stride: u64,
+    large_spans: @mutable [StateHandle],
+    large_len: u64,
+    handle: StateHandle
+) -> u64
+    requires large_len <= large_spans.length && bucket_stride > 0u64 && bucket_stride <= 64u64
+    ensures result <= large_spans.length
+{
+    match span.count == 0u32 {
+        true -> large_len,
+        false -> {
+            let range: StatementBucketRange = statement_span_buckets(span);
+            match range.valid {
+                false -> insert_handle_ordered(large_spans, large_len, handle),
+                true ->
+                    match range.last_bucket >= range.first_bucket {
+                        false -> large_len,
+                        true -> {
+                            let count_u64: u64 = ((range.last_bucket - range.first_bucket) as u64) + 1u64;
+                            record_buckets_loop(range.first_bucket as u64, count_u64, bucket_rows, bucket_lens, bucket_stride, handle);
+                            large_len
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine record_buckets_loop(
+    bucket: u64,
+    remaining: u64,
+    bucket_rows: @mutable [StateHandle],
+    bucket_lens: @mutable [u64],
+    bucket_stride: u64,
+    handle: StateHandle
+)
+    requires bucket_stride > 0u64 && bucket_stride <= 64u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            match bucket < bucket_lens.length {
+                false -> {
+                },
+                true -> {
+                    let cur_len: u64 = bucket_lens[bucket];
+                    match bucket <= 4294967295u64 {
+                        false -> {
+                        },
+                        true -> {
+                            let base: u64 = bucket * bucket_stride;
+                            let end: u64 = base + bucket_stride;
+                            match end <= bucket_rows.length {
+                                false -> {
+                                },
+                                true ->
+                                    match cur_len <= bucket_stride {
+                                        false -> {
+                                        },
+                                        true -> {
+                                            let next_len: u64 = insert_handle_ordered(@mutable bucket_rows[base..end], cur_len, handle);
+                                            bucket_lens[bucket] = next_len;
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            };
+            match bucket < 18446744073709551615u64 {
+                false -> {
+                },
+                true -> record_buckets_loop(bucket + 1u64, remaining - 1u64, bucket_rows, bucket_lens, bucket_stride, handle)
+            }
+        }
+    }
+}
+
+public machine unrecord_bucket_range_route(
+    span: StatementSpan,
+    bucket_rows: @mutable [StateHandle],
+    bucket_lens: @mutable [u64],
+    bucket_stride: u64,
+    large_spans: @mutable [StateHandle],
+    large_len: u64,
+    handle: StateHandle
+) -> u64
+    requires large_len <= large_spans.length && bucket_stride > 0u64 && bucket_stride <= 64u64
+    ensures result <= large_len
+{
+    match span.count == 0u32 {
+        true -> large_len,
+        false -> {
+            let range: StatementBucketRange = statement_span_buckets(span);
+            match range.valid {
+                false -> remove_handle_ordered(large_spans, large_len, handle),
+                true ->
+                    match range.last_bucket >= range.first_bucket {
+                        false -> large_len,
+                        true -> {
+                            let count_u64: u64 = ((range.last_bucket - range.first_bucket) as u64) + 1u64;
+                            unrecord_buckets_loop(range.first_bucket as u64, count_u64, bucket_rows, bucket_lens, bucket_stride, handle);
+                            large_len
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine unrecord_buckets_loop(
+    bucket: u64,
+    remaining: u64,
+    bucket_rows: @mutable [StateHandle],
+    bucket_lens: @mutable [u64],
+    bucket_stride: u64,
+    handle: StateHandle
+)
+    requires bucket_stride > 0u64 && bucket_stride <= 64u64
+    terminates by remaining
+{
+    match remaining == 0u64 {
+        true -> {
+        },
+        false -> {
+            match bucket < bucket_lens.length {
+                false -> {
+                },
+                true -> {
+                    let cur_len: u64 = bucket_lens[bucket];
+                    match bucket <= 4294967295u64 {
+                        false -> {
+                        },
+                        true -> {
+                            let base: u64 = bucket * bucket_stride;
+                            let end: u64 = base + bucket_stride;
+                            match end <= bucket_rows.length {
+                                false -> {
+                                },
+                                true ->
+                                    match cur_len <= bucket_stride {
+                                        false -> {
+                                        },
+                                        true -> {
+                                            let next_len: u64 = remove_handle_ordered(@mutable bucket_rows[base..end], cur_len, handle);
+                                            bucket_lens[bucket] = next_len;
+                                        }
+                                    }
+                            }
+                        }
+                    }
+                }
+            };
+            match bucket < 18446744073709551615u64 {
+                false -> {
+                },
+                true -> unrecord_buckets_loop(bucket + 1u64, remaining - 1u64, bucket_rows, bucket_lens, bucket_stride, handle)
+            }
+        }
+    }
+}

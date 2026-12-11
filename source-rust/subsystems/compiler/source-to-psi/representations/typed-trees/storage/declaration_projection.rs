@@ -30,6 +30,13 @@ struct SymbolMembership {
 }
 
 impl SymbolMembership {
+    fn with_capacity(slots: usize) -> Self {
+        Self {
+            generations: vec![0; slots],
+            count: 0,
+        }
+    }
+
     fn from_symbols(symbols: impl IntoIterator<Item = SymbolHandle>) -> Self {
         let mut membership = Self::default();
         for symbol in symbols {
@@ -47,26 +54,37 @@ impl SymbolMembership {
     }
 
     fn insert(&mut self, symbol: SymbolHandle) {
-        if !symbol.is_valid() || self.contains(symbol) {
+        if !symbol.is_valid() {
             return;
         }
         let slot = symbol.arena_index() as usize;
+        let encoded = symbol.generation().wrapping_add(1);
         if self.generations.len() <= slot {
             self.generations.resize(slot + 1, 0);
         }
-        if self.generations[slot] == 0 {
+        let existing = self.generations[slot];
+        if existing == encoded {
+            return;
+        }
+        if existing == 0 {
             self.count += 1;
         }
-        self.generations[slot] = symbol.generation().wrapping_add(1);
+        self.generations[slot] = encoded;
     }
 
     fn len(&self) -> usize {
         self.count
     }
 
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
     fn clear(&mut self) {
-        self.generations.clear();
-        self.count = 0;
+        if self.count != 0 {
+            self.generations.fill(0);
+            self.count = 0;
+        }
     }
 }
 
@@ -88,16 +106,18 @@ pub fn project_source_declarations(
     program: TypedTrees,
     sources: &crate::source_inputs::SourceMap,
 ) -> TypedTrees {
-    let mut instances = SymbolMembership::from_symbols(
-        program
-            .data_definitions()
-            .iter()
-            .filter(|data| data.generic_instance.is_some())
-            .map(|data| data.symbol),
-    );
+    let symbol_slots = program.symbols.symbols().nodes().len() + 1;
+    let mut instances = SymbolMembership::with_capacity(symbol_slots);
+    for data in program.data_definitions() {
+        if data.generic_instance.is_some() {
+            instances.insert(data.symbol);
+        }
+    }
+    let mut generated_methods = Vec::new();
     for machine in program.machines() {
         if machine.generic_data_template.is_valid() {
             instances.insert(machine.symbol);
+            generated_methods.push((machine.attached_data_symbol, machine.symbol));
         }
     }
     for specialization in &program.machine_specializations {
@@ -116,8 +136,8 @@ pub fn project_source_declarations(
     // The projection never changes the symbol table, so whether a symbol is a
     // selected root or an admitted reference is decided once, before the
     // program is narrowed in place.
-    let mut selected_roots = SymbolMembership::default();
-    let mut admitted_references = SymbolMembership::default();
+    let mut selected_roots = SymbolMembership::with_capacity(symbol_slots);
+    let mut admitted_references = SymbolMembership::with_capacity(symbol_slots);
     for (symbol, _) in program.symbols.symbols().nodes().iter() {
         let span = program.symbols.symbol_provenance_source_span(symbol);
         let is_derived = derived(symbol);
@@ -128,12 +148,6 @@ pub fn project_source_declarations(
             admitted_references.insert(symbol);
         }
     }
-    let generated_methods = program
-        .machines()
-        .iter()
-        .filter(|machine| machine.generic_data_template.is_valid())
-        .map(|machine| (machine.attached_data_symbol, machine.symbol))
-        .collect::<Vec<_>>();
     // An authored selection written in a source that left, and that no kept
     // declaration reaches, is not this program's to check.
     let departed_selections = program
@@ -201,8 +215,9 @@ fn project_declarations(
     let original_roots = program.roots.clone();
     let mut projected_roots = original_roots.clone();
 
-    let mut synthesized = SymbolMembership::default();
-    let mut removed_declarations = SymbolMembership::default();
+    let symbol_slots = program.symbols.symbols().nodes().len() + 1;
+    let mut synthesized = SymbolMembership::with_capacity(symbol_slots);
+    let mut removed_declarations = SymbolMembership::with_capacity(symbol_slots);
     loop {
         let selected = |symbol| selected_root(symbol) || synthesized.contains(symbol);
         removed_declarations.clear();
@@ -344,32 +359,52 @@ fn project_declarations(
 
 /// Drop the rows that describe a removed machine.
 fn remove_machine_rows(program: &mut TypedTrees, removed: &SymbolMembership) {
+    if removed.is_empty() {
+        return;
+    }
     program
         .machine_specializations
         .retain(|row| !removed.contains(row.instance));
-    let designated = program
+    if program
         .tables
         .designated_static_type_arguments
         .iter()
-        .filter(|(_, row)| !removed.contains(row.owner))
-        .map(|(_, row)| row.clone())
-        .collect::<Vec<_>>();
-    let mut arguments = arena::Arena::default();
-    arguments.insert_many(designated);
-    program.tables.designated_static_type_arguments = arguments.into();
-    let captures = program
+        .any(|(_, row)| removed.contains(row.owner))
+    {
+        let designated = program
+            .tables
+            .designated_static_type_arguments
+            .iter()
+            .filter(|(_, row)| !removed.contains(row.owner))
+            .map(|(_, row)| row.clone())
+            .collect::<Vec<_>>();
+        let mut arguments = arena::Arena::default();
+        arguments.insert_many(designated);
+        program.tables.designated_static_type_arguments = arguments.into();
+    }
+    if program
         .captured_machine_applications
         .iter()
-        .filter_map(|(_, row)| {
-            let mut row = row.clone();
+        .any(|(_, row)| {
             row.declarations
-                .retain(|body| !removed.contains(body.instance));
-            (!row.declarations.is_empty()).then_some(row)
+                .iter()
+                .any(|body| removed.contains(body.instance))
         })
-        .collect::<Vec<_>>();
-    let mut applications = arena::Arena::default();
-    applications.insert_many(captures);
-    program.captured_machine_applications = applications.into();
+    {
+        let captures = program
+            .captured_machine_applications
+            .iter()
+            .filter_map(|(_, row)| {
+                let mut row = row.clone();
+                row.declarations
+                    .retain(|body| !removed.contains(body.instance));
+                (!row.declarations.is_empty()).then_some(row)
+            })
+            .collect::<Vec<_>>();
+        let mut applications = arena::Arena::default();
+        applications.insert_many(captures);
+        program.captured_machine_applications = applications.into();
+    }
     program
         .authored_service_reach_rows
         .retain(|row| !removed.contains(row.owner));
@@ -389,6 +424,9 @@ fn remove_machine_rows(program: &mut TypedTrees, removed: &SymbolMembership) {
 fn remove_declaration_rows(program: &mut TypedTrees, removed: &SymbolMembership) {
     let symbols = &program.symbols;
     let owner_removed = |mut symbol: SymbolHandle| {
+        if removed.is_empty() {
+            return false;
+        }
         while symbol.is_valid() {
             if removed.contains(symbol) {
                 return true;
@@ -397,72 +435,91 @@ fn remove_declaration_rows(program: &mut TypedTrees, removed: &SymbolMembership)
         }
         false
     };
-    program
-        .deferred_refusals
-        .retain(|row| !owner_removed(row.declaration));
-    program
-        .plan_laid_layouts
-        .retain(|row| !owner_removed(row.data_symbol));
-    program
-        .access_view_plans
-        .retain(|row| !owner_removed(row.data_symbol));
-    let lifecycle_plans = program
+    if !removed.is_empty() {
+        program
+            .deferred_refusals
+            .retain(|row| !owner_removed(row.declaration));
+        program
+            .plan_laid_layouts
+            .retain(|row| !owner_removed(row.data_symbol));
+        program
+            .access_view_plans
+            .retain(|row| !owner_removed(row.data_symbol));
+    }
+    let keep_lifecycle_plan = |row: &crate::source_state::AccessLifecyclePlan| match row {
+        crate::source_state::AccessLifecyclePlan::Absent => false,
+        crate::source_state::AccessLifecyclePlan::Evaluated { callable, .. } => {
+            !owner_removed(*callable)
+                && !program
+                    .closed_requirement_application(*callable)
+                    .is_some_and(|application| {
+                        owner_removed(application.declaring_trait)
+                            || owner_removed(application.template)
+                    })
+                && !program
+                    .machine_specialization(*callable)
+                    .is_some_and(|application| owner_removed(application.template))
+        }
+    };
+    if program
         .access_lifecycle_plans
         .iter()
-        .filter(|(_, row)| match row {
-            crate::source_state::AccessLifecyclePlan::Absent => false,
-            crate::source_state::AccessLifecyclePlan::Evaluated { callable, .. } => {
-                !owner_removed(*callable)
-                    && !program
-                        .closed_requirement_application(*callable)
-                        .is_some_and(|application| {
-                            owner_removed(application.declaring_trait)
-                                || owner_removed(application.template)
-                        })
-                    && !program
-                        .machine_specialization(*callable)
-                        .is_some_and(|application| owner_removed(application.template))
-            }
-        })
-        .map(|(_, row)| row.clone())
-        .collect::<Vec<_>>();
-    let mut lifecycle_catalog = arena::Arena::default();
-    lifecycle_catalog.insert_many(lifecycle_plans);
-    program.access_lifecycle_plans = lifecycle_catalog.into();
-    program
-        .authored_service_reach_rows
-        .retain(|row| !owner_removed(row.owner));
-    // A retained Product selection leaves only when its owner, the machine
-    // application that supplied it and the declaration it names were all
-    // removed; otherwise it must still be checked.
-    let products = program
-        .retained_product_application_handles
-        .span_or_empty(program.roots.retained_product_applications)
-        .iter()
-        .copied()
-        .filter(|handle| {
-            if !program.product_operand_applications.is_valid(*handle) {
-                return true;
-            }
-            let application = program.product_operand_applications.get(*handle);
-            let source_owner = if application.supplying_application.is_valid() {
-                program
-                    .expression_table
-                    .static_machine_application(application.supplying_application)
-                    .lexical_owner
-            } else {
-                SymbolHandle::invalid()
+        .any(|(_, row)| !keep_lifecycle_plan(row))
+    {
+        let lifecycle_plans = program
+            .access_lifecycle_plans
+            .iter()
+            .filter(|(_, row)| keep_lifecycle_plan(row))
+            .map(|(_, row)| row.clone())
+            .collect::<Vec<_>>();
+        let mut lifecycle_catalog = arena::Arena::default();
+        lifecycle_catalog.insert_many(lifecycle_plans);
+        program.access_lifecycle_plans = lifecycle_catalog.into();
+    }
+    if !removed.is_empty() {
+        program
+            .authored_service_reach_rows
+            .retain(|row| !owner_removed(row.owner));
+        // A retained Product selection leaves only when its owner, the machine
+        // application that supplied it and the declaration it names were all
+        // removed; otherwise it must still be checked.
+        let keep_product =
+            |handle: arena::Handle<crate::source_state::ProductOperandApplication>| {
+                if !program.product_operand_applications.is_valid(handle) {
+                    return true;
+                }
+                let application = program.product_operand_applications.get(handle);
+                let source_owner = if application.supplying_application.is_valid() {
+                    program
+                        .expression_table
+                        .static_machine_application(application.supplying_application)
+                        .lexical_owner
+                } else {
+                    SymbolHandle::invalid()
+                };
+                !(owner_removed(application.owner)
+                    && owner_removed(source_owner)
+                    && owner_removed(symbols.authored_origin(application.declaration)))
             };
-            !(owner_removed(application.owner)
-                && owner_removed(source_owner)
-                && owner_removed(symbols.authored_origin(application.declaration)))
-        })
-        .collect::<Vec<_>>();
-    program.roots.retained_product_applications = program
-        .tables
-        .retained_product_application_handles
-        .insert_many(products);
-    program.remove_trait_declaration_applications(|declaration| removed.contains(declaration));
-    program.retain_live_trait_implementation_applications(|symbol| removed.contains(symbol));
+        let retained_products = program
+            .retained_product_application_handles
+            .span_or_empty(program.roots.retained_product_applications);
+        if retained_products
+            .iter()
+            .any(|&handle| !keep_product(handle))
+        {
+            let products = retained_products
+                .iter()
+                .copied()
+                .filter(|&handle| keep_product(handle))
+                .collect::<Vec<_>>();
+            program.roots.retained_product_applications = program
+                .tables
+                .retained_product_application_handles
+                .insert_many(products);
+        }
+        program.remove_trait_declaration_applications(|declaration| removed.contains(declaration));
+        program.retain_live_trait_implementation_applications(|symbol| removed.contains(symbol));
+    }
     program.retain_live_trait_callable_applications();
 }
