@@ -180,16 +180,15 @@ impl ProductDeclarationIndex {
         rows: &[ProductDeclarationName],
         token_bound_machines: &[SymbolHandle],
     ) -> Option<SymbolHandle> {
-        let occurrence = symbols.rejoin_product_occurrence(occurrence);
         // The final name narrows the candidates. The symbol table checks the
         // complete path, source file and visibility at the authored occurrence.
         let name = product_member_name(path);
         let first = rows.partition_point(|row| row.name.as_ref() < name);
-        let last = if first < rows.len() && rows[first].name.as_ref() == name {
-            first + rows[first..].partition_point(|row| row.name.as_ref() == name)
-        } else {
-            first
-        };
+        if first >= rows.len() || rows[first].name.as_ref() != name {
+            return None;
+        }
+        let last = first + rows[first..].partition_point(|row| row.name.as_ref() == name);
+        let occurrence = symbols.rejoin_product_occurrence(occurrence);
         symbols.find_build_subject_declaration_from_source(
             path,
             occurrence,
@@ -262,8 +261,9 @@ impl TypedTrees {
         &self,
         candidates: impl IntoIterator<Item = (SymbolHandle, bool)>,
     ) -> Vec<ProductDeclarationName> {
-        let mut rows = Vec::new();
-        for (symbol, is_public) in candidates {
+        let iter = candidates.into_iter();
+        let mut rows = Vec::with_capacity(iter.size_hint().0);
+        for (symbol, is_public) in iter {
             if self.symbols.symbols().nodes().is_valid(symbol) {
                 rows.push(ProductDeclarationName {
                     name: product_member_name(self.symbols.name(symbol)).into(),
@@ -283,18 +283,26 @@ impl TypedTrees {
         &self,
         roles: &[ProductOperandKind],
     ) -> ProductDeclarationIndex {
-        let mut index = ProductDeclarationIndex::default();
-        for (role_position, role) in PRODUCT_ROLES
-            .into_iter()
-            .enumerate()
-            .filter(|(_, role)| roles.contains(role))
-        {
-            index.roles[role_position] =
-                self.product_declaration_names(product_candidates(self, role));
+        let mut role_mask = 0u16;
+        for &role in roles {
+            if let Some(position) = product_role_position(role) {
+                role_mask |= 1u16 << position;
+            }
         }
-        if roles.contains(&ProductOperandKind::BoundarySubject)
-            || roles.contains(&ProductOperandKind::RootGrantSubject)
-        {
+        let mut index = ProductDeclarationIndex::default();
+        for (role_position, role) in PRODUCT_ROLES.into_iter().enumerate() {
+            if (role_mask & (1u16 << role_position)) != 0 {
+                index.roles[role_position] =
+                    self.product_declaration_names(product_candidates(self, role));
+            }
+        }
+        let has_boundary = (role_mask
+            & (1u16 << product_role_position(ProductOperandKind::BoundarySubject).unwrap()))
+            != 0;
+        let has_root_grant = (role_mask
+            & (1u16 << product_role_position(ProductOperandKind::RootGrantSubject).unwrap()))
+            != 0;
+        if has_boundary || has_root_grant {
             index.provider_family_members = self
                 .machine_token_bindings()
                 .iter()
@@ -302,7 +310,7 @@ impl TypedTrees {
                 .map(|binding| binding.symbol)
                 .collect();
             index.free_token_machine_count = index.provider_family_members.len();
-            if roles.contains(&ProductOperandKind::BoundarySubject) {
+            if has_boundary {
                 index.provider_family_members.extend(
                     self.boundary_token_requirements()
                         .map(|(_, member)| member.symbol),
@@ -413,7 +421,18 @@ pub fn product_candidates(
                     })
                     .map(|machine| (machine.symbol, machine.is_public)),
             )
-            .chain(product_candidates(program, ProductOperandKind::Requirement))
+            .chain(
+                program
+                    .traits()
+                    .iter()
+                    .filter(|definition| definition.is_boundary)
+                    .flat_map(|definition| {
+                        program
+                            .trait_machine_signatures(definition)
+                            .iter()
+                            .map(move |requirement| (requirement.symbol, definition.is_public))
+                    }),
+            )
             .collect(),
         ProductOperandKind::Provider => program
             .data_definitions()
@@ -694,18 +713,15 @@ impl ProductSourceLookups {
 }
 
 fn collect_request_authors(program: &TypedTrees) -> Vec<(source_text::SourceSpan, SymbolHandle)> {
-    let mut authors = program
-        .machines()
-        .iter()
-        .filter_map(|machine| {
-            program
-                .symbols
-                .symbol_source_span(machine.symbol)
-                .map(|span| (span, machine.symbol))
-        })
-        .collect::<Vec<_>>();
+    let machines = program.machines();
+    let mut authors = Vec::with_capacity(machines.len());
+    for machine in machines {
+        if let Some(span) = program.symbols.symbol_source_span(machine.symbol) {
+            authors.push((span, machine.symbol));
+        }
+    }
     if authors.len() > 1 {
-        authors.sort_by_key(|(span, _)| source_span_key(*span));
+        authors.sort_unstable_by_key(|(span, _)| source_span_key(*span));
     }
     authors
 }
@@ -833,7 +849,7 @@ impl TypedTrees {
         match (&left.application, &right.application) {
             (None, None) => true,
             (Some(left), Some(right)) => {
-                if std::sync::Arc::ptr_eq(left, right) {
+                if std::sync::Arc::ptr_eq(left, right) || left == right {
                     return true;
                 }
                 let mut left = left.as_ref().clone();
