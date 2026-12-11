@@ -34,7 +34,6 @@ Provenance
 Omega-written counterpart to `source-rust/subsystems/compiler/psi-to-native/driver/driver.rs`,
 following `wiki/drafts/designs/compiler_pipeline_architecture.md`.
 */
-use {compiler_foundation}/program.omg as arena;
 use {compiler_foundation}/program_ops.omg as pops;
 use {compiler_foundation}/arena_slab.omg as slab;
 use {compiler_psi}/psi.omg;
@@ -172,9 +171,7 @@ machine prepare_hosted_body(
     ir: @|psi|::TerminalMachine,
     disable_opt: bool,
     plan: @mutable |ra|::RegAllocPlan
-) -> bool
-    terminates?
-{
+) -> bool {
     transition header.ok && !|tp|::target_is_wasm(header.target_id) {
         true -> run_select(header, prog, ir, disable_opt, plan),
         _ -> false
@@ -186,9 +183,7 @@ machine prepare_hosted_body(
         ir: @|psi|::TerminalMachine,
         disable_opt: bool,
         plan: @mutable |ra|::RegAllocPlan
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let selected: |tp|::TargetOpSummary = |sel00|::select_target_operations(header, ir);
         let optimized: |tp|::TargetOpSummary = |sel01|::optimize_target_operations(selected, disable_opt);
         transition optimized.ok && optimized.corresp_ok {
@@ -203,9 +198,7 @@ machine prepare_hosted_body(
         ir: @|psi|::TerminalMachine,
         disable_opt: bool,
         plan: @mutable |ra|::RegAllocPlan
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let allocated: |tp|::MachineBodySummary = |alloc00|::allocate_machine_body(header, prog, ir, plan);
         let optimized: |tp|::MachineBodySummary = |alloc01|::optimize_machine_body(allocated, disable_opt);
         optimized.ok && optimized.fixed_frame_ok
@@ -287,9 +280,7 @@ public machine copy_output_to_slab_view(
     view: @mutable |slab|::OutputView,
     bytes: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> bool
-    terminates?
-{
+) -> bool {
     transition !out.ok || !view.ok || out.len > 65536 {
         true -> false,
         _ -> {
@@ -313,9 +304,7 @@ public machine wasm_begin_program(
     wprog: @mutable |tp|::WasmProgramTable,
     target: u8,
     artifact_kind: u8
-)
-    terminates?
-{
+) {
     |wasm_lower|::init_wasm_program(wprog, target, artifact_kind);
 }
 
@@ -328,9 +317,7 @@ public machine wasm_admit_and_lower_body(
     wprog: @mutable |tp|::WasmProgramTable,
     ws: @mutable |wasm_lower|::WasmLowerWorkspace,
     body_bytes: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
     let dummy: [u8; 1] = [0];
     transition hdr.ok && |tp|::target_is_wasm(target) {
@@ -356,9 +343,7 @@ public machine wasm_admit_and_lower_body_src(
     wprog: @mutable |tp|::WasmProgramTable,
     ws: @mutable |wasm_lower|::WasmLowerWorkspace,
     body_bytes: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let hdr: |tp|::TargetProgramHeader = |admit00|::admit_target_program(target, prog, ir, cs);
     transition hdr.ok && |tp|::target_is_wasm(target) {
         true -> |wasm_lower|::lower_wasm_function(src, prog, ir, is_main, wprog, ws, body_bytes),
@@ -384,9 +369,7 @@ public machine wasm_finish_to_views(
     wit_v: @mutable |slab|::OutputView,
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> |wasm_val|::WasmValidateResult
-    terminates?
-{
+) -> |wasm_val|::WasmValidateResult {
     let ok_wrap: bool = wprog.ok && |wasm_lower|::finalize_wasm_wrappers(wprog, body_bytes, data_bytes);
     let is_p2: bool = wprog.target_id == |tp|::TARGET_WASM32_WASI_P2;
     let ok_emit: bool = ok_wrap && match is_p2 {
@@ -430,9 +413,7 @@ public machine wasm_finish_to_views(
         core_scratch_b: @mutable [u8],
         wit_v: @mutable |slab|::OutputView,
         wit_b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         mutable core_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, core_scratch_b.length, 0, 0);
         let ok_core: bool = |wasm_codec|::encode_core_module(wprog, body_bytes, data_bytes, @mutable core_v, core_scratch_b, scratch_b);
         ok_core && core_v.ok && |wasm_comp|::encode_wasi_p2_component(wprog, core_scratch_b, core_v.len, out_v, out_b, scratch_b, wit_v, wit_b)
@@ -454,9 +435,7 @@ public machine wasm_finish_to_view_ledger(
     wit_v: @mutable |slab|::OutputView,
     wit_b: @mutable [u8],
     stats: @mutable |pir|::PipelineStats
-) -> |wasm_val|::WasmValidateResult
-    terminates?
-{
+) -> |wasm_val|::WasmValidateResult {
     let ok_wrap: bool = wprog.ok && |wasm_lower|::finalize_wasm_wrappers(wprog, body_bytes, data_bytes);
     let is_p2: bool = wprog.target_id == |tp|::TARGET_WASM32_WASI_P2;
     let ok_first: bool = ok_wrap && run_emit(wprog, is_p2, body_bytes, data_bytes, out_v, out_b, scratch_b, core_scratch_b, wit_v, wit_b);
@@ -504,9 +483,7 @@ public machine wasm_finish_to_view_ledger(
         core_scratch_b: @mutable [u8],
         wit_v: @mutable |slab|::OutputView,
         wit_b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition is_p2 {
             true -> {
                 mutable core_v: |slab|::OutputView = |slab|::out_view_init(|slab|::SLAB_MODE_EXTENT, core_scratch_b.length, 0, 0);
@@ -530,9 +507,7 @@ public machine wasm_finish_to_view_ledger(
         core_scratch_b: @mutable [u8],
         wit_v: @mutable |slab|::OutputView,
         wit_b: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         out_v.ok = true;
         out_v.err_code = |slab|::SLAB_ERR_NONE;
         out_v.len = 0;
