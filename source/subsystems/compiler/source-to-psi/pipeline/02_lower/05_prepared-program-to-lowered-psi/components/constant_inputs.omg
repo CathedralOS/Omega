@@ -1,0 +1,347 @@
+// Stage 05 cycle-invariant const-input discovery across strongly connected
+// components: starting from a candidate static formal slot of one member,
+// propagates backwards over all intra-component incoming call sites to verify
+// every caller supplies an agreeing static slot with no conflicting assignment.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/components/constant_inputs.rs` 1:1.
+
+use graph.omg as gr;
+
+public const UNSELECTED_SLOT: u32 = 4294967295u32;
+
+public data CallSiteArg [copy] {
+    is_slot: bool;
+    source_slot: u32;
+    type_matches: bool;
+}
+
+public data PendingSlot [copy] {
+    callee: u32;
+    slot: u32;
+}
+
+public machine empty_call_site_arg(
+) -> CallSiteArg {
+    CallSiteArg { is_slot: false, source_slot: 0u32, type_matches: false }
+}
+
+public machine empty_pending_slot(
+) -> PendingSlot {
+    PendingSlot { callee: 0u32, slot: 0u32 }
+}
+
+// Tests whether `candidate_slot` of `first_member` is preserved identically across
+// every intra-component call edge of `first_member`'s SCC. When true, populates
+// `selected[member]` with each component member's corresponding slot.
+public machine verify_cycle_invariant_const(
+    count: u64,
+    edge_count: u64,
+    first_member: u64,
+    candidate_slot: u32,
+    member_start: u64,
+    member_len: u64,
+    members: @[u32],
+    machine_components: @[u32],
+    caller_offsets: @[u32],
+    callers: @[|gr|::ReverseCallSite],
+    site_arg_offsets: @[u32],
+    site_args: @[CallSiteArg],
+    static_slot_masks: @[u64],
+    selected: @mutable [u32],
+    worklist: @mutable [PendingSlot]
+) -> bool
+    requires count <= 1024u64 && edge_count <= 4096u64
+    requires first_member < count && candidate_slot < 64u32
+    requires member_start <= 1024u64 && member_len <= 1024u64 && member_start + member_len <= members.length
+    requires machine_components.length >= count
+    requires caller_offsets.length >= count + 1u64 && callers.length >= edge_count
+    requires site_arg_offsets.length >= edge_count + 1u64
+    requires static_slot_masks.length >= count
+    requires selected.length >= count && worklist.length >= count
+{
+    let target_comp: u32 = machine_components[first_member];
+    clear_members(members, selected, count, member_start, member_start + member_len);
+    selected[first_member] = candidate_slot;
+    worklist[0] = PendingSlot { callee: first_member as u32, slot: candidate_slot };
+    let ok: bool = drain(
+        count,
+        edge_count,
+        target_comp,
+        machine_components,
+        caller_offsets,
+        callers,
+        site_arg_offsets,
+        site_args,
+        static_slot_masks,
+        selected,
+        worklist,
+        1u64,
+        count + 1u64
+    );
+    match ok {
+        false -> false,
+        true -> all_selected(members, selected, count, member_start, member_start + member_len)
+    }
+
+    machine clear_members(
+        members: @[u32],
+        selected: @mutable [u32],
+        count: u64,
+        pos: u64,
+        end_pos: u64
+    )
+        requires end_pos <= members.length && count <= selected.length && pos <= end_pos
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            true -> {
+                let m: u64 = members[pos] as u64;
+                match m < selected.length {
+                    true -> {
+                        selected[m] = UNSELECTED_SLOT;
+                    },
+                    false -> {
+                    }
+                };
+                clear_members(members, selected, count, pos + 1u64, end_pos)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine all_selected(
+        members: @[u32],
+        selected: @[u32],
+        count: u64,
+        pos: u64,
+        end_pos: u64
+    ) -> bool
+        requires end_pos <= members.length && count <= selected.length && pos <= end_pos
+        terminates by end_pos - pos
+    {
+        transition pos < end_pos {
+            true -> {
+                let m: u64 = members[pos] as u64;
+                match m < selected.length && selected[m] != UNSELECTED_SLOT {
+                    false -> false,
+                    true -> all_selected(members, selected, count, pos + 1u64, end_pos)
+                }
+            },
+            _ -> true
+        }
+    }
+
+    machine inspect_callers(
+        count: u64,
+        edge_count: u64,
+        target_comp: u32,
+        callee_slot: u64,
+        machine_components: @[u32],
+        callers: @[|gr|::ReverseCallSite],
+        site_arg_offsets: @[u32],
+        site_args: @[CallSiteArg],
+        static_slot_masks: @[u64],
+        selected: @mutable [u32],
+        worklist: @mutable [PendingSlot],
+        edge: u64,
+        end_edge: u64,
+        stack_len: u64
+    ) -> u64
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires machine_components.length >= count && callers.length >= edge_count
+        requires site_arg_offsets.length >= edge_count + 1u64
+        requires static_slot_masks.length >= count && selected.length >= count && worklist.length >= count
+        requires edge <= end_edge && end_edge <= edge_count && stack_len <= count
+        terminates by end_edge - edge
+    {
+        // Returns `count + 1` as sentinel on conflict/failure; otherwise new `stack_len <= count`.
+        transition edge < end_edge {
+            true -> {
+                let rev: |gr|::ReverseCallSite = callers[edge];
+                let caller: u64 = rev.caller as u64;
+                let site_idx: u64 = rev.site_index as u64;
+                match caller < count && caller < machine_components.length && caller < static_slot_masks.length && caller < selected.length && machine_components[caller] == target_comp {
+                    false ->
+                        inspect_callers(
+                            count,
+                            edge_count,
+                            target_comp,
+                            callee_slot,
+                            machine_components,
+                            callers,
+                            site_arg_offsets,
+                            site_args,
+                            static_slot_masks,
+                            selected,
+                            worklist,
+                            edge + 1u64,
+                            end_edge,
+                            stack_len
+                        ),
+                    true ->
+                        match site_idx < edge_count && site_idx + 1u64 < site_arg_offsets.length {
+                            false -> count + 1u64,
+                            true -> {
+                                let arg_start: u64 = site_arg_offsets[site_idx] as u64;
+                                let arg_end: u64 = site_arg_offsets[site_idx + 1u64] as u64;
+                                match callee_slot < 64u64 && arg_start <= arg_end && arg_end <= site_args.length && callee_slot < arg_end - arg_start {
+                                    false -> count + 1u64,
+                                    true -> {
+                                        let arg_pos: u64 = arg_start + callee_slot;
+                                        match arg_pos < site_args.length {
+                                            false -> count + 1u64,
+                                            true -> {
+                                                let arg: CallSiteArg = site_args[arg_pos];
+                                                let src_slot: u64 = arg.source_slot as u64;
+                                                let is_static: bool = match arg.is_slot && arg.type_matches && src_slot < 64u64 {
+                                                    true -> ((static_slot_masks[caller] >> src_slot) & 1u64) != 0u64,
+                                                    false -> false
+                                                };
+                                                match is_static {
+                                                    false -> count + 1u64,
+                                                    true -> {
+                                                        let prev: u32 = selected[caller];
+                                                        match prev == UNSELECTED_SLOT {
+                                                            true ->
+                                                                match stack_len < count {
+                                                                    false -> count + 1u64,
+                                                                    true -> {
+                                                                        selected[caller] = arg.source_slot;
+                                                                        worklist[stack_len] = PendingSlot { callee: caller as u32, slot: arg.source_slot };
+                                                                        inspect_callers(
+                                                                            count,
+                                                                            edge_count,
+                                                                            target_comp,
+                                                                            callee_slot,
+                                                                            machine_components,
+                                                                            callers,
+                                                                            site_arg_offsets,
+                                                                            site_args,
+                                                                            static_slot_masks,
+                                                                            selected,
+                                                                            worklist,
+                                                                            edge + 1u64,
+                                                                            end_edge,
+                                                                            stack_len + 1u64
+                                                                        )
+                                                                    }
+                                                                },
+                                                            false ->
+                                                                match prev == arg.source_slot {
+                                                                    false -> count + 1u64,
+                                                                    true ->
+                                                                        inspect_callers(
+                                                                            count,
+                                                                            edge_count,
+                                                                            target_comp,
+                                                                            callee_slot,
+                                                                            machine_components,
+                                                                            callers,
+                                                                            site_arg_offsets,
+                                                                            site_args,
+                                                                            static_slot_masks,
+                                                                            selected,
+                                                                            worklist,
+                                                                            edge + 1u64,
+                                                                            end_edge,
+                                                                            stack_len
+                                                                        )
+                                                                }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                }
+            },
+            _ -> stack_len
+        }
+    }
+
+    machine drain(
+        count: u64,
+        edge_count: u64,
+        target_comp: u32,
+        machine_components: @[u32],
+        caller_offsets: @[u32],
+        callers: @[|gr|::ReverseCallSite],
+        site_arg_offsets: @[u32],
+        site_args: @[CallSiteArg],
+        static_slot_masks: @[u64],
+        selected: @mutable [u32],
+        worklist: @mutable [PendingSlot],
+        stack_len: u64,
+        budget: u64
+    ) -> bool
+        requires count <= 1024u64 && edge_count <= 4096u64
+        requires machine_components.length >= count && caller_offsets.length >= count + 1u64
+        requires callers.length >= edge_count && site_arg_offsets.length >= edge_count + 1u64
+        requires static_slot_masks.length >= count && selected.length >= count && worklist.length >= count
+        requires stack_len <= count
+        terminates by budget
+    {
+        transition stack_len > 0u64 && budget > 0u64 {
+            true -> {
+                let next_len: u64 = stack_len - 1u64;
+                let item: PendingSlot = worklist[next_len];
+                let callee: u64 = item.callee as u64;
+                let callee_slot: u64 = item.slot as u64;
+                match callee < count {
+                    false -> false,
+                    true -> {
+                        let start: u64 = caller_offsets[callee] as u64;
+                        let end_edge: u64 = caller_offsets[callee + 1u64] as u64;
+                        match start <= end_edge && end_edge <= edge_count {
+                            false -> false,
+                            true -> {
+                                let res_len: u64 = inspect_callers(
+                                    count,
+                                    edge_count,
+                                    target_comp,
+                                    callee_slot,
+                                    machine_components,
+                                    callers,
+                                    site_arg_offsets,
+                                    site_args,
+                                    static_slot_masks,
+                                    selected,
+                                    worklist,
+                                    start,
+                                    end_edge,
+                                    next_len
+                                );
+                                match res_len <= count {
+                                    false -> false,
+                                    true ->
+                                        drain(
+                                            count,
+                                            edge_count,
+                                            target_comp,
+                                            machine_components,
+                                            caller_offsets,
+                                            callers,
+                                            site_arg_offsets,
+                                            site_args,
+                                            static_slot_masks,
+                                            selected,
+                                            worklist,
+                                            res_len,
+                                            budget - 1u64
+                                        )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            _ -> {
+                stack_len == 0u64
+            }
+        }
+    }
+}

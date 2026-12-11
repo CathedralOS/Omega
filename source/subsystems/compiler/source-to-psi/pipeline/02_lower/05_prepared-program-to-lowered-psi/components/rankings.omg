@@ -1,0 +1,269 @@
+// Stage 05 ranking measure forwarding across component helpers: shape/slice
+// compatibility, exact formal inversion with duplicate ambiguity rejection,
+// and binary-search lookup.
+// Mirrors `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/
+// 05_prepared-typed-trees-to-lowered-program/src/components/rankings.rs` 1:1.
+
+public const VAL_SCALAR: u8 = 0u8;
+public const VAL_RECORD: u8 = 1u8;
+
+public const ARG_OTHER: u8 = 0u8;
+public const ARG_SLOT: u8 = 1u8;
+public const ARG_BORROW_SLOT: u8 = 2u8;
+
+public const NO_SLOT: u32 = 4294967295u32;
+
+public data ParamShape [copy] {
+    kind: u8;
+    type_id: u32;
+    qualification: u32;
+    region: u32;
+    is_slice_borrow: bool;
+}
+
+public data CallArgShape [copy] {
+    kind: u8;
+    source_slot: u32;
+    same_borrow_result: bool;
+    val_kind: u8;
+    type_id: u32;
+    qualification: u32;
+    region: u32;
+}
+
+public data ForwardedInput [copy] {
+    source_slot: u32;
+    target_slot: u32;
+    ambiguous: bool;
+}
+
+public machine empty_forwarded_input(
+) -> ForwardedInput {
+    ForwardedInput { source_slot: 0u32, target_slot: 0u32, ambiguous: false }
+}
+
+// A measure reads a value's shape, never its loans: records compare type and
+// qualification while ignoring region identity; scalars compare exactly.
+public machine same_shape(
+    left_kind: u8,
+    left_type: u32,
+    left_qual: u32,
+    right_kind: u8,
+    right_type: u32,
+    right_qual: u32
+) -> bool {
+    left_kind == right_kind && left_type == right_type && left_qual == right_qual
+}
+
+// Two formal positions can carry the same ranking subject if they have the same
+// shape, or if both are slice-borrowed records (whose element type may have
+// distinct storage declarations across checking machines).
+public machine same_rank_input(
+    left: ParamShape,
+    right: ParamShape
+) -> bool {
+    let exact: bool = same_shape(left.kind, left.type_id, left.qualification, right.kind, right.type_id, right.qualification);
+    exact || (left.kind == VAL_RECORD && right.kind == VAL_RECORD && left.is_slice_borrow && right.is_slice_borrow)
+}
+
+machine insert_forwarded_sorted(
+    out: @mutable [ForwardedInput],
+    j: u64,
+    item: ForwardedInput
+)
+    requires j < out.length
+    terminates by j
+{
+    transition j > 0u64 {
+        true -> {
+            let prev: ForwardedInput = out[j - 1u64];
+            match prev.source_slot > item.source_slot {
+                true -> {
+                    out[j] = prev;
+                    insert_forwarded_sorted(out, j - 1u64, item)
+                },
+                false -> {
+                    out[j] = item;
+                }
+            }
+        },
+        _ -> {
+            out[0] = item;
+        }
+    }
+}
+
+// Inverts exact formal bindings from `source_params` to `target_params` across
+// `args[0..arg_len]`. If two target formals receive the same source formal,
+// that source formal is marked `ambiguous = true` so neither is selected.
+// Returns the number of unique sorted `ForwardedInput` entries written to `out`.
+public machine compute_forwarded_inputs(
+    source_params: @[ParamShape],
+    target_params: @[ParamShape],
+    args: @[CallArgShape],
+    arg_len: u64,
+    out: @mutable [ForwardedInput]
+) -> u64
+    requires arg_len <= 4294967295u64 && arg_len <= args.length && arg_len <= target_params.length && arg_len <= out.length
+    ensures result <= arg_len
+{
+    let raw_count: u64 = collect(source_params, target_params, args, arg_len, out, 0u64, 0u64);
+    match raw_count <= 1u64 {
+        true -> raw_count,
+        false -> {
+            sort_raw(out, raw_count, 1u64);
+            collapse_duplicates(out, raw_count, 1u64, 1u64)
+        }
+    }
+
+    machine collect(
+        source_params: @[ParamShape],
+        target_params: @[ParamShape],
+        args: @[CallArgShape],
+        arg_len: u64,
+        out: @mutable [ForwardedInput],
+        pos: u64,
+        written: u64
+    ) -> u64
+        requires arg_len <= 4294967295u64 && arg_len <= args.length && arg_len <= target_params.length && arg_len <= out.length
+        requires pos <= arg_len && written <= pos
+        ensures result <= arg_len
+        terminates by arg_len - pos
+    {
+        transition pos < arg_len {
+            true -> {
+                let arg: CallArgShape = args[pos];
+                let eligible: bool = match arg.kind {
+                    1u8 -> true,
+                    2u8 -> arg.same_borrow_result,
+                    _ -> false
+                };
+                let src_idx: u64 = arg.source_slot as u64;
+                let matches_all: bool = match eligible && src_idx < source_params.length {
+                    false -> false,
+                    true -> {
+                        let src_param: ParamShape = source_params[src_idx];
+                        let dst_param: ParamShape = target_params[pos];
+                        same_shape(src_param.kind, src_param.type_id, src_param.qualification, arg.val_kind, arg.type_id, arg.qualification) && same_rank_input(
+                            src_param,
+                            dst_param
+                        )
+                    }
+                };
+                match matches_all {
+                    true -> {
+                        out[written] = ForwardedInput {
+                            source_slot: arg.source_slot,
+                            target_slot: pos as u32,
+                            ambiguous: false
+                        };
+                        collect(source_params, target_params, args, arg_len, out, pos + 1u64, written + 1u64)
+                    },
+                    false -> collect(source_params, target_params, args, arg_len, out, pos + 1u64, written)
+                }
+            },
+            _ -> written
+        }
+    }
+
+    machine sort_raw(
+        out: @mutable [ForwardedInput],
+        count: u64,
+        i: u64
+    )
+        requires count <= out.length && i <= count
+        terminates by count - i
+    {
+        transition i < count {
+            true -> {
+                let item: ForwardedInput = out[i];
+                insert_forwarded_sorted(out, i, item);
+                sort_raw(out, count, i + 1u64)
+            },
+            _ -> {
+            }
+        }
+    }
+
+    machine collapse_duplicates(
+        out: @mutable [ForwardedInput],
+        count: u64,
+        read: u64,
+        write: u64
+    ) -> u64
+        requires count <= out.length && count >= 2u64 && read <= count && write >= 1u64 && write <= read
+        ensures result <= count
+        terminates by count - read
+    {
+        transition read < count {
+            true -> {
+                let item: ForwardedInput = out[read];
+                let prev: ForwardedInput = out[write - 1u64];
+                match item.source_slot == prev.source_slot {
+                    true -> {
+                        out[write - 1u64] = ForwardedInput {
+                            source_slot: prev.source_slot,
+                            target_slot: prev.target_slot,
+                            ambiguous: true
+                        };
+                        collapse_duplicates(out, count, read + 1u64, write)
+                    },
+                    false -> {
+                        out[write] = item;
+                        collapse_duplicates(out, count, read + 1u64, write + 1u64)
+                    }
+                }
+            },
+            _ -> write
+        }
+    }
+}
+
+// Binary-searches `inputs[0..len]` for an unambiguous forwarded target slot
+// corresponding to `source_slot`. Returns `NO_SLOT` when absent or ambiguous.
+public machine lookup_forwarded_target(
+    inputs: @[ForwardedInput],
+    len: u64,
+    source_slot: u32
+) -> u32
+    requires len <= inputs.length
+{
+    search(inputs, 0u64, len, source_slot, 64u64)
+
+    machine search(
+        inputs: @[ForwardedInput],
+        lo: u64,
+        hi: u64,
+        source_slot: u32,
+        budget: u64
+    ) -> u32
+        requires lo <= hi && hi <= inputs.length
+        terminates by budget
+    {
+        transition lo < hi && budget > 0u64 {
+            true -> {
+                let half: u64 = (hi - lo) / 2u64;
+                let mid: u64 = lo + half;
+                match mid >= lo && mid < hi {
+                    false -> NO_SLOT,
+                    true -> {
+                        let row: ForwardedInput = inputs[mid];
+                        match row.source_slot == source_slot {
+                            true ->
+                                match row.ambiguous {
+                                    true -> NO_SLOT,
+                                    false -> row.target_slot
+                                },
+                            false ->
+                                match row.source_slot < source_slot {
+                                    true -> search(inputs, mid + 1u64, hi, source_slot, budget - 1u64),
+                                    false -> search(inputs, lo, mid, source_slot, budget - 1u64)
+                                }
+                        }
+                    }
+                }
+            },
+            _ -> NO_SLOT
+        }
+    }
+}
