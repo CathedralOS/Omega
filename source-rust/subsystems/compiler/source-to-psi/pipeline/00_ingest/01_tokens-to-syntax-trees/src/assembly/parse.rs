@@ -366,9 +366,9 @@ fn parse_asm_contract<'tokens, 'source>(
         // numbers that fall on every backedge, so `Nat::Descending` is the
         // one view a register measure takes here.
         if input.at_contextual("terminates") {
-            let by = input.take_contextual("terminates")?;
-            if !by.at_contextual("by") {
-                return Err(by.error_here_with_kind(
+            let after_terminates_keyword = input.take_contextual("terminates")?;
+            if !after_terminates_keyword.at_contextual("by") {
+                return Err(after_terminates_keyword.error_here_with_kind(
                     diagnostics::ParseRefusalKind::InvalidAssembly,
                     "an `asm machine` block ranks its loop with `terminates by <register> -> |nat|::Nat::Descending`",
                 ));
@@ -381,7 +381,7 @@ fn parse_asm_contract<'tokens, 'source>(
             }
             let (subject, rest) = parse_expression_handle_without_struct_literals(
                 syntax_trees,
-                by.take_contextual("by")?,
+                after_terminates_keyword.take_contextual("by")?,
             )?;
             let view_site = rest;
             let rest = rest.take_punctuation(PunctuationKind::Arrow, "->")?;

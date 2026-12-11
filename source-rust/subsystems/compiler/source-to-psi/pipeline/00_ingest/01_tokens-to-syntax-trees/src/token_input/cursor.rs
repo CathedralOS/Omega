@@ -1577,7 +1577,7 @@ mod compact_codec_tests {
             TokenKind::Comment(CommentKind::Line),
             TokenKind::Comment(CommentKind::Block),
         ];
-        for kw in [
+        for keyword in [
             KeywordKind::As,
             KeywordKind::CallingConvention,
             KeywordKind::Capability,
@@ -1607,9 +1607,9 @@ mod compact_codec_tests {
             KeywordKind::When,
             KeywordKind::While,
         ] {
-            all.push(TokenKind::Keyword(kw));
+            all.push(TokenKind::Keyword(keyword));
         }
-        for p in [
+        for punctuation in [
             PunctuationKind::PlusWrapping,
             PunctuationKind::PlusSaturating,
             PunctuationKind::PlusTrapping,
@@ -1674,7 +1674,7 @@ mod compact_codec_tests {
             PunctuationKind::Question,
             PunctuationKind::Tilde,
         ] {
-            all.push(TokenKind::Punctuation(p));
+            all.push(TokenKind::Punctuation(punctuation));
         }
         for base in [
             NumericBase::Binary,
@@ -1715,12 +1715,12 @@ mod compact_codec_tests {
                 compact::is_trivia_code(lexer_code),
                 matches!(kind, TokenKind::Whitespace | TokenKind::Comment(_))
             );
-            if let TokenKind::Keyword(kw) = kind {
-                assert_eq!(compact::encode_keyword_code(kw), lexer_code);
+            if let TokenKind::Keyword(keyword) = kind {
+                assert_eq!(compact::encode_keyword_code(keyword), lexer_code);
             }
-            if let TokenKind::Punctuation(p) = kind {
-                assert_eq!(compact::encode_punctuation_code(p), lexer_code);
-                assert_eq!(compact::decode_punctuation(lexer_code), Some(p));
+            if let TokenKind::Punctuation(punctuation) = kind {
+                assert_eq!(compact::encode_punctuation_code(punctuation), lexer_code);
+                assert_eq!(compact::decode_punctuation(lexer_code), Some(punctuation));
             }
             if let TokenKind::NumericLiteral(NumericLiteralKind::Integer(int)) = kind {
                 assert!(compact::is_integer_code(lexer_code));
