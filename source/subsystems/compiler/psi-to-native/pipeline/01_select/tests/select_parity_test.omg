@@ -22,8 +22,7 @@ public trait SelectParityTests {
         cs: @mutable |cst|::CheckState,
         ae: @mutable |aedp|::AeGraph
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
 public data SelectParityTestFn = machine(
@@ -31,11 +30,10 @@ public data SelectParityTestFn = machine(
     ir: @mutable |psi|::TerminalMachine,
     cs: @mutable |cst|::CheckState,
     ae: @mutable |aedp|::AeGraph
-) crashes? Trap terminates?;
+) crashes? Trap;
 
 public machine with_select_arenas<const Test: SelectParityTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable prog: |pops|::ProgramArena;
     mutable ir: |psi|::TerminalMachine;
@@ -66,9 +64,7 @@ machine add_param(
     ir: @mutable |psi|::TerminalMachine,
     ty: u16,
     mut_flag: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi|::push_place(
         ir,
         |psi|::Place {
@@ -92,9 +88,7 @@ machine emit_raw_inst(
     ir: @mutable |psi|::TerminalMachine,
     ins: |psi|::Inst,
     flags: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     let id: u64 = |psi|::push_inst(ir, ins, 0);
     match id > 0 && id < |psi|::MAX_INSTS {
         true -> {
@@ -114,9 +108,7 @@ machine emit_val_inst(
     arg1: u64,
     imm: u64,
     flags: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     let next_i: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1,
         _ -> 0
@@ -128,9 +120,7 @@ machine emit_val_inst(
 
 machine close_single_block(
     ir: @mutable |psi|::TerminalMachine
-)
-    terminates?
-{
+) {
     ir.block_count = 1;
     ir.blocks[1] = |psi|::Block {
         first_inst: 1,
@@ -148,7 +138,6 @@ machine t1_wave1_vr_extract_and_mask_elision(
 )
     satisfies SelectParityTests::run
     crashes? Trap
-    terminates?
 {
     // --- Positive twin: `requires x < 16` -> `(x & 255) & 15` elides both masks ---
     |arena|::reset_program(prog);
@@ -214,7 +203,6 @@ machine t2_wave1_narrow_abi_and_bitwidth_prop(
 )
     satisfies SelectParityTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
@@ -277,7 +265,6 @@ machine t3_wave3_signed_pow2_div_rem_twins(
 )
     satisfies SelectParityTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     cs.ok = true;
@@ -345,7 +332,6 @@ machine t4_wave3_static_compare_and_dead_clamp(
 )
     satisfies SelectParityTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     cs.ok = true;
@@ -419,7 +405,6 @@ machine t5_wave2_aegraph_and_sethi_ullman_dp(
 )
     satisfies SelectParityTests::run
     crashes? Trap
-    terminates?
 {
     |arena|::reset_program(prog);
     |psi|::reset_terminal_machine(ir);
