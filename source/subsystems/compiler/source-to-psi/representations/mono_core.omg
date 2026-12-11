@@ -21,7 +21,7 @@ public data TypeSubst [copy] {
     arg_count: u8; // <= MAX_MONO_ARGS (16, non-lifetime args only)
     arg_kinds: [u8; 16]; // GPARAM_TYPE, GPARAM_CONST, GPARAM_TRAIT_IMPL, GPARAM_BOUNDARY, GPARAM_CALLABLE
     arg_types: [u16; 16]; // Concrete TypeId for GPARAM_TYPE slots
-    arg_consts: [u64; 16]; // Concrete u64 value / DeclId for GPARAM_CONST / GPARAM_TRAIT_IMPL / GPARAM_CALLABLE
+    arg_consts: [u64; 16]; // Literal or declaration ID. GPARAM_RUNTIME_VAL stores source start (high 32 bits) and length.
 }
 
 public data MonoTable {

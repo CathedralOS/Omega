@@ -199,7 +199,7 @@ machine tws_step_app_args(
         let ok_rt: bool = !cv.ok && |mcor|::is_runtime_val_gparam(src, gp) && |mcor|::is_runtime_val_arg_ident(src, a_s, a_l);
         transition {
             cv.ok -> store_val_arg(stk, top, idx, |arena|::GPARAM_CONST, cv.val),
-            ok_rt -> store_val_arg(stk, top, idx, |arena|::GPARAM_RUNTIME_VAL, |arena|::fnv1a_span(src, a_s, a_l)),
+            ok_rt && a_s <= 0xFFFF_FFFF && a_l <= 0xFFFF_FFFF -> store_val_arg(stk, top, idx, |arena|::GPARAM_RUNTIME_VAL, (a_s << 32) | a_l),
             _ -> |mcor|::tws_fail(mono, stk, |arena|::CHK_GENERIC_ARITY, a_s)
         }
     }
@@ -4034,7 +4034,7 @@ machine parse_one_explicit_garg(
         let ok_rt: bool = !cv.ok && |mcor|::is_runtime_val_gparam(src, gp) && |mcor|::is_runtime_val_arg_ident(src, a_s, a_l);
         transition {
             cv.ok -> write_v(|arena|::GPARAM_CONST, cv.val, idx, out_subst),
-            ok_rt -> write_v(|arena|::GPARAM_RUNTIME_VAL, |arena|::fnv1a_span(src, a_s, a_l), idx, out_subst),
+            ok_rt && a_s <= 0xFFFF_FFFF && a_l <= 0xFFFF_FFFF -> write_v(|arena|::GPARAM_RUNTIME_VAL, (a_s << 32) | a_l, idx, out_subst),
             _ -> |mcor|::fail_mono(mono, |arena|::CHK_GENERIC_ARITY, a_s)
         }
     }
@@ -4621,7 +4621,13 @@ machine clone_machine_params_and_reqs(
         true -> prog.param_count + 1,
         _ -> 0
     };
-    let ok_p: bool = nfp > 0 && clone_params(src, prog, mono, td.first_param, td.param_count, 0, subst, depth);
+    let cloned: bool = nfp > 0 && clone_params(src, prog, mono, td.first_param, td.param_count, 0, subst, depth);
+    let before: u64 = prog.param_count;
+    let ok_p: bool = cloned && append_runtime_parameters(prog, template_id, subst, 0);
+    let parameter_count: u64 = match before <= prog.param_count && prog.param_count < |arena|::MAX_PARAMS && td.param_count < |arena|::MAX_PARAMS {
+        true -> td.param_count + (prog.param_count - before),
+        _ -> |arena|::MAX_PARAMS
+    };
     let nfr: u64 = match prog.req_count < |arena|::MAX_REQS - 1 {
         true -> prog.req_count + 1,
         _ -> 0
@@ -4630,9 +4636,50 @@ machine clone_machine_params_and_reqs(
         true -> clone_reqs(prog, td.first_req, td.req_count, 0, 0),
         _ -> 0
     };
-    transition ok_p {
-        true -> write_pr(src, prog, template_id, new_did, nfp, td.param_count, nfr, nrc, subst),
+    transition ok_p && parameter_count < |arena|::MAX_PARAMS {
+        true -> write_pr(src, prog, template_id, new_did, nfp, parameter_count, nfr, nrc, subst),
         _ -> false
+    }
+
+    // Runtime value parameters follow the source parameters in declaration order.
+    // Their names bind the same scalar in the body and in substituted contracts.
+    machine append_runtime_parameters(
+        program: @mutable |pops|::ProgramArena,
+        template: u64,
+        substitution: @|mcor|::TypeSubst,
+        slot: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            slot == (substitution.arg_count as u64) -> true,
+            slot < 16 -> {
+                let appended: bool = match substitution.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL {
+                    true -> {
+                        let formal: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(program, template, slot);
+                        let parameter: |ptab|::Param = |ptab|::Param {
+                            name_start: formal.name_start,
+                            name_len: formal.name_len,
+                            type_start: formal.trait_args_start,
+                            type_len: formal.trait_args_len,
+                            type_id: formal.const_ty_id,
+                            lifetime_id: 0
+                        };
+                        formal.trait_args_len > 0 && (formal.const_ty_id == |psi|::TY_BOOL || |psi|::int_bit_width(formal.const_ty_id) > 0) && |arena|::push_param(
+                            program,
+                            parameter,
+                            formal.name_start
+                        )
+                    },
+                    _ -> true
+                };
+                transition appended {
+                    true -> append_runtime_parameters(program, template, substitution, slot + 1),
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
     }
 
     machine clone_params(
@@ -4865,8 +4912,54 @@ public machine instantiate_decl(
     terminates?
 {
     transition template_id > 0 && template_id <= prog.decl_count && template_id < |arena|::MAX_DECLS {
-        true -> check_cache(src, prog, mono, template_id, subst, depth),
+        true -> {
+            // Calls retain the argument spans. The shared machine depends only
+            // on the runtime binder's carrier and the other static arguments.
+            transition prog.decls[template_id].kind == |arena|::DECL_MACHINE && has_runtime_argument(subst, 0) {
+                true -> {
+                    mutable signature: |mcor|::TypeSubst = $subst;
+                    clear_runtime_arguments(@mutable signature, 0);
+                    check_cache(src, prog, mono, template_id, @signature, depth)
+                },
+                _ -> check_cache(src, prog, mono, template_id, subst, depth)
+            }
+        },
         _ -> 0
+    }
+
+    machine has_runtime_argument(
+        arguments: @|mcor|::TypeSubst,
+        slot: u64
+    ) -> bool
+        terminates?
+    {
+        transition {
+            slot >= 16 || slot >= (arguments.arg_count as u64) -> false,
+            arguments.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL -> true,
+            _ -> has_runtime_argument(arguments, slot + 1)
+        }
+    }
+
+    machine clear_runtime_arguments(
+        arguments: @mutable |mcor|::TypeSubst,
+        slot: u64
+    )
+        terminates?
+    {
+        transition slot < 16 && slot < (arguments.arg_count as u64) {
+            true -> {
+                match arguments.arg_kinds[slot] == |arena|::GPARAM_RUNTIME_VAL {
+                    true -> {
+                        arguments.arg_consts[slot] = 0;
+                    },
+                    _ -> {
+                    }
+                };
+                clear_runtime_arguments(arguments, slot + 1)
+            },
+            _ -> {
+            }
+        }
     }
 
     machine check_cache(

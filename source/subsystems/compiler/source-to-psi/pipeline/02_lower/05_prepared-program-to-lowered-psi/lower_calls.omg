@@ -5328,6 +5328,28 @@ public machine lower_call_by_id_ex(
 ) -> |lcor|::ExprResult
     terminates?
 {
+    let empty: |mcor|::TypeSubst = |mono|::empty_subst();
+    lower_applied_call(src, prog, mono, prov, ts, arg_i, callee_id, contract_id, allow_bnd, @empty, pos, base, expected_ty, ir)
+}
+
+public machine lower_applied_call(
+    src: @[u8],
+    prog: @mutable |pops|::ProgramArena,
+    mono: @mutable |mcor|::MonoTable,
+    prov: @|ptab|::ProviderTable,
+    ts: @|lex|::TokenStream,
+    arg_i: u64,
+    callee_id: u64,
+    contract_id: u64,
+    allow_bnd: bool,
+    arguments: @|mcor|::TypeSubst,
+    pos: u64,
+    base: u64,
+    expected_ty: u16,
+    ir: @mutable |psi|::TerminalMachine
+) -> |lcor|::ExprResult
+    terminates?
+{
     transition {
         callee_id == 0 && mono.err_code != 0 -> {
             _ = |psi|::fail_machine_kind(ir, mono.err_code, mono.err_pos);
@@ -5336,7 +5358,7 @@ public machine lower_call_by_id_ex(
         callee_id == 0 || callee_id >= |arena|::MAX_DECLS -> |lcor|::err_expr_d(ir, 142, pos),
         !allow_bnd && (prog.sat_row_count > 0 || prog.decls[callee_id].const_val > 0) && |lcor|::is_boundary_conformer(prog, callee_id) ->
             fail_direct_bnd(mono, pos, ir),
-        true -> check_callee(src, prog, mono, prov, ts, arg_i, callee_id, contract_id, pos, base, expected_ty, ir)
+        true -> check_callee(src, prog, mono, prov, ts, arg_i, callee_id, contract_id, arguments, pos, base, expected_ty, ir)
     }
 
     machine fail_direct_bnd(
@@ -5359,6 +5381,7 @@ public machine lower_call_by_id_ex(
         arg_i: u64,
         callee_id: u64,
         contract_id: u64,
+        arguments: @|mcor|::TypeSubst,
         pos: u64,
         base: u64,
         expected_ty: u16,
@@ -5384,7 +5407,14 @@ public machine lower_call_by_id_ex(
             _ -> {
             }
         };
-        let res: |lcor|::ExprResult = match ret.type_id != |psi|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty) && d.param_count <= 32 {
+        let authored: u64 = match d.mono_origin_decl > 0 && d.mono_origin_decl < |arena|::MAX_DECLS && c_sub.template_decl == d.mono_origin_decl {
+            true -> prog.decls[d.mono_origin_decl].param_count,
+            _ -> d.param_count
+        };
+        let captured: bool = authored == d.param_count || (authored < d.param_count && d.param_count <= 32 && arguments.template_decl == d.mono_origin_decl
+            && capture_arguments(src, prog, arguments, pos, src.length, 0, authored, d.param_count, @mutable arg_vals, ir));
+        let res: |lcor|::ExprResult = match captured && ret.type_id != |psi|::TY_NONE && |lcor|::ret_ty_compat(prog, ret.type_id, expected_ty)
+                && d.param_count <= 32 {
             true ->
                 parse_args(
                     src,
@@ -5398,7 +5428,7 @@ public machine lower_call_by_id_ex(
                     contract_id,
                     @c_sub,
                     d.first_param,
-                    d.param_count,
+                    authored,
                     0,
                     @mutable arg_vals,
                     ret,
@@ -5410,6 +5440,54 @@ public machine lower_call_by_id_ex(
         };
         ir.erased_mode = old_em;
         res
+    }
+
+    // Capture each runtime index before evaluating ordinary arguments. A
+    // specialization key identifies a layout, never the caller's scalar.
+    machine capture_arguments(
+        source: @[u8],
+        program: @|pops|::ProgramArena,
+        substitution: @|mcor|::TypeSubst,
+        cursor: u64,
+        end: u64,
+        slot: u64,
+        destination: u64,
+        count: u64,
+        values: @mutable [u64; 32],
+        body: @mutable |psi|::TerminalMachine
+    ) -> bool
+        requires end <= source.length
+        terminates?
+    {
+        transition {
+            slot == (substitution.arg_count as u64) -> (destination == count),
+            slot < 16 && slot < (substitution.arg_count as u64) -> {
+                let argument: u64 = substitution.arg_consts[slot];
+                let start: u64 = argument >> 32;
+                let length: u64 = argument & 0xFFFF_FFFF;
+                transition {
+                    substitution.arg_kinds[slot] != |arena|::GPARAM_RUNTIME_VAL ->
+                        capture_arguments(source, program, substitution, cursor, end, slot + 1, destination, count, values, body),
+                    destination < count && destination < 32 && start >= cursor && start < end && length > 0 && length <= end - start -> {
+                        let formal: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(program, substitution.template_decl, slot);
+                        mutable tokens: |lex|::SmallTokenStream;
+                        let parsed: bool = |lex|::lex_slice_small(@source[start..start + length], @mutable tokens);
+                        let actual: |lcor|::ExprResult = match parsed && tokens.count > 0 && tokens.count < 127 && |lcor|::ctok_kind(@tokens, 1) == |lex|::TOK_IDENT
+                                && |lcor|::lookup_place(source, body, start, |lcor|::ctok_len(@tokens, 1)) > 0 {
+                            true -> |lidx|::lower_contract_leaf(source, program, @tokens, 1, start, formal.const_ty_id, 0, 0, 0, body),
+                            _ -> |lcor|::err_expr_d(body, 142, start)
+                        };
+                        values[destination] = actual.val_id;
+                        transition actual.val_id > 0 && actual.type_id == formal.const_ty_id && tokens.count < 127 && actual.next_tok == tokens.count + 1 {
+                            true -> capture_arguments(source, program, substitution, start + length, end, slot + 1, destination + 1, count, values, body),
+                            _ -> false
+                        }
+                    },
+                    _ -> false
+                }
+            },
+            _ -> false
+        }
     }
 
     machine parse_args(
@@ -5435,7 +5513,7 @@ public machine lower_call_by_id_ex(
         terminates?
     {
         transition {
-            |lcor|::tok_kind(ts, i) == |lex|::TOK_RPAREN && i < |lex|::TOK_LAST && arg_idx == p_cnt -> {
+            |lcor|::tok_kind(ts, i) == |lex|::TOK_RPAREN && i < |lex|::TOK_LAST && arg_idx == p_cnt && callee_id < |arena|::MAX_DECLS -> {
                 let out: |lcor|::ExprResult = |lcac|::emit_specialized_call_after_args(
                     src,
                     prog,
@@ -5444,7 +5522,7 @@ public machine lower_call_by_id_ex(
                     callee_id,
                     contract_id,
                     arg_vals,
-                    p_cnt,
+                    prog.decls[callee_id].param_count,
                     ret.type_id,
                     ret.elem_type,
                     pos,

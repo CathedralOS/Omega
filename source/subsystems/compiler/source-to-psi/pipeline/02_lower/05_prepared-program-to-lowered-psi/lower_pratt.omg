@@ -2821,7 +2821,7 @@ public machine lower_qualified_atom(
             true -> |mono|::instantiate_decl(src, prog, mono, tpl_id, @sub, next_d),
             _ -> 0
         };
-        |lcal|::lower_call_by_id(src, prog, mono, prov, ts, arg_i, cdid, pos, base, expected_ty, ir)
+        |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, 0, false, @sub, pos, base, expected_ty, ir)
     }
 
     machine is_float_alias(
@@ -4303,7 +4303,7 @@ public machine lower_turbofish_atom(
             true -> |mono|::instantiate_decl(src, prog, mono, tpl_id, @sub, next_d),
             _ -> 0
         };
-        |lcal|::lower_call_by_id(src, prog, mono, prov, ts, arg_i, cdid, pos, base, expected_ty, ir)
+        |lcal|::lower_applied_call(src, prog, mono, prov, ts, arg_i, cdid, 0, false, @sub, pos, base, expected_ty, ir)
     }
 }
 

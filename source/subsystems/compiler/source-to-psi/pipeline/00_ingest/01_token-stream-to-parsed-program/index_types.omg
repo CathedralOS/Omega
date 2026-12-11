@@ -430,7 +430,7 @@ public machine scan_one_gparam(
             is_subj_sat -> fail_gp_kind(prog, |arena|::CHK_TRAIT_IMPL_MISMATCH, |icor|::tok_start(ts, i + 1)),
             is_bad -> fail_gp(prog, |icor|::tok_start(ts, i + 1)),
             is_compound_ty -> scan_const_ty(src, ts, i, a_i, a_i, 0, 0, prog),
-            sc != 0 -> push_scalar_gp(a_i + 1, s, l, sc, prog),
+            sc != 0 -> push_scalar_gp(a_i + 1, s, l, sc, as_s, as_l, prog),
             _ -> push_call_gp(a_i + 1, s, l, as_s, as_l, prog)
         }
     }
@@ -440,6 +440,8 @@ public machine scan_one_gparam(
         s: u64,
         l: u64,
         sc: u16,
+        carrier_start: u64,
+        carrier_length: u64,
         prog: @mutable |pops|::ProgramArena
     ) -> |icor|::OneGParamRes
         terminates?
@@ -451,8 +453,8 @@ public machine scan_one_gparam(
             name_start: s,
             name_len: l,
             trait_decl_id: 0,
-            trait_args_start: 0,
-            trait_args_len: 0
+            trait_args_start: carrier_start,
+            trait_args_len: carrier_length
         };
         transition |arena|::push_gparam(prog, gp, s) {
             true -> |icor|::OneGParamRes { next_tok: next_i, pending_gt: 0, is_lt: 0 },

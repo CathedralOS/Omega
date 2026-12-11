@@ -481,21 +481,21 @@ machine lower_contract_plain_leaf(
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
-        machine emit_const_len(
-            prog: @|pops|::ProgramArena,
-            next_i: u64,
-            clen: u64,
-            exp_ty: u16,
-            pos: u64,
-            ir: @mutable |psi|::TerminalMachine
-        ) -> |lcor|::ExprResult
-            terminates?
-        {
-            let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, clen, pos, ir);
-            transition vid > 0 && vid < |psi|::MAX_VALS {
-                true -> ret_res(prog, next_i, vid, exp_ty, pos, ir),
-                _ -> |lcor|::err_expr_d(ir, 112, pos)
-            }
+    }
+    machine emit_const_len(
+        prog: @|pops|::ProgramArena,
+        next_i: u64,
+        extent: u64,
+        exp_ty: u16,
+        pos: u64,
+        ir: @mutable |psi|::TerminalMachine
+    ) -> |lcor|::ExprResult
+        terminates?
+    {
+        let value: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, |psi|::TY_U64, 0, 0, extent, pos, ir);
+        transition value > 0 && value < |psi|::MAX_VALS {
+            true -> ret_res(prog, next_i, value, exp_ty, pos, ir),
+            _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }
     machine unwrap_arg_field(
@@ -645,6 +645,9 @@ machine lower_contract_plain_leaf(
             _ -> bty
         };
         transition {
+            // A fixed array's extent belongs to its type, even after element writes.
+            (bty == |psi|::TY_ARRAY || (is_br && ir.borrowed_array_params[pid])) && |lcor|::span_eq(src, f_pos, f_len, @kw_len[..]) ->
+                emit_const_len(prog, i + 3, p.field_count, exp_ty, pos, ir),
             bty == |psi|::TY_SLICE && |lcor|::span_eq(src, f_pos, f_len, @kw_len[..]) -> emit_sl_len(prog, i + 3, pid, exp_ty, pos, ir),
             rec_ty == |psi|::TY_CODE_LAYOUT -> emit_cl_contract_field(src, prog, ts, i, pid, f_pos, f_len, is_br, exp_ty, pos, base, ir),
             |psi|::is_layout_storage_type(rec_ty) -> {
@@ -2846,7 +2849,7 @@ machine lower_contract_plain_leaf(
     {
         let substitution: |mcor|::TypeSubst = |mcor|::retained_data_substitution(prog, declaration, template);
         transition substitution.template_decl == template && parameter_slot > 0 && parameter_slot <= 16 && parameter_slot <= (substitution.arg_count as u64)
-                && substitution.arg_kinds[parameter_slot - 1] == |arena|::GPARAM_CONST {
+                && (substitution.arg_kinds[parameter_slot - 1] == |arena|::GPARAM_CONST || substitution.arg_kinds[parameter_slot - 1] == |arena|::GPARAM_RUNTIME_VAL) {
             true -> try_rval_gparam(src, prog, token_index, position, parameter_slot, expected_type, @substitution, ir),
             _ -> |lcor|::err_expr_d(ir, 112, position)
         }
@@ -2899,10 +2902,6 @@ machine lower_contract_plain_leaf(
         {
             let sk: u8 = sub.arg_kinds[k];
             let cv: u64 = sub.arg_consts[k];
-            let lp: u64 = match sk == |arena|::GPARAM_RUNTIME_VAL {
-                true -> find_place_by_hash(src, ir, cv, 1),
-                _ -> 0
-            };
             let gp: |ptab|::GenericParam = |mcor|::get_non_lt_gparam(prog, sub.template_decl, k);
             let cty: u16 = match gp.const_ty_id != 0 {
                 true -> gp.const_ty_id,
@@ -2913,7 +2912,8 @@ machine lower_contract_plain_leaf(
                     }
             };
             transition {
-                lp > 0 && lp < 128 -> emit_local_rd(prog, next_i, lp, exp_ty, pos, ir),
+                sk == |arena|::GPARAM_RUNTIME_VAL && prog.decls[sub.template_decl].kind == |arena|::DECL_DATA ->
+                    read_immutable_index(src, prog, ir, cv >> 32, cv & 0xFFFF_FFFF, gp.const_ty_id, next_i, exp_ty, pos),
                 sk == |arena|::GPARAM_CONST -> {
                     let vid: u64 = |lcor|::emit_val_inst_local(|psi|::OP_CONST_INT, cty, 0, 0, cv, pos, ir);
                     match vid > 0 && vid < |psi|::MAX_VALS {
@@ -2924,37 +2924,37 @@ machine lower_contract_plain_leaf(
                 _ -> |lcor|::err_expr_d(ir, 112, pos)
             }
         }
-        machine find_place_by_hash(
+        // The retained application identifies the written argument, not a
+        // value. Only immutable scalar bindings can be read again unchanged.
+        machine read_immutable_index(
             src: @[u8],
-            ir: @|psi|::TerminalMachine,
-            want_h: u64,
-            p: u64
-        ) -> u64
+            program: @|pops|::ProgramArena,
+            body: @mutable |psi|::TerminalMachine,
+            start: u64,
+            length: u64,
+            carrier: u16,
+            next_token: u64,
+            expected: u16,
+            position: u64
+        ) -> |lcor|::ExprResult
             terminates?
         {
-            transition p <= ir.place_count && p < 128 {
-                true -> chk_ph(src, ir, want_h, p),
+            let owner: u64 = body.decl_id;
+            let local: bool = match owner > 0 && owner < |arena|::MAX_DECLS && length > 0 && start < src.length && length <= src.length - start {
+                true -> {
+                    let declaration: |ptab|::Decl = program.decls[owner];
+                    start >= declaration.body_start && start - declaration.body_start < declaration.body_len
+                },
+                _ -> false
+            };
+            let place: u64 = match local {
+                true -> |lcor|::lookup_place(src, body, start, length),
                 _ -> 0
-            }
-        }
-        machine chk_ph(
-            src: @[u8],
-            ir: @|psi|::TerminalMachine,
-            want_h: u64,
-            p: u64
-        ) -> u64
-            requires p < 128
-            terminates?
-        {
-            let pl: |psi|::Place = ir.places[p];
-            let hit: bool = pl.name_len > 0 && pl.name_start <= src.length && pl.name_len <= src.length - pl.name_start && |arena|::fnv1a_span(
-                src,
-                pl.name_start,
-                pl.name_len
-            ) == want_h;
-            transition hit {
-                true -> p,
-                _ -> find_place_by_hash(src, ir, want_h, p + 1)
+            };
+            transition place > 0 && place < |psi|::MAX_PLACES && body.places[place].mutable_flag == 0 && body.places[place].name_start < start
+                    && body.places[place].type_id == carrier && (carrier == |psi|::TY_BOOL || |psi|::int_bit_width(carrier) > 0) {
+                true -> emit_local_rd(program, next_token, place, expected, position, body),
+                _ -> |lcor|::err_expr_d(body, 112, position)
             }
         }
     }
