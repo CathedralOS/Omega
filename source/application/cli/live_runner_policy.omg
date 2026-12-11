@@ -1,3 +1,4 @@
+use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 use {compiler_psi_to_native}/driver/driver.omg as native;
 // CLI live runner build-policy and streaming exclusion verification.
 use {omega}/language/core/numeric/numeric_policy.omg;
@@ -1525,6 +1526,16 @@ public machine os_handle_check_loaded(
     }
 }
 
+// ProcessExit takes a signed 32-bit status. The host decides how much of
+// that status appears in its process result.
+machine psi_process_status(
+    code: u64
+) -> i32
+    terminates?
+{
+    |numeric|::narrow_u64_to_i32_wrapping(code)
+}
+
 // Shared leaf frame for Track 3 host-bridged Psi execution (`omega run`), supporting
 // `--psi-work-budget`, host stdout/stderr/exit forwarding,
 // and `--inputs`/`--outputs` batch execution writing `results.tsv` & `termination.tsv`.
@@ -1582,7 +1593,7 @@ public machine os_exec_psi_module_with_host(
                 |stderr_svc|::ErrorConsole::write(" outcome=");
                 |lr_hlp|::write_err_u64(res.outcome as u64);
                 |stderr_svc|::ErrorConsole::write(" exit=");
-                |lr_hlp|::write_err_u64(res.exit_code & 255);
+                |lr_hlp|::write_err_u64(res.exit_code & 4294967295u64);
                 |lr_hlp|::write_err_elapsed(elapsed_us);
                 |stderr_svc|::ErrorConsole::write_line("");
             },
@@ -1590,7 +1601,7 @@ public machine os_exec_psi_module_with_host(
             }
         };
         transition res.outcome {
-            1 -> (res.exit_code & 255) as i32,
+            |psi|::PSI_OUTCOME_RETURNED -> psi_process_status(res.exit_code),
             2 -> {
                 |lr_hlp|::report_err_simple("run", path, "psi work budget exhausted");
                 1

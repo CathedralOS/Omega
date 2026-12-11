@@ -236,9 +236,97 @@ public machine join_paths(
     {
         let n3: u64 = |pl_pool|::pathbuf_append(tmp, n2, rel);
         transition n3 <= tmp.length && n3 <= |pl_pool|::PATH_BUF_CAP {
-            true -> |pl_deps|::normalize_path_buf(@tmp[..], n3, out),
+            true -> normalize_joined_path(@tmp[..], n3, out),
             _ -> |pl_pool|::PATH_BUF_ERR
         }
+    }
+}
+
+// The lexical normalizer works on relative segments. Preserve a POSIX
+// root when the joined input names an absolute project or dependency.
+machine normalize_joined_path(
+    raw: @[u8],
+    len: u64,
+    out: @mutable [u8]
+) -> u64
+    requires len <= raw.length
+    terminates?
+{
+    transition len > 0 && raw.length > 0 && raw[0] == 47 {
+        true -> normalize_absolute(raw, len, out),
+        _ -> |pl_deps|::normalize_path_buf(raw, len, out)
+    }
+
+    machine normalize_absolute(
+        raw: @[u8],
+        len: u64,
+        out: @mutable [u8]
+    ) -> u64
+        requires len <= raw.length
+        terminates?
+    {
+        mutable relative: [u8; 512];
+        let n: u64 = |pl_deps|::normalize_path_buf(raw, len, @mutable relative[..]);
+        transition n <= relative.length && out.length > 0 {
+            true -> append_absolute(@relative[0..n], out, first_root_segment(@relative[0..n], 0)),
+            _ -> |pl_pool|::PATH_BUF_ERR
+        }
+    }
+
+    machine first_root_segment(
+        path: @[u8],
+        i: u64
+    ) -> u64
+        requires path.length <= 512, i <= path.length
+        ensures result <= path.length
+        terminates?
+    {
+        transition i < 511 && i + 1 < path.length {
+            true -> check_parent(path, i),
+            _ -> i
+        }
+    }
+
+    machine check_parent(
+        path: @[u8],
+        i: u64
+    ) -> u64
+        requires path.length <= 512, i < 511, i + 1 < path.length
+        ensures result <= path.length
+        terminates?
+    {
+        let parent: bool = path[i] == 46 && path[i + 1] == 46;
+        transition {
+            parent && i + 2 == path.length -> path.length,
+            parent && i + 2 < path.length -> check_parent_separator(path, i),
+            _ -> i
+        }
+    }
+
+    machine check_parent_separator(
+        path: @[u8],
+        i: u64
+    ) -> u64
+        requires path.length <= 512, i < 511, i + 2 < path.length
+        ensures result <= path.length
+        terminates?
+    {
+        transition path[i + 2] == 47 {
+            true -> first_root_segment(path, i + 3),
+            _ -> i
+        }
+    }
+
+    machine append_absolute(
+        path: @[u8],
+        out: @mutable [u8],
+        start: u64
+    ) -> u64
+        requires start <= path.length, out.length > 0
+        terminates?
+    {
+        out[0] = 47;
+        |pl_pool|::pathbuf_append(out, 1, @path[start..])
     }
 }
 
