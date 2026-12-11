@@ -1,0 +1,193 @@
+// AArch64 unsigned constant remainder followed by a zero test (#11430).
+use mul_div_model.omg as md;
+use range_and_shift.omg as rs;
+
+public data DivisibilityInput [copy] {
+    is_aarch64: bool;
+    unsigned_remainder: bool;
+    divisor_is_constant: bool;
+    divisor: u64;
+    remainder_uses: u32;
+    compare_is_adjacent_zero: bool;
+    operands_are_free: bool;
+    effects_match: bool;
+    flags_dead_after_consumer: bool;
+    condition: u8;
+    compare_limit_first: bool;
+}
+
+public data DivisibilityPlan [copy] {
+    folded: bool;
+    inverse: u64;
+    rotate: u8;
+    limit: u64;
+    condition: u8;
+    compare_limit_first: bool;
+}
+
+machine refine_inverse(
+    odd: u64,
+    inverse: u64,
+    rounds: u8
+) -> u64
+    terminates?
+{
+    match rounds == 0u8 {
+        true -> inverse,
+        false -> refine_inverse(odd, inverse *% (2u64 -% (odd *% inverse)), rounds - 1u8)
+    }
+}
+
+// A multiply by the odd part's inverse permutes the carrier words. If d has
+// t trailing zeros, rotating the product by t maps d*k to k.
+public machine plan_divisibility(
+    input: DivisibilityInput
+) -> DivisibilityPlan
+    terminates?
+{
+    let d: u64 = input.divisor;
+    let power_of_two: bool = |md|::is_power_of_two_u64(d);
+    let equality: bool = input.condition == |rs|::COND_EQ;
+    let inequality: bool = input.condition == |rs|::COND_NE;
+    match input.is_aarch64 && input.unsigned_remainder && input.divisor_is_constant && d >= 3u64 && !power_of_two && input.remainder_uses == 1u32
+            && input.compare_is_adjacent_zero && input.operands_are_free && input.effects_match && input.flags_dead_after_consumer && (equality || inequality)
+            && (!input.compare_limit_first || inequality) {
+        true -> {
+            let rotate: u8 = |md|::trailing_zeros_u64(d);
+            let odd: u64 = |md|::shr_u64(d, rotate);
+            let condition: u8 = match input.compare_limit_first {
+                true -> |rs|::COND_ULT,
+                false ->
+                    match equality {
+                        true -> |rs|::COND_ULE,
+                        false -> |rs|::COND_UGT
+                    }
+            };
+            DivisibilityPlan {
+                folded: true,
+                inverse: refine_inverse(odd, 1u64, 6u8),
+                rotate: rotate,
+                limit: |md|::MAX_U64 / d,
+                condition: condition,
+                compare_limit_first: input.compare_limit_first
+            }
+        },
+        false -> DivisibilityPlan {
+                folded: false,
+                inverse: 0u64,
+                rotate: 0u8,
+                limit: 0u64,
+                condition: input.condition,
+                compare_limit_first: false
+            }
+    }
+}
+public const DIV_MATERIALIZE: u8 = 1u8;
+public const DIV_MULTIPLY: u8 = 2u8;
+public const DIV_ROTATE_RIGHT: u8 = 3u8;
+public const DIV_COMPARE: u8 = 4u8;
+
+public data DivisibilityRegisters [copy] {
+    dividend: u32;
+    remainder: u32;
+    inverse: u32;
+    rotated: u32;
+    limit: u32;
+}
+
+public data DivisibilityStep [copy] {
+    kind: u8;
+    lhs: u32;
+    rhs: u32;
+    dst: u32;
+    immediate: u64;
+}
+
+public data DivisibilityRewrite [copy] {
+    steps: [DivisibilityStep; 5];
+    length: u8;
+    condition: u8;
+}
+
+// Scratch IDs come from the selected register allocator. The multiply and
+// compare occupy the original remainder and compare provenance slots.
+public machine lower_divisibility(
+    input: DivisibilityInput,
+    registers: DivisibilityRegisters
+) -> DivisibilityRewrite
+    terminates?
+{
+    let plan: DivisibilityPlan = plan_divisibility(input);
+    let empty: DivisibilityStep = DivisibilityStep { kind: 0u8, lhs: 0u32, rhs: 0u32, dst: 0u32, immediate: 0u64 };
+    match plan.folded {
+        false -> DivisibilityRewrite {
+                steps: [empty, empty, empty, empty, empty],
+                length: 0u8,
+                condition: input.condition
+            },
+        true -> {
+            let inv: DivisibilityStep = DivisibilityStep {
+                kind: DIV_MATERIALIZE,
+                lhs: 0u32,
+                rhs: 0u32,
+                dst: registers.inverse,
+                immediate: plan.inverse
+            };
+            let mul: DivisibilityStep = DivisibilityStep {
+                kind: DIV_MULTIPLY,
+                lhs: registers.dividend,
+                rhs: registers.inverse,
+                dst: registers.remainder,
+                immediate: 0u64
+            };
+            let bound: DivisibilityStep = DivisibilityStep {
+                kind: DIV_MATERIALIZE,
+                lhs: 0u32,
+                rhs: 0u32,
+                dst: registers.limit,
+                immediate: plan.limit
+            };
+            let rotated: bool = plan.rotate != 0u8;
+            let value: u32 = match rotated {
+                true -> registers.rotated,
+                false -> registers.remainder
+            };
+            let lhs: u32 = match plan.compare_limit_first {
+                true -> registers.limit,
+                false -> value
+            };
+            let rhs: u32 = match plan.compare_limit_first {
+                true -> value,
+                false -> registers.limit
+            };
+            let cmp: DivisibilityStep = DivisibilityStep {
+                kind: DIV_COMPARE,
+                lhs: lhs,
+                rhs: rhs,
+                dst: 0u32,
+                immediate: 0u64
+            };
+            match rotated {
+                true -> {
+                    let ror: DivisibilityStep = DivisibilityStep {
+                        kind: DIV_ROTATE_RIGHT,
+                        lhs: registers.remainder,
+                        rhs: 0u32,
+                        dst: registers.rotated,
+                        immediate: plan.rotate as u64
+                    };
+                    DivisibilityRewrite {
+                        steps: [inv, mul, ror, bound, cmp],
+                        length: 5u8,
+                        condition: plan.condition
+                    }
+                },
+                false -> DivisibilityRewrite {
+                        steps: [inv, mul, bound, cmp, empty],
+                        length: 4u8,
+                        condition: plan.condition
+                    }
+            }
+        }
+    }
+}

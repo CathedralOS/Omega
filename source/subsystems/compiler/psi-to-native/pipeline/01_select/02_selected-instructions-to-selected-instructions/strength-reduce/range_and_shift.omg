@@ -37,6 +37,8 @@ public const ALU_OR: u8 = 1u8;
 public const ALU_XOR: u8 = 2u8;
 public const ALU_AND: u8 = 3u8;
 public const ALU_SUB: u8 = 4u8;
+public const ALU_ADD: u8 = 5u8;
+public const ALU_COMPARE: u8 = 6u8;
 
 // Instruction kinds for shifted-ALU / ubfx fusion
 public const IK_OTHER: u8 = 0u8;
@@ -57,6 +59,8 @@ public const IK_EXTRACT_BITS_U64: u8 = 14u8;
 public const IK_ADD_SHIFTED_LEFT: u8 = 15u8;
 public const IK_SHIFTED_ALU: u8 = 16u8;
 public const IK_BARRIER: u8 = 17u8;
+public const IK_CMP: u8 = 18u8;
+public const IK_CMP_SHIFTED: u8 = 19u8;
 
 public data Bound [copy] {
     kind: u8;
@@ -82,7 +86,9 @@ public data FuseInst [copy] {
     shift_dir: u8;
     imm_mask: u64;
     has_work_or_obl: bool;
+    // Includes fixed/tied operands, memory accesses, and edge provenance.
     is_pinned_or_mem: bool;
+    flag_observations: u8;
 }
 
 public data FuseResult [copy] {
@@ -311,7 +317,7 @@ public machine immediate_shift_dir(
     kind: u8,
     shift: u8
 ) -> u8 {
-    transition shift >= 1u8 && shift <= 63u8 {
+    transition shift <= 63u8 {
         true -> {
             transition kind == IK_SHL_IMM {
                 true -> SH_LEFT,
@@ -424,6 +430,16 @@ machine is_settlement_blocked_loop(
 machine inst_def_reg(
     inst: FuseInst
 ) -> u32 {
+    transition inst.kind == IK_CMP || inst.kind == IK_CMP_SHIFTED || inst.kind == IK_CMP_ZERO || inst.kind == IK_CMP_SHIFTED_WORD || inst.kind == IK_TST_SHIFTED
+            || inst.kind == IK_TST_SHIFTED_WORD {
+        true -> 4294967295u32,
+        false -> inst_value_def(inst)
+    }
+}
+
+machine inst_value_def(
+    inst: FuseInst
+) -> u32 {
     transition inst.op_count == 2u8 {
         true -> inst.op1,
         false -> {
@@ -484,7 +500,7 @@ machine find_shift_producer_rev(
                 true -> find_shift_producer_rev(insts, deleted, p, sh_reg),
                 false -> {
                     let inst: FuseInst = insts[p];
-                    transition inst.op_count == 2u8 && inst.op1 == sh_reg {
+                    transition inst.op_count == 2u8 && inst_def_reg(inst) == sh_reg {
                         true -> p,
                         false -> find_shift_producer_rev(insts, deleted, p, sh_reg)
                     }
@@ -555,8 +571,7 @@ machine try_fuse_alu_operand(
                 false -> {
                     let prod: FuseInst = insts[sh_pos];
                     let dir: u8 = immediate_shift_dir(prod.kind, prod.shift);
-                    let valid_dir: bool = (alu_op == ALU_NONE && dir == SH_LEFT && prod.shift <= max_add_shift) || (alu_op != ALU_NONE && is_aarch64
-                        && dir != SH_NONE);
+                    let valid_dir: bool = dir != SH_NONE && (is_aarch64 || (alu_op == ALU_NONE && dir == SH_LEFT && prod.shift >= 1u8 && prod.shift <= max_add_shift));
                     transition prod.is_pinned_or_mem || !valid_dir {
                         true -> false,
                         false -> {
@@ -565,21 +580,36 @@ machine try_fuse_alu_operand(
                             transition s_blk || m_blk {
                                 true -> false,
                                 false -> {
-                                    let new_kind: u8 = select_fuse_kind(alu_op);
+                                    let left_add: bool = alu_op == ALU_NONE && dir == SH_LEFT && prod.shift != 0u8;
+                                    let compare: bool = alu_op == ALU_COMPARE;
+                                    let new_kind: u8 = match {
+                                        compare -> IK_CMP_SHIFTED,
+                                        left_add -> IK_ADD_SHIFTED_LEFT,
+                                        _ -> IK_SHIFTED_ALU
+                                    };
+                                    let new_alu: u8 = match alu_op == ALU_NONE && !left_add {
+                                        true -> ALU_ADD,
+                                        false -> alu_op
+                                    };
+                                    let operand_count: u8 = match compare {
+                                        true -> 2u8,
+                                        false -> 3u8
+                                    };
                                     let orig: FuseInst = insts[k];
                                     insts[k] = FuseInst {
                                         kind: new_kind,
                                         op0: other_reg,
                                         op1: prod.op0,
                                         op2: dst_reg,
-                                        op_count: 3u8,
+                                        op_count: operand_count,
                                         shift: prod.shift,
                                         width: 0u8,
-                                        alu_op: alu_op,
+                                        alu_op: new_alu,
                                         shift_dir: dir,
                                         imm_mask: 0u64,
                                         has_work_or_obl: orig.has_work_or_obl || prod.has_work_or_obl,
-                                        is_pinned_or_mem: false
+                                        is_pinned_or_mem: false,
+                                        flag_observations: orig.flag_observations
                                     };
                                     deleted[sh_pos] = 1u8;
                                     _ = set_u32_if(uses, sh_reg, 0u32);
@@ -591,15 +621,6 @@ machine try_fuse_alu_operand(
                 }
             }
         }
-    }
-}
-
-machine select_fuse_kind(
-    alu_op: u8
-) -> u8 {
-    transition alu_op == ALU_NONE {
-        true -> IK_ADD_SHIFTED_LEFT,
-        false -> IK_SHIFTED_ALU
     }
 }
 
@@ -634,7 +655,8 @@ machine try_fuse_ubfx_at(
                         false -> {
                             let prod: FuseInst = insts[sh_pos];
                             let sum_bits: u64 = (prod.shift as u64) + (width as u64);
-                            transition prod.kind != IK_SHR_U_IMM || prod.shift < 1u8 || sum_bits > 64u64 || prod.is_pinned_or_mem {
+                            // A field ending at input bit 63 contains no sign-fill bits.
+                            transition (prod.kind != IK_SHR_U_IMM && prod.kind != IK_SHR_S_IMM) || prod.shift < 1u8 || sum_bits > 64u64 || prod.is_pinned_or_mem {
                                 true -> false,
                                 false -> {
                                     let s_blk: bool = is_settlement_blocked_loop(settlements, 0u64, settlement_count, sh_pos, k, prod.has_work_or_obl);
@@ -654,7 +676,8 @@ machine try_fuse_ubfx_at(
                                                 shift_dir: SH_NONE,
                                                 imm_mask: 0u64,
                                                 has_work_or_obl: inst.has_work_or_obl || prod.has_work_or_obl,
-                                                is_pinned_or_mem: false
+                                                is_pinned_or_mem: false,
+                                                flag_observations: inst.flag_observations
                                             };
                                             deleted[sh_pos] = 1u8;
                                             _ = set_u32_if(uses, sh_reg, 0u32);
@@ -758,15 +781,27 @@ machine fuse_block_loop(
     transition k >= len {
         true -> fused_acc,
         false -> {
-            let did_ubfx: bool = try_fuse_ubfx_at(insts, deleted, defs, uses, settlements, settlement_count, k, is_aarch64);
-            transition did_ubfx {
+            let did_narrow_or_test: bool = match is_aarch64 {
+                true -> try_narrow_fold(insts, deleted, defs, @uses, settlements, settlement_count, k),
+                false -> false
+            };
+            let did_extract: bool = match did_narrow_or_test {
+                true -> false,
+                false -> try_fuse_ubfx_at(insts, deleted, defs, uses, settlements, settlement_count, k, is_aarch64)
+            };
+            transition did_narrow_or_test || did_extract {
                 true -> fuse_block_loop(insts, deleted, defs, uses, settlements, settlement_count, k + 1u64, len, is_aarch64, max_add_shift, fused_acc + 1u64),
                 false -> {
                     let inst: FuseInst = insts[k];
-                    transition inst.op_count == 3u8 && !inst.is_pinned_or_mem && is_alu_consumer(inst.kind, is_aarch64) {
+                    let compare: bool = is_aarch64 && inst.kind == IK_CMP && inst.op_count == 2u8;
+                    let alu: bool = inst.op_count == 3u8 && is_alu_consumer(inst.kind, is_aarch64);
+                    transition !inst.is_pinned_or_mem && (compare || alu) {
                         true -> {
-                            let alu_op: u8 = consumer_alu_op(inst.kind, is_aarch64);
-                            let comm: bool = alu_op != ALU_SUB;
+                            let alu_op: u8 = match compare {
+                                true -> ALU_COMPARE,
+                                false -> consumer_alu_op(inst.kind, is_aarch64)
+                            };
+                            let comm: bool = alu_op != ALU_SUB && !compare;
                             let did_rhs: bool = try_fuse_alu_operand(
                                 insts,
                                 deleted,
@@ -903,5 +938,464 @@ public machine fuse_block_shifted_alu_and_ubfx(
                 false -> FuseResult { changed: false, new_len: len, fused_count: 0u64 }
             }
         }
+    }
+}
+
+// Flag observations reachable before another NZCV writer. The selected
+// dataflow supplies the union across fallthrough and branch successors.
+public const FLAGS_SIGNED: u8 = 1u8;
+public const FLAGS_UNSIGNED: u8 = 2u8;
+public const FLAGS_UNKNOWN: u8 = 4u8;
+public const IK_CMP_ZERO: u8 = 20u8;
+public const IK_TST_SHIFTED: u8 = 21u8;
+public const IK_SHIFTED_WORD: u8 = 22u8;
+public const IK_CMP_SHIFTED_WORD: u8 = 23u8;
+public const IK_TST_SHIFTED_WORD: u8 = 24u8;
+public const IK_SEXT_I32: u8 = 25u8;
+public const IK_SEXT_I16: u8 = 26u8;
+public const IK_SEXT_I8: u8 = 27u8;
+public const IK_ROR_WORD: u8 = 28u8;
+
+data WordShift [copy] {
+    direction: u8;
+    shift: u8;
+    source: u32;
+    producer: u64;
+    normalization: u64;
+}
+
+machine find_definition(
+    insts: @[FuseInst],
+    deleted: @[u8],
+    before: u64,
+    reg: u32
+) -> u64
+    requires before <= insts.length
+    requires before <= deleted.length
+    terminates?
+{
+    match before {
+        0u64 -> NONE_IDX,
+        _ -> {
+            let pos: u64 = before - 1u64;
+            match deleted[pos] == 0u8 && inst_def_reg(insts[pos]) == reg {
+                true -> pos,
+                false -> find_definition(insts, deleted, pos, reg)
+            }
+        }
+    }
+}
+
+machine word_shift_at(
+    insts: @[FuseInst],
+    deleted: @[u8],
+    defs: @[u32],
+    uses: @[u32],
+    before: u64,
+    reg: u32,
+    normalization: u64
+) -> WordShift
+    requires before <= insts.length
+    requires before <= deleted.length
+    terminates?
+{
+    let missing: WordShift = WordShift {
+        direction: SH_NONE,
+        shift: 0u8,
+        source: 0u32,
+        producer: NONE_IDX,
+        normalization: NONE_IDX
+    };
+    let pos: u64 = find_definition(insts, deleted, before, reg);
+    match pos < before && get_u32_at(defs, reg) == 1u32 && get_u32_at(uses, reg) == 1u32 {
+        true -> {
+            let row: FuseInst = insts[pos];
+            match {
+                row.is_pinned_or_mem || row.op_count != 2u8 -> missing,
+                normalization == NONE_IDX && (row.kind == IK_ZEXT_U32 || row.kind == IK_SEXT_I32) ->
+                    word_shift_at(insts, deleted, defs, uses, pos, row.op0, pos),
+                row.kind == IK_EXTRACT_BITS_U64 && row.width == 32u8 ->
+                    WordShift {
+                        direction: SH_RIGHT_U,
+                        shift: row.shift,
+                        source: row.op0,
+                        producer: pos,
+                        normalization: normalization
+                    },
+                _ ->
+                    WordShift {
+                        direction: immediate_shift_dir(row.kind, row.shift),
+                        shift: row.shift,
+                        source: row.op0,
+                        producer: pos,
+                        normalization: normalization
+                    }
+            }
+        },
+        false -> missing
+    }
+}
+
+machine low_word_direction(
+    insts: @[FuseInst],
+    deleted: @[u8],
+    sh: WordShift
+) -> u8
+    requires sh.producer <= insts.length
+    requires sh.producer <= deleted.length
+    terminates?
+{
+    match {
+        sh.shift >= 32u8 -> SH_NONE,
+        sh.shift == 0u8 || sh.direction == SH_LEFT || sh.direction == SH_NONE -> sh.direction,
+        _ -> {
+            let pos: u64 = find_definition(insts, deleted, sh.producer, sh.source);
+            match pos < sh.producer {
+                true ->
+                    match {
+                        insts[pos].kind == IK_ZEXT_U32 -> SH_RIGHT_U,
+                        insts[pos].kind == IK_ZEXT_U16 -> SH_RIGHT_U,
+                        insts[pos].kind == IK_ZEXT_U8 -> SH_RIGHT_U,
+                        insts[pos].kind == IK_SHIFTED_WORD -> SH_RIGHT_U,
+                        insts[pos].kind == IK_ROR_WORD -> SH_RIGHT_U,
+                        insts[pos].kind == IK_SEXT_I32 -> SH_RIGHT_S,
+                        insts[pos].kind == IK_SEXT_I16 -> SH_RIGHT_S,
+                        insts[pos].kind == IK_SEXT_I8 -> SH_RIGHT_S,
+                        _ -> SH_NONE
+                    },
+                false -> SH_NONE
+            }
+        }
+    }
+}
+
+machine settled_between(
+    settlements: @[u64],
+    count: u64,
+    index: u64,
+    start: u64,
+    end: u64
+) -> bool
+    requires count <= settlements.length
+    terminates?
+{
+    match index < count {
+        true -> {
+            let pos: u64 = settlements[index];
+            match pos >= start && pos <= end {
+                true -> true,
+                false -> settled_between(settlements, count, index + 1u64, start, end)
+            }
+        },
+        false -> false
+    }
+}
+
+machine word_alu_operand(
+    insts: @[FuseInst],
+    deleted: @[u8],
+    defs: @[u32],
+    uses: @[u32],
+    alu_pos: u64,
+    base: u32,
+    shifted: u32,
+    commuted: bool
+) -> WordShift
+    requires alu_pos < insts.length
+    requires alu_pos < deleted.length
+    terminates?
+{
+    let row: FuseInst = insts[alu_pos];
+    let pre_fused: bool = row.kind == IK_SHIFTED_ALU || row.kind == IK_ADD_SHIFTED_LEFT;
+    match {
+        commuted && (pre_fused || row.kind == IK_SUB) -> WordShift {
+                direction: SH_NONE,
+                shift: 0u8,
+                source: base,
+                producer: alu_pos,
+                normalization: NONE_IDX
+            },
+        pre_fused -> {
+            let dir: u8 = match row.kind == IK_ADD_SHIFTED_LEFT {
+                true -> SH_LEFT,
+                false -> row.shift_dir
+            };
+            WordShift {
+                direction: dir,
+                shift: row.shift,
+                source: shifted,
+                producer: alu_pos,
+                normalization: NONE_IDX
+            }
+        },
+        _ -> word_shift_at(insts, deleted, defs, uses, alu_pos, shifted, NONE_IDX)
+    }
+}
+
+machine word_alu_kind(
+    row: FuseInst
+) -> u8 {
+    match {
+        row.kind == IK_ADD -> ALU_ADD,
+        row.kind == IK_ADD_SHIFTED_LEFT -> ALU_ADD,
+        row.kind == IK_SUB -> ALU_SUB,
+        row.kind == IK_AND -> ALU_AND,
+        row.kind == IK_OR -> ALU_OR,
+        row.kind == IK_XOR -> ALU_XOR,
+        row.kind == IK_SHIFTED_ALU -> row.alu_op,
+        _ -> ALU_NONE
+    }
+}
+
+machine stable_operand(
+    insts: @[FuseInst],
+    deleted: @[u8],
+    end: u64,
+    start: u64,
+    reg: u32
+) -> bool
+    requires end <= insts.length
+    requires end <= deleted.length
+    terminates?
+{
+    let pos: u64 = find_definition(insts, deleted, end, reg);
+    pos == NONE_IDX || pos < start
+}
+
+machine try_narrow_fold(
+    insts: @mutable [FuseInst],
+    deleted: @mutable [u8],
+    defs: @[u32],
+    uses: @[u32],
+    settlements: @[u64],
+    settlement_count: u64,
+    end: u64
+) -> bool
+    requires end < insts.length
+    requires end < deleted.length
+    requires settlement_count <= settlements.length
+    terminates?
+{
+    let row: FuseInst = insts[end];
+    match {
+        row.is_pinned_or_mem -> false,
+        row.kind == IK_ZEXT_U32 && row.op_count == 2u8 && get_u32_at(defs, row.op0) == 1u32 && get_u32_at(uses, row.op0) == 1u32 -> {
+            let alu_pos: u64 = find_definition(insts, deleted, end, row.op0);
+            match alu_pos < end {
+                true -> {
+                    let alu: FuseInst = insts[alu_pos];
+                    let op: u8 = word_alu_kind(alu);
+                    match alu.op_count == 3u8 && !alu.is_pinned_or_mem && op != ALU_NONE {
+                        true -> {
+                            let right: WordShift = word_alu_operand(insts, deleted, defs, uses, alu_pos, alu.op0, alu.op1, false);
+                            let rhs: bool = right.producer <= alu_pos && low_word_direction(insts, deleted, right) != SH_NONE;
+                            let sh: WordShift = match rhs {
+                                true -> right,
+                                false -> word_alu_operand(insts, deleted, defs, uses, alu_pos, alu.op1, alu.op0, true)
+                            };
+                            let base: u32 = match rhs {
+                                true -> alu.op0,
+                                false -> alu.op1
+                            };
+                            match sh.producer <= alu_pos && stable_operand(insts, deleted, end, alu_pos, base) {
+                                true -> install_word_fold(insts, deleted, settlements, settlement_count, end, sh, alu_pos, base, op, IK_SHIFTED_WORD),
+                                false -> false
+                            }
+                        },
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        },
+        row.kind == IK_CMP && row.op_count == 2u8 && (row.flag_observations & FLAGS_UNKNOWN) == 0u8 -> {
+            let sh: WordShift = word_shift_at(insts, deleted, defs, uses, end, row.op1, NONE_IDX);
+            let lhs: u64 = find_definition(insts, deleted, end, row.op0);
+            match sh.producer < end && lhs < end {
+                true -> {
+                    let normalization: u8 = match sh.normalization < end {
+                        true -> insts[sh.normalization].kind,
+                        false ->
+                            match insts[sh.producer].kind == IK_EXTRACT_BITS_U64 {
+                                true -> IK_ZEXT_U32,
+                                false -> IK_OTHER
+                            }
+                    };
+                    let signed: bool = normalization == IK_SEXT_I32;
+                    match insts[lhs].kind == normalization && (signed || (normalization == IK_ZEXT_U32 && (row.flag_observations & FLAGS_SIGNED) == 0u8)) {
+                        true ->
+                            install_word_fold(insts, deleted, settlements, settlement_count, end, sh, sh.producer, row.op0, ALU_COMPARE, IK_CMP_SHIFTED_WORD),
+                        false -> false
+                    }
+                },
+                false -> false
+            }
+        },
+        row.kind == IK_CMP_ZERO && row.op_count == 1u8 && get_u32_at(defs, row.op0) == 1u32 && get_u32_at(uses, row.op0) == 1u32 ->
+            try_test_fold(insts, deleted, settlements, settlement_count, end),
+        _ -> false
+    }
+}
+
+machine crosses_barrier(
+    insts: @[FuseInst],
+    pos: u64,
+    end: u64,
+    moves_work: bool
+) -> bool
+    requires end <= insts.length
+    terminates?
+{
+    match moves_work && pos < end {
+        true ->
+            match insts[pos].kind == IK_BARRIER {
+                true -> true,
+                false -> crosses_barrier(insts, pos + 1u64, end, moves_work)
+            },
+        false -> false
+    }
+}
+
+machine install_word_fold(
+    insts: @mutable [FuseInst],
+    deleted: @mutable [u8],
+    settlements: @[u64],
+    settlement_count: u64,
+    end: u64,
+    sh: WordShift,
+    alu_pos: u64,
+    base: u32,
+    op: u8,
+    kind: u8
+) -> bool
+    requires end < insts.length
+    requires end < deleted.length
+    requires sh.producer <= alu_pos
+    requires alu_pos < end
+    requires settlement_count <= settlements.length
+    terminates?
+{
+    let dir: u8 = low_word_direction(insts, deleted, sh);
+    let row: FuseInst = insts[end];
+    let prod: FuseInst = insts[sh.producer];
+    let alu: FuseInst = insts[alu_pos];
+    let norm_work: bool = match sh.normalization < end {
+        true -> insts[sh.normalization].has_work_or_obl,
+        false -> false
+    };
+    let work: bool = prod.has_work_or_obl || alu.has_work_or_obl || norm_work;
+    let source_stable: bool = stable_operand(insts, deleted, end, sh.producer, sh.source);
+    let shift_blocked: bool = crosses_barrier(insts, sh.producer + 1u64, end, prod.has_work_or_obl);
+    let alu_blocked: bool = crosses_barrier(insts, alu_pos + 1u64, end, alu.has_work_or_obl);
+    let norm_blocked: bool = match sh.normalization < end {
+        true -> crosses_barrier(insts, sh.normalization + 1u64, end, norm_work),
+        false -> false
+    };
+    match dir != SH_NONE && source_stable && !shift_blocked && !alu_blocked && !norm_blocked && !settled_between(
+            settlements,
+            settlement_count,
+            0u64,
+            sh.producer,
+            end
+        ) {
+        true -> {
+            deleted[sh.producer] = 1u8;
+            deleted[alu_pos] = 1u8;
+            match sh.normalization < end {
+                true -> {
+                    deleted[sh.normalization] = 1u8;
+                },
+                false -> {
+                }
+            };
+            let narrow_alu: bool = kind == IK_SHIFTED_WORD;
+            let operands: u8 = match narrow_alu {
+                true -> 3u8,
+                false -> 2u8
+            };
+            let dst: u32 = match narrow_alu {
+                true -> row.op1,
+                false -> 0u32
+            };
+            insts[end] = FuseInst {
+                kind: kind,
+                op0: base,
+                op1: sh.source,
+                op2: dst,
+                op_count: operands,
+                shift: sh.shift,
+                width: 32u8,
+                alu_op: op,
+                shift_dir: dir,
+                imm_mask: 0u64,
+                has_work_or_obl: row.has_work_or_obl || work,
+                is_pinned_or_mem: false,
+                flag_observations: row.flag_observations
+            };
+            true
+        },
+        false -> false
+    }
+}
+
+machine try_test_fold(
+    insts: @mutable [FuseInst],
+    deleted: @mutable [u8],
+    settlements: @[u64],
+    settlement_count: u64,
+    end: u64
+) -> bool
+    requires end < insts.length
+    requires end < deleted.length
+    requires settlement_count <= settlements.length
+    terminates?
+{
+    let row: FuseInst = insts[end];
+    let producer: u64 = find_definition(insts, deleted, end, row.op0);
+    match producer < end {
+        true -> {
+            let and_row: FuseInst = insts[producer];
+            let word: bool = and_row.kind == IK_SHIFTED_WORD;
+            let observed: u8 = match word {
+                true -> FLAGS_UNKNOWN | FLAGS_UNSIGNED | FLAGS_SIGNED,
+                false -> FLAGS_UNKNOWN | FLAGS_UNSIGNED
+            };
+            let lhs_blocked: bool = is_intervening_blocked_loop(insts, deleted, producer + 1u64, end, and_row.op0, and_row.has_work_or_obl);
+            let stable_rhs: bool = stable_operand(insts, deleted, end, producer, and_row.op1);
+            match (and_row.kind == IK_SHIFTED_ALU || word) && and_row.alu_op == ALU_AND && and_row.op_count == 3u8 && !and_row.is_pinned_or_mem
+                    && (row.flag_observations & observed) == 0u8 && !lhs_blocked && stable_rhs && !settled_between(
+                    settlements,
+                    settlement_count,
+                    0u64,
+                    producer,
+                    end
+                ) {
+                true -> {
+                    let kind: u8 = match word {
+                        true -> IK_TST_SHIFTED_WORD,
+                        false -> IK_TST_SHIFTED
+                    };
+                    insts[end] = FuseInst {
+                        kind: kind,
+                        op0: and_row.op0,
+                        op1: and_row.op1,
+                        op2: 0u32,
+                        op_count: 2u8,
+                        shift: and_row.shift,
+                        width: and_row.width,
+                        alu_op: ALU_AND,
+                        shift_dir: and_row.shift_dir,
+                        imm_mask: 0u64,
+                        has_work_or_obl: row.has_work_or_obl || and_row.has_work_or_obl,
+                        is_pinned_or_mem: false,
+                        flag_observations: row.flag_observations
+                    };
+                    deleted[producer] = 1u8;
+                    true
+                },
+                false -> false
+            }
+        },
+        false -> false
     }
 }
