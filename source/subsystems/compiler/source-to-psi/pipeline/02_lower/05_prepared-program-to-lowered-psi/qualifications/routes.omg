@@ -1,0 +1,313 @@
+// Stage 05 (`05_prepared-program-to-lowered-psi`) qualification establishment
+// routes and issuer ordinal remapping.
+// Ports `establishment_routes` from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/qualifications.rs`.
+//
+// Adopts single-route/empty fast paths and an O(R) dense inverse remap table
+// replacing O(I * R) linear `position` scans when remapping issuer ordinals.
+
+public const ROUTE_OK: u64 = 0u64;
+public const ROUTE_ERR_PLANNED_REFUSED: u64 = 1u64;
+public const ROUTE_ERR_DUPLICATE_ROUTE: u64 = 2u64;
+public const ROUTE_ERR_CAPACITY: u64 = 3u64;
+public const ROUTE_ERR_LOST_ROUTE: u64 = 4u64;
+
+public const ISSUANCE_UNRESTRICTED: u64 = 0u64;
+public const ISSUANCE_PLANNED: u64 = 1u64;
+public const ISSUANCE_ONLY: u64 = 2u64;
+
+public const ROUTE_KIND_EXACT_MACHINE: u64 = 1u64;
+public const ROUTE_KIND_CHECKED_REQUIREMENT: u64 = 2u64;
+public const ROUTE_KIND_BOUNDARY_REQUIREMENT: u64 = 3u64;
+
+public data EstablishmentRouteRow [copy] {
+    kind: u64;
+    declaration_id: u64;
+    callable_identity_id: u64;
+    original_ordinal: u64;
+}
+
+public data IssuerEntry [copy] {
+    machine_id: u64;
+    ordinal: u64;
+}
+
+public data EstablishmentRoutesOutcome [copy] {
+    status: u64;
+    is_unrestricted: bool;
+    route_count: u64;
+    issuer_count: u64;
+}
+
+public machine route_lt(
+    left: EstablishmentRouteRow,
+    right: EstablishmentRouteRow
+) -> bool {
+    match left.kind < right.kind {
+        true -> true,
+        false ->
+            match left.kind > right.kind {
+                true -> false,
+                false ->
+                    match left.declaration_id < right.declaration_id {
+                        true -> true,
+                        false ->
+                            match left.declaration_id > right.declaration_id {
+                                true -> false,
+                                false -> left.callable_identity_id < right.callable_identity_id
+                            }
+                    }
+            }
+    }
+}
+
+public machine route_eq(
+    left: EstablishmentRouteRow,
+    right: EstablishmentRouteRow
+) -> bool {
+    left.kind == right.kind && left.declaration_id == right.declaration_id && left.callable_identity_id == right.callable_identity_id
+}
+
+machine insert_route_shift_loop(
+    routes: @mutable [EstablishmentRouteRow],
+    key: EstablishmentRouteRow,
+    pos: u64
+) -> u64
+    requires pos < routes.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            routes[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: EstablishmentRouteRow = routes[pos - 1u64];
+            match route_lt(key, prev) {
+                true -> {
+                    routes[pos] = prev;
+                    insert_route_shift_loop(routes, key, pos - 1u64)
+                },
+                false -> {
+                    routes[pos] = key;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine sort_routes_loop(
+    routes: @mutable [EstablishmentRouteRow],
+    count: u64,
+    pos: u64
+) -> u64
+    requires count <= routes.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> count,
+        false -> {
+            let key: EstablishmentRouteRow = routes[pos];
+            let _placed: u64 = insert_route_shift_loop(routes, key, pos);
+            sort_routes_loop(routes, count, pos + 1u64)
+        }
+    }
+}
+
+machine has_duplicate_route_loop(
+    routes: @[EstablishmentRouteRow],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= routes.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match count <= 1u64 || pos >= count - 1u64 {
+        true -> false,
+        false ->
+            match route_eq(routes[pos], routes[pos + 1u64]) {
+                true -> true,
+                false -> has_duplicate_route_loop(routes, count, pos + 1u64)
+            }
+    }
+}
+
+machine write_remap_slot(
+    remap: @mutable [u64],
+    orig: u64,
+    new_pos: u64,
+    count: u64
+) -> bool
+    requires count <= remap.length
+{
+    match orig < count {
+        false -> false,
+        true -> {
+            remap[orig] = new_pos;
+            true
+        }
+    }
+}
+
+machine build_inverse_remap_loop(
+    routes: @[EstablishmentRouteRow],
+    remap: @mutable [u64],
+    count: u64,
+    pos: u64
+) -> bool
+    requires count <= routes.length
+    requires count <= remap.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> true,
+        false -> {
+            let orig: u64 = routes[pos].original_ordinal;
+            match write_remap_slot(remap, orig, pos, count) {
+                false -> false,
+                true -> build_inverse_remap_loop(routes, remap, count, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine remap_one_issuer(
+    issuers: @mutable [IssuerEntry],
+    remap: @[u64],
+    issuer_idx: u64,
+    route_count: u64
+) -> bool
+    requires issuer_idx < issuers.length
+    requires route_count <= remap.length
+{
+    let entry: IssuerEntry = issuers[issuer_idx];
+    let old_ord: u64 = entry.ordinal;
+    match old_ord < route_count {
+        false -> false,
+        true -> {
+            let mapped: u64 = remap[old_ord];
+            issuers[issuer_idx] = IssuerEntry { machine_id: entry.machine_id, ordinal: mapped };
+            true
+        }
+    }
+}
+
+machine remap_issuers_loop(
+    issuers: @mutable [IssuerEntry],
+    remap: @[u64],
+    issuer_count: u64,
+    route_count: u64,
+    pos: u64
+) -> bool
+    requires issuer_count <= issuers.length
+    requires route_count <= remap.length
+    requires pos <= issuer_count
+    terminates by issuer_count - pos
+{
+    match pos == issuer_count {
+        true -> true,
+        false ->
+            match remap_one_issuer(issuers, remap, pos, route_count) {
+                false -> false,
+                true -> remap_issuers_loop(issuers, remap, issuer_count, route_count, pos + 1u64)
+            }
+    }
+}
+
+// Canonicalizes domain establishment routes and remaps every authorized
+// issuer's route ordinal using an O(R) dense inverse remap table.
+public machine finalize_establishment_routes(
+    issuance_kind: u64,
+    routes: @mutable [EstablishmentRouteRow],
+    route_count: u64,
+    issuers: @mutable [IssuerEntry],
+    issuer_count: u64,
+    remap_scratch: @mutable [u64]
+) -> EstablishmentRoutesOutcome
+    requires route_count <= routes.length
+    requires issuer_count <= issuers.length
+{
+    match issuance_kind == ISSUANCE_UNRESTRICTED {
+        true -> EstablishmentRoutesOutcome {
+                status: ROUTE_OK,
+                is_unrestricted: true,
+                route_count: 0u64,
+                issuer_count: 0u64
+            },
+        false ->
+            match issuance_kind == ISSUANCE_PLANNED {
+                true -> EstablishmentRoutesOutcome {
+                        status: ROUTE_ERR_PLANNED_REFUSED,
+                        is_unrestricted: false,
+                        route_count: 0u64,
+                        issuer_count: 0u64
+                    },
+                false ->
+                    match route_count <= 1u64 {
+                        true -> EstablishmentRoutesOutcome {
+                                status: ROUTE_OK,
+                                is_unrestricted: false,
+                                route_count: route_count,
+                                issuer_count: issuer_count
+                            },
+                        false ->
+                            match route_count <= remap_scratch.length {
+                                false ->
+                                    EstablishmentRoutesOutcome {
+                                        status: ROUTE_ERR_CAPACITY,
+                                        is_unrestricted: false,
+                                        route_count: 0u64,
+                                        issuer_count: 0u64
+                                    },
+                                true -> {
+                                    let _sorted: u64 = sort_routes_loop(routes, route_count, 1u64);
+                                    match has_duplicate_route_loop(routes, route_count, 0u64) {
+                                        true ->
+                                            EstablishmentRoutesOutcome {
+                                                status: ROUTE_ERR_DUPLICATE_ROUTE,
+                                                is_unrestricted: false,
+                                                route_count: 0u64,
+                                                issuer_count: 0u64
+                                            },
+                                        false -> {
+                                            let built: bool = build_inverse_remap_loop(routes, remap_scratch, route_count, 0u64);
+                                            match built {
+                                                false ->
+                                                    EstablishmentRoutesOutcome {
+                                                        status: ROUTE_ERR_LOST_ROUTE,
+                                                        is_unrestricted: false,
+                                                        route_count: 0u64,
+                                                        issuer_count: 0u64
+                                                    },
+                                                true -> {
+                                                    let mapped: bool = remap_issuers_loop(issuers, remap_scratch, issuer_count, route_count, 0u64);
+                                                    match mapped {
+                                                        false ->
+                                                            EstablishmentRoutesOutcome {
+                                                                status: ROUTE_ERR_LOST_ROUTE,
+                                                                is_unrestricted: false,
+                                                                route_count: 0u64,
+                                                                issuer_count: 0u64
+                                                            },
+                                                        true ->
+                                                            EstablishmentRoutesOutcome {
+                                                                status: ROUTE_OK,
+                                                                is_unrestricted: false,
+                                                                route_count: route_count,
+                                                                issuer_count: issuer_count
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+    }
+}

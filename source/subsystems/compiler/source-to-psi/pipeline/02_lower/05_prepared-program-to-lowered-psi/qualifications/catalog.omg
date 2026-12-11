@@ -1,0 +1,848 @@
+// Stage 05 (`05_prepared-program-to-lowered-psi`) qualification catalog
+// lookups, return qualification completion, structural establishment planning,
+// and scalar qualification set interning.
+// Ports `Qualifications` methods from
+// `source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/qualifications.rs`.
+//
+// Uses O(1) dense 1-based ID probes with O(log N) binary-search fallbacks,
+// CSR flat set storage, and zero-work empty coercion/return fast paths.
+
+public const QUAL_OK: u64 = 0u64;
+public const QUAL_ERR_MISSING_SET: u64 = 1u64;
+public const QUAL_ERR_MISSING_DOMAIN: u64 = 2u64;
+public const QUAL_ERR_WRONG_MACHINE: u64 = 3u64;
+public const QUAL_ERR_POLICY_NONINTEGER: u64 = 4u64;
+public const QUAL_ERR_CAPACITY: u64 = 5u64;
+
+public const SITE_COMPLETION: u64 = 1u64;
+public const SITE_NORMAL_EXIT: u64 = 2u64;
+
+public const ORIGIN_ESTABLISHED: u64 = 1u64;
+public const ORIGIN_FORWARDED: u64 = 2u64;
+public const ORIGIN_PROVED: u64 = 3u64;
+public const ORIGIN_VACUOUS: u64 = 4u64;
+
+public data ScalarDomainRow [copy] {
+    id: u64;
+    semantic_domain: u64;
+    carrier: u64;
+    has_predicate: bool;
+    has_establishment_routes: bool;
+}
+
+public data StructuralDomainRow [copy] {
+    id: u64;
+    semantic_domain: u64;
+    carrier: u64;
+    has_establishment_routes: bool;
+    has_content_projection: bool;
+}
+
+public data ScalarSetRow [copy] {
+    id: u64;
+    start: u64;
+    len: u64;
+}
+
+public data IssuerBinding [copy] {
+    machine_id: u64;
+    domain_id: u64;
+    route_ordinal: u64;
+}
+
+public data CoercionRow [copy] {
+    machine_id: u64;
+    edge_id: u64;
+    argument_ordinal: u64;
+    source_val: u64;
+    destination_val: u64;
+    source_set_id: u64;
+    destination_set_id: u64;
+}
+
+public data ReturnEdgeRow [copy] {
+    edge_id: u64;
+    value_id: u64;
+}
+
+public data ReturnQualificationOut [copy] {
+    site_kind: u64;
+    argument_ordinal: u64;
+    machine_id: u64;
+    edge_id: u64;
+    source_val: u64;
+    result_val: u64;
+    domain_id: u64;
+    origin_kind: u64;
+    route_ordinal: u64;
+}
+
+public data StructuralEstablishmentOut [copy] {
+    domain_id: u64;
+    route_ordinal: u64;
+}
+
+public data FoundIdx [copy] {
+    found: bool;
+    index: u64;
+}
+
+public data CompleteOutcome [copy] {
+    status: u64;
+    emitted_count: u64;
+}
+
+public data EstablishmentsOutcome [copy] {
+    status: u64;
+    emitted_count: u64;
+}
+
+public data InternSetOutcome [copy] {
+    status: u64;
+    set_id: u64;
+    is_new: bool;
+}
+
+machine bsearch_scalar_domain_loop(
+    domains: @[ScalarDomainRow],
+    target_id: u64,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> FoundIdx
+    requires lo <= hi
+    requires hi <= domains.length
+    ensures result.found == false || result.index < domains.length
+    terminates by steps
+{
+    match lo == hi || steps == 0u64 {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
+                false -> FoundIdx { found: false, index: 0u64 },
+                true -> {
+                    let row_id: u64 = domains[mid].id;
+                    match row_id == target_id {
+                        true -> FoundIdx { found: true, index: mid },
+                        false ->
+                            match row_id < target_id {
+                                true -> bsearch_scalar_domain_loop(domains, target_id, mid + 1u64, hi, steps - 1u64),
+                                false -> bsearch_scalar_domain_loop(domains, target_id, lo, mid, steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_scalar_domain_idx(
+    domains: @[ScalarDomainRow],
+    target_id: u64
+) -> FoundIdx
+    ensures result.found == false || result.index < domains.length
+{
+    match target_id >= 1u64 && target_id - 1u64 < domains.length {
+        true -> {
+            let dense: u64 = target_id - 1u64;
+            match domains[dense].id == target_id {
+                true -> FoundIdx { found: true, index: dense },
+                false -> bsearch_scalar_domain_loop(domains, target_id, 0u64, domains.length, domains.length)
+            }
+        },
+        false -> bsearch_scalar_domain_loop(domains, target_id, 0u64, domains.length, domains.length)
+    }
+}
+
+machine bsearch_structural_domain_loop(
+    domains: @[StructuralDomainRow],
+    target_id: u64,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> FoundIdx
+    requires lo <= hi
+    requires hi <= domains.length
+    ensures result.found == false || result.index < domains.length
+    terminates by steps
+{
+    match lo == hi || steps == 0u64 {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
+                false -> FoundIdx { found: false, index: 0u64 },
+                true -> {
+                    let row_id: u64 = domains[mid].id;
+                    match row_id == target_id {
+                        true -> FoundIdx { found: true, index: mid },
+                        false ->
+                            match row_id < target_id {
+                                true -> bsearch_structural_domain_loop(domains, target_id, mid + 1u64, hi, steps - 1u64),
+                                false -> bsearch_structural_domain_loop(domains, target_id, lo, mid, steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_structural_domain_idx(
+    domains: @[StructuralDomainRow],
+    target_id: u64
+) -> FoundIdx
+    ensures result.found == false || result.index < domains.length
+{
+    match target_id >= 1u64 && target_id - 1u64 < domains.length {
+        true -> {
+            let dense: u64 = target_id - 1u64;
+            match domains[dense].id == target_id {
+                true -> FoundIdx { found: true, index: dense },
+                false -> bsearch_structural_domain_loop(domains, target_id, 0u64, domains.length, domains.length)
+            }
+        },
+        false -> bsearch_structural_domain_loop(domains, target_id, 0u64, domains.length, domains.length)
+    }
+}
+
+machine bsearch_scalar_set_loop(
+    sets: @[ScalarSetRow],
+    target_id: u64,
+    lo: u64,
+    hi: u64,
+    steps: u64
+) -> FoundIdx
+    requires lo <= hi
+    requires hi <= sets.length
+    ensures result.found == false || result.index < sets.length
+    terminates by steps
+{
+    match lo == hi || steps == 0u64 {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let mid: u64 = lo + (hi - lo) / 2u64;
+            match lo <= mid && mid < hi {
+                false -> FoundIdx { found: false, index: 0u64 },
+                true -> {
+                    let row_id: u64 = sets[mid].id;
+                    match row_id == target_id {
+                        true -> FoundIdx { found: true, index: mid },
+                        false ->
+                            match row_id < target_id {
+                                true -> bsearch_scalar_set_loop(sets, target_id, mid + 1u64, hi, steps - 1u64),
+                                false -> bsearch_scalar_set_loop(sets, target_id, lo, mid, steps - 1u64)
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine find_scalar_set_idx(
+    sets: @[ScalarSetRow],
+    target_id: u64
+) -> FoundIdx
+    ensures result.found == false || result.index < sets.length
+{
+    match target_id >= 1u64 && target_id - 1u64 < sets.length {
+        true -> {
+            let dense: u64 = target_id - 1u64;
+            match sets[dense].id == target_id {
+                true -> FoundIdx { found: true, index: dense },
+                false -> bsearch_scalar_set_loop(sets, target_id, 0u64, sets.length, sets.length)
+            }
+        },
+        false -> bsearch_scalar_set_loop(sets, target_id, 0u64, sets.length, sets.length)
+    }
+}
+
+machine slice_contains_u64_loop(
+    members: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    target: u64
+) -> bool
+    requires start <= members.length
+    requires len <= members.length - start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> false,
+        false ->
+            match members[start + offset] == target {
+                true -> true,
+                false -> slice_contains_u64_loop(members, start, len, offset + 1u64, target)
+            }
+    }
+}
+
+machine find_issuer_route_loop(
+    issuers: @[IssuerBinding],
+    machine_id: u64,
+    domain_id: u64,
+    pos: u64
+) -> FoundIdx
+    requires pos <= issuers.length
+    terminates by issuers.length - pos
+{
+    match pos == issuers.length {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let row: IssuerBinding = issuers[pos];
+            match row.machine_id == machine_id && row.domain_id == domain_id {
+                true -> FoundIdx { found: true, index: row.route_ordinal },
+                false -> find_issuer_route_loop(issuers, machine_id, domain_id, pos + 1u64)
+            }
+        }
+    }
+}
+
+machine emit_coercion_domains_loop(
+    machine_id: u64,
+    coercion: CoercionRow,
+    domains: @[ScalarDomainRow],
+    issuers: @[IssuerBinding],
+    set_members: @[u64],
+    before_start: u64,
+    before_len: u64,
+    after_start: u64,
+    after_len: u64,
+    offset: u64,
+    out_rows: @mutable [ReturnQualificationOut],
+    out_len: u64
+) -> CompleteOutcome
+    requires before_start <= set_members.length
+    requires before_len <= set_members.length - before_start
+    requires after_start <= set_members.length
+    requires after_len <= set_members.length - after_start
+    requires offset <= after_len
+    requires out_len <= out_rows.length
+    ensures result.emitted_count <= out_rows.length
+    terminates by after_len - offset
+{
+    match offset == after_len {
+        true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
+        false -> {
+            let dom_id: u64 = set_members[after_start + offset];
+            let already_had: bool = slice_contains_u64_loop(set_members, before_start, before_len, 0u64, dom_id);
+            match already_had {
+                true ->
+                    emit_coercion_domains_loop(
+                        machine_id,
+                        coercion,
+                        domains,
+                        issuers,
+                        set_members,
+                        before_start,
+                        before_len,
+                        after_start,
+                        after_len,
+                        offset + 1u64,
+                        out_rows,
+                        out_len
+                    ),
+                false -> {
+                    let d_lookup: FoundIdx = find_scalar_domain_idx(domains, dom_id);
+                    match d_lookup.found {
+                        false -> CompleteOutcome { status: QUAL_ERR_MISSING_DOMAIN, emitted_count: out_len },
+                        true -> {
+                            let dom: ScalarDomainRow = domains[d_lookup.index];
+                            let origin_and_route: FoundIdx = match dom.has_establishment_routes {
+                                true -> {
+                                    let issuer: FoundIdx = find_issuer_route_loop(issuers, machine_id, dom_id, 0u64);
+                                    match issuer.found {
+                                        true -> FoundIdx { found: true, index: issuer.index },
+                                        false -> FoundIdx { found: false, index: ORIGIN_FORWARDED }
+                                    }
+                                },
+                                false ->
+                                    match dom.has_predicate {
+                                        true -> FoundIdx { found: false, index: ORIGIN_PROVED },
+                                        false -> FoundIdx { found: false, index: ORIGIN_VACUOUS }
+                                    }
+                            };
+                            let origin_kind: u64 = match origin_and_route.found {
+                                true -> ORIGIN_ESTABLISHED,
+                                false -> origin_and_route.index
+                            };
+                            let route_ord: u64 = match origin_and_route.found {
+                                true -> origin_and_route.index,
+                                false -> 0u64
+                            };
+                            match out_len < out_rows.length {
+                                false -> CompleteOutcome { status: QUAL_ERR_CAPACITY, emitted_count: out_len },
+                                true -> {
+                                    out_rows[out_len] = ReturnQualificationOut {
+                                        site_kind: SITE_COMPLETION,
+                                        argument_ordinal: coercion.argument_ordinal,
+                                        machine_id: machine_id,
+                                        edge_id: coercion.edge_id,
+                                        source_val: coercion.source_val,
+                                        result_val: coercion.destination_val,
+                                        domain_id: dom_id,
+                                        origin_kind: origin_kind,
+                                        route_ordinal: route_ord
+                                    };
+                                    emit_coercion_domains_loop(
+                                        machine_id,
+                                        coercion,
+                                        domains,
+                                        issuers,
+                                        set_members,
+                                        before_start,
+                                        before_len,
+                                        after_start,
+                                        after_len,
+                                        offset + 1u64,
+                                        out_rows,
+                                        out_len + 1u64
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+data SetSliceLookup [copy] {
+    found: bool;
+    start: u64;
+    len: u64;
+}
+
+machine resolve_set_slice(
+    sets: @[ScalarSetRow],
+    set_members: @[u64],
+    set_id: u64
+) -> SetSliceLookup
+    ensures result.found == false || (result.start <= set_members.length && result.len <= set_members.length - result.start)
+{
+    match set_id == 0u64 {
+        true -> SetSliceLookup { found: true, start: 0u64, len: 0u64 },
+        false -> {
+            let idx: FoundIdx = find_scalar_set_idx(sets, set_id);
+            match idx.found {
+                false -> SetSliceLookup { found: false, start: 0u64, len: 0u64 },
+                true -> {
+                    let row: ScalarSetRow = sets[idx.index];
+                    match row.start <= set_members.length && row.len <= set_members.length - row.start {
+                        false -> SetSliceLookup { found: false, start: 0u64, len: 0u64 },
+                        true -> SetSliceLookup { found: true, start: row.start, len: row.len }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine process_coercions_loop(
+    machine_id: u64,
+    coercions: @[CoercionRow],
+    pos: u64,
+    domains: @[ScalarDomainRow],
+    sets: @[ScalarSetRow],
+    set_members: @[u64],
+    issuers: @[IssuerBinding],
+    out_rows: @mutable [ReturnQualificationOut],
+    out_len: u64
+) -> CompleteOutcome
+    requires pos <= coercions.length
+    requires out_len <= out_rows.length
+    ensures result.emitted_count <= out_rows.length
+    terminates by coercions.length - pos
+{
+    match pos == coercions.length {
+        true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
+        false -> {
+            let c: CoercionRow = coercions[pos];
+            match c.machine_id == machine_id {
+                false -> CompleteOutcome { status: QUAL_ERR_WRONG_MACHINE, emitted_count: out_len },
+                true -> {
+                    let before: SetSliceLookup = resolve_set_slice(sets, set_members, c.source_set_id);
+                    let after: SetSliceLookup = resolve_set_slice(sets, set_members, c.destination_set_id);
+                    match before.found && after.found {
+                        false -> CompleteOutcome { status: QUAL_ERR_MISSING_SET, emitted_count: out_len },
+                        true -> {
+                            let step: CompleteOutcome = emit_coercion_domains_loop(
+                                machine_id,
+                                c,
+                                domains,
+                                issuers,
+                                set_members,
+                                before.start,
+                                before.len,
+                                after.start,
+                                after.len,
+                                0u64,
+                                out_rows,
+                                out_len
+                            );
+                            match step.status == QUAL_OK {
+                                false -> step,
+                                true ->
+                                    process_coercions_loop(machine_id, coercions, pos + 1u64, domains, sets, set_members, issuers, out_rows, step.emitted_count)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine emit_normal_exits_for_domain_loop(
+    machine_id: u64,
+    result_val_id: u64,
+    dom_id: u64,
+    return_edges: @[ReturnEdgeRow],
+    edge_pos: u64,
+    out_rows: @mutable [ReturnQualificationOut],
+    out_len: u64
+) -> CompleteOutcome
+    requires edge_pos <= return_edges.length
+    requires out_len <= out_rows.length
+    ensures result.emitted_count <= out_rows.length
+    terminates by return_edges.length - edge_pos
+{
+    match edge_pos == return_edges.length {
+        true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
+        false ->
+            match out_len < out_rows.length {
+                false -> CompleteOutcome { status: QUAL_ERR_CAPACITY, emitted_count: out_len },
+                true -> {
+                    let ret: ReturnEdgeRow = return_edges[edge_pos];
+                    out_rows[out_len] = ReturnQualificationOut {
+                        site_kind: SITE_NORMAL_EXIT,
+                        argument_ordinal: 0u64,
+                        machine_id: machine_id,
+                        edge_id: ret.edge_id,
+                        source_val: ret.value_id,
+                        result_val: result_val_id,
+                        domain_id: dom_id,
+                        origin_kind: ORIGIN_FORWARDED,
+                        route_ordinal: 0u64
+                    };
+                    emit_normal_exits_for_domain_loop(machine_id, result_val_id, dom_id, return_edges, edge_pos + 1u64, out_rows, out_len + 1u64)
+                }
+            }
+    }
+}
+
+machine emit_normal_exit_domains_loop(
+    machine_id: u64,
+    result_val_id: u64,
+    domains: @[ScalarDomainRow],
+    set_members: @[u64],
+    start: u64,
+    len: u64,
+    offset: u64,
+    return_edges: @[ReturnEdgeRow],
+    out_rows: @mutable [ReturnQualificationOut],
+    out_len: u64
+) -> CompleteOutcome
+    requires start <= set_members.length
+    requires len <= set_members.length - start
+    requires offset <= len
+    requires out_len <= out_rows.length
+    ensures result.emitted_count <= out_rows.length
+    terminates by len - offset
+{
+    match offset == len {
+        true -> CompleteOutcome { status: QUAL_OK, emitted_count: out_len },
+        false -> {
+            let dom_id: u64 = set_members[start + offset];
+            let d_lookup: FoundIdx = find_scalar_domain_idx(domains, dom_id);
+            let is_routed: bool = match d_lookup.found {
+                false -> false,
+                true -> domains[d_lookup.index].has_establishment_routes
+            };
+            match is_routed {
+                false ->
+                    emit_normal_exit_domains_loop(machine_id, result_val_id, domains, set_members, start, len, offset + 1u64, return_edges, out_rows, out_len),
+                true -> {
+                    let step: CompleteOutcome = emit_normal_exits_for_domain_loop(machine_id, result_val_id, dom_id, return_edges, 0u64, out_rows, out_len);
+                    match step.status == QUAL_OK {
+                        false -> step,
+                        true ->
+                            emit_normal_exit_domains_loop(
+                                machine_id,
+                                result_val_id,
+                                domains,
+                                set_members,
+                                start,
+                                len,
+                                offset + 1u64,
+                                return_edges,
+                                out_rows,
+                                step.emitted_count
+                            )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Records scalar return and cast-completion qualification entries for one
+// machine with zero-work fast paths when coercions or result qualifications
+// are empty.
+public machine complete_machine_qualifications(
+    machine_id: u64,
+    coercions: @[CoercionRow],
+    has_scalar_result: bool,
+    result_val_id: u64,
+    result_set_id: u64,
+    return_edges: @[ReturnEdgeRow],
+    domains: @[ScalarDomainRow],
+    sets: @[ScalarSetRow],
+    set_members: @[u64],
+    issuers: @[IssuerBinding],
+    out_rows: @mutable [ReturnQualificationOut]
+) -> CompleteOutcome {
+    let after_coercions: CompleteOutcome = match coercions.length == 0u64 {
+        true -> CompleteOutcome { status: QUAL_OK, emitted_count: 0u64 },
+        false -> process_coercions_loop(machine_id, coercions, 0u64, domains, sets, set_members, issuers, out_rows, 0u64)
+    };
+    match after_coercions.status == QUAL_OK {
+        false -> after_coercions,
+        true ->
+            match has_scalar_result && result_set_id != 0u64 && return_edges.length > 0u64 {
+                false -> after_coercions,
+                true -> {
+                    let res_slice: SetSliceLookup = resolve_set_slice(sets, set_members, result_set_id);
+                    match res_slice.found {
+                        false -> after_coercions,
+                        true ->
+                            match after_coercions.emitted_count <= out_rows.length {
+                                false -> CompleteOutcome { status: QUAL_ERR_CAPACITY, emitted_count: 0u64 },
+                                true ->
+                                    emit_normal_exit_domains_loop(
+                                        machine_id,
+                                        result_val_id,
+                                        domains,
+                                        set_members,
+                                        res_slice.start,
+                                        res_slice.len,
+                                        0u64,
+                                        return_edges,
+                                        out_rows,
+                                        after_coercions.emitted_count
+                                    )
+                            }
+                    }
+                }
+            }
+    }
+}
+
+machine resolve_establishments_loop(
+    machine_id: u64,
+    added: @[u64],
+    pos: u64,
+    structural_domains: @[StructuralDomainRow],
+    structural_issuers: @[IssuerBinding],
+    out_rows: @mutable [StructuralEstablishmentOut],
+    out_len: u64
+) -> EstablishmentsOutcome
+    requires pos <= added.length
+    requires out_len <= out_rows.length
+    ensures result.emitted_count <= out_rows.length
+    terminates by added.length - pos
+{
+    match pos == added.length {
+        true -> EstablishmentsOutcome { status: QUAL_OK, emitted_count: out_len },
+        false -> {
+            let dom_id: u64 = added[pos];
+            let d_lookup: FoundIdx = find_structural_domain_idx(structural_domains, dom_id);
+            let can_issue: bool = match d_lookup.found {
+                false -> false,
+                true -> {
+                    let d: StructuralDomainRow = structural_domains[d_lookup.index];
+                    d.has_establishment_routes && !d.has_content_projection
+                }
+            };
+            match can_issue {
+                false -> resolve_establishments_loop(machine_id, added, pos + 1u64, structural_domains, structural_issuers, out_rows, out_len),
+                true -> {
+                    let issuer: FoundIdx = find_issuer_route_loop(structural_issuers, machine_id, dom_id, 0u64);
+                    match issuer.found {
+                        false -> resolve_establishments_loop(machine_id, added, pos + 1u64, structural_domains, structural_issuers, out_rows, out_len),
+                        true ->
+                            match out_len < out_rows.length {
+                                false -> EstablishmentsOutcome { status: QUAL_ERR_CAPACITY, emitted_count: out_len },
+                                true -> {
+                                    out_rows[out_len] = StructuralEstablishmentOut { domain_id: dom_id, route_ordinal: issuer.index };
+                                    resolve_establishments_loop(machine_id, added, pos + 1u64, structural_domains, structural_issuers, out_rows, out_len + 1u64)
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Returns the issuer route entries `machine_id` can claim for each routed,
+// non-projected domain in `added`.
+public machine structural_establishments(
+    machine_id: u64,
+    added: @[u64],
+    structural_domains: @[StructuralDomainRow],
+    structural_issuers: @[IssuerBinding],
+    out_rows: @mutable [StructuralEstablishmentOut]
+) -> EstablishmentsOutcome {
+    match added.length == 0u64 {
+        true -> EstablishmentsOutcome { status: QUAL_OK, emitted_count: 0u64 },
+        false -> resolve_establishments_loop(machine_id, added, 0u64, structural_domains, structural_issuers, out_rows, 0u64)
+    }
+}
+
+machine insert_u64_shift_loop(
+    buf: @mutable [u64],
+    key: u64,
+    pos: u64
+) -> u64
+    requires pos < buf.length
+    terminates by pos
+{
+    match pos == 0u64 {
+        true -> {
+            buf[0u64] = key;
+            0u64
+        },
+        false -> {
+            let prev: u64 = buf[pos - 1u64];
+            match key < prev {
+                true -> {
+                    buf[pos] = prev;
+                    insert_u64_shift_loop(buf, key, pos - 1u64)
+                },
+                false -> {
+                    buf[pos] = key;
+                    pos
+                }
+            }
+        }
+    }
+}
+
+machine sort_u64_loop(
+    buf: @mutable [u64],
+    count: u64,
+    pos: u64
+) -> u64
+    requires count <= buf.length
+    requires pos <= count
+    terminates by count - pos
+{
+    match pos == count {
+        true -> count,
+        false -> {
+            let key: u64 = buf[pos];
+            let _placed: u64 = insert_u64_shift_loop(buf, key, pos);
+            sort_u64_loop(buf, count, pos + 1u64)
+        }
+    }
+}
+
+machine slices_equal_loop(
+    left: @[u64],
+    right: @[u64],
+    right_start: u64,
+    len: u64,
+    offset: u64
+) -> bool
+    requires len <= left.length
+    requires right_start <= right.length
+    requires len <= right.length - right_start
+    requires offset <= len
+    terminates by len - offset
+{
+    match offset == len {
+        true -> true,
+        false ->
+            match left[offset] == right[right_start + offset] {
+                false -> false,
+                true -> slices_equal_loop(left, right, right_start, len, offset + 1u64)
+            }
+    }
+}
+
+machine find_existing_set_loop(
+    candidate: @[u64],
+    cand_len: u64,
+    sets: @[ScalarSetRow],
+    set_count: u64,
+    set_members: @[u64],
+    pos: u64
+) -> FoundIdx
+    requires cand_len <= candidate.length
+    requires set_count <= sets.length
+    requires pos <= set_count
+    terminates by set_count - pos
+{
+    match pos == set_count {
+        true -> FoundIdx { found: false, index: 0u64 },
+        false -> {
+            let row: ScalarSetRow = sets[pos];
+            match row.len == cand_len && row.start <= set_members.length && row.len <= set_members.length - row.start {
+                false -> find_existing_set_loop(candidate, cand_len, sets, set_count, set_members, pos + 1u64),
+                true ->
+                    match slices_equal_loop(candidate, set_members, row.start, cand_len, 0u64) {
+                        true -> FoundIdx { found: true, index: row.id },
+                        false -> find_existing_set_loop(candidate, cand_len, sets, set_count, set_members, pos + 1u64)
+                    }
+            }
+        }
+    }
+}
+
+// Interns a sorted scalar qualification domain set (returning ZERO when empty,
+// reusing an existing set ID when present, or minting `set_count + 1`).
+public machine intern_scalar_set(
+    is_integer_carrier: bool,
+    has_policy: bool,
+    candidate_ids: @mutable [u64],
+    cand_len: u64,
+    sets: @[ScalarSetRow],
+    set_count: u64,
+    set_members: @[u64]
+) -> InternSetOutcome
+    requires cand_len <= candidate_ids.length
+    requires set_count <= sets.length
+{
+    match cand_len == 0u64 && !has_policy {
+        true -> InternSetOutcome { status: QUAL_OK, set_id: 0u64, is_new: false },
+        false ->
+            match has_policy && !is_integer_carrier {
+                true -> InternSetOutcome {
+                        status: QUAL_ERR_POLICY_NONINTEGER,
+                        set_id: 0u64,
+                        is_new: false
+                    },
+                false -> {
+                    let _sorted: u64 = match cand_len > 1u64 {
+                        true -> sort_u64_loop(candidate_ids, cand_len, 1u64),
+                        false -> cand_len
+                    };
+                    let existing: FoundIdx = find_existing_set_loop(candidate_ids, cand_len, sets, set_count, set_members, 0u64);
+                    match existing.found {
+                        true -> InternSetOutcome { status: QUAL_OK, set_id: existing.index, is_new: false },
+                        false ->
+                            match set_count < 18446744073709551615u64 {
+                                false -> InternSetOutcome { status: QUAL_ERR_CAPACITY, set_id: 0u64, is_new: false },
+                                true -> InternSetOutcome { status: QUAL_OK, set_id: set_count + 1u64, is_new: true }
+                            }
+                    }
+                }
+            }
+    }
+}
