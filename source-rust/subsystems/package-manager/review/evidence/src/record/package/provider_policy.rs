@@ -288,23 +288,16 @@ impl PackagePolicyServiceMethod {
             return Err("provider method has inconsistent identity, signature, or claims");
         }
         let mut calling_strictly_ascending = true;
+        let mut seen_calling_abis = None;
         for (position, calling) in self.calling.iter().enumerate() {
-            if position > 0 {
-                let previous_abi = &self.calling[position - 1].abi;
-                if calling_strictly_ascending && previous_abi < &calling.abi {
-                    // Strictly ascending ABI keys guarantee uniqueness in O(1).
-                } else if previous_abi == &calling.abi {
-                    return Err("provider method repeats an exact declaration ABI application");
-                } else {
-                    calling_strictly_ascending = false;
-                    if self.calling[..position]
-                        .iter()
-                        .any(|previous| previous.abi == calling.abi)
-                    {
-                        return Err("provider method repeats an exact declaration ABI application");
-                    }
-                }
-            }
+            check_unique_key(
+                &self.calling,
+                position,
+                |entry| &entry.abi,
+                &mut calling_strictly_ascending,
+                &mut seen_calling_abis,
+                "provider method repeats an exact declaration ABI application",
+            )?;
             calling.validate_for_service(self)?;
             if calling.target.profile.backend_profile() != target
                 || calling.boundary_trait != *schema
@@ -342,38 +335,50 @@ pub(crate) fn validate_service_methods(
         return Err("service schema has no declared methods");
     }
     let mut requirements_strictly_ascending = true;
-    let mut seen_requirements: Option<std::collections::BTreeSet<&PackageReviewNominalIdentity>> =
-        None;
+    let mut seen_requirements = None;
     for (method_index, method) in methods.iter().enumerate() {
         method.validate_service_structure(schema, target)?;
-        if method_index > 0 {
-            let previous_requirement = &methods[method_index - 1].requirement;
-            if requirements_strictly_ascending && previous_requirement < &method.requirement {
-                // Strictly ascending requirements guarantee uniqueness in O(1).
-            } else if previous_requirement == &method.requirement {
-                return Err("service schema repeats an exact requirement");
-            } else {
-                requirements_strictly_ascending = false;
-                if methods.len() > 16 {
-                    let requirement_set = seen_requirements.get_or_insert_with(|| {
-                        methods[..method_index]
-                            .iter()
-                            .map(|prior| &prior.requirement)
-                            .collect()
-                    });
-                    if !requirement_set.insert(&method.requirement) {
-                        return Err("service schema repeats an exact requirement");
-                    }
-                } else if methods[..method_index]
-                    .iter()
-                    .any(|prior| prior.requirement == method.requirement)
-                {
-                    return Err("service schema repeats an exact requirement");
-                }
-            }
-        }
+        check_unique_key(
+            methods,
+            method_index,
+            |entry| &entry.requirement,
+            &mut requirements_strictly_ascending,
+            &mut seen_requirements,
+            "service schema repeats an exact requirement",
+        )?;
     }
     Ok(requirements_strictly_ascending)
+}
+
+fn check_unique_key<'a, T, K: Ord>(
+    items: &'a [T],
+    position: usize,
+    key: impl Fn(&'a T) -> &'a K,
+    strictly_ascending: &mut bool,
+    seen: &mut Option<std::collections::BTreeSet<&'a K>>,
+    duplicate_error: &'static str,
+) -> Result<(), &'static str> {
+    if position == 0 {
+        return Ok(());
+    }
+    let previous = key(&items[position - 1]);
+    let current = key(&items[position]);
+    if *strictly_ascending && previous < current {
+        return Ok(());
+    }
+    if previous == current {
+        return Err(duplicate_error);
+    }
+    *strictly_ascending = false;
+    if items.len() > 16 {
+        let key_set = seen.get_or_insert_with(|| items[..position].iter().map(&key).collect());
+        if !key_set.insert(current) {
+            return Err(duplicate_error);
+        }
+    } else if items[..position].iter().any(|prior| key(prior) == current) {
+        return Err(duplicate_error);
+    }
+    Ok(())
 }
 
 // Target-independent source signature of a selected service application.
@@ -480,5 +485,43 @@ impl self::PackagePolicyServiceMethod {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check_unique_key;
+
+    fn run_unique(keys: &[u32]) -> Result<bool, &'static str> {
+        let mut strictly_ascending = true;
+        let mut seen = None;
+        for position in 0..keys.len() {
+            check_unique_key(
+                keys,
+                position,
+                |value| value,
+                &mut strictly_ascending,
+                &mut seen,
+                "duplicate",
+            )?;
+        }
+        Ok(strictly_ascending)
+    }
+
+    #[test]
+    fn unique_key_check_handles_sorted_and_large_unsorted_slices() {
+        let ascending: Vec<u32> = (0..24).collect();
+        assert_eq!(run_unique(&ascending), Ok(true));
+
+        let mut unsorted_unique: Vec<u32> = (0..24).collect();
+        unsorted_unique.swap(2, 19);
+        assert_eq!(run_unique(&unsorted_unique), Ok(false));
+
+        let mut unsorted_duplicate: Vec<u32> = (0..24).collect();
+        unsorted_duplicate[22] = unsorted_duplicate[3];
+        assert_eq!(run_unique(&unsorted_duplicate), Err("duplicate"));
+
+        let small_duplicate = [5, 1, 9, 1];
+        assert_eq!(run_unique(&small_duplicate), Err("duplicate"));
     }
 }

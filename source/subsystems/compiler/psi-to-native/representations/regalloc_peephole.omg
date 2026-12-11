@@ -26,9 +26,7 @@ public const VF_REMAT_PACKED_ZERO: u8 = 128;
 
 public machine bit_u32(
     r: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition r < 32 {
         true -> (1u32 << (r as u32)),
         _ -> 0
@@ -37,9 +35,7 @@ public machine bit_u32(
 
 public machine abi_callee_saved_gpr_mask(
     arch: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition arch {
         1 -> 61640u32,
         2 -> 61448u32,
@@ -49,9 +45,7 @@ public machine abi_callee_saved_gpr_mask(
 
 public machine abi_caller_saved_gpr_mask(
     arch: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition arch {
         1 -> 3847u32,
         2 -> 4039u32,
@@ -62,9 +56,7 @@ public machine abi_caller_saved_gpr_mask(
 // AArch64 `plan_aapcs64_frame_protocol` and linker veneers may clobber x16/x17 (IP0/IP1).
 public machine abi_frame_scratch_gpr_mask(
     arch: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition arch == ARCH_A64 {
         true -> 196608u32,
         _ -> 0u32
@@ -73,9 +65,7 @@ public machine abi_frame_scratch_gpr_mask(
 
 public machine abi_callee_saved_fp_lo_mask(
     arch: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition arch {
         1 -> 65472u32,
         2 -> 0u32,
@@ -85,9 +75,7 @@ public machine abi_callee_saved_fp_lo_mask(
 
 public machine abi_callee_saved_fp_hi_mask(
     arch: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition arch {
         1 -> 65472u32,
         _ -> 0u32
@@ -96,9 +84,7 @@ public machine abi_callee_saved_fp_hi_mask(
 
 public machine abi_caller_saved_fp_lo_mask(
     arch: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition arch {
         1 -> 63u32,
         2 -> 65535u32,
@@ -108,9 +94,7 @@ public machine abi_caller_saved_fp_lo_mask(
 
 public machine abi_caller_saved_fp_hi_mask(
     arch: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition arch {
         1 -> 63u32,
         2 -> 65535u32,
@@ -120,9 +104,7 @@ public machine abi_caller_saved_fp_hi_mask(
 
 public machine is_scalar_gpr_type(
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition ty {
         2 -> true,
         3 -> true,
@@ -145,18 +127,14 @@ public machine is_scalar_gpr_type(
 
 public machine is_scalar_float_type(
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     ty == |psi|::TY_F32 || ty == |psi|::TY_F64
 }
 
 public machine is_fp_or_vec_type(
     arch: u8,
     ty: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     let _a: u8 = arch;
     is_scalar_float_type(ty) || |psi|::is_simd_type(ty)
 }
@@ -164,9 +142,7 @@ public machine is_fp_or_vec_type(
 public machine abi_arg_reg(
     arch: u8,
     k: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition arch {
         1 ->
             match k {
@@ -197,7 +173,7 @@ public machine abi_arg_reg(
 public machine abi_max_reg_args(
     arch: u8
 ) -> u64
-    terminates?
+    ensures result <= 8
 {
     transition arch {
         1 -> 4,
@@ -209,9 +185,7 @@ public machine abi_max_reg_args(
 // Target ABI argument GPR bitmask (`x0..x7` on AArch64; `rdi,rsi,rdx,rcx,r8,r9` on SysV; `rcx,rdx,r8,r9` on Win64).
 public machine abi_arg_gpr_mask(
     arch: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition arch {
         1 -> 774u32,
         2 -> 966u32,
@@ -222,9 +196,7 @@ public machine abi_arg_gpr_mask(
 // Target ABI argument FP/SIMD bitmask (`v0..v7` on AArch64; `xmm0..xmm7` on SysV; `xmm0..xmm3` on Win64).
 public machine abi_arg_fp_mask(
     arch: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition arch {
         1 -> 15u32,
         2 -> 255u32,
@@ -235,9 +207,7 @@ public machine abi_arg_fp_mask(
 public machine is_callee_saved(
     arch: u8,
     r: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition arch {
         1 -> (r == 3 || r == 6 || r == 7 || r == 12 || r == 13 || r == 14 || r == 15),
         2 -> (r == 3 || r == 12 || r == 13 || r == 14 || r == 15),
@@ -247,9 +217,7 @@ public machine is_callee_saved(
 
 public machine caller_pool_len(
     arch: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition arch {
         1 -> 6,
         2 -> 8,
@@ -260,9 +228,7 @@ public machine caller_pool_len(
 public machine caller_pool_reg(
     arch: u8,
     idx: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition arch {
         1 ->
             match idx {
@@ -296,9 +262,7 @@ public machine caller_pool_reg(
 
 public machine callee_pool_len(
     arch: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition arch {
         1 -> 7,
         2 -> 5,
@@ -309,9 +273,7 @@ public machine callee_pool_len(
 public machine callee_pool_reg(
     arch: u8,
     idx: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition arch {
         1 ->
             match idx {
@@ -344,7 +306,7 @@ public machine callee_pool_reg(
 public machine fp_pool_len(
     arch: u8
 ) -> u64
-    terminates?
+    ensures result <= 24
 {
     transition arch {
         1 -> 4,
@@ -356,9 +318,7 @@ public machine fp_pool_len(
 public machine fp_pool_reg(
     arch: u8,
     idx: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition arch == ARCH_A64 {
         true ->
             match idx < 7 {
@@ -392,17 +352,13 @@ public machine fp_pool_reg(
 public machine is_fp_callee_saved(
     arch: u8,
     r: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     arch == ARCH_A64 && r >= 8 && r <= 15
 }
 
 public machine fp_callee_pool_len(
     arch: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition arch == ARCH_A64 {
         true -> 8,
         _ -> 0
@@ -412,9 +368,7 @@ public machine fp_callee_pool_len(
 public machine fp_callee_pool_reg(
     arch: u8,
     idx: u64
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition arch == ARCH_A64 && idx < 8 {
         true -> ((8 + idx) as u8),
         _ -> REG_NONE
@@ -423,9 +377,7 @@ public machine fp_callee_pool_reg(
 
 public machine const_signed_bits(
     ins: |psi|::Inst
-) -> u64
-    terminates?
-{
+) -> u64 {
     let z: u64 in |numeric_policy|::Wrapping = 0u64 as + |numeric_policy|::Wrapping;
     let m: u64 in |numeric_policy|::Wrapping = ins.imm as + |numeric_policy|::Wrapping;
     match ins.arg0 != 0 {
@@ -436,33 +388,25 @@ public machine const_signed_bits(
 
 public machine fits_simm32(
     bits: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     bits <= 2147483647 || bits >= 18446744071562067968
 }
 
 public machine fits_simm8(
     bits: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     bits <= 127 || bits >= 18446744073709551488
 }
 
 public machine fits_a64_uimm12(
     bits: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     bits <= 4095
 }
 
 public machine is_pow2_u64(
     v: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     transition v > 0 {
         true -> ((v & (v - 1)) == 0),
         _ -> false
@@ -471,9 +415,7 @@ public machine is_pow2_u64(
 
 public machine pow2_log2_u64(
     v: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     transition is_pow2_u64(v) {
         true -> find_k(v, 0),
         _ -> 64
@@ -482,7 +424,8 @@ public machine pow2_log2_u64(
         cur: u64,
         k: u32
     ) -> u32
-        terminates?
+        requires k <= 64
+        terminates by 64u32 - k
     {
         transition k < 64 {
             true ->
@@ -498,9 +441,7 @@ public machine pow2_log2_u64(
 public machine inst_clobber_gpr_mask(
     arch: u8,
     ins: |psi|::Inst
-) -> u32
-    terminates?
-{
+) -> u32 {
     let op: u8 = ins.op;
     transition arch == ARCH_A64 {
         true ->
@@ -598,9 +539,7 @@ public machine inst_clobber_gpr_mask(
 public machine op_is_reg_aware(
     arch: u8,
     ins: |psi|::Inst
-) -> bool
-    terminates?
-{
+) -> bool {
     let op: u8 = ins.op;
     transition arch == ARCH_A64 {
         true ->
@@ -731,9 +670,7 @@ public machine is_self_tail_at(
     end_idx: u64,
     arch: u8,
     self_sret: bool
-) -> bool
-    terminates?
-{
+) -> bool {
     transition idx > 0 && idx < 511 && idx + 1 < end_idx && ir.decl_id > 0 && !self_sret {
         true -> chk(prog, ir, idx, arch),
         _ -> false
@@ -745,7 +682,6 @@ public machine is_self_tail_at(
         arch: u8
     ) -> bool
         requires idx < 511
-        terminates?
     {
         let ins: |psi|::Inst = ir.insts[idx];
         let nxt: |psi|::Inst = ir.insts[idx + 1];
@@ -767,7 +703,6 @@ public machine is_self_tail_at(
         argc: u64
     ) -> bool
         requires first_a <= 512, argc <= 8
-        terminates?
     {
         transition first_a + argc <= 512 {
             true -> chk_args(prog, ir, first_a, 0, argc),
@@ -781,8 +716,8 @@ public machine is_self_tail_at(
         k: u64,
         argc: u64
     ) -> bool
-        requires first_a <= 512, argc <= 8, first_a + argc <= 512
-        terminates?
+        requires first_a <= 512, argc <= 8, first_a + argc <= 512, k <= argc
+        terminates by 3 * (argc - k) + 2
     {
         transition k < argc && first_a + k < 512 {
             true -> step_a(prog, ir, first_a, k, first_a + k, argc),
@@ -798,7 +733,7 @@ public machine is_self_tail_at(
         argc: u64
     ) -> bool
         requires first_a <= 512, argc <= 8, first_a + argc <= 512, k < argc, slot < 512
-        terminates?
+        terminates by 3 * (argc - k) + 1
     {
         let vid: u64 = ir.call_args[slot];
         transition vid > 0 && vid < 1024 {
@@ -815,7 +750,7 @@ public machine is_self_tail_at(
         vid: u64
     ) -> bool
         requires first_a <= 512, argc <= 8, first_a + argc <= 512, k < argc, vid < 1024
-        terminates?
+        terminates by 3 * (argc - k)
     {
         let ty: u16 = |psi|::strip_domains(prog, ir.vals[vid].type_id);
         transition is_scalar_gpr_type(ty) || is_scalar_float_type(ty) || |psi|::is_erased_type(prog, ty) {
@@ -829,9 +764,7 @@ public machine leaf_return_trampoline_inst(
     ir: @|psi|::TerminalMachine,
     is_leaf_frameless: u8,
     target_blk: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition is_leaf_frameless != 0 && target_blk > 0 && target_blk <= ir.block_count && target_blk < |psi|::MAX_BLOCKS {
         true -> chk_blk(ir, target_blk),
         _ -> 0
@@ -841,7 +774,6 @@ public machine leaf_return_trampoline_inst(
         target_blk: u64
     ) -> u64
         requires target_blk < |psi|::MAX_BLOCKS
-        terminates?
     {
         let blk: |psi|::Block = ir.blocks[target_blk];
         let ok_rng: bool = blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst <= |psi|::MAX_INSTS - blk.inst_count;
@@ -857,7 +789,6 @@ public machine leaf_return_trampoline_inst(
         term_i: u64
     ) -> u64
         requires end_i <= |psi|::MAX_INSTS
-        terminates?
     {
         transition term_i >= start_i && term_i < end_i && term_i < |psi|::MAX_INSTS {
             true -> chk_ret_op(ir, start_i, end_i, term_i),
@@ -870,8 +801,7 @@ public machine leaf_return_trampoline_inst(
         end_i: u64,
         term_i: u64
     ) -> u64
-        requires end_i <= |psi|::MAX_INSTS, term_i < |psi|::MAX_INSTS
-        terminates?
+        requires start_i <= end_i, end_i <= |psi|::MAX_INSTS, term_i < |psi|::MAX_INSTS
     {
         let ins: |psi|::Inst = ir.insts[term_i];
         let ret_v: u64 = ins.arg0;
@@ -888,7 +818,6 @@ public machine leaf_return_trampoline_inst(
         end_i: u64
     ) -> bool
         requires ret_v < |psi|::MAX_VALS
-        terminates?
     {
         let di: u64 = ir.vals[ret_v].def_inst;
         di < start_i || di >= end_i
@@ -899,8 +828,8 @@ public machine leaf_return_trampoline_inst(
         end_i: u64,
         term_i: u64
     ) -> bool
-        requires end_i <= |psi|::MAX_INSTS
-        terminates?
+        requires cur <= |psi|::MAX_INSTS, end_i <= |psi|::MAX_INSTS
+        terminates by 2 * (|psi|::MAX_INSTS - cur) + 1
     {
         transition cur < end_i && cur < |psi|::MAX_INSTS {
             true -> step_ne(ir, cur, end_i, term_i),
@@ -914,7 +843,7 @@ public machine leaf_return_trampoline_inst(
         term_i: u64
     ) -> bool
         requires end_i <= |psi|::MAX_INSTS, cur < |psi|::MAX_INSTS
-        terminates?
+        terminates by 2 * (|psi|::MAX_INSTS - cur)
     {
         let is_empty: bool = cur == term_i || ir.insts[cur].op == |psi|::OP_NOP || (ir.inst_flags[cur] & |psi|::INST_ERASED) != 0;
         transition is_empty {
@@ -930,9 +859,7 @@ public machine detect_fused_cmps(
     arch: u8,
     val_use_count: @[u16; 1024],
     val_flags: @mutable [u8; 1024]
-)
-    terminates?
-{
+) {
     transition ir.block_count > 1 {
         true -> walk_fc(ir, arch, 1, val_use_count, val_flags),
         _ -> {
@@ -945,7 +872,8 @@ public machine detect_fused_cmps(
         val_use_count: @[u16; 1024],
         val_flags: @mutable [u8; 1024]
     )
-        terminates?
+        requires bi <= 512
+        terminates by 2 * (512 - bi) + 1
     {
         transition bi <= ir.block_count && bi < 512 {
             true -> step_fc(ir, arch, bi, val_use_count, val_flags),
@@ -961,7 +889,7 @@ public machine detect_fused_cmps(
         val_flags: @mutable [u8; 1024]
     )
         requires bi < 512
-        terminates?
+        terminates by 2 * (512 - bi)
     {
         let b: |psi|::Block = ir.blocks[bi];
         let fi: u64 = b.first_inst;
@@ -983,7 +911,6 @@ public machine detect_fused_cmps(
         val_flags: @mutable [u8; 1024]
     ) -> bool
         requires fi <= 1024, ic >= 2, ic <= 1024
-        terminates?
     {
         let end_i: u64 = fi + ic;
         transition end_i >= 2 && end_i <= 1024 {
@@ -999,9 +926,7 @@ public machine detect_fused_cmps(
         last: u64,
         val_use_count: @[u16; 1024],
         val_flags: @mutable [u8; 1024]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition cur >= fi && cur < 1024 && last < 1024 {
             true -> step_prev_fuse(ir, arch, fi, cur, last, val_use_count, val_flags),
             _ -> true
@@ -1017,7 +942,7 @@ public machine detect_fused_cmps(
         val_flags: @mutable [u8; 1024]
     ) -> bool
         requires cur < 1024, last < 1024
-        terminates?
+        terminates by cur
     {
         let op: u8 = ir.insts[cur].op;
         let er: bool = (ir.inst_flags[cur] & |psi|::INST_ERASED) != 0;
@@ -1025,7 +950,7 @@ public machine detect_fused_cmps(
         transition zero_byte {
             true ->
                 match cur > fi {
-                    true -> find_prev_and_fuse(ir, arch, fi, cur - 1, last, val_use_count, val_flags),
+                    true -> step_prev_fuse(ir, arch, fi, cur - 1, last, val_use_count, val_flags),
                     _ -> true
                 },
             _ -> try_fuse(ir, arch, cur, last, val_use_count, val_flags)
@@ -1040,7 +965,6 @@ public machine detect_fused_cmps(
         val_flags: @mutable [u8; 1024]
     ) -> bool
         requires prev < 1024, last < 1024
-        terminates?
     {
         let ip: |psi|::Inst = ir.insts[prev];
         let il: |psi|::Inst = ir.insts[last];
@@ -1061,7 +985,6 @@ public machine detect_fused_cmps(
         val_flags: @mutable [u8; 1024]
     ) -> bool
         requires vid < 1024
-        terminates?
     {
         transition val_use_count[vid] == 1 {
             true -> set_fc(vid, val_flags),
@@ -1073,7 +996,6 @@ public machine detect_fused_cmps(
         val_flags: @mutable [u8; 1024]
     ) -> bool
         requires vid < 1024
-        terminates?
     {
         val_flags[vid] = val_flags[vid] | VF_FUSED_CMP;
         true
@@ -1088,9 +1010,7 @@ public machine detect_foldable_consts(
     val_use_count: @[u16; 1024],
     fold_uses: @mutable [u16; 1024],
     val_flags: @mutable [u8; 1024]
-)
-    terminates?
-{
+) {
     transition ir.val_count > 0 && mark_const_imms(ir, arch, 1, false, val_def, val_flags) {
         true -> do_fold_pass(ir, arch, val_def, val_use_count, fold_uses, val_flags),
         _ -> {
@@ -1103,9 +1023,7 @@ public machine detect_foldable_consts(
         val_use_count: @[u16; 1024],
         fold_uses: @mutable [u16; 1024],
         val_flags: @mutable [u8; 1024]
-    )
-        terminates?
-    {
+    ) {
         clr_fu(fold_uses, 1, ir.val_count);
         count_fold_uses(ir, arch, 1, val_def, val_flags, fold_uses);
         finalize_folded(ir, 1, val_use_count, fold_uses, val_flags);
@@ -1115,7 +1033,8 @@ public machine detect_foldable_consts(
         i: u64,
         lim: u64
     )
-        terminates?
+        requires i <= 1024
+        terminates by 2 * (1024 - i) + 1
     {
         transition i <= lim && i < 1024 {
             true -> step_cfu_clr(fold_uses, i, lim),
@@ -1129,7 +1048,7 @@ public machine detect_foldable_consts(
         lim: u64
     )
         requires i < 1024
-        terminates?
+        terminates by 2 * (1024 - i)
     {
         fold_uses[i] = 0;
         transition {
@@ -1144,7 +1063,8 @@ public machine detect_foldable_consts(
         val_def: @[u16; 1024],
         val_flags: @mutable [u8; 1024]
     ) -> bool
-        terminates?
+        requires v <= 1024
+        terminates by 2 * (1024 - v) + 1
     {
         transition v <= ir.val_count && v < 1024 {
             true -> step_mci(ir, arch, v, any_c, val_def, val_flags),
@@ -1160,7 +1080,7 @@ public machine detect_foldable_consts(
         val_flags: @mutable [u8; 1024]
     ) -> bool
         requires v < 1024
-        terminates?
+        terminates by 2 * (1024 - v)
     {
         let d: u64 = val_def[v] as u64;
         let hit: bool = match d > 0 && d < 1024 {
@@ -1179,7 +1099,6 @@ public machine detect_foldable_consts(
         val_flags: @mutable [u8; 1024]
     ) -> bool
         requires v < 1024, d < 1024
-        terminates?
     {
         let ins: |psi|::Inst = ir.insts[d];
         let bits: u64 = const_signed_bits(ins);
@@ -1196,9 +1115,7 @@ public machine detect_foldable_consts(
     machine is_ci_flag(
         val_flags: @[u8; 1024],
         vid: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition vid > 0 && vid < 1024 {
             true -> ((val_flags[vid] & VF_CONST_IMM) != 0),
             _ -> false
@@ -1208,9 +1125,7 @@ public machine detect_foldable_consts(
         ir: @|psi|::TerminalMachine,
         val_def: @[u16; 1024],
         vid: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition vid > 0 && vid < 1024 {
             true -> rd_cb(ir, val_def, vid),
             _ -> 0
@@ -1222,7 +1137,6 @@ public machine detect_foldable_consts(
         vid: u64
     ) -> u64
         requires vid < 1024
-        terminates?
     {
         let def_i: u64 = val_def[vid] as u64;
         transition def_i > 0 && def_i < 1024 {
@@ -1238,7 +1152,8 @@ public machine detect_foldable_consts(
         val_flags: @[u8; 1024],
         fold_uses: @mutable [u16; 1024]
     )
-        terminates?
+        requires idx <= 1024
+        terminates by 2 * (1024 - idx) + 1
     {
         transition idx <= ir.inst_count && idx < 1024 {
             true -> step_cfu(ir, arch, idx, val_def, val_flags, fold_uses),
@@ -1255,7 +1170,7 @@ public machine detect_foldable_consts(
         fold_uses: @mutable [u16; 1024]
     )
         requires idx < 1024
-        terminates?
+        terminates by 2 * (1024 - idx)
     {
         let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let ins: |psi|::Inst = ir.insts[idx];
@@ -1274,9 +1189,7 @@ public machine detect_foldable_consts(
         val_def: @[u16; 1024],
         val_flags: @[u8; 1024],
         fold_uses: @mutable [u16; 1024]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let op: u8 = ins.op;
         let a0: u64 = ins.arg0;
         let a1: u64 = ins.arg1;
@@ -1300,9 +1213,7 @@ public machine detect_foldable_consts(
     machine inc_fu(
         vid: u64,
         fold_uses: @mutable [u16; 1024]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition vid > 0 && vid < 1024 {
             true -> do_inc(vid, fold_uses),
             _ -> true
@@ -1313,7 +1224,6 @@ public machine detect_foldable_consts(
         fold_uses: @mutable [u16; 1024]
     ) -> bool
         requires vid < 1024
-        terminates?
     {
         let c: u16 = fold_uses[vid];
         fold_uses[vid] = match c < 65000 {
@@ -1329,7 +1239,8 @@ public machine detect_foldable_consts(
         fold_uses: @[u16; 1024],
         val_flags: @mutable [u8; 1024]
     )
-        terminates?
+        requires v <= 1024
+        terminates by 2 * (1024 - v) + 1
     {
         transition v <= ir.val_count && v < 1024 {
             true -> step_ff(ir, v, val_use_count, fold_uses, val_flags),
@@ -1345,7 +1256,7 @@ public machine detect_foldable_consts(
         val_flags: @mutable [u8; 1024]
     )
         requires v < 1024
-        terminates?
+        terminates by 2 * (1024 - v)
     {
         let is_ci: bool = (val_flags[v] & VF_CONST_IMM) != 0;
         let uc: u16 = val_use_count[v];
@@ -1369,9 +1280,7 @@ public machine extend_backedges(
     val_last_use: @mutable [u16; 1024],
     place_first_use: @[u16; 128],
     place_last_use: @mutable [u16; 128]
-)
-    terminates?
-{
+) {
     walk_be(ir, 0, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use);
 
     machine walk_be(
@@ -1385,7 +1294,8 @@ public machine extend_backedges(
         place_first_use: @[u16; 128],
         place_last_use: @mutable [u16; 128]
     )
-        terminates?
+        requires k <= 8
+        terminates by 2 * (8 - k) + 1
     {
         transition k < (backedge_count as u64) && k < 8 {
             true -> step_be(ir, k, backedge_count, backedge_src, backedge_dst, val_def, val_last_use, place_first_use, place_last_use),
@@ -1405,7 +1315,7 @@ public machine extend_backedges(
         place_last_use: @mutable [u16; 128]
     )
         requires k < 8
-        terminates?
+        terminates by 2 * (8 - k)
     {
         let src_i: u16 = backedge_src[k];
         let dst_i: u16 = backedge_dst[k];
@@ -1423,7 +1333,8 @@ public machine extend_backedges(
         val_def: @[u16; 1024],
         val_last_use: @mutable [u16; 1024]
     )
-        terminates?
+        requires v <= 1024
+        terminates by 2 * (1024 - v) + 1
     {
         transition v <= ir.val_count && v < 1024 {
             true -> do_ev(ir, v, src_i, dst_i, val_def, val_last_use),
@@ -1440,7 +1351,7 @@ public machine extend_backedges(
         val_last_use: @mutable [u16; 1024]
     )
         requires v < 1024
-        terminates?
+        terminates by 2 * (1024 - v)
     {
         let d: u16 = val_def[v];
         let u: u16 = val_last_use[v];
@@ -1460,7 +1371,8 @@ public machine extend_backedges(
         place_first_use: @[u16; 128],
         place_last_use: @mutable [u16; 128]
     )
-        terminates?
+        requires p <= 128
+        terminates by 2 * (128 - p) + 1
     {
         transition p <= ir.place_count && p < 128 {
             true -> do_ep(ir, p, src_i, dst_i, place_first_use, place_last_use),
@@ -1477,7 +1389,7 @@ public machine extend_backedges(
         place_last_use: @mutable [u16; 128]
     )
         requires p < 128
-        terminates?
+        terminates by 2 * (128 - p)
     {
         let fu: u16 = place_first_use[p];
         let lu: u16 = place_last_use[p];
@@ -1499,9 +1411,7 @@ public machine pref_gpr_reg(
     busy: u32,
     val_reg: @[u8; 1024],
     val_flags: @[u8; 1024]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let si: u64 = start as u64;
     transition arch != ARCH_A64 && si > 0 && si < 1024 {
         true -> chk_pg(ir.insts[si], busy, val_reg, val_flags),
@@ -1512,9 +1422,7 @@ public machine pref_gpr_reg(
         busy: u32,
         val_reg: @[u8; 1024],
         val_flags: @[u8; 1024]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let op: u8 = ins.op;
         let is_2addr: bool = op == 4 || op == 5 || op == 19 || op == 22 || op == 23 || op == 26 || op == 27 || op == 33 || op == 34 || op == 41;
         let is_comm: bool = op == 4 || op == 19 || op == 22 || op == 23 || op == 33 || op == 41;
@@ -1533,9 +1441,7 @@ public machine pref_gpr_reg(
         busy: u32,
         val_reg: @[u8; 1024],
         val_flags: @[u8; 1024]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition vid > 0 && vid < 1024 {
             true -> chk_vg(vid, busy, val_reg, val_flags),
             _ -> REG_NONE
@@ -1548,7 +1454,6 @@ public machine pref_gpr_reg(
         val_flags: @[u8; 1024]
     ) -> u8
         requires vid < 1024
-        terminates?
     {
         let r: u8 = val_reg[vid];
         let ok: bool = r != REG_NONE && (val_flags[vid] & VF_FLOAT) == 0 && (busy & bit_u32(r)) == 0;
@@ -1568,9 +1473,7 @@ public machine pref_fp_reg(
     busy: u32,
     val_reg: @[u8; 1024],
     val_flags: @[u8; 1024]
-) -> u8
-    terminates?
-{
+) -> u8 {
     let si: u64 = start as u64;
     transition si > 0 && si < 1024 {
         true -> chk_pf(ir.insts[si], arch, want_cs, busy, val_reg, val_flags),
@@ -1583,9 +1486,7 @@ public machine pref_fp_reg(
         busy: u32,
         val_reg: @[u8; 1024],
         val_flags: @[u8; 1024]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let op: u8 = ins.op;
         let pk: u64 = ins.imm & 255;
         transition arch == ARCH_A64 {
@@ -1610,9 +1511,7 @@ public machine pref_fp_reg(
         busy: u32,
         val_reg: @[u8; 1024],
         val_flags: @[u8; 1024]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let r0: u8 = try_v_fp(ins.arg0, arch, want_cs, busy, val_reg, val_flags);
         let r1: u8 = match r0 != REG_NONE {
             true -> r0,
@@ -1630,9 +1529,7 @@ public machine pref_fp_reg(
         busy: u32,
         val_reg: @[u8; 1024],
         val_flags: @[u8; 1024]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let r0: u8 = try_v_fp(ins.arg0, arch, want_cs, busy, val_reg, val_flags);
         let is_comm: bool = ins.op == 89 || ins.op == 91 || (ins.op == 101 && (ins.imm == 0 || ins.imm == 2 || ins.imm == 4 || ins.imm == 6 || ins.imm == 8));
         transition {
@@ -1648,9 +1545,7 @@ public machine pref_fp_reg(
         busy: u32,
         val_reg: @[u8; 1024],
         val_flags: @[u8; 1024]
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         transition vid > 0 && vid < 1024 {
             true -> chk_vf(vid, arch, want_cs, busy, val_reg, val_flags),
             _ -> REG_NONE
@@ -1665,7 +1560,6 @@ public machine pref_fp_reg(
         val_flags: @[u8; 1024]
     ) -> u8
         requires vid < 1024
-        terminates?
     {
         let r: u8 = val_reg[vid];
         let cs_match: bool = is_fp_callee_saved(arch, r) == want_cs;
@@ -1687,9 +1581,7 @@ public machine assign_val_spill_slots(
     val_flags: @mutable [u8; 1024],
     val_spill_slot: @mutable [u16; 1024],
     spill_slot_count: @mutable u16
-)
-    terminates?
-{
+) {
     walk_ss(prog, ir, arch, 1, 0, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count);
 
     machine walk_ss(
@@ -1704,8 +1596,8 @@ public machine assign_val_spill_slots(
         val_spill_slot: @mutable [u16; 1024],
         spill_slot_count: @mutable u16
     )
-        requires slot <= 2048
-        terminates?
+        requires v <= 1024, slot <= 2048
+        terminates by 3 * (1024 - v) + 2
     {
         transition v <= ir.val_count && v < 1024 {
             true -> step_ss(prog, ir, arch, v, slot, val_def, val_reg, val_flags, val_spill_slot, spill_slot_count),
@@ -1727,7 +1619,7 @@ public machine assign_val_spill_slots(
         spill_slot_count: @mutable u16
     )
         requires v < 1024, slot <= 2048
-        terminates?
+        terminates by 3 * (1024 - v) + 1
     {
         let f: u8 = val_flags[v];
         let needs: bool = val_def[v] > 0 && (val_reg[v] == REG_NONE || (f & VF_COLD_SPLIT) != 0) && (f & (VF_FUSED_CMP | VF_FOLDED_ALL | VF_REMAT_PACKED_ZERO)) == 0;
@@ -1762,7 +1654,7 @@ public machine assign_val_spill_slots(
         spill_slot_count: @mutable u16
     )
         requires v < 1024, next_slot <= 2048
-        terminates?
+        terminates by 3 * (1024 - v)
     {
         val_spill_slot[v] = next_slot as u16;
         val_flags[v] = match is_2slot {
@@ -1779,9 +1671,7 @@ public machine plan_needs_sret(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     arch: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     let ret_sz: u64 = agg_ret_bytes(prog, ir.decl_id, ir.ret_type);
     transition {
         arch == ARCH_X64_WIN -> (ret_sz > 8),
@@ -1792,9 +1682,7 @@ public machine plan_needs_sret(
         prog: @|pops|::ProgramArena,
         decl_id: u64,
         ty: u16
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let carrier: u16 = |psi|::strip_domains(prog, ty);
         transition {
             carrier == |psi|::TY_ARRAY && decl_id > 0 && decl_id < |arena|::MAX_DECLS -> read_arr_sz(prog, decl_id),
@@ -1807,9 +1695,7 @@ public machine plan_needs_sret(
     machine read_ls_sz(
         prog: @|pops|::ProgramArena,
         tid: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition tid > 0 && tid < |arena|::MAX_TYPES {
             true -> read_ls(prog, tid),
             _ -> 0
@@ -1820,7 +1706,6 @@ public machine plan_needs_sret(
         tid: u64
     ) -> u64
         requires tid < |arena|::MAX_TYPES
-        terminates?
     {
         prog.types[tid].byte_size
     }
@@ -1829,16 +1714,13 @@ public machine plan_needs_sret(
         did: u64
     ) -> u64
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         prog.decls[did].align
     }
     machine read_data_sz(
         prog: @|pops|::ProgramArena,
         did: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition did > 0 && did < |arena|::MAX_DECLS {
             true -> read_dsz(prog, did),
             _ -> 0
@@ -1849,7 +1731,6 @@ public machine plan_needs_sret(
         did: u64
     ) -> u64
         requires did < |arena|::MAX_DECLS
-        terminates?
     {
         prog.decls[did].byte_size
     }
@@ -1860,9 +1741,7 @@ public machine call_arg_clobber_gpr(
     ir: @|psi|::TerminalMachine,
     arch: u8,
     ins: |psi|::Inst
-) -> u32
-    terminates?
-{
+) -> u32 {
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
     let ret_bty: u16 = |psi|::strip_domains(prog, ins.type_id);
@@ -1889,7 +1768,8 @@ public machine call_arg_clobber_gpr(
         reg_k: u64,
         acc: u32
     ) -> u32
-        terminates?
+        requires k <= 16
+        terminates by 2 * (16 - k) + 1
     {
         transition first_a < 512 && k < argc && k < 16 && first_a + k < 512 {
             true -> step_cag(prog, ir, arch, first_a, argc, k, first_a + k, reg_k, acc),
@@ -1908,7 +1788,7 @@ public machine call_arg_clobber_gpr(
         acc: u32
     ) -> u32
         requires first_a < 512, k < 16, slot < 512
-        terminates?
+        terminates by 2 * (16 - k)
     {
         let vid: u64 = ir.call_args[slot];
         let bty: u16 = match vid > 0 && vid < 1024 {
@@ -1940,9 +1820,7 @@ public machine call_arg_clobber_fp(
     ir: @|psi|::TerminalMachine,
     arch: u8,
     ins: |psi|::Inst
-) -> u32
-    terminates?
-{
+) -> u32 {
     let first_a: u64 = ins.arg1;
     let argc: u64 = ins.imm;
     let ret_bty: u16 = |psi|::strip_domains(prog, ins.type_id);
@@ -1961,7 +1839,8 @@ public machine call_arg_clobber_fp(
         fp_k: u64,
         acc: u32
     ) -> u32
-        terminates?
+        requires k <= 16
+        terminates by 2 * (16 - k) + 1
     {
         transition first_a < 512 && k < argc && k < 16 && first_a + k < 512 {
             true -> step_caf(prog, ir, arch, first_a, argc, k, first_a + k, fp_k, acc),
@@ -1980,7 +1859,7 @@ public machine call_arg_clobber_fp(
         acc: u32
     ) -> u32
         requires first_a < 512, k < 16, slot < 512
-        terminates?
+        terminates by 2 * (16 - k)
     {
         let vid: u64 = ir.call_args[slot];
         let bty: u16 = match vid > 0 && vid < 1024 {
@@ -2010,9 +1889,7 @@ public machine pick_free_gpr(
     arch: u8,
     need_cs: bool,
     busy_mask: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition need_cs {
         true -> scan_cs(arch, 0, busy_mask),
         _ -> try_caller_then_cs(arch, busy_mask)
@@ -2020,9 +1897,7 @@ public machine pick_free_gpr(
     machine try_caller_then_cs(
         arch: u8,
         busy_mask: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let r: u8 = scan_caller(arch, 0, busy_mask);
         transition r != REG_NONE {
             true -> r,
@@ -2034,7 +1909,8 @@ public machine pick_free_gpr(
         i: u64,
         busy_mask: u32
     ) -> u8
-        terminates?
+        requires i <= 16
+        terminates by 2 * (16 - i) + 1
     {
         transition i < 16 && i < caller_pool_len(arch) {
             true -> step_sc(arch, i, busy_mask),
@@ -2047,7 +1923,7 @@ public machine pick_free_gpr(
         busy_mask: u32
     ) -> u8
         requires i < 16
-        terminates?
+        terminates by 2 * (16 - i)
     {
         let r: u8 = caller_pool_reg(arch, i);
         transition r != REG_NONE && (busy_mask & bit_u32(r)) == 0 {
@@ -2060,7 +1936,8 @@ public machine pick_free_gpr(
         i: u64,
         busy_mask: u32
     ) -> u8
-        terminates?
+        requires i <= 16
+        terminates by 2 * (16 - i) + 1
     {
         transition i < 16 && i < callee_pool_len(arch) {
             true -> step_scs(arch, i, busy_mask),
@@ -2073,7 +1950,7 @@ public machine pick_free_gpr(
         busy_mask: u32
     ) -> u8
         requires i < 16
-        terminates?
+        terminates by 2 * (16 - i)
     {
         let r: u8 = callee_pool_reg(arch, i);
         transition r != REG_NONE && (busy_mask & bit_u32(r)) == 0 {
@@ -2093,9 +1970,7 @@ public machine pick_free_gpr_opts(
     need_cs: bool,
     preserve_arg_regs: bool,
     busy_mask: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition need_cs || !preserve_arg_regs {
         true -> pick_free_gpr(arch, need_cs, busy_mask),
         _ -> pick_preserving(arch, busy_mask)
@@ -2103,9 +1978,7 @@ public machine pick_free_gpr_opts(
     machine pick_preserving(
         arch: u8,
         busy_mask: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let r_scratch: u8 = scan_non_arg_caller(arch, 0, busy_mask, abi_arg_gpr_mask(arch));
         let r_hi_arg: u8 = match r_scratch != REG_NONE {
             true -> r_scratch,
@@ -2122,7 +1995,8 @@ public machine pick_free_gpr_opts(
         busy_mask: u32,
         arg_mask: u32
     ) -> u8
-        terminates?
+        requires i <= 16
+        terminates by 2 * (16 - i) + 1
     {
         transition i < 16 && i < caller_pool_len(arch) {
             true -> step_snac(arch, i, busy_mask, arg_mask),
@@ -2136,7 +2010,7 @@ public machine pick_free_gpr_opts(
         arg_mask: u32
     ) -> u8
         requires i < 16
-        terminates?
+        terminates by 2 * (16 - i)
     {
         let r: u8 = caller_pool_reg(arch, i);
         let b: u32 = bit_u32(r);
@@ -2150,7 +2024,8 @@ public machine pick_free_gpr_opts(
         rem: u64,
         busy_mask: u32
     ) -> u8
-        terminates?
+        requires rem <= 8
+        terminates by 2 * rem
     {
         transition rem > 0 && rem <= 8 {
             true -> step_hag(arch, rem - 1, busy_mask),
@@ -2163,7 +2038,7 @@ public machine pick_free_gpr_opts(
         busy_mask: u32
     ) -> u8
         requires k < 8
-        terminates?
+        terminates by 2 * k + 1
     {
         let r: u8 = abi_arg_reg(arch, k);
         transition r != REG_NONE && (busy_mask & bit_u32(r)) == 0 {
@@ -2181,9 +2056,7 @@ public machine scan_fp_reg_opts(
     arch: u8,
     preserve_arg_regs: bool,
     busy: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition !preserve_arg_regs {
         true -> scan_fp_reg(arch, busy),
         _ -> scan_fp_preserving(arch, busy)
@@ -2191,9 +2064,7 @@ public machine scan_fp_reg_opts(
     machine scan_fp_preserving(
         arch: u8,
         busy: u32
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let arg_mask: u32 = abi_arg_fp_mask(arch);
         let r_scratch: u8 = walk_non_arg_fp(arch, 0, busy, arg_mask);
         transition r_scratch != REG_NONE {
@@ -2207,7 +2078,8 @@ public machine scan_fp_reg_opts(
         busy: u32,
         arg_mask: u32
     ) -> u8
-        terminates?
+        requires i <= 24
+        terminates by 2 * (24 - i) + 1
     {
         transition i < fp_pool_len(arch) && i < 24 {
             true -> chk_naf(arch, i, busy, arg_mask),
@@ -2221,7 +2093,7 @@ public machine scan_fp_reg_opts(
         arg_mask: u32
     ) -> u8
         requires i < 24
-        terminates?
+        terminates by 2 * (24 - i)
     {
         let r: u8 = fp_pool_reg(arch, i);
         let b: u32 = bit_u32(r);
@@ -2236,7 +2108,8 @@ public machine scan_fp_reg_opts(
         busy: u32,
         arg_mask: u32
     ) -> u8
-        terminates?
+        requires rem <= 24
+        terminates by 2 * rem
     {
         transition rem > 0 && rem <= 24 {
             true -> chk_raf(arch, rem - 1, busy, arg_mask),
@@ -2250,7 +2123,7 @@ public machine scan_fp_reg_opts(
         arg_mask: u32
     ) -> u8
         requires idx < 24
-        terminates?
+        terminates by 2 * idx + 1
     {
         let r: u8 = fp_pool_reg(arch, idx);
         let b: u32 = bit_u32(r);
@@ -2264,16 +2137,15 @@ public machine scan_fp_reg_opts(
 public machine scan_fp_reg(
     arch: u8,
     busy: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     walk_sf(arch, 0, busy)
     machine walk_sf(
         arch: u8,
         i: u64,
         busy: u32
     ) -> u8
-        terminates?
+        requires i <= 24
+        terminates by 2 * (24 - i) + 1
     {
         transition i < fp_pool_len(arch) && i < 24 {
             true -> chk_sf(arch, i, busy),
@@ -2286,7 +2158,7 @@ public machine scan_fp_reg(
         busy: u32
     ) -> u8
         requires i < 24
-        terminates?
+        terminates by 2 * (24 - i)
     {
         let r: u8 = fp_pool_reg(arch, i);
         transition r != REG_NONE && (busy & bit_u32(r)) == 0 {
@@ -2299,16 +2171,15 @@ public machine scan_fp_reg(
 public machine scan_fp_cs_reg(
     arch: u8,
     busy: u32
-) -> u8
-    terminates?
-{
+) -> u8 {
     walk_sf_cs(arch, 0, busy)
     machine walk_sf_cs(
         arch: u8,
         i: u64,
         busy: u32
     ) -> u8
-        terminates?
+        requires i <= 8
+        terminates by 2 * (8 - i) + 1
     {
         transition i < fp_callee_pool_len(arch) && i < 8 {
             true -> chk_sf_cs(arch, i, busy),
@@ -2321,7 +2192,7 @@ public machine scan_fp_cs_reg(
         busy: u32
     ) -> u8
         requires i < 8
-        terminates?
+        terminates by 2 * (8 - i)
     {
         let r: u8 = fp_callee_pool_reg(arch, i);
         transition r != REG_NONE && (busy & bit_u32(r)) == 0 {
@@ -2337,9 +2208,7 @@ public machine expire_active(
     act_c: @mutable u64,
     val_reg: @[u8; 1024],
     val_last_use: @[u16; 1024]
-) -> u32
-    terminates?
-{
+) -> u32 {
     walk_ea(start, 0, 0, 0, act, act_c, val_reg, val_last_use)
     machine walk_ea(
         start: u16,
@@ -2351,8 +2220,8 @@ public machine expire_active(
         val_reg: @[u8; 1024],
         val_last_use: @[u16; 1024]
     ) -> u32
-        requires w <= 24
-        terminates?
+        requires i <= 24, w <= 24
+        terminates by 3 * (24 - i) + 2
     {
         transition i < $act_c && i < 24 && w < 24 {
             true -> step_ea(start, i, w, mask, act, act_c, val_reg, val_last_use),
@@ -2370,7 +2239,7 @@ public machine expire_active(
         val_last_use: @[u16; 1024]
     ) -> u32
         requires i < 24, w < 24
-        terminates?
+        terminates by 3 * (24 - i) + 1
     {
         let av: u64 = act[i] as u64;
         let live: bool = av > 0 && av < 1024 && val_reg[av] != REG_NONE && val_last_use[av] > start;
@@ -2391,7 +2260,7 @@ public machine expire_active(
         val_last_use: @[u16; 1024]
     ) -> u32
         requires i < 24, w < 24, av < 1024
-        terminates?
+        terminates by 3 * (24 - i)
     {
         act[w] = av as u16;
         let nm: u32 = mask | bit_u32(val_reg[av]);
@@ -2403,9 +2272,7 @@ public machine expire_active(
         w: u64,
         mask: u32,
         act_c: @mutable u64
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         $act_c = w;
         mask
     }

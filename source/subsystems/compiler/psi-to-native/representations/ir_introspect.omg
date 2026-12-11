@@ -99,9 +99,7 @@ machine mk_shape(
     a0: u8,
     a1: u8,
     im: u8
-) -> OpShape
-    terminates?
-{
+) -> OpShape {
     OpShape {
         known: true,
         is_erased_only: erased,
@@ -115,9 +113,7 @@ machine mk_shape(
 }
 
 machine unknown_shape(
-) -> OpShape
-    terminates?
-{
+) -> OpShape {
     OpShape {
         known: false,
         is_erased_only: false,
@@ -134,9 +130,7 @@ machine unknown_shape(
 // Unassigned opcode numbers return `known = false` and `effect = EFF_BARRIER` (fail-closed).
 public machine op_shape(
     op: u8
-) -> OpShape
-    terminates?
-{
+) -> OpShape {
     transition op {
         0 -> mk_shape(false, false, EFF_PURE, DST_NONE, OPD_NONE, OPD_NONE, IMM_NONE), // OP_NOP
         1 -> mk_shape(false, false, EFF_PURE, DST_VAL, OPD_META, OPD_NONE, IMM_META), // OP_CONST_INT
@@ -325,9 +319,7 @@ public machine op_shape(
 // unknown opcodes fail closed to `EFF_BARRIER`.
 public machine op_effect(
     ins: |psi|::Inst
-) -> u8
-    terminates?
-{
+) -> u8 {
     let sh: OpShape = op_shape(ins.op);
     transition !sh.known {
         true -> EFF_BARRIER,
@@ -336,9 +328,7 @@ public machine op_effect(
     machine refine(
         ins: |psi|::Inst,
         base_eff: u8
-    ) -> u8
-        terminates?
-    {
+    ) -> u8 {
         let op: u8 = ins.op;
         // Integer divide (`20`) and remainder (`21`) are intentionally excluded:
         // even under `ARITH_EXACT`/`ARITH_WRAP`, dividing by zero traps in hardware
@@ -355,44 +345,34 @@ public machine op_effect(
 
 public machine op_is_pure(
     ins: |psi|::Inst
-) -> bool
-    terminates?
-{
+) -> bool {
     op_effect(ins) == EFF_PURE
 }
 
 public machine op_reads_memory(
     ins: |psi|::Inst
-) -> bool
-    terminates?
-{
+) -> bool {
     let eff: u8 = op_effect(ins);
     eff == EFF_READS_MEM || eff == EFF_BARRIER
 }
 
 public machine op_writes_memory(
     ins: |psi|::Inst
-) -> bool
-    terminates?
-{
+) -> bool {
     let eff: u8 = op_effect(ins);
     eff == EFF_WRITES_MEM || eff == EFF_BARRIER
 }
 
 public machine op_may_trap_or_barrier(
     ins: |psi|::Inst
-) -> bool
-    terminates?
-{
+) -> bool {
     let eff: u8 = op_effect(ins);
     eff == EFF_MAY_TRAP || eff == EFF_BARRIER
 }
 
 public machine op_is_dce_eliminable(
     ins: |psi|::Inst
-) -> bool
-    terminates?
-{
+) -> bool {
     let sh: OpShape = op_shape(ins.op);
     let eff: u8 = op_effect(ins);
     sh.known && (sh.dst_kind == DST_VAL || sh.dst_kind == DST_VAL_OPT) && (eff == EFF_PURE || eff == EFF_READS_MEM)
@@ -400,18 +380,14 @@ public machine op_is_dce_eliminable(
 
 public machine op_defines_val(
     op: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     let sh: OpShape = op_shape(op);
     sh.known && (sh.dst_kind == DST_VAL || sh.dst_kind == DST_VAL_OPT)
 }
 
 public machine op_is_known(
     op: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     op_shape(op).known
 }
 
@@ -419,9 +395,7 @@ public machine op_is_known(
 // the exhaustive `op_shape` table (zero ad-hoc wildcard switches).
 public machine extract_operands(
     ins: |psi|::Inst
-) -> InstOperands
-    terminates?
-{
+) -> InstOperands {
     let sh: OpShape = op_shape(ins.op);
     mutable res: InstOperands;
     res.known = sh.known;
@@ -447,9 +421,7 @@ public machine extract_operands(
         sh: OpShape,
         ins: |psi|::Inst,
         res: @mutable InstOperands
-    ) -> InstOperands
-        terminates?
-    {
+    ) -> InstOperands {
         // 1. Destination Place (if any)
         let _d: bool = match sh.dst_kind {
             3 -> add_place(ins.dst, false, true, res), // DST_PLACE_REG
@@ -468,9 +440,7 @@ public machine extract_operands(
     machine add_val(
         v: u64,
         res: @mutable InstOperands
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let c: u64 = res.val_count as u64;
         transition v > 0 && c < 4 {
             true -> wr_v(c, v, res),
@@ -483,7 +453,6 @@ public machine extract_operands(
         res: @mutable InstOperands
     ) -> bool
         requires c < 4
-        terminates?
     {
         let v16: u16 = match v <= 65535 {
             true -> (v as u16),
@@ -499,9 +468,7 @@ public machine extract_operands(
         is_addr: bool,
         is_write: bool,
         res: @mutable InstOperands
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let c: u64 = res.place_count as u64;
         transition p > 0 && c < 2 {
             true -> wr_p(c, p, is_addr, is_write, res),
@@ -516,7 +483,6 @@ public machine extract_operands(
         res: @mutable InstOperands
     ) -> bool
         requires c < 2
-        terminates?
     {
         let p8: u8 = match p <= 255 {
             true -> (p as u8),
@@ -542,9 +508,7 @@ public machine extract_operands(
     machine add_block(
         b: u64,
         res: @mutable InstOperands
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let c: u64 = res.block_count as u64;
         transition b > 0 && c < 2 {
             true -> wr_b(c, b, res),
@@ -557,7 +521,6 @@ public machine extract_operands(
         res: @mutable InstOperands
     ) -> bool
         requires c < 2
-        terminates?
     {
         let b16: u16 = match b <= 65535 {
             true -> (b as u16),
@@ -572,9 +535,7 @@ public machine extract_operands(
         first: u64,
         cnt: u64,
         res: @mutable InstOperands
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         res.call_args_first = match first <= 65535 {
             true -> (first as u16),
             _ -> 65535u16
@@ -592,9 +553,7 @@ public machine extract_operands(
         other: u64,
         imm: u64,
         res: @mutable InstOperands
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition kind {
             1 -> add_val(val, res), // OPD_VAL
             2 -> add_val(val, res), // OPD_VAL_OPT
@@ -613,9 +572,7 @@ public machine extract_operands(
         kind: u8,
         imm: u64,
         res: @mutable InstOperands
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition kind {
             1 -> add_val(imm, res), // IMM_VAL
             2 -> add_val(imm >> 8, res), // IMM_VAL_HI8_OPT
