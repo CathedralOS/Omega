@@ -293,6 +293,11 @@ pub enum SelectedImageAddressReference {
         operation: OperationId,
         place: PlaceId,
     },
+    InlinedByteLiteral {
+        owner: MachineId,
+        operation: OperationId,
+        place: PlaceId,
+    },
     MachineDescriptor {
         descriptor: semantic_vocabulary::MachineDescriptorId,
     },
@@ -312,6 +317,16 @@ impl SelectedImageAddressReference {
             Self::RetainedEntryStorageStart => bytes.push(3),
             Self::ByteLiteral { operation, place } => {
                 bytes.push(0);
+                crate::codec_bytes::push_encoded(bytes, operation.get().to_le_bytes());
+                crate::codec_bytes::push_encoded(bytes, place.get().to_le_bytes());
+            }
+            Self::InlinedByteLiteral {
+                owner,
+                operation,
+                place,
+            } => {
+                bytes.push(6);
+                crate::codec_bytes::push_encoded(bytes, owner.get().to_le_bytes());
                 crate::codec_bytes::push_encoded(bytes, operation.get().to_le_bytes());
                 crate::codec_bytes::push_encoded(bytes, place.get().to_le_bytes());
             }

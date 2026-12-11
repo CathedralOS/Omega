@@ -151,7 +151,7 @@ fn literal_octets<'a>(
     let literal = row
         .byte_literal()
         .ok_or(Error::Mismatch("non-literal address in literal pool"))?;
-    if row.operation != literal.operation {
+    if !row.is_inlined_byte_literal() && row.operation != literal.operation {
         return Err(Error::Mismatch("literal address operation changed"));
     }
     let current = source
@@ -159,7 +159,7 @@ fn literal_octets<'a>(
         .physical
         .contracts
         .publication()
-        .function(row.machine)
+        .function(row.byte_literal_owner())
         .ok_or(Error::Mismatch("current function has no publication facts"))?;
     let quoted = quoted_literal(current, literal.operation, literal.place)?;
     Ok((quoted.bytes.as_ref(), usize::from(quoted.alignment)))
@@ -320,5 +320,69 @@ mod tests {
         .unwrap();
         assert_eq!(offsets, [0, 8]);
         assert_eq!(&pool[8..16], &42_u64.to_le_bytes());
+    }
+
+    #[test]
+    fn placed_inlined_byte_literal_names_callee_owner_while_direct_names_caller() {
+        use machine_code::{ByteLiteralReference, ImageAddressFields, PlacedImageAddress};
+        use selected_instructions::{
+            SelectedBlockId, SelectedImageAddressReference, SelectedInstructionId,
+        };
+        use semantic_vocabulary::{MachineId, OperationId, PlaceId};
+
+        let caller = MachineId::new(1).unwrap();
+        let callee = MachineId::new(2).unwrap();
+        let call_op = OperationId::new(10).unwrap();
+        let lit_op = OperationId::new(20).unwrap();
+        let lit_place = PlaceId::new(3).unwrap();
+
+        let direct = PlacedImageAddress {
+            machine: caller,
+            block: SelectedBlockId(0),
+            instruction: SelectedInstructionId(0),
+            reference: SelectedImageAddressReference::ByteLiteral {
+                operation: lit_op,
+                place: lit_place,
+            },
+            operation: lit_op,
+            instruction_function_offset: 0,
+            instruction_section_offset: 0,
+            instruction_byte_count: 7,
+            fields: ImageAddressFields::X86_64Relative32 { patch_offset: 3 },
+        };
+        assert!(!direct.is_inlined_byte_literal());
+        assert_eq!(direct.byte_literal_owner(), caller);
+        assert_eq!(
+            direct.byte_literal(),
+            Some(ByteLiteralReference {
+                operation: lit_op,
+                place: lit_place,
+            })
+        );
+
+        let inlined = PlacedImageAddress {
+            machine: caller,
+            block: SelectedBlockId(0),
+            instruction: SelectedInstructionId(1),
+            reference: SelectedImageAddressReference::InlinedByteLiteral {
+                owner: callee,
+                operation: lit_op,
+                place: lit_place,
+            },
+            operation: call_op,
+            instruction_function_offset: 7,
+            instruction_section_offset: 7,
+            instruction_byte_count: 7,
+            fields: ImageAddressFields::X86_64Relative32 { patch_offset: 10 },
+        };
+        assert!(inlined.is_inlined_byte_literal());
+        assert_eq!(inlined.byte_literal_owner(), callee);
+        assert_eq!(
+            inlined.byte_literal(),
+            Some(ByteLiteralReference {
+                operation: lit_op,
+                place: lit_place,
+            })
+        );
     }
 }

@@ -24,12 +24,13 @@ use selected_instructions::{
     FrameStorageSlotId, IeeeFloatFormat, LocalStorageSlotId, OutgoingArgumentSlotId,
     OutgoingArgumentSlotRole, SelectedBlock, SelectedBlockId, SelectedBlockOrigin, SelectedBlocks,
     SelectedCallTarget, SelectedCaseDispatchSource, SelectedCasePayloadTransport, SelectedFunction,
-    SelectedInstruction, SelectedInstructionId, SelectedInstructionKind,
-    SelectedInstructionProvenance, SelectedLocalStorageSlot, SelectedMemoryAccessOrigin,
-    SelectedMemoryAccessRole, SelectedOperand, SelectedOutgoingArgumentSlot, SelectedSuccessor,
-    SelectedSuccessorRole, SelectedTerminator, SelectedValueTransport, VirtualRegister,
-    VirtualRegisterId, VirtualRegisterOrigin, terminator_instruction, terminator_instruction_mut,
-    terminator_successors, terminator_successors_mut,
+    SelectedImageAddressReference, SelectedInstruction, SelectedInstructionId,
+    SelectedInstructionKind, SelectedInstructionProvenance, SelectedLocalStorageSlot,
+    SelectedMemoryAccessOrigin, SelectedMemoryAccessRole, SelectedOperand,
+    SelectedOutgoingArgumentSlot, SelectedSuccessor, SelectedSuccessorRole, SelectedTerminator,
+    SelectedValueTransport, VirtualRegister, VirtualRegisterId, VirtualRegisterOrigin,
+    terminator_instruction, terminator_instruction_mut, terminator_successors,
+    terminator_successors_mut,
 };
 use semantic_vocabulary::{BlockId, IntegerSign, IntegerType, MachineId, OperationId, ScalarType};
 use target_vocabulary::{CallSiteOwner, NativeCallOrigin};
@@ -174,6 +175,16 @@ const MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE: usize = 32768;
 // do not stack up non-overlapping `LocalStorageSlotId::Inlined` slots on 512 KiB stacks.
 const MAX_INLINED_CALLEE_LOCAL_BYTES: u64 = 8192;
 const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768;
+// Multi-callsite callees carrying constant byte-literal tables can duplicate large cold
+// scalar helpers across dozens of call sites if allowed the full 1536-instruction budget.
+// Cap multi-callsite byte-literal inlining by total code growth while giving SIMD helpers
+// (which avoid sret/YMM-spill call overhead) the full small-leaf size window.
+const MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS: usize = 128;
+const MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS: usize = 8;
+const MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH: usize = 2048;
+const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS: usize = 48;
+const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS: usize = 4;
+const MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH: usize = 1024;
 
 pub(super) struct InlineEnv<'a> {
     pub(super) environment: &'a ValidatedTargetRegisterEnvironment,
@@ -507,23 +518,43 @@ struct InlinedPlan {
     tail_exit_work: Vec<operation_evidence::provenance::WorkSettlement>,
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn try_inline_call_site(
     caller: &mut SelectedFunction,
     callee: &SelectedFunction,
     caller_block_idx: usize,
     site: CallSitePosition,
+    callee_call_count: usize,
     next_call_site: &mut u32,
     env: &InlineEnv<'_>,
 ) -> Result<bool, StructuralRewriteError> {
-    let Some(plan) =
-        check_inline_eligibility(caller, callee, caller_block_idx, site, *next_call_site, env)
-    else {
+    let Some(plan) = check_inline_eligibility(
+        caller,
+        callee,
+        caller_block_idx,
+        site,
+        callee_call_count,
+        *next_call_site,
+        env,
+    ) else {
         return Ok(false);
     };
 
     *next_call_site += 1;
     apply_inline(caller, callee, caller_block_idx, site, plan, env)?;
     Ok(true)
+}
+
+fn callee_has_byte_literal(callee: &SelectedFunction) -> bool {
+    callee.instructions().any(|inst| {
+        matches!(
+            inst.kind,
+            SelectedInstructionKind::ImageAddress {
+                reference: SelectedImageAddressReference::ByteLiteral { .. }
+                    | SelectedImageAddressReference::InlinedByteLiteral { .. },
+            }
+        )
+    })
 }
 
 fn compute_callee_cycles(
@@ -635,11 +666,13 @@ fn match_incoming_slot(
     matched
 }
 
+#[allow(clippy::too_many_arguments)]
 fn check_inline_eligibility(
     caller: &SelectedFunction,
     callee: &SelectedFunction,
     caller_block_idx: usize,
     site: CallSitePosition,
+    callee_call_count: usize,
     call_site_id: u32,
     env: &InlineEnv<'_>,
 ) -> Option<InlinedPlan> {
@@ -665,6 +698,22 @@ fn check_inline_eligibility(
         || total_instructions(caller) + callee_inst_count > caller_inst_limit
     {
         return None;
+    }
+    if callee_has_byte_literal(callee) {
+        let total_growth = callee_inst_count.saturating_mul(callee_call_count.max(1));
+        let allowed = callee.calls.is_empty()
+            && if crate::selected_rewrites::vector_promotion::function_has_packed_op(callee) {
+                callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS
+                    && callee.blocks.len() <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_BLOCKS
+                    && total_growth <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
+            } else {
+                callee_inst_count <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_INSTRUCTIONS
+                    && callee.blocks.len() <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_BLOCKS
+                    && total_growth <= MULTI_CALLSITE_BYTE_LITERAL_SCALAR_MAX_GROWTH
+            };
+        if !allowed {
+            return None;
+        }
     }
     let new_slot_budget = MAX_CALLER_LOCAL_BYTES_AFTER_INLINE
         .checked_sub(caller_local_bytes)?
@@ -1472,12 +1521,19 @@ fn instruction_is_inline_safe(
     }
     // All slot-bearing instructions were already validated exhaustively above via
     // `frame_slot_and_offset` and `slot_ref()`. Reject only function-scoped metadata
-    // ops (`NormalizedForeignCall`, `ImageAddress` whose Stage 14 byte-literal rows
-    // bind to the owning function's `row.operation`).
+    // ops (`NormalizedForeignCall` and non-byte-literal `ImageAddress` references).
+    // `ByteLiteral` / `InlinedByteLiteral` addresses are rewritten in
+    // `remap_callee_instruction` to carry their owning callee `MachineId` so Stage 14
+    // resolves the quoted bytes from the original callee's publication facts.
     !matches!(
         inst.kind,
         SelectedInstructionKind::NormalizedForeignCall { .. }
-            | SelectedInstructionKind::ImageAddress { .. }
+            | SelectedInstructionKind::ImageAddress {
+                reference: SelectedImageAddressReference::PrivateFunction { .. }
+                    | SelectedImageAddressReference::NativeCodeLayout { .. }
+                    | SelectedImageAddressReference::RetainedEntryStorageStart
+                    | SelectedImageAddressReference::MachineDescriptor { .. }
+            }
     )
 }
 
@@ -1762,6 +1818,7 @@ fn apply_inline(
                 inst,
                 new_id,
                 prov,
+                callee.machine,
                 &plan.reg_map,
                 &plan.slot_map,
                 &plan.outgoing_slots,
@@ -1781,6 +1838,7 @@ fn apply_inline(
                         instruction,
                         new_term_id,
                         tail_exit_provenance(psi_return_edge),
+                        callee.machine,
                         &plan.reg_map,
                         &plan.slot_map,
                         &plan.outgoing_slots,
@@ -1799,6 +1857,7 @@ fn apply_inline(
                         instruction,
                         new_term_id,
                         tail_exit_provenance(psi_return_edge),
+                        callee.machine,
                         &plan.reg_map,
                         &plan.slot_map,
                         &plan.outgoing_slots,
@@ -1951,6 +2010,7 @@ fn apply_inline(
                         t_inst,
                         new_term_id,
                         op_provenance(),
+                        callee.machine,
                         &plan.reg_map,
                         &plan.slot_map,
                         &plan.outgoing_slots,
@@ -2356,6 +2416,7 @@ fn remap_callee_instruction(
     inst: &SelectedInstruction,
     new_id: SelectedInstructionId,
     provenance: SelectedInstructionProvenance,
+    callee_machine: MachineId,
     reg_map: &SortedMap<VirtualRegisterId, VirtualRegisterId>,
     slot_map: &SortedMap<LocalStorageSlotId, LocalStorageSlotId>,
     outgoing_slots: &[SelectedOutgoingArgumentSlot],
@@ -2367,6 +2428,15 @@ fn remap_callee_instruction(
     cloned.provenance = provenance;
     for op in &mut cloned.operands {
         op.virtual_register = reg_map[&op.virtual_register];
+    }
+    if let SelectedInstructionKind::ImageAddress { reference } = &mut cloned.kind
+        && let SelectedImageAddressReference::ByteLiteral { operation, place } = *reference
+    {
+        *reference = SelectedImageAddressReference::InlinedByteLiteral {
+            owner: callee_machine,
+            operation,
+            place,
+        };
     }
     if let Some((slot, byte_offset, allows_incoming)) = frame_slot_and_offset_mut(&mut cloned.kind)
     {

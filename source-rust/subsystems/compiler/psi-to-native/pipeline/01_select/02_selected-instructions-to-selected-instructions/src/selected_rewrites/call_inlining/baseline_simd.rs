@@ -62,20 +62,23 @@ pub(super) fn borrow_caller_and_callee(
     }
 }
 
-/// Orders functions bottom-up (callees before callers) via Tarjan SCCs and marks cyclic ones.
+/// Orders functions bottom-up (callees before callers) via Tarjan SCCs, marks cyclic ones,
+/// and counts direct internal call sites targeting each function.
 pub(super) fn compute_bottom_up_order(
     functions: &[SelectedFunction],
     machines: &MachineIndex,
-) -> (Vec<usize>, Vec<bool>) {
+) -> (Vec<usize>, Vec<bool>, Vec<usize>) {
     let lookup_machine = |machine: MachineId| machines.function(machine);
     let n = functions.len();
     let mut adj: Vec<Vec<usize>> = vec![Vec::new(); n];
     let mut has_self_loop = vec![false; n];
+    let mut call_counts = vec![0usize; n];
     for (idx, function) in functions.iter().enumerate() {
         for inst in function.instructions() {
             if let Some(SelectedCallTarget::Machine(target)) = inst.kind.call_target()
                 && let Some(target_idx) = lookup_machine(target)
             {
+                call_counts[target_idx] = call_counts[target_idx].saturating_add(1);
                 if target_idx == idx {
                     has_self_loop[idx] = true;
                 } else if !adj[idx].contains(&target_idx) {
@@ -88,6 +91,7 @@ pub(super) fn compute_bottom_up_order(
                 terminator_instruction(&block.terminator).kind.call_target()
                 && let Some(target_idx) = lookup_machine(target)
             {
+                call_counts[target_idx] = call_counts[target_idx].saturating_add(1);
                 if target_idx == idx {
                     has_self_loop[idx] = true;
                 } else if !adj[idx].contains(&target_idx) {
@@ -162,7 +166,7 @@ pub(super) fn compute_bottom_up_order(
             order.push(v);
         }
     }
-    (order, in_cycle)
+    (order, in_cycle, call_counts)
 }
 
 pub(super) fn total_instructions(function: &SelectedFunction) -> usize {
@@ -246,7 +250,7 @@ pub(super) fn inline_with_policy(
     let env = build_inline_env(environment)?;
     // Inlining never changes any function's `machine`, so one index serves all lookups.
     let machines = MachineIndex::new(functions);
-    let (order, in_cycle) = compute_bottom_up_order(functions, &machines);
+    let (order, in_cycle, call_counts) = compute_bottom_up_order(functions, &machines);
 
     for caller_idx in order {
         // Skip callers with normalized foreign calls to preserve Stage 09 return-transport spans.
@@ -305,6 +309,7 @@ pub(super) fn inline_with_policy(
                     callee,
                     block_idx,
                     CallSitePosition::Body(inst_pos),
+                    call_counts[callee_idx],
                     &mut next_call_site,
                     &env,
                 )? {
@@ -331,6 +336,7 @@ pub(super) fn inline_with_policy(
                         callee,
                         block_idx,
                         CallSitePosition::TailCall,
+                        call_counts[callee_idx],
                         &mut next_call_site,
                         &env,
                     )?

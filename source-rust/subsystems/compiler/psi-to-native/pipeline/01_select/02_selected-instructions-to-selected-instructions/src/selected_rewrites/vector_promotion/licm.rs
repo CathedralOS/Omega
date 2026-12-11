@@ -3,7 +3,7 @@ use crate::selected_rewrites::rewrites::window_hazards::{UnrosteredReach, unrost
 use calling_conventions::ValueLocation;
 use selected_instructions::scratch::{StampMap, StampSet};
 use selected_instructions::{SelectedImageAddressReference, SelectedMemoryAccessOrigin};
-use semantic_vocabulary::{OperationId, PlaceId, StructuralPlaceKind};
+use semantic_vocabulary::{MachineId, OperationId, PlaceId, StructuralPlaceKind};
 use terminal_psi::{ByteSequenceCarrier, StructuralAccess, StructuralTypeShape};
 
 /// Generation-stamped dense map keyed by `VirtualRegisterId`, tracking live
@@ -224,6 +224,7 @@ pub(super) enum LicmPtrRoot {
         access: StructuralAccess,
     },
     ReadOnlyStatic {
+        owner: Option<MachineId>,
         operation: OperationId,
         place: PlaceId,
     },
@@ -330,7 +331,40 @@ pub(super) fn build_pointer_origins(
                 } if !inst.operands.is_empty() => {
                     let dst = inst.operands[0].virtual_register;
                     if !is_multi_def(dst) {
-                        origins.insert(dst, (LicmPtrRoot::ReadOnlyStatic { operation, place }, 0));
+                        origins.insert(
+                            dst,
+                            (
+                                LicmPtrRoot::ReadOnlyStatic {
+                                    owner: None,
+                                    operation,
+                                    place,
+                                },
+                                0,
+                            ),
+                        );
+                    }
+                }
+                SelectedInstructionKind::ImageAddress {
+                    reference:
+                        SelectedImageAddressReference::InlinedByteLiteral {
+                            owner,
+                            operation,
+                            place,
+                        },
+                } if !inst.operands.is_empty() => {
+                    let dst = inst.operands[0].virtual_register;
+                    if !is_multi_def(dst) {
+                        origins.insert(
+                            dst,
+                            (
+                                LicmPtrRoot::ReadOnlyStatic {
+                                    owner: Some(owner),
+                                    operation,
+                                    place,
+                                },
+                                0,
+                            ),
+                        );
                     }
                 }
                 SelectedInstructionKind::FrameAddress { slot, byte_offset }
@@ -1816,6 +1850,14 @@ pub(super) fn hoist_loop_invariants(
                                 inst.operands[1].virtual_register,
                             );
                         }
+                        let inlined_literal_op = matches!(
+                            inst.kind,
+                            SelectedInstructionKind::ImageAddress {
+                                reference: SelectedImageAddressReference::InlinedByteLiteral { .. },
+                            }
+                        )
+                        .then(|| inst.provenance.operations.last().copied())
+                        .flatten();
                         if !is_pure_provenance(&inst.provenance) {
                             left_provs.push(std::mem::take(&mut inst.provenance));
                         }
@@ -1823,6 +1865,8 @@ pub(super) fn hoist_loop_invariants(
                             reference: SelectedImageAddressReference::ByteLiteral { operation, .. },
                         } = inst.kind
                         {
+                            inst.provenance.operations.push(operation);
+                        } else if let Some(operation) = inlined_literal_op {
                             inst.provenance.operations.push(operation);
                         }
                         to_hoist.push(inst);
