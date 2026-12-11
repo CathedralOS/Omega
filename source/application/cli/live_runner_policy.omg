@@ -1526,6 +1526,7 @@ public machine os_handle_check_loaded(
             true -> true,
             _ -> {
                 |lr_hlp|::report_err_compiler_fail("--check", path, "check", ts, prog, @ir, @cs);
+                |lr_hlp|::report_err_source_context(src, prog, @ir, @cs);
                 false
             }
         }
