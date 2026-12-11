@@ -74,7 +74,15 @@ public machine check_strip_domain_inst(
         cs.val_lo_neg[dst] = cs.val_lo_neg[a0];
         cs.val_hi_neg[dst] = cs.val_hi_neg[a0];
         cs.val_known[dst] = 1;
-        cs.val_loan_id[dst] = cs.val_loan_id[a0];
+        let lid0: u8 = cs.val_loan_id[a0];
+        cs.val_loan_id[dst] = lid0;
+        match lid0 > 0 && (lid0 as u64) < 32 && cs.loan_carrier[lid0 as u64] == 0 && (cs.loan_val[lid0 as u64] as u64) == a0 {
+            true -> {
+                cs.loan_val[lid0 as u64] = dst as u16;
+            },
+            _ -> {
+            }
+        };
         cs.val_key[dst] = |cown|::val_key_of(cs, a0);
         match cs.extent_res_val == a0 {
             true -> {
@@ -153,7 +161,15 @@ public machine check_admit_domain_inst(
         };
         cs.val_flt_flags[dst] = cs.val_flt_flags[a0] | add_fin;
         cs.val_known[dst] = 1;
-        cs.val_loan_id[dst] = cs.val_loan_id[a0];
+        let lid0: u8 = cs.val_loan_id[a0];
+        cs.val_loan_id[dst] = lid0;
+        match lid0 > 0 && (lid0 as u64) < 32 && cs.loan_carrier[lid0 as u64] == 0 && (cs.loan_val[lid0 as u64] as u64) == a0 {
+            true -> {
+                cs.loan_val[lid0 as u64] = dst as u16;
+            },
+            _ -> {
+            }
+        };
         cs.val_key[dst] = |cown|::val_key_of(cs, a0);
         match cs.extent_res_val == a0 {
             true -> {
