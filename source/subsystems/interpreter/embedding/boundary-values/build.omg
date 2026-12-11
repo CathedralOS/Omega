@@ -1,0 +1,8 @@
+use boundary_values_test.omg as bv_test;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "interpreter_embedding_boundary_values" };
+    _ = builder.tests.group::<|bv_test|::InterpreterEmbeddingBoundaryValuesTests::run>();
+}

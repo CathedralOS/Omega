@@ -56,6 +56,10 @@ impl PartialEq for ByteSequenceView {
 impl Eq for ByteSequenceView {}
 
 impl ByteSequenceView {
+    pub(crate) fn backing_identity(&self) -> usize {
+        Arc::as_ptr(&self.backing) as usize
+    }
+
     pub(crate) fn shares_backing(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.backing, &other.backing)
     }

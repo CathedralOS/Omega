@@ -1,0 +1,294 @@
+use memory_ordering_and_layouts.omg as mol;
+use result_custody_and_entry_results.omg as rcer;
+
+public trait InterpreterEmbeddingBoundaryValuesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    ensures condition
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_memory_ordering_and_native_code_layouts()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    let x86_option: |mol|::MemoryOrderingOption = |mol|::private_sequential_memory_ordering(|mol|::TARGET_ARCH_X86_64);
+    require_true(x86_option.has_environment);
+    require_true(|mol|::memory_ordering_accepts_target(x86_option.environment, |mol|::TARGET_ARCH_X86_64));
+    require_true(!|mol|::memory_ordering_accepts_target(x86_option.environment, |mol|::TARGET_ARCH_AARCH64));
+    require_true(|mol|::memory_ordering_supports_fence(x86_option.environment, |mol|::FENCE_ARCH_X86_64));
+    require_true(!|mol|::memory_ordering_supports_fence(x86_option.environment, |mol|::FENCE_ARCH_AARCH64));
+
+    let other_option: |mol|::MemoryOrderingOption = |mol|::private_sequential_memory_ordering(|mol|::TARGET_ARCH_OTHER);
+    require_true(!other_option.has_environment);
+
+    let nonzero_digest: |mol|::ArtifactDigestWords = |mol|::ArtifactDigestWords {
+        word_zero: 0u64,
+        word_one: 1u64,
+        word_two: 0u64,
+        word_three: 0u64
+    };
+    let zero_digest: |mol|::ArtifactDigestWords = |mol|::ArtifactDigestWords {
+        word_zero: 0u64,
+        word_one: 0u64,
+        word_two: 0u64,
+        word_three: 0u64
+    };
+    let valid_regions: [|mol|::NativeCodeRegion; 3] = [
+        |mol|::NativeCodeRegion { base_address: 4096u64, byte_length: 128u64 },
+        |mol|::NativeCodeRegion { base_address: 4225u64, byte_length: 64u64 },
+        |mol|::NativeCodeRegion { base_address: 8192u64, byte_length: 256u64 }
+    ];
+    let valid_layouts: [|mol|::NativeCodeLayoutDescriptor; 2] = [
+        |mol|::NativeCodeLayoutDescriptor {
+            machine_id: 2u32,
+            entry_address: 4240u64,
+            region_start_index: 0u64,
+            region_count: 2u64
+        },
+        |mol|::NativeCodeLayoutDescriptor {
+            machine_id: 7u32,
+            entry_address: 8192u64,
+            region_start_index: 2u64,
+            region_count: 1u64
+        }
+    ];
+
+    require_true(|mol|::validate_native_code_layout_environment(11u64, nonzero_digest, @valid_layouts[..], 2u64, @valid_regions[..]) == |mol|::LAYOUT_STATUS_VALID);
+    require_true(|mol|::validate_native_code_layout_environment(0u64, nonzero_digest, @valid_layouts[..], 2u64, @valid_regions[..]) == |mol|::LAYOUT_STATUS_EMPTY_TARGET_NAME);
+    require_true(|mol|::validate_native_code_layout_environment(11u64, zero_digest, @valid_layouts[..], 2u64, @valid_regions[..]) == |mol|::LAYOUT_STATUS_ZERO_ARTIFACT_DIGEST);
+
+    let hit: |mol|::LayoutLookupResult = |mol|::lookup_native_code_layout(@valid_layouts[..], 2u64, 7u32);
+    require_true(hit.found && hit.layout_index == 1u64);
+    let miss: |mol|::LayoutLookupResult = |mol|::lookup_native_code_layout(@valid_layouts[..], 2u64, 5u32);
+    require_true(!miss.found);
+
+    let adjacent_regions: [|mol|::NativeCodeRegion; 2] = [
+        |mol|::NativeCodeRegion { base_address: 4096u64, byte_length: 128u64 },
+        |mol|::NativeCodeRegion { base_address: 4224u64, byte_length: 64u64 }
+    ];
+    let single_layout: [|mol|::NativeCodeLayoutDescriptor; 1] = [|mol|::NativeCodeLayoutDescriptor { machine_id: 1u32, entry_address: 4100u64, region_start_index: 0u64, region_count: 2u64 }];
+    require_true(|mol|::validate_native_code_layout_environment(11u64, nonzero_digest, @single_layout[..], 1u64, @adjacent_regions[..]) == |mol|::LAYOUT_STATUS_INVALID_REGION_BOUNDS);
+
+    let duplicate_layouts: [|mol|::NativeCodeLayoutDescriptor; 2] = [
+        |mol|::NativeCodeLayoutDescriptor {
+            machine_id: 4u32,
+            entry_address: 4100u64,
+            region_start_index: 0u64,
+            region_count: 1u64
+        },
+        |mol|::NativeCodeLayoutDescriptor {
+            machine_id: 4u32,
+            entry_address: 8192u64,
+            region_start_index: 2u64,
+            region_count: 1u64
+        }
+    ];
+    require_true(|mol|::validate_native_code_layout_environment(11u64, nonzero_digest, @duplicate_layouts[..], 2u64, @valid_regions[..]) == |mol|::LAYOUT_STATUS_UNSORTED_OR_DUPLICATE_MACHINE);
+
+    require_true(|mol|::native_code_environment_accepts(99u64, 99u64, true, 123u64, 123u64));
+    require_true(!|mol|::native_code_environment_accepts(99u64, 99u64, false, 123u64, 123u64));
+
+    let issued_receivers: [u64; 3] = [10u64, 42u64, 99u64];
+    require_true(|mol|::validate_layout_target_snapshot_request(true, 1u64, 42u64, @issued_receivers[..], 3u64) == |mol|::SNAPSHOT_VALIDATION_ACCEPTED);
+    require_true(|mol|::validate_layout_target_snapshot_request(false, 1u64, 42u64, @issued_receivers[..], 3u64) == |mol|::SNAPSHOT_VALIDATION_REQUIRES_BOUNDARY_CALL);
+    require_true(|mol|::validate_layout_target_snapshot_request(true, 2u64, 42u64, @issued_receivers[..], 3u64) == |mol|::SNAPSHOT_VALIDATION_REQUIRES_SINGLE_RECEIVER);
+    require_true(|mol|::validate_layout_target_snapshot_request(true, 1u64, 77u64, @issued_receivers[..], 3u64) == |mol|::SNAPSHOT_VALIDATION_RECEIVER_NOT_ISSUED);
+}
+
+public machine test_result_custody_accounting_and_deduplication()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable backings: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable allocations: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    mutable residents: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    let rows: [|rcer|::ByteBindingRow; 4] = [
+        |rcer|::ByteBindingRow {
+            backing_identity: 500u64,
+            retained_payload_bytes: 64u64,
+            has_retained_backing: true
+        },
+        |rcer|::ByteBindingRow {
+            backing_identity: 200u64,
+            retained_payload_bytes: 32u64,
+            has_retained_backing: true
+        },
+        |rcer|::ByteBindingRow {
+            backing_identity: 500u64,
+            retained_payload_bytes: 64u64,
+            has_retained_backing: true
+        },
+        |rcer|::ByteBindingRow {
+            backing_identity: 900u64,
+            retained_payload_bytes: 128u64,
+            has_retained_backing: false
+        }
+    ];
+
+    let start: |rcer|::CustodyTotals = |rcer|::new_custody_totals();
+    let after_rows: |rcer|::CustodyTotals = |rcer|::measure_byte_binding_rows_single_pass(start, @rows[..], 4u64, @mutable backings[..]);
+    require_true(after_rows.status == |rcer|::CUSTODY_STATUS_OK);
+    require_true(after_rows.cell_count == 5u64);
+    require_true(after_rows.payload_byte_count == 96u64);
+    require_true(after_rows.backing_count == 2u64);
+    require_true(backings[0u64] == 200u64 && backings[1u64] == 500u64);
+
+    require_true(after_rows.allocation_count <= 8u64);
+    let after_alloc_1: |rcer|::CustodyTotals = |rcer|::record_provider_allocation_custody(after_rows, @mutable allocations[..], 11u64, true);
+    require_true(after_alloc_1.allocation_count <= 8u64);
+    let after_alloc_dup: |rcer|::CustodyTotals = |rcer|::record_provider_allocation_custody(after_alloc_1, @mutable allocations[..], 11u64, true);
+    require_true(after_alloc_dup.cell_count == 6u64 && after_alloc_dup.allocation_count == 1u64);
+
+    let dead_alloc: |rcer|::CustodyTotals = |rcer|::record_provider_allocation_custody(after_alloc_dup, @mutable allocations[..], 12u64, false);
+    require_true(dead_alloc.status == |rcer|::CUSTODY_STATUS_MALFORMED_PROVIDER_SLOT);
+
+    require_true(after_alloc_dup.resident_count <= 8u64);
+    let after_res_0: |rcer|::CustodyTotals = |rcer|::record_resident_slot_custody(
+        after_alloc_dup,
+        @mutable residents[..],
+        0u64,
+        |rcer|::RESIDENT_SLOT_EMPTY,
+        0u64
+    );
+    require_true(after_res_0.status == |rcer|::CUSTODY_STATUS_OK && after_res_0.resident_count <= 8u64);
+    let after_res_live: |rcer|::CustodyTotals = |rcer|::record_resident_slot_custody(
+        after_res_0,
+        @mutable residents[..],
+        3u64,
+        |rcer|::RESIDENT_SLOT_LIVE,
+        0u64
+    );
+    require_true(after_res_live.cell_count == 7u64 && after_res_live.resident_count <= 8u64);
+    let after_res_plain: |rcer|::CustodyTotals = |rcer|::record_resident_slot_custody(
+        after_res_live,
+        @mutable residents[..],
+        5u64,
+        |rcer|::RESIDENT_SLOT_PLAIN_ELEMENTS,
+        4u64
+    );
+    require_true(after_res_plain.cell_count == 11u64 && after_res_plain.resident_count <= 8u64);
+    let after_res_empty: |rcer|::CustodyTotals = |rcer|::record_resident_slot_custody(
+        after_res_plain,
+        @mutable residents[..],
+        9u64,
+        |rcer|::RESIDENT_SLOT_EMPTY,
+        0u64
+    );
+    require_true(after_res_empty.status == |rcer|::CUSTODY_STATUS_MALFORMED_PROVIDER_SLOT);
+
+    let overflowed: |rcer|::CustodyTotals = |rcer|::add_custody_cells(after_res_plain, 18446744073709551615u64);
+    require_true(overflowed.status == |rcer|::CUSTODY_STATUS_COUNTER_OVERFLOW);
+}
+
+public machine test_entry_result_request_merge_and_lifecycle()
+    satisfies InterpreterEmbeddingBoundaryValuesTests::run
+    crashes? Trap
+    terminates?
+{
+    let empty_slot: |rcer|::EntryResultSlot = |rcer|::EntryResultSlot {
+        value_id: 0u32,
+        expected_carrier_tag: 0u32,
+        is_observed: false,
+        observed_value_word: 0u64
+    };
+    mutable slots: [|rcer|::EntryResultSlot; 8] = [
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot,
+        empty_slot
+    ];
+    mutable matched: [bool; 8] = [false, false, false, false, false, false, false, false];
+
+    let explicit_requests: [|rcer|::EntryResultCarrier; 2] = [
+        |rcer|::EntryResultCarrier { value_id: 10u32, scalar_carrier_tag: 2u32 },
+        |rcer|::EntryResultCarrier { value_id: 3u32, scalar_carrier_tag: 1u32 }
+    ];
+    let check_requests: [|rcer|::EntryResultCarrier; 2] = [
+        |rcer|::EntryResultCarrier { value_id: 10u32, scalar_carrier_tag: 2u32 },
+        |rcer|::EntryResultCarrier { value_id: 7u32, scalar_carrier_tag: 4u32 }
+    ];
+    let machine_ops: [|rcer|::EntryResultCarrier; 4] = [
+        |rcer|::EntryResultCarrier { value_id: 1u32, scalar_carrier_tag: 1u32 },
+        |rcer|::EntryResultCarrier { value_id: 3u32, scalar_carrier_tag: 1u32 },
+        |rcer|::EntryResultCarrier { value_id: 7u32, scalar_carrier_tag: 4u32 },
+        |rcer|::EntryResultCarrier { value_id: 10u32, scalar_carrier_tag: 2u32 }
+    ];
+
+    let built: |rcer|::EntryTableBuildResult = |rcer|::build_entry_result_table_single_pass(
+        true,
+        false,
+        1u32,
+        1u32,
+        0u64,
+        @explicit_requests[..],
+        2u64,
+        @check_requests[..],
+        2u64,
+        @machine_ops[..],
+        4u64,
+        @mutable slots[..],
+        @mutable matched[..]
+    );
+    require_true(built.status == |rcer|::ENTRY_RESULT_OK && built.slot_count == 3u64);
+    require_true(slots[0u64].value_id == 3u32 && slots[1u64].value_id == 7u32 && slots[2u64].value_id == 10u32);
+
+    // Recursive activation (call_stack_depth = 1) must be ignored.
+    require_true(|rcer|::observe_entry_result_completion(1u64, 1u32, 1u32, @mutable slots[..], built.slot_count, 3u32, 1u32, 999u64) == |rcer|::ENTRY_RESULT_OK);
+    require_true(|rcer|::require_entry_results_complete(@slots[..], built.slot_count) == |rcer|::ENTRY_RESULT_INCOMPLETE_AT_RETURN);
+
+    // Complete all three root results; repeated completion and carrier mismatch must fail.
+    require_true(|rcer|::observe_entry_result_completion(0u64, 1u32, 1u32, @mutable slots[..], built.slot_count, 3u32, 1u32, 11u64) == |rcer|::ENTRY_RESULT_OK);
+    require_true(|rcer|::observe_entry_result_completion(0u64, 1u32, 1u32, @mutable slots[..], built.slot_count, 3u32, 1u32, 22u64) == |rcer|::ENTRY_RESULT_COMPLETED_MORE_THAN_ONCE);
+    require_true(|rcer|::observe_entry_result_completion(0u64, 1u32, 1u32, @mutable slots[..], built.slot_count, 7u32, 99u32, 33u64) == |rcer|::ENTRY_RESULT_CARRIER_CHANGED);
+    require_true(|rcer|::observe_entry_result_completion(0u64, 1u32, 1u32, @mutable slots[..], built.slot_count, 7u32, 4u32, 77u64) == |rcer|::ENTRY_RESULT_OK);
+    require_true(|rcer|::observe_entry_result_completion(0u64, 1u32, 1u32, @mutable slots[..], built.slot_count, 10u32, 2u32, 100u64) == |rcer|::ENTRY_RESULT_OK);
+    require_true(|rcer|::require_entry_results_complete(@slots[..], built.slot_count) == |rcer|::ENTRY_RESULT_OK);
+
+    let queried: |rcer|::ObservedEntryResultQuery = |rcer|::query_observed_entry_result(true, false, 1u32, 1u32, @slots[..], built.slot_count, 7u32);
+    require_true(queried.status == |rcer|::ENTRY_RESULT_OK && queried.observed_value_word == 77u64);
+
+    let before_completion: |rcer|::ObservedEntryResultQuery = |rcer|::query_observed_entry_result(false, false, 1u32, 1u32, @slots[..], built.slot_count, 7u32);
+    require_true(before_completion.status == |rcer|::ENTRY_RESULT_REQUIRES_NORMAL_COMPLETION);
+
+    // Carrier disagreement between explicit request and scalar check must fail.
+    let disagree_checks: [|rcer|::EntryResultCarrier; 1] = [|rcer|::EntryResultCarrier { value_id: 10u32, scalar_carrier_tag: 99u32 }];
+    mutable matched_2: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let disagreed: |rcer|::EntryTableBuildResult = |rcer|::build_entry_result_table_single_pass(
+        true,
+        false,
+        1u32,
+        1u32,
+        0u64,
+        @explicit_requests[..],
+        2u64,
+        @disagree_checks[..],
+        1u64,
+        @machine_ops[..],
+        4u64,
+        @mutable slots[..],
+        @mutable matched_2[..]
+    );
+    require_true(disagreed.status == |rcer|::ENTRY_RESULT_CARRIER_DISAGREEMENT);
+}

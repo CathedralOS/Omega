@@ -8,15 +8,17 @@ use crate::storage::provider_storage::{
     ProviderStorageBinding, ProviderStorageSlot, ResidentStorageSlot,
 };
 use crate::storage::structural_storage::{StorageKey, cells};
-use arena::Handle;
+use arena::{Handle, HandleSet};
 use build_model::contracts::{EvaluationAccountingError, EvaluationResource};
+use std::marker::PhantomData;
 
 pub(crate) struct ResultCustody<'storage> {
     cells: u64,
     payload_bytes: u64,
-    byte_backings: Vec<&'storage ByteSequenceView>,
-    allocations: Vec<Handle<ProviderStorageSlot>>,
-    residents: Vec<Handle<ResidentStorageSlot>>,
+    byte_backing_identities: Vec<usize>,
+    allocations: HandleSet<ProviderStorageSlot>,
+    residents: HandleSet<ResidentStorageSlot>,
+    _storage_lifetime: PhantomData<&'storage ByteSequenceView>,
 }
 
 fn count_overflow() -> TerminalInterpretError {
@@ -30,9 +32,10 @@ impl<'storage> ResultCustody<'storage> {
         Self {
             cells: 1,
             payload_bytes: 0,
-            byte_backings: Vec::new(),
-            allocations: Vec::new(),
-            residents: Vec::new(),
+            byte_backing_identities: Vec::new(),
+            allocations: HandleSet::new(),
+            residents: HandleSet::new(),
+            _storage_lifetime: PhantomData,
         }
     }
 
@@ -52,14 +55,27 @@ impl<'storage> ResultCustody<'storage> {
         self.add_cells(cells(rows, root).count())
     }
 
+    fn rows_with<K: StorageKey + 'storage, Value: 'storage>(
+        &mut self,
+        rows: &'storage impl std::borrow::Borrow<std::collections::BTreeMap<K, Value>>,
+        root: &StructuralRuntimePlace,
+        mut visit: impl FnMut(&mut Self, &'storage Value) -> Result<(), TerminalInterpretError>,
+    ) -> Result<(), TerminalInterpretError> {
+        for (_, value) in cells(rows, root) {
+            self.add_cells(1)?;
+            visit(self, value)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn bytes(
         &mut self,
         view: &'storage ByteSequenceView,
     ) -> Result<(), TerminalInterpretError> {
-        if !self
-            .byte_backings
-            .iter()
-            .any(|previous| previous.shares_backing(view))
+        let backing_identity = view.backing_identity();
+        if let Err(insert_index) = self
+            .byte_backing_identities
+            .binary_search(&backing_identity)
         {
             self.payload_bytes = self
                 .payload_bytes
@@ -67,7 +83,8 @@ impl<'storage> ResultCustody<'storage> {
                     u64::try_from(view.retained_payload_bytes()).map_err(|_| count_overflow())?,
                 )
                 .ok_or_else(count_overflow)?;
-            self.byte_backings.push(view);
+            self.byte_backing_identities
+                .insert(insert_index, backing_identity);
         }
         Ok(())
     }
@@ -145,20 +162,20 @@ impl<'storage> ResultCustody<'storage> {
             ) {
                 return Err(malformed());
             }
-            self.allocations.push(binding.allocation);
+            self.allocations.insert(binding.allocation);
             self.add_cells(1)?;
         }
         if binding.resident != Handle::default() && !self.residents.contains(&binding.resident) {
             match execution.provider_storage.residents.get(binding.resident) {
                 ResidentStorageSlot::Live { cells, .. } => {
-                    self.residents.push(binding.resident);
+                    self.residents.insert(binding.resident);
                     self.add_cells(cells.len().max(1))?;
                     for custody in cells {
                         custody.storage.measure_result_custody(execution, self)?;
                     }
                 }
                 ResidentStorageSlot::PlainElements { elements, .. } => {
-                    self.residents.push(binding.resident);
+                    self.residents.insert(binding.resident);
                     self.add_cells(elements.len().max(1))?;
                     for position in 0..elements.len() {
                         if let Some(element) = elements.element(position) {
@@ -224,31 +241,33 @@ impl TerminalExecution<'_> {
         custody.rows(&self.structural_host_atoms, root)?;
         custody.rows(&self.original_storage_roots, root)?;
         custody.rows(&self.provider_storage.completed_profiles, root)?;
-        custody.rows(&self.structural_byte_storage, root)?;
         custody.rows(&self.array_initialization.rows, root)?;
-        custody.rows(&self.structural_byte_sequence_fields, root)?;
-        custody.rows(&self.structural_byte_descriptors, root)?;
-        custody.rows(&self.structural_element_view_fields, root)?;
-        custody.rows(&self.reference_referents, root)?;
-        custody.rows(&self.provider_storage.descriptors, root)?;
-        for (_, storage) in cells(&self.structural_byte_storage, root) {
-            storage.measure_result_custody(custody)?;
-        }
-        for (_, binding) in cells(&self.structural_byte_sequence_fields, root) {
-            custody.binding(binding)?;
-        }
-        for (_, binding) in cells(&self.structural_byte_descriptors, root) {
-            custody.binding(binding)?;
-        }
-        for (_, view) in cells(&self.structural_element_view_fields, root) {
-            custody.element_view(view)?;
-        }
-        for (_, reference) in cells(&self.reference_referents, root) {
-            custody.reference(reference)?;
-        }
-        for (_, binding) in cells(&self.provider_storage.descriptors, root) {
-            custody.provider(self, *binding)?;
-        }
+        custody.rows_with(&self.structural_byte_storage, root, |custody, storage| {
+            storage.measure_result_custody(custody)
+        })?;
+        custody.rows_with(
+            &self.structural_byte_sequence_fields,
+            root,
+            |custody, binding| custody.binding(binding),
+        )?;
+        custody.rows_with(
+            &self.structural_byte_descriptors,
+            root,
+            |custody, binding| custody.binding(binding),
+        )?;
+        custody.rows_with(
+            &self.structural_element_view_fields,
+            root,
+            |custody, view| custody.element_view(view),
+        )?;
+        custody.rows_with(&self.reference_referents, root, |custody, reference| {
+            custody.reference(reference)
+        })?;
+        custody.rows_with(
+            &self.provider_storage.descriptors,
+            root,
+            |custody, binding| custody.provider(self, *binding),
+        )?;
         self.activation_storage
             .measure_result_custody(root, custody)
     }

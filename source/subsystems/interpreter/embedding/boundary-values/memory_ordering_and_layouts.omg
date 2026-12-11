@@ -1,0 +1,319 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/embedding/boundary_values/memory_ordering.rs
+//   - source-rust/subsystems/interpreter/embedding/boundary_values/native_code_layouts.rs
+//   - source-rust/subsystems/interpreter/embedding/layout_target.rs
+//
+// Models target architecture acceptance for private sequential memory ordering,
+// completed-image native code layout validation and sorted binary-search lookup,
+// and issued layout-target snapshot receiver validation.
+
+public const TARGET_ARCH_X86_64: u8 = 0u8;
+public const TARGET_ARCH_AARCH64: u8 = 1u8;
+public const TARGET_ARCH_OTHER: u8 = 2u8;
+
+public const FENCE_ARCH_X86_64: u8 = 0u8;
+public const FENCE_ARCH_AARCH64: u8 = 1u8;
+
+public const LAYOUT_STATUS_VALID: u8 = 0u8;
+public const LAYOUT_STATUS_EMPTY_TARGET_NAME: u8 = 1u8;
+public const LAYOUT_STATUS_ZERO_ARTIFACT_DIGEST: u8 = 2u8;
+public const LAYOUT_STATUS_UNSORTED_OR_DUPLICATE_MACHINE: u8 = 3u8;
+public const LAYOUT_STATUS_INVALID_REGION_BOUNDS: u8 = 4u8;
+public const LAYOUT_STATUS_INVALID_ENTRY_ADDRESS: u8 = 5u8;
+
+public const SNAPSHOT_VALIDATION_ACCEPTED: u8 = 0u8;
+public const SNAPSHOT_VALIDATION_REQUIRES_BOUNDARY_CALL: u8 = 1u8;
+public const SNAPSHOT_VALIDATION_REQUIRES_SINGLE_RECEIVER: u8 = 2u8;
+public const SNAPSHOT_VALIDATION_RECEIVER_NOT_ISSUED: u8 = 3u8;
+
+public data MemoryOrderingEnvironment [copy] {
+    target_architecture: u8;
+}
+
+public data MemoryOrderingOption [copy] {
+    has_environment: bool;
+    environment: MemoryOrderingEnvironment;
+}
+
+public machine private_sequential_memory_ordering(
+    architecture: u8
+) -> MemoryOrderingOption {
+    match architecture == TARGET_ARCH_X86_64 {
+        true -> MemoryOrderingOption {
+                has_environment: true,
+                environment: MemoryOrderingEnvironment { target_architecture: FENCE_ARCH_X86_64 }
+            },
+        false ->
+            match architecture == TARGET_ARCH_AARCH64 {
+                true -> MemoryOrderingOption {
+                        has_environment: true,
+                        environment: MemoryOrderingEnvironment { target_architecture: FENCE_ARCH_AARCH64 }
+                    },
+                false -> MemoryOrderingOption {
+                        has_environment: false,
+                        environment: MemoryOrderingEnvironment { target_architecture: FENCE_ARCH_X86_64 }
+                    }
+            }
+    }
+}
+
+public machine memory_ordering_accepts_target(
+    environment: MemoryOrderingEnvironment,
+    architecture: u8
+) -> bool {
+    match environment.target_architecture == FENCE_ARCH_X86_64 {
+        true -> architecture == TARGET_ARCH_X86_64,
+        false -> architecture == TARGET_ARCH_AARCH64
+    }
+}
+
+public machine memory_ordering_supports_fence(
+    environment: MemoryOrderingEnvironment,
+    fence_architecture: u8
+) -> bool {
+    environment.target_architecture == fence_architecture
+}
+
+public data NativeCodeRegion [copy] {
+    base_address: u64;
+    byte_length: u64;
+}
+
+public data NativeCodeLayoutDescriptor [copy] {
+    machine_id: u32;
+    entry_address: u64;
+    region_start_index: u64;
+    region_count: u64;
+}
+
+public data ArtifactDigestWords [copy] {
+    word_zero: u64;
+    word_one: u64;
+    word_two: u64;
+    word_three: u64;
+}
+
+public machine artifact_digest_is_zero(
+    digest: ArtifactDigestWords
+) -> bool {
+    digest.word_zero == 0u64 && digest.word_one == 0u64 && digest.word_two == 0u64 && digest.word_three == 0u64
+}
+
+machine validate_layout_regions_loop(
+    regions: @[NativeCodeRegion],
+    region_index: u64,
+    region_end_index: u64,
+    entry_address: u64,
+    has_previous_end: bool,
+    previous_end: u64,
+    contains_entry: bool
+) -> u8
+    requires region_end_index <= regions.length
+    requires region_index <= region_end_index
+    terminates?
+{
+    match region_index < region_end_index {
+        false ->
+            match contains_entry {
+                true -> LAYOUT_STATUS_VALID,
+                false -> LAYOUT_STATUS_INVALID_ENTRY_ADDRESS
+            },
+        true -> {
+            let region: NativeCodeRegion = regions[region_index];
+            let max_allowed_length: u64 = 18446744073709551615u64 - region.base_address;
+            match region.base_address == 0u64 || region.byte_length == 0u64 || region.byte_length > max_allowed_length {
+                true -> LAYOUT_STATUS_INVALID_REGION_BOUNDS,
+                false -> {
+                    let region_end: u64 = region.base_address + region.byte_length;
+                    match has_previous_end && region.base_address <= previous_end {
+                        true -> LAYOUT_STATUS_INVALID_REGION_BOUNDS,
+                        false -> {
+                            let next_contains_entry: bool = contains_entry || (region.base_address <= entry_address && entry_address < region_end);
+                            validate_layout_regions_loop(regions, region_index + 1u64, region_end_index, entry_address, true, region_end, next_contains_entry)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_sorted_layouts_loop(
+    layouts: @[NativeCodeLayoutDescriptor],
+    layout_count: u64,
+    regions: @[NativeCodeRegion],
+    layout_index: u64,
+    has_previous_machine: bool,
+    previous_machine_id: u32
+) -> u8
+    requires layout_count <= layouts.length
+    requires layout_index <= layout_count
+    terminates?
+{
+    match layout_index < layout_count {
+        false -> LAYOUT_STATUS_VALID,
+        true -> {
+            let layout: NativeCodeLayoutDescriptor = layouts[layout_index];
+            match has_previous_machine && layout.machine_id <= previous_machine_id {
+                true -> LAYOUT_STATUS_UNSORTED_OR_DUPLICATE_MACHINE,
+                false ->
+                    match layout.entry_address == 0u64 {
+                        true -> LAYOUT_STATUS_INVALID_ENTRY_ADDRESS,
+                        false ->
+                            match layout.region_start_index > regions.length {
+                                true -> LAYOUT_STATUS_INVALID_REGION_BOUNDS,
+                                false -> {
+                                    let available_regions: u64 = regions.length - layout.region_start_index;
+                                    match layout.region_count > available_regions {
+                                        true -> LAYOUT_STATUS_INVALID_REGION_BOUNDS,
+                                        false -> {
+                                            let region_end_index: u64 = layout.region_start_index + layout.region_count;
+                                            let region_status: u8 = validate_layout_regions_loop(
+                                                regions,
+                                                layout.region_start_index,
+                                                region_end_index,
+                                                layout.entry_address,
+                                                false,
+                                                0u64,
+                                                false
+                                            );
+                                            match region_status == LAYOUT_STATUS_VALID {
+                                                false -> region_status,
+                                                true ->
+                                                    validate_sorted_layouts_loop(layouts, layout_count, regions, layout_index + 1u64, true, layout.machine_id)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_native_code_layout_environment(
+    target_name_byte_length: u64,
+    artifact_digest: ArtifactDigestWords,
+    sorted_layouts: @[NativeCodeLayoutDescriptor],
+    layout_count: u64,
+    regions: @[NativeCodeRegion]
+) -> u8
+    requires layout_count <= sorted_layouts.length
+    terminates?
+{
+    match target_name_byte_length == 0u64 {
+        true -> LAYOUT_STATUS_EMPTY_TARGET_NAME,
+        false ->
+            match artifact_digest_is_zero(artifact_digest) {
+                true -> LAYOUT_STATUS_ZERO_ARTIFACT_DIGEST,
+                false -> validate_sorted_layouts_loop(sorted_layouts, layout_count, regions, 0u64, false, 0u32)
+            }
+    }
+}
+
+public data LayoutLookupResult [copy] {
+    found: bool;
+    layout_index: u64;
+}
+
+machine binary_search_layout_loop(
+    sorted_layouts: @[NativeCodeLayoutDescriptor],
+    target_machine_id: u32,
+    low_index: u64,
+    high_index: u64
+) -> LayoutLookupResult
+    requires high_index <= sorted_layouts.length
+    requires low_index <= high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> LayoutLookupResult { found: false, layout_index: 0u64 },
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let middle_machine_id: u32 = sorted_layouts[middle_index].machine_id;
+            match middle_machine_id == target_machine_id {
+                true -> LayoutLookupResult { found: true, layout_index: middle_index },
+                false ->
+                    match middle_machine_id < target_machine_id {
+                        true -> binary_search_layout_loop(sorted_layouts, target_machine_id, middle_index + 1u64, high_index),
+                        false -> binary_search_layout_loop(sorted_layouts, target_machine_id, low_index, middle_index)
+                    }
+            }
+        }
+    }
+}
+
+public machine lookup_native_code_layout(
+    sorted_layouts: @[NativeCodeLayoutDescriptor],
+    layout_count: u64,
+    target_machine_id: u32
+) -> LayoutLookupResult
+    requires layout_count <= sorted_layouts.length
+    terminates?
+{
+    binary_search_layout_loop(sorted_layouts, target_machine_id, 0u64, layout_count)
+}
+
+public machine native_code_environment_accepts(
+    expected_portable_identity: u64,
+    actual_portable_identity: u64,
+    actual_is_portable: bool,
+    expected_target_hash: u64,
+    actual_target_hash: u64
+) -> bool {
+    actual_is_portable && expected_portable_identity == actual_portable_identity && expected_target_hash == actual_target_hash
+}
+
+machine binary_search_u64_loop(
+    sorted_values: @[u64],
+    target_value: u64,
+    low_index: u64,
+    high_index: u64
+) -> bool
+    requires high_index <= sorted_values.length
+    requires low_index <= high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> false,
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let middle_value: u64 = sorted_values[middle_index];
+            match middle_value == target_value {
+                true -> true,
+                false ->
+                    match middle_value < target_value {
+                        true -> binary_search_u64_loop(sorted_values, target_value, middle_index + 1u64, high_index),
+                        false -> binary_search_u64_loop(sorted_values, target_value, low_index, middle_index)
+                    }
+            }
+        }
+    }
+}
+
+public machine validate_layout_target_snapshot_request(
+    is_boundary_call: bool,
+    structural_argument_count: u64,
+    receiver_identity: u64,
+    sorted_issued_receivers: @[u64],
+    issued_receiver_count: u64
+) -> u8
+    requires issued_receiver_count <= sorted_issued_receivers.length
+    terminates?
+{
+    match is_boundary_call {
+        false -> SNAPSHOT_VALIDATION_REQUIRES_BOUNDARY_CALL,
+        true ->
+            match structural_argument_count == 1u64 {
+                false -> SNAPSHOT_VALIDATION_REQUIRES_SINGLE_RECEIVER,
+                true ->
+                    match binary_search_u64_loop(sorted_issued_receivers, receiver_identity, 0u64, issued_receiver_count) {
+                        true -> SNAPSHOT_VALIDATION_ACCEPTED,
+                        false -> SNAPSHOT_VALIDATION_RECEIVER_NOT_ISSUED
+                    }
+            }
+    }
+}

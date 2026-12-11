@@ -1,0 +1,877 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/embedding/boundary_values/result_custody.rs
+//   - source-rust/subsystems/interpreter/embedding/boundary_values/entry_results.rs
+//
+// Uses sorted binary-search deduplication for byte backings, provider allocations,
+// and resident storage slots; single-pass row counting and traversal for result custody;
+// and single-pass operation validation for entry result requests.
+
+public const CUSTODY_STATUS_OK: u8 = 0u8;
+public const CUSTODY_STATUS_COUNTER_OVERFLOW: u8 = 1u8;
+public const CUSTODY_STATUS_MALFORMED_PROVIDER_SLOT: u8 = 2u8;
+public const CUSTODY_STATUS_CAPACITY_EXHAUSTED: u8 = 3u8;
+
+public const RESIDENT_SLOT_LIVE: u8 = 0u8;
+public const RESIDENT_SLOT_PLAIN_ELEMENTS: u8 = 1u8;
+public const RESIDENT_SLOT_EMPTY: u8 = 2u8;
+
+public const ENTRY_RESULT_OK: u8 = 0u8;
+public const ENTRY_RESULT_MUST_FIX_BEFORE_EXECUTION: u8 = 1u8;
+public const ENTRY_RESULT_DIFFERENT_ROOT_ACTIVATION: u8 = 2u8;
+public const ENTRY_RESULT_REPEATED_REQUEST: u8 = 3u8;
+public const ENTRY_RESULT_MISSING_OPERATION_OR_CARRIER: u8 = 4u8;
+public const ENTRY_RESULT_CARRIER_DISAGREEMENT: u8 = 5u8;
+public const ENTRY_RESULT_COMPLETED_MORE_THAN_ONCE: u8 = 6u8;
+public const ENTRY_RESULT_CARRIER_CHANGED: u8 = 7u8;
+public const ENTRY_RESULT_INCOMPLETE_AT_RETURN: u8 = 8u8;
+public const ENTRY_RESULT_REQUIRES_NORMAL_COMPLETION: u8 = 9u8;
+public const ENTRY_RESULT_UNREQUESTED_RESULT: u8 = 10u8;
+public const ENTRY_RESULT_CAPACITY_EXHAUSTED: u8 = 11u8;
+
+public data CustodyTotals [copy] {
+    cell_count: u64;
+    payload_byte_count: u64;
+    backing_count: u64;
+    allocation_count: u64;
+    resident_count: u64;
+    status: u8;
+}
+
+public machine new_custody_totals(
+) -> CustodyTotals {
+    CustodyTotals {
+        cell_count: 1u64,
+        payload_byte_count: 0u64,
+        backing_count: 0u64,
+        allocation_count: 0u64,
+        resident_count: 0u64,
+        status: CUSTODY_STATUS_OK
+    }
+}
+
+public machine add_custody_cells(
+    totals: CustodyTotals,
+    added_cells: u64
+) -> CustodyTotals {
+    match totals.status == CUSTODY_STATUS_OK {
+        false -> totals,
+        true -> {
+            let remaining: u64 = 18446744073709551615u64 - totals.cell_count;
+            match added_cells > remaining {
+                true ->
+                    CustodyTotals {
+                        cell_count: totals.cell_count,
+                        payload_byte_count: totals.payload_byte_count,
+                        backing_count: totals.backing_count,
+                        allocation_count: totals.allocation_count,
+                        resident_count: totals.resident_count,
+                        status: CUSTODY_STATUS_COUNTER_OVERFLOW
+                    },
+                false ->
+                    CustodyTotals {
+                        cell_count: totals.cell_count + added_cells,
+                        payload_byte_count: totals.payload_byte_count,
+                        backing_count: totals.backing_count,
+                        allocation_count: totals.allocation_count,
+                        resident_count: totals.resident_count,
+                        status: CUSTODY_STATUS_OK
+                    }
+            }
+        }
+    }
+}
+
+public machine add_custody_payload_bytes(
+    totals: CustodyTotals,
+    added_bytes: u64
+) -> CustodyTotals {
+    match totals.status == CUSTODY_STATUS_OK {
+        false -> totals,
+        true -> {
+            let remaining: u64 = 18446744073709551615u64 - totals.payload_byte_count;
+            match added_bytes > remaining {
+                true ->
+                    CustodyTotals {
+                        cell_count: totals.cell_count,
+                        payload_byte_count: totals.payload_byte_count,
+                        backing_count: totals.backing_count,
+                        allocation_count: totals.allocation_count,
+                        resident_count: totals.resident_count,
+                        status: CUSTODY_STATUS_COUNTER_OVERFLOW
+                    },
+                false ->
+                    CustodyTotals {
+                        cell_count: totals.cell_count,
+                        payload_byte_count: totals.payload_byte_count + added_bytes,
+                        backing_count: totals.backing_count,
+                        allocation_count: totals.allocation_count,
+                        resident_count: totals.resident_count,
+                        status: CUSTODY_STATUS_OK
+                    }
+            }
+        }
+    }
+}
+
+data SortedSetProbe [copy] {
+    found: bool;
+    insert_index: u64;
+}
+
+machine sorted_u64_probe_loop(
+    sorted_values: @[u64],
+    target_value: u64,
+    low_index: u64,
+    high_index: u64
+) -> SortedSetProbe
+    requires high_index <= sorted_values.length
+    requires low_index <= high_index
+    ensures result.insert_index <= high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> SortedSetProbe { found: false, insert_index: low_index },
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let middle_value: u64 = sorted_values[middle_index];
+            match middle_value == target_value {
+                true -> SortedSetProbe { found: true, insert_index: middle_index },
+                false ->
+                    match middle_value < target_value {
+                        true -> sorted_u64_probe_loop(sorted_values, target_value, middle_index + 1u64, high_index),
+                        false -> sorted_u64_probe_loop(sorted_values, target_value, low_index, middle_index)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_and_insert_u64_loop(
+    values: @mutable [u64],
+    write_index: u64,
+    insert_index: u64,
+    new_value: u64
+) -> u64
+    requires write_index < values.length
+    requires insert_index <= write_index
+    terminates?
+{
+    match write_index == insert_index {
+        true -> {
+            values[write_index] = new_value;
+            insert_index
+        },
+        false -> {
+            let previous_index: u64 = write_index - 1u64;
+            values[write_index] = values[previous_index];
+            shift_and_insert_u64_loop(values, previous_index, insert_index, new_value)
+        }
+    }
+}
+
+public machine record_byte_backing_custody(
+    totals: CustodyTotals,
+    sorted_backings: @mutable [u64],
+    backing_identity: u64,
+    retained_payload_bytes: u64
+) -> CustodyTotals
+    terminates?
+{
+    match totals.status == CUSTODY_STATUS_OK {
+        false -> totals,
+        true ->
+            match totals.backing_count > sorted_backings.length {
+                true ->
+                    CustodyTotals {
+                        cell_count: totals.cell_count,
+                        payload_byte_count: totals.payload_byte_count,
+                        backing_count: totals.backing_count,
+                        allocation_count: totals.allocation_count,
+                        resident_count: totals.resident_count,
+                        status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
+                    },
+                false -> {
+                    let probe: SortedSetProbe = sorted_u64_probe_loop(sorted_backings, backing_identity, 0u64, totals.backing_count);
+                    match probe.found {
+                        true -> totals,
+                        false ->
+                            match totals.backing_count < sorted_backings.length {
+                                false ->
+                                    CustodyTotals {
+                                        cell_count: totals.cell_count,
+                                        payload_byte_count: totals.payload_byte_count,
+                                        backing_count: totals.backing_count,
+                                        allocation_count: totals.allocation_count,
+                                        resident_count: totals.resident_count,
+                                        status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
+                                    },
+                                true -> {
+                                    let updated: CustodyTotals = add_custody_payload_bytes(totals, retained_payload_bytes);
+                                    match updated.status == CUSTODY_STATUS_OK {
+                                        false -> updated,
+                                        true -> {
+                                            _ = shift_and_insert_u64_loop(sorted_backings, totals.backing_count, probe.insert_index, backing_identity);
+                                            CustodyTotals {
+                                                cell_count: updated.cell_count,
+                                                payload_byte_count: updated.payload_byte_count,
+                                                backing_count: totals.backing_count + 1u64,
+                                                allocation_count: updated.allocation_count,
+                                                resident_count: updated.resident_count,
+                                                status: CUSTODY_STATUS_OK
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine record_provider_allocation_custody(
+    totals: CustodyTotals,
+    sorted_allocations: @mutable [u64],
+    allocation_handle: u64,
+    allocation_is_live: bool
+) -> CustodyTotals
+    terminates?
+{
+    match totals.status == CUSTODY_STATUS_OK {
+        false -> totals,
+        true ->
+            match totals.allocation_count > sorted_allocations.length {
+                true ->
+                    CustodyTotals {
+                        cell_count: totals.cell_count,
+                        payload_byte_count: totals.payload_byte_count,
+                        backing_count: totals.backing_count,
+                        allocation_count: totals.allocation_count,
+                        resident_count: totals.resident_count,
+                        status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
+                    },
+                false -> {
+                    let probe: SortedSetProbe = sorted_u64_probe_loop(sorted_allocations, allocation_handle, 0u64, totals.allocation_count);
+                    match probe.found {
+                        true -> totals,
+                        false ->
+                            match allocation_is_live {
+                                false ->
+                                    CustodyTotals {
+                                        cell_count: totals.cell_count,
+                                        payload_byte_count: totals.payload_byte_count,
+                                        backing_count: totals.backing_count,
+                                        allocation_count: totals.allocation_count,
+                                        resident_count: totals.resident_count,
+                                        status: CUSTODY_STATUS_MALFORMED_PROVIDER_SLOT
+                                    },
+                                true ->
+                                    match totals.allocation_count < sorted_allocations.length {
+                                        false ->
+                                            CustodyTotals {
+                                                cell_count: totals.cell_count,
+                                                payload_byte_count: totals.payload_byte_count,
+                                                backing_count: totals.backing_count,
+                                                allocation_count: totals.allocation_count,
+                                                resident_count: totals.resident_count,
+                                                status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
+                                            },
+                                        true -> {
+                                            let updated: CustodyTotals = add_custody_cells(totals, 1u64);
+                                            match updated.status == CUSTODY_STATUS_OK {
+                                                false -> updated,
+                                                true -> {
+                                                    _ = shift_and_insert_u64_loop(
+                                                        sorted_allocations,
+                                                        totals.allocation_count,
+                                                        probe.insert_index,
+                                                        allocation_handle
+                                                    );
+                                                    CustodyTotals {
+                                                        cell_count: updated.cell_count,
+                                                        payload_byte_count: updated.payload_byte_count,
+                                                        backing_count: updated.backing_count,
+                                                        allocation_count: totals.allocation_count + 1u64,
+                                                        resident_count: updated.resident_count,
+                                                        status: CUSTODY_STATUS_OK
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine record_resident_slot_custody(
+    totals: CustodyTotals,
+    sorted_residents: @mutable [u64],
+    resident_handle: u64,
+    slot_kind: u8,
+    slot_element_count: u64
+) -> CustodyTotals
+    terminates?
+{
+    match totals.status == CUSTODY_STATUS_OK {
+        false -> totals,
+        true ->
+            match resident_handle == 0u64 {
+                true -> totals,
+                false ->
+                    match totals.resident_count > sorted_residents.length {
+                        true ->
+                            CustodyTotals {
+                                cell_count: totals.cell_count,
+                                payload_byte_count: totals.payload_byte_count,
+                                backing_count: totals.backing_count,
+                                allocation_count: totals.allocation_count,
+                                resident_count: totals.resident_count,
+                                status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
+                            },
+                        false -> {
+                            let probe: SortedSetProbe = sorted_u64_probe_loop(sorted_residents, resident_handle, 0u64, totals.resident_count);
+                            match probe.found {
+                                true -> totals,
+                                false ->
+                                    match slot_kind == RESIDENT_SLOT_EMPTY {
+                                        true ->
+                                            CustodyTotals {
+                                                cell_count: totals.cell_count,
+                                                payload_byte_count: totals.payload_byte_count,
+                                                backing_count: totals.backing_count,
+                                                allocation_count: totals.allocation_count,
+                                                resident_count: totals.resident_count,
+                                                status: CUSTODY_STATUS_MALFORMED_PROVIDER_SLOT
+                                            },
+                                        false ->
+                                            match totals.resident_count < sorted_residents.length {
+                                                false ->
+                                                    CustodyTotals {
+                                                        cell_count: totals.cell_count,
+                                                        payload_byte_count: totals.payload_byte_count,
+                                                        backing_count: totals.backing_count,
+                                                        allocation_count: totals.allocation_count,
+                                                        resident_count: totals.resident_count,
+                                                        status: CUSTODY_STATUS_CAPACITY_EXHAUSTED
+                                                    },
+                                                true -> {
+                                                    let charged_cells: u64 = match slot_element_count == 0u64 {
+                                                        true -> 1u64,
+                                                        false -> slot_element_count
+                                                    };
+                                                    let updated: CustodyTotals = add_custody_cells(totals, charged_cells);
+                                                    match updated.status == CUSTODY_STATUS_OK {
+                                                        false -> updated,
+                                                        true -> {
+                                                            _ = shift_and_insert_u64_loop(
+                                                                sorted_residents,
+                                                                totals.resident_count,
+                                                                probe.insert_index,
+                                                                resident_handle
+                                                            );
+                                                            CustodyTotals {
+                                                                cell_count: updated.cell_count,
+                                                                payload_byte_count: updated.payload_byte_count,
+                                                                backing_count: updated.backing_count,
+                                                                allocation_count: updated.allocation_count,
+                                                                resident_count: totals.resident_count + 1u64,
+                                                                status: CUSTODY_STATUS_OK
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+    }
+}
+
+public data ByteBindingRow [copy] {
+    backing_identity: u64;
+    retained_payload_bytes: u64;
+    has_retained_backing: bool;
+}
+
+machine measure_byte_binding_rows_single_pass_loop(
+    totals: CustodyTotals,
+    rows: @[ByteBindingRow],
+    row_count: u64,
+    row_index: u64,
+    sorted_backings: @mutable [u64],
+    visited_row_count: u64
+) -> CustodyTotals
+    requires row_count <= rows.length
+    requires row_index <= row_count
+    requires visited_row_count <= row_index
+    terminates?
+{
+    match totals.status == CUSTODY_STATUS_OK {
+        false -> totals,
+        true ->
+            match row_index < row_count {
+                false -> add_custody_cells(totals, visited_row_count),
+                true -> {
+                    let row: ByteBindingRow = rows[row_index];
+                    let next_totals: CustodyTotals = match row.has_retained_backing {
+                        true -> record_byte_backing_custody(totals, sorted_backings, row.backing_identity, row.retained_payload_bytes),
+                        false -> totals
+                    };
+                    match next_totals.status == CUSTODY_STATUS_OK {
+                        false -> next_totals,
+                        true ->
+                            measure_byte_binding_rows_single_pass_loop(
+                                next_totals,
+                                rows,
+                                row_count,
+                                row_index + 1u64,
+                                sorted_backings,
+                                visited_row_count + 1u64
+                            )
+                    }
+                }
+            }
+    }
+}
+
+public machine measure_byte_binding_rows_single_pass(
+    totals: CustodyTotals,
+    rows: @[ByteBindingRow],
+    row_count: u64,
+    sorted_backings: @mutable [u64]
+) -> CustodyTotals
+    requires row_count <= rows.length
+    terminates?
+{
+    measure_byte_binding_rows_single_pass_loop(totals, rows, row_count, 0u64, sorted_backings, 0u64)
+}
+
+// Entry result observation request validation and lifecycle (mirrors `entry_results.rs`).
+
+public data EntryResultCarrier [copy] {
+    value_id: u32;
+    scalar_carrier_tag: u32;
+}
+
+public data EntryResultSlot [copy] {
+    value_id: u32;
+    expected_carrier_tag: u32;
+    is_observed: bool;
+    observed_value_word: u64;
+}
+
+data EntrySlotProbe [copy] {
+    found: bool;
+    slot_index: u64;
+}
+
+machine binary_search_entry_slot_loop(
+    sorted_slots: @[EntryResultSlot],
+    target_value_id: u32,
+    low_index: u64,
+    high_index: u64
+) -> EntrySlotProbe
+    requires high_index <= sorted_slots.length
+    requires low_index <= high_index
+    ensures result.slot_index <= high_index
+    ensures !result.found || result.slot_index < high_index
+    terminates?
+{
+    match low_index < high_index {
+        false -> EntrySlotProbe { found: false, slot_index: low_index },
+        true -> {
+            let half_span: u64 = (high_index - low_index) / 2u64;
+            let middle_index: u64 = low_index + half_span;
+            let middle_value_id: u32 = sorted_slots[middle_index].value_id;
+            match middle_value_id == target_value_id {
+                true -> EntrySlotProbe { found: true, slot_index: middle_index },
+                false ->
+                    match middle_value_id < target_value_id {
+                        true -> binary_search_entry_slot_loop(sorted_slots, target_value_id, middle_index + 1u64, high_index),
+                        false -> binary_search_entry_slot_loop(sorted_slots, target_value_id, low_index, middle_index)
+                    }
+            }
+        }
+    }
+}
+
+machine shift_and_insert_entry_slot_loop(
+    slots: @mutable [EntryResultSlot],
+    write_index: u64,
+    insert_index: u64,
+    new_slot: EntryResultSlot
+) -> u64
+    requires write_index < slots.length
+    requires insert_index <= write_index
+    terminates?
+{
+    match write_index == insert_index {
+        true -> {
+            slots[write_index] = new_slot;
+            insert_index
+        },
+        false -> {
+            let previous_index: u64 = write_index - 1u64;
+            slots[write_index] = slots[previous_index];
+            shift_and_insert_entry_slot_loop(slots, previous_index, insert_index, new_slot)
+        }
+    }
+}
+
+public data EntryTableBuildResult [copy] {
+    slot_count: u64;
+    status: u8;
+}
+
+machine insert_requested_entries_loop(
+    requests: @[EntryResultCarrier],
+    request_count: u64,
+    request_index: u64,
+    sorted_slots: @mutable [EntryResultSlot],
+    slot_count: u64,
+    allow_same_carrier_duplicate: bool
+) -> EntryTableBuildResult
+    requires request_count <= requests.length
+    requires request_index <= request_count
+    requires slot_count <= sorted_slots.length
+    terminates?
+{
+    match request_index < request_count {
+        false -> EntryTableBuildResult { slot_count: slot_count, status: ENTRY_RESULT_OK },
+        true -> {
+            let request: EntryResultCarrier = requests[request_index];
+            let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, request.value_id, 0u64, slot_count);
+            match probe.found {
+                true ->
+                    match allow_same_carrier_duplicate {
+                        false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_REPEATED_REQUEST },
+                        true -> {
+                            let existing: EntryResultSlot = sorted_slots[probe.slot_index];
+                            match existing.expected_carrier_tag == request.scalar_carrier_tag {
+                                true ->
+                                    insert_requested_entries_loop(
+                                        requests,
+                                        request_count,
+                                        request_index + 1u64,
+                                        sorted_slots,
+                                        slot_count,
+                                        allow_same_carrier_duplicate
+                                    ),
+                                false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_CARRIER_DISAGREEMENT }
+                            }
+                        }
+                    },
+                false ->
+                    match slot_count < sorted_slots.length {
+                        false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_CAPACITY_EXHAUSTED },
+                        true -> {
+                            let slot: EntryResultSlot = EntryResultSlot {
+                                value_id: request.value_id,
+                                expected_carrier_tag: request.scalar_carrier_tag,
+                                is_observed: false,
+                                observed_value_word: 0u64
+                            };
+                            _ = shift_and_insert_entry_slot_loop(sorted_slots, slot_count, probe.slot_index, slot);
+                            insert_requested_entries_loop(
+                                requests,
+                                request_count,
+                                request_index + 1u64,
+                                sorted_slots,
+                                slot_count + 1u64,
+                                allow_same_carrier_duplicate
+                            )
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine match_machine_operations_single_pass_loop(
+    machine_scalar_operations: @[EntryResultCarrier],
+    operation_count: u64,
+    operation_index: u64,
+    sorted_slots: @[EntryResultSlot],
+    slot_count: u64,
+    matched_flags: @mutable [bool],
+    matched_count: u64
+) -> u64
+    requires operation_count <= machine_scalar_operations.length
+    requires operation_index <= operation_count
+    requires slot_count <= sorted_slots.length
+    requires slot_count <= matched_flags.length
+    requires matched_count <= slot_count
+    terminates?
+{
+    match matched_count == slot_count {
+        true -> matched_count,
+        false ->
+            match operation_index < operation_count {
+                false -> matched_count,
+                true -> {
+                    let operation: EntryResultCarrier = machine_scalar_operations[operation_index];
+                    let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, operation.value_id, 0u64, slot_count);
+                    match probe.found {
+                        false ->
+                            match_machine_operations_single_pass_loop(
+                                machine_scalar_operations,
+                                operation_count,
+                                operation_index + 1u64,
+                                sorted_slots,
+                                slot_count,
+                                matched_flags,
+                                matched_count
+                            ),
+                        true -> {
+                            let slot: EntryResultSlot = sorted_slots[probe.slot_index];
+                            let already_matched: bool = matched_flags[probe.slot_index];
+                            match !already_matched && slot.expected_carrier_tag == operation.scalar_carrier_tag {
+                                true -> {
+                                    matched_flags[probe.slot_index] = true;
+                                    match_machine_operations_single_pass_loop(
+                                        machine_scalar_operations,
+                                        operation_count,
+                                        operation_index + 1u64,
+                                        sorted_slots,
+                                        slot_count,
+                                        matched_flags,
+                                        matched_count + 1u64
+                                    )
+                                },
+                                false ->
+                                    match_machine_operations_single_pass_loop(
+                                        machine_scalar_operations,
+                                        operation_count,
+                                        operation_index + 1u64,
+                                        sorted_slots,
+                                        slot_count,
+                                        matched_flags,
+                                        matched_count
+                                    )
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
+
+public machine build_entry_result_table_single_pass(
+    entry_storage_open: bool,
+    already_installed: bool,
+    requested_machine_id: u32,
+    current_machine_id: u32,
+    call_stack_depth: u64,
+    explicit_requests: @[EntryResultCarrier],
+    explicit_request_count: u64,
+    scalar_check_requests: @[EntryResultCarrier],
+    scalar_check_count: u64,
+    machine_scalar_operations: @[EntryResultCarrier],
+    operation_count: u64,
+    sorted_slots: @mutable [EntryResultSlot],
+    matched_flags: @mutable [bool]
+) -> EntryTableBuildResult
+    requires explicit_request_count <= explicit_requests.length
+    requires scalar_check_count <= scalar_check_requests.length
+    requires operation_count <= machine_scalar_operations.length
+    requires sorted_slots.length == matched_flags.length
+    terminates?
+{
+    match !entry_storage_open || already_installed {
+        true -> EntryTableBuildResult {
+                slot_count: 0u64,
+                status: ENTRY_RESULT_MUST_FIX_BEFORE_EXECUTION
+            },
+        false ->
+            match requested_machine_id != current_machine_id || call_stack_depth != 0u64 {
+                true -> EntryTableBuildResult {
+                        slot_count: 0u64,
+                        status: ENTRY_RESULT_DIFFERENT_ROOT_ACTIVATION
+                    },
+                false -> {
+                    let explicit_build: EntryTableBuildResult = insert_requested_entries_loop(
+                        explicit_requests,
+                        explicit_request_count,
+                        0u64,
+                        sorted_slots,
+                        0u64,
+                        false
+                    );
+                    match explicit_build.status == ENTRY_RESULT_OK {
+                        false -> explicit_build,
+                        true ->
+                            match explicit_build.slot_count <= sorted_slots.length {
+                                false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_CAPACITY_EXHAUSTED },
+                                true -> {
+                                    let merged_build: EntryTableBuildResult = insert_requested_entries_loop(
+                                        scalar_check_requests,
+                                        scalar_check_count,
+                                        0u64,
+                                        sorted_slots,
+                                        explicit_build.slot_count,
+                                        true
+                                    );
+                                    match merged_build.status == ENTRY_RESULT_OK {
+                                        false -> merged_build,
+                                        true ->
+                                            match merged_build.slot_count <= sorted_slots.length {
+                                                false -> EntryTableBuildResult { slot_count: 0u64, status: ENTRY_RESULT_CAPACITY_EXHAUSTED },
+                                                true -> {
+                                                    let matched_count: u64 = match_machine_operations_single_pass_loop(
+                                                        machine_scalar_operations,
+                                                        operation_count,
+                                                        0u64,
+                                                        sorted_slots,
+                                                        merged_build.slot_count,
+                                                        matched_flags,
+                                                        0u64
+                                                    );
+                                                    match matched_count == merged_build.slot_count {
+                                                        true -> merged_build,
+                                                        false -> EntryTableBuildResult {
+                                                                slot_count: 0u64,
+                                                                status: ENTRY_RESULT_MISSING_OPERATION_OR_CARRIER
+                                                            }
+                                                    }
+                                                }
+                                            }
+                                    }
+                                }
+                            }
+                    }
+                }
+            }
+    }
+}
+
+public machine observe_entry_result_completion(
+    call_stack_depth: u64,
+    current_machine_id: u32,
+    observed_machine_id: u32,
+    sorted_slots: @mutable [EntryResultSlot],
+    slot_count: u64,
+    completed_value_id: u32,
+    actual_carrier_tag: u32,
+    actual_value_word: u64
+) -> u8
+    requires slot_count <= sorted_slots.length
+    terminates?
+{
+    match call_stack_depth != 0u64 || current_machine_id != observed_machine_id {
+        true -> ENTRY_RESULT_OK,
+        false -> {
+            let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, completed_value_id, 0u64, slot_count);
+            match probe.found {
+                false -> ENTRY_RESULT_OK,
+                true -> {
+                    let existing: EntryResultSlot = sorted_slots[probe.slot_index];
+                    match existing.is_observed {
+                        true -> ENTRY_RESULT_COMPLETED_MORE_THAN_ONCE,
+                        false ->
+                            match actual_carrier_tag != existing.expected_carrier_tag {
+                                true -> ENTRY_RESULT_CARRIER_CHANGED,
+                                false -> {
+                                    sorted_slots[probe.slot_index] = EntryResultSlot {
+                                        value_id: existing.value_id,
+                                        expected_carrier_tag: existing.expected_carrier_tag,
+                                        is_observed: true,
+                                        observed_value_word: actual_value_word
+                                    };
+                                    ENTRY_RESULT_OK
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_all_observed_loop(
+    sorted_slots: @[EntryResultSlot],
+    slot_index: u64,
+    slot_count: u64
+) -> u8
+    requires slot_count <= sorted_slots.length
+    requires slot_index <= slot_count
+    terminates?
+{
+    match slot_index < slot_count {
+        false -> ENTRY_RESULT_OK,
+        true ->
+            match sorted_slots[slot_index].is_observed {
+                false -> ENTRY_RESULT_INCOMPLETE_AT_RETURN,
+                true -> verify_all_observed_loop(sorted_slots, slot_index + 1u64, slot_count)
+            }
+    }
+}
+
+public machine require_entry_results_complete(
+    sorted_slots: @[EntryResultSlot],
+    slot_count: u64
+) -> u8
+    requires slot_count <= sorted_slots.length
+    terminates?
+{
+    verify_all_observed_loop(sorted_slots, 0u64, slot_count)
+}
+
+public data ObservedEntryResultQuery [copy] {
+    status: u8;
+    observed_value_word: u64;
+}
+
+public machine query_observed_entry_result(
+    has_normal_result: bool,
+    has_failure: bool,
+    observed_machine_id: u32,
+    requested_machine_id: u32,
+    sorted_slots: @[EntryResultSlot],
+    slot_count: u64,
+    target_value_id: u32
+) -> ObservedEntryResultQuery
+    requires slot_count <= sorted_slots.length
+    terminates?
+{
+    match !has_normal_result || has_failure {
+        true -> ObservedEntryResultQuery {
+                status: ENTRY_RESULT_REQUIRES_NORMAL_COMPLETION,
+                observed_value_word: 0u64
+            },
+        false ->
+            match observed_machine_id != requested_machine_id {
+                true -> ObservedEntryResultQuery {
+                        status: ENTRY_RESULT_UNREQUESTED_RESULT,
+                        observed_value_word: 0u64
+                    },
+                false -> {
+                    let probe: EntrySlotProbe = binary_search_entry_slot_loop(sorted_slots, target_value_id, 0u64, slot_count);
+                    match probe.found {
+                        false -> ObservedEntryResultQuery {
+                                status: ENTRY_RESULT_UNREQUESTED_RESULT,
+                                observed_value_word: 0u64
+                            },
+                        true -> {
+                            let slot: EntryResultSlot = sorted_slots[probe.slot_index];
+                            match slot.is_observed {
+                                true -> ObservedEntryResultQuery {
+                                        status: ENTRY_RESULT_OK,
+                                        observed_value_word: slot.observed_value_word
+                                    },
+                                false -> ObservedEntryResultQuery {
+                                        status: ENTRY_RESULT_UNREQUESTED_RESULT,
+                                        observed_value_word: 0u64
+                                    }
+                            }
+                        }
+                    }
+                }
+            }
+    }
+}
