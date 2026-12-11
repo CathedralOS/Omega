@@ -19,14 +19,144 @@ pub(crate) fn declared_expression_type(
     DeclaredExpressionTypes::default().get(program, owner, expression)
 }
 
+const INLINE_EXPRESSION_TYPE_CAPACITY: usize = 8;
+
+#[derive(Clone, Copy)]
+struct ExpressionTypeEntry {
+    key: (SymbolHandle, ExpressionHandle),
+    value: Option<TypeReferenceHandle>,
+}
+
+enum ExpressionTypeStorage {
+    Inline {
+        len: u8,
+        entries: [Option<ExpressionTypeEntry>; INLINE_EXPRESSION_TYPE_CAPACITY],
+    },
+    Table {
+        len: usize,
+        slots: Vec<Option<ExpressionTypeEntry>>,
+    },
+}
+
+impl Default for ExpressionTypeStorage {
+    fn default() -> Self {
+        Self::Inline {
+            len: 0,
+            entries: [None; INLINE_EXPRESSION_TYPE_CAPACITY],
+        }
+    }
+}
+
+impl ExpressionTypeStorage {
+    #[inline]
+    fn hash_key(key: (SymbolHandle, ExpressionHandle)) -> usize {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = arena::IndexHasher::default();
+        key.hash(&mut hasher);
+        hasher.finish() as usize
+    }
+
+    #[inline]
+    fn get(&self, key: (SymbolHandle, ExpressionHandle)) -> Option<Option<TypeReferenceHandle>> {
+        match self {
+            Self::Inline { len, entries } => {
+                for entry in entries[..usize::from(*len)].iter().flatten() {
+                    if entry.key == key {
+                        return Some(entry.value);
+                    }
+                }
+                None
+            }
+            Self::Table { slots, .. } => {
+                let mask = slots.len() - 1;
+                let mut index = Self::hash_key(key) & mask;
+                while let Some(entry) = slots[index] {
+                    if entry.key == key {
+                        return Some(entry.value);
+                    }
+                    index = (index + 1) & mask;
+                }
+                None
+            }
+        }
+    }
+
+    fn insert_into_slots(
+        slots: &mut [Option<ExpressionTypeEntry>],
+        key: (SymbolHandle, ExpressionHandle),
+        value: Option<TypeReferenceHandle>,
+    ) -> bool {
+        let mask = slots.len() - 1;
+        let mut index = Self::hash_key(key) & mask;
+        loop {
+            match &mut slots[index] {
+                Some(entry) if entry.key == key => {
+                    entry.value = value;
+                    return false;
+                }
+                Some(_) => index = (index + 1) & mask,
+                slot @ None => {
+                    *slot = Some(ExpressionTypeEntry { key, value });
+                    return true;
+                }
+            }
+        }
+    }
+
+    fn insert(
+        &mut self,
+        key: (SymbolHandle, ExpressionHandle),
+        value: Option<TypeReferenceHandle>,
+    ) {
+        match self {
+            Self::Inline { len, entries } => {
+                let count = usize::from(*len);
+                for entry in entries[..count].iter_mut().flatten() {
+                    if entry.key == key {
+                        entry.value = value;
+                        return;
+                    }
+                }
+                if count < INLINE_EXPRESSION_TYPE_CAPACITY {
+                    entries[count] = Some(ExpressionTypeEntry { key, value });
+                    *len += 1;
+                    return;
+                }
+                let mut slots = vec![None; INLINE_EXPRESSION_TYPE_CAPACITY * 4];
+                let mut table_len = 0usize;
+                for entry in entries.iter().flatten() {
+                    if Self::insert_into_slots(&mut slots, entry.key, entry.value) {
+                        table_len += 1;
+                    }
+                }
+                if Self::insert_into_slots(&mut slots, key, value) {
+                    table_len += 1;
+                }
+                *self = Self::Table {
+                    len: table_len,
+                    slots,
+                };
+            }
+            Self::Table { len, slots } => {
+                if (*len + 1) * 4 >= slots.len() * 3 {
+                    let mut grown = vec![None; slots.len() * 2];
+                    for entry in slots.iter().flatten() {
+                        Self::insert_into_slots(&mut grown, entry.key, entry.value);
+                    }
+                    *slots = grown;
+                }
+                if Self::insert_into_slots(slots, key, value) {
+                    *len += 1;
+                }
+            }
+        }
+    }
+}
+
 /// Per-pass cache so nested operands are typed once per owner.
 #[derive(Default)]
 pub(crate) struct DeclaredExpressionTypes {
-    rows: std::collections::HashMap<
-        (SymbolHandle, ExpressionHandle),
-        Option<TypeReferenceHandle>,
-        arena::BuildIndexHasher,
-    >,
+    rows: ExpressionTypeStorage,
 }
 
 impl DeclaredExpressionTypes {
@@ -40,8 +170,8 @@ impl DeclaredExpressionTypes {
             return Some(projection.result_type);
         }
         let key = (owner, expression);
-        if let Some(result) = self.rows.get(&key) {
-            return *result;
+        if let Some(result) = self.rows.get(key) {
+            return result;
         }
         // Break cycles on malformed expressions by pre-inserting `None`.
         self.rows.insert(key, None);
@@ -517,5 +647,57 @@ impl DeclaredExpressionTypes {
             }
             _ => None,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expression_type_storage_handles_inline_overwrites_spill_and_rehash() {
+        let mut storage = ExpressionTypeStorage::default();
+        let owner = SymbolHandle::from_arena_index(1);
+        let other_owner = SymbolHandle::from_arena_index(2);
+
+        let first = (owner, ExpressionHandle::from_arena_index(1));
+        assert_eq!(storage.get(first), None);
+        storage.insert(first, None);
+        assert_eq!(storage.get(first), Some(None));
+        let first_ty = Some(TypeReferenceHandle::from_arena_index(10));
+        storage.insert(first, first_ty);
+        assert_eq!(storage.get(first), Some(first_ty));
+
+        for index in 2u32..=64 {
+            let key = (owner, ExpressionHandle::from_arena_index(index));
+            let value = if index % 3 == 0 {
+                None
+            } else {
+                Some(TypeReferenceHandle::from_arena_index(index + 100))
+            };
+            storage.insert(key, value);
+        }
+        let cross_owner = (other_owner, ExpressionHandle::from_arena_index(1));
+        let cross_ty = Some(TypeReferenceHandle::from_arena_index(999));
+        storage.insert(cross_owner, cross_ty);
+
+        assert_eq!(storage.get(first), Some(first_ty));
+        assert_eq!(storage.get(cross_owner), Some(cross_ty));
+        for index in 2u32..=64 {
+            let key = (owner, ExpressionHandle::from_arena_index(index));
+            let expected = if index % 3 == 0 {
+                None
+            } else {
+                Some(TypeReferenceHandle::from_arena_index(index + 100))
+            };
+            assert_eq!(storage.get(key), Some(expected));
+        }
+
+        let updated = Some(TypeReferenceHandle::from_arena_index(777));
+        storage.insert((owner, ExpressionHandle::from_arena_index(42)), updated);
+        assert_eq!(
+            storage.get((owner, ExpressionHandle::from_arena_index(42))),
+            Some(updated)
+        );
     }
 }
