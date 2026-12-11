@@ -1,0 +1,615 @@
+// Stage 06 storage cleanup epochs, arrival restoration, and owned-cleanup catalog checks.
+//
+// 1:1 Omega port of:
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/places/lifecycle/cleanup.rs
+// - source-rust/.../06_lowered-program-to-checked-program/src/storage/owned_cleanup.rs (Catalog & checks)
+
+public const ABSENT_U64: u64 = 18446744073709551615u64;
+
+// Path segment kinds (mirrors storage/places)
+public const SEG_FIELD: u64 = 0u64;
+public const SEG_CASE: u64 = 1u64;
+public const SEG_FIXED_INDEX: u64 = 2u64;
+public const SEG_RUNTIME_INDEX: u64 = 3u64;
+public const SEG_REFERENT: u64 = 4u64;
+
+// Asked query kind
+public const ASKED_CONTENTS: u64 = 0u64;
+public const ASKED_CASE: u64 = 1u64;
+public const ASKED_WINDOW: u64 = 2u64;
+
+// Reached result kind
+public const REACHED_NONE: u64 = 0u64;
+public const REACHED_UNESTABLISHED: u64 = 1u64;
+public const REACHED_CLOSED: u64 = 2u64;
+public const REACHED_UNKNOWN: u64 = 3u64;
+
+// ProgramPoint kind for cleanup queries
+public const POINT_OTHER: u64 = 0u64;
+public const POINT_BEFORE_CLEANUP: u64 = 1u64;
+public const POINT_AFTER_CLEANUP: u64 = 2u64;
+public const POINT_EDGE: u64 = 3u64;
+
+// Content written by a cleanup action
+public const CONTENT_ESTABLISHED: u64 = 0u64;
+public const CONTENT_VACATED: u64 = 1u64;
+
+// Catalog errors
+public const CAT_OK: u64 = 0u64;
+public const CAT_ERR_MISSING_TYPE: u64 = 1u64;
+public const CAT_ERR_MISSING_MACHINE: u64 = 2u64;
+public const CAT_ERR_MISMATCHED_CLEANUP_TARGET: u64 = 3u64;
+public const CAT_ERR_ERASED_PARAMS: u64 = 4u64;
+
+public data PathSeg [copy] {
+    kind: u64;
+    value: u64;
+}
+
+public data BackingPlace [copy] {
+    root: u64;
+    path_start: u64;
+    path_len: u64;
+}
+
+public data CleanupWriteRow [copy] {
+    edge: u64;
+    action_ordinal: u64;
+    backing: BackingPlace;
+    content: u64;
+    only_carrier_above_referent: bool;
+}
+
+public data CleanupPoint [copy] {
+    kind: u64;
+    block_id: u64;
+    edge: u64;
+    action_ordinal: u64;
+}
+
+public data SuccessorEdgeRow [copy] {
+    edge: u64;
+    target_block: u64;
+}
+
+// ---------------------------------------------------------------------------
+// Path overlap & definite containment
+// ---------------------------------------------------------------------------
+
+machine seg_eq(
+    left: PathSeg,
+    right: PathSeg
+) -> bool {
+    left.kind == right.kind && left.value == right.value
+}
+
+machine paths_overlap_step(
+    segments: @[PathSeg],
+    lstart: u64,
+    llen: u64,
+    rstart: u64,
+    rlen: u64,
+    offset: u64
+) -> bool
+    requires lstart <= segments.length
+    requires llen <= segments.length - lstart
+    requires rstart <= segments.length
+    requires rlen <= segments.length - rstart
+    requires offset <= llen
+    requires offset <= rlen
+    terminates?
+{
+    match offset < llen && offset < rlen {
+        false -> true,
+        true -> {
+            let ls: PathSeg = segments[lstart + offset];
+            let rs: PathSeg = segments[rstart + offset];
+            let disjoint: bool = (ls.kind == SEG_FIELD && rs.kind == SEG_FIELD && ls.value != rs.value) || (ls.kind == SEG_FIXED_INDEX && rs.kind == SEG_FIXED_INDEX
+                && ls.value != rs.value) || (ls.kind == SEG_CASE && rs.kind == SEG_CASE && ls.value != rs.value);
+            match disjoint {
+                true -> false,
+                false -> paths_overlap_step(segments, lstart, llen, rstart, rlen, offset + 1u64)
+            }
+        }
+    }
+}
+
+public machine backings_overlap(
+    left: BackingPlace,
+    right: BackingPlace,
+    segments: @[PathSeg]
+) -> bool
+    terminates?
+{
+    match left.root == right.root {
+        false -> false,
+        true ->
+            match left.path_start <= segments.length && right.path_start <= segments.length {
+                false -> true,
+                true ->
+                    match left.path_len <= segments.length - left.path_start && right.path_len <= segments.length - right.path_start {
+                        false -> true,
+                        true -> paths_overlap_step(segments, left.path_start, left.path_len, right.path_start, right.path_len, 0u64)
+                    }
+            }
+    }
+}
+
+// `outer` definitely contains `inner` iff same root, `outer` has no runtime index
+// segment in its prefix, `outer.path_len <= inner.path_len`, and all prefix segments match.
+machine definitely_contains_step(
+    segments: @[PathSeg],
+    ostart: u64,
+    olen: u64,
+    istart: u64,
+    offset: u64
+) -> bool
+    requires ostart <= segments.length
+    requires olen <= segments.length - ostart
+    requires istart <= segments.length
+    requires olen <= segments.length - istart
+    requires offset <= olen
+    terminates?
+{
+    match offset < olen {
+        false -> true,
+        true -> {
+            let os: PathSeg = segments[ostart + offset];
+            let iseg: PathSeg = segments[istart + offset];
+            match os.kind != SEG_RUNTIME_INDEX && seg_eq(os, iseg) {
+                true -> definitely_contains_step(segments, ostart, olen, istart, offset + 1u64),
+                false -> false
+            }
+        }
+    }
+}
+
+public machine backing_definitely_contains(
+    outer: BackingPlace,
+    inner: BackingPlace,
+    segments: @[PathSeg]
+) -> bool
+    terminates?
+{
+    match outer.root == inner.root && outer.path_len <= inner.path_len {
+        false -> false,
+        true ->
+            match outer.path_start <= segments.length && inner.path_start <= segments.length {
+                false -> false,
+                true ->
+                    match outer.path_len <= segments.length - outer.path_start && outer.path_len <= segments.length - inner.path_start {
+                        false -> false,
+                        true -> definitely_contains_step(segments, outer.path_start, outer.path_len, inner.path_start, 0u64)
+                    }
+            }
+    }
+}
+
+// 1:1 port of `cleanup.rs::cleanup_write_ends`.
+public machine cleanup_write_ends(
+    asked: u64,
+    watched: BackingPlace,
+    written: BackingPlace,
+    segments: @[PathSeg]
+) -> bool
+    terminates?
+{
+    match asked == ASKED_CONTENTS {
+        true -> true,
+        false ->
+            match asked == ASKED_CASE {
+                true -> !backing_definitely_contains(watched, written, segments) || backing_definitely_contains(written, watched, segments),
+                false -> backing_definitely_contains(written, watched, segments)
+            }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// cleanup_untouched & cleanup_at_point (cleanup.rs)
+// ---------------------------------------------------------------------------
+
+machine cleanup_untouched_step(
+    writes: @[CleanupWriteRow],
+    write_count: u64,
+    idx: u64,
+    watched: BackingPlace,
+    edge: u64,
+    ordinal: u64,
+    segments: @[PathSeg]
+) -> bool
+    requires write_count <= writes.length
+    requires idx <= write_count
+    terminates?
+{
+    match idx < write_count {
+        false -> true,
+        true -> {
+            let w: CleanupWriteRow = writes[idx];
+            let prior: bool = w.edge == edge && w.action_ordinal < ordinal;
+            match prior && backings_overlap(watched, w.backing, segments) {
+                true -> false,
+                false -> cleanup_untouched_step(writes, write_count, idx + 1u64, watched, edge, ordinal, segments)
+            }
+        }
+    }
+}
+
+public machine cleanup_untouched(
+    writes: @[CleanupWriteRow],
+    write_count: u64,
+    watched: BackingPlace,
+    edge: u64,
+    ordinal: u64,
+    segments: @[PathSeg]
+) -> bool
+    requires write_count <= writes.length
+    terminates?
+{
+    cleanup_untouched_step(writes, write_count, 0u64, watched, edge, ordinal, segments)
+}
+
+machine cleanup_at_point_step(
+    writes: @[CleanupWriteRow],
+    write_count: u64,
+    idx: u64,
+    asked: u64,
+    watched: BackingPlace,
+    point: CleanupPoint,
+    segments: @[PathSeg],
+    changed: bool
+) -> u64
+    requires write_count <= writes.length
+    requires idx <= write_count
+    terminates?
+{
+    match idx < write_count {
+        false ->
+            match changed {
+                false -> REACHED_NONE,
+                true ->
+                    match asked == ASKED_WINDOW {
+                        true -> REACHED_CLOSED,
+                        false -> REACHED_UNKNOWN
+                    }
+            },
+        true -> {
+            let w: CleanupWriteRow = writes[idx];
+            let in_scope: bool = w.edge == point.edge && match point.kind == POINT_EDGE {
+                true -> true,
+                false ->
+                    match point.kind == POINT_AFTER_CLEANUP {
+                        true -> w.action_ordinal <= point.action_ordinal,
+                        false -> w.action_ordinal < point.action_ordinal
+                    }
+            };
+            match !in_scope {
+                true -> cleanup_at_point_step(writes, write_count, idx + 1u64, asked, watched, point, segments, changed),
+                false -> {
+                    let overlaps: bool = backings_overlap(watched, w.backing, segments);
+                    let skip: bool = !overlaps || (w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+                    match skip {
+                        true -> cleanup_at_point_step(writes, write_count, idx + 1u64, asked, watched, point, segments, changed),
+                        false -> {
+                            let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
+                            let unestablished: bool = w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends);
+                            match unestablished {
+                                true -> REACHED_UNESTABLISHED,
+                                false -> cleanup_at_point_step(writes, write_count, idx + 1u64, asked, watched, point, segments, changed || ends)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cleanup_at_point(
+    writes: @[CleanupWriteRow],
+    write_count: u64,
+    asked: u64,
+    watched: BackingPlace,
+    block_id: u64,
+    point: CleanupPoint,
+    segments: @[PathSeg]
+) -> u64
+    requires write_count <= writes.length
+    terminates?
+{
+    let is_cleanup_point: bool = point.kind == POINT_BEFORE_CLEANUP || point.kind == POINT_AFTER_CLEANUP || point.kind == POINT_EDGE;
+    match is_cleanup_point && point.block_id == block_id {
+        false -> REACHED_NONE,
+        true -> cleanup_at_point_step(writes, write_count, 0u64, asked, watched, point, segments, false)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// cleanup_arrival (cleanup.rs::cleanup_arrival)
+// ---------------------------------------------------------------------------
+
+machine edge_targets_block_idx(
+    edges: @[SuccessorEdgeRow],
+    edge_count: u64,
+    idx: u64,
+    edge_id: u64,
+    target_block: u64
+) -> u64
+    requires edge_count <= edges.length
+    requires idx <= edge_count
+    ensures result <= edge_count
+    terminates?
+{
+    match idx < edge_count {
+        false -> edge_count,
+        true -> {
+            let e: SuccessorEdgeRow = edges[idx];
+            match e.edge == edge_id && e.target_block == target_block {
+                true -> idx,
+                false -> edge_targets_block_idx(edges, edge_count, idx + 1u64, edge_id, target_block)
+            }
+        }
+    }
+}
+
+machine zero_bool_slice(
+    buf: @mutable [bool],
+    count: u64,
+    idx: u64
+) -> u64
+    requires count <= buf.length
+    requires idx <= count
+    terminates?
+{
+    match idx < count {
+        true -> {
+            buf[idx] = false;
+            zero_bool_slice(buf, count, idx + 1u64)
+        },
+        false -> idx
+    }
+}
+
+machine mark_matching_target_edges(
+    edges: @[SuccessorEdgeRow],
+    edge_count: u64,
+    idx: u64,
+    edge_id: u64,
+    target_block: u64,
+    restored: @mutable [bool]
+) -> u64
+    requires edge_count <= edges.length
+    requires edge_count <= restored.length
+    requires idx <= edge_count
+    terminates?
+{
+    match idx < edge_count {
+        false -> idx,
+        true -> {
+            let e: SuccessorEdgeRow = edges[idx];
+            let _w: u64 = match e.edge == edge_id && e.target_block == target_block {
+                true -> {
+                    restored[idx] = true;
+                    idx
+                },
+                false -> idx
+            };
+            mark_matching_target_edges(edges, edge_count, idx + 1u64, edge_id, target_block, restored)
+        }
+    }
+}
+
+machine all_target_edges_restored(
+    edges: @[SuccessorEdgeRow],
+    edge_count: u64,
+    idx: u64,
+    target_block: u64,
+    restored: @[bool],
+    saw_any: bool
+) -> bool
+    requires edge_count <= edges.length
+    requires edge_count <= restored.length
+    requires idx <= edge_count
+    terminates?
+{
+    match idx < edge_count {
+        false -> saw_any,
+        true -> {
+            let e: SuccessorEdgeRow = edges[idx];
+            match e.target_block == target_block {
+                false -> all_target_edges_restored(edges, edge_count, idx + 1u64, target_block, restored, saw_any),
+                true ->
+                    match restored[idx] {
+                        true -> all_target_edges_restored(edges, edge_count, idx + 1u64, target_block, restored, true),
+                        false -> false
+                    }
+            }
+        }
+    }
+}
+
+machine cleanup_arrival_step(
+    writes: @[CleanupWriteRow],
+    write_count: u64,
+    idx: u64,
+    asked: u64,
+    watched: BackingPlace,
+    edges: @[SuccessorEdgeRow],
+    edge_count: u64,
+    target_block: u64,
+    segments: @[PathSeg],
+    restored: @mutable [bool],
+    changed: bool
+) -> u64
+    requires write_count <= writes.length
+    requires idx <= write_count
+    requires edge_count <= edges.length
+    requires edge_count <= restored.length
+    terminates?
+{
+    match idx < write_count {
+        false ->
+            match asked == ASKED_WINDOW {
+                true ->
+                    match all_target_edges_restored(edges, edge_count, 0u64, target_block, restored, false) {
+                        true -> REACHED_CLOSED,
+                        false -> REACHED_NONE
+                    },
+                false ->
+                    match changed {
+                        true -> REACHED_UNKNOWN,
+                        false -> REACHED_NONE
+                    }
+            },
+        true -> {
+            let w: CleanupWriteRow = writes[idx];
+            let hit: u64 = edge_targets_block_idx(edges, edge_count, 0u64, w.edge, target_block);
+            match hit < edge_count {
+                false -> cleanup_arrival_step(writes, write_count, idx + 1u64, asked, watched, edges, edge_count, target_block, segments, restored, changed),
+                true -> {
+                    let overlaps: bool = backings_overlap(watched, w.backing, segments);
+                    let skip: bool = !overlaps || (w.content == CONTENT_VACATED && w.only_carrier_above_referent);
+                    match skip {
+                        true ->
+                            cleanup_arrival_step(writes, write_count, idx + 1u64, asked, watched, edges, edge_count, target_block, segments, restored, changed),
+                        false -> {
+                            let ends: bool = cleanup_write_ends(asked, watched, w.backing, segments);
+                            let unestablished: bool = w.content == CONTENT_VACATED && (asked != ASKED_CASE || ends);
+                            match unestablished {
+                                true -> REACHED_UNESTABLISHED,
+                                false -> {
+                                    let _m: u64 = match ends && asked == ASKED_WINDOW {
+                                        true -> mark_matching_target_edges(edges, edge_count, 0u64, w.edge, target_block, restored),
+                                        false -> 0u64
+                                    };
+                                    cleanup_arrival_step(
+                                        writes,
+                                        write_count,
+                                        idx + 1u64,
+                                        asked,
+                                        watched,
+                                        edges,
+                                        edge_count,
+                                        target_block,
+                                        segments,
+                                        restored,
+                                        changed || ends
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine cleanup_arrival(
+    writes: @[CleanupWriteRow],
+    write_count: u64,
+    asked: u64,
+    watched: BackingPlace,
+    edges: @[SuccessorEdgeRow],
+    edge_count: u64,
+    target_block: u64,
+    segments: @[PathSeg],
+    restored_scratch: @mutable [bool]
+) -> u64
+    requires write_count <= writes.length
+    requires edge_count <= edges.length
+    requires edge_count <= restored_scratch.length
+    terminates?
+{
+    match write_count == 0u64 {
+        true -> REACHED_NONE,
+        false -> {
+            let _z: u64 = zero_bool_slice(restored_scratch, edge_count, 0u64);
+            cleanup_arrival_step(writes, write_count, 0u64, asked, watched, edges, edge_count, target_block, segments, restored_scratch, false)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Owned cleanup catalog verification (owned_cleanup.rs::Catalog & materialize)
+// ---------------------------------------------------------------------------
+
+public data CleanupTypeDecl [copy] {
+    type_id: u64;
+    has_owned_cleanup: bool;
+    cleanup_machine_id: u64;
+}
+
+public data CleanupMachineDecl [copy] {
+    machine_id: u64;
+    erased_scalar_count: u64;
+    erased_proof_count: u64;
+    requires_clause_count: u64;
+}
+
+public data CleanupCatalogCheck [copy] {
+    error_code: u64;
+    requires_clause_count: u64;
+}
+
+// O(1) dense lookup into 1-based type and machine tables (matching `IdTable`).
+public machine validate_owned_cleanup_invocation(
+    types: @[CleanupTypeDecl],
+    type_count: u64,
+    machines: @[CleanupMachineDecl],
+    machine_count: u64,
+    structural_type_id: u64,
+    cleanup_machine_id: u64
+) -> CleanupCatalogCheck
+    requires type_count <= types.length
+    requires machine_count <= machines.length
+{
+    match structural_type_id > 0u64 && structural_type_id - 1u64 < type_count {
+        false -> CleanupCatalogCheck {
+                error_code: CAT_ERR_MISSING_TYPE,
+                requires_clause_count: 0u64
+            },
+        true -> {
+            let td: CleanupTypeDecl = types[structural_type_id - 1u64];
+            match td.type_id == structural_type_id {
+                false -> CleanupCatalogCheck {
+                        error_code: CAT_ERR_MISSING_TYPE,
+                        requires_clause_count: 0u64
+                    },
+                true ->
+                    match cleanup_machine_id > 0u64 && cleanup_machine_id - 1u64 < machine_count {
+                        false -> CleanupCatalogCheck {
+                                error_code: CAT_ERR_MISSING_MACHINE,
+                                requires_clause_count: 0u64
+                            },
+                        true -> {
+                            let md: CleanupMachineDecl = machines[cleanup_machine_id - 1u64];
+                            match md.machine_id == cleanup_machine_id {
+                                false -> CleanupCatalogCheck {
+                                        error_code: CAT_ERR_MISSING_MACHINE,
+                                        requires_clause_count: 0u64
+                                    },
+                                true ->
+                                    match td.has_owned_cleanup && td.cleanup_machine_id == cleanup_machine_id {
+                                        false -> CleanupCatalogCheck {
+                                                error_code: CAT_ERR_MISMATCHED_CLEANUP_TARGET,
+                                                requires_clause_count: 0u64
+                                            },
+                                        true ->
+                                            match md.erased_scalar_count == 0u64 && md.erased_proof_count == 0u64 {
+                                                false -> CleanupCatalogCheck {
+                                                        error_code: CAT_ERR_ERASED_PARAMS,
+                                                        requires_clause_count: 0u64
+                                                    },
+                                                true -> CleanupCatalogCheck {
+                                                        error_code: CAT_OK,
+                                                        requires_clause_count: md.requires_clause_count
+                                                    }
+                                            }
+                                    }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+}

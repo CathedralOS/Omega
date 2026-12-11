@@ -1,0 +1,240 @@
+// Tests for Stage 06 storage lifecycle cleanup epochs, arrival restoration,
+// owned-cleanup catalog validation, and touch/effect classification.
+
+use cleanup.omg as cln;
+use effects.omg as eff;
+
+public trait StorageLifecycleTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_cleanup_write_ends_and_at_point_respect_case_tags_windows_and_vacancies()
+    satisfies StorageLifecycleTests::run
+    crashes? Trap
+    terminates?
+{
+    // segments[0..1] = [Field(0)], segments[1..2] = [Field(1)]
+    let segs: [|cln|::PathSeg; 2] = [
+        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
+        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
+    ];
+    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 10u64, path_start: 0u64, path_len: 0u64 };
+    let field0: |cln|::BackingPlace = |cln|::BackingPlace { root: 10u64, path_start: 0u64, path_len: 1u64 };
+    let field1: |cln|::BackingPlace = |cln|::BackingPlace { root: 10u64, path_start: 1u64, path_len: 1u64 };
+
+    // A write strictly below `root_place` (`field0`) does NOT end a `Case` query on `root_place`,
+    // and does NOT close a `Window` on `root_place`, but DOES end a `Contents` query.
+    assert_true(|cln|::cleanup_write_ends(|cln|::ASKED_CONTENTS, root_place, field0, @segs[..]));
+    assert_true(!|cln|::cleanup_write_ends(|cln|::ASKED_CASE, root_place, field0, @segs[..]));
+    assert_true(!|cln|::cleanup_write_ends(|cln|::ASKED_WINDOW, root_place, field0, @segs[..]));
+    // Writing `root_place` closes a `Window` on `field0` (definite coverage!).
+    assert_true(|cln|::cleanup_write_ends(|cln|::ASKED_WINDOW, field0, root_place, @segs[..]));
+
+    let writes: [|cln|::CleanupWriteRow; 2] = [
+        |cln|::CleanupWriteRow {
+            edge: 5u64,
+            action_ordinal: 0u64,
+            backing: field0,
+            content: |cln|::CONTENT_VACATED,
+            only_carrier_above_referent: false
+        },
+        |cln|::CleanupWriteRow {
+            edge: 5u64,
+            action_ordinal: 1u64,
+            backing: root_place,
+            content: |cln|::CONTENT_ESTABLISHED,
+            only_carrier_above_referent: false
+        }
+    ];
+
+    // BeforeCleanup(edge=5, ordinal=1) sees ordinal 0 (vacated field0):
+    // - Case query on root_place ignores payload vacancy (ends == false -> REACHED_NONE).
+    // - Contents query on field0 sees REACHED_UNESTABLISHED.
+    // - Contents query on disjoint field1 sees REACHED_NONE.
+    let pt_before1: |cln|::CleanupPoint = |cln|::CleanupPoint {
+        kind: |cln|::POINT_BEFORE_CLEANUP,
+        block_id: 2u64,
+        edge: 5u64,
+        action_ordinal: 1u64
+    };
+    assert_true(|cln|::cleanup_at_point(@writes[..], 2u64, |cln|::ASKED_CASE, root_place, 2u64, pt_before1, @segs[..]) == |cln|::REACHED_NONE);
+    assert_true(|cln|::cleanup_at_point(@writes[..], 2u64, |cln|::ASKED_CONTENTS, field0, 2u64, pt_before1, @segs[..]) == |cln|::REACHED_UNESTABLISHED);
+    assert_true(|cln|::cleanup_at_point(@writes[..], 2u64, |cln|::ASKED_CONTENTS, field1, 2u64, pt_before1, @segs[..]) == |cln|::REACHED_NONE);
+
+    // AfterCleanup(edge=5, ordinal=1) sees ordinal 1 establishing root_place -> Window on field1 is CLOSED.
+    let pt_after1: |cln|::CleanupPoint = |cln|::CleanupPoint {
+        kind: |cln|::POINT_AFTER_CLEANUP,
+        block_id: 2u64,
+        edge: 5u64,
+        action_ordinal: 1u64
+    };
+    assert_true(|cln|::cleanup_at_point(@writes[..], 2u64, |cln|::ASKED_WINDOW, field1, 2u64, pt_after1, @segs[..]) == |cln|::REACHED_CLOSED);
+}
+
+public machine test_cleanup_arrival_requires_all_edges_for_window_closure_and_retires_contents_on_any()
+    satisfies StorageLifecycleTests::run
+    crashes? Trap
+    terminates?
+{
+    let segs: [|cln|::PathSeg; 1] = [|cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 }];
+    let root_place: |cln|::BackingPlace = |cln|::BackingPlace { root: 7u64, path_start: 0u64, path_len: 0u64 };
+    let edges: [|cln|::SuccessorEdgeRow; 3] = [
+        |cln|::SuccessorEdgeRow { edge: 10u64, target_block: 99u64 },
+        |cln|::SuccessorEdgeRow { edge: 11u64, target_block: 99u64 },
+        |cln|::SuccessorEdgeRow { edge: 12u64, target_block: 50u64 }
+    ];
+    let one_edge_writes: [|cln|::CleanupWriteRow; 1] = [|cln|::CleanupWriteRow { edge: 10u64, action_ordinal: 0u64, backing: root_place, content: |cln|::CONTENT_ESTABLISHED, only_carrier_above_referent: false }];
+    let both_edge_writes: [|cln|::CleanupWriteRow; 2] = [
+        one_edge_writes[0u64],
+        |cln|::CleanupWriteRow {
+            edge: 11u64,
+            action_ordinal: 0u64,
+            backing: root_place,
+            content: |cln|::CONTENT_ESTABLISHED,
+            only_carrier_above_referent: false
+        }
+    ];
+    mutable scratch: [bool; 4];
+
+    // Only edge 10 restores root_place: Window stays open (REACHED_NONE), Contents becomes REACHED_UNKNOWN.
+    assert_true(|cln|::cleanup_arrival(@one_edge_writes[..], 1u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_NONE);
+    assert_true(|cln|::cleanup_arrival(@one_edge_writes[..], 1u64, |cln|::ASKED_CONTENTS, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_UNKNOWN);
+
+    // Both incoming edges (10 and 11) restore root_place: Window is CLOSED!
+    assert_true(|cln|::cleanup_arrival(@both_edge_writes[..], 2u64, |cln|::ASKED_WINDOW, root_place, @edges[..], 3u64, 99u64, @segs[..], @mutable scratch[..]) == |cln|::REACHED_CLOSED);
+}
+
+public machine test_cleanup_untouched_and_catalog_validate_predecessor_writes_and_erased_formals()
+    satisfies StorageLifecycleTests::run
+    crashes? Trap
+    terminates?
+{
+    let segs: [|cln|::PathSeg; 2] = [
+        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
+        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
+    ];
+    let f0: |cln|::BackingPlace = |cln|::BackingPlace { root: 3u64, path_start: 0u64, path_len: 1u64 };
+    let f1: |cln|::BackingPlace = |cln|::BackingPlace { root: 3u64, path_start: 1u64, path_len: 1u64 };
+    let writes: [|cln|::CleanupWriteRow; 1] = [|cln|::CleanupWriteRow { edge: 4u64, action_ordinal: 0u64, backing: f0, content: |cln|::CONTENT_ESTABLISHED, only_carrier_above_referent: false }];
+    // At ordinal 1: f0 was touched by ordinal 0, f1 is untouched; at ordinal 0, f0 is untouched.
+    assert_true(!|cln|::cleanup_untouched(@writes[..], 1u64, f0, 4u64, 1u64, @segs[..]));
+    assert_true(|cln|::cleanup_untouched(@writes[..], 1u64, f1, 4u64, 1u64, @segs[..]));
+    assert_true(|cln|::cleanup_untouched(@writes[..], 1u64, f0, 4u64, 0u64, @segs[..]));
+
+    // Catalog checks.
+    let types: [|cln|::CleanupTypeDecl; 2] = [
+        |cln|::CleanupTypeDecl {
+            type_id: 1u64,
+            has_owned_cleanup: true,
+            cleanup_machine_id: 1u64
+        },
+        |cln|::CleanupTypeDecl {
+            type_id: 2u64,
+            has_owned_cleanup: true,
+            cleanup_machine_id: 2u64
+        }
+    ];
+    let machines: [|cln|::CleanupMachineDecl; 2] = [
+        |cln|::CleanupMachineDecl {
+            machine_id: 1u64,
+            erased_scalar_count: 0u64,
+            erased_proof_count: 0u64,
+            requires_clause_count: 2u64
+        },
+        |cln|::CleanupMachineDecl {
+            machine_id: 2u64,
+            erased_scalar_count: 1u64,
+            erased_proof_count: 0u64,
+            requires_clause_count: 0u64
+        }
+    ];
+    let ok: |cln|::CleanupCatalogCheck = |cln|::validate_owned_cleanup_invocation(@types[..], 2u64, @machines[..], 2u64, 1u64, 1u64);
+    assert_true(ok.error_code == |cln|::CAT_OK && ok.requires_clause_count == 2u64);
+    let erased: |cln|::CleanupCatalogCheck = |cln|::validate_owned_cleanup_invocation(@types[..], 2u64, @machines[..], 2u64, 2u64, 2u64);
+    assert_true(erased.error_code == |cln|::CAT_ERR_ERASED_PARAMS);
+    let wrong_target: |cln|::CleanupCatalogCheck = |cln|::validate_owned_cleanup_invocation(@types[..], 2u64, @machines[..], 2u64, 1u64, 2u64);
+    assert_true(wrong_target.error_code == |cln|::CAT_ERR_MISMATCHED_CLEANUP_TARGET);
+}
+
+public machine test_operation_touch_and_storage_effect_classification_matches_rust()
+    satisfies StorageLifecycleTests::run
+    crashes? Trap
+    terminates?
+{
+    let op_inv: [bool; 4] = [false, true, false, false];
+    let leaf_touch: |eff|::OperationTouchDecision = |eff|::classify_operation_touch(
+        |eff|::OperationTouchInput {
+            operation_id: 1u64,
+            used_count: 1u64,
+            named_has_case_segment: false,
+            is_read_leaf: true,
+            has_read_premises: true,
+            is_case_membership: false
+        },
+        @op_inv[..]
+    );
+    assert_true(leaf_touch.emit_touch && leaf_touch.judged && leaf_touch.releases && leaf_touch.how == |eff|::TOUCH_LEAF && leaf_touch.relies_on_leaf);
+
+    let idle_touch: |eff|::OperationTouchDecision = |eff|::classify_operation_touch(
+        |eff|::OperationTouchInput {
+            operation_id: 2u64,
+            used_count: 0u64,
+            named_has_case_segment: false,
+            is_read_leaf: false,
+            has_read_premises: false,
+            is_case_membership: false
+        },
+        @op_inv[..]
+    );
+    assert_true(!idle_touch.emit_touch);
+
+    let ret_touch: |eff|::OperationTouchDecision = |eff|::classify_cleanup_action_touch(|eff|::CleanupActionTouchInput {
+        is_invoke_owned: false,
+        has_mutable_omission_constructions: true
+    });
+    assert_true(ret_touch.emit_touch && !ret_touch.judged && ret_touch.how == |eff|::TOUCH_RETIREMENT);
+
+    // Call write-only covering check.
+    let segs: [|cln|::PathSeg; 2] = [
+        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 0u64 },
+        |cln|::PathSeg { kind: |cln|::SEG_FIELD, value: 1u64 }
+    ];
+    let root_p: |cln|::BackingPlace = |cln|::BackingPlace { root: 9u64, path_start: 0u64, path_len: 0u64 };
+    let f0_p: |cln|::BackingPlace = |cln|::BackingPlace { root: 9u64, path_start: 0u64, path_len: 1u64 };
+    let lenders_wo: [|eff|::CallLenderArg; 1] = [|eff|::CallLenderArg { access: |eff|::ACCESS_WRITE_ONLY_BORROW, place: root_p }];
+    let lenders_mixed: [|eff|::CallLenderArg; 2] = [
+        |eff|::CallLenderArg { access: |eff|::ACCESS_WRITE_ONLY_BORROW, place: root_p },
+        |eff|::CallLenderArg { access: |eff|::ACCESS_MUTABLE_BORROW, place: f0_p }
+    ];
+    let call_entry: |eff|::WriteLogEntry = |eff|::WriteLogEntry {
+        operation_id: 1u64,
+        destination: f0_p,
+        mutation_kind: |eff|::MUT_CALL_CHANGE
+    };
+    assert_true(|eff|::classify_write_log_effect(call_entry, true, @lenders_wo[..], 1u64, @segs[..]) == |eff|::EFFECT_CALL_WRITE_ONLY);
+    assert_true(|eff|::classify_write_log_effect(call_entry, true, @lenders_mixed[..], 2u64, @segs[..]) == |eff|::EFFECT_CALL_MUTABLE);
+
+    let retained_entry: |eff|::WriteLogEntry = |eff|::WriteLogEntry {
+        operation_id: 1u64,
+        destination: f0_p,
+        mutation_kind: |eff|::MUT_RETAINED_MUTABLE_LOAN
+    };
+    assert_true(|eff|::classify_write_log_effect(retained_entry, true, @lenders_wo[..], 1u64, @segs[..]) == |eff|::EFFECT_NONE);
+}
