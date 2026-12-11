@@ -65,10 +65,10 @@ impl ExpressionTable {
                 self.remap_static_argument_symbols(argument, symbols);
             }
             if application.member.is_valid() {
-                let mut member = self
-                    .static_member(application.member)
-                    .expect("qualified static member belongs to its receiving expression table")
-                    .clone();
+                let mut member =
+                    std::mem::take(self.static_member_mut(application.member).expect(
+                        "qualified static member belongs to its receiving expression table",
+                    ));
                 self.remap_static_argument_symbols(&mut member, symbols);
                 *self
                     .static_member_mut(application.member)
@@ -85,8 +85,22 @@ impl ExpressionTable {
         arguments: arena::HandleSpan<StaticMachineArgument>,
         symbols: crate::source_state::SymbolRebinding<'_>,
     ) {
+        if arguments.is_empty() {
+            return;
+        }
         for handle in arguments.handles() {
-            let mut argument = std::mem::take(self.static_machine_arguments.get_mut(handle));
+            let slot = self.static_machine_arguments.get_mut(handle);
+            if slot.application.is_none() {
+                slot.symbol = remapped(slot.symbol, symbols);
+                if let Some(binding) = &mut slot.requirement_binding {
+                    binding.trait_symbol = remapped(binding.trait_symbol, symbols);
+                    binding.declaring_trait_symbol =
+                        remapped(binding.declaring_trait_symbol, symbols);
+                    binding.requirement_symbol = remapped(binding.requirement_symbol, symbols);
+                }
+                continue;
+            }
+            let mut argument = std::mem::take(slot);
             self.remap_static_argument_symbols(&mut argument, symbols);
             *self.static_machine_arguments.get_mut(handle) = argument;
         }
@@ -101,8 +115,12 @@ impl ExpressionTable {
         let application = self.static_machine_application(handle);
         let arguments = application.arguments;
         let selected = application.selected_machine_arguments;
-        self.remap_static_arguments(arguments, symbols.authored());
-        self.remap_static_arguments(selected, symbols.execution());
+        if !arguments.is_empty() {
+            self.remap_static_arguments(arguments, symbols.authored());
+        }
+        if !selected.is_empty() {
+            self.remap_static_arguments(selected, symbols.execution());
+        }
     }
 
     pub fn remap_static_binding_symbols<'scope>(

@@ -1,0 +1,136 @@
+// Requirement-based tests for `source/subsystems/compiler/source-to-psi/representations/typed-trees/static_members_and_calls/`.
+
+use static_members_and_calls.omg as smc;
+
+public trait StaticMembersAndCallsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    cond: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_call_shapes_and_binary_ops()
+    satisfies StaticMembersAndCallsTests::run
+    crashes? Trap
+    terminates?
+{
+    let ordinary: |smc|::CallShapeFlags = |smc|::CallShapeFlags {
+        has_receiver: false,
+        has_static_machine_param: false,
+        has_runtime_call: false,
+        has_static_req_dispatch: false,
+        has_quotient_op: false,
+        has_private_layout_op: false,
+        has_interrupt_op: false,
+        has_layout_query: false,
+        has_native_code_layout: false,
+        machine_arg_count: 0u32,
+        evidence_arg_count: 0u32
+    };
+    let with_ev: |smc|::CallShapeFlags = |smc|::CallShapeFlags {
+        has_receiver: false,
+        has_static_machine_param: false,
+        has_runtime_call: false,
+        has_static_req_dispatch: false,
+        has_quotient_op: false,
+        has_private_layout_op: false,
+        has_interrupt_op: false,
+        has_layout_query: false,
+        has_native_code_layout: false,
+        machine_arg_count: 0u32,
+        evidence_arg_count: 1u32
+    };
+
+    let shape_ok: bool = |smc|::is_ordinary_positional_call(ordinary) && |smc|::selects_only_nominal_route(with_ev) && !|smc|::carries_only_positional_arguments(with_ev)
+        && !|smc|::is_ordinary_positional_call(with_ev);
+
+    let ops_ok: bool = |smc|::binary_op_is_arithmetic(|smc|::OP_ADD) && !|smc|::binary_op_is_arithmetic(|smc|::OP_EQUAL) && |smc|::binary_op_is_comparison(|smc|::OP_LESS)
+        && !|smc|::binary_op_is_comparison(|smc|::OP_AND) && |smc|::binary_op_mirrored(|smc|::OP_LESS) == |smc|::OP_GREATER && |smc|::binary_op_mirrored(|smc|::OP_GREATER_OR_EQUAL) == |smc|::OP_LESS_OR_EQUAL
+        && |smc|::binary_op_complement(|smc|::OP_LESS) == |smc|::OP_GREATER_OR_EQUAL && |smc|::binary_op_complement(|smc|::OP_EQUAL) == |smc|::OP_NOT_EQUAL
+        && |smc|::binary_op_complement(|smc|::OP_ADD) == |smc|::OP_NONE;
+
+    require_true(shape_ok && ops_ok);
+}
+
+machine test_static_remap_lifetimes_and_receivers()
+    satisfies StaticMembersAndCallsTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable args: [|smc|::StaticArgumentRow; 2] = [
+        |smc|::StaticArgumentRow {
+            symbol: 10u32,
+            has_requirement_binding: false,
+            trait_symbol: 0u32,
+            declaring_trait_symbol: 0u32,
+            requirement_symbol: 0u32
+        },
+        |smc|::StaticArgumentRow {
+            symbol: 20u32,
+            has_requirement_binding: true,
+            trait_symbol: 30u32,
+            declaring_trait_symbol: 40u32,
+            requirement_symbol: 50u32
+        }
+    ];
+    let rebind: [|smc|::SymbolRemapPair; 3] = [
+        |smc|::SymbolRemapPair { from_symbol: 10u32, to_symbol: 110u32 },
+        |smc|::SymbolRemapPair { from_symbol: 30u32, to_symbol: 130u32 },
+        |smc|::SymbolRemapPair { from_symbol: 50u32, to_symbol: 150u32 }
+    ];
+    |smc|::remap_static_arguments_in_place(@mutable args[..], @rebind[..]);
+    let s0: u32 = args[0].symbol;
+    let s1: u32 = args[1].symbol;
+    let t1: u32 = args[1].trait_symbol;
+    let d1: u32 = args[1].declaring_trait_symbol;
+    let r1: u32 = args[1].requirement_symbol;
+
+    // Lifetime telescope projection: valid + duplicate formal refusal + unknown argument refusal.
+    let orig: [u32; 2] = [1u32, 2u32];
+    let recv: [u32; 2] = [11u32, 12u32];
+    let scope: [u32; 2] = [201u32, 202u32];
+    let ok_binds: [|smc|::LifetimeBindingPair; 2] = [
+        |smc|::LifetimeBindingPair { parameter_id: 2u32, argument_id: 202u32 },
+        |smc|::LifetimeBindingPair { parameter_id: 1u32, argument_id: 201u32 }
+    ];
+    mutable proj_out: [|smc|::LifetimeBindingPair; 2] = [
+        |smc|::LifetimeBindingPair { parameter_id: 0u32, argument_id: 0u32 },
+        |smc|::LifetimeBindingPair { parameter_id: 0u32, argument_id: 0u32 }
+    ];
+    let p_ok: |smc|::ProjectLifetimesResult = |smc|::project_lifetime_bindings(@ok_binds[..], @orig[..], @recv[..], @scope[..], @mutable proj_out[..]);
+    let p0_param: u32 = proj_out[0].parameter_id;
+    let p1_param: u32 = proj_out[1].parameter_id;
+
+    let dup_binds: [|smc|::LifetimeBindingPair; 2] = [
+        |smc|::LifetimeBindingPair { parameter_id: 1u32, argument_id: 201u32 },
+        |smc|::LifetimeBindingPair { parameter_id: 1u32, argument_id: 202u32 }
+    ];
+    let p_dup: |smc|::ProjectLifetimesResult = |smc|::project_lifetime_bindings(@dup_binds[..], @orig[..], @recv[..], @scope[..], @mutable proj_out[..]);
+
+    let bad_arg: [|smc|::LifetimeBindingPair; 1] = [|smc|::LifetimeBindingPair { parameter_id: 1u32, argument_id: 999u32 }];
+    let p_bad: |smc|::ProjectLifetimesResult = |smc|::project_lifetime_bindings(@bad_arg[..], @orig[..], @recv[..], @scope[..], @mutable proj_out[..]);
+
+    // Receiver classification.
+    let recv_none: bool = |smc|::call_has_no_runtime_receiver(7u32, 7u32, false, false, 0u32, |smc|::SYM_OTHER, 0u32);
+    let recv_conf: bool = |smc|::call_has_no_runtime_receiver(7u32, 7u32, true, true, 55u32, |smc|::SYM_CONFORMANCE, 0u32);
+    let recv_data: bool = |smc|::call_has_no_runtime_receiver(7u32, 7u32, true, true, 88u32, |smc|::SYM_DATA, 88u32);
+    let recv_val: bool = !|smc|::call_has_no_runtime_receiver(7u32, 7u32, true, true, 89u32, |smc|::SYM_OTHER, 88u32);
+
+    require_true(s0 == 110u32 && s1 == 20u32 && t1 == 130u32 && d1 == 40u32 && r1 == 150u32 && p_ok.status == |smc|::PROJ_OK && p_ok.count == 2u64
+        && p0_param == 12u32 && p1_param == 11u32 && p_dup.status == |smc|::PROJ_ERR_DUPLICATE_FORMAL && p_bad.status == |smc|::PROJ_ERR_UNKNOWN_ARGUMENT
+        && recv_none && recv_conf && recv_data && recv_val);
+}

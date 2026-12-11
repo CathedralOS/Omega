@@ -1,0 +1,368 @@
+// 1:1 port of core invariants from:
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/values/expression/shape.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/values/expression/matching.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/expressions/values/expression/static_members.rs`
+// - `source-rust/subsystems/compiler/source-to-psi/representations/typed-trees/callables/calls_and_control_flow/calls.rs`
+//
+// Covers positional call shape predicates, binary operator algebra (arithmetic, comparison,
+// mirror, complement), in-place static argument symbol/requirement remapping, static region
+// telescope projection with duplicate/scope validation, and namespace-vs-runtime receiver rules.
+// Binary operator tags matching `BinaryOperator`.
+public const OP_ADD: u8 = 0u8;
+public const OP_AND: u8 = 1u8;
+public const OP_BITWISE_AND: u8 = 2u8;
+public const OP_BITWISE_OR: u8 = 3u8;
+public const OP_BITWISE_XOR: u8 = 4u8;
+public const OP_DIVIDE: u8 = 5u8;
+public const OP_EQUAL: u8 = 6u8;
+public const OP_GREATER: u8 = 7u8;
+public const OP_GREATER_OR_EQUAL: u8 = 8u8;
+public const OP_LESS: u8 = 9u8;
+public const OP_LESS_OR_EQUAL: u8 = 10u8;
+public const OP_MODULO: u8 = 11u8;
+public const OP_MULTIPLY: u8 = 12u8;
+public const OP_NOT_EQUAL: u8 = 13u8;
+public const OP_OR: u8 = 14u8;
+public const OP_SHIFT_LEFT: u8 = 15u8;
+public const OP_SHIFT_RIGHT: u8 = 16u8;
+public const OP_SUBTRACT: u8 = 17u8;
+public const OP_CASE_MEMBERSHIP: u8 = 18u8;
+public const OP_NONE: u8 = 255u8;
+
+// Symbol kinds for receiver classification.
+public const SYM_OTHER: u8 = 0u8;
+public const SYM_CONFORMANCE: u8 = 1u8;
+public const SYM_CONFORMANCE_PARAM: u8 = 2u8;
+public const SYM_DATA: u8 = 3u8;
+
+// Status codes for lifetime projection.
+public const PROJ_OK: u8 = 0u8;
+public const PROJ_ERR_TELESCOPE_MISMATCH: u8 = 1u8;
+public const PROJ_ERR_UNKNOWN_FORMAL: u8 = 2u8;
+public const PROJ_ERR_DUPLICATE_FORMAL: u8 = 3u8;
+public const PROJ_ERR_UNKNOWN_ARGUMENT: u8 = 4u8;
+public const PROJ_ERR_OUTPUT_TOO_SMALL: u8 = 5u8;
+
+public const INVALID_SYMBOL: u32 = 0u32;
+
+public data CallShapeFlags [copy] {
+    has_receiver: bool;
+    has_static_machine_param: bool;
+    has_runtime_call: bool;
+    has_static_req_dispatch: bool;
+    has_quotient_op: bool;
+    has_private_layout_op: bool;
+    has_interrupt_op: bool;
+    has_layout_query: bool;
+    has_native_code_layout: bool;
+    machine_arg_count: u32;
+    evidence_arg_count: u32;
+}
+
+public data StaticArgumentRow [copy] {
+    symbol: u32;
+    has_requirement_binding: bool;
+    trait_symbol: u32;
+    declaring_trait_symbol: u32;
+    requirement_symbol: u32;
+}
+
+public data SymbolRemapPair [copy] {
+    from_symbol: u32;
+    to_symbol: u32;
+}
+
+public data LifetimeBindingPair [copy] {
+    parameter_id: u32;
+    argument_id: u32;
+}
+
+public data ProjectLifetimesResult [copy] {
+    status: u8;
+    count: u64;
+}
+
+// 1:1 port of `TableCallExpression::selects_only_nominal_route`.
+public machine selects_only_nominal_route(
+    shape: CallShapeFlags
+) -> bool
+    reaches none
+{
+    !shape.has_runtime_call && !shape.has_static_req_dispatch && !shape.has_quotient_op && !shape.has_private_layout_op && !shape.has_interrupt_op
+        && !shape.has_layout_query && !shape.has_native_code_layout
+}
+
+// 1:1 port of `TableCallExpression::carries_only_positional_arguments`.
+public machine carries_only_positional_arguments(
+    shape: CallShapeFlags
+) -> bool
+    reaches none
+{
+    shape.machine_arg_count == 0u32 && shape.evidence_arg_count == 0u32
+}
+
+// 1:1 port of `TableCallExpression::is_ordinary_positional_call`.
+public machine is_ordinary_positional_call(
+    shape: CallShapeFlags
+) -> bool
+    reaches none
+{
+    !shape.has_receiver && !shape.has_static_machine_param && selects_only_nominal_route(shape) && carries_only_positional_arguments(shape)
+}
+
+// 1:1 port of `BinaryOperator::is_arithmetic`.
+public machine binary_op_is_arithmetic(
+    op: u8
+) -> bool
+    reaches none
+{
+    op == OP_ADD || op == OP_SUBTRACT || op == OP_MULTIPLY || op == OP_DIVIDE || op == OP_MODULO || op == OP_SHIFT_LEFT || op == OP_SHIFT_RIGHT
+        || op == OP_BITWISE_AND || op == OP_BITWISE_OR || op == OP_BITWISE_XOR
+}
+
+// 1:1 port of `BinaryOperator::is_comparison`.
+public machine binary_op_is_comparison(
+    op: u8
+) -> bool
+    reaches none
+{
+    op == OP_EQUAL || op == OP_NOT_EQUAL || op == OP_LESS || op == OP_LESS_OR_EQUAL || op == OP_GREATER || op == OP_GREATER_OR_EQUAL
+}
+
+// 1:1 port of `BinaryOperator::mirrored`.
+public machine binary_op_mirrored(
+    op: u8
+) -> u8
+    reaches none
+{
+    match op {
+        9u8 -> OP_GREATER,
+        10u8 -> OP_GREATER_OR_EQUAL,
+        7u8 -> OP_LESS,
+        8u8 -> OP_LESS_OR_EQUAL,
+        _ -> op
+    }
+}
+
+// 1:1 port of `BinaryOperator::complement` (returns `OP_NONE` for non-comparisons).
+public machine binary_op_complement(
+    op: u8
+) -> u8
+    reaches none
+{
+    match op {
+        6u8 -> OP_NOT_EQUAL,
+        13u8 -> OP_EQUAL,
+        9u8 -> OP_GREATER_OR_EQUAL,
+        10u8 -> OP_GREATER,
+        7u8 -> OP_LESS_OR_EQUAL,
+        8u8 -> OP_LESS,
+        _ -> OP_NONE
+    }
+}
+
+// 1:1 port of in-place `ExpressionTable::remap_static_argument_symbols` for application-free
+// rows: remaps `symbol` and `requirement_binding` triples directly without cloning.
+public machine remap_static_arguments_in_place(
+    args: @mutable [StaticArgumentRow],
+    rebinding: @[SymbolRemapPair]
+)
+    reaches none
+{
+    walk(args, rebinding, 0u64)
+
+    machine lookup(
+        pairs: @[SymbolRemapPair],
+        sym: u32,
+        idx: u64
+    ) -> u32
+        requires idx <= pairs.length
+        reaches none
+        terminates by pairs.length - idx
+    {
+        match idx < pairs.length {
+            false -> sym,
+            true ->
+                match pairs[idx].from_symbol == sym {
+                    true -> pairs[idx].to_symbol,
+                    false -> lookup(pairs, sym, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        rows: @mutable [StaticArgumentRow],
+        pairs: @[SymbolRemapPair],
+        idx: u64
+    )
+        requires idx <= rows.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> {
+            },
+            true -> {
+                let cur: StaticArgumentRow = rows[idx];
+                let new_sym: u32 = lookup(pairs, cur.symbol, 0u64);
+                match cur.has_requirement_binding {
+                    false -> {
+                        rows[idx] = StaticArgumentRow {
+                            symbol: new_sym,
+                            has_requirement_binding: false,
+                            trait_symbol: cur.trait_symbol,
+                            declaring_trait_symbol: cur.declaring_trait_symbol,
+                            requirement_symbol: cur.requirement_symbol
+                        };
+                        walk(rows, pairs, idx + 1u64)
+                    },
+                    true -> {
+                        rows[idx] = StaticArgumentRow {
+                            symbol: new_sym,
+                            has_requirement_binding: true,
+                            trait_symbol: lookup(pairs, cur.trait_symbol, 0u64),
+                            declaring_trait_symbol: lookup(pairs, cur.declaring_trait_symbol, 0u64),
+                            requirement_symbol: lookup(pairs, cur.requirement_symbol, 0u64)
+                        };
+                        walk(rows, pairs, idx + 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::static_application_lifetimes_for_declaration`:
+// validates every bound formal belongs uniquely to `original_params`, every argument exists
+// in `supplying_scope_params`, and projects formals by exact ordinal onto `receiving_params`.
+public machine project_lifetime_bindings(
+    bindings: @[LifetimeBindingPair],
+    original_params: @[u32],
+    receiving_params: @[u32],
+    supplying_scope_params: @[u32],
+    out: @mutable [LifetimeBindingPair]
+) -> ProjectLifetimesResult
+    reaches none
+{
+    match bindings.length == 0u64 {
+        true -> ProjectLifetimesResult { status: PROJ_OK, count: 0u64 },
+        false ->
+            match original_params.length != receiving_params.length {
+                true -> ProjectLifetimesResult { status: PROJ_ERR_TELESCOPE_MISMATCH, count: 0u64 },
+                false ->
+                    match bindings.length <= out.length {
+                        false -> ProjectLifetimesResult { status: PROJ_ERR_OUTPUT_TOO_SMALL, count: 0u64 },
+                        true -> walk(bindings, original_params, receiving_params, supplying_scope_params, out, 0u64)
+                    }
+            }
+    }
+
+    machine find_param_ordinal(
+        params: @[u32],
+        needle: u32,
+        idx: u64
+    ) -> u64
+        requires idx <= params.length
+        reaches none
+        terminates by params.length - idx
+    {
+        match idx < params.length {
+            false -> params.length,
+            true ->
+                match params[idx] == needle {
+                    true -> idx,
+                    false -> find_param_ordinal(params, needle, idx + 1u64)
+                }
+        }
+    }
+
+    machine has_prior_formal(
+        rows: @[LifetimeBindingPair],
+        limit: u64,
+        formal: u32,
+        idx: u64
+    ) -> bool
+        requires idx <= limit, limit <= rows.length
+        reaches none
+        terminates by limit - idx
+    {
+        match idx < limit {
+            false -> false,
+            true ->
+                match rows[idx].parameter_id == formal {
+                    true -> true,
+                    false -> has_prior_formal(rows, limit, formal, idx + 1u64)
+                }
+        }
+    }
+
+    machine walk(
+        rows: @[LifetimeBindingPair],
+        orig: @[u32],
+        recv: @[u32],
+        scope: @[u32],
+        dst: @mutable [LifetimeBindingPair],
+        idx: u64
+    ) -> ProjectLifetimesResult
+        requires idx <= rows.length, rows.length <= dst.length, orig.length == recv.length
+        reaches none
+        terminates by rows.length - idx
+    {
+        match idx < rows.length {
+            false -> ProjectLifetimesResult { status: PROJ_OK, count: rows.length },
+            true -> {
+                let row: LifetimeBindingPair = rows[idx];
+                let ord: u64 = find_param_ordinal(orig, row.parameter_id, 0u64);
+                match ord < orig.length {
+                    false -> ProjectLifetimesResult { status: PROJ_ERR_UNKNOWN_FORMAL, count: 0u64 },
+                    true ->
+                        match has_prior_formal(rows, idx, row.parameter_id, 0u64) {
+                            true -> ProjectLifetimesResult { status: PROJ_ERR_DUPLICATE_FORMAL, count: 0u64 },
+                            false -> {
+                                let arg_ord: u64 = find_param_ordinal(scope, row.argument_id, 0u64);
+                                match arg_ord < scope.length {
+                                    false -> ProjectLifetimesResult { status: PROJ_ERR_UNKNOWN_ARGUMENT, count: 0u64 },
+                                    true -> {
+                                        dst[idx] = LifetimeBindingPair { parameter_id: recv[ord], argument_id: row.argument_id };
+                                        walk(rows, orig, recv, scope, dst, idx + 1u64)
+                                    }
+                                }
+                            }
+                        }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 port of `TypedTrees::call_has_no_runtime_receiver`:
+// distinguishes namespace qualifiers (absent receiver, conformance/conformance-parameter,
+// or owner's attached data symbol) from an actual runtime receiver argument.
+public machine call_has_no_runtime_receiver(
+    call_target_symbol: u32,
+    state_symbol: u32,
+    has_receiver: bool,
+    receiver_is_name_path: bool,
+    receiver_symbol: u32,
+    receiver_symbol_kind: u8,
+    owner_attached_data_symbol: u32
+) -> bool
+    reaches none
+{
+    match call_target_symbol != state_symbol {
+        true -> false,
+        false ->
+            match !has_receiver {
+                true -> true,
+                false ->
+                    match !receiver_is_name_path {
+                        true -> false,
+                        false ->
+                            match receiver_symbol != INVALID_SYMBOL && (receiver_symbol_kind == SYM_CONFORMANCE || receiver_symbol_kind == SYM_CONFORMANCE_PARAM) {
+                                true -> true,
+                                false -> owner_attached_data_symbol != INVALID_SYMBOL && receiver_symbol == owner_attached_data_symbol
+                            }
+                    }
+            }
+    }
+}

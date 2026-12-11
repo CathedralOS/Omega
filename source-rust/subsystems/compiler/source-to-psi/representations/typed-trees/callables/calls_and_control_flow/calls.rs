@@ -368,7 +368,11 @@ pub mod static_applications {
                     );
                 }
             }
-            let mut projected = Vec::new();
+            let mut projected = if same_declaration {
+                Vec::new()
+            } else {
+                Vec::with_capacity(bindings.len())
+            };
             for (ordinal, binding) in bindings.iter().enumerate() {
                 let parameter = lifetime_parameter_identity(
                     self,
@@ -429,32 +433,36 @@ impl crate::source_state::TypedTrees {
         ) {
             return true;
         }
-        if let Some(receiver) = self.expression_table.name_path_node(call.receiver)
+        let receiver_path = self.expression_table.name_path_node(call.receiver);
+        if let Some(receiver) = receiver_path
             && receiver.symbol.is_valid()
             && self.symbols.symbols().nodes().is_valid(receiver.symbol)
-            && matches!(
+        {
+            let receiver_info = self.symbols.get(receiver.symbol);
+            if matches!(
                 self.static_record_bound_requirement(
-                    self.symbols.get(receiver.symbol).parent,
+                    receiver_info.parent,
                     receiver.symbol,
                     call.target_symbol,
                 ),
                 Ok(Some(_))
-            )
-        {
-            return true;
+            ) {
+                return true;
+            }
+            if receiver_info.kind == symbols::SymbolKind::ConformanceParameter
+                && let Ok(Some(requirement)) = self.evidence_bound_requirement(
+                    receiver_info.parent,
+                    receiver.symbol,
+                    call.target_symbol,
+                )
+            {
+                return call.target == requirement.signature.name
+                    && call.arguments.len()
+                        == self.state_signature_parameters(requirement.signature).len();
+            }
         }
-        if let Some(receiver) = self.expression_table.name_path_node(call.receiver)
-            && receiver.symbol.is_valid()
-            && self.symbols.get(receiver.symbol).kind == symbols::SymbolKind::ConformanceParameter
-            && let Ok(Some(requirement)) = self.evidence_bound_requirement(
-                self.symbols.get(receiver.symbol).parent,
-                receiver.symbol,
-                call.target_symbol,
-            )
-        {
-            return call.target == requirement.signature.name
-                && call.arguments.len()
-                    == self.state_signature_parameters(requirement.signature).len();
+        if !call.target_symbol.is_valid() {
+            return false;
         }
         let binder = self.symbols.get(call.target_symbol).parent;
         if binder.is_valid()
@@ -465,10 +473,7 @@ impl crate::source_state::TypedTrees {
                 call.target_symbol,
             )
         {
-            return self
-                .expression_table
-                .name_path_node(call.receiver)
-                .is_some_and(|path| path.symbol == binder)
+            return receiver_path.is_some_and(|path| path.symbol == binder)
                 && call.target == requirement.signature.name
                 && call.arguments.len()
                     == self.state_signature_parameters(requirement.signature).len();
@@ -483,7 +488,6 @@ impl crate::source_state::TypedTrees {
         let parameters = self.state_signature_parameters(signature);
         let arguments = self.expression_table.expression_handles(call.arguments);
         if requirements.next().is_some()
-            || !call.target_symbol.is_valid()
             || arguments.len() != call.arguments.count() as usize
             || arguments.len() != parameters.len()
             || call.target.as_str() != signature.name.as_str()
@@ -493,11 +497,7 @@ impl crate::source_state::TypedTrees {
         if !call.receiver.is_valid() {
             return true;
         }
-        if !self.expression_table.expression_is_valid(call.receiver) {
-            return false;
-        }
-        matches!(self.expression_table.expression(call.receiver),
-        Name(path) if path.symbol == owner.symbol)
+        receiver_path.is_some_and(|path| path.symbol == owner.symbol)
     }
 
     fn call_has_no_runtime_receiver(
