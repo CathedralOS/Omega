@@ -1455,6 +1455,40 @@ public machine psi_host_default_run_config(
     }
 }
 
+// A native provider's result can be an inline scalar, an owned guest record,
+// or a returned borrow whose address has already been checked by the service.
+data HostResultStorage {
+    owned_bytes: u64;
+    guest_borrow: bool;
+}
+
+machine reserve_host_record(
+    module: @|pw_cod|::PsiModule,
+    state: @mutable |pw_cod|::PsiExecState,
+    frame_index: u64,
+    operation_index: u64,
+    byte_count: u64,
+    result_address: @mutable u64,
+    result_storage: @mutable HostResultStorage
+) -> u8
+    requires frame_index < |pw_cod|::PSI_MAX_FRAMES, operation_index < |pw_cod|::PSI_MAX_OPS
+    terminates?
+{
+    let result_type: u16 = module.op_res_ty[operation_index];
+    let first_byte: u64 = state.frame_mem_end[frame_index] as u64;
+    transition {
+        !|psi|::is_data_type(result_type) || |pw_cod|::is_boundary_stub_m(module, result_type) || module.op_dst[operation_index] == 0 || byte_count == 0 || |pw_cod|::type_byte_size_m(module, result_type) != byte_count ->
+            CHK_HOST_DENIED,
+        first_byte < 64 || first_byte > |pw_cod|::PSI_MAX_MEM || byte_count > |pw_cod|::PSI_MAX_MEM - first_byte -> CHK_HOST_LIMIT,
+        _ -> {
+            state.frame_mem_end[frame_index] = (first_byte + byte_count) as u32;
+            $result_address = first_byte;
+            result_storage.owned_bytes = byte_count;
+            CHK_HOST_OK
+        }
+    }
+}
+
 machine dispatch_host_svc_call(
     m: @|pw_cod|::PsiModule,
     st: @mutable |pw_cod|::PsiExecState,
@@ -1464,6 +1498,7 @@ machine dispatch_host_svc_call(
     oidx: u64,
     cid: u64,
     out_rval: @mutable u64,
+    result_storage: @mutable HostResultStorage,
     out_exited: @mutable bool,
     out_exit_code: @mutable u64
 ) -> u8
@@ -1501,10 +1536,10 @@ machine dispatch_host_svc_call(
         2022 -> svc_foreign_write(st, env, a0, a1, a2, out_rval),
         2023 -> svc_foreign_setmode(a0, a1, out_rval),
         2024 -> svc_foreign_toupper(a0, out_rval),
-        2025 -> svc_foreign_inet_makeaddr(m, st, f, oidx, a0, a1, out_rval),
+        2025 -> svc_foreign_inet_makeaddr(m, st, f, oidx, a0, a1, out_rval, result_storage),
         2026 -> svc_foreign_inet_lnaof(m, st, f, oidx, a0, out_rval),
-        |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> svc_foreign_lldiv(m, st, f, oidx, a0, a1, out_rval),
-        |pw_cod|::HOST_SVC_FOREIGN_MEMSET -> svc_foreign_memset(m, st, f, oidx, a0, a1, a2, out_rval),
+        |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> svc_foreign_lldiv(m, st, f, oidx, a0, a1, out_rval, result_storage),
+        |pw_cod|::HOST_SVC_FOREIGN_MEMSET -> svc_foreign_memset(m, st, f, oidx, a0, a1, a2, out_rval, result_storage),
         _ -> CHK_HOST_DENIED
     }
 
@@ -1516,7 +1551,8 @@ machine dispatch_host_svc_call(
         addr: u64,
         byte: u64,
         count: u64,
-        out_rval: @mutable u64
+        out_rval: @mutable u64,
+        result_storage: @mutable HostResultStorage
     ) -> u8
         terminates?
     {
@@ -1528,9 +1564,10 @@ machine dispatch_host_svc_call(
                         let source: u64 = m.call_args[first];
                         let last: |pw_cod|::FrameWindow = st.frame_places[f];
                         transition {
-                            |pw_cod|::get_val_ptr(st, f, source) == 1 && last.base <= |pw_cod|::PSI_MAX_SLOTS && last.count <= |pw_cod|::PSI_MAX_SLOTS - last.base && has_exact_backing(st, addr, count, 0, last.base + last.count) -> {
+                            |pw_cod|::get_val_ptr(st, f, source) == 1 && last.base <= |pw_cod|::PSI_MAX_SLOTS && last.count <= |pw_cod|::PSI_MAX_SLOTS - last.base && has_live_borrow_extent(st, addr, m.op_memset_extent[oidx] as u64, 0, last.base + last.count) -> {
                                 memset_bytes(st, addr, count, byte & 255);
                                 $out_rval = addr;
+                                result_storage.guest_borrow = true;
                                 CHK_HOST_OK
                             },
                             _ -> CHK_HOST_DENIED
@@ -1543,19 +1580,26 @@ machine dispatch_host_svc_call(
         }
     }
 
-    machine has_exact_backing(
-        st: @|pw_cod|::PsiExecState,
-        addr: u64,
-        count: u64,
-        i: u64,
-        end: u64
+    machine has_live_borrow_extent(
+        state: @|pw_cod|::PsiExecState,
+        borrow_address: u64,
+        borrow_extent: u64,
+        place_index: u64,
+        place_end: u64
     ) -> bool
         terminates?
     {
-        transition {
-            i >= end || i >= |pw_cod|::PSI_MAX_SLOTS -> false,
-            (st.place_offs[i] as u64) == addr && count <= (st.place_sizes[i] as u64) -> true,
-            _ -> has_exact_backing(st, addr, count, i + 1, end)
+        transition place_index < place_end && place_index < |pw_cod|::PSI_MAX_SLOTS {
+            true -> {
+                let place_address: u64 = state.place_offs[place_index] as u64;
+                let place_extent: u64 = state.place_sizes[place_index] as u64;
+                transition {
+                    place_address >= 64 && borrow_address >= place_address && borrow_address - place_address <= place_extent && borrow_extent <= place_extent - (borrow_address - place_address) ->
+                        true,
+                    _ -> has_live_borrow_extent(state, borrow_address, borrow_extent, place_index + 1, place_end)
+                }
+            },
+            _ -> false
         }
     }
 
@@ -1584,14 +1628,15 @@ machine dispatch_host_svc_call(
         oidx: u64,
         numerator: u64,
         denominator: u64,
-        out_rval: @mutable u64
+        out_rval: @mutable u64,
+        result_storage: @mutable HostResultStorage
     ) -> u8
         terminates?
     {
         transition {
             f >= |pw_cod|::PSI_MAX_FRAMES || oidx >= |pw_cod|::PSI_MAX_OPS || denominator == 0 -> CHK_HOST_DENIED,
             numerator == 9223372036854775808u64 && denominator == 18446744073709551615u64 -> CHK_HOST_DENIED,
-            _ -> write_division(m, st, f, oidx, numerator, denominator, out_rval)
+            _ -> write_division(m, st, f, oidx, numerator, denominator, out_rval, result_storage)
         }
         machine write_division(
             m: @|pw_cod|::PsiModule,
@@ -1600,30 +1645,37 @@ machine dispatch_host_svc_call(
             oidx: u64,
             numerator: u64,
             denominator: u64,
-            out_rval: @mutable u64
+            out_rval: @mutable u64,
+            result_storage: @mutable HostResultStorage
         ) -> u8
             requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
             terminates?
         {
-            let next: u64 = st.frame_mem_end[f] as u64;
-            let ty: u16 = m.op_res_ty[oidx];
             let left_negative: bool = (numerator >> 63) != 0;
             let right_negative: bool = (denominator >> 63) != 0;
             let left: u64 = signed_bits(left_negative, numerator);
             let right: u64 = signed_bits(right_negative, denominator);
-            transition {
-                right == 0 || m.op_imm[oidx] != 2 || m.op_dst[oidx] == 0 || !|psi|::is_data_type(ty) || |pw_cod|::type_byte_size_m(m, ty) != 16 ->
-                    CHK_HOST_DENIED,
-                next > |pw_cod|::PSI_MAX_MEM - 16 -> CHK_HOST_LIMIT,
-                _ -> {
-                    let quotient: u64 = signed_bits(left_negative != right_negative, left / right);
-                    let remainder: u64 = signed_bits(left_negative, left % right);
-                    |pw_cod|::mem_write_le(st, next, 8, quotient);
-                    |pw_cod|::mem_write_le(st, next + 8, 8, remainder);
-                    st.frame_mem_end[f] = (next + 16) as u32;
-                    $out_rval = next;
-                    CHK_HOST_OK
-                }
+            transition right > 0 && m.op_imm[oidx] == 2 {
+                true -> {
+                    let reserved: u8 = reserve_host_record(m, st, f, oidx, 16, out_rval, result_storage);
+                    transition reserved == CHK_HOST_OK {
+                        true -> {
+                            let record_address: u64 = $out_rval;
+                            let quotient: u64 = signed_bits(left_negative != right_negative, left / right);
+                            let remainder: u64 = signed_bits(left_negative, left % right);
+                            match record_address <= |pw_cod|::PSI_MAX_MEM - 16 {
+                                true -> {
+                                    |pw_cod|::mem_write_le(st, record_address, 8, quotient);
+                                    |pw_cod|::mem_write_le(st, record_address + 8, 8, remainder);
+                                    CHK_HOST_OK
+                                },
+                                _ -> CHK_HOST_LIMIT
+                            }
+                        },
+                        _ -> reserved
+                    }
+                },
+                _ -> CHK_HOST_DENIED
             }
         }
         machine signed_bits(
@@ -1738,7 +1790,8 @@ machine dispatch_host_svc_call(
         oidx: u64,
         net: u64,
         host: u64,
-        out_rval: @mutable u64
+        out_rval: @mutable u64,
+        result_storage: @mutable HostResultStorage
     ) -> u8
         terminates?
     {
@@ -1754,7 +1807,7 @@ machine dispatch_host_svc_call(
         transition {
             f >= |pw_cod|::PSI_MAX_FRAMES || oidx >= |pw_cod|::PSI_MAX_OPS -> CHK_HOST_DENIED,
             |psi|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
-                write_address_record(m, st, f, oidx, address, out_rval),
+                write_address_record(m, st, f, oidx, address, out_rval, result_storage),
             _ -> {
                 $out_rval = address;
                 CHK_HOST_OK
@@ -1766,21 +1819,23 @@ machine dispatch_host_svc_call(
             f: u64,
             oidx: u64,
             address: u64,
-            out_rval: @mutable u64
+            out_rval: @mutable u64,
+            result_storage: @mutable HostResultStorage
         ) -> u8
             requires f < |pw_cod|::PSI_MAX_FRAMES, oidx < |pw_cod|::PSI_MAX_OPS
             terminates?
         {
-            let next: u64 = st.frame_mem_end[f] as u64;
-            transition {
-                m.op_imm[oidx] != 2 || m.op_dst[oidx] == 0 || |pw_cod|::type_byte_size_m(m, m.op_res_ty[oidx]) != 4 -> CHK_HOST_DENIED,
-                next > |pw_cod|::PSI_MAX_MEM - 4 -> CHK_HOST_LIMIT,
-                _ -> {
-                    |pw_cod|::mem_write_le(st, next, 4, address);
-                    st.frame_mem_end[f] = (next + 4) as u32;
-                    $out_rval = next;
-                    CHK_HOST_OK
-                }
+            transition m.op_imm[oidx] == 2 {
+                true -> {
+                    let reserved: u8 = reserve_host_record(m, st, f, oidx, 4, out_rval, result_storage);
+                    match reserved == CHK_HOST_OK {
+                        true -> |pw_cod|::mem_write_le(st, $out_rval, 4, address),
+                        _ -> {
+                        }
+                    };
+                    reserved
+                },
+                _ -> CHK_HOST_DENIED
             }
         }
     }
@@ -2297,9 +2352,10 @@ public machine psi_run_module_with_host(
         terminates?
     {
         mutable rval: u64 = 0;
+        mutable result_storage: HostResultStorage;
         mutable exited: bool = false;
         mutable exit_code: u64 = 0;
-        let rc: u8 = dispatch_host_svc_call(m, st, mem, env, f, oidx, cid, @mutable rval, @mutable exited, @mutable exit_code);
+        let rc: u8 = dispatch_host_svc_call(m, st, mem, env, f, oidx, cid, @mutable rval, @mutable result_storage, @mutable exited, @mutable exit_code);
         let next_hc: u64 = match host_calls < 1000000000 {
             true -> host_calls + 1,
             _ -> host_calls
@@ -2330,17 +2386,12 @@ public machine psi_run_module_with_host(
                     true -> {
                         st.result_width = |pw_cod|::atomic_width(m.op_res_ty[oidx]);
                         |psi_wire|::psi_host_write_ret(m, st, f, oidx, rval);
-                        match cid == |pw_cod|::HOST_SVC_FOREIGN_MEMSET {
+                        match result_storage.guest_borrow {
                             true -> |pw_cod|::set_val_ptr(st, f, m.op_dst[oidx], 1),
                             _ -> {
                             }
                         };
-                        let size: u64 = match {
-                            cid == |pw_cod|::HOST_SVC_FOREIGN_LLDIV -> 16,
-                            cid == |pw_cod|::HOST_SVC_FOREIGN_INET_MAKEADDR && |psi|::is_data_type(m.op_res_ty[oidx]) && !|pw_cod|::is_boundary_stub_m(m, m.op_res_ty[oidx]) ->
-                                4,
-                            _ -> 0
-                        };
+                        let size: u64 = result_storage.owned_bytes;
                         match size > 0 {
                             true -> {
                                 let dst: u64 = m.op_dst[oidx];

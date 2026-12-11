@@ -566,9 +566,36 @@ machine g5_host_ffi_foreign_calls(
     let numerator: u64 = add_c(ir, |psi|::TY_I64, 18446744073709551607u64);
     let denominator: u64 = add_c(ir, |psi|::TY_I64, 4);
     let first: u64 = add_division_call(ir, record_ty, numerator, denominator);
+    let copied_record: u64 = claim_test_place(ir, record_ty, 16);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: record_ty, dst: copied_record, arg0: first, arg1: 0, imm: 0, src_tok: 0 }, 0);
     let second: u64 = add_division_call(ir, record_ty, denominator, numerator);
-    let zero: u64 = add_c(ir, |psi|::TY_U64, 0);
-    let ret: u64 = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_U64, dst: 0, arg0: zero, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    let copied_remainder: u64 = add_v(ir, |psi|::VAL_READ_PLACE, |psi|::TY_U64);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_FIELD_READ,
+            type_id: |psi|::TY_U64,
+            dst: copied_remainder,
+            arg0: copied_record,
+            arg1: 0,
+            imm: 8,
+            src_tok: 0
+        },
+        0
+    );
+    let ret: u64 = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_RETURN,
+            type_id: |psi|::TY_U64,
+            dst: 0,
+            arg0: copied_remainder,
+            arg1: 0,
+            imm: 0,
+            src_tok: 0
+        },
+        0
+    );
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 1, inst_count: ret, term_inst: ret }, 0);
     let appended: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     |pmem|::reset_psi_mem_arena(@mutable mem);
@@ -576,16 +603,14 @@ machine g5_host_ffi_foreign_calls(
     let division: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
     let first_address: u64 = |pw_cod|::get_val(st, 0, first);
     let second_address: u64 = |pw_cod|::get_val(st, 0, second);
-    require_true(pos_ok && neg_ok && appended && division.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && division.host_calls == 2 && |pw_cod|::get_val_agg_size(
+    require_true(pos_ok && neg_ok && appended && division.outcome == |pw_cod|::PSI_OUTCOME_RETURNED && division.exit_code == 18446744073709551615u64
+        && division.host_calls == 2 && |pw_cod|::get_val_agg_size(st, 0, first) == 16 && |pw_cod|::get_val_agg_size(st, 0, second) == 16 && first_address < second_address
+        && first_address <= |pw_cod|::PSI_MAX_MEM - 16 && second_address <= |pw_cod|::PSI_MAX_MEM - 16 && |pw_cod|::mem_read_le(st, first_address, 8) == 18446744073709551614u64
+        && |pw_cod|::mem_read_le(st, first_address + 8, 8) == 18446744073709551615u64 && |pw_cod|::mem_read_le(st, second_address, 8) == 0 && |pw_cod|::mem_read_le(
         st,
-        0,
-        first
-    ) == 16 && |pw_cod|::get_val_agg_size(st, 0, second) == 16 && first_address < second_address && first_address <= |pw_cod|::PSI_MAX_MEM - 16
-        && second_address <= |pw_cod|::PSI_MAX_MEM - 16 && |pw_cod|::mem_read_le(st, first_address, 8) == 18446744073709551614u64 && |pw_cod|::mem_read_le(
-        st,
-        first_address + 8,
+        second_address + 8,
         8
-    ) == 18446744073709551615u64 && |pw_cod|::mem_read_le(st, second_address, 8) == 0 && |pw_cod|::mem_read_le(st, second_address + 8, 8) == 4);
+    ) == 4);
 
     machine add_division_call(
         ir: @mutable |psi|::TerminalMachine,
@@ -984,14 +1009,31 @@ machine g10_foreign_fill_retains_guest_borrow(
     terminates?
 {
     reset_clean(prog, ir, cs, m, 1, |psi|::TY_U64);
-    let backing: u64 = claim_test_place(ir, |psi|::TY_U64, 8);
+    let record_type: u16 = |psi|::TY_DATA_BASE + 1;
+    prog.decls[1].kind = |arena|::DECL_DATA;
+    prog.decls[1].byte_size = 16;
+    prog.decls[1].align = 8;
+    let backing: u64 = claim_test_place(ir, record_type, 16);
     let ref_place: u64 = claim_test_place(ir, |psi|::TY_BORROW_MUT, 8);
     let initial: u64 = add_c(ir, |psi|::TY_U64, 43707);
     let byte: u64 = add_c(ir, |psi|::TY_I32, 204);
     let count: u64 = add_c(ir, |psi|::TY_U64, 1);
-    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_STORE, type_id: |psi|::TY_U64, dst: backing, arg0: initial, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: backing, arg0: initial, arg1: 0, imm: 0, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_FIELD_WRITE, type_id: |psi|::TY_U64, dst: backing, arg0: initial, arg1: 0, imm: 8, src_tok: 0 }, 0);
     let source: u64 = add_v(ir, |psi|::VAL_OP_RESULT, |psi|::TY_BORROW_MUT);
-    _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_BORROW, type_id: |psi|::TY_BORROW_MUT, dst: source, arg0: backing, arg1: 0, imm: 1, src_tok: 0 }, 0);
+    _ = |psi|::push_inst(
+        ir,
+        |psi|::Inst {
+            op: |psi|::OP_BORROW_FIELD,
+            type_id: |psi|::TY_BORROW_MUT,
+            dst: source,
+            arg0: backing,
+            arg1: 0,
+            imm: 8,
+            src_tok: 0
+        },
+        0
+    );
     let first: u64 = |psi|::push_call_arg(ir, source, 0);
     _ = |psi|::push_call_arg(ir, byte, 0);
     _ = |psi|::push_call_arg(ir, count, 0);
@@ -1017,7 +1059,7 @@ machine g10_foreign_fill_retains_guest_borrow(
     m.entry_machine_id = 1;
     let appended: bool = |psi_wire|::append_checked_ir_to_psi(prog, ir, cs, m);
     transition appended && call > 0 && call < |pw_cod|::PSI_MAX_OPS {
-        true -> check_fill(m, st, call, returned),
+        true -> check_fill(m, st, call, backing, returned),
         _ -> require_true(false)
     }
 
@@ -1025,6 +1067,7 @@ machine g10_foreign_fill_retains_guest_borrow(
         m: @mutable |pw_cod|::PsiModule,
         st: @mutable |pw_cod|::PsiExecState,
         call: u64,
+        backing: u64,
         returned: u64
     )
         requires call < |pw_cod|::PSI_MAX_OPS
@@ -1038,9 +1081,14 @@ machine g10_foreign_fill_retains_guest_borrow(
         let cfg: |phost|::PsiHostRunConfig = |phost|::psi_host_default_run_config(1000);
         let denied: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
         m.has_memset_admission = true;
+        m.op_memset_extent[call] = 16;
+        let oversized: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
         m.op_memset_extent[call] = 8;
         let filled: |phost|::PsiHostRunResult = |phost|::psi_run_module_with_host(m, cfg, st, @mutable mem, @mutable env);
-        require_true(denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.host_err == |phost|::CHK_HOST_DENIED && filled.outcome == |pw_cod|::PSI_OUTCOME_RETURNED
+        let backing_address: u64 = |pw_cod|::place_addr(st, 0, backing);
+        let neighbor_unchanged: bool = |pw_cod|::mem_read_le(st, backing_address, 8) == 43707;
+        require_true(neighbor_unchanged && oversized.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && oversized.host_err == |phost|::CHK_HOST_DENIED
+            && denied.outcome == |pw_cod|::PSI_OUTCOME_FAULTED && denied.host_err == |phost|::CHK_HOST_DENIED && filled.outcome == |pw_cod|::PSI_OUTCOME_RETURNED
             && filled.exit_code == 43724 && |pw_cod|::get_val_ptr(st, 0, returned) == 1);
     }
 }

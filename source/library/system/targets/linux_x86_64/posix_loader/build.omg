@@ -1,0 +1,31 @@
+use {omega}/language/core/process/external_binding.omg as native;
+use {omega}/language/core/memory/unsafe.omg as authority;
+use posix_loader.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "posix_loader" };
+    Build::enable_unsafe::<|authority|::ForeignCodeExecution>(builder);
+    Build::bind_native::<|posix_loader|::PosixLoader::open_image>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlopen", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|posix_loader|::PosixLoader::find_symbol>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlsym", version: "GLIBC_2.34" }
+        }
+    );
+    Build::bind_native::<|posix_loader|::PosixLoader::find_versioned_symbol>(
+        builder,
+        linux_x86_64,
+        |native|::ForeignBinding::DllImport {
+            import: |native|::DllImport::ElfVersioned { object: "libc.so.6", symbol: "dlvsym", version: "GLIBC_2.34" }
+        }
+    );
+}
