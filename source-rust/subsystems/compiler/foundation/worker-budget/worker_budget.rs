@@ -225,8 +225,8 @@ impl ExecutionBudget {
                     guard.shutdown = true;
                     drop(guard);
                     pool.cv.notify_all();
-                    for h in handles.drain(..) {
-                        let _ = h.join();
+                    for worker_handle in handles.drain(..) {
+                        let _ = worker_handle.join();
                     }
                     WorkerPoolBuildError(err)
                 })?;
@@ -405,8 +405,10 @@ where
         // SAFETY: We exclusively claimed `job_ptr`; caller will block on `slot.done`
         // and acquire `slot.done_mu` before returning or dropping `job`.
         let job = unsafe { &mut *job_ptr.cast::<JoinJob<B, RB>>() };
-        let b = job.oper_b.take().expect("join right closure available");
-        job.result_b = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(b)));
+        let right_operation = job.oper_b.take().expect("join right closure available");
+        job.result_b = Some(std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            right_operation,
+        )));
         slot.done.store(true, Ordering::Release);
         let _guard = slot.done_mu.lock().unwrap_or_else(|e| e.into_inner());
         slot.done_cv.notify_one();
@@ -437,8 +439,8 @@ where
         .take();
     let res_b = if reclaimed.is_some() {
         // Reclaimed before any worker touched `job`; run `oper_b` directly.
-        let b = job.oper_b.take().expect("join right closure available");
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(b))
+        let right_operation = job.oper_b.take().expect("join right closure available");
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(right_operation))
     } else {
         // Another worker claimed `job`; cooperatively help until it completes.
         while !slot.done.load(Ordering::Acquire) {
