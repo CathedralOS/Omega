@@ -96,31 +96,62 @@ pub(super) fn validate(value: &PackagePolicyDataShape) -> Result {
 }
 
 fn earliest_duplicate_coordinate<'a>(
-    entries: impl ExactSizeIterator<Item = (&'a str, Option<u64>)>,
+    entries: impl ExactSizeIterator<Item = (&'a str, Option<u64>)> + Clone,
 ) -> Option<usize> {
-    let len = entries.len();
-    let mut names: Vec<(&'a str, usize)> = Vec::with_capacity(len);
-    let mut identities: Vec<(u64, usize)> = Vec::new();
-    for (index, (name, identity)) in entries.enumerate() {
-        names.push((name, index));
-        if let Some(id) = identity {
-            identities.push((id, index));
+    let mut names_strictly_ascending = true;
+    let mut identities_strictly_ascending = true;
+    let mut previous_name: Option<&'a str> = None;
+    let mut previous_identity: Option<u64> = None;
+    for (name, identity) in entries.clone() {
+        if let Some(prior) = previous_name
+            && prior >= name
+        {
+            names_strictly_ascending = false;
+        }
+        previous_name = Some(name);
+        if let Some(current_identity) = identity {
+            if let Some(prior_identity) = previous_identity
+                && prior_identity >= current_identity
+            {
+                identities_strictly_ascending = false;
+            }
+            previous_identity = Some(current_identity);
         }
     }
-    names.sort_unstable();
+    if names_strictly_ascending && identities_strictly_ascending {
+        return None;
+    }
+    let len = entries.len();
     let mut earliest: Option<usize> = None;
-    for pair in names.windows(2) {
-        if pair[0].0 == pair[1].0 {
-            let dup = pair[1].1;
-            earliest = Some(earliest.map_or(dup, |best| best.min(dup)));
+    let mut names: Vec<(&'a str, usize)> = if names_strictly_ascending {
+        Vec::new()
+    } else {
+        Vec::with_capacity(len)
+    };
+    let mut identities: Vec<(u64, usize)> = Vec::new();
+    for (entry_index, (name, identity)) in entries.enumerate() {
+        if !names_strictly_ascending {
+            names.push((name, entry_index));
+        }
+        if !identities_strictly_ascending && let Some(id) = identity {
+            identities.push((id, entry_index));
+        }
+    }
+    if names.len() > 1 {
+        names.sort_unstable();
+        for pair in names.windows(2) {
+            if pair[0].0 == pair[1].0 {
+                let duplicate_index = pair[1].1;
+                earliest = Some(earliest.map_or(duplicate_index, |best| best.min(duplicate_index)));
+            }
         }
     }
     if identities.len() > 1 {
         identities.sort_unstable();
         for pair in identities.windows(2) {
             if pair[0].0 == pair[1].0 {
-                let dup = pair[1].1;
-                earliest = Some(earliest.map_or(dup, |best| best.min(dup)));
+                let duplicate_index = pair[1].1;
+                earliest = Some(earliest.map_or(duplicate_index, |best| best.min(duplicate_index)));
             }
         }
     }

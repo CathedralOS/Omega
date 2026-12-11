@@ -40,13 +40,24 @@ pub(super) fn trait_shape(value: &PackagePolicyTraitShape, api: &PackagePolicyPu
         )?;
     }
     let mut projected_result_paths: Vec<&[terminal_psi::LifetimeMember]> = Vec::new();
-    for (index, requirement) in value.requirements.iter().enumerate() {
+    let mut requirements_strictly_ascending = true;
+    for (requirement_index, requirement) in value.requirements.iter().enumerate() {
         owned_pair(&value.identity, &requirement.identity)?;
-        if value.requirements[..index]
-            .iter()
-            .any(|prior| prior.identity == requirement.identity)
-        {
-            return Err("public trait repeats an exact requirement");
+        if requirement_index > 0 {
+            let previous_identity = &value.requirements[requirement_index - 1].identity;
+            if requirements_strictly_ascending && previous_identity < &requirement.identity {
+                // Strictly ascending identities guarantee uniqueness in O(1).
+            } else if previous_identity == &requirement.identity {
+                return Err("public trait repeats an exact requirement");
+            } else {
+                requirements_strictly_ascending = false;
+                if value.requirements[..requirement_index]
+                    .iter()
+                    .any(|prior| prior.identity == requirement.identity)
+                {
+                    return Err("public trait repeats an exact requirement");
+                }
+            }
         }
         if requirement.admitted_same_stack_bytes != 0
             && (!value.is_boundary || requirement.has_default_realization)
@@ -431,12 +442,23 @@ fn evidence(
         api,
         local_owner,
     )?;
-    for (index, requirement) in value.requirements.iter().enumerate() {
-        if value.requirements[..index]
-            .iter()
-            .any(|prior| prior == requirement)
-        {
-            return Err("public evidence repeats an exact inherited requirement");
+    let mut requirements_strictly_ascending = true;
+    for (requirement_index, requirement) in value.requirements.iter().enumerate() {
+        if requirement_index > 0 {
+            let previous_requirement = &value.requirements[requirement_index - 1];
+            if requirements_strictly_ascending && previous_requirement < requirement {
+                // Strictly ascending requirements guarantee uniqueness in O(1).
+            } else if previous_requirement == requirement {
+                return Err("public evidence repeats an exact inherited requirement");
+            } else {
+                requirements_strictly_ascending = false;
+                if value.requirements[..requirement_index]
+                    .iter()
+                    .any(|prior| prior == requirement)
+                {
+                    return Err("public evidence repeats an exact inherited requirement");
+                }
+            }
         }
         let declaring_trait = application(
             &requirement.declaring_trait,

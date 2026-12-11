@@ -108,20 +108,28 @@ pub(super) fn formals<'a, T>(
     project: impl Fn(&'a T) -> (&'a str, &'a PackageReviewTypeIdentity),
 ) -> Result {
     let first_dup_formal = if parameters.len() > 8 {
-        let mut names: Vec<(&'a str, usize)> = parameters
-            .iter()
-            .enumerate()
-            .map(|(index, parameter)| (project(parameter).0, index))
-            .collect();
-        names.sort_unstable();
-        let mut earliest: Option<usize> = None;
-        for pair in names.windows(2) {
-            if pair[0].0 == pair[1].0 {
-                let dup = pair[1].1;
-                earliest = Some(earliest.map_or(dup, |best| best.min(dup)));
+        let strictly_ascending = parameters
+            .windows(2)
+            .all(|pair| project(&pair[0]).0 < project(&pair[1]).0);
+        if strictly_ascending {
+            None
+        } else {
+            let mut names: Vec<(&'a str, usize)> = parameters
+                .iter()
+                .enumerate()
+                .map(|(parameter_index, parameter)| (project(parameter).0, parameter_index))
+                .collect();
+            names.sort_unstable();
+            let mut earliest: Option<usize> = None;
+            for pair in names.windows(2) {
+                if pair[0].0 == pair[1].0 {
+                    let duplicate_index = pair[1].1;
+                    earliest =
+                        Some(earliest.map_or(duplicate_index, |best| best.min(duplicate_index)));
+                }
             }
+            earliest
         }
-        earliest
     } else {
         None
     };
