@@ -1,0 +1,331 @@
+use authority.omg as auth;
+use boundaries.omg as bnd;
+
+public trait Stage05SupplyAuthorityAndBoundariesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    ensures cond
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine base_domains(
+) -> [|auth|::DomainInfo; 8] {
+    mutable d: [|auth|::DomainInfo; 8];
+    // 0: Open unrestricted, empty bytes ok
+    d[0u64] = |auth|::DomainInfo {
+        issuance: |auth|::issuance_unrestricted(),
+        route_allowed: true,
+        has_predicates: false,
+        has_prerequisites: false,
+        byte_pred_holds_empty: true
+    };
+    // 1: Planned access policy
+    d[1u64] = |auth|::DomainInfo {
+        issuance: |auth|::issuance_planned(),
+        route_allowed: false,
+        has_predicates: false,
+        has_prerequisites: false,
+        byte_pred_holds_empty: true
+    };
+    // 2: Unrestricted with predicates and non-empty byte predicate
+    d[2u64] = |auth|::DomainInfo {
+        issuance: |auth|::issuance_unrestricted(),
+        route_allowed: true,
+        has_predicates: true,
+        has_prerequisites: false,
+        byte_pred_holds_empty: false
+    };
+    // 3: Only issuance route (disallowed)
+    d[3u64] = |auth|::DomainInfo {
+        issuance: |auth|::issuance_only(),
+        route_allowed: false,
+        has_predicates: false,
+        has_prerequisites: false,
+        byte_pred_holds_empty: true
+    };
+    d
+}
+
+machine plain_scalar(
+) -> |auth|::ValueDesc {
+    |auth|::ValueDesc {
+        is_record: false,
+        is_callable: false,
+        record_id: 0u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    }
+}
+
+public machine test_authorized_and_representation_reads()
+    satisfies Stage05SupplyAuthorityAndBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let domains: [|auth|::DomainInfo; 8] = base_domains();
+    mutable records: [|auth|::RecordShapeDesc; 16];
+
+    // 1: AtomicCell with Open domain
+    records[1u64].shape_kind = |auth|::shape_atomic_cell();
+    records[1u64].atomic_domain_count = 1u64;
+    records[1u64].atomic_domains[0u64] = 0u64;
+    // 2: AtomicCell with Planned domain
+    records[2u64].shape_kind = |auth|::shape_atomic_cell();
+    records[2u64].atomic_domain_count = 1u64;
+    records[2u64].atomic_domains[0u64] = 1u64;
+    // 3: Opaque
+    records[3u64].shape_kind = |auth|::shape_opaque();
+    // 4: Reference
+    records[4u64].shape_kind = |auth|::shape_reference();
+
+    // Planned domain refuses Read, Replace, and Write distinctly; Open allows all.
+    let open_d: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
+    let plan_d: [u64; 4] = [1u64, 0u64, 0u64, 0u64];
+    assert_true(|auth|::authorized_domains(@open_d, 1u64, |auth|::access_read(), @domains) == |auth|::auth_ok());
+    assert_true(|auth|::authorized_domains(@plan_d, 1u64, |auth|::access_read(), @domains) == |auth|::err_planned_read());
+    assert_true(|auth|::authorized_domains(@plan_d, 1u64, |auth|::access_replace(), @domains) == |auth|::err_planned_replace());
+    assert_true(|auth|::authorized_domains(@plan_d, 1u64, |auth|::access_write(), @domains) == |auth|::err_planned_write());
+
+    // Representation read checks: AtomicCell(Open) ok, AtomicCell(Planned) refused, Opaque refused, Reference unserved.
+    let v_ok: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 1u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+    let v_pl: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 2u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+    let v_op: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 3u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+    let v_rf: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 4u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|auth|::representation_read_authorized(v_ok, @domains, @records) == |auth|::auth_ok());
+    assert_true(|auth|::representation_read_authorized(v_pl, @domains, @records) == |auth|::err_planned_read());
+    assert_true(|auth|::representation_read_authorized(v_op, @domains, @records) == |auth|::err_opaque_rep_read());
+    assert_true(|auth|::representation_read_authorized(v_rf, @domains, @records) == |auth|::err_unserved_rep_read());
+}
+
+public machine test_zero_established_and_field_construction()
+    satisfies Stage05SupplyAuthorityAndBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let domains: [|auth|::DomainInfo; 8] = base_domains();
+    mutable records: [|auth|::RecordShapeDesc; 16];
+
+    // 0: Empty record
+    records[0u64].shape_kind = |auth|::shape_record();
+    records[0u64].field_count = 0u64;
+    // 1: Record with erased witness
+    records[1u64].shape_kind = |auth|::shape_record();
+    records[1u64].has_erased_zero_case = true;
+    // 2: Mutable ElementView
+    records[2u64].shape_kind = |auth|::shape_element_view();
+    records[2u64].element_view_access = |auth|::view_access_mutable();
+    // 3: Shared ElementView (zeroable!)
+    records[3u64].shape_kind = |auth|::shape_element_view();
+    records[3u64].element_view_access = |auth|::view_access_shared();
+    // 4: Record containing a field in restricted-issuance domain 3
+    records[4u64].shape_kind = |auth|::shape_record();
+    records[4u64].field_count = 1u64;
+    records[4u64].field_values[0u64] = |auth|::ValueDesc {
+        is_record: false,
+        is_callable: false,
+        record_id: 0u64,
+        domain_count: 1u64,
+        domains: [3u64, 0u64, 0u64, 0u64]
+    };
+    records[4u64].field_byte_pred_holds_empty[0u64] = true;
+
+    let empty_v: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 0u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+    let erased_v: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 1u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+    let mut_view_v: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 2u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+    let sh_view_v: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 3u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+    let restricted_rec: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: true,
+        is_callable: false,
+        record_id: 4u64,
+        domain_count: 0u64,
+        domains: [0u64, 0u64, 0u64, 0u64]
+    };
+
+    assert_true(|auth|::check_zero_established(empty_v, true, @domains, @records) == |auth|::auth_ok());
+    assert_true(|auth|::check_zero_established(sh_view_v, true, @domains, @records) == |auth|::auth_ok());
+    assert_true(|auth|::check_zero_established(erased_v, true, @domains, @records) == |auth|::err_zero_erased_witness());
+    assert_true(|auth|::check_zero_established(mut_view_v, true, @domains, @records) == |auth|::err_zero_mutable_view());
+    assert_true(|auth|::check_zero_established(restricted_rec, false, @domains, @records) == |auth|::err_zero_authority());
+
+    // Standalone predicated scalar fails establishment; plain scalar needs no field construction.
+    let pred_scalar: |auth|::ValueDesc = |auth|::ValueDesc {
+        is_record: false,
+        is_callable: false,
+        record_id: 0u64,
+        domain_count: 1u64,
+        domains: [2u64, 0u64, 0u64, 0u64]
+    };
+    assert_true(|auth|::check_zero_established(pred_scalar, true, @domains, @records) == |auth|::err_zero_unestablished_domain());
+    assert_true(!|auth|::zero_needs_field_construction(plain_scalar(), @domains, @records));
+    assert_true(|auth|::zero_needs_field_construction(restricted_rec, @domains, @records));
+}
+
+public machine test_boundary_applications_slots_and_dispatch()
+    satisfies Stage05SupplyAuthorityAndBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let app_ok: |bnd|::BoundaryAppInput = |bnd|::BoundaryAppInput {
+        is_boundary_trait: true,
+        is_bodyless_boundary_machine: false,
+        is_boundary_operator: false,
+        target_id: 10u64,
+        owner_id: 20u64,
+        declaration_id: 10u64,
+        application_valid: true,
+        has_machine_specialization: false,
+        has_non_empty_static_fields: false,
+        has_registration_op: true,
+        registration_op_id: 20u64
+    };
+    let r_ok: |bnd|::BoundaryAppResult = |bnd|::boundary_application_is_empty(@app_ok);
+    assert_true(r_ok.status == |bnd|::bnd_ok() && r_ok.is_empty);
+
+    mutable app_bad: |bnd|::BoundaryAppInput = app_ok;
+    app_bad.registration_op_id = 99u64;
+    assert_true(|bnd|::boundary_application_is_empty(@app_bad).status == |bnd|::bnd_err_unspent_app());
+
+    mutable app_spec: |bnd|::BoundaryAppInput = app_ok;
+    app_spec.has_machine_specialization = true;
+    let r_spec: |bnd|::BoundaryAppResult = |bnd|::boundary_application_is_empty(@app_spec);
+    assert_true(r_spec.status == |bnd|::bnd_ok() && !r_spec.is_empty);
+
+    // Slot boundary routing.
+    let slot_in: |bnd|::SlotBoundaryInput = |bnd|::SlotBoundaryInput {
+        slot_valid: true,
+        target_is_trait_machine: true,
+        declaring_owner_is_boundary: false,
+        slot_is_boundary: true,
+        slot_has_params: false,
+        cached_row_exists: false,
+        declaring_owner_has_params: true,
+        target_is_closed_req: true,
+        slot_inherits_declaring_owner: true,
+        req_matches_declaring_scope: true
+    };
+    assert_true(|bnd|::read_slot_boundary_route(@slot_in) == |bnd|::bnd_route_register_slot());
+    mutable slot_mismatch: |bnd|::SlotBoundaryInput = slot_in;
+    slot_mismatch.req_matches_declaring_scope = false;
+    assert_true(|bnd|::read_slot_boundary_route(@slot_mismatch) == |bnd|::bnd_err_slot_wrong_parent_app());
+
+    // Boundary read dispatch: mathematical admission claim returns none; sealed placement lifecycle routes to compiler_op.
+    let disp_in: |bnd|::BoundaryReadDispatchInput = |bnd|::BoundaryReadDispatchInput {
+        mathematical_mode: true,
+        is_admission_claim: true,
+        cached_row_exists: false,
+        sealed_callable_kind: |bnd|::sc_none(),
+        has_borrow_factory: false,
+        sealed_intrinsic_kind: |bnd|::si_none(),
+        hosted_unique_req_matches: false,
+        hosted_sig_matches: false,
+        is_boundary_operator: false,
+        is_standalone_req: true,
+        standalone_single_state: true,
+        is_trait_machine: false,
+        trait_owner_is_boundary: false,
+        trait_owner_has_params: false,
+        has_closed_application: false
+    };
+    assert_true(|bnd|::read_boundary_dispatch(@disp_in) == |bnd|::disp_none());
+
+    mutable disp_place: |bnd|::BoundaryReadDispatchInput = disp_in;
+    disp_place.mathematical_mode = false;
+    disp_place.sealed_callable_kind = |bnd|::sc_placement_lifecycle();
+    assert_true(|bnd|::read_boundary_dispatch(@disp_place) == |bnd|::disp_compiler_op());
+}
+
+public machine test_run_custody_placement_validation()
+    satisfies Stage05SupplyAuthorityAndBoundariesTests::run
+    crashes? Trap
+    terminates?
+{
+    let base: |bnd|::RunCustodyInput = |bnd|::RunCustodyInput {
+        primitive_kind: |bnd|::prim_zeroed_run(),
+        has_instantiation: true,
+        has_expected_binders: true,
+        p_is_rigid: false,
+        p_has_domains: true,
+        t_is_rigid: false,
+        p_erased_matches_t: true,
+        t_domains_subset_of_p: true,
+        t_is_record: true,
+        t_has_domains: false,
+        t_is_linear_or_disposed: false
+    };
+    assert_true(|bnd|::validate_run_custody_placement(@base) == |bnd|::bnd_ok());
+
+    mutable no_dom: |bnd|::RunCustodyInput = base;
+    no_dom.p_has_domains = false;
+    assert_true(|bnd|::validate_run_custody_placement(@no_dom) == |bnd|::err_run_p_no_domains());
+
+    mutable linear_t: |bnd|::RunCustodyInput = base;
+    linear_t.t_is_linear_or_disposed = true;
+    assert_true(|bnd|::validate_run_custody_placement(@linear_t) == |bnd|::err_zeroed_run_linear_or_disposed());
+
+    mutable byte_run: |bnd|::RunCustodyInput = base;
+    byte_run.primitive_kind = |bnd|::prim_byte_run_no_t();
+    byte_run.t_is_record = false;
+    assert_true(|bnd|::validate_run_custody_placement(@byte_run) == |bnd|::bnd_ok());
+}

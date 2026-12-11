@@ -1,0 +1,8 @@
+use supply_authority_and_boundaries_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_supply_authority_and_boundaries" };
+    _ = builder.tests.group::<|tests|::Stage05SupplyAuthorityAndBoundariesTests::run>();
+}
