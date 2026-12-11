@@ -1,0 +1,14 @@
+public data Division [copy] { quotient: i64; remainder: i64; }
+
+public boundary trait IntegerDivision {
+    machine divide(numerator: i64, denominator: i64) -> Division reaches none;
+}
+
+machine main() reaches IntegerDivision crashes? Trap {
+    let result: Division = IntegerDivision::divide(-70000000000, 3);
+    transition result.quotient == -23333333333 && result.remainder == -1 {
+        true -> done(), _ -> failed()
+    }
+    machine done() {}
+    machine failed() crashes Trap { crash Trap; }
+}

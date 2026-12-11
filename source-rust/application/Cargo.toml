@@ -413,6 +413,10 @@ name = "foreign_execution"
 path = "tests/native/foreign_calls/foreign_execution.rs"
 
 [[test]]
+name = "foreign_record_result"
+path = "tests/native/foreign_calls/foreign_record_result.rs"
+
+[[test]]
 name = "foreign_shared_library_end_to_end"
 path = "tests/native/foreign_calls/foreign_shared_library_end_to_end.rs"
 
