@@ -65,6 +65,61 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-None.
+### 1. CPU-feature declarations and checked runtime witnesses for Layer 0 SIMD
 
+**Decision needed:** Which Build declarations and runtime proofs should satisfy a Layer 0 SIMD instruction's CPU-feature obligation in Phase 1B?
 
+**Context:** Phase 1 requires proof of the instruction's features (`sse2`, `ssse3`, `sse4_1`, `avx2`, `fma`, `avx512f`, `avx512bw`, `pclmulqdq`, `neon`, `dotprod`, `pmull`). The [x86-64 Build deployment setting](source-rust/subsystems/compiler/build/inputs/declarations/prelude/declarations/deployment.omg) exposes only `Baseline` and `AvxFma3`. The AArch64 Build surface exposes baseline NEON only. The internal catalogs already carry finer-grained requirements ([#10046](https://github.com/CathedralOS/Omega/pull/10046), [#11913](https://github.com/CathedralOS/Omega/pull/11913)), and the SIMD library already uses [AVX2 assembly](source/library/system/simd/i32x8.omg). The source form for declaring those deployment guarantees or establishing a runtime feature witness is open.
+
+**Why it matters:** A scanner such as Squalr needs one baseline-hosted executable that can select AVX2 or AVX-512 on machines that support it and fall back on other machines. A deployment with a known CPU floor can use the same kernels without a runtime probe. See the [scanner workload audit](wiki/drafts/designs/simd_architecture_plan.md#evidence-from-a-real-production-simd-user-squalr).
+
+**Contracts checked and found silent:**
+- [Build configuration](wiki/spec/build/configuration.md#exact-target-requests) keeps the target schema toolchain-owned. [Multi-target compilation](wiki/spec/build/configuration.md#multi-target-compilation) keeps Build selections in target-keyed rows and checks ISA compatibility per realization. Neither defines fine-grained authored feature sets.
+- [Instruction obligations](wiki/spec/language/assembly.md#instruction-obligations) requires checked target-feature evidence. [SIMD realization](wiki/spec/language/simd.md#memory-and-realization) and the [Phase 1 plan](wiki/drafts/designs/simd_architecture_plan.md#phase-1-value-type-vectors-and-cpu-feature-contracts) leave the source declaration and runtime witness contract open.
+
+**Alternatives:**
+- **Option A (typed Build target feature sets):** Let each target row declare a toolchain-defined, architecture-specific set of deployment guarantees. Keep `Baseline` and `AvxFma3` as presets. Normalize implied features using the catalog and reject features from the wrong architecture. Examples include x86-64 `Avx2`, `Fma`, `Avx512f`, `Avx512bw`, and `Pclmulqdq`, and AArch64 `DotProd` and `Pmull`. The normalized row discharges the ISA requirement for its realization with no runtime probe. That artifact requires the declared CPU floor.
+
+  Proposed Omega Build spelling for a Linux x86-64 deployment that guarantees AVX2 and FMA:
+
+  ```omega
+  machine build(builder: @mutable BuildPlan) {
+      builder.target_features.linux_x86_64 =
+          X86TargetFeatures::Baseline + X86TargetFeature::Avx2 + X86TargetFeature::Fma;
+  }
+  ```
+
+  A kernel in that Build row can use the AVX2 instruction directly:
+
+  ```omega
+  machine add_i32x8<'left, 'right>(left: @'left[i32; 8], right: @'right[i32; 8]) -> [i32; 8] {
+      mutable out: [i32; 8];
+      asm { vpaddd_i32x8 out, left, right }
+      out
+  }
+  ```
+
+- **Option B (checked runtime CPU-feature witness):** A `{system}/cpu` probe machine returns a checked transition carrying a feature-specific `Granted` witness on success. The probe proves execution support. On x86-64, AVX2 requires CPUID evidence and OS-enabled XMM/YMM state. The existing lowered-form checker discharges the catalog obligation where the matching witness is live and its execution-context guarantee still holds. An unsupported arm, a join that loses the fact, and a plain Boolean all leave the obligation open. The baseline executable can dispatch at runtime, with the cost of probing and supplying a fallback. The proposed contract uses zero new keywords and zero `Unsafe`.
+
+  Proposed Omega witness API in a baseline x86-64 kernel:
+
+  ```omega
+  use {system}/cpu.omg;
+
+  machine add_i32x8<'left, 'right>(left: @'left[i32; 8], right: @'right[i32; 8]) -> [i32; 8] {
+      match |cpu|::probe_avx2() {
+          |cpu|::Avx2Probe::Supported { witness } -> {
+              mutable out: [i32; 8];
+              asm { vpaddd_i32x8 out, left, right }
+              out
+          },
+          |cpu|::Avx2Probe::Unsupported -> add_i32x8_scalar(left, right),
+      }
+  }
+  ```
+
+  Here `Supported` binds the checked AVX2 proof in `witness`, and `add_i32x8_scalar` is the baseline fallback. The declaration and probe spellings above illustrate the proposed APIs.
+
+**Recommendation:** Approve both as ways to discharge the same catalog obligation. Land typed Build guarantees first for fixed deployments, then add checked witnesses for baseline dispatch. Keep the instruction's feature requirement explicit through lowering so the checker can discharge it from live runtime evidence or preserve it for validation against each realized Build row. Refuse realization if neither route proves the requirement.
+
+**Dependent work:** Phase 1B feature admission and refusal tests for Layer 0, followed by checked multi-width dispatch for portable SIMD.
