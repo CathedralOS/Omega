@@ -1,0 +1,245 @@
+// Verification suite for Native Stage 03 fixed-occurrence materialization:
+// tied-operand closure, instruction-local classification, copy carrier admission,
+// ActivationOwner checks, and CSR block settlement remapping.
+
+use fixed_occurrences.omg as fo;
+
+public trait FixedOccurrencesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_fixed_component_tie_closure_and_dangling_tie()
+    satisfies FixedOccurrencesTests::run
+    crashes? Trap
+    terminates?
+{
+    // 3-operand chain: op 0 (no fixed) tied to op 1 (no fixed) tied to op 2 (fixed_view)
+    let ops: [|fo|::OperandSpec; 4] = [
+        |fo|::OperandSpec {
+            operand_slot: 0u64,
+            vreg: 10u64,
+            access: |fo|::ACCESS_DEF,
+            class_id: 0u64,
+            has_fixed_view: false,
+            fixed_view_id: 0u64,
+            has_tied_to: true,
+            tied_to_slot: 1u64,
+            early_clobber: false
+        },
+        |fo|::OperandSpec {
+            operand_slot: 1u64,
+            vreg: 11u64,
+            access: |fo|::ACCESS_USE,
+            class_id: 0u64,
+            has_fixed_view: false,
+            fixed_view_id: 0u64,
+            has_tied_to: true,
+            tied_to_slot: 2u64,
+            early_clobber: false
+        },
+        |fo|::OperandSpec {
+            operand_slot: 2u64,
+            vreg: 12u64,
+            access: |fo|::ACCESS_USE,
+            class_id: 0u64,
+            has_fixed_view: true,
+            fixed_view_id: 5u64,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false
+        },
+        |fo|::OperandSpec {
+            operand_slot: 3u64,
+            vreg: 13u64,
+            access: |fo|::ACCESS_USE,
+            class_id: 0u64,
+            has_fixed_view: false,
+            fixed_view_id: 0u64,
+            has_tied_to: false,
+            tied_to_slot: 0u64,
+            early_clobber: false
+        }
+    ];
+    mutable selected: [bool; 4];
+    let st: u8 = |fo|::compute_fixed_component(@ops[..], 0u64, 4u64, @mutable selected[..]);
+    assert_true(st == |fo|::OK);
+    assert_true(selected[0u64] && selected[1u64] && selected[2u64] && !selected[3u64]);
+
+    // Dangling tied_to slot -> ERR_CONSTRAINT_MISMATCH even with no fixed views.
+    let bad_ops: [|fo|::OperandSpec; 1] = [|fo|::OperandSpec { operand_slot: 0u64, vreg: 10u64, access: |fo|::ACCESS_DEF, class_id: 0u64, has_fixed_view: false, fixed_view_id: 0u64, has_tied_to: true, tied_to_slot: 99u64, early_clobber: false }];
+    let bad_st: u8 = |fo|::compute_fixed_component(@bad_ops[..], 0u64, 1u64, @mutable selected[..]);
+    assert_true(bad_st == |fo|::ERR_CONSTRAINT_MISMATCH);
+}
+
+public machine test_instruction_local_classification_rules()
+    satisfies FixedOccurrencesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Case 1: Def at pos 0 (non-transport, prefix 0) followed immediately by constrained Use at pos 1 (prefix 1).
+    // between = 1 - 0 - 1 = 0 == occ_inside (0) -> instruction_local = true!
+    let local_refs: [|fo|::OccurrenceRef; 2] = [
+        |fo|::OccurrenceRef {
+            block_index: 0u64,
+            inst_position: 0u64,
+            is_transport: false,
+            access: |fo|::ACCESS_DEF,
+            has_fixed_view: false,
+            has_tied_to: false,
+            early_clobber: false,
+            is_constrained: false,
+            destructive_prefix: 0u64
+        },
+        |fo|::OccurrenceRef {
+            block_index: 0u64,
+            inst_position: 1u64,
+            is_transport: false,
+            access: |fo|::ACCESS_USE,
+            has_fixed_view: true,
+            has_tied_to: false,
+            early_clobber: false,
+            is_constrained: true,
+            destructive_prefix: 1u64
+        }
+    ];
+    assert_true(|fo|::is_instruction_local_occurrence(false, @local_refs[..], 2u64));
+    // Escaping register is never instruction_local.
+    assert_true(!|fo|::is_instruction_local_occurrence(true, @local_refs[..], 2u64));
+
+    // Case 2: Intervening destructive instruction bumps last.destructive_prefix to 2 -> between = 1 != 0 -> not local.
+    let split_refs: [|fo|::OccurrenceRef; 2] = [
+        local_refs[0u64],
+        |fo|::OccurrenceRef {
+            block_index: 0u64,
+            inst_position: 2u64,
+            is_transport: false,
+            access: |fo|::ACCESS_USE,
+            has_fixed_view: true,
+            has_tied_to: false,
+            early_clobber: false,
+            is_constrained: true,
+            destructive_prefix: 2u64
+        }
+    ];
+    assert_true(!|fo|::is_instruction_local_occurrence(false, @split_refs[..], 2u64));
+
+    // Case 3: Sole constrained Def is instruction_local, while sole constrained Use is not.
+    let sole_def: [|fo|::OccurrenceRef; 1] = [|fo|::OccurrenceRef { block_index: 0u64, inst_position: 0u64, is_transport: false, access: |fo|::ACCESS_DEF, has_fixed_view: true, has_tied_to: false, early_clobber: false, is_constrained: true, destructive_prefix: 0u64 }];
+    assert_true(|fo|::is_instruction_local_occurrence(false, @sole_def[..], 1u64));
+    let sole_use: [|fo|::OccurrenceRef; 1] = [local_refs[1u64]];
+    assert_true(!|fo|::is_instruction_local_occurrence(false, @sole_use[..], 1u64));
+}
+
+public machine test_copy_carrier_selection_and_activation_owner()
+    satisfies FixedOccurrencesTests::run
+    crashes? Trap
+    terminates?
+{
+    let cfg: |fo|::CopyClassConfig = |fo|::CopyClassConfig {
+        i64_class: 0u64,
+        has_float64: true,
+        float64_class: 1u64,
+        has_packed128: true,
+        packed128_class: 1u64,
+        has_packed256: true,
+        packed256_class: 2u64
+    };
+    let s64: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 0u64, |fo|::SCALAR_INT, true, 64u64);
+    assert_true(s64.status == |fo|::OK && s64.copy_kind == |fo|::COPY_I64);
+    let s65: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 0u64, |fo|::SCALAR_INT, true, 65u64);
+    assert_true(s65.status == |fo|::ERR_UNSUPPORTED_CARRIER);
+    let s_sym: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 0u64, |fo|::SCALAR_INT, false, 0u64);
+    assert_true(s_sym.status == |fo|::ERR_UNSUPPORTED_CARRIER);
+    // Shared vector128/float64 class selects PackedCopy128 for u128 and CopyFloat64 for f64.
+    let s_f64: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 1u64, |fo|::SCALAR_FLOAT, true, 64u64);
+    assert_true(s_f64.status == |fo|::OK && s_f64.copy_kind == |fo|::COPY_FLOAT64);
+    let s_u128: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 1u64, |fo|::SCALAR_INT, true, 128u64);
+    assert_true(s_u128.status == |fo|::OK && s_u128.copy_kind == |fo|::COPY_PACKED128);
+    let s_u256: |fo|::CopySelection = |fo|::select_and_admit_copy(cfg, 2u64, |fo|::SCALAR_INT, true, 256u64);
+    assert_true(s_u256.status == |fo|::OK && s_u256.copy_kind == |fo|::COPY_PACKED256);
+
+    // ActivationOwner preservation check.
+    let owner_ok_op: |fo|::OperandSpec = |fo|::OperandSpec {
+        operand_slot: 0u64,
+        vreg: 0u64,
+        access: |fo|::ACCESS_USE,
+        class_id: 0u64,
+        has_fixed_view: true,
+        fixed_view_id: 12u64,
+        has_tied_to: false,
+        tied_to_slot: 0u64,
+        early_clobber: false
+    };
+    assert_true(|fo|::check_activation_owner_operand(true, 12u64, owner_ok_op) == |fo|::OK);
+    let owner_bad_op: |fo|::OperandSpec = |fo|::OperandSpec {
+        operand_slot: 0u64,
+        vreg: 0u64,
+        access: |fo|::ACCESS_USE,
+        class_id: 0u64,
+        has_fixed_view: false,
+        fixed_view_id: 0u64,
+        has_tied_to: false,
+        tied_to_slot: 0u64,
+        early_clobber: false
+    };
+    assert_true(|fo|::check_activation_owner_operand(true, 12u64, owner_bad_op) == |fo|::ERR_CONSTRAINT_MISMATCH);
+}
+
+public machine test_csr_block_settlements_and_remapping()
+    satisfies FixedOccurrencesTests::run
+    crashes? Trap
+    terminates?
+{
+    let blocks: [|fo|::BlockBounds; 2] = [
+        |fo|::BlockBounds { block_id: 7u64, inst_len: 2u64 },
+        |fo|::BlockBounds { block_id: 11u64, inst_len: 0u64 }
+    ];
+    mutable settlements: [|fo|::SettlementEntry; 3] = [
+        |fo|::SettlementEntry { block_id: 7u64, inst_index: 1u64 },
+        |fo|::SettlementEntry { block_id: 7u64, inst_index: 2u64 },
+        |fo|::SettlementEntry { block_id: 11u64, inst_index: 0u64 }
+    ];
+    mutable counts: [u64; 4];
+    mutable next_pos: [u64; 4];
+    mutable offsets: [u64; 4];
+    mutable indices: [u64; 4];
+    let csr: |fo|::CsrBuildResult = |fo|::build_block_settlements_csr(
+        @blocks[..],
+        @settlements[..],
+        @mutable counts[..],
+        @mutable next_pos[..],
+        @mutable offsets[..],
+        @mutable indices[..]
+    );
+    assert_true(csr.ok && csr.total_grouped == 3u64);
+    assert_true(offsets[0u64] == 0u64 && offsets[1u64] == 2u64 && offsets[2u64] == 3u64);
+
+    // Block 0 had 2 calls split with 2 preceding copies -> positions [0, 2, 4].
+    let pos0: [u64; 3] = [0u64, 2u64, 4u64];
+    assert_true(|fo|::remap_block_settlements(@offsets[..], @indices[..], 0u64, @pos0[..], @mutable settlements[..]) == |fo|::OK);
+    assert_true(settlements[0u64].inst_index == 2u64);
+    assert_true(settlements[1u64].inst_index == 4u64);
+    assert_true(settlements[2u64].inst_index == 0u64);
+
+    // Out-of-range settlement index in block 1 -> ERR_SOURCE_MISMATCH.
+    settlements[2u64] = |fo|::SettlementEntry { block_id: 11u64, inst_index: 1u64 };
+    let pos1: [u64; 1] = [0u64];
+    assert_true(|fo|::remap_block_settlements(@offsets[..], @indices[..], 1u64, @pos1[..], @mutable settlements[..]) == |fo|::ERR_SOURCE_MISMATCH);
+}
