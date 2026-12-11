@@ -482,8 +482,9 @@ machine read_borrowed_array_element_field(
                         expected_type,
                         ir
                     );
+                    let read_instruction: u64 = ir.inst_count;
                     match access.val_id > 0 {
-                        true -> |lcor|::stamp_inst_field(ir, ir.inst_count, field.field_idx, |psi|::ACC_OP_READ),
+                        true -> |lcor|::stamp_inst_field(ir, read_instruction, field.field_idx, |psi|::ACC_OP_READ),
                         _ -> {
                         }
                     };
