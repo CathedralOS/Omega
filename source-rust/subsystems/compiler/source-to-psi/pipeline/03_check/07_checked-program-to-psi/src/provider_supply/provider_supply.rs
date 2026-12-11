@@ -21,8 +21,8 @@ use source_provider_publication::{SourceNativeBinding, SourcePackageReviewRequir
 use terminal_check_tables::program::SuppliedRequirement as JudgedProvider;
 use terminal_psi::TerminalModule;
 use validation::{
-    explicit_build_requirements, locate_checked_float_machine, names_requirement, refuse,
-    require_numeric_support, unplanned_boundary, unplanned_demands,
+    explicit_build_requirements, generated_accessor_boundaries, locate_checked_float_machine,
+    names_requirement, refuse, require_numeric_support, unplanned_boundary, unplanned_demands,
 };
 pub(crate) use validation::{is_direct_compiler_primitive, is_generated_accessor_boundary};
 
@@ -212,13 +212,14 @@ impl PreparedTargetSupply {
             .collect::<Vec<_>>();
         // Direct compiler primitives keep boundary rows but are not provider
         // selection slots; consumers link them directly.
+        let generated_accessors = generated_accessor_boundaries(module);
         let provider_declarations = module
             .interfaces
             .boundary_machines
             .iter()
             .filter(|boundary| {
                 !is_direct_compiler_primitive(boundary)
-                    && !is_generated_accessor_boundary(module, boundary.id)
+                    && !generated_accessors.contains(boundary.id)
             })
             .count();
         if provider_declarations != declared.len() {
@@ -233,20 +234,58 @@ impl PreparedTargetSupply {
             SupplyPurpose::CompilerInvocation => Vec::new(),
         };
         let mut roots = roots.to_vec();
+        let mut root_machines = arena::IdSet::new();
+        for &machine in &roots {
+            root_machines.insert(machine);
+        }
         for callback in &module.interfaces.callback_applications {
             if callback.entry_admitted
                 && let Some(machine) = module
                     .machines
                     .iter()
                     .find(|machine| machine.declaration.as_ref() == Some(&callback.body))
-                && !roots.contains(&machine.id)
+                && root_machines.insert(machine.id)
             {
                 roots.push(machine.id);
             }
         }
+        let mut declared_by_boundary: Vec<(BoundaryMachineId, usize)> = declared
+            .iter()
+            .enumerate()
+            .map(|(requirement_index, row)| (row.boundary, requirement_index))
+            .collect();
+        declared_by_boundary.sort_unstable();
+        let (applicable_checked_selections, applicable_native_bindings) = match target {
+            Some(target_name) => {
+                let checked = build
+                    .iter()
+                    .map(|selection| (SupplyAuthority::Build, selection))
+                    .chain(
+                        defaults
+                            .iter()
+                            .filter(|row| {
+                                row.target.as_deref().is_none_or(|row| row == target_name)
+                            })
+                            .flat_map(|row| &row.selections)
+                            .map(|selection| (SupplyAuthority::TargetDefault, selection)),
+                    )
+                    .filter(|(_, selection)| {
+                        selection
+                            .target
+                            .is_none_or(|selected| selected.canonical_name() == target_name)
+                    })
+                    .collect::<Vec<_>>();
+                let native = native_bindings
+                    .iter()
+                    .filter(|supply| supply.selection.target.canonical_name() == target_name)
+                    .collect::<Vec<_>>();
+                (checked, native)
+            }
+            None => (Vec::new(), Vec::new()),
+        };
         // Track visited boundaries so each is decided once; `resolved` holds
         // boundaries whose provider bodies the walk continues into.
-        let mut met = Vec::<BoundaryMachineId>::new();
+        let mut visited_boundaries = arena::IdSet::new();
         let mut resolved = Vec::<(BoundaryMachineId, MachineId)>::new();
         let mut requirements = Vec::<DemandedRequirement>::new();
         let mut numeric_machines = Vec::<DemandedNumericMachine>::new();
@@ -272,13 +311,12 @@ impl PreparedTargetSupply {
             reached.extend(selected_requirements.iter().copied());
             let before = resolved.len();
             for boundary in reached {
-                if met.contains(&boundary) {
+                if !visited_boundaries.insert(boundary) {
                     continue;
                 }
-                met.push(boundary);
                 if let Some(declaration) = module.boundary_machine(boundary)
                     && (is_direct_compiler_primitive(declaration)
-                        || is_generated_accessor_boundary(module, boundary))
+                        || generated_accessors.contains(boundary))
                 {
                     if purpose == SupplyPurpose::Product
                         && declaration.numeric_intrinsic.is_some()
@@ -345,13 +383,19 @@ impl PreparedTargetSupply {
                     }
                     continue;
                 }
-                let Some(requirement) = declared.iter().find(|row| row.boundary == boundary) else {
+                let declared_position = declared_by_boundary
+                    .partition_point(|(entry_boundary, _)| *entry_boundary < boundary);
+                let Some(&(_, requirement_index)) = declared_by_boundary
+                    .get(declared_position)
+                    .filter(|(entry_boundary, _)| *entry_boundary == boundary)
+                else {
                     refusals.push(refuse(
                         scope,
                         "a boundary call with no requirement declaration",
                     ));
                     continue;
                 };
+                let requirement = &declared[requirement_index];
                 // Without a target, boundary requirements cannot pick a supply.
                 let Some(target) = target else {
                     refusals.push(
@@ -365,31 +409,18 @@ impl PreparedTargetSupply {
                     );
                     continue;
                 };
-                let mut supplies = build
+                let mut supplies = applicable_checked_selections
                     .iter()
-                    .map(|selection| (SupplyAuthority::Build, selection))
-                    .chain(
-                        defaults
-                            .iter()
-                            .filter(|row| row.target.as_deref().is_none_or(|row| row == target))
-                            .flat_map(|row| &row.selections)
-                            .map(|selection| (SupplyAuthority::TargetDefault, selection)),
-                    )
-                    .filter(|(_, selection)| {
-                        selection
-                            .target
-                            .is_none_or(|selected| selected.canonical_name() == target)
-                            && names_requirement(&selection.subject, requirement)
-                    })
-                    .map(|(authority, selection)| ProviderSupply {
+                    .filter(|(_, selection)| names_requirement(&selection.subject, requirement))
+                    .map(|&(authority, selection)| ProviderSupply {
                         authority,
                         selection: SupplySelection::Checked(selection.clone()),
                     })
                     .collect::<Vec<_>>();
-                for supply in native_bindings.iter().filter(|supply| {
-                    supply.selection.target.canonical_name() == target
-                        && supply.selection.subject == requirement.slot
-                }) {
+                for &supply in applicable_native_bindings
+                    .iter()
+                    .filter(|supply| supply.selection.subject == requirement.slot)
+                {
                     match supply
                         .selection
                         .requirement_identity_for(source, requirement.requirement)
@@ -425,7 +456,7 @@ impl PreparedTargetSupply {
                 if let Some(machine) = realization {
                     resolved.push((boundary, machine));
                     if selected_requirements.binary_search(&boundary).is_ok()
-                        && !roots.contains(&machine)
+                        && root_machines.insert(machine)
                     {
                         roots.push(machine);
                     }
@@ -474,23 +505,28 @@ pub enum UnchosenSupply<'a> {
 
 /// Returns the unique supply at the highest precedence level.
 pub fn choose_supply(supplies: &[ProviderSupply]) -> Result<&ProviderSupply, UnchosenSupply<'_>> {
-    let authority = supplies
-        .iter()
-        .map(|supply| supply.authority)
-        .max()
-        .ok_or(UnchosenSupply::Unsupplied)?;
-    let mut ranked = supplies
-        .iter()
-        .filter(|supply| supply.authority == authority);
-    let first = ranked
-        .next()
-        .expect("the maximum authority belongs to a supply");
-    match ranked.next() {
-        None => Ok(first),
-        Some(second) => Err(UnchosenSupply::Competing(
-            [first, second].into_iter().chain(ranked).collect(),
-        )),
+    let mut best: Option<&ProviderSupply> = None;
+    let mut competing = Vec::new();
+    for supply in supplies {
+        match best {
+            None => best = Some(supply),
+            Some(current) if supply.authority > current.authority => {
+                best = Some(supply);
+                competing.clear();
+            }
+            Some(current) if supply.authority == current.authority => {
+                if competing.is_empty() {
+                    competing.push(current);
+                }
+                competing.push(supply);
+            }
+            Some(_) => {}
+        }
     }
+    if !competing.is_empty() {
+        return Err(UnchosenSupply::Competing(competing));
+    }
+    best.ok_or(UnchosenSupply::Unsupplied)
 }
 
 impl DemandedRequirement {
