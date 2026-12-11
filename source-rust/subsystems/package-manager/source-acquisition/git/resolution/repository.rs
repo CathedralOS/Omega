@@ -88,7 +88,7 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
     } else {
         requested_rev
     };
-    let commit = repository.run_git_stdout(
+    let mut commit = repository.run_git_stdout(
         executor,
         [
             OsStr::new("rev-parse"),
@@ -96,7 +96,7 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
             OsStr::new(&format!("{selected_revision}^{{commit}}")),
         ],
     )?;
-    let commit = commit.trim().to_owned();
+    trim_in_place(&mut commit);
     verify_exact_git_revision(requested_rev, &commit)?;
     if selection
         .expected_commit()
@@ -107,7 +107,7 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
             message: "reused Git acquisition selected a different commit".to_owned(),
         });
     }
-    let tree = repository.run_git_stdout(
+    let mut tree = repository.run_git_stdout(
         executor,
         [
             OsStr::new("rev-parse"),
@@ -115,7 +115,7 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
             OsStr::new(&format!("{commit}^{{tree}}")),
         ],
     )?;
-    let tree = tree.trim().to_owned();
+    trim_in_place(&mut tree);
     if selection
         .expected_tree()
         .is_some_and(|expected| expected != tree)
@@ -130,4 +130,13 @@ pub(super) fn inspect_verified_git_cache_entry<Evidence>(
     let evidence = inspect(executor, &repository, &commit, &tree, limits)?;
     repository.verify_current(limits)?;
     Ok(evidence)
+}
+
+fn trim_in_place(value: &mut String) {
+    let trimmed_end = value.trim_end().len();
+    value.truncate(trimmed_end);
+    let leading = value.len() - value.trim_start().len();
+    if leading > 0 {
+        value.drain(..leading);
+    }
 }

@@ -1,0 +1,205 @@
+use git_resolution_issuance_and_pins.omg as grip;
+
+public trait GitResolutionIssuanceAndPinsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_rev_parse_trim_in_place_and_target_selection()
+    satisfies GitResolutionIssuanceAndPinsTests::run
+    crashes? Trap
+    terminates?
+{
+    // "  abc123\r\n" (10 bytes) -> start=2, len=6, 0 extra heap allocs
+    mutable out: [u8; 64] = [
+        32u8,
+        32u8,
+        97u8,
+        98u8,
+        99u8,
+        49u8,
+        50u8,
+        51u8,
+        13u8,
+        10u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
+    let tr: |grip|::TrimResult = |grip|::trim_rev_parse_in_place(@out, 10u64);
+    assert_true(tr.start == 2u64);
+    assert_true(tr.len == 6u64);
+    assert_true(tr.extra_heap_allocs == 0u64);
+
+    // Target selection precedence: expected_commit > FETCH_HEAD > requested_rev
+    assert_true(|grip|::select_rev_parse_target(true, true) == |grip|::TARGET_EXPECTED_COMMIT);
+    assert_true(|grip|::select_rev_parse_target(false, true) == |grip|::TARGET_FETCH_HEAD);
+    assert_true(|grip|::select_rev_parse_target(false, false) == |grip|::TARGET_REQUESTED_REV);
+}
+
+public machine test_validate_pending_git_source_custody_and_request()
+    satisfies GitResolutionIssuanceAndPinsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Whole-repo (materialized_tree == tree): skips 3rd OID scan!
+    let whole: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
+        |grip|::ALG_SHA1,
+        |grip|::ALG_SHA1,
+        true,
+        |grip|::ALG_SHA1,
+        false,
+        false,
+        |grip|::ALG_SHA1,
+        true,
+        true,
+        10u64,
+        100u64,
+        1000u64,
+        10000u64
+    );
+    assert_true(whole.err == |grip|::CUSTODY_OK);
+    assert_true(whole.oid_scans == 2u64);
+
+    // Workspace member projection (materialized_tree != tree): scans all 3 OIDs
+    let member: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
+        |grip|::ALG_SHA256,
+        |grip|::ALG_SHA256,
+        false,
+        |grip|::ALG_SHA256,
+        true,
+        true,
+        |grip|::ALG_SHA256,
+        true,
+        true,
+        10u64,
+        100u64,
+        1000u64,
+        10000u64
+    );
+    assert_true(member.err == |grip|::CUSTODY_OK);
+    assert_true(member.oid_scans == 3u64);
+
+    // Whole-repo with materialized_tree != tree is inconsistent
+    let mismatch: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
+        |grip|::ALG_SHA1,
+        |grip|::ALG_SHA1,
+        false,
+        |grip|::ALG_SHA1,
+        false,
+        false,
+        |grip|::ALG_SHA1,
+        true,
+        true,
+        10u64,
+        100u64,
+        1000u64,
+        10000u64
+    );
+    assert_true(mismatch.err == |grip|::CUSTODY_BOUNDARY_INVALID);
+
+    // Invalid commit OID returns CUSTODY_INVALID_OID before boundary check
+    let bad_oid: |grip|::PendingCustodyCheck = |grip|::validate_pending_git_source_custody(
+        |grip|::ALG_INVALID,
+        |grip|::ALG_SHA1,
+        true,
+        |grip|::ALG_SHA1,
+        false,
+        false,
+        |grip|::ALG_SHA1,
+        false,
+        false,
+        999u64,
+        100u64,
+        1000u64,
+        10000u64
+    );
+    assert_true(bad_oid.err == |grip|::CUSTODY_INVALID_OID);
+}
+
+public machine test_git_acquisition_pin_transport_fail_fast()
+    satisfies GitResolutionIssuanceAndPinsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Transport mismatch fails fast with 0 string/lineage comparisons
+    let fast_miss: |grip|::PinMatchResult = |grip|::acquisition_pin_matches_request(1u64, 2u64, true, true, true, true);
+    assert_true(!fast_miss.matched);
+    assert_true(fast_miss.string_compares == 0u64);
+
+    // Matching transport + all fields -> matched
+    let hit: |grip|::PinMatchResult = |grip|::acquisition_pin_matches_request(1u64, 1u64, true, true, true, true);
+    assert_true(hit.matched);
+    assert_true(hit.string_compares == 4u64);
+
+    // Revision mismatch -> rejected
+    let rev_miss: |grip|::PinMatchResult = |grip|::acquisition_pin_matches_request(1u64, 1u64, true, true, true, false);
+    assert_true(!rev_miss.matched);
+}

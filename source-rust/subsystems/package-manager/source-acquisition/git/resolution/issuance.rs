@@ -7,12 +7,16 @@
 // final `GitRetainedStorageCustody` measurement.
 
 use crate::source_acquisition::custody::lock::StorageEntryLock;
-use crate::source_acquisition::custody::tree::{verify_git_cache_custody, verify_git_cache_root_custody};
+use crate::source_acquisition::custody::tree::{
+    verify_git_cache_custody, verify_git_cache_root_custody,
+};
 use crate::source_acquisition::error::{SourceResolveError, cache_invalid};
 use crate::source_acquisition::git::objects::identity::git_object_algorithm;
 use crate::source_acquisition::git::request::GitSourceRequest;
 use crate::source_acquisition::limits::LocalSourceLimits;
-use crate::source_acquisition::observations::resolved::{PendingResolvedGitSource, ResolvedGitSource};
+use crate::source_acquisition::observations::resolved::{
+    PendingResolvedGitSource, ResolvedGitSource,
+};
 use crate::source_acquisition::observations::storage::{
     git_retained_storage_custody, validate_git_retained_storage_custody,
 };
@@ -105,7 +109,11 @@ pub(crate) fn validate_pending_git_source_custody(
 ) -> Result<(), SourceResolveError> {
     let commit_format = git_object_algorithm(&pending.commit)?;
     let tree_format = git_object_algorithm(&pending.tree)?;
-    let materialized_format = git_object_algorithm(&pending.materialized_tree)?;
+    let materialized_format = if pending.materialized_tree == pending.tree {
+        tree_format
+    } else {
+        git_object_algorithm(&pending.materialized_tree)?
+    };
     let projection_matches = match &pending.workspace_projection {
         Some(projection) => projection.selected_member_tree() == pending.materialized_tree,
         None => pending.materialized_tree == pending.tree,
