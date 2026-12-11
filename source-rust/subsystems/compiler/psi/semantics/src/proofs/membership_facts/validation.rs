@@ -259,8 +259,8 @@ pub(super) fn transport_scalar_bindings(
             domain: min_domain,
         };
         for (fact, dependencies) in state
-            .0
-            .range(first..)
+            .range_from(&first)
+            .iter()
             .take_while(|(fact, _)| fact.subject == Subject::Value(*id))
         {
             transported.push((

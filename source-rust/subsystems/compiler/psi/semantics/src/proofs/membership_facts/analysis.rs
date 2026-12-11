@@ -1,9 +1,172 @@
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::hash::BuildHasher;
 
 use arena::BuildIndexHasher;
 
 use super::*;
+
+enum PositionSlot<V> {
+    Empty,
+    Tombstone,
+    Occupied(DescriptorPosition, V),
+}
+
+struct PositionMap<V> {
+    slots: Vec<PositionSlot<V>>,
+    len: usize,
+    filled: usize,
+}
+
+impl<V> PositionMap<V> {
+    fn new() -> Self {
+        Self {
+            slots: Vec::new(),
+            len: 0,
+            filled: 0,
+        }
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn hash_key(key: DescriptorPosition) -> usize {
+        BuildIndexHasher.hash_one(key) as usize
+    }
+
+    fn grow(&mut self) {
+        let target_len = if self.len * 2 >= self.slots.len() {
+            (self.slots.len() * 2).max(16)
+        } else {
+            self.slots.len().max(16)
+        };
+        let old = std::mem::replace(
+            &mut self.slots,
+            (0..target_len).map(|_| PositionSlot::Empty).collect(),
+        );
+        self.len = 0;
+        self.filled = 0;
+        let mask = target_len - 1;
+        for slot in old {
+            if let PositionSlot::Occupied(key, value) = slot {
+                let mut index = Self::hash_key(key) & mask;
+                loop {
+                    if matches!(self.slots[index], PositionSlot::Empty) {
+                        self.slots[index] = PositionSlot::Occupied(key, value);
+                        self.len += 1;
+                        self.filled += 1;
+                        break;
+                    }
+                    index = (index + 1) & mask;
+                }
+            }
+        }
+    }
+
+    fn get(&self, key: &DescriptorPosition) -> Option<&V> {
+        if self.len == 0 {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = Self::hash_key(*key) & mask;
+        loop {
+            match &self.slots[index] {
+                PositionSlot::Empty => return None,
+                PositionSlot::Tombstone => {}
+                PositionSlot::Occupied(existing, value) if existing == key => return Some(value),
+                PositionSlot::Occupied(_, _) => {}
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
+    fn get_mut(&mut self, key: &DescriptorPosition) -> Option<&mut V> {
+        if self.len == 0 {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = Self::hash_key(*key) & mask;
+        loop {
+            match &self.slots[index] {
+                PositionSlot::Empty => return None,
+                PositionSlot::Tombstone => {}
+                PositionSlot::Occupied(existing, _) if existing == key => {
+                    if let PositionSlot::Occupied(_, value) = &mut self.slots[index] {
+                        return Some(value);
+                    }
+                    unreachable!("checked occupied slot");
+                }
+                PositionSlot::Occupied(_, _) => {}
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
+    fn insert(&mut self, key: DescriptorPosition, value: V) {
+        if self.slots.is_empty() || (self.filled + 1) * 10 >= self.slots.len() * 7 {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = Self::hash_key(key) & mask;
+        let mut first_tombstone = None;
+        loop {
+            match &mut self.slots[index] {
+                PositionSlot::Empty => {
+                    let target = first_tombstone.unwrap_or(index);
+                    if first_tombstone.is_none() {
+                        self.filled += 1;
+                    }
+                    self.slots[target] = PositionSlot::Occupied(key, value);
+                    self.len += 1;
+                    return;
+                }
+                PositionSlot::Tombstone => {
+                    if first_tombstone.is_none() {
+                        first_tombstone = Some(index);
+                    }
+                }
+                PositionSlot::Occupied(existing, existing_value) if *existing == key => {
+                    *existing_value = value;
+                    return;
+                }
+                PositionSlot::Occupied(_, _) => {}
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
+    fn remove(&mut self, key: &DescriptorPosition) -> Option<V> {
+        if self.len == 0 {
+            return None;
+        }
+        let mask = self.slots.len() - 1;
+        let mut index = Self::hash_key(*key) & mask;
+        loop {
+            match &self.slots[index] {
+                PositionSlot::Empty => return None,
+                PositionSlot::Tombstone => {}
+                PositionSlot::Occupied(existing, _) if existing == key => {
+                    let old = std::mem::replace(&mut self.slots[index], PositionSlot::Tombstone);
+                    self.len -= 1;
+                    if let PositionSlot::Occupied(_, value) = old {
+                        return Some(value);
+                    }
+                    unreachable!("checked occupied slot");
+                }
+                PositionSlot::Occupied(_, _) => {}
+            }
+            index = (index + 1) & mask;
+        }
+    }
+
+    fn values(&self) -> impl Iterator<Item = &V> {
+        self.slots.iter().filter_map(|slot| match slot {
+            PositionSlot::Occupied(_, value) => Some(value),
+            PositionSlot::Empty | PositionSlot::Tombstone => None,
+        })
+    }
+}
 
 /// Prepared once for a module's qualification judgment. These are checking
 /// facts, not declared defaults or runtime custody owners.
@@ -250,15 +413,19 @@ pub(super) fn capture_return(state: &mut Facts, source: &SubjectBinding) {
         },
         domain: Domain::Scalar(ScalarDomainId::new(1).expect("domain IDs start at one")),
     };
-    for (_, dependencies) in state.0.range_mut(first..).take_while(|(fact, _)| {
-        matches!(
-            &fact.subject,
-            Subject::Storage {
-                version: ContentPlaceVersion::Current,
-                location,
-            } if source.contains(location)
-        )
-    }) {
+    for (_, dependencies) in state
+        .range_from_mut(&first)
+        .iter_mut()
+        .take_while(|(fact, _)| {
+            matches!(
+                &fact.subject,
+                Subject::Storage {
+                    version: ContentPlaceVersion::Current,
+                    location,
+                } if source.contains(location)
+            )
+        })
+    {
         if let Some(dependencies) = dependencies {
             dependencies.retain(|dependency| !matches!(dependency, Dependency::ValueImage(location) if source.contains(location)));
         }
@@ -387,12 +554,14 @@ pub(super) fn analyze_observations(
     let type_index = rows.type_index();
     let promises = if has_result_memberships || has_input_memberships {
         validate_headers(module, type_index)?;
-        let declared = module
+        let mut declared = module
             .machines
             .iter()
             .map(|machine| machine.id)
-            .collect::<HashSet<_, BuildIndexHasher>>();
-        if bodies.iter().any(|id| !declared.contains(id)) {
+            .collect::<Vec<_>>();
+        declared.sort_unstable();
+        declared.dedup();
+        if bodies.iter().any(|id| declared.binary_search(id).is_err()) {
             return Err(unavailable(
                 None,
                 "membership checking names an absent body",
@@ -427,27 +596,35 @@ pub(super) fn analyze_observations(
                     .map(|row| row.machine),
             )
             .chain(promises.iter().map(|(machine, _)| *machine))
-            .collect::<HashSet<_, BuildIndexHasher>>();
+            .collect::<Vec<_>>();
         // A scalar successor checks a known prerequisite list against its
         // displayed domains. Only an opaque prerequisite can ask whether the
         // incoming value already carries the membership.
-        let opaque_domains = catalog
+        let mut opaque_domains = catalog
             .domains
             .iter()
             .filter(|domain| domain.required_memberships.is_none())
             .map(|domain| domain.id)
-            .collect::<HashSet<_, BuildIndexHasher>>();
+            .collect::<Vec<_>>();
+        opaque_domains.sort_unstable();
+        opaque_domains.dedup();
         if !opaque_domains.is_empty() {
-            let opaque_sets = catalog
+            let mut opaque_sets = catalog
                 .sets
                 .iter()
-                .filter(|set| set.domains.iter().any(|id| opaque_domains.contains(id)))
+                .filter(|set| {
+                    set.domains
+                        .iter()
+                        .any(|id| opaque_domains.binary_search(id).is_ok())
+                })
                 .map(|set| set.id)
-                .collect::<HashSet<_, BuildIndexHasher>>();
+                .collect::<Vec<_>>();
+            opaque_sets.sort_unstable();
+            opaque_sets.dedup();
             observed.extend(module.machines.iter().filter_map(|machine| {
                 machine
                     .block_parameters()
-                    .any(|parameter| opaque_sets.contains(&parameter.qualifications))
+                    .any(|parameter| opaque_sets.binary_search(&parameter.qualifications).is_ok())
                     .then_some(machine.id)
             }));
         }
@@ -478,11 +655,13 @@ pub(super) fn analyze_observations(
                         })
                 });
                 if required {
-                    observed.insert(machine.id);
+                    observed.push(machine.id);
                 }
             }
         }
-        bodies.retain(|machine| observed.contains(machine));
+        observed.sort_unstable();
+        observed.dedup();
+        bodies.retain(|machine| observed.binary_search(machine).is_ok());
     }
     if bodies.is_empty() {
         return Ok(result);
@@ -557,12 +736,9 @@ pub(super) fn analyze_observations(
             edges: Vec::new(),
             cast_sources: Vec::new(),
         };
-        let mut events: HashMap<DescriptorPosition, Event, BuildIndexHasher> =
-            HashMap::with_hasher(BuildIndexHasher);
-        let mut arrivals: HashMap<DescriptorPosition, Vec<Fact>, BuildIndexHasher> =
-            HashMap::with_hasher(BuildIndexHasher);
-        let mut returns: HashMap<DescriptorPosition, SubjectBinding, BuildIndexHasher> =
-            HashMap::with_hasher(BuildIndexHasher);
+        let mut events: PositionMap<Event> = PositionMap::new();
+        let mut arrivals: PositionMap<Vec<Fact>> = PositionMap::new();
+        let mut returns: PositionMap<SubjectBinding> = PositionMap::new();
         let mut declarations = Vec::new();
         // Only block entries can receive multiple edges. Count the initial
         // call as an arrival so a back edge also meets the entry facts.
@@ -709,12 +885,11 @@ pub(super) fn analyze_observations(
                 )?),
             &mut entry,
         );
-        let mut before: HashMap<DescriptorPosition, Facts, BuildIndexHasher> =
-            HashMap::with_hasher(BuildIndexHasher);
+        let mut before: PositionMap<Facts> = PositionMap::new();
         before.insert(graph.entry, entry);
         // Casts read facts on edges. Edges leaving the same terminator share
         // one observation, and an unreachable terminator has no observation.
-        let mut edge_facts: BTreeMap<_, _> = machine_facts
+        let mut edge_facts: Vec<(DescriptorPosition, Option<Facts>)> = machine_facts
             .edges
             .iter()
             .map(|(_, position)| (*position, None))
@@ -726,20 +901,22 @@ pub(super) fn analyze_observations(
                     "membership test has no execution point",
                 ));
             }
-            edge_facts.entry(test.position).or_insert(None);
+            edge_facts.push((test.position, None));
         }
-        let mut completed: HashMap<DescriptorPosition, bool, BuildIndexHasher> =
-            HashMap::with_hasher(BuildIndexHasher);
-        let mut unsatisfied_calls = BTreeMap::new();
+        edge_facts.sort_unstable_by_key(|(position, _)| *position);
+        edge_facts.dedup_by_key(|(position, _)| *position);
+        let mut completed: PositionMap<bool> = PositionMap::new();
+        let mut unsatisfied_calls: Vec<(DescriptorPosition, Option<CallSite>)> = Vec::new();
         let terminates =
             machine.contract.termination == semantic_vocabulary::Termination::Terminates;
         let mut uncovered = None;
-        let mut pending = BTreeSet::from([graph.entry]);
+        // Maintained in descending order so `pop` returns the smallest position.
+        let mut pending: Vec<DescriptorPosition> = vec![graph.entry];
         let mut straight_line = None;
         loop {
             let (position, mut incoming) = if let Some(next) = straight_line.take() {
                 next
-            } else if let Some(position) = pending.pop_first() {
+            } else if let Some(position) = pending.pop() {
                 let incoming = if joins.binary_search(&position).is_ok() {
                     before.get(&position).cloned()
                 } else {
@@ -852,7 +1029,10 @@ pub(super) fn analyze_observations(
                         .is_none_or(|(goal, _)| !incoming.proves(module, &goal))
                         .then_some(*site)
                 });
-                unsatisfied_calls.insert(position, missing);
+                match unsatisfied_calls.binary_search_by_key(&position, |(key, _)| *key) {
+                    Ok(pos) => unsatisfied_calls[pos].1 = missing,
+                    Err(pos) => unsatisfied_calls.insert(pos, (position, missing)),
+                }
             }
             // A machine that promises termination covers each callee
             // progress premise with its own premise on that exact subject
@@ -868,8 +1048,8 @@ pub(super) fn analyze_observations(
             {
                 uncovered.get_or_insert(site);
             }
-            if let Some(observation) = edge_facts.get_mut(&position) {
-                *observation = Some(incoming.clone());
+            if let Ok(pos) = edge_facts.binary_search_by_key(&position, |(key, _)| *key) {
+                edge_facts[pos].1 = Some(incoming.clone());
             }
             let mut transferred = incoming.transferred(&step.value_transfers);
             if let Some(reads) = graph.scalar_payload_reads.get(&position) {
@@ -913,7 +1093,7 @@ pub(super) fn analyze_observations(
             }
             after.invalidate(&step.definitions);
             if let Some(defined) = graph.payload_scalar_definitions.get(&position) {
-                after.0.retain(|fact, _| !matches!(fact.subject, Subject::Value(value) if defined.contains(&value)));
+                after.0.retain(|(fact, _)| !matches!(fact.subject, Subject::Value(value) if defined.contains(&value)));
             }
             after.accept_transfers(transferred, writes.as_deref());
             if !goals.is_empty() {
@@ -965,7 +1145,7 @@ pub(super) fn analyze_observations(
                     .then(|| graph.payload_scalar_parameters.get(&edge.target.0))
                     .flatten()
                 {
-                    next.0.retain(|fact, _| !matches!(fact.subject, Subject::Value(value) if parameters.contains(&value)));
+                    next.0.retain(|(fact, _)| !matches!(fact.subject, Subject::Value(value) if parameters.contains(&value)));
                 }
                 if !transported.is_empty() {
                     next.accept_transfers(transported, Some(&defined));
@@ -998,12 +1178,18 @@ pub(super) fn analyze_observations(
                         true
                     }
                 };
-                if changed {
-                    pending.insert(edge.target);
+                if changed
+                    && let Err(pos) = pending.binary_search_by(|existing| edge.target.cmp(existing))
+                {
+                    pending.insert(pos, edge.target);
                 }
             }
         }
-        if let Some(site) = unsatisfied_calls.into_values().flatten().next() {
+        if let Some(site) = unsatisfied_calls
+            .into_iter()
+            .filter_map(|(_, site)| site)
+            .next()
+        {
             return Err(MembershipError {
                 failure: MembershipFailure::UnmetInput {
                     machine: machine.id,
@@ -1069,7 +1255,8 @@ pub(super) fn analyze_observations(
                     domain: Domain::Structural(*domain),
                 },
             };
-            if let Some(Some(available)) = edge_facts.get(&test.position)
+            if let Ok(pos) = edge_facts.binary_search_by_key(&test.position, |(key, _)| *key)
+                && let Some(available) = &edge_facts[pos].1
                 && let Some((fact, _)) =
                     observe(module, machine, &mut storage, test.position, query)
             {

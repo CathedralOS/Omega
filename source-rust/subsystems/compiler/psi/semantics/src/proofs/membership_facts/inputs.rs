@@ -355,7 +355,7 @@ pub(super) fn entails(
     .map_err(|e| e.detail)?;
     let scalar = scalar_declarations(module, required.values).map_err(|e| e.detail)?;
     for fact in exact.into_iter().chain(scalar) {
-        provided.insert(fact, Some(BTreeSet::new()));
+        provided.insert(fact, Some(DependencySet::new()));
     }
     for row in required.scalar_domains {
         let value = required
@@ -367,7 +367,7 @@ pub(super) fn entails(
                 subject: Subject::Value(value.id),
                 domain: Domain::Scalar(row.domain),
             },
-            Some(BTreeSet::new()),
+            Some(DependencySet::new()),
         );
     }
     for formal in required.places {
@@ -381,7 +381,7 @@ pub(super) fn entails(
         )
         .map_err(|e| e.detail)?;
         for fact in facts {
-            provided.insert(fact, Some(BTreeSet::new()));
+            provided.insert(fact, Some(DependencySet::new()));
         }
     }
     for row in selected.rows {

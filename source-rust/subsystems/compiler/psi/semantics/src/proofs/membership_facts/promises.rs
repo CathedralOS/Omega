@@ -1,7 +1,3 @@
-use std::collections::HashSet;
-
-use arena::BuildIndexHasher;
-
 use super::*;
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -103,7 +99,7 @@ fn exact_issuer_establishes_result(
 fn append_promises<'a>(
     module: &TerminalModule,
     type_index: &StructuralTypeIndex<'_>,
-    predicates: &HashSet<Domain, BuildIndexHasher>,
+    predicates: &[Domain],
     promises: &mut Vec<(MachineId, ReturnPromise)>,
     machine: &TerminalMachine,
     subjects: &NormalSubjects<'_>,
@@ -131,7 +127,7 @@ fn append_promises<'a>(
         }
         // Cases, indices and dereferences still owe formation evidence;
         // their conditional field types cannot establish that themselves.
-        if fact.needs_projection_evidence() || !predicates.contains(&fact.domain) {
+        if fact.needs_projection_evidence() || predicates.binary_search(&fact.domain).is_err() {
             promises.push((
                 machine.id,
                 if result {
@@ -153,7 +149,7 @@ pub(super) fn prepare_promises(
 ) -> Judged<Vec<(MachineId, ReturnPromise)>> {
     // Pure predicates are still ordinary postconditions. Retain their header
     // rows, but do not invent an additional issuer obligation for their bodies.
-    let predicates = module
+    let mut predicates = module
         .types
         .scalar_qualifications
         .domains
@@ -170,7 +166,9 @@ pub(super) fn prepare_promises(
                 .filter(|domain| domain.is_pure_predicate() && domain.byte_predicate.is_none())
                 .map(|domain| Domain::Structural(domain.id)),
         )
-        .collect::<HashSet<_, BuildIndexHasher>>();
+        .collect::<Vec<_>>();
+    predicates.sort_unstable();
+    predicates.dedup();
     let mut promises = Vec::new();
     for machine in &module.machines {
         append_promises(
@@ -384,7 +382,7 @@ pub(crate) fn normal_membership_refinement(
                 .binding(&type_index, row, None)
                 .and_then(|binding| binding.membership(module, &type_index, None, row))
                 .map_err(|e| e.detail)?;
-            provided.insert(fact, Some(BTreeSet::new()));
+            provided.insert(fact, Some(DependencySet::new()));
         }
     }
     let mut required_results = Vec::new();
@@ -462,7 +460,7 @@ fn normal_result_membership_refinement_rows<'a>(
             selected_binding
                 .membership(module, type_index, None, row)
                 .map_err(|error| error.detail)?,
-            Some(BTreeSet::new()),
+            Some(DependencySet::new()),
         );
     }
     let declared = match selected_result {
@@ -485,7 +483,7 @@ fn normal_result_membership_refinement_rows<'a>(
         .into_iter()
         .filter(|fact| !fact.has_case_projection())
     {
-        provided.insert(fact, Some(BTreeSet::new()));
+        provided.insert(fact, Some(DependencySet::new()));
     }
     for row in required {
         let query = required_binding
@@ -508,7 +506,7 @@ fn normal_result_membership_refinement_rows<'a>(
                         subject: query.subject.clone(),
                         domain: Domain::Scalar(*domain),
                     },
-                    Some(BTreeSet::new()),
+                    Some(DependencySet::new()),
                 );
             }
         }
