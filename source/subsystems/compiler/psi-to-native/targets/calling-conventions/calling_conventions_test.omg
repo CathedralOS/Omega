@@ -37,15 +37,13 @@ public trait CallingConventionsTests {
     machine run(
         bufs: @mutable CallingConvBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data CallingConvTestFn = machine(bufs: @mutable CallingConvBufs) crashes? Trap terminates?;
+public data CallingConvTestFn = machine(bufs: @mutable CallingConvBufs) crashes? Trap;
 
 public machine with_cc_bufs<const Test: CallingConvTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: CallingConvBufs;
     Test(@mutable bufs);
@@ -76,7 +74,6 @@ machine test_vocabulary_shapes_clobbers_and_state_plan(
 )
     satisfies CallingConventionsTests::run
     crashes? Trap
-    terminates?
 {
     // Standalone vs field integer alignment caps.
     let s8: |voc|::OptValueShape = |voc|::shape_standalone_integer(8u16);
@@ -196,7 +193,6 @@ machine test_aggregate_sum_layouts_and_unwind(
 )
     satisfies CallingConventionsTests::run
     crashes? Trap
-    terminates?
 {
     // Payloadless 2-case sum -> 4-byte tag only.
     let no_common: [|voc|::ValueShape; 0] = [];
@@ -300,7 +296,6 @@ machine test_host_operations_idt_gate_and_process_entry(
 )
     satisfies CallingConventionsTests::run
     crashes? Trap
-    terminates?
 {
     // Roundtrip all 11 built-in HostCapability and key HostOperation spellings.
     assert_true(|ho|::host_capability_from_name("Process") == |ho|::CAP_PROCESS);
@@ -419,7 +414,6 @@ machine test_call_plan_evaluation_all_policies(
 )
     satisfies CallingConventionsTests::run
     crashes? Trap
-    terminates?
 {
     let i64_s: |voc|::ValueShape = |voc|::shape_integer(8u32, 8u16);
     let i32_s: |voc|::ValueShape = |voc|::shape_integer(4u32, 4u16);
@@ -638,7 +632,6 @@ machine test_boundary_plans_and_generated_entry_evidence(
 )
     satisfies CallingConventionsTests::run
     crashes? Trap
-    terminates?
 {
     let i64_s: |voc|::ValueShape = |voc|::shape_integer(8u32, 8u16);
     let sig_p: [|voc|::ValueShape; 2] = [i64_s, i64_s];
@@ -775,7 +768,6 @@ machine test_callback_materializations_and_ids(
 )
     satisfies CallingConventionsTests::run
     crashes? Trap
-    terminates?
 {
     let req_s: [u8; 32] = "package::Registrar::install#exac";
     let p_proc: [u8; 9] = "procedure";
