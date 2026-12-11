@@ -842,7 +842,7 @@ impl AcquiredBuildSource {
         let entries = returned.require_source_acquisition(self.source_capture())?;
         let mut source =
             self.declare_requests(returned.declaration(), returned.source_requests())?;
-        source.backings = returned.dependency_backings().into_iter().collect();
+        source.backings = returned.dependency_backings();
         source.custody.build_entries = entries.clone();
         Ok(source)
     }
@@ -853,7 +853,7 @@ impl AcquiredBuildSource {
     ) -> Result<DeclaredBuildSource, String> {
         let entries = result.require_source_acquisition(self.source_capture())?;
         let mut source = self.declare_requests(result.declaration(), result.source_requests())?;
-        source.backings = result.dependency_backings().into_iter().collect();
+        source.backings = result.dependency_backings();
         source.custody.build_entries = entries.clone();
         Ok(source)
     }

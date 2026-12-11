@@ -2,8 +2,8 @@
 //! retain that activation's declaration and demanded-source authority.
 
 use super::{BuildDependencySelection, ReturnedBuild};
-use package_compilation::build_declarations::{BuildDeclaration, BuildRequest};
 use package_compilation::PackageCompilationInputs;
+use package_compilation::build_declarations::{BuildDeclaration, BuildRequest};
 
 pub struct BuildSourceResult<'result> {
     returned: &'result mut ReturnedBuild,
@@ -31,10 +31,13 @@ impl<'result> BuildSourceResult<'result> {
 
     pub fn dependency_backings(
         &self,
-    ) -> std::collections::BTreeMap<
-        (package_compilation::build_declarations::DependencyPurpose, usize),
+    ) -> Vec<(
+        (
+            package_compilation::build_declarations::DependencyPurpose,
+            usize,
+        ),
         super::source_join::DependencyBacking,
-    > {
+    )> {
         self.returned.dependency_backings()
     }
 
