@@ -317,6 +317,16 @@ fn admit_inner<'source>(
             keys.packed_materialize_zero
                 .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
         }
+        RematerializationClass::PackedMaterializeZero256 => {
+            if !valid_pure_lineage()
+                || !function.blocks.has_materialize_definition(register)
+                || has_memory_access()
+            {
+                return Err(RuntimeRematerializationError::UnsupportedValue);
+            }
+            keys.packed_materialize_zero_256
+                .ok_or(RuntimeRematerializationError::ConstraintMismatch)?
+        }
         RematerializationClass::LocalFrameAddress => {
             let SelectedInstructionKind::FrameAddress {
                 slot: FrameStorageSlotId::Local(slot),

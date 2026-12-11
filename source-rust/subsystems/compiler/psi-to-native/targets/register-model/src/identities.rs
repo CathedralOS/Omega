@@ -450,6 +450,7 @@ pub fn target_register_environment_identity(
         selected_keys.vzeroupper,
         selected_keys.packed_load_256,
         selected_keys.packed_store_256,
+        selected_keys.packed_materialize_zero_256,
         selected_keys.packed_copy_256_reg,
         selected_keys.packed_splat_f32x8_reg,
         selected_keys.packed_add_f32x8_reg,

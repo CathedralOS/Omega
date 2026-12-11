@@ -275,8 +275,7 @@ fn zero_uncovered_storage(
     if is_fully_covered(&merged, 0, shape.byte_size) {
         return Ok(());
     }
-    let has_vec128 = super::super::zero_fill::vector128_zero_keys(builder).is_some();
-    let max_width = if has_vec128 { 16 } else { 8 };
+    let max_width = super::super::zero_fill::vector_zero_max_width(builder);
     let chunks = super::zeroed::coalesce_leaf_stores_with_max(
         uncovered_zero_chunks(shape.byte_size, &merged),
         max_width,
@@ -284,7 +283,7 @@ fn zero_uncovered_storage(
     if chunks.is_empty() {
         return Ok(());
     }
-    let (inline_max_bytes, inline_store_budget) = if has_vec128 {
+    let (inline_max_bytes, inline_store_budget) = if max_width >= 16 {
         (
             super::super::zero_fill::INLINE_HOME_MAX_BYTES,
             super::super::zero_fill::INLINE_VECTOR_MAX_STORES,

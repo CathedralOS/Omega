@@ -339,6 +339,7 @@ pub struct TargetRegisterEnvironmentConstraintKeys {
     pub vzeroupper: Option<RegisterConstraintKey>,
     pub packed_load_256: Option<RegisterConstraintKey>,
     pub packed_store_256: Option<RegisterConstraintKey>,
+    pub packed_materialize_zero_256: Option<RegisterConstraintKey>,
     pub packed_copy_256_reg: Option<RegisterConstraintKey>,
     pub packed_splat_f32x8_reg: Option<RegisterConstraintKey>,
     pub packed_add_f32x8_reg: Option<RegisterConstraintKey>,

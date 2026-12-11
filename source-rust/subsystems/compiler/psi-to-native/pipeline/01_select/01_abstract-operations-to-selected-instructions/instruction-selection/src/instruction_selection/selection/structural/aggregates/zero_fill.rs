@@ -12,6 +12,18 @@ use semantic_vocabulary::{IntegerValue, PlaceId};
 pub(crate) const INLINE_HOME_MAX_BYTES: u32 = 256;
 pub(crate) const INLINE_VECTOR_MAX_STORES: usize = 16;
 
+pub(crate) fn vector256_zero_keys(
+    builder: &Builder<'_>,
+) -> Option<(RegisterConstraintKey, RegisterConstraintKey)> {
+    if !builder.allow_vector128_copy {
+        return None;
+    }
+    Some((
+        builder.constraints.keys.packed_materialize_zero_256?,
+        builder.constraints.keys.packed_store_256?,
+    ))
+}
+
 pub(crate) fn vector128_zero_keys(
     builder: &Builder<'_>,
 ) -> Option<(RegisterConstraintKey, RegisterConstraintKey)> {
@@ -24,9 +36,20 @@ pub(crate) fn vector128_zero_keys(
     ))
 }
 
-fn vector128_zero_register(
+pub(crate) fn vector_zero_max_width(builder: &Builder<'_>) -> u32 {
+    if vector256_zero_keys(builder).is_some() {
+        32
+    } else if vector128_zero_keys(builder).is_some() {
+        16
+    } else {
+        8
+    }
+}
+
+fn vector_zero_register(
     builder: &mut Builder<'_>,
     mat_zero_key: RegisterConstraintKey,
+    bits: u16,
 ) -> Result<VirtualRegisterId, SelectedInstructionError> {
     let instruction = selected_instructions::SelectedInstructionId(
         builder
@@ -53,7 +76,7 @@ fn vector128_zero_register(
             .map_err(|_| SelectedInstructionError::custody())?,
     );
     let scalar_type = semantic_vocabulary::ScalarType::Integer(
-        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, 128)
+        semantic_vocabulary::IntegerType::new(semantic_vocabulary::IntegerSign::Unsigned, bits)
             .map_err(|_| SelectedInstructionError::custody())?,
     );
     builder
@@ -83,10 +106,24 @@ pub(crate) fn emit_zero_chunks(
     if chunks.is_empty() {
         return Ok(());
     }
-    let zero_vec = if chunks.iter().any(|&(_, width)| width == 16) {
+    let zero_vec256 = if chunks.iter().any(|&(_, width)| width == 32) {
+        let (mat_zero_key, store_256_key) =
+            vector256_zero_keys(builder).ok_or_else(SelectedInstructionError::custody)?;
+        let reg = vector_zero_register(builder, mat_zero_key, 256)?;
+        builder.emit(
+            SelectedInstructionKind::PackedMaterializeZero256,
+            mat_zero_key,
+            &[reg],
+            provenance(row),
+        )?;
+        Some((reg, store_256_key))
+    } else {
+        None
+    };
+    let zero_vec128 = if chunks.iter().any(|&(_, width)| width == 16) {
         let (mat_zero_key, store_128_key) =
             vector128_zero_keys(builder).ok_or_else(SelectedInstructionError::custody)?;
-        let reg = vector128_zero_register(builder, mat_zero_key)?;
+        let reg = vector_zero_register(builder, mat_zero_key, 128)?;
         builder.emit(
             SelectedInstructionKind::PackedMaterializeZero,
             mat_zero_key,
@@ -108,8 +145,18 @@ pub(crate) fn emit_zero_chunks(
         let (ptr, displacement) =
             super::super::memory_pointer(builder, row, place, pointer, offset, u32::from(width))?;
         memory(builder, row, place, offset, u32::from(width), role)?;
-        if width == 16 {
-            let (reg, store_128_key) = zero_vec.ok_or_else(SelectedInstructionError::custody)?;
+        if width == 32 {
+            let (reg, store_256_key) = zero_vec256.ok_or_else(SelectedInstructionError::custody)?;
+            builder.emit(
+                SelectedInstructionKind::PackedStore256 {
+                    byte_offset: displacement,
+                },
+                store_256_key,
+                &[ptr, reg],
+                provenance(row),
+            )?;
+        } else if width == 16 {
+            let (reg, store_128_key) = zero_vec128.ok_or_else(SelectedInstructionError::custody)?;
             builder.emit(
                 SelectedInstructionKind::PackedStore128 {
                     byte_offset: displacement,
@@ -137,8 +184,9 @@ pub(crate) fn whole_home(
     if byte_size == 0 {
         return Ok(());
     }
-    if vector128_zero_keys(builder).is_some() && byte_size <= INLINE_HOME_MAX_BYTES {
-        let chunks: Vec<(u32, u8)> = extent_copy::chunks_with_max(byte_size, 16).collect();
+    let max_width = vector_zero_max_width(builder);
+    if max_width >= 16 && byte_size <= INLINE_HOME_MAX_BYTES {
+        let chunks: Vec<(u32, u8)> = extent_copy::chunks_with_max(byte_size, max_width).collect();
         return emit_zero_chunks(builder, row, place, pointer, &chunks, role);
     }
     if byte_size <= extent_copy::INLINE_MAX_BYTES {

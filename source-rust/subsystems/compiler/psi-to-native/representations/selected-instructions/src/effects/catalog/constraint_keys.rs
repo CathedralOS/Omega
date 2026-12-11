@@ -907,6 +907,9 @@ impl SelectedConstraintKeys {
                 return self.rows.packed_extract_128_of_256_reg;
             }
             MachineSemanticKind::PackedCopy256Reg => return self.rows.packed_copy_256_reg,
+            MachineSemanticKind::PackedMaterializeZero256 => {
+                return self.rows.packed_materialize_zero_256;
+            }
             MachineSemanticKind::PackedSplatF32x8Reg => return self.rows.packed_splat_f32x8_reg,
             MachineSemanticKind::PackedAddF32x8Reg => return self.rows.packed_add_f32x8_reg,
             MachineSemanticKind::PackedSubF32x8Reg => return self.rows.packed_sub_f32x8_reg,

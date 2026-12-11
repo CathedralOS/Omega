@@ -581,9 +581,10 @@ fn encoded_effects(
         | Semantic::BitwiseOrI64Immediate
         | Semantic::BitwiseXorI64Immediate => clobber_flags(vec![0], vec![1]),
         Semantic::MaterializeI64 if variant == 1 => clobber_flags(vec![], vec![0]),
-        Semantic::MaterializeI64 | Semantic::ImageAddress | Semantic::PackedMaterializeZero => {
-            plain(vec![], vec![0])
-        }
+        Semantic::MaterializeI64
+        | Semantic::ImageAddress
+        | Semantic::PackedMaterializeZero
+        | Semantic::PackedMaterializeZero256 => plain(vec![], vec![0]),
         Semantic::Float32ToBits
         | Semantic::Float64ToBits
         | Semantic::BitsToFloat32
@@ -1084,6 +1085,7 @@ fn size(semantic: Semantic) -> Size {
         Semantic::Float32ToBits | Semantic::BitsToFloat32 => crate::encoder_resolved(4, Some(5)),
         Semantic::Float64ToBits | Semantic::BitsToFloat64 => Size::ExactBytes(5),
         Semantic::PackedMaterializeZero
+        | Semantic::PackedMaterializeZero256
         | Semantic::PackedAddI16x8Reg
         | Semantic::PackedSubI16x8Reg
         | Semantic::PackedNarrowI16x8ToU8x8SaturatingReg

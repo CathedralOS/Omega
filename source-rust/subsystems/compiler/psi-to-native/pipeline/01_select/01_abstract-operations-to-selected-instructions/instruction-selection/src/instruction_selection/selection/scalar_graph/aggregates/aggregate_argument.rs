@@ -244,6 +244,20 @@ pub(crate) fn transport(
         None
     };
     let mut registers = Vec::new();
+    let vector256_indirect_keys = (builder.allow_vector128_copy
+        && indirect.is_some()
+        && pointer.is_some()
+        && descriptor_words.is_none()
+        && target.shape.byte_size
+            >= crate::instruction_selection::selection::extent_copy::VECTOR128_MIN_BYTES
+        && builder.environment.target().architecture == target::Architecture::X86_64)
+        .then(|| {
+            Some((
+                builder.constraints.keys.packed_load_256?,
+                builder.constraints.keys.packed_store_256?,
+            ))
+        })
+        .flatten();
     let vector128_indirect_keys = (builder.allow_vector128_copy
         && indirect.is_some()
         && pointer.is_some()
@@ -264,6 +278,12 @@ pub(crate) fn transport(
     let fragments = if indirect.is_some() {
         let mut indirect_fragments = Vec::new();
         let mut offset = 0_u32;
+        if vector256_indirect_keys.is_some() {
+            while offset + 32 <= target.shape.byte_size {
+                indirect_fragments.push((offset, 32_u32, None, Some(offset)));
+                offset += 32;
+            }
+        }
         if vector128_indirect_keys.is_some() {
             while offset + 16 <= target.shape.byte_size {
                 indirect_fragments.push((offset, 16_u32, None, Some(offset)));
@@ -426,6 +446,73 @@ pub(crate) fn transport(
                 Default::default(),
             )?;
             registers.push(output);
+            continue;
+        }
+        if byte_size == 32
+            && let Some((load256_key, store256_key)) = vector256_indirect_keys
+            && let Some((src_ptr, src_disp)) = prepared_pointer
+            && let Some(stack_offset) = stack_offset
+        {
+            let value =
+                super::super::structural::views_and_bytes::byte_copy::vector256_transport_register(
+                    builder,
+                    load256_key,
+                    place,
+                    source_offset,
+                )?;
+            if indices.is_empty() {
+                super::super::structural_case::memory(
+                    builder,
+                    block,
+                    place,
+                    source_offset,
+                    32,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+            } else {
+                super::super::structural::runtime_address::footprint(
+                    builder,
+                    operation,
+                    place,
+                    source_offset,
+                    32,
+                    indices,
+                    super::super::structural::runtime_address::Written::None,
+                )?;
+            }
+            builder.emit(
+                selected_instructions::SelectedInstructionKind::PackedLoad256 {
+                    byte_offset: src_disp,
+                },
+                load256_key,
+                &[src_ptr, value],
+                Default::default(),
+            )?;
+            let (slot, address) = outgoing.ok_or_else(|| SelectedInstructionError::custody())?;
+            let (address, dst_disp) = super::super::structural::displaced_memory_pointer(
+                builder,
+                place,
+                address,
+                stack_offset,
+                32,
+                super::super::structural::provenance(operation),
+            )?;
+            super::super::structural::memory_at_origin(
+                builder,
+                super::super::call_arguments::invocation_memory_origin(operation),
+                place,
+                stack_offset,
+                32,
+                SelectedMemoryAccessRole::WriteOutgoing { slot },
+            )?;
+            builder.emit(
+                selected_instructions::SelectedInstructionKind::PackedStore256 {
+                    byte_offset: dst_disp,
+                },
+                store256_key,
+                &[address, value],
+                Default::default(),
+            )?;
             continue;
         }
         if byte_size == 16

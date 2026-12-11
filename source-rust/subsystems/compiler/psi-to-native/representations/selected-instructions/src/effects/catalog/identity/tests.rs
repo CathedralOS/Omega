@@ -95,7 +95,7 @@ fn keys() -> SelectedConstraintKeys {
             atomic_update: Some(instruction(56)),
             atomic_compare_exchange: Some(instruction(57)),
             atomic_compare_exchange_once: Some(instruction(59)),
-            atomic_compare_exchange_wide: None,
+            atomic_compare_exchange_wide: Some(instruction(1917)),
             atomic_bitwise_update: Some(instruction(58)),
             crash: instruction(780),
             privileged_crash: Some(instruction(915)),
@@ -277,6 +277,7 @@ fn keys() -> SelectedConstraintKeys {
             vzeroupper: Some(instruction(1045)),
             packed_load_256: Some(instruction(1046)),
             packed_store_256: Some(instruction(1047)),
+            packed_materialize_zero_256: Some(instruction(1916)),
             packed_copy_256_reg: Some(instruction(1048)),
             packed_splat_f32x8_reg: Some(instruction(1049)),
             packed_add_f32x8_reg: Some(instruction(1050)),
@@ -1125,7 +1126,7 @@ macro_rules! row {
     };
 }
 
-const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 613] = [
+const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 621] = [
     (MachineAlternativeFamily::InterruptControl, 256),
     (MachineAlternativeFamily::MemoryFence, 257),
     (MachineAlternativeFamily::CpuPause, 1902),
@@ -1444,6 +1445,7 @@ const PINNED_ALTERNATIVE_FAMILY_TAGS: [(MachineAlternativeFamily, u16); 613] = [
     (MachineAlternativeFamily::PackedLoad256, 407),
     (MachineAlternativeFamily::PackedStore256, 408),
     (MachineAlternativeFamily::PackedCopy256Reg, 409),
+    (MachineAlternativeFamily::PackedMaterializeZero256, 1938),
     (MachineAlternativeFamily::PackedSplatF32x8Reg, 410),
     (MachineAlternativeFamily::PackedAddF32x8Reg, 411),
     (MachineAlternativeFamily::PackedSubF32x8Reg, 412),

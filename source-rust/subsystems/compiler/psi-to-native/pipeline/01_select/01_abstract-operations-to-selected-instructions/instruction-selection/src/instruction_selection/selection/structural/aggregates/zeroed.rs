@@ -25,15 +25,14 @@ pub(crate) fn establish(
             .extend(row.work.iter().cloned());
         return Ok(());
     }
-    let has_vec128 = super::super::zero_fill::vector128_zero_keys(builder).is_some();
-    let (max_width, inline_max_bytes, inline_max_stores) = if has_vec128 {
+    let max_width = super::super::zero_fill::vector_zero_max_width(builder);
+    let (inline_max_bytes, inline_max_stores) = if max_width >= 16 {
         (
-            16u32,
             super::super::zero_fill::INLINE_HOME_MAX_BYTES,
             super::super::zero_fill::INLINE_VECTOR_MAX_STORES,
         )
     } else {
-        (8u32, extent_copy::INLINE_MAX_BYTES, INLINE_MAX_LEAF_STORES)
+        (extent_copy::INLINE_MAX_BYTES, INLINE_MAX_LEAF_STORES)
     };
     let leaf_stores = (shape.byte_size <= inline_max_bytes)
         .then(|| {
@@ -331,38 +330,68 @@ mod tests {
     }
 
     #[test]
-    fn u8x64_and_256b_zero_init_select_packed_16_byte_stores() {
-        let kinds64 = run_zeroed_u8_array(64);
+    fn u8x64_and_256b_zero_init_select_packed_256_byte_stores() {
+        let kinds48 = run_zeroed_u8_array(48);
         assert!(
-            !kinds64
+            kinds48
                 .iter()
-                .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
-            "64-byte array zero-init must unroll PackedStore128: {kinds64:?}"
+                .any(|k| matches!(k, SelectedInstructionKind::PackedMaterializeZero256)),
+            "48-byte array zero-init must materialize 256-bit zero vector: {kinds48:?}"
         );
-        let offsets64: Vec<u32> = kinds64
+        assert!(
+            kinds48
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::PackedMaterializeZero)),
+            "48-byte array zero-init must materialize 128-bit zero vector for 16B tail: {kinds48:?}"
+        );
+        let offsets48_256: Vec<u32> = kinds48
+            .iter()
+            .filter_map(|k| match *k {
+                SelectedInstructionKind::PackedStore256 { byte_offset } => Some(byte_offset),
+                _ => None,
+            })
+            .collect();
+        let offsets48_128: Vec<u32> = kinds48
             .iter()
             .filter_map(|k| match *k {
                 SelectedInstructionKind::PackedStore128 { byte_offset } => Some(byte_offset),
                 _ => None,
             })
             .collect();
-        assert_eq!(offsets64, vec![0, 16, 32, 48]);
+        assert_eq!(offsets48_256, vec![0]);
+        assert_eq!(offsets48_128, vec![32]);
+
+        let kinds64 = run_zeroed_u8_array(64);
+        assert!(
+            !kinds64
+                .iter()
+                .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
+            "64-byte array zero-init must unroll PackedStore256: {kinds64:?}"
+        );
+        let offsets64: Vec<u32> = kinds64
+            .iter()
+            .filter_map(|k| match *k {
+                SelectedInstructionKind::PackedStore256 { byte_offset } => Some(byte_offset),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(offsets64, vec![0, 32]);
 
         let kinds256 = run_zeroed_u8_array(256);
         assert!(
             !kinds256
                 .iter()
                 .any(|k| matches!(k, SelectedInstructionKind::ZeroBytes)),
-            "256-byte array zero-init must unroll PackedStore128: {kinds256:?}"
+            "256-byte array zero-init must unroll PackedStore256: {kinds256:?}"
         );
         let offsets256: Vec<u32> = kinds256
             .iter()
             .filter_map(|k| match *k {
-                SelectedInstructionKind::PackedStore128 { byte_offset } => Some(byte_offset),
+                SelectedInstructionKind::PackedStore256 { byte_offset } => Some(byte_offset),
                 _ => None,
             })
             .collect();
-        assert_eq!(offsets256, (0..16).map(|i| i * 16).collect::<Vec<_>>());
+        assert_eq!(offsets256, (0..8).map(|i| i * 32).collect::<Vec<_>>());
     }
 
     #[test]
@@ -384,7 +413,9 @@ mod tests {
                 !kinds.iter().any(|k| matches!(
                     k,
                     SelectedInstructionKind::PackedMaterializeZero
+                        | SelectedInstructionKind::PackedMaterializeZero256
                         | SelectedInstructionKind::PackedStore128 { .. }
+                        | SelectedInstructionKind::PackedStore256 { .. }
                 )),
                 "{length}-byte zero-init must not emit vector instructions when vector copies are forbidden: {kinds:?}"
             );

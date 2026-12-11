@@ -268,7 +268,7 @@ fn memory_pointer(
     byte_size: u32,
 ) -> Result<(VirtualRegisterId, u32), SelectedInstructionError> {
     let function = emission.function;
-    let admits = if byte_size == 16 {
+    let admits = if matches!(byte_size, 16 | 32) {
         emission
             .environment
             .admits_packed_vector_displacement(byte_offset, byte_size)
@@ -301,6 +301,16 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
     if extent.byte_size > extent_copy::INLINE_MAX_BYTES {
         return bulk_copy(emission, extent);
     }
+    let vector256_keys = (emission.allow_vector128_copy
+        && extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
+        && emission.environment.target().architecture == target::Architecture::X86_64)
+        .then(|| {
+            Some((
+                emission.constraints.keys.packed_load_256?,
+                emission.constraints.keys.packed_store_256?,
+            ))
+        })
+        .flatten();
     let vector128_keys = (emission.allow_vector128_copy
         && extent.byte_size >= extent_copy::VECTOR128_MIN_BYTES
         && matches!(
@@ -314,7 +324,13 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
         ))
     })
     .flatten();
-    let max_width = if vector128_keys.is_some() { 16 } else { 8 };
+    let max_width = if vector256_keys.is_some() {
+        32
+    } else if vector128_keys.is_some() {
+        16
+    } else {
+        8
+    };
     for (cursor, width) in extent_copy::chunks_with_max(extent.byte_size, max_width) {
         let byte_offset = extent
             .source_offset
@@ -331,7 +347,28 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
             .lineage_offset
             .checked_add(cursor)
             .ok_or_else(|| invalid(function))?;
-        let value = if width == 16
+        let value = if width == 32
+            && let Some((load256_key, _)) = vector256_keys
+        {
+            let scalar_type = semantic_vocabulary::ScalarType::Integer(
+                semantic_vocabulary::IntegerType::new(
+                    semantic_vocabulary::IntegerSign::Unsigned,
+                    256,
+                )
+                .map_err(|_| invalid(function))?,
+            );
+            emission.emit_typed(
+                SelectedInstructionKind::PackedLoad256 {
+                    byte_offset: displacement,
+                },
+                load256_key,
+                &[source],
+                extent.lineage_place,
+                lineage_offset,
+                scalar_type,
+                None,
+            )?
+        } else if width == 16
             && let Some((load128_key, _)) = vector128_keys
         {
             let scalar_type = semantic_vocabulary::ScalarType::Integer(
@@ -392,7 +429,16 @@ fn copy(emission: &mut Emission<'_>, extent: CopyExtent) -> Result<(), SelectedI
             u32::from(width),
         )?;
         let store = emission.instruction_id()?;
-        let (store_kind, store_key) = if width == 16
+        let (store_kind, store_key) = if width == 32
+            && let Some((_, store256_key)) = vector256_keys
+        {
+            (
+                SelectedInstructionKind::PackedStore256 {
+                    byte_offset: displacement,
+                },
+                store256_key,
+            )
+        } else if width == 16
             && let Some((_, store128_key)) = vector128_keys
         {
             (

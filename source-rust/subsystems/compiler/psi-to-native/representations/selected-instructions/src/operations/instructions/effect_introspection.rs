@@ -36,6 +36,8 @@ pub enum RematerializationClass {
     MaterializeScalarFloatImmediate,
     /// Zero-input 128-bit zero vector (`PackedMaterializeZero`).
     PackedMaterializeZero,
+    /// Zero-input 256-bit zero vector (`PackedMaterializeZero256`).
+    PackedMaterializeZero256,
     /// Constant local frame-slot address (`FrameAddress` of a non-spill local slot).
     LocalFrameAddress,
 }
@@ -652,6 +654,19 @@ impl SelectedInstructionKind {
                 control_flow: false,
                 rematerialization: RematerializationClass::PackedMaterializeZero,
             },
+            Self::PackedMaterializeZero256 => InstructionEffect {
+                memory: MemoryEffect::None,
+                may_trap: false,
+                touches_flags: false,
+                pure_scalar_dce: false,
+                pure_packed_dce: true,
+                licm_hoistable: true,
+                if_convert_pure: false,
+                pure_flag_setter: false,
+                call_or_barrier: false,
+                control_flow: false,
+                rematerialization: RematerializationClass::PackedMaterializeZero256,
+            },
             Self::MaterializeScalarFloatImmediate { .. } => InstructionEffect {
                 memory: MemoryEffect::None,
                 may_trap: false,
@@ -1058,6 +1073,7 @@ impl SelectedInstructionKind {
             RematerializationClass::MaterializeI64
                 | RematerializationClass::MaterializeScalarFloatImmediate
                 | RematerializationClass::PackedMaterializeZero
+                | RematerializationClass::PackedMaterializeZero256
         )
     }
 
@@ -1290,6 +1306,7 @@ impl SelectedInstructionKind {
             | Self::PackedLoad128Indexed { .. }
             | Self::PackedStore128Indexed { .. }
             | Self::PackedMaterializeZero
+            | Self::PackedMaterializeZero256
             | Self::PackedFromGpr64ZeroExtend
             | Self::PackedBroadcastGpr { .. }
             | Self::PackedToGpr64
