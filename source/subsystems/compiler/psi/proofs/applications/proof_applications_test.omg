@@ -15,15 +15,13 @@ public trait ProofAppsTests {
     machine run(
         bufs: @mutable ProofAppsTestBufs
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data ProofAppsTestFn = machine(bufs: @mutable ProofAppsTestBufs) crashes? Trap terminates?;
+public data ProofAppsTestFn = machine(bufs: @mutable ProofAppsTestBufs) crashes? Trap;
 
 public machine with_proof_apps_bufs<const Test: ProofAppsTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable bufs: ProofAppsTestBufs;
     Test(@mutable bufs);
@@ -65,30 +63,28 @@ machine add_selected_machine(
 
 machine u32_list_contains(
     items: @[u32],
-    len: u64,
+    item_count: u64,
     target: u32
-) -> bool
-    terminates?
-{
-    match len <= items.length {
-        true -> scan(items, len, target, 0u64),
+) -> bool {
+    match item_count <= items.length {
+        true -> scan(items, item_count, target, 0u64),
         _ -> false
     }
 
     machine scan(
         items: @[u32],
-        len: u64,
+        item_count: u64,
         target: u32,
-        i: u64
+        element_index: u64
     ) -> bool
-        requires len <= items.length && i <= len
-        terminates?
+        requires item_count <= items.length && element_index <= item_count
+        terminates by item_count - element_index
     {
-        match i < len {
+        transition element_index < item_count {
             true ->
-                match items[i] == target {
+                match items[element_index] == target {
                     true -> true,
-                    _ -> scan(items, len, target, i + 1u64)
+                    _ -> scan(items, item_count, target, element_index + 1u64)
                 },
             _ -> false
         }
@@ -100,12 +96,11 @@ machine test_product_selection_gates_callable_and_state_resolution(
 )
     satisfies ProofAppsTests::run
     crashes? Trap
-    terminates?
 {
     |pa|::plan_init(@mutable bufs.plan);
     let st: [u32; 1] = [2u32];
     let states: |pa|::SymSpan = |pa|::plan_push_symbols(@mutable bufs.plan, @st[..]);
-    let idx: u64 = |pa|::plan_add_machine(
+    let machine_index: u64 = |pa|::plan_add_machine(
         @mutable bufs.plan,
         |pa|::ProofApplicationMachine {
             machine_id: 1u32,
@@ -117,7 +112,7 @@ machine test_product_selection_gates_callable_and_state_resolution(
     );
     require_true(!|pa|::plan_callable(@bufs.plan, 1u32).found);
     require_true(!|pa|::plan_callable(@bufs.plan, 2u32).found);
-    |pa|::plan_set_product_selected(@mutable bufs.plan, idx, true);
+    |pa|::plan_set_product_selected(@mutable bufs.plan, machine_index, true);
     let c1: |pa|::OptDecl = |pa|::plan_callable(@bufs.plan, 1u32);
     let c2: |pa|::OptDecl = |pa|::plan_callable(@bufs.plan, 2u32);
     require_true(c1.found && c1.decl == 1u32);
@@ -129,7 +124,6 @@ machine test_static_binder_applications_reach_distinct_selected_targets(
 )
     satisfies ProofAppsTests::run
     crashes? Trap
-    terminates?
 {
     |pa|::plan_init(@mutable bufs.plan);
     |pa|::graph_init(@mutable bufs.graph);
@@ -193,7 +187,6 @@ machine test_repeated_declaration_payloads_contribute_all_formation_dependencies
 )
     satisfies ProofAppsTests::run
     crashes? Trap
-    terminates?
 {
     |pa|::plan_init(@mutable bufs.plan);
     let d1: [u32; 1] = [2u32];
@@ -261,27 +254,48 @@ machine test_invocation_roots_only_reach_demanded_and_selected_providers(
 )
     satisfies ProofAppsTests::run
     crashes? Trap
-    terminates?
 {
     |pa|::plan_init(@mutable bufs.plan);
     |pa|::graph_init(@mutable bufs.graph);
     add_selected_machine(@mutable bufs.plan, 1u32);
     add_selected_machine(@mutable bufs.plan, 2u32);
     add_selected_machine(@mutable bufs.plan, 3u32);
+    add_selected_machine(@mutable bufs.plan, 4u32);
 
     let c1: [|pa|::ProofApplicationCall; 1] = [|pa|::ProofApplicationCall { binder: 0u32, callee: 10u32, state: 0u32, operator: 0u32, arguments: |pa|::span_empty() }];
     let calls: |pa|::SymSpan = |pa|::graph_push_calls(@mutable bufs.graph, @c1[..]);
     require_true(|pa|::graph_add_machine(@mutable bufs.graph, |pa|::ProofCallMachine { machine_id: 1u32, calls: calls, cleanup: |pa|::span_empty() }));
 
-    let prov: [|pa|::ProviderEdge; 1] = [|pa|::ProviderEdge { requirement: 10u32, realization: 2u32 }];
+    // Sorted provider edges use binary search.
+    let sorted_prov: [|pa|::ProviderEdge; 3] = [
+        |pa|::ProviderEdge { requirement: 5u32, realization: 3u32 },
+        |pa|::ProviderEdge { requirement: 10u32, realization: 2u32 },
+        |pa|::ProviderEdge { requirement: 10u32, realization: 4u32 }
+    ];
+    require_true(|pa|::providers_sorted_by_requirement(@sorted_prov[..]));
     let roots: [u32; 1] = [1u32];
-    |pa|::reachability_run(@bufs.plan, @bufs.graph, @mutable bufs.ws, false, @prov[..], true, @roots[..]);
-    require_true(bufs.ws.machine_len == 2u64);
-    require_true(bufs.ws.machines[0] == 1u32 && bufs.ws.machines[1] == 2u32);
+    |pa|::reachability_run(@bufs.plan, @bufs.graph, @mutable bufs.ws, false, @sorted_prov[..], true, @roots[..]);
+    require_true(bufs.ws.machine_len == 3u64);
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 1u32));
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 2u32));
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 4u32));
     require_true(u32_list_contains(@bufs.ws.calls[..], bufs.ws.call_len, 10u32));
 
+    // Unsorted provider edges fall back to linear scan with identical results.
+    let unsorted_prov: [|pa|::ProviderEdge; 3] = [
+        |pa|::ProviderEdge { requirement: 10u32, realization: 4u32 },
+        |pa|::ProviderEdge { requirement: 5u32, realization: 3u32 },
+        |pa|::ProviderEdge { requirement: 10u32, realization: 2u32 }
+    ];
+    require_true(!|pa|::providers_sorted_by_requirement(@unsorted_prov[..]));
+    |pa|::reachability_run(@bufs.plan, @bufs.graph, @mutable bufs.ws, false, @unsorted_prov[..], true, @roots[..]);
+    require_true(bufs.ws.machine_len == 3u64);
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 1u32));
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 2u32));
+    require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 4u32));
+
     // Product-wide reachability without explicit roots includes machine 3.
-    |pa|::reachability_run(@bufs.plan, @bufs.graph, @mutable bufs.ws, true, @prov[..], false, @roots[0u64..0u64]);
+    |pa|::reachability_run(@bufs.plan, @bufs.graph, @mutable bufs.ws, true, @sorted_prov[..], false, @roots[0u64..0u64]);
     require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 3u32));
 }
 
@@ -290,7 +304,6 @@ machine test_incremental_invocation_walk_reuses_visited_set(
 )
     satisfies ProofAppsTests::run
     crashes? Trap
-    terminates?
 {
     |pa|::plan_init(@mutable bufs.plan);
     |pa|::graph_init(@mutable bufs.graph);
@@ -308,10 +321,11 @@ machine test_incremental_invocation_walk_reuses_visited_set(
     let no_prov: [|pa|::ProviderEdge; 1] = [|pa|::ProviderEdge { requirement: 0u32, realization: 0u32 }];
     |pa|::walk_init(@mutable bufs.ws);
 
-    // Batch 1: root [1] discovers [1, 2].
+    // Batch 1: root [1] discovers [1, 2] and skips call/edge tracking in machines-only mode.
     let batch1: [u32; 1] = [1u32];
-    |pa|::invocation_walk_step(@bufs.plan, @bufs.graph, @mutable bufs.ws, @no_prov[0u64..0u64], @batch1[..]);
+    |pa|::invocation_machines_walk_step(@bufs.plan, @bufs.graph, @mutable bufs.ws, @no_prov[0u64..0u64], @batch1[..]);
     require_true(bufs.ws.machine_len == 2u64);
+    require_true(bufs.ws.call_len == 0u64 && bufs.ws.invocation_len == 0u64);
     require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 1u32));
     require_true(u32_list_contains(@bufs.ws.machines[..], bufs.ws.machine_len, 2u32));
 
@@ -319,6 +333,7 @@ machine test_incremental_invocation_walk_reuses_visited_set(
     let batch2: [u32; 1] = [3u32];
     |pa|::invocation_walk_step(@bufs.plan, @bufs.graph, @mutable bufs.ws, @no_prov[0u64..0u64], @batch2[..]);
     require_true(bufs.ws.machine_len == 1u64 && bufs.ws.machines[0u64] == 3u32);
+    require_true(bufs.ws.invocation_len == 1u64);
 
     // Batch 3: repeating root [1] discovers 0 new machines.
     |pa|::invocation_walk_step(@bufs.plan, @bufs.graph, @mutable bufs.ws, @no_prov[0u64..0u64], @batch1[..]);
