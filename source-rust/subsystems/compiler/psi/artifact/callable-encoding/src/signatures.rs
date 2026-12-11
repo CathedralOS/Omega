@@ -21,8 +21,8 @@ wire_record! {
         multiplicity: Multiplicity,
         access: Access,
         qualifications: Ids,
-        projected_qualifications: List<PathQualification>,
-        additional_input_qualifications: List<PathQualification>,
+        projected_qualifications: List<PathQualification, 8>,
+        additional_input_qualifications: List<PathQualification, 8>,
     }
     ArgumentSubstitution: OutcomeSpecificCallArgumentSubstitution {
         argument_position: U32,
@@ -40,8 +40,8 @@ wire_record! {
         realization: Id,
     }
     ResultLifetime: DeclaredResultLifetime {
-        inputs: List<DeclaredLifetimeDependency>,
-        results: List<Path<DECLARED_LIFETIME_FAMILY>>,
+        inputs: List<DeclaredLifetimeDependency, 6>,
+        results: List<Path<DECLARED_LIFETIME_FAMILY>, 4>,
     }
 }
 wire_enum! {

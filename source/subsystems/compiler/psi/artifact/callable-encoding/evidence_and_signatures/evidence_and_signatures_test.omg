@@ -1,0 +1,147 @@
+use evidence.omg as ev;
+use signatures.omg as sig;
+
+public trait EvidenceAndSignaturesTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_evidence_owners_lanes_and_subjects_roundtrip()
+    satisfies EvidenceAndSignaturesTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 96];
+
+    let lane: |ev|::EvidenceLaneRow = |ev|::EvidenceLaneRow {
+        owner: |ev|::CallableOwnerRow { tag: |ev|::OWNER_RUNTIME, id: 13u32 },
+        kind: |ev|::LANE_ENSURES,
+        position: 2u32,
+        term_id: 44u32,
+        has_output_field: false,
+        subject_count: 2u32
+    };
+    let c0: |sig|::WireCursor = |ev|::encode_evidence_lane_head(@mutable buf[..], 0u64, lane);
+    assert_true(c0.code == |sig|::OK);
+
+    let s0: |ev|::SubjectRow = |ev|::SubjectRow {
+        tag: |ev|::SUBJECT_PARAMETER,
+        argument_position: 1u32,
+        parameter_position: 3u32,
+        has_steps: true,
+        step_count: 0u32
+    };
+    let c1: |sig|::WireCursor = |ev|::encode_subject(@mutable buf[..], c0.offset, s0);
+    assert_true(c1.code == |sig|::OK);
+
+    let s1: |ev|::SubjectRow = |ev|::SubjectRow {
+        tag: |ev|::SUBJECT_CLOSED,
+        argument_position: 5u32,
+        parameter_position: 0u32,
+        has_steps: false,
+        step_count: 0u32
+    };
+    let c2: |sig|::WireCursor = |ev|::encode_subject(@mutable buf[..], c1.offset, s1);
+    assert_true(c2.code == |sig|::OK);
+
+    let d0: |ev|::DecodedEvidenceLane = |ev|::decode_evidence_lane_head(@buf[..], 0u64);
+    assert_true(d0.code == |sig|::OK);
+    assert_true(d0.row.owner.tag == |ev|::OWNER_RUNTIME);
+    assert_true(d0.row.owner.id == 13u32);
+    assert_true(d0.row.kind == |ev|::LANE_ENSURES);
+    assert_true(d0.row.term_id == 44u32);
+    assert_true(d0.row.subject_count == 2u32);
+
+    let ds0: |ev|::DecodedSubject = |ev|::decode_subject(@buf[..], d0.offset);
+    assert_true(ds0.code == |sig|::OK);
+    assert_true(ds0.row.tag == |ev|::SUBJECT_PARAMETER);
+    assert_true(ds0.row.argument_position == 1u32);
+    assert_true(ds0.row.parameter_position == 3u32);
+    assert_true(ds0.row.has_steps);
+
+    let ds1: |ev|::DecodedSubject = |ev|::decode_subject(@buf[..], ds0.offset);
+    assert_true(ds1.code == |sig|::OK);
+    assert_true(ds1.offset == c2.offset);
+    assert_true(ds1.row.tag == |ev|::SUBJECT_CLOSED);
+    assert_true(ds1.row.argument_position == 5u32);
+}
+
+public machine test_signatures_dependencies_and_tight_bounds()
+    satisfies EvidenceAndSignaturesTests::run
+    crashes? Trap
+{
+    mutable buf: [u8; 64];
+
+    // 1. Referent and Stored lifetime dependencies.
+    let ref_dep: |sig|::LifetimeDependencyRow = |sig|::LifetimeDependencyRow {
+        tag: |sig|::DEP_REFERENT,
+        argument_index: 0u32,
+        access: |sig|::ACCESS_SHARED,
+        step_count: 0u32
+    };
+    let c0: |sig|::WireCursor = |sig|::encode_dependency(@mutable buf[..], 0u64, ref_dep);
+    assert_true(c0.code == |sig|::OK);
+    assert_true(c0.offset == 6u64);
+
+    let stored_dep: |sig|::LifetimeDependencyRow = |sig|::LifetimeDependencyRow {
+        tag: |sig|::DEP_STORED,
+        argument_index: 2u32,
+        access: |sig|::ACCESS_MUTABLE,
+        step_count: 0u32
+    };
+    let c1: |sig|::WireCursor = |sig|::encode_dependency(@mutable buf[..], c0.offset, stored_dep);
+    assert_true(c1.code == |sig|::OK);
+    assert_true(c1.offset == 16u64);
+
+    // 2. StructuralParameter header.
+    let sp: |sig|::StructuralParameterRow = |sig|::StructuralParameterRow {
+        slot_id: 9u32,
+        position: 1u32,
+        structural_type_id: 21u32,
+        multiplicity: |sig|::MULT_ONE,
+        access: |sig|::ACCESS_OWNED,
+        qualification_count: 0u32,
+        projected_qualification_count: 0u32,
+        additional_input_qualification_count: 0u32
+    };
+    let c2: |sig|::WireCursor = |sig|::encode_structural_parameter(@mutable buf[..], c1.offset, sp);
+    assert_true(c2.code == |sig|::OK);
+
+    let d0: |sig|::DecodedLifetimeDependency = |sig|::decode_dependency(@buf[..], 0u64);
+    assert_true(d0.code == |sig|::OK);
+    assert_true(d0.row.tag == |sig|::DEP_REFERENT);
+    assert_true(d0.row.access == |sig|::ACCESS_SHARED);
+
+    let d1: |sig|::DecodedLifetimeDependency = |sig|::decode_dependency(@buf[..], d0.offset);
+    assert_true(d1.code == |sig|::OK);
+    assert_true(d1.row.tag == |sig|::DEP_STORED);
+    assert_true(d1.row.argument_index == 2u32);
+    assert_true(d1.row.access == |sig|::ACCESS_MUTABLE);
+
+    let d2: |sig|::DecodedStructuralParameter = |sig|::decode_structural_parameter(@buf[..], d1.offset);
+    assert_true(d2.code == |sig|::OK);
+    assert_true(d2.offset == c2.offset);
+    assert_true(d2.row.slot_id == 9u32);
+    assert_true(d2.row.structural_type_id == 21u32);
+
+    // 3. Tight ResultLifetime bound (inputs min 6 bytes): 11 inputs > 60 remaining / 6 = 10 -> refused.
+    mutable small: [u8; 64];
+    let bad_rl: |sig|::ResultLifetimeRow = |sig|::ResultLifetimeRow { input_count: 11u32, result_count: 0u32 };
+    let enc_rl: |sig|::WireCursor = |sig|::encode_result_lifetime(@mutable small[..], 0u64, bad_rl);
+    assert_true(enc_rl.code == |sig|::OK);
+    let dec_rl: |sig|::DecodedResultLifetime = |sig|::decode_result_lifetime(@small[..], 0u64);
+    assert_true(dec_rl.code == |sig|::ERR_COUNT_EXCEEDS_REMAINING);
+}

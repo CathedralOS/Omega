@@ -1,0 +1,8 @@
+use evidence_and_signatures_test.omg as estest;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_callable_encoding_evidence_signatures" };
+    _ = builder.tests.group::<|estest|::EvidenceAndSignaturesTests::run>();
+}
