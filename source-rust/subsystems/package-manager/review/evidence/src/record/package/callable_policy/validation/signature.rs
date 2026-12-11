@@ -246,41 +246,79 @@ fn matches_normalized_lifetime_partition(arguments: &[u32], partition: &[u32]) -
         return false;
     }
     let mut first_seen = [0u32; 32];
+    let mut overflow_first_seen: Vec<u32> = Vec::new();
+    let mut seen_args: Option<std::collections::BTreeSet<u32>> = None;
     let mut next_fresh = 0usize;
-    for (index, (&arg, &part)) in arguments.iter().zip(partition.iter()).enumerate() {
+    for (&arg, &part) in arguments.iter().zip(partition.iter()) {
         let class = part as usize;
         if class == next_fresh {
-            let duplicate = if next_fresh <= first_seen.len() {
-                first_seen[..next_fresh].contains(&arg)
-            } else {
-                arguments[..index].contains(&arg)
-            };
-            if duplicate {
-                return false;
-            }
             if next_fresh < first_seen.len() {
+                if first_seen[..next_fresh].contains(&arg) {
+                    return false;
+                }
                 first_seen[next_fresh] = arg;
+            } else {
+                let seen = seen_args.get_or_insert_with(|| first_seen.iter().copied().collect());
+                if !seen.insert(arg) {
+                    return false;
+                }
+                overflow_first_seen.push(arg);
             }
             next_fresh += 1;
         } else if class < next_fresh {
-            if class < first_seen.len() {
-                if first_seen[class] != arg {
-                    return false;
-                }
+            let expected = if class < first_seen.len() {
+                first_seen[class]
             } else {
-                let Some(first_index) = partition[..index]
-                    .iter()
-                    .position(|&prior| prior as usize == class)
-                else {
-                    return false;
-                };
-                if arguments[first_index] != arg {
-                    return false;
-                }
+                overflow_first_seen[class - first_seen.len()]
+            };
+            if expected != arg {
+                return false;
             }
         } else {
             return false;
         }
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::matches_normalized_lifetime_partition;
+
+    #[test]
+    fn normalized_lifetime_partition_handles_small_and_large_class_counts() {
+        let mut arguments: Vec<u32> = (100..145).collect();
+        let mut partition: Vec<u32> = (0..45).collect();
+        arguments.push(140);
+        partition.push(40);
+        arguments.push(105);
+        partition.push(5);
+        assert!(matches_normalized_lifetime_partition(
+            &arguments, &partition
+        ));
+
+        let mut bad_repeat = arguments.clone();
+        bad_repeat[45] = 141;
+        assert!(!matches_normalized_lifetime_partition(
+            &bad_repeat,
+            &partition
+        ));
+
+        let mut dup_fresh = arguments.clone();
+        let mut dup_part = partition.clone();
+        dup_fresh.push(102);
+        dup_part.push(45);
+        assert!(!matches_normalized_lifetime_partition(
+            &dup_fresh, &dup_part
+        ));
+
+        let mut skipped_part = partition.clone();
+        skipped_part.push(46);
+        let mut skipped_args = arguments;
+        skipped_args.push(200);
+        assert!(!matches_normalized_lifetime_partition(
+            &skipped_args,
+            &skipped_part
+        ));
+    }
 }

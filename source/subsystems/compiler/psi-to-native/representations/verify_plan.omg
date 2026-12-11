@@ -65,18 +65,14 @@ public data PlanVerifyResult [copy] {
 }
 
 machine pv_ok(
-) -> PlanVerifyResult
-    terminates?
-{
+) -> PlanVerifyResult {
     PlanVerifyResult { ok: true, err_code: PV_OK, failing_id: 0 }
 }
 
 machine pv_fail(
     code: u8,
     id: u64
-) -> PlanVerifyResult
-    terminates?
-{
+) -> PlanVerifyResult {
     let id16: u16 = match id <= 65535 {
         true -> (id as u16),
         _ -> 65535u16
@@ -88,9 +84,7 @@ machine pv_fail(
 machine is_valid_alloc_gpr(
     arch: u8,
     r: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition arch {
         1 -> (r == 1 || r == 2 || r == 3 || (r >= 6 && r <= 15)), // Win64: rcx, rdx, rbx, rsi, rdi, r8..r15
         2 -> (r == 1 || r == 2 || r == 3 || (r >= 6 && r <= 15)), // SysV64: rcx, rdx, rbx, rsi, rdi, r8..r15
@@ -103,9 +97,7 @@ machine is_valid_alloc_gpr(
 machine is_valid_alloc_fp(
     arch: u8,
     r: u8
-) -> bool
-    terminates?
-{
+) -> bool {
     transition arch {
         1 -> (r <= 3), // Win64: xmm0..xmm3 (xmm4/xmm5 scratch)
         2 -> (r <= 4 || r == 6), // SysV64: xmm0..xmm4, xmm6 (xmm5/xmm7 scratch)
@@ -120,7 +112,6 @@ machine is_simd_2slot_val(
     v: u64
 ) -> bool
     requires v < 1024
-    terminates?
 {
     let bty: u16 = |psi|::strip_domains(prog, ir.vals[v].type_id);
     let di: u64 = ir.vals[v].def_inst;
@@ -132,9 +123,7 @@ machine val_crosses_call(
     plan: @|ra|::RegAllocPlan,
     s: u16,
     e: u16
-) -> bool
-    terminates?
-{
+) -> bool {
     transition {
         plan.has_call == 0 -> false,
         plan.call_count >= 16 -> true,
@@ -146,7 +135,8 @@ machine val_crosses_call(
         e: u16,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= 16
+        terminates by 2 * (16 - i) + 1
     {
         transition i < (plan.call_count as u64) && i < 16 {
             true -> step(plan, s, e, i),
@@ -160,7 +150,7 @@ machine val_crosses_call(
         i: u64
     ) -> bool
         requires i < 16
-        terminates?
+        terminates by 2 * (16 - i)
     {
         let cp: u16 = plan.call_pos[i];
         transition cp > s && cp < e {
@@ -178,7 +168,6 @@ machine is_coalesced_read_val(
     is_fp: bool
 ) -> bool
     requires v < 1024
-    terminates?
 {
     let di: u64 = plan.val_def[v] as u64;
     transition di > 0 && di < 1024 {
@@ -193,7 +182,6 @@ machine is_coalesced_read_val(
         is_fp: bool
     ) -> bool
         requires di < 1024
-        terminates?
     {
         let ins: |psi|::Inst = ir.insts[di];
         transition ins.op == |psi|::OP_READ && ins.arg0 > 0 && ins.arg0 < 128 {
@@ -208,7 +196,6 @@ machine is_coalesced_read_val(
         is_fp: bool
     ) -> bool
         requires pid < 128
-        terminates?
     {
         let pr: u8 = plan.place_reg[pid];
         let pf: u8 = plan.place_flags[pid];
@@ -222,9 +209,7 @@ public machine verify_regalloc_plan(
     prog: @|pops|::ProgramArena,
     ir: @|psi|::TerminalMachine,
     plan: @|ra|::RegAllocPlan
-) -> PlanVerifyResult
-    terminates?
-{
+) -> PlanVerifyResult {
     transition {
         plan.plan_ready == 0 -> pv_fail(PV_ERR_PLAN_NOT_READY, 0),
         ir.place_count >= 128 || ir.val_count >= 1024 || ir.block_count >= 512 || ir.inst_count >= 1024 || plan.spill_slot_count > 2048 ->
@@ -238,7 +223,6 @@ public machine verify_regalloc_plan(
         plan: @|ra|::RegAllocPlan
     ) -> PlanVerifyResult
         requires ir.place_count < 128, ir.val_count < 1024, ir.block_count < 512, ir.inst_count < 1024, plan.spill_slot_count <= 2048
-        terminates?
     {
         // 1. Frameless leaf consistency
         let fl_bad: bool = plan.is_leaf_frameless != 0 && (plan.has_call != 0 || plan.has_stack_place != 0 || plan.has_spilled_val != 0 || plan.callee_saved_count != 0
@@ -256,7 +240,6 @@ public machine verify_regalloc_plan(
         plan: @|ra|::RegAllocPlan
     ) -> PlanVerifyResult
         requires ir.place_count < 128, ir.val_count < 1024, ir.block_count < 512, ir.inst_count < 1024, plan.spill_slot_count <= 2048
-        terminates?
     {
         mutable place_gpr_mask: u32 = 0;
         mutable place_fp_mask: u32 = 0;
@@ -275,8 +258,8 @@ public machine verify_regalloc_plan(
         pg_mask: @mutable u32,
         pf_mask: @mutable u32
     ) -> PlanVerifyResult
-        requires ir.place_count < 128
-        terminates?
+        requires ir.place_count < 128, pid <= 128
+        terminates by 3 * (128 - pid) + 2
     {
         transition pid <= ir.place_count && pid < 128 {
             true -> step_place(prog, ir, plan, pid, pg_mask, pf_mask),
@@ -293,7 +276,7 @@ public machine verify_regalloc_plan(
         pf_mask: @mutable u32
     ) -> PlanVerifyResult
         requires ir.place_count < 128, pid < 128
-        terminates?
+        terminates by 3 * (128 - pid) + 1
     {
         let r: u8 = plan.place_reg[pid];
         transition r == |ra|::REG_NONE {
@@ -312,7 +295,7 @@ public machine verify_regalloc_plan(
         pf_mask: @mutable u32
     ) -> PlanVerifyResult
         requires ir.place_count < 128, pid < 128
-        terminates?
+        terminates by 3 * (128 - pid)
     {
         let pf: u8 = plan.place_flags[pid];
         let is_fp: bool = (pf & |ra|::PF_FLOAT) != 0;
@@ -364,7 +347,6 @@ public machine verify_regalloc_plan(
         pf_mask: u32
     ) -> PlanVerifyResult
         requires ir.place_count < 128, ir.val_count < 1024, ir.block_count < 512, ir.inst_count < 1024, plan.spill_slot_count <= 2048
-        terminates?
     {
         let rir: PlanVerifyResult = walk_blocks(prog, ir, plan, 1);
         transition rir.ok {
@@ -379,8 +361,8 @@ public machine verify_regalloc_plan(
         plan: @|ra|::RegAllocPlan,
         bi: u64
     ) -> PlanVerifyResult
-        requires ir.block_count < 512, ir.inst_count < 1024
-        terminates?
+        requires ir.block_count < 512, ir.inst_count < 1024, bi <= 512
+        terminates by 2 * (512 - bi) + 1
     {
         transition bi <= ir.block_count && bi < 512 {
             true -> step_blk(prog, ir, plan, bi),
@@ -395,7 +377,7 @@ public machine verify_regalloc_plan(
         bi: u64
     ) -> PlanVerifyResult
         requires ir.block_count < 512, ir.inst_count < 1024, bi < 512
-        terminates?
+        terminates by 2 * (512 - bi)
     {
         let b: |psi|::Block = ir.blocks[bi];
         let s: u64 = match b.first_inst < 1024 {
@@ -424,8 +406,8 @@ public machine verify_regalloc_plan(
         idx: u64,
         end_i: u64
     ) -> PlanVerifyResult
-        requires ir.inst_count < 1024
-        terminates?
+        requires ir.inst_count < 1024, idx <= 1025
+        terminates by 2 * (1025 - idx) + 1
     {
         transition idx < end_i && idx < 1024 {
             true -> step_inst(prog, ir, plan, idx, end_i),
@@ -441,7 +423,7 @@ public machine verify_regalloc_plan(
         end_i: u64
     ) -> PlanVerifyResult
         requires ir.inst_count < 1024, idx < 1024
-        terminates?
+        terminates by 2 * (1025 - idx)
     {
         let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let ins: |psi|::Inst = ir.insts[idx];
@@ -466,9 +448,7 @@ public machine verify_regalloc_plan(
         plan: @|ra|::RegAllocPlan,
         idx: u64,
         ins: |psi|::Inst
-    ) -> PlanVerifyResult
-        terminates?
-    {
+    ) -> PlanVerifyResult {
         let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
         transition !ops.known {
             true -> pv_fail(PV_ERR_UNKNOWN_OP, idx),
@@ -485,7 +465,8 @@ public machine verify_regalloc_plan(
         ops: |intr|::InstOperands,
         k: u64
     ) -> PlanVerifyResult
-        terminates?
+        requires k <= 2
+        terminates by 2 * (2 - k) + 1
     {
         transition k < (ops.place_count as u64) && k < 2 {
             true -> step_op_p(prog, ir, plan, idx, op, ops, k),
@@ -503,7 +484,7 @@ public machine verify_regalloc_plan(
         k: u64
     ) -> PlanVerifyResult
         requires k < 2
-        terminates?
+        terminates by 2 * (2 - k)
     {
         let pid: u64 = ops.places[k] as u64;
         transition pid == 0 || pid > ir.place_count {
@@ -521,7 +502,8 @@ public machine verify_regalloc_plan(
         ops: |intr|::InstOperands,
         k: u64
     ) -> PlanVerifyResult
-        terminates?
+        requires k <= 2
+        terminates by 2 * (2 - k) + 1
     {
         transition k < (ops.block_count as u64) && k < 2 {
             true -> step_op_b(prog, ir, plan, idx, op, ops, k),
@@ -539,7 +521,7 @@ public machine verify_regalloc_plan(
         k: u64
     ) -> PlanVerifyResult
         requires k < 2
-        terminates?
+        terminates by 2 * (2 - k)
     {
         let bid: u64 = ops.blocks[k] as u64;
         transition bid == 0 || bid > ir.block_count {
@@ -555,7 +537,6 @@ public machine verify_regalloc_plan(
         vid: u64
     ) -> bool
         requires vid < 1024
-        terminates?
     {
         let di: u64 = ir.vals[vid].def_inst;
         let erased_def: bool = di > 0 && di < |psi|::MAX_INSTS && (ir.inst_flags[di] & |psi|::INST_ERASED) != 0;
@@ -571,7 +552,8 @@ public machine verify_regalloc_plan(
         ops: |intr|::InstOperands,
         k: u64
     ) -> PlanVerifyResult
-        terminates?
+        requires k <= 4
+        terminates by 2 * (4 - k) + 1
     {
         transition k < (ops.val_count as u64) && k < 4 {
             true -> step_op_v(prog, ir, plan, idx, op, ops, k),
@@ -589,7 +571,7 @@ public machine verify_regalloc_plan(
         k: u64
     ) -> PlanVerifyResult
         requires k < 4
-        terminates?
+        terminates by 2 * (4 - k)
     {
         let vid: u64 = ops.vals[k] as u64;
         // OP_RECAST (81) and OP_SIMD_PACKED_MEM (106) can carry either a ValId or a PlaceId in arg0.
@@ -611,9 +593,7 @@ public machine verify_regalloc_plan(
         plan: @|ra|::RegAllocPlan,
         idx: u64,
         ops: |intr|::InstOperands
-    ) -> PlanVerifyResult
-        terminates?
-    {
+    ) -> PlanVerifyResult {
         let first: u64 = ops.call_args_first as u64;
         let cnt: u64 = ops.call_args_count as u64;
         transition {
@@ -632,8 +612,8 @@ public machine verify_regalloc_plan(
         cnt: u64,
         k: u64
     ) -> PlanVerifyResult
-        requires first <= |psi|::MAX_CALL_ARGS, cnt <= |psi|::MAX_CALL_ARGS, first <= |psi|::MAX_CALL_ARGS - cnt
-        terminates?
+        requires first <= |psi|::MAX_CALL_ARGS, cnt <= |psi|::MAX_CALL_ARGS, first <= |psi|::MAX_CALL_ARGS - cnt, k <= cnt
+        terminates by 2 * (cnt - k) + 1
     {
         transition k < cnt && first + k < |psi|::MAX_CALL_ARGS {
             true -> step_ca(prog, ir, plan, idx, first, cnt, k, first + k),
@@ -652,7 +632,7 @@ public machine verify_regalloc_plan(
         slot: u64
     ) -> PlanVerifyResult
         requires first <= |psi|::MAX_CALL_ARGS, cnt <= |psi|::MAX_CALL_ARGS, first <= |psi|::MAX_CALL_ARGS - cnt, k < cnt, slot < |psi|::MAX_CALL_ARGS
-        terminates?
+        terminates by 2 * (cnt - k)
     {
         let vid: u64 = ir.call_args[slot];
         transition {
@@ -672,7 +652,6 @@ public machine verify_regalloc_plan(
         pf_mask: u32
     ) -> PlanVerifyResult
         requires ir.val_count < 1024, ir.inst_count < 1024, plan.spill_slot_count <= 2048
-        terminates?
     {
         let rv: PlanVerifyResult = walk_val_props(prog, ir, plan, 1, pg_mask, pf_mask);
         transition rv.ok {
@@ -689,8 +668,8 @@ public machine verify_regalloc_plan(
         pg_mask: u32,
         pf_mask: u32
     ) -> PlanVerifyResult
-        requires ir.val_count < 1024, plan.spill_slot_count <= 2048
-        terminates?
+        requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v <= 1024
+        terminates by 4 * (1024 - v) + 3
     {
         transition v <= ir.val_count && v < 1024 {
             true -> step_val_prop(prog, ir, plan, v, pg_mask, pf_mask),
@@ -707,7 +686,7 @@ public machine verify_regalloc_plan(
         pf_mask: u32
     ) -> PlanVerifyResult
         requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v < 1024
-        terminates?
+        terminates by 4 * (1024 - v) + 2
     {
         let d: u16 = plan.val_def[v];
         let u: u16 = plan.val_last_use[v];
@@ -742,7 +721,7 @@ public machine verify_regalloc_plan(
         pf_mask: u32
     ) -> PlanVerifyResult
         requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v < 1024
-        terminates?
+        terminates by 4 * (1024 - v) + 1
     {
         transition d > u {
             true -> pv_fail(PV_ERR_BAD_VAL_INTERVAL, v),
@@ -770,7 +749,7 @@ public machine verify_regalloc_plan(
         pf_mask: u32
     ) -> PlanVerifyResult
         requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v < 1024
-        terminates?
+        terminates by 4 * (1024 - v)
     {
         let b: u32 = |ra|::bit_u32(r);
         let reg_ok: bool = match is_fp {
@@ -814,7 +793,7 @@ public machine verify_regalloc_plan(
         pf_mask: u32
     ) -> PlanVerifyResult
         requires ir.val_count < 1024, plan.spill_slot_count <= 2048, v < 1024
-        terminates?
+        terminates by 4 * (1024 - v)
     {
         let is_2slot: bool = is_simd_2slot_val(prog, ir, v);
         let bad: bool = match is_fused_or_folded {
@@ -838,7 +817,6 @@ public machine verify_regalloc_plan(
         pf_mask: u32
     ) -> PlanVerifyResult
         requires ir.val_count < 1024, ir.inst_count < 1024, plan.spill_slot_count <= 2048
-        terminates?
     {
         let _pg: u32 = pg_mask;
         let _pf: u32 = pf_mask;
@@ -855,7 +833,8 @@ public machine verify_regalloc_plan(
         arr: @mutable [u16; 32],
         i: u64
     )
-        terminates?
+        requires i <= 32
+        terminates by 2 * (32 - i) + 1
     {
         transition i < 32 {
             true -> do_z32(arr, i),
@@ -867,7 +846,7 @@ public machine verify_regalloc_plan(
             i: u64
         )
             requires i < 32
-            terminates?
+            terminates by 2 * (32 - i)
         {
             arr[i] = 0;
             transition {
@@ -881,7 +860,8 @@ public machine verify_regalloc_plan(
         i: u64,
         lim: u64
     )
-        terminates?
+        requires i <= 2048
+        terminates by 2 * (2048 - i) + 1
     {
         transition i < lim && i < 2048 {
             true -> do_zs(arr, i, lim),
@@ -894,7 +874,7 @@ public machine verify_regalloc_plan(
             lim: u64
         )
             requires i < 2048
-            terminates?
+            terminates by 2 * (2048 - i)
         {
             arr[i] = 0;
             transition {
@@ -912,8 +892,8 @@ public machine verify_regalloc_plan(
         fp_end: @mutable [u16; 32],
         slot_end: @mutable [u16; 2048]
     ) -> PlanVerifyResult
-        requires ir.inst_count < 1024, plan.spill_slot_count <= 2048
-        terminates?
+        requires ir.inst_count < 1024, plan.spill_slot_count <= 2048, idx <= 1024
+        terminates by 5 * (1024 - idx) + 4
     {
         transition idx <= ir.inst_count && idx < 1024 {
             true -> step_sweep(prog, ir, plan, idx, gpr_end, fp_end, slot_end),
@@ -931,7 +911,7 @@ public machine verify_regalloc_plan(
         slot_end: @mutable [u16; 2048]
     ) -> PlanVerifyResult
         requires ir.inst_count < 1024, plan.spill_slot_count <= 2048, idx < 1024
-        terminates?
+        terminates by 5 * (1024 - idx) + 3
     {
         let erased: bool = (ir.inst_flags[idx] & |psi|::INST_ERASED) != 0;
         let ins: |psi|::Inst = ir.insts[idx];
@@ -954,7 +934,7 @@ public machine verify_regalloc_plan(
         slot_end: @mutable [u16; 2048]
     ) -> PlanVerifyResult
         requires ir.inst_count < 1024, plan.spill_slot_count <= 2048, idx < 1024, v < 1024
-        terminates?
+        terminates by 5 * (1024 - idx) + 2
     {
         let d: u16 = plan.val_def[v];
         let u: u16 = plan.val_last_use[v];
@@ -990,7 +970,7 @@ public machine verify_regalloc_plan(
         slot_end: @mutable [u16; 2048]
     ) -> PlanVerifyResult
         requires ir.inst_count < 1024, plan.spill_slot_count <= 2048, idx < 1024, v < 1024
-        terminates?
+        terminates by 5 * (1024 - idx) + 1
     {
         let coal: bool = is_coalesced_read_val(ir, plan, v, r, is_fp);
         let ri: u64 = r as u64;
@@ -1016,7 +996,7 @@ public machine verify_regalloc_plan(
         slot_end: @mutable [u16; 2048]
     ) -> PlanVerifyResult
         requires ir.inst_count < 1024, plan.spill_slot_count <= 2048, idx < 1024, v < 1024, ri < 32
-        terminates?
+        terminates by 5 * (1024 - idx)
     {
         let prev_end: u16 = match is_fp {
             true -> fp_end[ri],
@@ -1052,7 +1032,7 @@ public machine verify_regalloc_plan(
         slot_end: @mutable [u16; 2048]
     ) -> PlanVerifyResult
         requires ir.inst_count < 1024, plan.spill_slot_count <= 2048, idx < 1024, v < 1024
-        terminates?
+        terminates by 5 * (1024 - idx) + 1
     {
         let s64: u64 = s as u64;
         let is_2slot: bool = is_simd_2slot_val(prog, ir, v);
@@ -1077,7 +1057,7 @@ public machine verify_regalloc_plan(
         slot_end: @mutable [u16; 2048]
     ) -> PlanVerifyResult
         requires ir.inst_count < 1024, plan.spill_slot_count <= 2048, idx < 1024, v < 1024, s64 >= 1, s64 <= 2048
-        terminates?
+        terminates by 5 * (1024 - idx)
     {
         let hi_i: u64 = s64 - 1;
         let lo_i: u64 = match is_2slot && s64 >= 2 {
