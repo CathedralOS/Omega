@@ -1,6 +1,7 @@
 use block_lookup_and_privacy.omg as flow_core;
 use native_borrows.omg as borrows;
 use storage_and_writes.omg as storage_writes;
+use terminators.omg as term_flow;
 
 public trait PsiSemanticsDescriptorTerminalFlowTests {
     machine run()
@@ -349,4 +350,78 @@ public machine test_storage_and_writes_consumption_escape_and_invalidations()
     require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_BOUNDED) == |storage_writes|::INVALIDATION_QUERY);
     require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_MUTABLE_BORROW, |storage_writes|::SHARED_MUTATION_NONE) == |storage_writes|::INVALIDATION_QUERY);
     require_true(|storage_writes|::classify_call_argument_invalidation(|storage_writes|::ACCESS_SHARED_BORROW, |storage_writes|::SHARED_MUTATION_UNBOUNDED) == |storage_writes|::INVALIDATION_OPAQUE);
+}
+
+public machine test_terminators_process_exit_arrivals_returns_and_handbacks()
+    satisfies PsiSemanticsDescriptorTerminalFlowTests::run
+    crashes? Trap
+{
+    // 1. Canonical scalar ProcessExit requires zero structural args/params, no attachment,
+    // matching scalar arity, and non-address integer types matching each actual operand.
+    let valid_exit_operands: [|term_flow|::ScalarExitOperandSpec; 1] = [|term_flow|::ScalarExitOperandSpec { declared_is_non_address_integer: true, declared_type_id: 7u32, actual_has_unique_type: true, actual_type_id: 7u32 }];
+    let address_exit_operands: [|term_flow|::ScalarExitOperandSpec; 1] = [|term_flow|::ScalarExitOperandSpec { declared_is_non_address_integer: false, declared_type_id: 7u32, actual_has_unique_type: true, actual_type_id: 7u32 }];
+    require_true(|term_flow|::is_scalar_process_exit_valid(0u64, true, true, 0u64, false, 1u64, @valid_exit_operands[..]));
+    require_true(!|term_flow|::is_scalar_process_exit_valid(1u64, true, true, 0u64, false, 1u64, @valid_exit_operands[..]));
+    require_true(!|term_flow|::is_scalar_process_exit_valid(0u64, true, true, 0u64, true, 1u64, @valid_exit_operands[..]));
+    require_true(!|term_flow|::is_scalar_process_exit_valid(0u64, true, true, 0u64, false, 1u64, @address_exit_operands[..]));
+
+    // 2. Arrival binding flow: access mismatch refused; owned ref-containing unrestricted
+    // consumes source; non-exact location escapes unless tracked ElementView with owned inventory.
+    let mismatch: |term_flow|::ArrivalBindingOutcome = |term_flow|::classify_arrival_binding_flow(
+        |storage_writes|::ACCESS_SHARED_BORROW,
+        |storage_writes|::ACCESS_OWNED,
+        |storage_writes|::MULTIPLICITY_AFFINE,
+        false,
+        true,
+        false,
+        false
+    );
+    require_true(!mismatch.valid);
+
+    let tracked_view_arrival: |term_flow|::ArrivalBindingOutcome = |term_flow|::classify_arrival_binding_flow(
+        |storage_writes|::ACCESS_OWNED,
+        |storage_writes|::ACCESS_OWNED,
+        |storage_writes|::MULTIPLICITY_UNRESTRICTED,
+        true,
+        false,
+        true,
+        true
+    );
+    require_true(tracked_view_arrival.valid && tracked_view_arrival.defines_consumed_source && !tracked_view_arrival.may_escape);
+
+    let untracked_arrival: |term_flow|::ArrivalBindingOutcome = |term_flow|::classify_arrival_binding_flow(
+        |storage_writes|::ACCESS_SHARED_BORROW,
+        |storage_writes|::ACCESS_SHARED_BORROW,
+        |storage_writes|::MULTIPLICITY_UNRESTRICTED,
+        false,
+        false,
+        false,
+        false
+    );
+    require_true(untracked_arrival.valid && !untracked_arrival.defines_consumed_source && untracked_arrival.may_escape);
+
+    // 3. Structural return exit classification.
+    let matching_return: |term_flow|::StructuralReturnOutcome = |term_flow|::classify_structural_return_exit(true, 10u32, 10u32, false);
+    require_true(matching_return.kind == |term_flow|::RETURN_EXIT_NORMAL && matching_return.records_return && matching_return.records_normal_exit
+        && matching_return.may_escape);
+
+    let empty_return: |term_flow|::StructuralReturnOutcome = |term_flow|::classify_structural_return_exit(true, 11u32, 10u32, true);
+    require_true(empty_return.kind == |term_flow|::RETURN_EXIT_UNINHABITED && !empty_return.records_return && !empty_return.records_normal_exit
+        && !empty_return.may_escape);
+
+    let bad_return: |term_flow|::StructuralReturnOutcome = |term_flow|::classify_structural_return_exit(true, 11u32, 10u32, false);
+    require_true(bad_return.kind == |term_flow|::RETURN_EXIT_REFUSED);
+
+    // 4. Terminal invocation contents invalidation.
+    require_true(!|term_flow|::terminal_invocation_invalidates_contents(true, true, false));
+    require_true(|term_flow|::terminal_invocation_invalidates_contents(false, true, false));
+    require_true(|term_flow|::terminal_invocation_invalidates_contents(true, false, false));
+    require_true(|term_flow|::terminal_invocation_invalidates_contents(true, true, true));
+
+    // 5. Normal-exit exclusive-borrow unknown contents handback validation.
+    let valid_handback: [|term_flow|::UnknownContentsHandbackEntry; 1] = [|term_flow|::UnknownContentsHandbackEntry { contents_kind: |term_flow|::UNKNOWN_CONTENTS_VALUE, ends_with_unknown_contents_segment: true }];
+    let referent_handback: [|term_flow|::UnknownContentsHandbackEntry; 1] = [|term_flow|::UnknownContentsHandbackEntry { contents_kind: |term_flow|::UNKNOWN_CONTENTS_REFERENT, ends_with_unknown_contents_segment: true }];
+    require_true(|term_flow|::validate_normal_exit_unknown_contents(true, @valid_handback[..]));
+    require_true(!|term_flow|::validate_normal_exit_unknown_contents(true, @referent_handback[..]));
+    require_true(|term_flow|::validate_normal_exit_unknown_contents(false, @referent_handback[..]));
 }
