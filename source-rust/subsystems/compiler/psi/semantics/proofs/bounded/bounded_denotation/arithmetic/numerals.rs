@@ -28,24 +28,30 @@ impl Denotation {
     }
     pub(super) fn numeral_prefix(
         &mut self,
-        c: NumeralCtor,
-        prefix: u32,
+        constructor: NumeralCtor,
+        prefix_declaration_index: u32,
     ) -> Result<u32, BoundedDenotationError> {
-        if let Some(&p) = self.tables.numeral_prefixes.get(&(c, prefix)) {
-            return Ok(p);
+        if let Some(&declaration_index) = self
+            .tables
+            .numeral_prefixes
+            .get(&(constructor, prefix_declaration_index))
+        {
+            return Ok(declaration_index);
         }
-        let fp = self.numeral_ctor(c)?;
-        let (f, a, int) = (
-            self.constant(fp),
-            self.constant(prefix),
+        let constructor_declaration_index = self.numeral_ctor(constructor)?;
+        let (constructor_term, prefix_term, int) = (
+            self.constant(constructor_declaration_index),
+            self.constant(prefix_declaration_index),
             self.integer_constant()?,
         );
-        let body = self.app(f, a);
-        let p = self.position()?;
+        let body = self.app(constructor_term, prefix_term);
+        let declaration_index = self.position()?;
         self.declarations
             .push(Declaration::definition(0, int, body));
-        self.tables.numeral_prefixes.insert((c, prefix), p);
-        Ok(p)
+        self.tables
+            .numeral_prefixes
+            .insert((constructor, prefix_declaration_index), declaration_index);
+        Ok(declaration_index)
     }
     pub(super) fn binary_integer(
         &mut self,
@@ -64,22 +70,23 @@ impl Denotation {
         negative: bool,
         bits: impl Iterator<Item = bool>,
     ) -> Result<u32, BoundedDenotationError> {
-        let mut p = self.numeral_zero()?;
-        let zero = p;
+        let mut prefix_declaration_index = self.numeral_zero()?;
+        let zero_declaration_index = prefix_declaration_index;
         for bit in bits {
-            p = self.numeral_prefix(
+            prefix_declaration_index = self.numeral_prefix(
                 if bit {
                     NumeralCtor::Odd
                 } else {
                     NumeralCtor::Double
                 },
-                p,
+                prefix_declaration_index,
             )?;
         }
-        if negative && p != zero {
-            p = self.numeral_prefix(NumeralCtor::Negate, p)?;
+        if negative && prefix_declaration_index != zero_declaration_index {
+            prefix_declaration_index =
+                self.numeral_prefix(NumeralCtor::Negate, prefix_declaration_index)?;
         }
-        Ok(p)
+        Ok(prefix_declaration_index)
     }
     pub(super) fn binary_term(
         &mut self,
