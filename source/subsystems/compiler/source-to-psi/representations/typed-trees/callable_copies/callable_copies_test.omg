@@ -1,0 +1,106 @@
+use callable_copies.omg as copies;
+
+public trait CallableCopiesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_sorted_handle_dedup_and_contract_cache()
+    satisfies CallableCopiesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable keys: [|copies|::HandleKey; 4] = [
+        |copies|::HandleKey { index: 0u64, generation: 0u64 },
+        |copies|::HandleKey { index: 0u64, generation: 0u64 },
+        |copies|::HandleKey { index: 0u64, generation: 0u64 },
+        |copies|::HandleKey { index: 0u64, generation: 0u64 }
+    ];
+    let k_a: |copies|::HandleKey = |copies|::HandleKey { index: 5u64, generation: 1u64 };
+    let k_b: |copies|::HandleKey = |copies|::HandleKey { index: 2u64, generation: 1u64 };
+    let k_c: |copies|::HandleKey = |copies|::HandleKey { index: 5u64, generation: 2u64 };
+
+    let r1: |copies|::SortedInsertOutcome = |copies|::insert_sorted_handle_key(@mutable keys[..], 0u64, k_a);
+    require_true(r1.inserted && r1.new_len == 1u64);
+    let r2: |copies|::SortedInsertOutcome = |copies|::insert_sorted_handle_key(@mutable keys[..], 1u64, k_b);
+    require_true(r2.inserted && r2.new_len == 2u64 && r2.position == 0u64);
+    let r_dup: |copies|::SortedInsertOutcome = |copies|::insert_sorted_handle_key(@mutable keys[..], 2u64, k_a);
+    require_true(!r_dup.inserted && r_dup.new_len == 2u64);
+    let r3: |copies|::SortedInsertOutcome = |copies|::insert_sorted_handle_key(@mutable keys[..], 2u64, k_c);
+    require_true(r3.inserted && r3.new_len == 3u64 && r3.position == 2u64);
+    require_true(keys[0u64].index == 2u64 && keys[1u64].generation == 1u64 && keys[2u64].generation == 2u64);
+
+    // Contract copy cache: miss -> reserve/insert -> hit.
+    mutable cache: [|copies|::CopyEntry; 4] = [
+        |copies|::CopyEntry {
+            source: |copies|::HandleKey { index: 0u64, generation: 0u64 },
+            destination: |copies|::HandleKey { index: 0u64, generation: 0u64 }
+        },
+        |copies|::CopyEntry {
+            source: |copies|::HandleKey { index: 0u64, generation: 0u64 },
+            destination: |copies|::HandleKey { index: 0u64, generation: 0u64 }
+        },
+        |copies|::CopyEntry {
+            source: |copies|::HandleKey { index: 0u64, generation: 0u64 },
+            destination: |copies|::HandleKey { index: 0u64, generation: 0u64 }
+        },
+        |copies|::CopyEntry {
+            source: |copies|::HandleKey { index: 0u64, generation: 0u64 },
+            destination: |copies|::HandleKey { index: 0u64, generation: 0u64 }
+        }
+    ];
+    let dst_a: |copies|::HandleKey = |copies|::HandleKey { index: 100u64, generation: 1u64 };
+    let dst_b: |copies|::HandleKey = |copies|::HandleKey { index: 101u64, generation: 1u64 };
+
+    let miss1: |copies|::ContractLookupOutcome = |copies|::lookup_contract_copy(@cache[..], 0u64, k_a);
+    require_true(!miss1.found);
+    let len1: u64 = |copies|::insert_contract_copy(@mutable cache[..], 0u64, k_a, dst_a, miss1.insert_position);
+    require_true(len1 == 1u64);
+
+    let miss2: |copies|::ContractLookupOutcome = |copies|::lookup_contract_copy(@cache[..], 1u64, k_b);
+    require_true(!miss2.found && miss2.insert_position == 0u64);
+    let len2: u64 = |copies|::insert_contract_copy(@mutable cache[..], 1u64, k_b, dst_b, miss2.insert_position);
+    require_true(len2 == 2u64);
+
+    let hit_a: |copies|::ContractLookupOutcome = |copies|::lookup_contract_copy(@cache[..], 2u64, k_a);
+    require_true(hit_a.found && hit_a.destination.index == 100u64);
+    let hit_b: |copies|::ContractLookupOutcome = |copies|::lookup_contract_copy(@cache[..], 2u64, k_b);
+    require_true(hit_b.found && hit_b.destination.index == 101u64);
+}
+
+machine test_payload_classification_and_cow_guards()
+    satisfies CallableCopiesTests::run
+    crashes? Trap
+    terminates?
+{
+    require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_TYPE_EXPRESSION, false, false) == |copies|::PAYLOAD_TYPE_EXPR);
+    require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_ZERO_VALUE, false, false) == |copies|::PAYLOAD_ZERO_VALUE);
+    require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_STRUCT_LITERAL, false, false) == |copies|::PAYLOAD_STRUCT_INLINE);
+    require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_STRUCT_LITERAL, false, true) == |copies|::PAYLOAD_COMPLEX);
+    require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_MATCH, false, false) == |copies|::PAYLOAD_NONE);
+    require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_MATCH, true, false) == |copies|::PAYLOAD_COMPLEX);
+    require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_CALL, false, false) == |copies|::PAYLOAD_COMPLEX);
+    require_true(|copies|::classify_expression_payload_kind(|copies|::EXPR_OTHER, false, false) == |copies|::PAYLOAD_NONE);
+
+    require_true(!|copies|::needs_parameter_writeback(7u64, 7u64));
+    require_true(|copies|::needs_parameter_writeback(7u64, 8u64));
+    require_true(!|copies|::needs_contract_writeback(false, 1u64, 2u64, 3u64, 4u64));
+    require_true(!|copies|::needs_contract_writeback(true, 1u64, 1u64, 3u64, 3u64));
+    require_true(|copies|::needs_contract_writeback(true, 1u64, 2u64, 3u64, 3u64));
+}
