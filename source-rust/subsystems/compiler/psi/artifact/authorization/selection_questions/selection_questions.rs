@@ -368,7 +368,9 @@ fn actual_calls<'module>(
         }
     }
     if calls.len() > 1 {
-        calls.sort_unstable_by_key(|(site, _)| *site);
+        if !calls.windows(2).all(|rows| rows[0].0 <= rows[1].0) {
+            calls.sort_unstable_by_key(|(site, _)| *site);
+        }
         if calls.windows(2).any(|rows| rows[0].0 == rows[1].0) {
             return Err("published selection has repeated invocation coordinates".into());
         }
@@ -376,25 +378,12 @@ fn actual_calls<'module>(
     Ok(calls)
 }
 
-fn lookup<Key: Ord + Copy, Value>(rows: &[(Key, Value)], key: Key) -> Option<&Value> {
-    rows.binary_search_by_key(&key, |(key, _)| *key)
-        .ok()
-        .map(|index| &rows[index].1)
+fn lookup_index<Key: Ord + Copy, Value>(rows: &[(Key, Value)], key: Key) -> Option<usize> {
+    rows.binary_search_by_key(&key, |(key, _)| *key).ok()
 }
 
-fn cover<Key: Ord + Copy, Value>(
-    rows: &[(Key, Value)],
-    covered: &mut [bool],
-    key: Key,
-) -> Result<(), ()> {
-    let index = rows
-        .binary_search_by_key(&key, |(key, _)| *key)
-        .map_err(|_| ())?;
-    if std::mem::replace(&mut covered[index], true) {
-        Err(())
-    } else {
-        Ok(())
-    }
+fn lookup<Key: Ord + Copy, Value>(rows: &[(Key, Value)], key: Key) -> Option<&Value> {
+    lookup_index(rows, key).map(|index| &rows[index].1)
 }
 
 type MachineOrigin = (
@@ -411,8 +400,11 @@ fn origin_heads(
 ) -> &[MachineOrigin] {
     let key = (machine, source);
     let start = rows.partition_point(|(row, _)| *row < key);
-    let end = rows.partition_point(|(row, _)| *row <= key);
-    &rows[start..end]
+    let count = rows[start..]
+        .iter()
+        .take_while(|(row, _)| *row == key)
+        .count();
+    &rows[start..start + count]
 }
 
 fn origin(
@@ -473,7 +465,9 @@ pub fn validate_selection_questions(
         }
         identities.push((&row.identity, row.purpose, id));
     }
-    identities.sort_unstable();
+    if identities.len() > 1 && !identities.windows(2).all(|rows| rows[0] <= rows[1]) {
+        identities.sort_unstable();
+    }
     if let Some(rows) = identities
         .windows(2)
         .find(|rows| rows[0].0 == rows[1].0 && rows[0].1 == rows[1].1)
@@ -585,7 +579,9 @@ pub fn validate_selection_questions(
         }
     }
     if constructed.len() > 1 {
-        constructed.sort_unstable_by_key(|(site, _)| *site);
+        if !constructed.windows(2).all(|rows| rows[0].0 <= rows[1].0) {
+            constructed.sort_unstable_by_key(|(site, _)| *site);
+        }
         if constructed.windows(2).any(|rows| rows[0].0 == rows[1].0) {
             return Err("published selection repeats a descriptor construction coordinate".into());
         }
@@ -649,11 +645,13 @@ pub fn validate_selection_questions(
             _ => (),
         }
     }
-    if structures.len() > 1 {
-        structures.sort_unstable_by_key(|(key, _)| *key);
+    if structures.len() > 1 && !structures.windows(2).all(|rows| rows[0].0 < rows[1].0) {
+        if !structures.windows(2).all(|rows| rows[0].0 <= rows[1].0) {
+            structures.sort_unstable_by_key(|(key, _)| *key);
+        }
         structures.dedup_by_key(|(key, _)| *key);
     }
-    if origins.len() > 1 {
+    if origins.len() > 1 && !origins.windows(2).all(|rows| rows[0] <= rows[1]) {
         origins.sort_unstable();
     }
     // A declaration starts at one head of an emitted machine, with one
@@ -677,7 +675,12 @@ pub fn validate_selection_questions(
         }
     }
     if boundary_origins.len() > 1 {
-        boundary_origins.sort_unstable_by_key(|(key, _)| *key);
+        if !boundary_origins
+            .windows(2)
+            .all(|rows| rows[0].0 <= rows[1].0)
+        {
+            boundary_origins.sort_unstable_by_key(|(key, _)| *key);
+        }
         if boundary_origins
             .windows(2)
             .any(|rows| rows[0].0 == rows[1].0)
@@ -691,14 +694,17 @@ pub fn validate_selection_questions(
             .as_ref()
             .ok_or("source selection machine has no checked semantic declaration")?;
         let start = origins.partition_point(|((id, _), _)| *id < machine.id);
-        let end = origins.partition_point(|((id, _), _)| *id <= machine.id);
-        if !origins[start..end].iter().any(|((_, id), head)| {
-            *head == machine.entry
-                && packet.declarations.get(*id).is_some_and(|row| {
-                    module.identities.text(checked.semantic_declaration)
-                        == Some(row.identity.as_str())
-                })
-        }) {
+        if !origins[start..]
+            .iter()
+            .take_while(|((id, _), _)| *id == machine.id)
+            .any(|((_, id), head)| {
+                *head == machine.entry
+                    && packet.declarations.get(*id).is_some_and(|row| {
+                        module.identities.text(checked.semantic_declaration)
+                            == Some(row.identity.as_str())
+                    })
+            })
+        {
             return Err("published machine origins omit its checked semantic declaration".into());
         }
     }
@@ -722,8 +728,9 @@ pub fn validate_selection_questions(
                 target,
             } => {
                 let row = published_question(packet, *id)?;
-                let actual = lookup(&calls, (*machine, *site))
+                let call_index = lookup_index(&calls, (*machine, *site))
                     .ok_or("invocation selection names no actual emitted call")?;
+                let actual = &calls[call_index].1;
                 match *site {
                     CallableInvocationSite::CleanupAction { .. } => {
                         if row.occurrence.lexical_owner != *original_caller {
@@ -799,7 +806,7 @@ pub fn validate_selection_questions(
                 ) {
                     return Err("invocation selection has no checked source callable".into());
                 }
-                if cover(&calls, &mut covered_calls, (*machine, *site)).is_err() {
+                if std::mem::replace(&mut covered_calls[call_index], true) {
                     return Err("invocation selection repeats an emitted call".into());
                 }
                 joined_questions.push(*id);
@@ -813,12 +820,13 @@ pub fn validate_selection_questions(
             } => {
                 let row = published_question(packet, *id)?;
                 declaration(packet, *selected)?;
-                if row.selected != SelectionReference::Declaration(*selected)
-                    || lookup(&constructed, (*machine, *operation)) != Some(descriptor)
-                    || origin(&origins, *machine, row.occurrence.lexical_owner).is_none()
-                {
-                    return Err("descriptor selection differs from its actual construction".into());
-                }
+                let constructed_index = lookup_index(&constructed, (*machine, *operation))
+                    .filter(|&index| &constructed[index].1 == descriptor)
+                    .filter(|_| {
+                        row.selected == SelectionReference::Declaration(*selected)
+                            && origin(&origins, *machine, row.occurrence.lexical_owner).is_some()
+                    })
+                    .ok_or("descriptor selection differs from its actual construction")?;
                 let value = module
                     .execution
                     .callables
@@ -829,7 +837,7 @@ pub fn validate_selection_questions(
                         "descriptor selection lost its original selected declaration".into(),
                     );
                 }
-                if cover(&constructed, &mut covered_values, (*machine, *operation)).is_err() {
+                if std::mem::replace(&mut covered_values[constructed_index], true) {
                     return Err("descriptor selection repeats a construction".into());
                 }
                 joined_questions.push(*id);
@@ -876,7 +884,9 @@ pub fn validate_selection_questions(
         }
     }
     if folded_edges.len() > 1 {
-        folded_edges.sort_unstable();
+        if !folded_edges.windows(2).all(|rows| rows[0] <= rows[1]) {
+            folded_edges.sort_unstable();
+        }
         if folded_edges.windows(2).any(|rows| rows[0] == rows[1]) {
             return Err("folded selection repeats an emitted head edge".into());
         }
@@ -892,7 +902,7 @@ pub fn validate_selection_questions(
             "published descriptor construction lacks its exact source selection question".into(),
         );
     }
-    if joined_questions.len() > 1 {
+    if joined_questions.len() > 1 && !joined_questions.windows(2).all(|rows| rows[0] <= rows[1]) {
         joined_questions.sort_unstable();
     }
     for (id, row) in packet.questions.iter() {
