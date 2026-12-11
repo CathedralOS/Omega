@@ -132,7 +132,7 @@ impl TerminalExecution<'_> {
                     && *root == parameter.place
                 {
                     let storage = terminal_semantics::canonical_structural_storage_path(
-                        self.structural_types().values(),
+                        self.structural_types(),
                         parameter.structural_type,
                         path,
                     )

@@ -511,10 +511,7 @@ impl TerminalExecution<'_> {
         )? {
             return Ok(Some(presented));
         }
-        if !terminal_semantics::view_descriptor_parameter(
-            parameter,
-            self.structural_types().values(),
-        ) {
+        if !terminal_semantics::view_descriptor_parameter(parameter, self.structural_types()) {
             return Err(malformed());
         }
         if !argument.path.is_empty() {
@@ -588,13 +585,9 @@ impl TerminalExecution<'_> {
         {
             return Err(malformed());
         }
-        let window = terminal_semantics::fixed_byte_array_window(
-            types.values(),
-            source,
-            argument,
-            parameter,
-        )
-        .ok_or(malformed())?;
+        let window =
+            terminal_semantics::fixed_byte_array_window(types, source, argument, parameter)
+                .ok_or(malformed())?;
         let ByteSequenceBinding::Immutable(bytes) = borrowed else {
             return Err(malformed());
         };
@@ -655,7 +648,7 @@ impl TerminalExecution<'_> {
             return Err(malformed());
         }
         let window = terminal_semantics::fixed_byte_array_loan(
-            self.structural_types().values(),
+            self.structural_types(),
             self.program.catalogs.types.structural_domains.iter(),
             &source,
             argument,

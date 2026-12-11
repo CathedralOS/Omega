@@ -69,7 +69,7 @@ impl BoundaryStorageInputs {
         source: &ByteSequenceBinding,
         argument_index: usize,
     ) -> Result<(), TerminalInterpretError> {
-        let access = descriptor_parameter_access(parameter, execution.structural_types().values())
+        let access = descriptor_parameter_access(parameter, execution.structural_types())
             .ok_or(malformed())?;
         if parameter.structural_type != referent.structural_type
             || !matches!(

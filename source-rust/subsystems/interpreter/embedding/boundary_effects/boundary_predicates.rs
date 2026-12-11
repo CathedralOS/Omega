@@ -435,7 +435,7 @@ impl ArgumentObservations<'_, '_, '_> {
                     let mut source = self.arguments.get(position).ok_or(malformed())?.clone();
                     source.path.extend(
                         terminal_semantics::canonical_structural_storage_path(
-                            self.execution.program.structural_types().values(),
+                            self.execution.program.structural_types(),
                             parameter.structural_type,
                             path,
                         )
@@ -493,7 +493,7 @@ impl ArgumentObservations<'_, '_, '_> {
         }
         let mut source = self.arguments.get(position).ok_or(malformed())?.clone();
         let relative = terminal_semantics::canonical_structural_storage_path(
-            self.execution.program.structural_types().values(),
+            self.execution.program.structural_types(),
             parameter.structural_type,
             path,
         )
@@ -525,7 +525,7 @@ impl ArgumentObservations<'_, '_, '_> {
         let actual = self.arguments.get(position).ok_or(malformed())?;
         self.values.get(position).ok_or(malformed())?;
         let relative = terminal_semantics::canonical_structural_storage_path(
-            self.execution.program.structural_types().values(),
+            self.execution.program.structural_types(),
             parameter.structural_type,
             path,
         )
@@ -620,7 +620,7 @@ impl ArgumentObservations<'_, '_, '_> {
         let argument = self.arguments.get(position).ok_or(malformed())?;
         let value = self.values.get(position).ok_or(malformed())?;
         let path = terminal_semantics::canonical_structural_storage_path(
-            self.execution.program.structural_types().values(),
+            self.execution.program.structural_types(),
             parameter.structural_type,
             path,
         )

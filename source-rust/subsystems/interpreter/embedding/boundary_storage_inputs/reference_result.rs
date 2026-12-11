@@ -57,7 +57,7 @@ impl BoundaryStorageInputs {
             return Err(malformed());
         }
         let relative = terminal_semantics::canonical_structural_storage_path(
-            types.values(),
+            types,
             selected.referent.structural_type,
             &selection.path,
         )
@@ -73,7 +73,7 @@ impl BoundaryStorageInputs {
                 return false;
             }
             let prefix = terminal_semantics::reference_source_storage_path(
-                types.values(),
+                types,
                 selected.referent.structural_type,
                 &region.source_path,
             );
@@ -99,7 +99,7 @@ impl BoundaryStorageInputs {
                 .filter_map(|leaf| match leaf.kind {
                     StorageLeafKind::Case { case, .. } => {
                         let path = terminal_semantics::canonical_structural_storage_path(
-                            types.values(),
+                            types,
                             selected.referent.structural_type,
                             &leaf.path,
                         )?;

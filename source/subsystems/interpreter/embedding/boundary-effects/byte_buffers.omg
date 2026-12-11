@@ -1,0 +1,144 @@
+// Ported from:
+//   - source-rust/subsystems/interpreter/embedding/boundary_effects/byte_buffers/byte_buffers.rs
+//
+// Element-view companion admission, byte-sequence companion access resolution
+// with hoisted effective-access computation, and borrowed-storage loan skipping.
+
+public const BUFFER_ACCESS_OWNED: u8 = 0u8;
+public const BUFFER_ACCESS_SHARED_BORROW: u8 = 1u8;
+public const BUFFER_ACCESS_MUTABLE_BORROW: u8 = 2u8;
+public const BUFFER_ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
+
+public const BUFFER_MULTIPLICITY_UNRESTRICTED: u8 = 0u8;
+public const BUFFER_MULTIPLICITY_AFFINE: u8 = 1u8;
+public const BUFFER_MULTIPLICITY_LINEAR: u8 = 2u8;
+
+public const BYTE_BINDING_IMMUTABLE: u8 = 0u8;
+public const BYTE_BINDING_REPRESENTATION_SHARED: u8 = 1u8;
+public const BYTE_BINDING_REPRESENTATION_MUTABLE: u8 = 2u8;
+public const BYTE_BINDING_MUTABLE_FIELD: u8 = 3u8;
+public const BYTE_BINDING_MUTABLE_OWNER: u8 = 4u8;
+public const BYTE_BINDING_MUTABLE_ARRAY: u8 = 5u8;
+
+public data ElementViewCompanionInput [copy] {
+    parameter_access: u8;
+    has_borrowed_storage_ceiling: bool;
+    borrowed_storage_ceiling: u8;
+    view_access: u8;
+    parameter_multiplicity: u8;
+    owned_multiplicity_matches: bool;
+    is_fixed_array_shape: bool;
+    borrowed_array_memberships_match: bool;
+    qualifications_match: bool;
+    projected_qualifications_valid: bool;
+    matches_descriptor_home: bool;
+}
+
+public data ByteSequenceCompanionInput [copy] {
+    parameter_access: u8;
+    has_borrowed_storage_ceiling: bool;
+    borrowed_storage_ceiling: u8;
+    parameter_multiplicity: u8;
+    is_view_descriptor_parameter: bool;
+    projected_qualifications_empty: bool;
+    binding_kind: u8;
+    matches_descriptor_home: bool;
+    mutable_referent_qualifications_match: bool;
+}
+
+public machine effective_parameter_access(
+    parameter_access: u8,
+    has_borrowed_storage_ceiling: bool,
+    borrowed_storage_ceiling: u8
+) -> u8 {
+    match has_borrowed_storage_ceiling {
+        true -> borrowed_storage_ceiling,
+        false -> parameter_access
+    }
+}
+
+public machine admit_element_view_companion(
+    companion_input: ElementViewCompanionInput
+) -> bool {
+    match companion_input.parameter_access == BUFFER_ACCESS_OWNED {
+        true -> companion_input.owned_multiplicity_matches && companion_input.matches_descriptor_home,
+        false -> {
+            let effective_access: u8 = effective_parameter_access(
+                companion_input.parameter_access,
+                companion_input.has_borrowed_storage_ceiling,
+                companion_input.borrowed_storage_ceiling
+            );
+            let membership_valid: bool = match companion_input.is_fixed_array_shape {
+                true -> companion_input.borrowed_array_memberships_match,
+                false -> companion_input.qualifications_match && companion_input.projected_qualifications_valid
+            };
+            effective_access == companion_input.view_access && companion_input.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED && membership_valid
+                && companion_input.matches_descriptor_home
+        }
+    }
+}
+
+public machine resolve_byte_sequence_binding_access(
+    parameter_access: u8,
+    effective_access: u8,
+    binding_kind: u8,
+    matches_descriptor_home: bool
+) -> u8 {
+    match binding_kind == BYTE_BINDING_IMMUTABLE || binding_kind == BYTE_BINDING_REPRESENTATION_SHARED {
+        true ->
+            match parameter_access == BUFFER_ACCESS_OWNED && matches_descriptor_home {
+                true -> BUFFER_ACCESS_OWNED,
+                false -> BUFFER_ACCESS_SHARED_BORROW
+            },
+        false ->
+            match binding_kind == BYTE_BINDING_REPRESENTATION_MUTABLE {
+                true ->
+                    match parameter_access == BUFFER_ACCESS_OWNED && matches_descriptor_home {
+                        true -> BUFFER_ACCESS_OWNED,
+                        false ->
+                            match effective_access == BUFFER_ACCESS_WRITE_ONLY_BORROW {
+                                true -> BUFFER_ACCESS_WRITE_ONLY_BORROW,
+                                false -> BUFFER_ACCESS_MUTABLE_BORROW
+                            }
+                    },
+                false ->
+                    match binding_kind == BYTE_BINDING_MUTABLE_FIELD || binding_kind == BYTE_BINDING_MUTABLE_OWNER {
+                        true ->
+                            match effective_access == BUFFER_ACCESS_WRITE_ONLY_BORROW {
+                                true -> BUFFER_ACCESS_WRITE_ONLY_BORROW,
+                                false -> BUFFER_ACCESS_MUTABLE_BORROW
+                            },
+                        false -> BUFFER_ACCESS_MUTABLE_BORROW
+                    }
+            }
+    }
+}
+
+public machine admit_byte_sequence_companion(
+    companion_input: ByteSequenceCompanionInput
+) -> bool {
+    let effective_access: u8 = effective_parameter_access(
+        companion_input.parameter_access,
+        companion_input.has_borrowed_storage_ceiling,
+        companion_input.borrowed_storage_ceiling
+    );
+    let resolved_access: u8 = resolve_byte_sequence_binding_access(
+        companion_input.parameter_access,
+        effective_access,
+        companion_input.binding_kind,
+        companion_input.matches_descriptor_home
+    );
+    let multiplicity_admitted: bool = companion_input.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED || companion_input.is_view_descriptor_parameter;
+    let is_mutable_binding: bool = companion_input.binding_kind == BYTE_BINDING_MUTABLE_FIELD || companion_input.binding_kind == BYTE_BINDING_MUTABLE_OWNER
+        || companion_input.binding_kind == BYTE_BINDING_MUTABLE_ARRAY;
+    let referent_qualifications_valid: bool = !is_mutable_binding || companion_input.mutable_referent_qualifications_match;
+    effective_access == resolved_access && multiplicity_admitted && companion_input.projected_qualifications_empty && referent_qualifications_valid
+}
+
+public machine should_skip_borrowed_storage_byte_loan(
+    is_borrowed_storage_parameter: bool,
+    has_stored_reference_access: bool,
+    has_borrowed_storage_ceiling: bool
+) -> bool {
+    is_borrowed_storage_parameter && has_stored_reference_access && !has_borrowed_storage_ceiling
+}
