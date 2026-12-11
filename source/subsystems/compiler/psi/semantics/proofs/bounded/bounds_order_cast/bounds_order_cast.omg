@@ -1,0 +1,206 @@
+// 1:1 port of `bounded_denotation/arithmetic/bounds/order_cast.rs`:
+// Constant-divisor quotient bound law selection, tightest carrier-origin
+// selection for cast chains, IEEE float exactness carrier/literal
+// decomposition, and power-of-two order dispatch.
+
+public const QUOT_LAW_POS_UPPER: u64 = 1u64;
+public const QUOT_LAW_POS_UPPER_STRICT: u64 = 2u64;
+public const QUOT_LAW_POS_LOWER: u64 = 3u64;
+public const QUOT_LAW_POS_LOWER_STRICT: u64 = 4u64;
+public const QUOT_LAW_NEG_UPPER: u64 = 5u64;
+public const QUOT_LAW_NEG_UPPER_STRICT: u64 = 6u64;
+public const QUOT_LAW_NEG_LOWER: u64 = 7u64;
+public const QUOT_LAW_NEG_LOWER_STRICT: u64 = 8u64;
+
+public const FLOAT_BINARY32: u64 = 0u64;
+public const FLOAT_BINARY64: u64 = 1u64;
+
+public data QuotBoundDecision [copy] {
+    next_lower: bool;
+    law_kind: u64;
+}
+
+public data CastOriginSelection [copy] {
+    found: bool;
+    origin_index: u64;
+}
+
+public data FloatLiteralDecomp [copy] {
+    exact: bool;
+    odd_significand: u64;
+    trailing_zeros: u64;
+    bit_length: u64;
+}
+
+// 1:1 with `order_cast.rs::quot_const_bound_evidence` 8-way law dispatch.
+public machine classify_quot_const_law(
+    cur_lower: bool,
+    c_neg: bool,
+    q_neg: bool,
+    q_pos: bool
+) -> QuotBoundDecision {
+    let next_lower: bool = cur_lower != c_neg;
+    transition !c_neg {
+        true -> {
+            transition !next_lower {
+                true -> {
+                    transition q_neg {
+                        true -> QuotBoundDecision { next_lower: false, law_kind: QUOT_LAW_POS_UPPER },
+                        false -> QuotBoundDecision { next_lower: false, law_kind: QUOT_LAW_POS_UPPER_STRICT }
+                    }
+                },
+                false -> {
+                    transition q_pos {
+                        true -> QuotBoundDecision { next_lower: true, law_kind: QUOT_LAW_POS_LOWER },
+                        false -> QuotBoundDecision { next_lower: true, law_kind: QUOT_LAW_POS_LOWER_STRICT }
+                    }
+                }
+            }
+        },
+        false -> {
+            transition !next_lower {
+                true -> {
+                    transition q_neg {
+                        true -> QuotBoundDecision { next_lower: false, law_kind: QUOT_LAW_NEG_UPPER },
+                        false -> QuotBoundDecision { next_lower: false, law_kind: QUOT_LAW_NEG_UPPER_STRICT }
+                    }
+                },
+                false -> {
+                    transition q_pos {
+                        true -> QuotBoundDecision { next_lower: true, law_kind: QUOT_LAW_NEG_LOWER },
+                        false -> QuotBoundDecision { next_lower: true, law_kind: QUOT_LAW_NEG_LOWER_STRICT }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine select_origin_loop(
+    has_ep: [bool; 8],
+    ep_vals: [i64; 8],
+    count: u64,
+    lower: bool,
+    idx: u64,
+    found: bool,
+    best_idx: u64,
+    best_val: i64,
+    rem: u64
+) -> CastOriginSelection
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= count || idx >= 8u64 {
+        true -> CastOriginSelection { found: found, origin_index: best_idx },
+        false -> {
+            transition !has_ep[idx] {
+                true -> select_origin_loop(has_ep, ep_vals, count, lower, idx + 1u64, found, best_idx, best_val, rem - 1u64),
+                false -> {
+                    let cand: i64 = ep_vals[idx];
+                    let better: bool = !found || (lower && cand > best_val) || (!lower && cand < best_val);
+                    transition better {
+                        true -> select_origin_loop(has_ep, ep_vals, count, lower, idx + 1u64, true, idx, cand, rem - 1u64),
+                        false -> select_origin_loop(has_ep, ep_vals, count, lower, idx + 1u64, found, best_idx, best_val, rem - 1u64)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `cast_bound_evidence` tightest carrier endpoint selection (max min / min max).
+public machine select_tightest_cast_origin(
+    has_ep: [bool; 8],
+    ep_vals: [i64; 8],
+    count: u64,
+    lower: bool
+) -> CastOriginSelection {
+    select_origin_loop(has_ep, ep_vals, count, lower, 0u64, false, 0u64, 0i64, 8u64)
+}
+
+// 1:1 with `integer_float_exact_evidence` `all_values` carrier-width check.
+public machine carrier_all_values_float_exact(
+    carrier_width: u64,
+    is_signed: bool,
+    float_fmt: u64
+) -> bool {
+    transition carrier_width == 0u64 {
+        true -> false,
+        false -> {
+            let sig_bits: u64 = select_u64(is_signed, carrier_width - 1u64, carrier_width);
+            let max_exp_used: u64 = carrier_width - 1u64;
+            transition float_fmt == FLOAT_BINARY32 {
+                true -> {
+                    sig_bits <= 24u64 && max_exp_used <= 127u64
+                },
+                false -> {
+                    sig_bits <= 53u64 && max_exp_used <= 1023u64
+                }
+            }
+        }
+    }
+}
+
+machine select_u64(
+    cond: bool,
+    when_true: u64,
+    when_false: u64
+) -> u64 {
+    transition cond {
+        true -> when_true,
+        false -> when_false
+    }
+}
+
+machine ctz_loop(
+    v: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || v == 0u64 || (v & 1u64) != 0u64 {
+        true -> acc,
+        false -> ctz_loop(v >> 1u64, (acc & 63u64) + 1u64, rem - 1u64)
+    }
+}
+
+machine bitlen_loop(
+    v: u64,
+    acc: u64,
+    rem: u64
+) -> u64
+    terminates by rem
+{
+    transition rem == 0u64 || v == 0u64 {
+        true -> acc,
+        false -> bitlen_loop(v >> 1u64, (acc & 63u64) + 1u64, rem - 1u64)
+    }
+}
+
+// 1:1 with `integer_float_exact_evidence` literal `(odd_sig, tz, k)` decomposition.
+public machine decompose_float_exact_literal(
+    magnitude: u64,
+    float_fmt: u64
+) -> FloatLiteralDecomp {
+    transition magnitude == 0u64 {
+        true -> FloatLiteralDecomp {
+                exact: true,
+                odd_significand: 0u64,
+                trailing_zeros: 0u64,
+                bit_length: 1u64
+            },
+        false -> {
+            let tz: u64 = ctz_loop(magnitude, 0u64, 64u64) & 63u64;
+            let odd: u64 = magnitude >> tz;
+            let k: u64 = bitlen_loop(magnitude, 0u64, 64u64);
+            let p_limit: u64 = select_u64(float_fmt == FLOAT_BINARY32, 16777216u64, 9007199254740992u64);
+            let exp_limit: u64 = select_u64(float_fmt == FLOAT_BINARY32, 128u64, 1024u64);
+            FloatLiteralDecomp {
+                exact: odd <= p_limit && k <= exp_limit,
+                odd_significand: odd,
+                trailing_zeros: tz,
+                bit_length: k
+            }
+        }
+    }
+}
