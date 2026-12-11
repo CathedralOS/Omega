@@ -1,0 +1,8 @@
+use constants_classification_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage02_constants_classification" };
+    _ = builder.tests.group::<|constants_classification_test|::Stage02ConstantsClassificationTests::run>();
+}

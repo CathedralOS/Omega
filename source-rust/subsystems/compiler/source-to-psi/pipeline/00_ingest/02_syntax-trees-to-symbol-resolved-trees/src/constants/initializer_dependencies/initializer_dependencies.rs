@@ -376,6 +376,7 @@ pub(crate) fn collect_declaration(
         ..Collector::new(program)
     };
     collector.collect()?;
+    let mut seen_normalization_owners = FlatKeySet::default();
     for symbol in collector
         .visited_machines
         .iter()
@@ -405,11 +406,7 @@ pub(crate) fn collect_declaration(
             .symbols
             .symbol_source_span(owner)
             .ok_or("initializer normalization owner lost its declaration source")?;
-        if !collector
-            .dependencies
-            .normalization_owners
-            .contains(&source)
-        {
+        if seen_normalization_owners.insert(span_key(source)) {
             collector.dependencies.normalization_owners.push(source);
         }
     }
@@ -482,11 +479,9 @@ fn collect_call_target_spans(
 ) {
     let table = body_expressions(program);
     let mut pending = roots.to_vec();
-    let mut visited = FlatKeySet::default();
+    let mut visited = arena::HandleSet::new();
     while let Some(expression) = pending.pop() {
-        if !expression.is_valid()
-            || !visited.insert((expression.arena_index(), expression.generation()))
-        {
+        if !expression.is_valid() || !visited.insert(expression) {
             continue;
         }
         if !table.expression_is_valid(expression) {

@@ -1,0 +1,208 @@
+// Stage 02 scalar carrier classification and primitive literal declaration gating.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/constants/{scalar_carriers.rs,literal_declarations.rs}.
+
+public const CONSTANT_ABSENT: u32 = 4294967295u32;
+
+public const BUILTIN_ATOM_NONE: u32 = 0u32;
+public const BUILTIN_ATOM_BOOL: u32 = 1u32;
+public const BUILTIN_ATOM_INTEGER: u32 = 2u32;
+public const BUILTIN_ATOM_UNBOUNDED_INTEGER: u32 = 3u32;
+public const BUILTIN_ATOM_ADDRESS: u32 = 4u32;
+public const BUILTIN_ATOM_F32: u32 = 5u32;
+public const BUILTIN_ATOM_F64: u32 = 6u32;
+public const BUILTIN_ATOM_OTHER: u32 = 7u32;
+
+public const TYPE_NODE_NAMED: u32 = 0u32;
+public const TYPE_NODE_FIXED_ARRAY_LITERAL: u32 = 1u32;
+public const TYPE_NODE_FIXED_ARRAY_DYNAMIC: u32 = 2u32;
+public const TYPE_NODE_GENERIC: u32 = 3u32;
+public const TYPE_NODE_OTHER: u32 = 4u32;
+
+public const LITERAL_EXPRESSION_SCALAR: u32 = 0u32;
+public const LITERAL_EXPRESSION_ARRAY: u32 = 1u32;
+public const LITERAL_EXPRESSION_NON_SCALAR: u32 = 2u32;
+
+public data ConstantTypeNode [copy] {
+    node_kind: u32;
+    builtin_atom: u32;
+    element_type_node: u32;
+    generic_base_symbol: u32;
+}
+
+public data LiteralExpressionNode [copy] {
+    node_kind: u32;
+    child_start: u32;
+    child_count: u32;
+}
+
+// `bool` or an integer carrier (canonical const-index structural scalars).
+public machine is_structural_scalar_carrier(
+    builtin_atom: u32
+) -> bool {
+    builtin_atom == BUILTIN_ATOM_BOOL || builtin_atom == BUILTIN_ATOM_INTEGER || builtin_atom == BUILTIN_ATOM_UNBOUNDED_INTEGER || builtin_atom == BUILTIN_ATOM_ADDRESS
+}
+
+// A structural scalar or a float format (`f32` / `f64`).
+public machine is_builtin_scalar_carrier(
+    builtin_atom: u32
+) -> bool {
+    is_structural_scalar_carrier(builtin_atom) || builtin_atom == BUILTIN_ATOM_F32 || builtin_atom == BUILTIN_ATOM_F64
+}
+
+// Peel fixed-array layers to reach the base generic symbol of a module constant
+// carrier (`Box<u64>` and `[Box<u64>; 2]` share this gate).
+public machine generic_constant_carrier_leaf(
+    type_nodes: @[ConstantTypeNode],
+    root_type_node: u32,
+    remaining_steps: u32
+) -> u32
+    terminates?
+{
+    transition remaining_steps == 0u32 || (root_type_node as u64) >= type_nodes.length {
+        true -> CONSTANT_ABSENT,
+        false -> {
+            let node: ConstantTypeNode = type_nodes[root_type_node as u64];
+            match node.node_kind {
+                1u32 -> generic_constant_carrier_leaf(type_nodes, node.element_type_node, remaining_steps - 1u32),
+                2u32 -> generic_constant_carrier_leaf(type_nodes, node.element_type_node, remaining_steps - 1u32),
+                3u32 -> node.generic_base_symbol,
+                _ -> CONSTANT_ABSENT
+            }
+        }
+    }
+}
+
+// Check carrier scalar eligibility before walking any potentially large array
+// literal expression tree: floats are admitted for scalars, not fixed arrays.
+machine carrier_admits_primitive_literal(
+    type_nodes: @[ConstantTypeNode],
+    current_type_node: u32,
+    is_array_carrier: bool,
+    remaining_steps: u32
+) -> bool
+    terminates?
+{
+    transition remaining_steps == 0u32 || (current_type_node as u64) >= type_nodes.length {
+        true -> false,
+        false -> {
+            let node: ConstantTypeNode = type_nodes[current_type_node as u64];
+            match node.node_kind {
+                0u32 ->
+                    is_structural_scalar_carrier(node.builtin_atom) || ((is_array_carrier == false) && (node.builtin_atom == BUILTIN_ATOM_F32
+                        || node.builtin_atom == BUILTIN_ATOM_F64)),
+                1u32 -> carrier_admits_primitive_literal(type_nodes, node.element_type_node, is_array_carrier, remaining_steps - 1u32),
+                _ -> false
+            }
+        }
+    }
+}
+
+// Iterative work-stack check that every leaf of an expression tree is a scalar
+// literal (`bool`, integer, float, NaN, string, or nested array literal).
+public machine is_scalar_literal_expression_tree(
+    expressions: @[LiteralExpressionNode],
+    child_indices: @[u32],
+    root_expression: u32,
+    work_stack: @mutable [u32]
+) -> bool
+    terminates?
+{
+    transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 {
+        true -> false,
+        false -> {
+            work_stack[0u64] = root_expression;
+            drain_literal_stack(expressions, child_indices, work_stack, 1u64)
+        }
+    }
+
+    machine push_children(
+        child_indices: @[u32],
+        child_offset: u64,
+        child_remaining: u64,
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> u64
+        terminates?
+    {
+        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
+            true -> stack_depth,
+            false -> {
+                work_stack[stack_depth] = child_indices[child_offset];
+                push_children(child_indices, child_offset +% 1u64, child_remaining - 1u64, work_stack, stack_depth +% 1u64)
+            }
+        }
+    }
+
+    machine drain_literal_stack(
+        expressions: @[LiteralExpressionNode],
+        child_indices: @[u32],
+        work_stack: @mutable [u32],
+        stack_depth: u64
+    ) -> bool
+        terminates?
+    {
+        transition stack_depth == 0u64 {
+            true -> true,
+            false -> {
+                let popped_depth: u64 = stack_depth - 1u64;
+                transition popped_depth >= work_stack.length {
+                    true -> false,
+                    false -> {
+                        let expression_index: u32 = work_stack[popped_depth];
+                        transition (expression_index as u64) >= expressions.length {
+                            true -> false,
+                            false -> {
+                                let node: LiteralExpressionNode = expressions[expression_index as u64];
+                                match node.node_kind {
+                                    0u32 -> drain_literal_stack(expressions, child_indices, work_stack, popped_depth),
+                                    1u32 -> {
+                                        let next_depth: u64 = push_children(
+                                            child_indices,
+                                            node.child_start as u64,
+                                            node.child_count as u64,
+                                            work_stack,
+                                            popped_depth
+                                        );
+                                        drain_literal_stack(expressions, child_indices, work_stack, next_depth)
+                                    },
+                                    _ -> false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Decide whether a constant declaration is a closed primitive literal declaration,
+// checking the declared type carrier FIRST before walking its initializer tree.
+public machine is_primitive_literal_declaration(
+    type_nodes: @[ConstantTypeNode],
+    root_type_node: u32,
+    expressions: @[LiteralExpressionNode],
+    child_indices: @[u32],
+    root_expression: u32,
+    work_stack: @mutable [u32]
+) -> bool
+    terminates?
+{
+    transition (root_type_node as u64) >= type_nodes.length || (root_expression as u64) >= expressions.length {
+        true -> false,
+        false -> {
+            let root_type: ConstantTypeNode = type_nodes[root_type_node as u64];
+            let is_array_carrier: bool = root_type.node_kind == TYPE_NODE_FIXED_ARRAY_LITERAL || root_type.node_kind == TYPE_NODE_FIXED_ARRAY_DYNAMIC;
+            let root_expression_node: LiteralExpressionNode = expressions[root_expression as u64];
+            let array_mismatch: bool = (is_array_carrier == false) && root_expression_node.node_kind == LITERAL_EXPRESSION_ARRAY;
+            match array_mismatch {
+                true -> false,
+                false ->
+                    match carrier_admits_primitive_literal(type_nodes, root_type_node, is_array_carrier, 32u32) {
+                        false -> false,
+                        true -> is_scalar_literal_expression_tree(expressions, child_indices, root_expression, work_stack)
+                    }
+            }
+        }
+    }
+}
