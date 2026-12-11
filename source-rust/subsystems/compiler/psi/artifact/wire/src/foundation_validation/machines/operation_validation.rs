@@ -215,12 +215,13 @@ pub(in crate::foundation_validation) fn validate_structural_parameters(
     module: &TerminalModule,
     parameters: &[StructuralParameterDeclaration],
 ) -> Result<(), CodecError> {
-    let mut places = Vec::with_capacity(parameters.len());
-    for parameter in parameters {
-        if places.contains(&parameter.place) {
+    for (index, parameter) in parameters.iter().enumerate() {
+        if parameters[..index]
+            .iter()
+            .any(|previous| previous.place == parameter.place)
+        {
             return malformed("structural parameters reuse a place identity");
         }
-        places.push(parameter.place);
         if !has_structural_type(module, parameter.structural_type) {
             return malformed("structural parameter references an unknown type");
         }
@@ -475,20 +476,23 @@ pub(in crate::foundation_validation) fn validate_operation_foundation(
             let root = terminal_payload_contract(machine, destination.place).ok_or(
                 CodecError::MalformedStructuralFoundation("element-view write root is absent"),
             )?;
-            let mut written = destination.path.clone();
-            written.push(StructuralPathSegment::RuntimeIndex {
-                index: *index,
-                obligation: *obligation,
-            });
-            written.extend(path.iter().cloned());
-            if !structural_memberships_disjoint_from_write(
-                &root.qualifications,
-                &root.projected_qualifications,
-                &written,
-            ) {
-                return malformed(
-                    "element-view scalar write overlaps qualifications it does not restore",
-                );
+            if !root.qualifications.is_empty() || !root.projected_qualifications.is_empty() {
+                let mut written = Vec::with_capacity(destination.path.len() + 1 + path.len());
+                written.extend(destination.path.iter().cloned());
+                written.push(StructuralPathSegment::RuntimeIndex {
+                    index: *index,
+                    obligation: *obligation,
+                });
+                written.extend(path.iter().cloned());
+                if !structural_memberships_disjoint_from_write(
+                    &root.qualifications,
+                    &root.projected_qualifications,
+                    &written,
+                ) {
+                    return malformed(
+                        "element-view scalar write overlaps qualifications it does not restore",
+                    );
+                }
             }
         }
         OperationKind::StructuralCaseMembership { .. } => {
@@ -738,6 +742,9 @@ pub(in crate::foundation_validation) fn validate_structural_qualifications(
     whole: &[StructuralDomainId],
     projected: &[StructuralPathQualification],
 ) -> Result<(), CodecError> {
+    if whole.is_empty() && projected.is_empty() {
+        return Ok(());
+    }
     if !strictly_increasing(whole.iter().copied()) || !strictly_increasing(projected.iter()) {
         return malformed("structural qualifications are noncanonical");
     }
@@ -868,9 +875,9 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
         };
         let parameter = machine.signature_structural_parameter(argument.place);
         let result = machine
-            .operations()
-            .filter_map(|operation| operation.result.structural())
-            .find(|result| result.place == argument.place);
+            .producing_operation(argument.place)
+            .and_then(|(operation, _)| operation.result.structural())
+            .filter(|result| result.place == argument.place);
         let owned_array_payload =
             scalar_array_leaf_shape(module.types.structural_types.iter(), actual_type).is_some()
                 && (parameter.is_some_and(|parameter| {
@@ -997,9 +1004,8 @@ pub(in crate::foundation_validation) fn validate_structural_arguments(
                         .path
                         .iter()
                         .all(|segment| matches!(segment, StructuralPathSegment::Field(_)))
-                    && machine.structural_parameters.iter().any(|parameter| {
-                        parameter.place == argument.place
-                            && parameter.access == StructuralAccess::MutableBorrow
+                    && parameter.is_some_and(|parameter| {
+                        parameter.access == StructuralAccess::MutableBorrow
                             && parameter.multiplicity == StructuralMultiplicity::Unrestricted
                     })
             }
@@ -1080,8 +1086,6 @@ fn owned_byte_view_presentation(
         || expected.access != StructuralAccess::SharedBorrow
         || expected.multiplicity != StructuralMultiplicity::Unrestricted
         || !expected.projected_qualifications.is_empty()
-        || has_entry_claims(machine, argument.place)
-        || byte_owned_result_predicates(module, machine, argument.place).is_none()
         || !module
             .structural_type(expected.structural_type)
             .is_some_and(|declaration| {
@@ -1092,6 +1096,8 @@ fn owned_byte_view_presentation(
                     })
                 )
             })
+        || has_entry_claims(machine, argument.place)
+        || byte_owned_result_predicates(module, machine, argument.place).is_none()
     {
         return false;
     }
@@ -1116,9 +1122,12 @@ pub(in crate::foundation_validation) fn structural_place_type(
                     return None;
                 }
                 match declaration.kind {
-                    StructuralPlaceKind::BlockParameter { .. } => {
-                        block_parameter(machine, place).map(|parameter| parameter.structural_type)
-                    }
+                    StructuralPlaceKind::BlockParameter { block, position } => machine
+                        .block(&block)?
+                        .structural_parameters
+                        .get(position as usize)
+                        .filter(|parameter| parameter.place == place)
+                        .map(|parameter| parameter.structural_type),
                     StructuralPlaceKind::ByteSequenceLiteral {
                         structural_type, ..
                     }
@@ -1134,23 +1143,6 @@ pub(in crate::foundation_validation) fn structural_place_type(
                 }
             })
         })
-}
-
-fn block_parameter(
-    machine: &TerminalMachine,
-    place: PlaceId,
-) -> Option<&StructuralParameterDeclaration> {
-    machine.structural_places.iter().find_map(|declaration| {
-        let StructuralPlaceKind::BlockParameter { block, position } = declaration.kind else {
-            return None;
-        };
-        (declaration.id == place).then_some(())?;
-        machine
-            .block(&block)?
-            .structural_parameters
-            .get(position as usize)
-            .filter(|parameter| parameter.place == place)
-    })
 }
 
 pub(in crate::foundation_validation) fn is_owned_cleanup_operation_result(
