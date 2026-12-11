@@ -1,0 +1,344 @@
+// 1:1 Omega port of `dependencies/graph/subject/catalog.rs`:
+// - `validate_catalog_dependencies`:
+//   - empty-dependencies fast path (matching Rust backport)
+//   - flat provider / same target / Package root-role gate
+//   - aggregate package & dependency-request limit accounting
+//   - strict canonical coordinate `(observer, prep_ordinal, purpose, ordinal)` order
+//   - preparation successor consistency across same `(observer, prep_ordinal)`
+//   - Workspace observer Git-resolution pre-check + anchored member check
+//   - global immutable custody consistency across subject, catalog observers, and providers
+
+public const CAT_OK: u64 = 0u64;
+public const CAT_ERR_PROVIDER_SHAPE: u64 = 1u64;
+public const CAT_ERR_PKG_LIMIT: u64 = 2u64;
+public const CAT_ERR_REQ_LIMIT: u64 = 3u64;
+public const CAT_ERR_ORDER: u64 = 4u64;
+public const CAT_ERR_PREP_SUCCESSOR: u64 = 5u64;
+public const CAT_ERR_UNANCHORED_GIT_ROOT: u64 = 6u64;
+public const CAT_ERR_LEDGER_DISAGREE: u64 = 7u64;
+public const CAT_ERR_CUSTODY_CONFLICT: u64 = 8u64;
+
+public const OBS_WORKSPACE: u64 = 0u64;
+public const OBS_MEMBER: u64 = 1u64;
+
+public const ROLE_PACKAGE: u64 = 0u64;
+public const ROLE_WORKSPACE: u64 = 1u64;
+
+public data CatalogDepRow [copy] {
+    observer_kind: u64;
+    observer_id: u64;
+    observer_lineage: u64;
+    observer_resolution_is_git: bool;
+    observer_resolution_id: u64;
+    has_preparation: bool;
+    prep_ordinal: u64;
+    prep_successor: u64;
+    purpose: u64;
+    ordinal: u64;
+    // Provider summary:
+    provider_has_nested_catalog: bool;
+    provider_target: u64;
+    provider_root_role: u64;
+    provider_pkg_count: u64;
+    provider_req_count: u64;
+    // For un-prepared OBS_MEMBER: whether recorded ledger matches exact edge.
+    member_ledger_matches: bool;
+}
+
+public data SourceCustodyEntry [copy] {
+    key_id: u64;
+    lineage: u64;
+    resolution_id: u64;
+    is_member_nav: bool;
+    nav_id: u64;
+}
+
+machine bool_to_u64(
+    v: bool
+) -> u64 {
+    transition (v) {
+        true -> 1u64,
+        false -> 0u64
+    }
+}
+
+machine coord_strictly_before(
+    a: CatalogDepRow,
+    b: CatalogDepRow
+) -> bool {
+    transition (a.observer_id != b.observer_id) {
+        true -> {
+            a.observer_id < b.observer_id
+        },
+        false -> {
+            // Option<usize> ordering: None < Some(_)
+            let a_prep_tag: u64 = bool_to_u64(a.has_preparation);
+            let b_prep_tag: u64 = bool_to_u64(b.has_preparation);
+            transition (a_prep_tag != b_prep_tag) {
+                true -> {
+                    a_prep_tag < b_prep_tag
+                },
+                false -> {
+                    transition (a.has_preparation && a.prep_ordinal != b.prep_ordinal) {
+                        true -> {
+                            a.prep_ordinal < b.prep_ordinal
+                        },
+                        false -> {
+                            a.purpose < b.purpose || (a.purpose == b.purpose && a.ordinal < b.ordinal)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_anchored_member_loop(
+    sources: @[SourceCustodyEntry; 32],
+    src_len: u64,
+    lineage: u64,
+    resolution_id: u64,
+    idx: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (idx < src_len && idx < 32u64) {
+                false -> false,
+                true -> {
+                    let s: SourceCustodyEntry = sources[idx];
+                    let hit: bool = s.is_member_nav && s.lineage == lineage && s.resolution_id == resolution_id;
+                    transition (hit) {
+                        true -> true,
+                        false -> {
+                            has_anchored_member_loop(sources, src_len, lineage, resolution_id, idx + 1u64, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_custody_conflict_inner(
+    sources: @[SourceCustodyEntry; 32],
+    src_len: u64,
+    a: SourceCustodyEntry,
+    j: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (j < src_len && j < 32u64) {
+                false -> false,
+                true -> {
+                    let b: SourceCustodyEntry = sources[j];
+                    let conflicts: bool = a.key_id == b.key_id && (a.lineage != b.lineage || a.resolution_id != b.resolution_id || a.is_member_nav != b.is_member_nav
+                        || a.nav_id != b.nav_id);
+                    transition (conflicts) {
+                        true -> true,
+                        false -> {
+                            has_custody_conflict_inner(sources, src_len, a, j + 1u64, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine has_custody_conflict_outer(
+    sources: @[SourceCustodyEntry; 32],
+    src_len: u64,
+    i: u64,
+    fuel: u64
+) -> bool
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> false,
+        false -> {
+            transition (i < src_len && i < 32u64) {
+                false -> false,
+                true -> {
+                    transition (has_custody_conflict_inner(sources, src_len, sources[i], i + 1u64, 33u64)) {
+                        true -> true,
+                        false -> {
+                            has_custody_conflict_outer(sources, src_len, i + 1u64, fuel - 1u64)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_deps_loop(
+    deps: @[CatalogDepRow; 16],
+    dep_len: u64,
+    sources: @[SourceCustodyEntry; 32],
+    src_len: u64,
+    subject_target: u64,
+    max_pkgs: u64,
+    max_reqs: u64,
+    idx: u64,
+    acc_pkgs: u64,
+    acc_reqs: u64,
+    fuel: u64
+) -> u64
+    terminates by fuel
+{
+    transition (fuel == 0u64) {
+        true -> CAT_ERR_REQ_LIMIT,
+        false -> {
+            transition (idx < dep_len && idx < 16u64) {
+                false -> CAT_OK,
+                true -> {
+                    let d: CatalogDepRow = deps[idx];
+                    let shape_ok: bool = !d.provider_has_nested_catalog && d.provider_target == subject_target && d.provider_root_role == ROLE_PACKAGE;
+                    transition (!shape_ok) {
+                        true -> CAT_ERR_PROVIDER_SHAPE,
+                        false -> {
+                            let d_pkgs: u64 = d.provider_pkg_count;
+                            let d_reqs: u64 = d.provider_req_count;
+                            transition (max_pkgs <= 1000000u64 && acc_pkgs <= max_pkgs && d_pkgs <= max_pkgs) {
+                                false -> CAT_ERR_PKG_LIMIT,
+                                true -> {
+                                    let next_pkgs: u64 = acc_pkgs + d_pkgs + 1u64;
+                                    transition (next_pkgs > max_pkgs) {
+                                        true -> CAT_ERR_PKG_LIMIT,
+                                        false -> {
+                                            transition (max_reqs <= 1000000u64 && acc_reqs <= max_reqs && d_reqs <= max_reqs) {
+                                                false -> CAT_ERR_REQ_LIMIT,
+                                                true -> {
+                                                    let next_reqs: u64 = acc_reqs + d_reqs + 1u64;
+                                                    transition (next_reqs > max_reqs) {
+                                                        true -> CAT_ERR_REQ_LIMIT,
+                                                        false -> {
+                                                            let order_err: u64 = check_prev_dep(deps, idx, d);
+                                                            transition (order_err != CAT_OK) {
+                                                                true -> order_err,
+                                                                false -> {
+                                                                    let obs_err: u64 = check_observer_and_ledger(d, sources, src_len);
+                                                                    transition (obs_err != CAT_OK) {
+                                                                        true -> obs_err,
+                                                                        false -> {
+                                                                            validate_deps_loop(
+                                                                                deps,
+                                                                                dep_len,
+                                                                                sources,
+                                                                                src_len,
+                                                                                subject_target,
+                                                                                max_pkgs,
+                                                                                max_reqs,
+                                                                                idx + 1u64,
+                                                                                next_pkgs,
+                                                                                next_reqs,
+                                                                                fuel - 1u64
+                                                                            )
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_prev_dep(
+    deps: @[CatalogDepRow; 16],
+    idx: u64,
+    cur: CatalogDepRow
+) -> u64 {
+    transition (idx == 0u64 || idx >= 16u64) {
+        true -> CAT_OK,
+        false -> {
+            let prev: CatalogDepRow = deps[idx - 1u64];
+            transition (!coord_strictly_before(prev, cur)) {
+                true -> CAT_ERR_ORDER,
+                false -> {
+                    let bad_succ: bool = prev.observer_id == cur.observer_id && prev.has_preparation && cur.has_preparation && prev.prep_ordinal == cur.prep_ordinal
+                        && prev.prep_successor != cur.prep_successor;
+                    transition (bad_succ) {
+                        true -> CAT_ERR_PREP_SUCCESSOR,
+                        false -> CAT_OK
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine check_observer_and_ledger(
+    d: CatalogDepRow,
+    sources: @[SourceCustodyEntry; 32],
+    src_len: u64
+) -> u64 {
+    transition (d.observer_kind == OBS_WORKSPACE) {
+        true -> {
+            // Pre-check Git resolution before scanning for anchored member (matching Rust backport).
+            transition (!d.observer_resolution_is_git) {
+                true -> CAT_ERR_UNANCHORED_GIT_ROOT,
+                false -> {
+                    transition (has_anchored_member_loop(sources, src_len, d.observer_lineage, d.observer_resolution_id, 0u64, 33u64)) {
+                        true -> CAT_OK,
+                        false -> CAT_ERR_UNANCHORED_GIT_ROOT
+                    }
+                }
+            }
+        },
+        false -> {
+            // Only un-prepared member observations must match complete dependency ledger.
+            transition (!d.has_preparation && !d.member_ledger_matches) {
+                true -> CAT_ERR_LEDGER_DISAGREE,
+                false -> CAT_OK
+            }
+        }
+    }
+}
+
+public machine validate_catalog_dependencies(
+    deps: @[CatalogDepRow; 16],
+    dep_len: u64,
+    sources: @[SourceCustodyEntry; 32],
+    src_len: u64,
+    subject_target: u64,
+    subject_pkgs: u64,
+    subject_reqs: u64,
+    max_pkgs: u64,
+    max_reqs: u64
+) -> u64 {
+    // Empty-dependencies fast path matching Rust backport.
+    transition (dep_len == 0u64) {
+        true -> CAT_OK,
+        false -> {
+            let err: u64 = validate_deps_loop(deps, dep_len, sources, src_len, subject_target, max_pkgs, max_reqs, 0u64, subject_pkgs, subject_reqs, 17u64);
+            transition (err != CAT_OK) {
+                true -> err,
+                false -> {
+                    transition (has_custody_conflict_outer(sources, src_len, 0u64, 33u64)) {
+                        true -> CAT_ERR_CUSTODY_CONFLICT,
+                        false -> CAT_OK
+                    }
+                }
+            }
+        }
+    }
+}
