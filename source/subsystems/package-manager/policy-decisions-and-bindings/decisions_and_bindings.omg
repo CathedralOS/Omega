@@ -1,0 +1,679 @@
+/*
+Root policy decision resolution and consumer-scoped semantic-binding review validation.
+
+1:1 port of:
+  - `review/decision/decision.rs` (`resolve_package_policy_decisions`,
+    `PackagePolicyResolution::all_required_changes_accepted`)
+  - `review/candidate/semantic_bindings.rs` (`semantic_bindings_by_consumer`,
+    `candidate_semantic_binding_inputs` permission scoping policy)
+
+Zero `terminates?`: every traversal uses a proved `terminates by` bound.
+*/
+// Subject kinds (`PackagePolicyDecisionSubject`, ordered RootRole < SourceReplacement < Row)
+public const SUBJ_ROOT_ROLE: u8 = 0;
+public const SUBJ_SOURCE_REPLACEMENT: u8 = 1;
+public const SUBJ_ROW: u8 = 2;
+
+// Dispositions (`ReviewOnlyRootPolicyDisposition`)
+public const DISP_ACCEPT: u8 = 1;
+public const DISP_REJECT: u8 = 2;
+
+// Decision resolution errors (`PackagePolicyDecisionError`)
+public const DEC_OK: u8 = 0;
+public const ERR_WRONG_COMPARISON: u8 = 1;
+public const ERR_TOO_MANY_DECISIONS: u8 = 2;
+public const ERR_UNKNOWN_SUBJECT: u8 = 3;
+public const ERR_NON_BLOCKING_CHANGE: u8 = 4;
+public const ERR_DUPLICATE_DECISION: u8 = 5;
+public const ERR_MISSING_DECISION: u8 = 6;
+public const ERR_DUPLICATE_COMPARISON_SUBJECT: u8 = 7;
+public const ERR_CAPACITY: u8 = 8;
+
+// Semantic binding validation errors (`semantic_bindings.rs`)
+public const PURPOSE_PRODUCT: u8 = 0;
+public const PURPOSE_BUILD: u8 = 1;
+
+public const ROLE_OTHER: u8 = 0;
+public const ROLE_FILESYSTEM_HOST: u8 = 1;
+public const ROLE_TIME_HOST: u8 = 2;
+
+public const BIND_OK: u8 = 0;
+public const ERR_CONSUMER_ABSENT: u8 = 20;
+public const ERR_CONTEXT_MISMATCH: u8 = 21;
+public const ERR_DUPLICATE_CONSUMER_ROLE: u8 = 22;
+public const ERR_INVALID_CANDIDATE_BINDING: u8 = 23;
+
+// Candidate permission policy actions
+public const PERM_KEEP_EXISTING: u8 = 0;
+public const PERM_DERIVE_SETTLED: u8 = 1;
+public const PERM_CLEAR: u8 = 2;
+
+public const MAX_SUBJECTS: u64 = 16;
+public const MAX_BINDINGS: u64 = 16;
+
+// =========================================================================
+// 1. Policy decision resolution (`review/decision/decision.rs`)
+// =========================================================================
+
+public data PolicySubjectEntry [copy] {
+    kind: u8;
+    digest_id: u64;
+    required: bool;
+}
+
+public data PolicyDecisionEntry [copy] {
+    kind: u8;
+    digest_id: u64;
+    disposition: u8;
+}
+
+public data DecisionResolutionResult [copy] {
+    err: u8;
+    decision_count: u64;
+    all_accepted: bool;
+}
+
+machine cmp_subject(
+    k1: u8,
+    d1: u64,
+    k2: u8,
+    d2: u64
+) -> i8 {
+    transition k1 < k2 {
+        true -> -1i8,
+        false -> {
+            match k1 > k2 {
+                true -> 1i8,
+                false -> {
+                    match d1 < d2 {
+                        true -> -1i8,
+                        false -> {
+                            match d1 > d2 {
+                                true -> 1i8,
+                                false -> 0i8
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Insertion sort into sorted buffer (also detects duplicates immediately).
+machine shift_subjects_right(
+    buf: @mutable [PolicySubjectEntry; 16],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur, cur < MAX_SUBJECTS
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_subjects_right(buf, pos, cur - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine find_subject_pos_loop(
+    buf: @[PolicySubjectEntry],
+    len: u64,
+    kind: u8,
+    digest_id: u64,
+    idx: u64
+) -> u64
+    requires len <= buf.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let s: PolicySubjectEntry = buf[idx];
+            match cmp_subject(s.kind, s.digest_id, kind, digest_id) >= 0i8 {
+                true -> idx,
+                false -> find_subject_pos_loop(buf, len, kind, digest_id, idx + 1u64)
+            }
+        },
+        false -> len
+    }
+}
+
+data SortSubjectsResult [copy] {
+    err: u8;
+    required_count: u64;
+}
+
+machine insert_subjects_sorted_loop(
+    src: @[PolicySubjectEntry],
+    len: u64,
+    idx: u64,
+    req_count: u64,
+    dst: @mutable [PolicySubjectEntry; 16]
+) -> SortSubjectsResult
+    requires len <= src.length, len <= MAX_SUBJECTS, idx <= len, req_count <= idx
+    terminates by len - idx
+{
+    transition idx < len {
+        false -> SortSubjectsResult { err: DEC_OK, required_count: req_count },
+        true -> {
+            let cur: PolicySubjectEntry = src[idx];
+            let next_req: u64 = match cur.required {
+                true -> {
+                    req_count + 1u64
+                },
+                false -> req_count
+            };
+            // O(1) ascending append fast path matching our Rust backport.
+            let is_asc: bool = match idx > 0u64 {
+                true -> {
+                    cmp_subject(dst[idx - 1u64].kind, dst[idx - 1u64].digest_id, cur.kind, cur.digest_id) < 0i8
+                },
+                false -> true
+            };
+            match is_asc {
+                true -> {
+                    dst[idx] = cur;
+                    insert_subjects_sorted_loop(src, len, idx + 1u64, next_req, dst)
+                },
+                false -> {
+                    let pos: u64 = find_subject_pos_loop(@dst[..], idx, cur.kind, cur.digest_id, 0u64);
+                    transition pos < idx && pos < MAX_SUBJECTS {
+                        true -> {
+                            match cmp_subject(dst[pos].kind, dst[pos].digest_id, cur.kind, cur.digest_id) == 0i8 {
+                                true -> SortSubjectsResult {
+                                        err: ERR_DUPLICATE_COMPARISON_SUBJECT,
+                                        required_count: req_count
+                                    },
+                                false -> {
+                                    shift_subjects_right(dst, pos, idx);
+                                    dst[pos] = cur;
+                                    insert_subjects_sorted_loop(src, len, idx + 1u64, next_req, dst)
+                                }
+                            }
+                        },
+                        false -> {
+                            dst[idx] = cur;
+                            insert_subjects_sorted_loop(src, len, idx + 1u64, next_req, dst)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine shift_decisions_right(
+    buf: @mutable [PolicyDecisionEntry; 16],
+    pos: u64,
+    cur: u64
+)
+    requires pos <= cur, cur < MAX_SUBJECTS
+    terminates by cur - pos
+{
+    transition cur > pos {
+        true -> {
+            buf[cur] = buf[cur - 1u64];
+            shift_decisions_right(buf, pos, cur - 1u64)
+        },
+        false -> {
+        }
+    }
+}
+
+machine find_decision_pos_loop(
+    buf: @[PolicyDecisionEntry],
+    len: u64,
+    kind: u8,
+    digest_id: u64,
+    idx: u64
+) -> u64
+    requires len <= buf.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let d: PolicyDecisionEntry = buf[idx];
+            match cmp_subject(d.kind, d.digest_id, kind, digest_id) >= 0i8 {
+                true -> idx,
+                false -> find_decision_pos_loop(buf, len, kind, digest_id, idx + 1u64)
+            }
+        },
+        false -> len
+    }
+}
+
+machine validate_and_sort_decisions_loop(
+    subjects: @[PolicySubjectEntry],
+    subj_len: u64,
+    decisions: @[PolicyDecisionEntry],
+    dec_len: u64,
+    idx: u64,
+    sorted_out: @mutable [PolicyDecisionEntry; 16]
+) -> u8
+    requires subj_len <= subjects.length, dec_len <= decisions.length, dec_len <= MAX_SUBJECTS, idx <= dec_len
+    terminates by dec_len - idx
+{
+    transition idx < dec_len {
+        false -> DEC_OK,
+        true -> {
+            let d: PolicyDecisionEntry = decisions[idx];
+            let spos: u64 = find_subject_pos_loop(subjects, subj_len, d.kind, d.digest_id, 0u64);
+            transition spos < subj_len && spos < subjects.length {
+                false -> ERR_UNKNOWN_SUBJECT,
+                true -> {
+                    let subj: PolicySubjectEntry = subjects[spos];
+                    match cmp_subject(subj.kind, subj.digest_id, d.kind, d.digest_id) != 0i8 {
+                        true -> ERR_UNKNOWN_SUBJECT,
+                        false -> {
+                            match !subj.required {
+                                true -> ERR_NON_BLOCKING_CHANGE,
+                                false -> {
+                                    let is_asc: bool = match idx > 0u64 {
+                                        true -> {
+                                            cmp_subject(sorted_out[idx - 1u64].kind, sorted_out[idx - 1u64].digest_id, d.kind, d.digest_id) < 0i8
+                                        },
+                                        false -> true
+                                    };
+                                    match is_asc {
+                                        true -> {
+                                            sorted_out[idx] = d;
+                                            validate_and_sort_decisions_loop(subjects, subj_len, decisions, dec_len, idx + 1u64, sorted_out)
+                                        },
+                                        false -> {
+                                            let dpos: u64 = find_decision_pos_loop(@sorted_out[..], idx, d.kind, d.digest_id, 0u64);
+                                            transition dpos < idx && dpos < MAX_SUBJECTS {
+                                                true -> {
+                                                    match cmp_subject(sorted_out[dpos].kind, sorted_out[dpos].digest_id, d.kind, d.digest_id) == 0i8 {
+                                                        true -> ERR_DUPLICATE_DECISION,
+                                                        false -> {
+                                                            shift_decisions_right(sorted_out, dpos, idx);
+                                                            sorted_out[dpos] = d;
+                                                            validate_and_sort_decisions_loop(subjects, subj_len, decisions, dec_len, idx + 1u64, sorted_out)
+                                                        }
+                                                    }
+                                                },
+                                                false -> {
+                                                    sorted_out[idx] = d;
+                                                    validate_and_sort_decisions_loop(subjects, subj_len, decisions, dec_len, idx + 1u64, sorted_out)
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine verify_all_required_covered_loop(
+    subjects: @[PolicySubjectEntry],
+    subj_len: u64,
+    sidx: u64,
+    sorted_decs: @[PolicyDecisionEntry],
+    dec_len: u64,
+    didx: u64,
+    all_acc: bool
+) -> DecisionResolutionResult
+    requires subj_len <= subjects.length, sidx <= subj_len, dec_len <= sorted_decs.length, didx <= dec_len
+    terminates by subj_len - sidx
+{
+    transition sidx < subj_len {
+        false -> DecisionResolutionResult { err: DEC_OK, decision_count: dec_len, all_accepted: all_acc },
+        true -> {
+            let s: PolicySubjectEntry = subjects[sidx];
+            match !s.required {
+                true -> verify_all_required_covered_loop(subjects, subj_len, sidx + 1u64, sorted_decs, dec_len, didx, all_acc),
+                false -> {
+                    transition didx < dec_len {
+                        false -> DecisionResolutionResult {
+                                err: ERR_MISSING_DECISION,
+                                decision_count: 0,
+                                all_accepted: false
+                            },
+                        true -> {
+                            let d: PolicyDecisionEntry = sorted_decs[didx];
+                            match cmp_subject(s.kind, s.digest_id, d.kind, d.digest_id) != 0i8 {
+                                true -> DecisionResolutionResult {
+                                        err: ERR_MISSING_DECISION,
+                                        decision_count: 0,
+                                        all_accepted: false
+                                    },
+                                false -> {
+                                    let next_acc: bool = all_acc && d.disposition == DISP_ACCEPT;
+                                    verify_all_required_covered_loop(subjects, subj_len, sidx + 1u64, sorted_decs, dec_len, didx + 1u64, next_acc)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolve_package_policy_decisions(
+    expected_fp: u64,
+    comparison_fp: u64,
+    raw_subjects: @[PolicySubjectEntry],
+    subj_len: u64,
+    decisions: @[PolicyDecisionEntry],
+    dec_len: u64,
+    sorted_subjects_scratch: @mutable [PolicySubjectEntry; 16],
+    sorted_decisions_out: @mutable [PolicyDecisionEntry; 16]
+) -> DecisionResolutionResult
+    requires subj_len <= raw_subjects.length, dec_len <= decisions.length
+{
+    transition comparison_fp != expected_fp {
+        true -> DecisionResolutionResult {
+                err: ERR_WRONG_COMPARISON,
+                decision_count: 0,
+                all_accepted: false
+            },
+        false -> {
+            transition subj_len <= MAX_SUBJECTS && dec_len <= MAX_SUBJECTS {
+                false -> DecisionResolutionResult { err: ERR_CAPACITY, decision_count: 0, all_accepted: false },
+                true -> {
+                    let sres: SortSubjectsResult = insert_subjects_sorted_loop(raw_subjects, subj_len, 0u64, 0u64, sorted_subjects_scratch);
+                    match sres.err != DEC_OK {
+                        true -> DecisionResolutionResult { err: sres.err, decision_count: 0, all_accepted: false },
+                        false -> {
+                            match dec_len > sres.required_count {
+                                true -> DecisionResolutionResult {
+                                        err: ERR_TOO_MANY_DECISIONS,
+                                        decision_count: 0,
+                                        all_accepted: false
+                                    },
+                                false -> {
+                                    let derr: u8 = validate_and_sort_decisions_loop(
+                                        @sorted_subjects_scratch[..],
+                                        subj_len,
+                                        decisions,
+                                        dec_len,
+                                        0u64,
+                                        sorted_decisions_out
+                                    );
+                                    match derr != DEC_OK {
+                                        true -> DecisionResolutionResult { err: derr, decision_count: 0, all_accepted: false },
+                                        false ->
+                                            verify_all_required_covered_loop(
+                                                @sorted_subjects_scratch[..],
+                                                subj_len,
+                                                0u64,
+                                                @sorted_decisions_out[..],
+                                                dec_len,
+                                                0u64,
+                                                true
+                                            )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =========================================================================
+// 2. Consumer-scoped semantic bindings (`review/candidate/semantic_bindings.rs`)
+// =========================================================================
+
+public data SemanticBindingInput [copy] {
+    consumer_id: u64;
+    has_custody: bool;
+    in_roster: bool;
+    purpose: u8;
+    target_id: u32;
+    has_build_exec_profile: bool;
+    build_exec_profile: u32;
+    role: u8;
+}
+
+public data RoleKey [copy] {
+    consumer_id: u64;
+    purpose: u8;
+    role: u8;
+}
+
+public data ConsumerGroup [copy] {
+    consumer_id: u64;
+    purpose: u8;
+    binding_count: u64;
+}
+
+public data BindingsValidationResult [copy] {
+    err: u8;
+    group_count: u64;
+}
+
+machine cmp_role_key(
+    a: RoleKey,
+    b: RoleKey
+) -> i8 {
+    transition a.consumer_id < b.consumer_id {
+        true -> -1i8,
+        false -> {
+            match a.consumer_id > b.consumer_id {
+                true -> 1i8,
+                false -> {
+                    match a.purpose < b.purpose {
+                        true -> -1i8,
+                        false -> {
+                            match a.purpose > b.purpose {
+                                true -> 1i8,
+                                false -> {
+                                    match a.role < b.role {
+                                        true -> -1i8,
+                                        false -> {
+                                            match a.role > b.role {
+                                                true -> 1i8,
+                                                false -> 0i8
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine role_seen_loop(
+    seen: @[RoleKey],
+    len: u64,
+    k: RoleKey,
+    idx: u64
+) -> bool
+    requires len <= seen.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            match cmp_role_key(seen[idx], k) == 0i8 {
+                true -> true,
+                false -> role_seen_loop(seen, len, k, idx + 1u64)
+            }
+        },
+        false -> false
+    }
+}
+
+machine find_group_loop(
+    groups: @[ConsumerGroup],
+    len: u64,
+    consumer_id: u64,
+    purpose: u8,
+    idx: u64
+) -> u64
+    requires len <= groups.length, idx <= len
+    terminates by len - idx
+{
+    transition idx < len {
+        true -> {
+            let g: ConsumerGroup = groups[idx];
+            match g.consumer_id == consumer_id && g.purpose == purpose {
+                true -> idx,
+                false -> find_group_loop(groups, len, consumer_id, purpose, idx + 1u64)
+            }
+        },
+        false -> len
+    }
+}
+
+machine validate_bindings_loop(
+    inputs: @[SemanticBindingInput],
+    in_len: u64,
+    product_target: u32,
+    has_exec_profile: bool,
+    exec_profile: u32,
+    idx: u64,
+    seen_len: u64,
+    group_len: u64,
+    seen_roles: @mutable [RoleKey; 16],
+    groups_out: @mutable [ConsumerGroup; 16]
+) -> BindingsValidationResult
+    requires in_len <= inputs.length, in_len <= MAX_BINDINGS, idx <= in_len, seen_len <= MAX_BINDINGS, group_len <= MAX_BINDINGS
+    terminates by in_len - idx
+{
+    transition idx < in_len {
+        false -> BindingsValidationResult { err: BIND_OK, group_count: group_len },
+        true -> {
+            let inp: SemanticBindingInput = inputs[idx];
+            match !inp.has_custody {
+                true -> BindingsValidationResult { err: ERR_CONSUMER_ABSENT, group_count: 0 },
+                false -> {
+                    let target_matches: bool = match inp.purpose == PURPOSE_PRODUCT {
+                        true -> {
+                            inp.target_id == product_target
+                        },
+                        false -> {
+                            has_exec_profile && inp.target_id == exec_profile
+                        }
+                    };
+                    let exec_matches: bool = match has_exec_profile {
+                        true -> {
+                            inp.has_build_exec_profile && inp.build_exec_profile == exec_profile
+                        },
+                        false -> !inp.has_build_exec_profile
+                    };
+                    match !inp.in_roster || !target_matches || !exec_matches {
+                        true -> BindingsValidationResult { err: ERR_CONTEXT_MISMATCH, group_count: 0 },
+                        false -> {
+                            let rk: RoleKey = RoleKey {
+                                consumer_id: inp.consumer_id,
+                                purpose: inp.purpose,
+                                role: inp.role
+                            };
+                            match role_seen_loop(@seen_roles[..], seen_len, rk, 0u64) {
+                                true -> BindingsValidationResult { err: ERR_DUPLICATE_CONSUMER_ROLE, group_count: 0 },
+                                false -> {
+                                    transition seen_len < MAX_BINDINGS {
+                                        false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 },
+                                        true -> {
+                                            seen_roles[seen_len] = rk;
+                                            let gpos: u64 = find_group_loop(@groups_out[..], group_len, inp.consumer_id, inp.purpose, 0u64);
+                                            transition gpos < group_len && gpos < MAX_BINDINGS {
+                                                true -> {
+                                                    let prev_c: u64 = groups_out[gpos].binding_count;
+                                                    let next_c: u64 = match prev_c < MAX_BINDINGS {
+                                                        true -> {
+                                                            prev_c + 1u64
+                                                        },
+                                                        false -> prev_c
+                                                    };
+                                                    groups_out[gpos].binding_count = next_c;
+                                                    validate_bindings_loop(
+                                                        inputs,
+                                                        in_len,
+                                                        product_target,
+                                                        has_exec_profile,
+                                                        exec_profile,
+                                                        idx + 1u64,
+                                                        seen_len + 1u64,
+                                                        group_len,
+                                                        seen_roles,
+                                                        groups_out
+                                                    )
+                                                },
+                                                false -> {
+                                                    transition group_len < MAX_BINDINGS {
+                                                        false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 },
+                                                        true -> {
+                                                            groups_out[group_len] = ConsumerGroup {
+                                                                consumer_id: inp.consumer_id,
+                                                                purpose: inp.purpose,
+                                                                binding_count: 1u64
+                                                            };
+                                                            validate_bindings_loop(
+                                                                inputs,
+                                                                in_len,
+                                                                product_target,
+                                                                has_exec_profile,
+                                                                exec_profile,
+                                                                idx + 1u64,
+                                                                seen_len + 1u64,
+                                                                group_len + 1u64,
+                                                                seen_roles,
+                                                                groups_out
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine semantic_bindings_by_consumer(
+    inputs: @[SemanticBindingInput],
+    in_len: u64,
+    product_target: u32,
+    has_exec_profile: bool,
+    exec_profile: u32,
+    seen_roles_scratch: @mutable [RoleKey; 16],
+    groups_out: @mutable [ConsumerGroup; 16]
+) -> BindingsValidationResult
+    requires in_len <= inputs.length
+{
+    transition in_len <= MAX_BINDINGS {
+        true -> validate_bindings_loop(inputs, in_len, product_target, has_exec_profile, exec_profile, 0u64, 0u64, 0u64, seen_roles_scratch, groups_out),
+        false -> BindingsValidationResult { err: ERR_CAPACITY, group_count: 0 }
+    }
+}
+
+// Mirrors `candidate_semantic_binding_inputs` permission scoping:
+// only root Product occurrence derives settled host permissions; non-root/Build clears them.
+public machine candidate_permission_action(
+    is_root: bool,
+    purpose: u8,
+    role: u8
+) -> u8 {
+    transition is_root && purpose == PURPOSE_PRODUCT {
+        true -> {
+            match role == ROLE_FILESYSTEM_HOST || role == ROLE_TIME_HOST {
+                true -> PERM_DERIVE_SETTLED,
+                false -> PERM_KEEP_EXISTING
+            }
+        },
+        false -> PERM_CLEAR
+    }
+}

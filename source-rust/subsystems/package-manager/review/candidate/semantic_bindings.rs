@@ -99,32 +99,46 @@ pub(super) fn semantic_bindings_by_consumer(
             ));
         }
         let role_key = (consumer, context.purpose(), role);
-        match seen_roles.binary_search(&role_key) {
-            Ok(_) => {
-                return Err(CompileResolvedPackageReviewsError::new(
-                    crate::review::CompileResolvedPackageReviewCause::DuplicateConsumerSemanticBindingRole {
-                        consumer: consumer.clone(),
-                        role,
-                    },
-                ));
+        if seen_roles.last().is_some_and(|last| *last < role_key) {
+            seen_roles.push(role_key);
+        } else {
+            match seen_roles.binary_search(&role_key) {
+                Ok(_) => {
+                    return Err(CompileResolvedPackageReviewsError::new(
+                        crate::review::CompileResolvedPackageReviewCause::DuplicateConsumerSemanticBindingRole {
+                            consumer: consumer.clone(),
+                            role,
+                        },
+                    ));
+                }
+                Err(position) => seen_roles.insert(position, role_key),
             }
-            Err(position) => seen_roles.insert(position, role_key),
         }
-        match bindings_by_consumer.binary_search_by(|((candidate, purpose), _)| {
-            candidate
-                .cmp(consumer)
-                .then_with(|| purpose.cmp(&context.purpose()))
-        }) {
-            Ok(position) => bindings_by_consumer[position]
-                .1
-                .push(input.binding().clone()),
-            Err(position) => bindings_by_consumer.insert(
-                position,
-                (
-                    (consumer.clone(), context.purpose()),
-                    vec![input.binding().clone()],
+        let purpose = context.purpose();
+        if bindings_by_consumer
+            .last()
+            .is_some_and(|((last_consumer, last_purpose), _)| {
+                last_consumer
+                    .cmp(consumer)
+                    .then_with(|| last_purpose.cmp(&purpose))
+                    .is_lt()
+            })
+        {
+            bindings_by_consumer.push(((consumer.clone(), purpose), vec![input.binding().clone()]));
+        } else {
+            match bindings_by_consumer.binary_search_by(|((candidate, existing_purpose), _)| {
+                candidate
+                    .cmp(consumer)
+                    .then_with(|| existing_purpose.cmp(&purpose))
+            }) {
+                Ok(position) => bindings_by_consumer[position]
+                    .1
+                    .push(input.binding().clone()),
+                Err(position) => bindings_by_consumer.insert(
+                    position,
+                    ((consumer.clone(), purpose), vec![input.binding().clone()]),
                 ),
-            ),
+            }
         }
     }
     Ok(bindings_by_consumer)
@@ -135,35 +149,36 @@ pub(super) fn candidate_semantic_binding_inputs(
     root: &PackageKey,
 ) -> Result<Vec<ConsumerScopedSemanticBindingReviewInput>, CompileResolvedPackageReviewsError> {
     let mut inputs = Vec::new();
+    let mut empty_identities: Option<terminal_psi::TerminalIdentityTable> = None;
     for review in preliminary.reviews() {
+        let is_root_product = review.key() == root
+            && review.checked_context().purpose() == DependencyPurpose::Product;
         for candidate in &review.semantic_binding_candidates {
             let mut binding = candidate.binding().clone();
             let role = binding.role();
-            if review.key() == root
-                && review.checked_context().purpose() == DependencyPurpose::Product
-            {
-                let mut permission_identities =
-                    terminal_psi::TerminalIdentityTableBuilder::default();
-                let settled_permission_rows = match role {
-                    AcceptedSemanticBindingRole::FilesystemHostService => {
-                        filesystem_host_permission_rows(
-                            candidate.service_schema(),
-                            &mut permission_identities,
-                        )
-                        .ok()
-                    }
-                    AcceptedSemanticBindingRole::TimeHostService => time_host_permission_rows(
-                        candidate.service_schema(),
-                        &mut permission_identities,
-                    )
-                    .ok(),
-                    _ => None,
-                };
+            if is_root_product {
                 if matches!(
                     role,
                     AcceptedSemanticBindingRole::FilesystemHostService
                         | AcceptedSemanticBindingRole::TimeHostService
                 ) {
+                    let mut permission_identities =
+                        terminal_psi::TerminalIdentityTableBuilder::default();
+                    let settled_permission_rows = match role {
+                        AcceptedSemanticBindingRole::FilesystemHostService => {
+                            filesystem_host_permission_rows(
+                                candidate.service_schema(),
+                                &mut permission_identities,
+                            )
+                            .ok()
+                        }
+                        AcceptedSemanticBindingRole::TimeHostService => time_host_permission_rows(
+                            candidate.service_schema(),
+                            &mut permission_identities,
+                        )
+                        .ok(),
+                        _ => None,
+                    };
                     let permissions = settled_permission_rows.ok_or_else(|| {
                         CompileResolvedPackageReviewsError::new(crate::review::CompileResolvedPackageReviewCause::InvalidCandidateSemanticBinding {
                             consumer: review.key().clone(),
@@ -183,11 +198,11 @@ pub(super) fn candidate_semantic_binding_inputs(
                         })?;
                 }
             } else {
+                let cleared_identities = empty_identities.get_or_insert_with(|| {
+                    terminal_psi::TerminalIdentityTable::from(vec![String::new()])
+                });
                 binding = binding
-                    .with_terminal_authority_permissions(
-                        Vec::new(),
-                        &terminal_psi::TerminalIdentityTable::from(vec![String::new()]),
-                    )
+                    .with_terminal_authority_permissions(Vec::new(), cleared_identities)
                     .map_err(|_| {
                         CompileResolvedPackageReviewsError::new(crate::review::CompileResolvedPackageReviewCause::InvalidCandidateSemanticBinding {
                             consumer: review.key().clone(),

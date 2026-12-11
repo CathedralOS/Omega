@@ -148,10 +148,14 @@ pub(crate) fn resolve_package_policy_decisions(
         .ok_or(Error::AllocationFailed)?;
     let mut subjects = Vec::new();
     crate::reserve!(subjects, count, Error);
+    let mut required_count = 0usize;
     if changes.root_role_change().is_some() {
         subjects.push((Subject::RootRole, true));
+        required_count += 1;
     }
-    subjects.extend(changes.source_replacements().iter().map(|replacement| {
+    let source_replacements = changes.source_replacements();
+    required_count += source_replacements.len();
+    subjects.extend(source_replacements.iter().map(|replacement| {
         (
             Subject::SourceReplacement(replacement.fingerprint().digest()),
             true,
@@ -159,19 +163,19 @@ pub(crate) fn resolve_package_policy_decisions(
     }));
     for package in changes.packages() {
         subjects.extend(package.rows().iter().map(|row| {
-            (
-                Subject::Row(row.fingerprint().digest()),
-                row.requires_decision(),
-            )
+            let required = row.requires_decision();
+            required_count += usize::from(required);
+            (Subject::Row(row.fingerprint().digest()), required)
         }));
     }
-    subjects.sort_unstable_by_key(|(subject, _)| *subject);
-    for repeated in subjects.windows(2) {
-        if repeated[0].0 == repeated[1].0 {
-            return Err(Error::DuplicateComparisonSubject(repeated[0].0));
+    if subjects.len() > 1 && !subjects.windows(2).all(|pair| pair[0].0 < pair[1].0) {
+        subjects.sort_unstable_by_key(|(subject, _)| *subject);
+        for repeated in subjects.windows(2) {
+            if repeated[0].0 == repeated[1].0 {
+                return Err(Error::DuplicateComparisonSubject(repeated[0].0));
+            }
         }
     }
-    let required_count = subjects.iter().filter(|(_, required)| *required).count();
     if decisions.len() > required_count {
         return Err(Error::TooManyDecisions);
     }
@@ -186,10 +190,16 @@ pub(crate) fn resolve_package_policy_decisions(
         }
         sorted.push(*decision);
     }
-    sorted.sort_unstable_by_key(|decision| decision.subject);
-    for repeated in sorted.windows(2) {
-        if repeated[0].subject == repeated[1].subject {
-            return Err(Error::DuplicateDecision(repeated[0].subject));
+    if sorted.len() > 1
+        && !sorted
+            .windows(2)
+            .all(|pair| pair[0].subject < pair[1].subject)
+    {
+        sorted.sort_unstable_by_key(|decision| decision.subject);
+        for repeated in sorted.windows(2) {
+            if repeated[0].subject == repeated[1].subject {
+                return Err(Error::DuplicateDecision(repeated[0].subject));
+            }
         }
     }
     let mut selected = sorted.iter();
