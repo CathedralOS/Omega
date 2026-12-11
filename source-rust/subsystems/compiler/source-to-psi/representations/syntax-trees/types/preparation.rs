@@ -7,11 +7,8 @@ use crate::expression::ExpressionHandle;
 use crate::identifier::Identifier;
 use crate::item::ItemHandle;
 use crate::paged_roster::paged_roster;
-use arena::{BuildIndexHasher, Handle, HandleKeyMap, HandleSpan};
-use std::collections::HashSet;
+use arena::{Handle, HandleKeyMap, HandleSet, HandleSpan};
 use std::sync::Arc;
-
-type HandleKeySet<T> = HashSet<T, BuildIndexHasher>;
 
 paged_roster! {
     struct TypePreparationArenas => TypePreparationArenasAppendCheckpoint {
@@ -34,7 +31,7 @@ paged_roster! {
 */
 #[derive(Debug, Clone, Default)]
 struct TypePreparationIndex {
-    alias_header_references: HandleKeySet<TypeReferenceHandle>,
+    alias_header_references: HandleSet<TypeReferenceNode>,
     type_alias_applications:
         HandleKeyMap<TypeReferenceHandle, Vec<Handle<TypeAliasApplicationOrigin>>>,
     type_alias_application_targets: HandleKeyMap<TypeReferenceHandle, u32>,
@@ -945,22 +942,27 @@ impl TypeReferenceTable {
                 .generic_application_origins
                 .contains_key(&destination)
         {
-            let source_rows: Vec<GenericApplicationOrigin> = self
+            let mut source_rows: [Option<GenericApplicationOrigin>; 2] = [None, None];
+            let mut has_source_rows = false;
+            if let Some(pair) = self
                 .preparation
                 .index
                 .generic_application_origins
                 .get(&source)
-                .into_iter()
-                .flat_map(|pair| pair.iter().copied())
-                .filter(|handle| handle.is_valid())
-                .map(|handle| {
-                    self.preparation
-                        .arenas
-                        .generic_application_origins
-                        .get(handle)
-                        .clone()
-                })
-                .collect();
+            {
+                for (slot, &handle) in pair.iter().enumerate() {
+                    if handle.is_valid() {
+                        source_rows[slot] = Some(
+                            self.preparation
+                                .arenas
+                                .generic_application_origins
+                                .get(handle)
+                                .clone(),
+                        );
+                        has_source_rows = true;
+                    }
+                }
+            }
             let index = Arc::make_mut(&mut self.preparation.index);
             if let Some(old_pair) = index.generic_application_origins.remove(&destination) {
                 for handle in old_pair.into_iter().filter(|h| h.is_valid()) {
@@ -977,9 +979,9 @@ impl TypeReferenceTable {
                         .free(handle);
                 }
             }
-            if !source_rows.is_empty() {
+            if has_source_rows {
                 let mut new_pair = [Handle::invalid(), Handle::invalid()];
-                for mut row in source_rows {
+                for mut row in source_rows.into_iter().flatten() {
                     let slot = row.kind.slot();
                     let target = row.application;
                     row.instance = destination;
