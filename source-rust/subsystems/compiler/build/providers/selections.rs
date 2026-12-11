@@ -553,31 +553,39 @@ impl SelectedProviderPlanFacts {
         mut resolutions: Vec<InstallationReachResolution>,
         resolution_identities: &terminal_psi::TerminalIdentityTable,
     ) -> Result<Self, String> {
-        let mut identities = self.identities.clone().into_builder();
-        for resolution in &mut resolutions {
-            resolution.requirement_identity = identities.intern(identity_text(
-                resolution_identities,
-                resolution.requirement_identity,
-            ));
+        if resolutions.is_empty() && self.installation_reach_resolutions.is_empty() {
+            return Ok(self);
         }
-        self.identities = identities.build();
-        resolutions.sort_by(|left, right| {
-            self.identity_text(left.requirement_identity)
-                .cmp(self.identity_text(right.requirement_identity))
-                .then_with(|| {
-                    left.provider_plan_report_identity
-                        .cmp(&right.provider_plan_report_identity)
-                })
-        });
-        for pair in resolutions.windows(2) {
-            if pair[0].requirement_identity == pair[1].requirement_identity
-                && pair[0].provider_plan_report_identity == pair[1].provider_plan_report_identity
-            {
-                return Err(format!(
-                    "installation reach requirement `{}` has more than one selected resolution under provider plan {:#018x}",
-                    self.identity_text(pair[0].requirement_identity),
-                    pair[0].provider_plan_report_identity
+        if !resolutions.is_empty() {
+            let mut identities = self.identities.clone().into_builder();
+            for resolution in &mut resolutions {
+                resolution.requirement_identity = identities.intern(identity_text(
+                    resolution_identities,
+                    resolution.requirement_identity,
                 ));
+            }
+            self.identities = identities.build();
+        }
+        if resolutions.len() > 1 {
+            resolutions.sort_by(|left, right| {
+                self.identity_text(left.requirement_identity)
+                    .cmp(self.identity_text(right.requirement_identity))
+                    .then_with(|| {
+                        left.provider_plan_report_identity
+                            .cmp(&right.provider_plan_report_identity)
+                    })
+            });
+            for pair in resolutions.windows(2) {
+                if pair[0].requirement_identity == pair[1].requirement_identity
+                    && pair[0].provider_plan_report_identity
+                        == pair[1].provider_plan_report_identity
+                {
+                    return Err(format!(
+                        "installation reach requirement `{}` has more than one selected resolution under provider plan {:#018x}",
+                        self.identity_text(pair[0].requirement_identity),
+                        pair[0].provider_plan_report_identity
+                    ));
+                }
             }
         }
         for resolution in &mut resolutions {
@@ -586,10 +594,14 @@ impl SelectedProviderPlanFacts {
                     "installation reach resolution has an empty requirement identity".into(),
                 );
             }
-            resolution.upper_bound.sort();
-            resolution.upper_bound.dedup();
-            resolution.resolved_row.sort();
-            resolution.resolved_row.dedup();
+            if resolution.upper_bound.len() > 1 {
+                resolution.upper_bound.sort();
+                resolution.upper_bound.dedup();
+            }
+            if resolution.resolved_row.len() > 1 {
+                resolution.resolved_row.sort();
+                resolution.resolved_row.dedup();
+            }
             if resolution
                 .resolved_row
                 .iter()
@@ -634,38 +646,45 @@ impl SelectedProviderPlanFacts {
         mut rows: Vec<SelectedRequirementSpecialization>,
         row_identities: &terminal_psi::TerminalIdentityTable,
     ) -> Result<Self, String> {
-        let mut identities = self.identities.clone().into_builder();
-        for row in &mut rows {
-            row.selected_requirement_identity = identities.intern(identity_text(
-                row_identities,
-                row.selected_requirement_identity,
-            ));
-            row.selected_machine_identity =
-                identities.intern(identity_text(row_identities, row.selected_machine_identity));
-            row.requirement_identity =
-                identities.intern(identity_text(row_identities, row.requirement_identity));
-            row.machine_identity =
-                identities.intern(identity_text(row_identities, row.machine_identity));
+        if rows.is_empty() && self.specialized_requirement_rows.is_empty() {
+            return Ok(self);
         }
-        self.identities = identities.build();
-        rows.sort_by(|left, right| {
-            self.identity_text(left.requirement_identity)
-                .cmp(self.identity_text(right.requirement_identity))
-                .then_with(|| {
-                    left.provider_plan_report_identity
-                        .cmp(&right.provider_plan_report_identity)
-                })
-                .then_with(|| {
-                    self.identity_text(left.machine_identity)
-                        .cmp(self.identity_text(right.machine_identity))
-                })
-        });
-        for pair in rows.windows(2) {
-            if pair[0].requirement_identity == pair[1].requirement_identity {
-                return Err(format!(
-                    "closed requirement `{}` has more than one selected specialization row",
-                    self.identity_text(pair[0].requirement_identity)
+        if !rows.is_empty() {
+            let mut identities = self.identities.clone().into_builder();
+            for row in &mut rows {
+                row.selected_requirement_identity = identities.intern(identity_text(
+                    row_identities,
+                    row.selected_requirement_identity,
                 ));
+                row.selected_machine_identity =
+                    identities.intern(identity_text(row_identities, row.selected_machine_identity));
+                row.requirement_identity =
+                    identities.intern(identity_text(row_identities, row.requirement_identity));
+                row.machine_identity =
+                    identities.intern(identity_text(row_identities, row.machine_identity));
+            }
+            self.identities = identities.build();
+        }
+        if rows.len() > 1 {
+            rows.sort_by(|left, right| {
+                self.identity_text(left.requirement_identity)
+                    .cmp(self.identity_text(right.requirement_identity))
+                    .then_with(|| {
+                        left.provider_plan_report_identity
+                            .cmp(&right.provider_plan_report_identity)
+                    })
+                    .then_with(|| {
+                        self.identity_text(left.machine_identity)
+                            .cmp(self.identity_text(right.machine_identity))
+                    })
+            });
+            for pair in rows.windows(2) {
+                if pair[0].requirement_identity == pair[1].requirement_identity {
+                    return Err(format!(
+                        "closed requirement `{}` has more than one selected specialization row",
+                        self.identity_text(pair[0].requirement_identity)
+                    ));
+                }
             }
         }
         for row in &rows {
@@ -727,6 +746,10 @@ impl SelectedProviderPlanFacts {
     }
 
     pub fn without_checked_specializations(mut self) -> Self {
+        let previous_len = self.specialized_requirement_rows.len();
+        if previous_len == 0 {
+            return self;
+        }
         self.specialized_requirement_rows.retain(|specialization| {
             !self
                 .plans
@@ -745,7 +768,9 @@ impl SelectedProviderPlanFacts {
                         })
                 })
         });
-        self.refresh_report_fingerprint();
+        if self.specialized_requirement_rows.len() != previous_len {
+            self.refresh_report_fingerprint();
+        }
         self
     }
 
@@ -780,6 +805,11 @@ impl SelectedProviderPlanFacts {
         provider_plan_report_identity: u64,
         row_requirement_identity: &'a str,
     ) -> Vec<&'a str> {
+        if self.specialized_requirement_rows.is_empty()
+            && self.external_requirement_applications.is_empty()
+        {
+            return vec![row_requirement_identity];
+        }
         let row_index = self.identities.index_of(row_requirement_identity);
         let mut identities = self
             .specialized_requirement_rows_for_row(
@@ -799,9 +829,10 @@ impl SelectedProviderPlanFacts {
         );
         if identities.is_empty() {
             identities.push(row_requirement_identity);
+        } else if identities.len() > 1 {
+            identities.sort_unstable();
+            identities.dedup();
         }
-        identities.sort_unstable();
-        identities.dedup();
         identities
     }
 
@@ -894,25 +925,32 @@ impl SelectedProviderPlanFacts {
         mut rows: Vec<SelectedExternalRequirementApplication>,
         row_identities: &TerminalIdentityTable,
     ) -> Result<Self, String> {
-        let mut identities = self.identities.clone().into_builder();
-        for row in &mut rows {
-            row.selected_requirement_identity = identities.intern(identity_text(
-                row_identities,
-                row.selected_requirement_identity,
-            ));
-            row.requirement_identity =
-                identities.intern(identity_text(row_identities, row.requirement_identity));
+        if rows.is_empty() && self.external_requirement_applications.is_empty() {
+            return Ok(self);
         }
-        self.identities = identities.build();
-        rows.sort_by(|left, right| {
-            self.identity_text(left.requirement_identity)
-                .cmp(self.identity_text(right.requirement_identity))
-        });
-        for pair in rows.windows(2) {
-            if pair[0].requirement_identity == pair[1].requirement_identity {
-                return Err(
-                    "closed external requirement has multiple selected applications".into(),
-                );
+        if !rows.is_empty() {
+            let mut identities = self.identities.clone().into_builder();
+            for row in &mut rows {
+                row.selected_requirement_identity = identities.intern(identity_text(
+                    row_identities,
+                    row.selected_requirement_identity,
+                ));
+                row.requirement_identity =
+                    identities.intern(identity_text(row_identities, row.requirement_identity));
+            }
+            self.identities = identities.build();
+        }
+        if rows.len() > 1 {
+            rows.sort_by(|left, right| {
+                self.identity_text(left.requirement_identity)
+                    .cmp(self.identity_text(right.requirement_identity))
+            });
+            for pair in rows.windows(2) {
+                if pair[0].requirement_identity == pair[1].requirement_identity {
+                    return Err(
+                        "closed external requirement has multiple selected applications".into(),
+                    );
+                }
             }
         }
         for row in &rows {
@@ -1133,11 +1171,11 @@ impl SelectedProviderPlanFacts {
 
 impl SelectedProviderPlanCandidate {
     pub fn validate(self) -> Result<SelectedProviderPlanFacts, String> {
-        let mut ordinary = Vec::new();
-        let mut toolchain = Vec::new();
-        if self.toolchain_settled_identities.is_empty() {
-            ordinary.extend(self.plans.iter().cloned());
+        let (ordinary, toolchain) = if self.toolchain_settled_identities.is_empty() {
+            (self.plans.clone(), Vec::new())
         } else {
+            let mut ordinary = Vec::with_capacity(self.plans.len());
+            let mut toolchain = Vec::new();
             for plan in &self.plans {
                 if self
                     .toolchain_settled_identities
@@ -1149,7 +1187,8 @@ impl SelectedProviderPlanCandidate {
                     ordinary.push(plan.clone());
                 }
             }
-        }
+            (ordinary, toolchain)
+        };
         let mut recovered = SelectedProviderPlanFacts::from_selected_plans(ordinary)?;
         for plan in toolchain {
             recovered = recovered.with_toolchain_settled_plan(plan)?;
@@ -1180,7 +1219,12 @@ impl SelectedProviderPlanCandidate {
             self.external_requirement_applications.clone(),
             &self.identities,
         )?;
-        if recovered.recovery_candidate() != self {
+        if recovered.report_fingerprint != self.report_fingerprint
+            || recovered.installation_reach_resolutions != self.installation_reach_resolutions
+            || recovered.specialized_requirement_rows != self.specialized_requirement_rows
+            || recovered.external_requirement_applications != self.external_requirement_applications
+            || recovered.identities != self.identities
+        {
             return Err(
                 "internal compiler error: recovered provider set is not normalized or is missing a saved field".to_owned(),
             );

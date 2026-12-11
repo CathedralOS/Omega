@@ -1,0 +1,8 @@
+use closure_recovery_test.omg;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "build_provider_closure_recovery" };
+    _ = builder.tests.group::<|closure_recovery_test|::BuildProviderClosureRecoveryTests::run>();
+}

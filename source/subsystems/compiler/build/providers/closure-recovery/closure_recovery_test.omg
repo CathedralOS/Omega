@@ -1,0 +1,157 @@
+use closure_recovery.omg;
+
+public trait BuildProviderClosureRecoveryTests {
+    machine run()
+        crashes? Trap;
+}
+
+machine assert_true(
+    condition: bool
+)
+    crashes? Trap
+{
+    transition condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine test_recovered_candidate_custody_checks()
+    satisfies BuildProviderClosureRecoveryTests::run
+    crashes? Trap
+{
+    let clean_recovery: |closure_recovery|::CandidateRecoveryComparison = |closure_recovery|::CandidateRecoveryComparison {
+        plans_preserved: true,
+        toolchain_identities_preserved: true,
+        all_recovered_identities_retained: true,
+        report_fingerprint_matches: true,
+        reach_resolutions_match: true,
+        specializations_match: true,
+        external_applications_match: true,
+        identity_table_matches: true
+    };
+    assert_true(|closure_recovery|::validate_recovered_candidate(clean_recovery) == |closure_recovery|::RECOVERY_OK);
+
+    let reordered_plans: |closure_recovery|::CandidateRecoveryComparison = |closure_recovery|::CandidateRecoveryComparison {
+        plans_preserved: false,
+        toolchain_identities_preserved: true,
+        all_recovered_identities_retained: true,
+        report_fingerprint_matches: true,
+        reach_resolutions_match: true,
+        specializations_match: true,
+        external_applications_match: true,
+        identity_table_matches: true
+    };
+    assert_true(|closure_recovery|::validate_recovered_candidate(reordered_plans) == |closure_recovery|::RECOVERY_ROSTER_CHANGED);
+
+    let drifted_fingerprint: |closure_recovery|::CandidateRecoveryComparison = |closure_recovery|::CandidateRecoveryComparison {
+        plans_preserved: true,
+        toolchain_identities_preserved: true,
+        all_recovered_identities_retained: true,
+        report_fingerprint_matches: false,
+        reach_resolutions_match: true,
+        specializations_match: true,
+        external_applications_match: true,
+        identity_table_matches: true
+    };
+    assert_true(|closure_recovery|::validate_recovered_candidate(drifted_fingerprint) == |closure_recovery|::RECOVERY_SAVED_FIELD_MISMATCH);
+}
+
+machine test_external_requirement_application_validation()
+    satisfies BuildProviderClosureRecoveryTests::run
+    crashes? Trap
+{
+    let empty_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 0u64,
+        selected_requirement_identity: 0u64,
+        provider_plan_fingerprint: 0u64,
+        expected_plan_digest: 0u64,
+        actual_plan_digest: 0u64,
+        plan_is_selected: false,
+        matching_row_count: 0u64,
+        matched_binding_kind: 0u8,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    let valid_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 10u64,
+        selected_requirement_identity: 20u64,
+        provider_plan_fingerprint: 1001u64,
+        expected_plan_digest: 999u64,
+        actual_plan_digest: 999u64,
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |closure_recovery|::BINDING_KIND_IMPORT,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    let valid_batch: [|closure_recovery|::ExternalApplicationCheck; 8] = [
+        valid_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_true(|closure_recovery|::validate_external_requirement_applications(valid_batch, 0u64) == |closure_recovery|::EXTERNAL_APP_OK);
+    assert_true(|closure_recovery|::validate_external_requirement_applications(valid_batch, 1u64) == |closure_recovery|::EXTERNAL_APP_OK);
+
+    let syscall_row: |closure_recovery|::ExternalApplicationCheck = |closure_recovery|::ExternalApplicationCheck {
+        requirement_identity: 10u64,
+        selected_requirement_identity: 20u64,
+        provider_plan_fingerprint: 1001u64,
+        expected_plan_digest: 999u64,
+        actual_plan_digest: 999u64,
+        plan_is_selected: true,
+        matching_row_count: 1u64,
+        matched_binding_kind: |closure_recovery|::BINDING_KIND_SYSCALL,
+        conflicts_with_specialization_or_plan_row: false
+    };
+    assert_true(|closure_recovery|::check_external_requirement_application(syscall_row) == |closure_recovery|::EXTERNAL_APP_REQUIRES_UNIQUE_IMPORT);
+
+    let duplicate_batch: [|closure_recovery|::ExternalApplicationCheck; 8] = [
+        valid_row,
+        valid_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row,
+        empty_row
+    ];
+    assert_true(|closure_recovery|::validate_external_requirement_applications(duplicate_batch, 2u64) == |closure_recovery|::EXTERNAL_APP_DUPLICATE_REQUIREMENT);
+}
+
+machine test_checked_specialization_filter_and_sorted_reach_subset()
+    satisfies BuildProviderClosureRecoveryTests::run
+    crashes? Trap
+{
+    let empty_spec: |closure_recovery|::SpecializationFilterRow = |closure_recovery|::SpecializationFilterRow {
+        requirement_identity: 0u64,
+        is_checked_adapter_binding: false
+    };
+    let specs: [|closure_recovery|::SpecializationFilterRow; 8] = [
+        |closure_recovery|::SpecializationFilterRow { requirement_identity: 1u64, is_checked_adapter_binding: true },
+        |closure_recovery|::SpecializationFilterRow {
+            requirement_identity: 2u64,
+            is_checked_adapter_binding: false
+        },
+        |closure_recovery|::SpecializationFilterRow { requirement_identity: 3u64, is_checked_adapter_binding: true },
+        empty_spec,
+        empty_spec,
+        empty_spec,
+        empty_spec,
+        empty_spec
+    ];
+    assert_true(|closure_recovery|::retained_specializations_without_checked_adapters(specs, 0u64) == 0u64);
+    assert_true(|closure_recovery|::retained_specializations_without_checked_adapters(specs, 3u64) == 1u64);
+
+    let upper_bounds: [u64; 8] = [2u64, 5u64, 9u64, 14u64, 0u64, 0u64, 0u64, 0u64];
+    let valid_resolved: [u64; 8] = [2u64, 9u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let exceeding_resolved: [u64; 8] = [2u64, 7u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    assert_true(|closure_recovery|::resolved_services_within_upper_bound(valid_resolved, 2u64, upper_bounds, 4u64));
+    assert_true(!|closure_recovery|::resolved_services_within_upper_bound(exceeding_resolved, 2u64, upper_bounds, 4u64));
+}

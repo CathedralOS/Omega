@@ -1,0 +1,276 @@
+// 1:1 Omega port of `build/providers/selections.rs` selected closure recovery,
+// external requirement application validation, checked specialization filtering,
+// and root installation service-reach resolution:
+// 1. `SelectedProviderPlanCandidate::validate`: partition ordinary vs toolchain
+//    plans, verify roster order & saved field equality without cloning.
+// 2. `with_external_requirement_applications`: distinct requirement IDs, exact
+//    selected plan digest, unique Import row binding, and non-shadowing rules.
+// 3. `without_checked_specializations` & `resolve_root_service_reach`: retain
+//    only non-adapter specializations and verify upper-bound agreement.
+
+public const RECOVERY_OK: u8 = 0u8;
+public const RECOVERY_ROSTER_CHANGED: u8 = 1u8;
+public const RECOVERY_IDENTITY_CUSTODY_LOST: u8 = 2u8;
+public const RECOVERY_SAVED_FIELD_MISMATCH: u8 = 3u8;
+
+public const EXTERNAL_APP_OK: u8 = 0u8;
+public const EXTERNAL_APP_DUPLICATE_REQUIREMENT: u8 = 1u8;
+public const EXTERNAL_APP_INVALID_IDENTITIES: u8 = 2u8;
+public const EXTERNAL_APP_UNSELECTED_PLAN: u8 = 3u8;
+public const EXTERNAL_APP_PLAN_DIGEST_MISMATCH: u8 = 4u8;
+public const EXTERNAL_APP_REQUIRES_UNIQUE_IMPORT: u8 = 5u8;
+public const EXTERNAL_APP_CONFLICTS_WITH_SELECTED: u8 = 6u8;
+
+public const BINDING_KIND_IMPORT: u8 = 1u8;
+public const BINDING_KIND_CHECKED_ADAPTER: u8 = 6u8;
+public const BINDING_KIND_SYSCALL: u8 = 2u8;
+
+public data ExternalApplicationCheck [copy] {
+    requirement_identity: u64;
+    selected_requirement_identity: u64;
+    provider_plan_fingerprint: u64;
+    expected_plan_digest: u64;
+    actual_plan_digest: u64;
+    plan_is_selected: bool;
+    matching_row_count: u64;
+    matched_binding_kind: u8;
+    conflicts_with_specialization_or_plan_row: bool;
+}
+
+public data SpecializationFilterRow [copy] {
+    requirement_identity: u64;
+    is_checked_adapter_binding: bool;
+}
+
+public data CandidateRecoveryComparison [copy] {
+    plans_preserved: bool;
+    toolchain_identities_preserved: bool;
+    all_recovered_identities_retained: bool;
+    report_fingerprint_matches: bool;
+    reach_resolutions_match: bool;
+    specializations_match: bool;
+    external_applications_match: bool;
+    identity_table_matches: bool;
+}
+
+// Mirrors `SelectedProviderPlanCandidate::validate` field-by-field custody check.
+public machine validate_recovered_candidate(
+    comparison: CandidateRecoveryComparison
+) -> u8 {
+    match !comparison.plans_preserved || !comparison.toolchain_identities_preserved {
+        true -> RECOVERY_ROSTER_CHANGED,
+        _ -> {
+            match !comparison.all_recovered_identities_retained {
+                true -> RECOVERY_IDENTITY_CUSTODY_LOST,
+                _ -> {
+                    let saved_fields_ok: bool = comparison.report_fingerprint_matches && comparison.reach_resolutions_match && comparison.specializations_match
+                        && comparison.external_applications_match && comparison.identity_table_matches;
+                    match saved_fields_ok {
+                        true -> RECOVERY_OK,
+                        _ -> RECOVERY_SAVED_FIELD_MISMATCH
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors `selections.rs::with_external_requirement_applications` per-row rules.
+public machine check_external_requirement_application(
+    check: ExternalApplicationCheck
+) -> u8 {
+    match check.selected_requirement_identity == 0u64 || check.requirement_identity == 0u64 || check.selected_requirement_identity == check.requirement_identity {
+        true -> EXTERNAL_APP_INVALID_IDENTITIES,
+        _ -> {
+            match !check.plan_is_selected {
+                true -> EXTERNAL_APP_UNSELECTED_PLAN,
+                _ -> {
+                    match check.expected_plan_digest != check.actual_plan_digest {
+                        true -> EXTERNAL_APP_PLAN_DIGEST_MISMATCH,
+                        _ -> {
+                            match check.matching_row_count != 1u64 || check.matched_binding_kind != BINDING_KIND_IMPORT {
+                                true -> EXTERNAL_APP_REQUIRES_UNIQUE_IMPORT,
+                                _ -> {
+                                    match check.conflicts_with_specialization_or_plan_row {
+                                        true -> EXTERNAL_APP_CONFLICTS_WITH_SELECTED,
+                                        _ -> EXTERNAL_APP_OK
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine validate_external_apps_loop(
+    rows: [ExternalApplicationCheck; 8],
+    row_count: u64,
+    row_index: u64
+) -> u8
+    requires row_count <= 8u64 && row_index <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        true -> {
+            let current_row: ExternalApplicationCheck = rows[row_index];
+            let duplicate_previous: bool = match row_index > 0u64 {
+                true -> rows[row_index - 1u64].requirement_identity == current_row.requirement_identity,
+                _ -> false
+            };
+            transition duplicate_previous {
+                true -> {
+                    EXTERNAL_APP_DUPLICATE_REQUIREMENT
+                },
+                false -> {
+                    let row_status: u8 = check_external_requirement_application(current_row);
+                    transition row_status != EXTERNAL_APP_OK {
+                        true -> {
+                            row_status
+                        },
+                        false -> {
+                            validate_external_apps_loop(rows, row_count, row_index + 1u64)
+                        }
+                    }
+                }
+            }
+        },
+        false -> {
+            EXTERNAL_APP_OK
+        }
+    }
+}
+
+// Validates a sorted batch of external requirement applications with empty fast path.
+public machine validate_external_requirement_applications(
+    rows: [ExternalApplicationCheck; 8],
+    row_count: u64
+) -> u8
+    requires row_count <= 8u64
+{
+    transition row_count == 0u64 {
+        true -> {
+            EXTERNAL_APP_OK
+        },
+        false -> {
+            validate_external_apps_loop(rows, row_count, 0u64)
+        }
+    }
+}
+
+// Mirrors `selections.rs::without_checked_specializations`: counts how many
+// specializations remain after dropping CheckedAdapter-backed rows so callers
+// know whether `refresh_report_fingerprint` is needed.
+machine count_non_adapter_loop(
+    rows: [SpecializationFilterRow; 8],
+    row_count: u64,
+    row_index: u64,
+    retained_count: u64
+) -> u64
+    requires row_count <= 8u64 && row_index <= row_count && retained_count <= row_index
+    ensures result <= row_count
+    terminates by row_count - row_index
+{
+    transition row_index < row_count {
+        true -> {
+            let next_retained: u64 = match rows[row_index].is_checked_adapter_binding {
+                true -> retained_count,
+                _ -> retained_count + 1u64
+            };
+            count_non_adapter_loop(rows, row_count, row_index + 1u64, next_retained)
+        },
+        false -> {
+            retained_count
+        }
+    }
+}
+
+public machine retained_specializations_without_checked_adapters(
+    rows: [SpecializationFilterRow; 8],
+    row_count: u64
+) -> u64
+    requires row_count <= 8u64
+    ensures result <= row_count
+{
+    transition row_count == 0u64 {
+        true -> {
+            0u64
+        },
+        false -> {
+            count_non_adapter_loop(rows, row_count, 0u64, 0u64)
+        }
+    }
+}
+
+// Checks whether a sorted resolved-service slice is a subset of a sorted
+// declared upper-bound slice (`resolve_root_service_reach` / `with_installation_reach_resolutions`).
+machine sorted_subset_loop(
+    resolved_services: [u64; 8],
+    resolved_count: u64,
+    upper_bound_services: [u64; 8],
+    upper_bound_count: u64,
+    resolved_index: u64,
+    upper_index: u64
+) -> bool
+    requires resolved_count <= 8u64 && upper_bound_count <= 8u64 && resolved_index <= resolved_count && upper_index <= upper_bound_count
+    terminates by upper_bound_count - upper_index
+{
+    transition resolved_index == resolved_count {
+        true -> {
+            true
+        },
+        false -> {
+            transition upper_index == upper_bound_count {
+                true -> {
+                    false
+                },
+                false -> {
+                    let wanted_service: u64 = resolved_services[resolved_index];
+                    let bound_service: u64 = upper_bound_services[upper_index];
+                    transition wanted_service == bound_service {
+                        true -> {
+                            sorted_subset_loop(
+                                resolved_services,
+                                resolved_count,
+                                upper_bound_services,
+                                upper_bound_count,
+                                resolved_index + 1u64,
+                                upper_index + 1u64
+                            )
+                        },
+                        false -> {
+                            transition wanted_service > bound_service {
+                                true -> {
+                                    sorted_subset_loop(
+                                        resolved_services,
+                                        resolved_count,
+                                        upper_bound_services,
+                                        upper_bound_count,
+                                        resolved_index,
+                                        upper_index + 1u64
+                                    )
+                                },
+                                false -> {
+                                    false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+public machine resolved_services_within_upper_bound(
+    resolved_services: [u64; 8],
+    resolved_count: u64,
+    upper_bound_services: [u64; 8],
+    upper_bound_count: u64
+) -> bool
+    requires resolved_count <= 8u64 && upper_bound_count <= 8u64
+{
+    sorted_subset_loop(resolved_services, resolved_count, upper_bound_services, upper_bound_count, 0u64, 0u64)
+}
