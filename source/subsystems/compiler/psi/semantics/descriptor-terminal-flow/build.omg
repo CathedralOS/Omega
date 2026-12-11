@@ -1,0 +1,8 @@
+use descriptor_terminal_flow_test.omg as flow_tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "psi_semantics_descriptor_terminal_flow" };
+    _ = builder.tests.group::<|flow_tests|::PsiSemanticsDescriptorTerminalFlowTests::run>();
+}

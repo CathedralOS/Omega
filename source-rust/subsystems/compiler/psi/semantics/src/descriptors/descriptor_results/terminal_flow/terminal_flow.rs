@@ -222,7 +222,9 @@ fn adapt_flow(
         .iter()
         .map(|parameter| parameter.id)
         .collect::<Vec<_>>();
-    scalar_formals.sort_unstable();
+    if !scalar_formals.is_sorted() {
+        scalar_formals.sort_unstable();
+    }
     let mut graph = DescriptorMachine {
         id: machine.id,
         returns: machine
