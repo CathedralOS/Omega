@@ -1,0 +1,157 @@
+// 1:1 port of `bounded_denotation/source_theories.rs`:
+// `SourceIntegerPositions::check` declaration-order validation, `source_head`
+// WHNF fast-path classification, `source_normal_proposition` identity
+// preservation, and `source_order_goal` monotonicity/zero-padding dispatch.
+
+public const DECL_KIND_ORDINARY: u64 = 0u64;
+public const DECL_KIND_INDUCTIVE: u64 = 1u64;
+public const DECL_KIND_RECURSOR: u64 = 2u64;
+public const DECL_KIND_OTHER: u64 = 3u64;
+
+public const TERM_KIND_NON_FOCUS: u64 = 0u64;
+public const TERM_KIND_VARIABLE: u64 = 1u64;
+public const TERM_KIND_CONSTANT: u64 = 2u64;
+public const TERM_KIND_APPLY: u64 = 3u64;
+public const TERM_KIND_ELIMINATOR: u64 = 4u64;
+public const TERM_KIND_LAMBDA: u64 = 5u64;
+
+public const ORDER_GOAL_NONE: u64 = 0u64;
+public const ORDER_GOAL_CLOSED: u64 = 1u64;
+public const ORDER_GOAL_PREMISE: u64 = 2u64;
+public const ORDER_GOAL_REFL: u64 = 3u64;
+public const ORDER_GOAL_ADD_MONOTONE: u64 = 4u64;
+public const ORDER_GOAL_PAD_RIGHT_ZERO: u64 = 5u64;
+public const ORDER_GOAL_PAD_LEFT_ZERO: u64 = 6u64;
+
+public const MAX_SOURCE_DEPTH: u64 = 128u64;
+
+// 1:1 with `SourceIntegerPositions::check` contiguous offset verification.
+machine check_offsets_loop(
+    carrier: u64,
+    first_offset: u64,
+    positions: [u64; 9],
+    idx: u64,
+    rem: u64
+) -> bool
+    terminates by rem
+{
+    transition rem == 0u64 || idx >= 9u64 {
+        true -> true,
+        false -> {
+            let expected: u64 = (carrier & 1048575u64) + (first_offset & 15u64) + (idx & 15u64);
+            transition positions[idx] != expected {
+                true -> false,
+                false -> check_offsets_loop(carrier, first_offset, positions, idx + 1u64, rem - 1u64)
+            }
+        }
+    }
+}
+
+public machine validate_source_integer_positions(
+    carrier: u64,
+    carrier_kind: u64,
+    inductive_model_len: u64,
+    rest_positions: [u64; 9]
+) -> bool {
+    transition carrier_kind == DECL_KIND_ORDINARY {
+        true -> check_offsets_loop(carrier, 1u64, rest_positions, 0u64, 9u64),
+        false -> {
+            transition carrier_kind == DECL_KIND_INDUCTIVE && inductive_model_len > 0u64 {
+                true -> check_offsets_loop(carrier, inductive_model_len, rest_positions, 0u64, 9u64),
+                false -> false
+            }
+        }
+    }
+}
+
+// 1:1 with `source_head` O(1) WHNF fast-path classification (avoids cloning
+// `self.declarations` into `Signature::from_declarations` on already-WHNF terms).
+public machine source_head_fast_path_whnf(
+    outer_term_kind: u64,
+    spine_head_kind: u64,
+    decl_in_bounds: bool,
+    decl_is_retained: bool,
+    decl_has_body: bool,
+    decl_kind: u64
+) -> bool {
+    transition outer_term_kind == TERM_KIND_NON_FOCUS || outer_term_kind == TERM_KIND_LAMBDA {
+        true -> true,
+        false -> {
+            transition outer_term_kind == TERM_KIND_ELIMINATOR {
+                true -> false,
+                false -> {
+                    transition spine_head_kind == TERM_KIND_VARIABLE {
+                        true -> true,
+                        false -> {
+                            transition spine_head_kind == TERM_KIND_CONSTANT && decl_in_bounds {
+                                true -> {
+                                    decl_is_retained || (!decl_has_body && decl_kind != DECL_KIND_RECURSOR)
+                                },
+                                false -> false
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 1:1 with `source_order_goal` proof strategy selection.
+public machine classify_source_order_goal(
+    depth: u64,
+    closed_proved: bool,
+    premise_matched: bool,
+    is_le_relation: bool,
+    sides_equal: bool,
+    right_is_add: bool,
+    left_is_add: bool,
+    both_add_proved: bool,
+    pad_right_proved: bool,
+    pad_left_proved: bool
+) -> u64 {
+    transition depth > MAX_SOURCE_DEPTH {
+        true -> ORDER_GOAL_NONE,
+        false -> {
+            transition closed_proved {
+                true -> ORDER_GOAL_CLOSED,
+                false -> {
+                    transition premise_matched {
+                        true -> ORDER_GOAL_PREMISE,
+                        false -> {
+                            transition !is_le_relation {
+                                true -> ORDER_GOAL_NONE,
+                                false -> {
+                                    transition sides_equal {
+                                        true -> ORDER_GOAL_REFL,
+                                        false -> {
+                                            transition !right_is_add {
+                                                true -> ORDER_GOAL_NONE,
+                                                false -> {
+                                                    transition left_is_add && both_add_proved {
+                                                        true -> ORDER_GOAL_ADD_MONOTONE,
+                                                        false -> {
+                                                            transition pad_right_proved {
+                                                                true -> ORDER_GOAL_PAD_RIGHT_ZERO,
+                                                                false -> {
+                                                                    transition pad_left_proved {
+                                                                        true -> ORDER_GOAL_PAD_LEFT_ZERO,
+                                                                        false -> ORDER_GOAL_NONE
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

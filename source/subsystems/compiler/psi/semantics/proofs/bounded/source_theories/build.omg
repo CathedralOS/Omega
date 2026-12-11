@@ -1,0 +1,8 @@
+use source_theories_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "bounded_source_theories" };
+    _ = builder.tests.group::<|tests|::BoundedSourceTheoriesTests::run>();
+}
