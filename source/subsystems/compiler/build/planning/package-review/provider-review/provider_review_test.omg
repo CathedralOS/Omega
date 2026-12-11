@@ -1,5 +1,6 @@
 use crash_routes_and_bindings.omg as provider_review;
 use inventory_and_calling.omg;
+use native_bindings_and_projection.omg;
 use physical_calling.omg;
 use preparation_and_structural.omg;
 
@@ -246,4 +247,266 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
         @mutable work_stack[..],
         16u64
     ) == 0u64);
+}
+
+public machine test_native_bindings_and_provider_projection()
+    satisfies BuildPlanningProviderReviewTests::run
+    crashes? Trap
+    terminates?
+{
+    let closure_packages: [u64; 2] = [10u64, 20u64];
+    require_true(|native_bindings_and_projection|::validate_native_binding_producer(10u64, 10u64, @closure_packages[..], 2u64));
+    require_true(|native_bindings_and_projection|::validate_native_binding_producer(20u64, 20u64, @closure_packages[..], 2u64));
+    require_true(!|native_bindings_and_projection|::validate_native_binding_producer(20u64, 10u64, @closure_packages[..], 2u64));
+    require_true(!|native_bindings_and_projection|::validate_native_binding_producer(30u64, 30u64, @closure_packages[..], 2u64));
+
+    require_true(|native_bindings_and_projection|::classify_native_binding_policy_row(true, true, true, 10u64, 10u64) == |native_bindings_and_projection|::NATIVE_ROW_EMIT);
+    require_true(|native_bindings_and_projection|::classify_native_binding_policy_row(true, true, true, 20u64, 10u64) == |native_bindings_and_projection|::NATIVE_ROW_SETTLED_EXTERNAL);
+    require_true(|native_bindings_and_projection|::classify_native_binding_policy_row(false, true, true, 10u64, 10u64) == |native_bindings_and_projection|::NATIVE_ROW_INVALID);
+    require_true(|native_bindings_and_projection|::classify_native_binding_policy_row(true, false, true, 10u64, 10u64) == |native_bindings_and_projection|::NATIVE_ROW_INVALID);
+
+    let reviewed_rows: [|native_bindings_and_projection|::ReviewedNativeReceipt; 2] = [
+        |native_bindings_and_projection|::ReviewedNativeReceipt {
+            source_boundary_id: 2u64,
+            reviewed_boundary_id: 2u64,
+            target_id: 7u64,
+            receipt_digest: 900u64,
+            callable_identity: 22u64
+        },
+        |native_bindings_and_projection|::ReviewedNativeReceipt {
+            source_boundary_id: 1u64,
+            reviewed_boundary_id: 1u64,
+            target_id: 7u64,
+            receipt_digest: 300u64,
+            callable_identity: 11u64
+        }
+    ];
+    let selected_ok: [|native_bindings_and_projection|::SelectedNativeBindingSummary; 2] = [
+        |native_bindings_and_projection|::SelectedNativeBindingSummary {
+            target_id: 7u64,
+            has_build_origin: true,
+            has_requirement_identity: true,
+            receipt_digest: 300u64,
+            requirement_identity: 11u64
+        },
+        |native_bindings_and_projection|::SelectedNativeBindingSummary {
+            target_id: 7u64,
+            has_build_origin: true,
+            has_requirement_identity: true,
+            receipt_digest: 900u64,
+            requirement_identity: 22u64
+        }
+    ];
+    let selected_unaccounted: [|native_bindings_and_projection|::SelectedNativeBindingSummary; 1] = [|native_bindings_and_projection|::SelectedNativeBindingSummary { target_id: 7u64, has_build_origin: true, has_requirement_identity: true, receipt_digest: 300u64, requirement_identity: 22u64 }];
+    let duplicate_reviewed_rows: [|native_bindings_and_projection|::ReviewedNativeReceipt; 2] = [
+        |native_bindings_and_projection|::ReviewedNativeReceipt {
+            source_boundary_id: 1u64,
+            reviewed_boundary_id: 1u64,
+            target_id: 7u64,
+            receipt_digest: 300u64,
+            callable_identity: 11u64
+        },
+        |native_bindings_and_projection|::ReviewedNativeReceipt {
+            source_boundary_id: 1u64,
+            reviewed_boundary_id: 1u64,
+            target_id: 7u64,
+            receipt_digest: 900u64,
+            callable_identity: 22u64
+        }
+    ];
+    mutable receipt_scratch: [|native_bindings_and_projection|::SortedReceiptEntry; 2] = [
+        |native_bindings_and_projection|::SortedReceiptEntry {
+            boundary_id: 0u64,
+            receipt_digest: 0u64,
+            callable_identity: 0u64
+        },
+        |native_bindings_and_projection|::SortedReceiptEntry {
+            boundary_id: 0u64,
+            receipt_digest: 0u64,
+            callable_identity: 0u64
+        }
+    ];
+    require_true(|native_bindings_and_projection|::verify_native_receipt_custody(
+        @reviewed_rows[..],
+        2u64,
+        @selected_ok[..],
+        2u64,
+        7u64,
+        @mutable receipt_scratch[..]
+    ) == |native_bindings_and_projection|::NATIVE_CUSTODY_OK);
+    require_true(|native_bindings_and_projection|::verify_native_receipt_custody(
+        @reviewed_rows[..],
+        2u64,
+        @selected_unaccounted[..],
+        1u64,
+        7u64,
+        @mutable receipt_scratch[..]
+    ) == |native_bindings_and_projection|::NATIVE_CUSTODY_UNACCOUNTED_SELECTION);
+    require_true(|native_bindings_and_projection|::verify_native_receipt_custody(
+        @duplicate_reviewed_rows[..],
+        2u64,
+        @selected_ok[..],
+        0u64,
+        7u64,
+        @mutable receipt_scratch[..]
+    ) == |native_bindings_and_projection|::NATIVE_CUSTODY_DUPLICATE_BOUNDARY);
+
+    let reach_entries: [|native_bindings_and_projection|::InstallationReachEntry; 4] = [
+        |native_bindings_and_projection|::InstallationReachEntry {
+            plan_fingerprint: 10u64,
+            requirement_identity: 1u64,
+            resolution_index: 0u64
+        },
+        |native_bindings_and_projection|::InstallationReachEntry {
+            plan_fingerprint: 10u64,
+            requirement_identity: 2u64,
+            resolution_index: 1u64
+        },
+        |native_bindings_and_projection|::InstallationReachEntry {
+            plan_fingerprint: 10u64,
+            requirement_identity: 2u64,
+            resolution_index: 2u64
+        },
+        |native_bindings_and_projection|::InstallationReachEntry {
+            plan_fingerprint: 20u64,
+            requirement_identity: 5u64,
+            resolution_index: 3u64
+        }
+    ];
+    let unbound_missing: |native_bindings_and_projection|::InstallationReachLookupResult = |native_bindings_and_projection|::resolve_installation_reach_row(
+        false,
+        10u64,
+        9u64,
+        @reach_entries[..],
+        4u64
+    );
+    require_true(unbound_missing.status == |native_bindings_and_projection|::REACH_RESOLUTION_NONE);
+    let bound_exact: |native_bindings_and_projection|::InstallationReachLookupResult = |native_bindings_and_projection|::resolve_installation_reach_row(
+        true,
+        20u64,
+        5u64,
+        @reach_entries[..],
+        4u64
+    );
+    require_true(bound_exact.status == |native_bindings_and_projection|::REACH_RESOLUTION_MATCHED && bound_exact.resolution_index == 3u64);
+    let bound_duplicate: |native_bindings_and_projection|::InstallationReachLookupResult = |native_bindings_and_projection|::resolve_installation_reach_row(
+        true,
+        10u64,
+        2u64,
+        @reach_entries[..],
+        4u64
+    );
+    require_true(bound_duplicate.status == |native_bindings_and_projection|::REACH_RESOLUTION_INVALID);
+    let unbound_unexpected: |native_bindings_and_projection|::InstallationReachLookupResult = |native_bindings_and_projection|::resolve_installation_reach_row(
+        false,
+        10u64,
+        1u64,
+        @reach_entries[..],
+        4u64
+    );
+    require_true(unbound_unexpected.status == |native_bindings_and_projection|::REACH_RESOLUTION_INVALID);
+
+    require_true(|native_bindings_and_projection|::classify_remaining_boundary_admission(
+        false,
+        false,
+        false,
+        false,
+        false,
+        |native_bindings_and_projection|::BOUNDARY_EXECUTION_OTHER,
+        true,
+        false
+    ) == |native_bindings_and_projection|::REMAINING_BOUNDARY_COMPILER_ACCESS_OR_RUN);
+    require_true(|native_bindings_and_projection|::classify_remaining_boundary_admission(
+        false,
+        false,
+        false,
+        true,
+        true,
+        |native_bindings_and_projection|::BOUNDARY_EXECUTION_OWNED_ACTIVATION,
+        false,
+        false
+    ) == |native_bindings_and_projection|::REMAINING_BOUNDARY_OWNED_ACTIVATION);
+    require_true(|native_bindings_and_projection|::classify_remaining_boundary_admission(
+        false,
+        true,
+        true,
+        false,
+        false,
+        |native_bindings_and_projection|::BOUNDARY_EXECUTION_OTHER,
+        false,
+        true
+    ) == |native_bindings_and_projection|::REMAINING_BOUNDARY_HOSTED_PRIMITIVE);
+    require_true(|native_bindings_and_projection|::classify_remaining_boundary_admission(
+        false,
+        true,
+        true,
+        false,
+        false,
+        |native_bindings_and_projection|::BOUNDARY_EXECUTION_OTHER,
+        false,
+        false
+    ) == |native_bindings_and_projection|::REMAINING_BOUNDARY_SERVICE_REQUIREMENT);
+
+    let reviewed_boundaries: [u64; 3] = [1u64, 4u64, 9u64];
+    let accepted_boundaries: [u64; 3] = [1u64, 4u64, 9u64];
+    let duplicate_boundaries: [u64; 3] = [1u64, 4u64, 4u64];
+    require_true(|native_bindings_and_projection|::validate_reviewed_boundary_coverage(@reviewed_boundaries[..], 3u64, @accepted_boundaries[..], 3u64));
+    require_true(!|native_bindings_and_projection|::validate_reviewed_boundary_coverage(@duplicate_boundaries[..], 3u64, @duplicate_boundaries[..], 3u64));
+
+    let reviewed_slots: [u64; 1] = [100u64];
+    let authored_entries: [|native_bindings_and_projection|::AuthoredProviderSlotEntry; 1] = [|native_bindings_and_projection|::AuthoredProviderSlotEntry { slot_id: 200u64, provider_id: 50u64 }];
+    let ancestor_slots: [|native_bindings_and_projection|::InheritedAncestorSlot; 1] = [|native_bindings_and_projection|::InheritedAncestorSlot { ancestor_slot_id: 300u64, is_boundary_trait: true, effect_matches_declared_service: true }];
+    let installed_pairs: [|native_bindings_and_projection|::InstalledSlotProviderPair; 1] = [|native_bindings_and_projection|::InstalledSlotProviderPair { slot_id: 300u64, provider_id: 50u64 }];
+    require_true(|native_bindings_and_projection|::supplied_slot_has_valid_custody(
+        100u64,
+        true,
+        @reviewed_slots[..],
+        1u64,
+        @authored_entries[..],
+        1u64,
+        @ancestor_slots[..],
+        1u64,
+        @installed_pairs[..],
+        1u64,
+        false
+    ));
+    require_true(|native_bindings_and_projection|::supplied_slot_has_valid_custody(
+        200u64,
+        true,
+        @reviewed_slots[..],
+        1u64,
+        @authored_entries[..],
+        1u64,
+        @ancestor_slots[..],
+        1u64,
+        @installed_pairs[..],
+        1u64,
+        false
+    ));
+    require_true(|native_bindings_and_projection|::supplied_slot_has_valid_custody(
+        200u64,
+        true,
+        @reviewed_slots[..],
+        1u64,
+        @authored_entries[..],
+        1u64,
+        @ancestor_slots[..],
+        1u64,
+        @installed_pairs[..],
+        0u64,
+        true
+    ));
+    require_true(!|native_bindings_and_projection|::supplied_slot_has_valid_custody(
+        200u64,
+        true,
+        @reviewed_slots[..],
+        1u64,
+        @authored_entries[..],
+        1u64,
+        @ancestor_slots[..],
+        1u64,
+        @installed_pairs[..],
+        0u64,
+        false
+    ));
 }

@@ -64,24 +64,29 @@ impl PreparedProviders<'_> {
             authored_grants,
         )?;
         // Both rosters retain the order of the same checked target's plans.
+        let reach_resolutions = selected.installation_reach_resolutions();
+        let reach_index = build_installation_reach_index(selected, reach_resolutions);
         for ((plan, captured), grants) in plans.iter().zip(self.choices).zip(grants) {
-            let mut rows = Vec::with_capacity(captured.rows.len());
-            let mut declarations: Vec<_> = captured.rows.iter().collect();
-            declarations.sort_unstable_by_key(|row| &row.canonical);
+            let plan_fingerprint = plan.report_fingerprint();
+            let mut captured_rows = captured.rows;
+            captured_rows.sort_unstable_by(|left, right| left.canonical.cmp(&right.canonical));
+            let mut rows = Vec::with_capacity(plan.rows.len());
             for row in &plan.rows {
                 let canonical = plan.identity_text(row.declared_requirement_identity);
-                let i = declarations
-                    .binary_search_by(|r| r.canonical.as_str().cmp(canonical))
+                let row_index = captured_rows
+                    .binary_search_by(|prepared_row| prepared_row.canonical.as_str().cmp(canonical))
                     .map_err(|_| unavailable("one selected row for the exact service method"))?;
-                rows.push(declarations[i].finish(
-                    selected,
+                rows.push(captured_rows[row_index].finish(
                     plan,
+                    plan_fingerprint,
                     row,
+                    reach_resolutions,
+                    &reach_index,
                     &self.service_ids,
                     self.services,
                 )?);
             }
-            rows.sort_by(|a, b| a.requirement.cmp(&b.requirement));
+            rows.sort_by(|left, right| left.requirement.cmp(&right.requirement));
             review.plans.push(PackagePolicyProviderPlan {
                 plan_name: plan.name.clone(),
                 realizing_package: plan.origin_package_identity,
@@ -123,11 +128,14 @@ impl PreparedProviders<'_> {
 }
 
 impl PreparedRow {
+    #[allow(clippy::too_many_arguments)]
     fn finish(
         &self,
-        selected: &build_providers::selections::SelectedProviderPlanFacts,
         plan: &ProviderPlan,
+        plan_fingerprint: u64,
         row: &ProviderPlanRow,
+        reach_resolutions: &[build_providers::selections::InstallationReachResolution],
+        reach_index: &[(u64, &str, usize)],
         service_ids: &[(String, ServiceId)],
         services: &[ReviewedService],
     ) -> Result<PackagePolicyProviderRow, Vec<Diagnostic>> {
@@ -138,13 +146,20 @@ impl PreparedRow {
         else {
             return Err(unavailable("the selected provider's checked realization"));
         };
-        let installation_reach =
-            self.installation_reach(selected, plan, row, service_ids, services)?;
         if row.calling_signature.is_some() {
             return Err(unavailable(
                 "the selected provider's complete effect or calling policy",
             ));
         }
+        let installation_reach = self.installation_reach(
+            plan,
+            plan_fingerprint,
+            row,
+            reach_resolutions,
+            reach_index,
+            service_ids,
+            services,
+        )?;
         Ok(PackagePolicyProviderRow {
             method: row.method.clone(),
             requirement: self.requirement.clone(),
@@ -163,28 +178,28 @@ impl PreparedRow {
             installation_reach,
         })
     }
+
+    #[allow(clippy::too_many_arguments)]
     fn installation_reach(
         &self,
-        selected: &build_providers::selections::SelectedProviderPlanFacts,
         plan: &ProviderPlan,
+        plan_fingerprint: u64,
         row: &ProviderPlanRow,
+        reach_resolutions: &[build_providers::selections::InstallationReachResolution],
+        reach_index: &[(u64, &str, usize)],
         service_ids: &[(String, ServiceId)],
         services: &[ReviewedService],
     ) -> Result<Option<PackageReviewSelectedInstallationReach>, Vec<Diagnostic>> {
-        let matches = selected
-            .installation_reach_resolutions()
-            .iter()
-            .filter(|reach| {
-                reach.provider_plan_report_identity == plan.report_fingerprint()
-                    && selected.identity_text(reach.requirement_identity)
-                        == plan.identity_text(row.requirement_identity)
-            })
-            .collect::<Vec<_>>();
-        let reach = match (self.installation_bound, matches.as_slice()) {
-            (false, []) => return Ok(None),
-            (true, [reach]) => *reach,
-            _ => return Err(unavailable("the exact selected installation reach row")),
+        let Some(resolution_index) = resolve_indexed_installation_reach(
+            self.installation_bound,
+            plan_fingerprint,
+            plan.identity_text(row.requirement_identity),
+            reach_index,
+        )?
+        else {
+            return Ok(None);
         };
+        let reach = &reach_resolutions[resolution_index];
         let project = |names: &[String]| -> Result<_, Vec<Diagnostic>> {
             let mut ids = Vec::with_capacity(names.len());
             for name in names {
@@ -207,6 +222,41 @@ impl PreparedRow {
             upper_bound,
             resolved: project(&reach.resolved_row)?,
         }))
+    }
+}
+
+fn build_installation_reach_index<'a>(
+    selected: &'a build_providers::selections::SelectedProviderPlanFacts,
+    reach_resolutions: &[build_providers::selections::InstallationReachResolution],
+) -> Vec<(u64, &'a str, usize)> {
+    if reach_resolutions.is_empty() {
+        return Vec::new();
+    }
+    let mut reach_index = Vec::with_capacity(reach_resolutions.len());
+    for (resolution_index, reach) in reach_resolutions.iter().enumerate() {
+        reach_index.push((
+            reach.provider_plan_report_identity,
+            selected.identity_text(reach.requirement_identity),
+            resolution_index,
+        ));
+    }
+    reach_index.sort_unstable_by(|left, right| (left.0, left.1).cmp(&(right.0, right.1)));
+    reach_index
+}
+
+fn resolve_indexed_installation_reach(
+    installation_bound: bool,
+    plan_fingerprint: u64,
+    requirement_identity: &str,
+    reach_index: &[(u64, &str, usize)],
+) -> Result<Option<usize>, Vec<Diagnostic>> {
+    let key = (plan_fingerprint, requirement_identity);
+    let first_match = reach_index.partition_point(|entry| (entry.0, entry.1) < key);
+    let last_match = reach_index.partition_point(|entry| (entry.0, entry.1) <= key);
+    match (installation_bound, &reach_index[first_match..last_match]) {
+        (false, []) => Ok(None),
+        (true, [(_, _, resolution_index)]) => Ok(Some(*resolution_index)),
+        _ => Err(unavailable("the exact selected installation reach row")),
     }
 }
 
@@ -282,10 +332,13 @@ impl PolicySource<'_> {
             .sort_unstable_by_key(|symbol| symbol_key(*symbol));
         supplied_slots.sort_unstable_by_key(|symbol| symbol_key(*symbol));
         supplied_slots.dedup();
+        installed_pairs
+            .sort_unstable_by_key(|&(slot, provider)| (symbol_key(slot), symbol_key(provider)));
         // A declared service can be reviewed without an installation. It
         // cannot account for a provider choice made by the actual Build unless
         // an inherited ancestor boundary slot installed that exact provider.
         let source = self.typed();
+        let has_calling_applications = !checked.realization().calling_applications().is_empty();
         if supplied_slots.iter().any(|slot| {
             if review
                 .slots
@@ -308,26 +361,23 @@ impl PolicySource<'_> {
             else {
                 return true;
             };
-            let slot_providers: Vec<_> = authored
-                .iter()
-                .filter(|entry| entry.subject == *slot)
-                .map(|entry| entry.provider)
-                .collect();
-            if slot_providers.is_empty() {
-                return true;
-            }
-            let has_calling_applications = !checked.realization().calling_applications().is_empty();
-            !slot_providers.iter().all(|provider| {
-                ancestors.iter().any(|ancestor| {
+            let mut has_slot_provider = false;
+            for entry in &authored {
+                if entry.subject != *slot {
+                    continue;
+                }
+                has_slot_provider = true;
+                let provider_key = symbol_key(entry.provider);
+                let covered = ancestors.iter().any(|ancestor| {
                     if !ancestor.declaration.is_boundary {
                         return false;
                     }
+                    let pair_key = (symbol_key(ancestor.declaration.symbol), provider_key);
                     if installed_pairs
-                        .iter()
-                        .any(|&(installed_slot, installed_provider)| {
-                            installed_slot == ancestor.declaration.symbol
-                                && installed_provider == *provider
+                        .binary_search_by_key(&pair_key, |&(installed_slot, installed_provider)| {
+                            (symbol_key(installed_slot), symbol_key(installed_provider))
                         })
+                        .is_ok()
                     {
                         return true;
                     }
@@ -339,8 +389,12 @@ impl PolicySource<'_> {
                                 .iter()
                                 .any(|service| service.identity == expected)
                         })
-                })
-            })
+                });
+                if !covered {
+                    return true;
+                }
+            }
+            !has_slot_provider
         }) {
             return Err(unavailable("the exact Build provider selection custody"));
         }
@@ -428,9 +482,19 @@ impl PolicySource<'_> {
     ) -> Result<(), Vec<Diagnostic>> {
         let typed = self.typed();
         let module = declarations.accepted.module();
+        let mut access_view_boundaries = Vec::new();
         if !module.access.access_view_plans.is_empty() {
             terminal_semantics::validate_access_view_plans(module)
                 .map_err(|_| unavailable("the accepted module's validated access view plans"))?;
+            for plan in &module.access.access_view_plans {
+                for field in &plan.fields {
+                    for operation in &field.operations {
+                        access_view_boundaries.push(operation.boundary);
+                    }
+                }
+            }
+            access_view_boundaries.sort_unstable();
+            access_view_boundaries.dedup();
         }
         let originals = &declarations.accepted.closure().elaboration().boundaries;
         let mut reviewed = Vec::new();
@@ -460,14 +524,7 @@ impl PolicySource<'_> {
                             | terminal_psi::CheckedBoundaryExecution::ByteRun(_)
                             | terminal_psi::CheckedBoundaryExecution::ZeroedRun { .. }
                     )
-                }) || module.access.access_view_plans.iter().any(|plan| {
-                    plan.fields.iter().any(|field| {
-                        field
-                            .operations
-                            .iter()
-                            .any(|operation| operation.boundary == boundary.id)
-                    })
-                }))
+                }) || access_view_boundaries.binary_search(&boundary.id).is_ok())
             {
                 reviewed.push(boundary.id);
                 continue;
@@ -563,12 +620,15 @@ impl PolicySource<'_> {
                 continue;
             }
             let signatures = typed.trait_machine_signatures(declaration);
-            let mut requirements = Vec::new();
+            let mut requirements = Vec::with_capacity(signatures.len());
+            let mut owner_generics = None;
             for signature in signatures {
                 let requirement = self.requirement(declaration, signature)?;
-                review
-                    .callables
-                    .push(self.declared_boundary(declaration, &requirement)?);
+                review.callables.push(self.declared_boundary(
+                    declaration,
+                    &requirement,
+                    &mut owner_generics,
+                )?);
                 requirements.push(requirement);
             }
             requirements.sort_by(|left, right| left.identity.cmp(&right.identity));
@@ -594,6 +654,10 @@ impl PolicySource<'_> {
         &self,
         owner: &source_compiler::representations::source_state::trait_definition::TraitDefinition,
         requirement: &review_evidence::record::PackagePolicyTraitRequirement,
+        owner_generics: &mut Option<(
+            Vec<review_evidence::record::PackagePolicyTypeParameter>,
+            Vec<review_evidence::record::PackageReviewConformanceBound>,
+        )>,
     ) -> Result<PackagePolicyCallable, Vec<Diagnostic>> {
         let reach = requirement
             .service_reach
@@ -606,13 +670,26 @@ impl PolicySource<'_> {
         let installation = requirement.service_reach_is_installation_bound;
         // The callable is also published outside its trait. Its contract keeps
         // the same binder ordinals it had inside the trait and method scopes.
-        let mut type_parameters = self.type_parameters(owner.symbol)?;
+        let (owner_type_parameters, owner_conformance_bounds) = match owner_generics {
+            Some(existing) => existing,
+            None => {
+                let type_parameters = self.type_parameters(owner.symbol)?;
+                let conformance_bounds = self.conformance_bounds(
+                    owner.symbol,
+                    &owner.lifetime_parameters,
+                    &owner.conformance_bounds,
+                )?;
+                owner_generics.insert((type_parameters, conformance_bounds))
+            }
+        };
+        let mut type_parameters =
+            Vec::with_capacity(owner_type_parameters.len() + requirement.type_parameters.len());
+        type_parameters.extend_from_slice(owner_type_parameters);
         type_parameters.extend_from_slice(&requirement.type_parameters);
-        let mut conformance_bounds = self.conformance_bounds(
-            owner.symbol,
-            &owner.lifetime_parameters,
-            &owner.conformance_bounds,
-        )?;
+        let mut conformance_bounds = Vec::with_capacity(
+            owner_conformance_bounds.len() + requirement.conformance_bounds.len(),
+        );
+        conformance_bounds.extend_from_slice(owner_conformance_bounds);
         let parent_bounds = u32::try_from(conformance_bounds.len())
             .map_err(|_| unavailable("a boundary callable's conformance binder count"))?;
         for bound in &requirement.conformance_bounds {
@@ -645,5 +722,42 @@ impl PolicySource<'_> {
             termination: requirement.termination.clone(),
             published_crash: crashes,
         }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_indexed_installation_reach;
+
+    #[test]
+    fn indexed_installation_reach_enforces_exact_single_match_only_when_bound() {
+        let reach_index = vec![
+            (10_u64, "Service::alpha", 0_usize),
+            (10_u64, "Service::dup", 1_usize),
+            (10_u64, "Service::dup", 2_usize),
+            (20_u64, "Service::beta", 3_usize),
+        ];
+        assert_eq!(
+            resolve_indexed_installation_reach(false, 10, "Service::missing", &reach_index)
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            resolve_indexed_installation_reach(true, 10, "Service::alpha", &reach_index).unwrap(),
+            Some(0)
+        );
+        assert_eq!(
+            resolve_indexed_installation_reach(true, 20, "Service::beta", &reach_index).unwrap(),
+            Some(3)
+        );
+        assert!(
+            resolve_indexed_installation_reach(false, 10, "Service::alpha", &reach_index).is_err()
+        );
+        assert!(
+            resolve_indexed_installation_reach(true, 10, "Service::missing", &reach_index).is_err()
+        );
+        assert!(
+            resolve_indexed_installation_reach(true, 10, "Service::dup", &reach_index).is_err()
+        );
     }
 }

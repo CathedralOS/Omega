@@ -13,6 +13,7 @@ use symbols::SymbolHandle;
 pub(super) fn project(
     input: &PolicySource<'_>,
     schema: &ServiceSchema,
+    sorted_methods: &[usize],
     requirement: SymbolHandle,
     source_occurrence: [u8; 32],
     import: &EvaluatedForeignImport,
@@ -23,14 +24,17 @@ pub(super) fn project(
         .trait_machine_signature(requirement)
         .ok_or_else(|| unavailable("the generic import's declared signature"))?;
     let declaration = typed.trait_requirement_callable_identity_text(service, signature);
-    let mut matches = schema
-        .declaration
-        .methods
-        .iter()
-        .filter(|method| schema.identity_text(method.requirement_identity) == declaration);
-    let (Some(method), None) = (matches.next(), matches.next()) else {
+    let method_identity = |method_index: usize| {
+        schema.identity_text(schema.declaration.methods[method_index].requirement_identity)
+    };
+    let first_method_index = sorted_methods
+        .partition_point(|&method_index| method_identity(method_index) < declaration.as_str());
+    let last_method_index = sorted_methods
+        .partition_point(|&method_index| method_identity(method_index) <= declaration.as_str());
+    let [method_index] = &sorted_methods[first_method_index..last_method_index] else {
         return Err(unavailable("the generic import's exact schema method"));
     };
+    let method = &schema.declaration.methods[*method_index];
     let requirement = input.requirement(service, signature)?;
     let custom_calling_policy = selected_calling_policy(input, schema)?;
     let method = super::super::super::providers::service_method_policy(
