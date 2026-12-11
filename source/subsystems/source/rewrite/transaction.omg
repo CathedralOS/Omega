@@ -344,39 +344,38 @@ public machine parse_manifest_entries(
     reaches none
 {
     table.entry_count = 0u64;
-    parse_lines_from(manifest_bytes, 0u64, manifest_bytes.length, table)
+    parse_lines_from(manifest_bytes, 0u64, table)
 
     machine parse_lines_from(
         manifest_bytes: @[u8],
         line_start: u64,
-        remaining_steps: u64,
         table: @mutable ManifestEntryTable
     ) -> u8
         requires line_start <= manifest_bytes.length
         reaches none
-        terminates by remaining_steps
+        terminates by manifest_bytes.length - line_start
     {
         transition line_start < manifest_bytes.length {
             false -> TXN_OK,
             true -> {
-                transition remaining_steps == 0u64 {
-                    true -> TXN_ERR_CORRUPT_MANIFEST,
-                    _ -> {
-                        let raw_line_end: u64 = find_line_end(manifest_bytes, line_start);
-                        let line_end: u64 = match raw_line_end > line_start {
-                            true ->
-                                match manifest_bytes[raw_line_end - 1u64] == 13u8 {
-                                    true -> raw_line_end - 1u64,
-                                    false -> raw_line_end
-                                },
+                let raw_line_end: u64 = find_line_end(manifest_bytes, line_start);
+                let line_end: u64 = match raw_line_end > line_start {
+                    true ->
+                        match manifest_bytes[raw_line_end - 1u64] == 13u8 {
+                            true -> raw_line_end - 1u64,
                             false -> raw_line_end
-                        };
-                        let next_line_start: u64 = match raw_line_end < manifest_bytes.length {
-                            true -> raw_line_end + 1u64,
-                            false -> manifest_bytes.length
-                        };
+                        },
+                    false -> raw_line_end
+                };
+                let next_line_start: u64 = match raw_line_end < manifest_bytes.length {
+                    true -> raw_line_end + 1u64,
+                    false -> manifest_bytes.length
+                };
+                transition next_line_start <= manifest_bytes.length && manifest_bytes.length - next_line_start < manifest_bytes.length - line_start {
+                    false -> TXN_ERR_CORRUPT_MANIFEST,
+                    true -> {
                         transition line_end == line_start {
-                            true -> parse_lines_from(manifest_bytes, next_line_start, remaining_steps - 1u64, table),
+                            true -> parse_lines_from(manifest_bytes, next_line_start, table),
                             _ -> {
                                 let tab_index: u64 = find_tab_in_range(manifest_bytes, line_start, line_end);
                                 transition tab_index == line_end {
@@ -399,7 +398,7 @@ public machine parse_manifest_entries(
                                                             target_end: line_end
                                                         };
                                                         table.entry_count = current_count + 1u64;
-                                                        parse_lines_from(manifest_bytes, next_line_start, remaining_steps - 1u64, table)
+                                                        parse_lines_from(manifest_bytes, next_line_start, table)
                                                     }
                                                 }
                                             }

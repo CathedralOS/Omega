@@ -78,7 +78,18 @@ pub fn plan_file_edits(
         }
     }
 
-    let line_starts = compute_line_starts(source);
+    let mut line_lookup = LineLookup::new(
+        source,
+        candidates.len() > 1
+            || matches!(
+                candidates.first().map(|candidate| &candidate.target),
+                Some(RewriteTarget::CallMarker {
+                    strip_suspend: true,
+                    strip_block: true,
+                    ..
+                })
+            ),
+    );
     let mut edits = Vec::with_capacity(candidates.len());
     let mut marker_spans = Vec::new();
     for candidate in candidates {
@@ -97,11 +108,7 @@ pub fn plan_file_edits(
                     &mut marker_spans,
                 )?;
                 for &deletion_span in &marker_spans {
-                    let (line, column) = source_line_and_column_from_starts(
-                        &line_starts,
-                        source.len(),
-                        deletion_span.start,
-                    );
+                    let (line, column) = line_lookup.line_and_column(deletion_span.start);
                     edits.push(PlannedEdit {
                         span: deletion_span,
                         replacement: String::new(),
@@ -115,8 +122,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineTerminatesOptOut { machine_span } => {
                 let raw_span = resolve_terminates_opt_out(&code_tokens, *machine_span)?;
                 let deletion_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) =
-                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
+                let (line, column) = line_lookup.line_and_column(raw_span.start);
                 edits.push(PlannedEdit {
                     span: deletion_span,
                     replacement: String::new(),
@@ -129,8 +135,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineSuspendsOptOut { keyword_span } => {
                 let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "suspends")?;
                 let deletion_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) =
-                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
+                let (line, column) = line_lookup.line_and_column(raw_span.start);
                 edits.push(PlannedEdit {
                     span: deletion_span,
                     replacement: String::new(),
@@ -143,8 +148,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineBlocksOptOut { keyword_span } => {
                 let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "blocks")?;
                 let deletion_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) =
-                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
+                let (line, column) = line_lookup.line_and_column(raw_span.start);
                 edits.push(PlannedEdit {
                     span: deletion_span,
                     replacement: String::new(),
@@ -157,8 +161,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineCrashesOptOut { keyword_span } => {
                 let raw_span = resolve_crashes_opt_out(&code_tokens, *keyword_span)?;
                 let deletion_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) =
-                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
+                let (line, column) = line_lookup.line_and_column(raw_span.start);
                 edits.push(PlannedEdit {
                     span: deletion_span,
                     replacement: String::new(),
@@ -171,8 +174,7 @@ pub fn plan_file_edits(
             RewriteTarget::MachineInvokesClause { clause_span } => {
                 let raw_span = resolve_invokes_clause(&code_tokens, *clause_span)?;
                 let deletion_span = expand_clause_deletion_span(source, raw_span);
-                let (line, column) =
-                    source_line_and_column_from_starts(&line_starts, source.len(), raw_span.start);
+                let (line, column) = line_lookup.line_and_column(raw_span.start);
                 edits.push(PlannedEdit {
                     span: deletion_span,
                     replacement: String::new(),
@@ -250,6 +252,45 @@ pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String
     }
     rewritten_source.push_str(&source[source_cursor..]);
     Ok(rewritten_source)
+}
+
+struct LineLookup<'a> {
+    source: &'a str,
+    starts: Option<Vec<usize>>,
+    use_table: bool,
+}
+
+impl<'a> LineLookup<'a> {
+    fn new(source: &'a str, use_table: bool) -> Self {
+        Self {
+            source,
+            starts: None,
+            use_table,
+        }
+    }
+
+    fn line_and_column(&mut self, byte_offset: usize) -> (usize, usize) {
+        if !self.use_table {
+            return line_and_column_at(self.source, byte_offset);
+        }
+        let line_starts = self
+            .starts
+            .get_or_insert_with(|| compute_line_starts(self.source));
+        source_line_and_column_from_starts(line_starts, self.source.len(), byte_offset)
+    }
+}
+
+fn line_and_column_at(source: &str, byte_offset: usize) -> (usize, usize) {
+    let clamped_offset = byte_offset.min(source.len());
+    let mut line_number = 1usize;
+    let mut line_start = 0usize;
+    for (byte_index, &byte_value) in source.as_bytes()[..clamped_offset].iter().enumerate() {
+        if byte_value == b'\n' {
+            line_number += 1;
+            line_start = byte_index + 1;
+        }
+    }
+    (line_number, 1 + (clamped_offset - line_start))
 }
 
 fn compute_line_starts(source: &str) -> Vec<usize> {

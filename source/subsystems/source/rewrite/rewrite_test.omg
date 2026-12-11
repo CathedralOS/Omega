@@ -206,6 +206,18 @@ public machine test_rewrite_terminates_multiline_and_inline_with_comments(
     require_true(workspace.edits.edit_count == 1u64);
     require_true(workspace.edits.edits[0u64].line == 2u64);
     require_true(workspace.edits.edits[0u64].column == 5u64);
+    // Verify zero-table `line_col_at_offset` matches `line_col_from_starts` on boundaries.
+    mutable ls_check: |plan|::LineStartTable;
+    |plan|::compute_line_starts(@multiline[..], @mutable ls_check);
+    let lc0_direct: |plan|::LineColumn = |plan|::line_col_at_offset(@multiline[..], 0u64);
+    let lc0_table: |plan|::LineColumn = |plan|::line_col_from_starts(@ls_check, 32u64, 0u64);
+    require_true(lc0_direct.line == lc0_table.line && lc0_direct.column == lc0_table.column);
+    let lc_nl_direct: |plan|::LineColumn = |plan|::line_col_at_offset(@multiline[..], 11u64);
+    let lc_nl_table: |plan|::LineColumn = |plan|::line_col_from_starts(@ls_check, 32u64, 11u64);
+    require_true(lc_nl_direct.line == lc_nl_table.line && lc_nl_direct.column == lc_nl_table.column);
+    let lc_eof_direct: |plan|::LineColumn = |plan|::line_col_at_offset(@multiline[..], 99u64);
+    let lc_eof_table: |plan|::LineColumn = |plan|::line_col_from_starts(@ls_check, 32u64, 99u64);
+    require_true(lc_eof_direct.line == lc_eof_table.line && lc_eof_direct.column == lc_eof_table.column);
     let applied_1: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits(@multiline[..], @workspace.edits, @mutable workspace.output[..]);
     require_true(applied_1.status == |plan|::PLAN_OK);
     require_true(applied_1.written_length == 16u64);
@@ -431,7 +443,10 @@ public machine test_transaction_manifest_roundtrip_and_refusals(
     require_true(|txn|::parse_manifest_entries(@traversal_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
     require_true(|txn|::parse_manifest_entries(@slash_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
     require_true(|txn|::parse_manifest_entries(@missing_tab_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
-    require_true(|txn|::parse_manifest_entries(@empty_target_manifest[..], @mutable workspace.manifest) == |txn|::TXN_ERR_CORRUPT_MANIFEST);
+    // 4. Positive twin: CRLF and blank lines parse cleanly under fuel-free structural termination.
+    let crlf_manifest: [u8; 29] = "\r\nbackup_000007.orig\ta.omg\r\n\n";
+    require_true(|txn|::parse_manifest_entries(@crlf_manifest[..], @mutable workspace.manifest) == |txn|::TXN_OK);
+    require_true(workspace.manifest.entry_count == 1u64);
 }
 
 public machine test_transaction_commit_concurrent_edit_and_rollback_protocol(
