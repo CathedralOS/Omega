@@ -83,6 +83,39 @@ impl<'declaration> AggregatePlan<'declaration> {
         lookup: impl Fn(StructuralTypeId) -> Option<&'declaration StructuralTypeDeclaration>,
         allow_cases: bool,
     ) -> Result<Self, TerminalInterpretError> {
+        if declaration.quotient_carrier.is_some() {
+            return Err(malformed());
+        }
+        match &declaration.shape {
+            StructuralTypeShape::PrimitiveScalar(scalar) => {
+                let field_type = declaration
+                    .scalar_restriction
+                    .clone()
+                    .unwrap_or(StructuralFieldType::Scalar(*scalar));
+                if field_type.scalar_type() != Some(*scalar) {
+                    return Err(malformed());
+                }
+                return Ok(Self {
+                    nodes: vec![Node {
+                        shape: Shape::Scalar(field_type),
+                        count: Some(1),
+                        requires_erased_establishment: false,
+                    }],
+                    root: 0,
+                });
+            }
+            StructuralTypeShape::ByteSequence(carrier) if carrier.is_shared_readable_view() => {
+                return Ok(Self {
+                    nodes: vec![Node {
+                        shape: Shape::Scalar(StructuralFieldType::ByteSequence(*carrier)),
+                        count: Some(1),
+                        requires_erased_establishment: false,
+                    }],
+                    root: 0,
+                });
+            }
+            _ => {}
+        }
         let mut nodes: Vec<Node<'declaration>> = Vec::new();
         let mut node_index_by_identity: Vec<(StructuralTypeId, usize)> = Vec::new();
         let mut active = Vec::new();
@@ -101,6 +134,12 @@ impl<'declaration> AggregatePlan<'declaration> {
                 active.push(declaration.id);
                 pending.push((declaration, true));
                 let mut child = |identity| {
+                    if node_index_by_identity
+                        .binary_search_by_key(&identity, |(existing_id, _)| *existing_id)
+                        .is_ok()
+                    {
+                        return Ok(());
+                    }
                     let declaration = lookup(identity)
                         .filter(|declaration| declaration.id == identity)
                         .ok_or(malformed())?;

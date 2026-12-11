@@ -37,7 +37,9 @@ impl TerminalNativeCodeLayoutEnvironment {
         if target.is_empty() || native_artifact == [0; 32] {
             return Err(invalid());
         }
-        layouts.sort_unstable_by_key(|layout| layout.machine);
+        if !layouts.is_sorted_by_key(|layout| layout.machine) {
+            layouts.sort_unstable_by_key(|layout| layout.machine);
+        }
         let mut previous_machine = None;
         for layout in &layouts {
             if previous_machine == Some(layout.machine) || layout.entry == 0 {
