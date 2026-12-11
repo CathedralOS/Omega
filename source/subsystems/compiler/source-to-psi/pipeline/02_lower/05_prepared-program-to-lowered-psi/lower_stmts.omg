@@ -4705,13 +4705,34 @@ public machine lower_let(
                     is_mut: 0
                 }
         };
+        let indices_match: bool = pti.type_id == |psi|::TY_NONE || t_e <= t_s || |ldix|::check_indexed_domain_let(
+            src,
+            prog,
+            mono,
+            ts,
+            t_s,
+            t_e,
+            eq_i + 1,
+            base,
+            ir
+        );
+        match !indices_match {
+            true -> {
+                _ = |psi|::fail_machine_kind(ir, |arena|::CHK_DOMAIN_MISMATCH, n_pos);
+            },
+            false -> {
+            }
+        };
         let old_em: u8 = ir.erased_mode;
         ir.erased_mode = |psi|::INST_ERASED;
-        let rhs: |lcor|::ExprResult = match pti.type_id != |psi|::TY_NONE {
+        let rhs: |lcor|::ExprResult = match indices_match && pti.type_id != |psi|::TY_NONE {
             true -> lower_expr_top(src, prog, mono, prov, ts, eq_i + 1, base, pti.type_id, ir),
             _ -> |lcor|::err_expr_d(ir, 193, n_pos)
         };
-        let ok_semi: bool = rhs.val_id > 0 && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(ts, rhs.next_tok) == |lex|::TOK_SEMI;
+        let ok_semi: bool = rhs.val_id > 0 && |lcor|::ret_ty_compat(prog, rhs.type_id, pti.type_id) && rhs.next_tok < |lex|::TOK_LAST && |lcor|::tok_kind(
+            ts,
+            rhs.next_tok
+        ) == |lex|::TOK_SEMI;
         let ck: u8 = |lcor|::type_copy_kind(prog, pti.type_id);
         let pid: u64 = match ok_semi {
             true ->

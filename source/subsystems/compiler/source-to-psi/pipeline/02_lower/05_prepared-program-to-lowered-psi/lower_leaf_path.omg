@@ -2517,7 +2517,9 @@ public machine lower_leaf_slice(
         let pty: u16 = p.type_id;
         let do_move: bool = ir.erased_mode == 0 && (force_move || p.copy_kind != |arena|::COPY_COPY);
         let is_auto_dr: bool = !force_move && |psi|::is_borrow_type(pty) && expected_ty != |psi|::TY_NONE && p.elem_type == expected_ty && |psi|::is_data_type(expected_ty);
-        let is_dom_mis: bool = expected_ty != |psi|::TY_NONE && pty != expected_ty && (pty >= |psi|::TY_QUAL_BASE || expected_ty >= |psi|::TY_QUAL_BASE);
+        let actual_qualified: bool = |psi|::is_qual_type(pty) || pty == |psi|::TY_U32_WRAP || pty == |psi|::TY_U64_WRAP;
+        let expected_qualified: bool = |psi|::is_qual_type(expected_ty) || expected_ty == |psi|::TY_U32_WRAP || expected_ty == |psi|::TY_U64_WRAP;
+        let is_dom_mis: bool = expected_ty != |psi|::TY_NONE && pty != expected_ty && (actual_qualified || expected_qualified);
         let cur_ic: u64 = ir.inst_count;
         transition {
             is_auto_dr && cur_ic < |psi|::MAX_INSTS - 1 -> emit_dr(next_i, pos, cur_ic + 1, pid, expected_ty, ir),
