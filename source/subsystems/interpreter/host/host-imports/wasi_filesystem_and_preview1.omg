@@ -1,0 +1,554 @@
+// WASI Preview 1 & Linux filesystem translation codecs: Linux `stat` -> WASI
+// `filestat` decoding/encoding, WASI `path_open` -> Linux `openat` flag
+// translation, `utimensat` timestamp encoding, Linux `getdents64` record
+// parsing, WASI `fd_readdir` entry packing, and `args_sizes_get` sizing.
+// Mirrors `source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/fs.rs`
+// and `source-rust/subsystems/interpreter/host/src/execution/host_imports/wasm/wasi_p1.rs`.
+// WASI file types (`wasi_p1.rs`).
+public const WASI_FILETYPE_UNKNOWN: u8 = 0u8;
+public const WASI_FILETYPE_DIRECTORY: u8 = 3u8;
+public const WASI_FILETYPE_REGULAR_FILE: u8 = 4u8;
+public const WASI_FILETYPE_SYMBOLIC_LINK: u8 = 7u8;
+
+// Linux `st_mode` file type masks.
+const LINUX_S_IFMT: u32 = 61440u32; // 0o170000
+const LINUX_S_IFDIR: u32 = 16384u32; // 0o040000
+const LINUX_S_IFREG: u32 = 32768u32; // 0o100000
+const LINUX_S_IFLNK: u32 = 40960u32; // 0o120000
+
+// Linux `openat` flags & modes.
+const LINUX_O_RDONLY: u64 = 0u64;
+const LINUX_O_WRONLY: u64 = 1u64;
+const LINUX_O_RDWR: u64 = 2u64;
+const LINUX_O_CREAT: u64 = 64u64; // 0o100
+const LINUX_O_EXCL: u64 = 128u64; // 0o200
+const LINUX_O_TRUNC: u64 = 512u64; // 0o1000
+const LINUX_O_APPEND: u64 = 1024u64; // 0o2000
+const LINUX_O_DIRECTORY: u64 = 65536u64; // 0o200000
+
+// Linux `utimensat` sentinels.
+public const LINUX_UTIME_NOW: u64 = 1073741823u64; // (1 << 30) - 1
+public const LINUX_UTIME_OMIT: u64 = 1073741822u64; // (1 << 30) - 2
+
+const NANOSECONDS_PER_SECOND: u64 = 1000000000u64;
+const U64_MAXIMUM: u64 = 18446744073709551615u64;
+const WASI_PROGRAM_NAME_LENGTH: u64 = 13u64; // "omega-program"
+
+// Parse statuses for `getdents64`.
+public const GETDENTS_OK_ENTRY: u8 = 0u8;
+public const GETDENTS_SKIP_DOT_ENTRY: u8 = 1u8;
+public const GETDENTS_END_OF_BUFFER: u8 = 2u8;
+
+public data WasiFilestat [copy] {
+    dev: u64;
+    ino: u64;
+    filetype: u8;
+    nlink: u64;
+    size: u64;
+    atime_ns: u64;
+    mtime_ns: u64;
+    ctime_ns: u64;
+}
+
+public data LinuxOpenatTranslation [copy] {
+    flags: u64;
+    mode: u64;
+    needs_write: bool;
+}
+
+public data LinuxGetdentsEntry [copy] {
+    status: u8;
+    next_offset: u64;
+    name_start: u64;
+    name_end: u64;
+    wasi_filetype: u8;
+}
+
+public data WasiReaddirPackResult [copy] {
+    new_length: u64;
+    truncated: bool;
+}
+
+public data WasiArgvSizes [copy] {
+    argument_count: u64;
+    total_bytes: u64;
+    overflowed: bool;
+}
+
+machine read_little_endian_u16_window(
+    window: @[u8]
+) -> u16
+    requires window.length == 2u64
+    reaches none
+{
+    (window[0u64] as u16) | ((window[1u64] as u16) << 8u16)
+}
+
+machine read_little_endian_u32_window(
+    window: @[u8]
+) -> u32
+    requires window.length == 4u64
+    reaches none
+{
+    (window[0u64] as u32) | ((window[1u64] as u32) << 8u32) | ((window[2u64] as u32) << 16u32) | ((window[3u64] as u32) << 24u32)
+}
+
+machine read_little_endian_u64_window(
+    window: @[u8]
+) -> u64
+    requires window.length == 8u64
+    reaches none
+{
+    (window[0u64] as u64) | ((window[1u64] as u64) << 8u64) | ((window[2u64] as u64) << 16u64) | ((window[3u64] as u64) << 24u64) | ((window[4u64] as u64) << 32u64) | ((window[5u64] as u64) << 40u64) | ((window[6u64] as u64) << 48u64) | ((window[7u64] as u64) << 56u64)
+}
+
+machine clamp_non_negative_signed_bits(
+    raw_bits: u64
+) -> u64
+    reaches none
+{
+    match (raw_bits >> 63u64) != 0u64 {
+        true -> 0u64,
+        false -> raw_bits
+    }
+}
+
+machine saturating_seconds_plus_nanos(
+    seconds: u64,
+    nanoseconds: u64
+) -> u64
+    reaches none
+{
+    let max_seconds_without_overflow: u64 = U64_MAXIMUM / NANOSECONDS_PER_SECOND;
+    match seconds > max_seconds_without_overflow {
+        true -> U64_MAXIMUM,
+        false -> {
+            let scaled_seconds: u64 = seconds * NANOSECONDS_PER_SECOND;
+            match nanoseconds > U64_MAXIMUM - scaled_seconds {
+                true -> U64_MAXIMUM,
+                false -> scaled_seconds + nanoseconds
+            }
+        }
+    }
+}
+
+machine write_little_endian_u32_window(
+    window: @mutable [u8],
+    value: u32
+)
+    requires window.length == 4u64
+    reaches none
+{
+    window[0u64] = (value & 255u32) as u8;
+    window[1u64] = ((value >> 8u32) & 255u32) as u8;
+    window[2u64] = ((value >> 16u32) & 255u32) as u8;
+    window[3u64] = ((value >> 24u32) & 255u32) as u8;
+}
+
+machine write_little_endian_u64_window(
+    window: @mutable [u8],
+    value: u64
+)
+    requires window.length == 8u64
+    reaches none
+{
+    window[0u64] = (value & 255u64) as u8;
+    window[1u64] = ((value >> 8u64) & 255u64) as u8;
+    window[2u64] = ((value >> 16u64) & 255u64) as u8;
+    window[3u64] = ((value >> 24u64) & 255u64) as u8;
+    window[4u64] = ((value >> 32u64) & 255u64) as u8;
+    window[5u64] = ((value >> 40u64) & 255u64) as u8;
+    window[6u64] = ((value >> 48u64) & 255u64) as u8;
+    window[7u64] = ((value >> 56u64) & 255u64) as u8;
+}
+
+// Mirrors `fs.rs::linux_stat_to_wasi`: decodes Linux x86_64/arm64 144-byte `stat`.
+public machine translate_linux_stat_to_wasi(
+    linux_stat_bytes: @[u8]
+) -> WasiFilestat
+    requires linux_stat_bytes.length >= 120u64
+    reaches none
+{
+    let ino: u64 = read_little_endian_u64_window(@linux_stat_bytes[8u64..16u64]);
+    let raw_links: u64 = read_little_endian_u64_window(@linux_stat_bytes[16u64..24u64]);
+    let mode: u32 = read_little_endian_u32_window(@linux_stat_bytes[24u64..28u64]);
+    let size: u64 = clamp_non_negative_signed_bits(read_little_endian_u64_window(@linux_stat_bytes[48u64..56u64]));
+    let atime_seconds: u64 = clamp_non_negative_signed_bits(read_little_endian_u64_window(@linux_stat_bytes[72u64..80u64]));
+    let atime_nanos: u64 = clamp_non_negative_signed_bits(read_little_endian_u64_window(@linux_stat_bytes[80u64..88u64]));
+    let mtime_seconds: u64 = clamp_non_negative_signed_bits(read_little_endian_u64_window(@linux_stat_bytes[88u64..96u64]));
+    let mtime_nanos: u64 = clamp_non_negative_signed_bits(read_little_endian_u64_window(@linux_stat_bytes[96u64..104u64]));
+    let ctime_seconds: u64 = clamp_non_negative_signed_bits(read_little_endian_u64_window(@linux_stat_bytes[104u64..112u64]));
+    let ctime_nanos: u64 = clamp_non_negative_signed_bits(read_little_endian_u64_window(@linux_stat_bytes[112u64..120u64]));
+
+    let mode_kind: u32 = mode & LINUX_S_IFMT;
+    let filetype: u8 = match mode_kind == LINUX_S_IFDIR {
+        true -> WASI_FILETYPE_DIRECTORY,
+        false ->
+            match mode_kind == LINUX_S_IFREG {
+                true -> WASI_FILETYPE_REGULAR_FILE,
+                false ->
+                    match mode_kind == LINUX_S_IFLNK {
+                        true -> WASI_FILETYPE_SYMBOLIC_LINK,
+                        false -> WASI_FILETYPE_UNKNOWN
+                    }
+            }
+    };
+    let normalized_links: u64 = match raw_links < 1u64 {
+        true -> 1u64,
+        false -> raw_links
+    };
+
+    WasiFilestat {
+        dev: 1u64,
+        ino: ino,
+        filetype: filetype,
+        nlink: normalized_links,
+        size: size,
+        atime_ns: saturating_seconds_plus_nanos(atime_seconds, atime_nanos),
+        mtime_ns: saturating_seconds_plus_nanos(mtime_seconds, mtime_nanos),
+        ctime_ns: saturating_seconds_plus_nanos(ctime_seconds, ctime_nanos)
+    }
+}
+
+// Mirrors `wasi_p1.rs::write_filestat`: encodes 64-byte WASI Preview 1 `filestat`.
+public machine encode_wasi_filestat(
+    stat: WasiFilestat,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 64u64
+    reaches none
+{
+    zero_range(output_buffer, 0u64);
+    write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], stat.dev);
+    write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], stat.ino);
+    output_buffer[16u64] = stat.filetype;
+    write_little_endian_u64_window(@mutable output_buffer[24u64..32u64], stat.nlink);
+    write_little_endian_u64_window(@mutable output_buffer[32u64..40u64], stat.size);
+    write_little_endian_u64_window(@mutable output_buffer[40u64..48u64], stat.atime_ns);
+    write_little_endian_u64_window(@mutable output_buffer[48u64..56u64], stat.mtime_ns);
+    write_little_endian_u64_window(@mutable output_buffer[56u64..64u64], stat.ctime_ns);
+
+    machine zero_range(
+        buffer: @mutable [u8],
+        byte_index: u64
+    )
+        requires byte_index <= buffer.length
+        terminates by buffer.length - byte_index
+    {
+        transition byte_index < buffer.length {
+            false -> {
+            },
+            true -> {
+                buffer[byte_index] = 0u8;
+                zero_range(buffer, byte_index + 1u64)
+            }
+        }
+    }
+}
+
+// Mirrors `fs.rs::path_open` Linux `openat` flag & mode translation.
+public machine translate_wasi_open_flags_to_linux(
+    wasi_oflags: u16,
+    read_access: bool,
+    write_access: bool,
+    append_mode: bool
+) -> LinuxOpenatTranslation
+    reaches none
+{
+    let wants_create: bool = (wasi_oflags & 1u16) != 0u16;
+    let wants_directory: bool = (wasi_oflags & 2u16) != 0u16;
+    let wants_exclusive: bool = (wasi_oflags & 4u16) != 0u16;
+    let wants_truncate: bool = (wasi_oflags & 8u16) != 0u16;
+    let needs_write: bool = write_access || append_mode || wants_create || wants_truncate;
+
+    let access_flags: u64 = match needs_write {
+        false -> LINUX_O_RDONLY,
+        true ->
+            match read_access {
+                true -> LINUX_O_RDWR,
+                false -> LINUX_O_WRONLY
+            }
+    };
+    let with_create: u64 = match wants_create {
+        true -> access_flags | LINUX_O_CREAT,
+        false -> access_flags
+    };
+    let with_exclusive: u64 = match wants_exclusive {
+        true -> with_create | LINUX_O_EXCL,
+        false -> with_create
+    };
+    let with_truncate: u64 = match wants_truncate {
+        true -> with_exclusive | LINUX_O_TRUNC,
+        false -> with_exclusive
+    };
+    let with_append: u64 = match append_mode {
+        true -> with_truncate | LINUX_O_APPEND,
+        false -> with_truncate
+    };
+    let final_flags: u64 = match wants_directory {
+        true -> with_append | LINUX_O_DIRECTORY,
+        false -> with_append
+    };
+    let mode: u64 = match wants_directory {
+        true -> 493u64, // 0o755
+        false -> 420u64 // 0o644
+    };
+
+    LinuxOpenatTranslation { flags: final_flags, mode: mode, needs_write: needs_write }
+}
+
+// Mirrors `fs.rs::fd_set_times`: encodes 32-byte Linux `timespec[2]` pair for `utimensat`.
+public machine encode_wasi_utimensat_times(
+    atime_ns: u64,
+    mtime_ns: u64,
+    fst_flags: u16,
+    output_buffer: @mutable [u8]
+)
+    requires output_buffer.length == 32u64
+    reaches none
+{
+    let atime_seconds: u64 = match (fst_flags & 2u16) != 0u16 {
+        true -> 0u64,
+        false ->
+            match (fst_flags & 1u16) != 0u16 {
+                true -> atime_ns / NANOSECONDS_PER_SECOND,
+                false -> 0u64
+            }
+    };
+    let atime_nanos: u64 = match (fst_flags & 2u16) != 0u16 {
+        true -> LINUX_UTIME_NOW,
+        false ->
+            match (fst_flags & 1u16) != 0u16 {
+                true -> atime_ns % NANOSECONDS_PER_SECOND,
+                false -> LINUX_UTIME_OMIT
+            }
+    };
+    let mtime_seconds: u64 = match (fst_flags & 8u16) != 0u16 {
+        true -> 0u64,
+        false ->
+            match (fst_flags & 4u16) != 0u16 {
+                true -> mtime_ns / NANOSECONDS_PER_SECOND,
+                false -> 0u64
+            }
+    };
+    let mtime_nanos: u64 = match (fst_flags & 8u16) != 0u16 {
+        true -> LINUX_UTIME_NOW,
+        false ->
+            match (fst_flags & 4u16) != 0u16 {
+                true -> mtime_ns % NANOSECONDS_PER_SECOND,
+                false -> LINUX_UTIME_OMIT
+            }
+    };
+
+    write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], atime_seconds);
+    write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], atime_nanos);
+    write_little_endian_u64_window(@mutable output_buffer[16u64..24u64], mtime_seconds);
+    write_little_endian_u64_window(@mutable output_buffer[24u64..32u64], mtime_nanos);
+}
+
+// Mirrors `fs.rs::list_directory` Linux `getdents64` record parser: decodes
+// `d_reclen`, `d_type`, NUL-terminated name bounds, and filters `.` / `..`.
+public machine parse_linux_getdents64_entry(
+    buffer: @[u8],
+    entry_offset: u64
+) -> LinuxGetdentsEntry
+    requires entry_offset <= buffer.length
+    reaches none
+{
+    let remaining: @[u8] = @buffer[entry_offset..buffer.length];
+    match remaining.length < 19u64 {
+        true ->
+            LinuxGetdentsEntry {
+                status: GETDENTS_END_OF_BUFFER,
+                next_offset: entry_offset,
+                name_start: 0u64,
+                name_end: 0u64,
+                wasi_filetype: WASI_FILETYPE_UNKNOWN
+            },
+        false -> {
+            let record_length: u64 = read_little_endian_u16_window(@remaining[16u64..18u64]) as u64;
+            let raw_dtype: u8 = remaining[18u64];
+            match record_length < 19u64 || record_length > remaining.length {
+                true ->
+                    LinuxGetdentsEntry {
+                        status: GETDENTS_END_OF_BUFFER,
+                        next_offset: entry_offset,
+                        name_start: 0u64,
+                        name_end: 0u64,
+                        wasi_filetype: WASI_FILETYPE_UNKNOWN
+                    },
+                false -> {
+                    let record_bytes: @[u8] = @remaining[0u64..record_length];
+                    let raw_name_field: @[u8] = @record_bytes[19u64..record_bytes.length];
+                    let name_length: u64 = find_nul_byte(raw_name_field, 0u64);
+                    let entry_name: @[u8] = @raw_name_field[0u64..name_length];
+                    let name_start: u64 = entry_offset + 19u64;
+                    let record_end: u64 = entry_offset + record_length;
+                    let name_end: u64 = match name_length <= U64_MAXIMUM - name_start {
+                        true -> name_start + name_length,
+                        false -> record_end
+                    };
+                    let is_dot: bool = entry_name.length == 1u64 && entry_name[0u64] == 46u8;
+                    let is_dot_dot: bool = entry_name.length == 2u64 && entry_name[0u64] == 46u8 && entry_name[1u64] == 46u8;
+                    match is_dot || is_dot_dot {
+                        true ->
+                            LinuxGetdentsEntry {
+                                status: GETDENTS_SKIP_DOT_ENTRY,
+                                next_offset: record_end,
+                                name_start: name_start,
+                                name_end: name_end,
+                                wasi_filetype: WASI_FILETYPE_UNKNOWN
+                            },
+                        false -> {
+                            let wasi_filetype: u8 = match raw_dtype == 4u8 {
+                                true -> WASI_FILETYPE_DIRECTORY,
+                                false ->
+                                    match raw_dtype == 8u8 {
+                                        true -> WASI_FILETYPE_REGULAR_FILE,
+                                        false ->
+                                            match raw_dtype == 10u8 {
+                                                true -> WASI_FILETYPE_SYMBOLIC_LINK,
+                                                false -> WASI_FILETYPE_UNKNOWN
+                                            }
+                                    }
+                            };
+                            LinuxGetdentsEntry {
+                                status: GETDENTS_OK_ENTRY,
+                                next_offset: record_end,
+                                name_start: name_start,
+                                name_end: name_end,
+                                wasi_filetype: wasi_filetype
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    machine find_nul_byte(
+        bytes: @[u8],
+        scan_index: u64
+    ) -> u64
+        requires scan_index <= bytes.length
+        ensures result <= bytes.length
+        terminates by bytes.length - scan_index
+    {
+        transition scan_index < bytes.length {
+            false -> bytes.length,
+            true ->
+                match bytes[scan_index] == 0u8 {
+                    true -> scan_index,
+                    false -> find_nul_byte(bytes, scan_index + 1u64)
+                }
+        }
+    }
+}
+
+// Mirrors `wasi_p1.rs::exec_fd_readdir` entry packing: writes 24-byte `dirent`
+// header plus as many name bytes as fit within `output_buffer.length`.
+public machine pack_wasi_readdir_entry(
+    next_cookie: u64,
+    name_bytes: @[u8],
+    wasi_filetype: u8,
+    output_buffer: @mutable [u8],
+    current_length: u64
+) -> WasiReaddirPackResult
+    requires current_length <= output_buffer.length && name_bytes.length <= 4294967295u64
+    reaches none
+{
+    let total_length: u64 = output_buffer.length;
+    let tail: @mutable [u8] = @mutable output_buffer[current_length..total_length];
+    match tail.length < 24u64 {
+        true -> WasiReaddirPackResult { new_length: current_length, truncated: true },
+        false -> {
+            write_little_endian_u64_window(@mutable tail[0u64..8u64], next_cookie);
+            write_little_endian_u64_window(@mutable tail[8u64..16u64], next_cookie);
+            write_little_endian_u32_window(@mutable tail[16u64..20u64], name_bytes.length as u32);
+            tail[20u64] = wasi_filetype;
+            tail[21u64] = 0u8;
+            tail[22u64] = 0u8;
+            tail[23u64] = 0u8;
+
+            let tail_length: u64 = tail.length;
+            let name_destination: @mutable [u8] = @mutable tail[24u64..tail_length];
+            let name_capacity: u64 = name_destination.length;
+            let bytes_to_copy: u64 = match name_bytes.length <= name_capacity {
+                true -> name_bytes.length,
+                false -> name_capacity
+            };
+            copy_bytes(name_bytes, name_destination, 0u64, bytes_to_copy);
+            let with_header: u64 = current_length + 24u64;
+            let final_length: u64 = match bytes_to_copy <= U64_MAXIMUM - with_header {
+                true -> with_header + bytes_to_copy,
+                false -> total_length
+            };
+            WasiReaddirPackResult {
+                new_length: final_length,
+                truncated: name_bytes.length > name_capacity
+            }
+        }
+    }
+
+    machine copy_bytes(
+        source: @[u8],
+        destination: @mutable [u8],
+        byte_index: u64,
+        copy_limit: u64
+    )
+        requires copy_limit <= source.length && copy_limit <= destination.length && byte_index <= copy_limit
+        terminates by copy_limit - byte_index
+    {
+        transition byte_index < copy_limit {
+            false -> {
+            },
+            true -> {
+                destination[byte_index] = source[byte_index];
+                copy_bytes(source, destination, byte_index + 1u64, copy_limit)
+            }
+        }
+    }
+}
+
+// Mirrors `wasi_p1.rs::ArgsSizesGet` zero-allocation sizing including `"omega-program"`.
+public machine compute_wasi_argv_sizes(
+    argument_lengths: @[u64]
+) -> WasiArgvSizes
+    reaches none
+{
+    accumulate_argument_bytes(argument_lengths, 0u64, WASI_PROGRAM_NAME_LENGTH + 1u64)
+
+    machine accumulate_argument_bytes(
+        lengths: @[u64],
+        argument_index: u64,
+        running_bytes: u64
+    ) -> WasiArgvSizes
+        requires argument_index <= lengths.length
+        terminates by lengths.length - argument_index
+    {
+        transition argument_index < lengths.length {
+            false ->
+                match lengths.length == U64_MAXIMUM {
+                    true -> WasiArgvSizes { argument_count: 0u64, total_bytes: 0u64, overflowed: true },
+                    false -> WasiArgvSizes {
+                            argument_count: lengths.length + 1u64,
+                            total_bytes: running_bytes,
+                            overflowed: false
+                        }
+                },
+            true -> {
+                let argument_length: u64 = lengths[argument_index];
+                match argument_length >= U64_MAXIMUM {
+                    true -> WasiArgvSizes { argument_count: 0u64, total_bytes: 0u64, overflowed: true },
+                    false -> {
+                        let entry_bytes: u64 = argument_length + 1u64;
+                        match entry_bytes > U64_MAXIMUM - running_bytes {
+                            true -> WasiArgvSizes { argument_count: 0u64, total_bytes: 0u64, overflowed: true },
+                            false -> accumulate_argument_bytes(lengths, argument_index + 1u64, running_bytes + entry_bytes)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

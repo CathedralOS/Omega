@@ -14,6 +14,8 @@ use super::{
     linux_errno_to_wasi,
 };
 
+const DOT_PATH: &std::ffi::CStr = c".";
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct WasiStat {
     pub dev: u64,
@@ -367,13 +369,12 @@ pub(super) fn fd_stat(state: &WasmHostState<'_>, fd: u32) -> Result<WasiStat, i3
     match state.fd_entry(fd) {
         Some(OpenEntry::PreopenRoot) => {
             if let Some(fs) = state.filesystem.private() {
-                let cdot = std::ffi::CString::new(".").unwrap();
                 let mut buf = [0u8; 144];
                 let rc = fs.borrow_mut().call(
                     LinuxFilesystemOperation::Newfstatat,
                     &mut [
                         KernelOperand::Directory(LINUX_AT_FDCWD),
-                        KernelOperand::Path(&cdot),
+                        KernelOperand::Path(DOT_PATH),
                         KernelOperand::Output(&mut buf),
                         KernelOperand::Value(0),
                     ],
@@ -828,12 +829,11 @@ pub(super) fn list_directory(
     if let Some(fs) = state.filesystem.private() {
         let pfd = match state.fd_entry(dir_fd) {
             Some(OpenEntry::PreopenRoot) => {
-                let cdot = std::ffi::CString::new(".").unwrap();
                 let opened = fs.borrow_mut().call(
                     LinuxFilesystemOperation::Openat,
                     &mut [
                         KernelOperand::Directory(LINUX_AT_FDCWD),
-                        KernelOperand::Path(&cdot),
+                        KernelOperand::Path(DOT_PATH),
                         KernelOperand::Value(0o200000),
                         KernelOperand::Value(0),
                     ],
@@ -879,8 +879,9 @@ pub(super) fn list_directory(
                     .iter()
                     .position(|&b| b == 0)
                     .unwrap_or(name_slice.len());
-                let name = String::from_utf8_lossy(&name_slice[..end]).into_owned();
-                if name != "." && name != ".." {
+                let raw_name = &name_slice[..end];
+                if raw_name != b"." && raw_name != b".." {
+                    let name = String::from_utf8_lossy(raw_name).into_owned();
                     let wtype = match dtype {
                         4 => WASI_FILETYPE_DIRECTORY,
                         8 => WASI_FILETYPE_REGULAR_FILE,
@@ -928,13 +929,14 @@ pub(super) fn list_directory(
             Some(OpenEntry::HostDir { rel_path }) => rel_path.clone(),
             _ => return Err(WASI_EBADF),
         };
-        let guest_path = format!(
-            "/{}",
-            rel.iter()
-                .filter_map(|c| c.to_str())
-                .collect::<Vec<_>>()
-                .join("/")
-        );
+        let mut guest_path = String::with_capacity(rel.as_os_str().len() + 1);
+        guest_path.push('/');
+        for (component_index, component) in rel.iter().filter_map(|c| c.to_str()).enumerate() {
+            if component_index > 0 {
+                guest_path.push('/');
+            }
+            guest_path.push_str(component);
+        }
         let (mapping, tail) = mappings
             .resolve_entry(guest_path.as_bytes())
             .map_err(|e| io_error_to_wasi(&e))?;
@@ -973,7 +975,7 @@ pub(super) fn read_dir_stream(
     if st.cursor >= st.entries.len() {
         return Ok(None);
     }
-    let item = st.entries[st.cursor].clone();
+    let item = std::mem::take(&mut st.entries[st.cursor]);
     st.cursor += 1;
     Ok(Some(item))
 }

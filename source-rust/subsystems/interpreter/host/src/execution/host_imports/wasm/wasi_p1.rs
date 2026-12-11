@@ -24,6 +24,8 @@ pub(super) const WASI_ENOTSUP: i32 = 58;
 pub(super) const WASI_EPERM: i32 = 63;
 pub(super) const WASI_ENOTCAPABLE: i32 = 76;
 
+const WASI_PROGRAM_NAME: &str = "omega-program";
+
 pub(super) const WASI_FILETYPE_DIRECTORY: u8 = 3;
 pub(super) const WASI_FILETYPE_REGULAR_FILE: u8 = 4;
 pub(super) const WASI_FILETYPE_SYMBOLIC_LINK: u8 = 7;
@@ -304,24 +306,47 @@ impl WasiP1Op {
             Self::ArgsSizesGet => {
                 let argc_ptr = scalar_u32(args, 0)?;
                 let buf_size_ptr = scalar_u32(args, 1)?;
-                let all_args = build_argv(&state.guest_arguments);
-                let total_bytes: usize = all_args.iter().map(|s| s.len() + 1).sum();
-                state.write_u32(guest_memory, u64::from(argc_ptr), all_args.len() as u32)?;
+                let argc = 1usize + state.guest_arguments.len();
+                let total_bytes: usize = (WASI_PROGRAM_NAME.len() + 1)
+                    + state
+                        .guest_arguments
+                        .iter()
+                        .map(|argument| argument.len() + 1)
+                        .sum::<usize>();
+                state.write_u32(guest_memory, u64::from(argc_ptr), argc as u32)?;
                 state.write_u32(guest_memory, u64::from(buf_size_ptr), total_bytes as u32)?;
                 WASI_ESUCCESS
             }
             Self::ArgsGet => {
                 let argv_ptr = scalar_u32(args, 0)?;
                 let mut buf_cursor = scalar_u32(args, 1)?;
-                let all_args = build_argv(&state.guest_arguments);
-                for (i, arg) in all_args.iter().enumerate() {
-                    let slot = u64::from(argv_ptr) + (i as u64) * 4;
-                    state.write_u32(guest_memory, slot, buf_cursor)?;
-                    let mut cbytes = arg.as_bytes().to_vec();
-                    cbytes.push(0);
-                    state.write_guest(guest_memory, u64::from(buf_cursor), &cbytes)?;
-                    buf_cursor = buf_cursor.saturating_add(cbytes.len() as u32);
-                }
+                let guest_arguments = std::mem::take(&mut state.guest_arguments);
+                let write_result: Result<(), TerminalEffectRejection> = (|| {
+                    for (argument_index, argument) in std::iter::once(WASI_PROGRAM_NAME)
+                        .chain(guest_arguments.iter().map(String::as_str))
+                        .enumerate()
+                    {
+                        let slot = u64::from(argv_ptr) + (argument_index as u64) * 4;
+                        state.write_u32(guest_memory, slot, buf_cursor)?;
+                        let argument_bytes = argument.as_bytes();
+                        if !argument_bytes.is_empty() {
+                            state.write_guest(
+                                guest_memory,
+                                u64::from(buf_cursor),
+                                argument_bytes,
+                            )?;
+                        }
+                        state.write_guest(
+                            guest_memory,
+                            u64::from(buf_cursor) + (argument_bytes.len() as u64),
+                            &[0u8],
+                        )?;
+                        buf_cursor = buf_cursor.saturating_add((argument_bytes.len() + 1) as u32);
+                    }
+                    Ok(())
+                })();
+                state.guest_arguments = guest_arguments;
+                write_result?;
                 WASI_ESUCCESS
             }
             Self::ClockTimeGet => {
@@ -379,13 +404,6 @@ impl WasiP1Op {
         };
         i32_result(errno)
     }
-}
-
-fn build_argv(guest_arguments: &[String]) -> Vec<String> {
-    let mut out = Vec::with_capacity(1 + guest_arguments.len());
-    out.push("omega-program".to_owned());
-    out.extend(guest_arguments.iter().cloned());
-    out
 }
 
 fn exec_fd_write(
@@ -464,6 +482,7 @@ fn exec_fd_read(
 
     let mut total = 0usize;
     let mut cur_off = offset;
+    let mut read_scratch = Vec::new();
     for i in 0..iovs_len {
         let entry = state.read_guest(guest_memory, u64::from(iovs) + u64::from(i) * 8, 8)?;
         let ptr = u32::from_le_bytes(entry[0..4].try_into().unwrap());
@@ -485,11 +504,13 @@ fn exec_fd_read(
             let Ok(ufd) = u32::try_from(fd) else {
                 return Ok(WASI_EBADF);
             };
-            let mut buf = vec![0u8; len];
-            match fs::fd_read(state, ufd, &mut buf, cur_off) {
+            if read_scratch.len() < len {
+                read_scratch.resize(len, 0u8);
+            }
+            match fs::fd_read(state, ufd, &mut read_scratch[..len], cur_off) {
                 Ok(n) => {
                     if n > 0 {
-                        state.write_guest(guest_memory, u64::from(ptr), &buf[..n])?;
+                        state.write_guest(guest_memory, u64::from(ptr), &read_scratch[..n])?;
                         total += n;
                         if let Some(o) = cur_off.as_mut() {
                             *o = o.saturating_add(n as u64);
@@ -559,12 +580,10 @@ fn exec_fd_readdir(
         Ok(e) => e,
         Err(e) => return Ok(e),
     };
-    let mut out = Vec::new();
-    for (idx, (name, wtype)) in entries.into_iter().enumerate() {
-        let next_cookie = (idx as u64) + 1;
-        if next_cookie <= cookie {
-            continue;
-        }
+    let mut out = Vec::with_capacity((buf_len as usize).min(4096));
+    let skip_count = usize::try_from(cookie).unwrap_or(usize::MAX);
+    for (entry_index, (name, wtype)) in entries.into_iter().enumerate().skip(skip_count) {
+        let next_cookie = (entry_index as u64) + 1;
         let name_bytes = name.as_bytes();
         let mut header = [0u8; 24];
         header[0..8].copy_from_slice(&next_cookie.to_le_bytes());
