@@ -1,38 +1,38 @@
 // Functional tests for PSI machine operations (operands, results, and process-exit reachability).
 
-use operands.omg as op;
-use operation_result.omg as ores;
-use instructions.omg as inst;
+use operands.omg;
+use operation_result.omg;
+use instructions.omg;
 
 public data TestBufs {
-    machines: [|inst|::MachineProcessSummary; 8];
-    providers: [|inst|::ProviderCandidateRow; 4];
+    machines: [|instructions|::MachineProcessSummary; 8];
+    providers: [|instructions|::ProviderCandidateRow; 4];
 }
 
 public trait MachineOperationsTests {
     machine run(
-        bufs: @mutable TestBufs
+        buffers: @mutable TestBufs
     )
         crashes? Trap
         terminates?;
 }
 
-public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap terminates?;
+public data TestFn = machine(buffers: @mutable TestBufs) crashes? Trap terminates?;
 
 public machine with_bufs<const Test: TestFn>()
     crashes? Trap
     terminates?
 {
-    mutable bufs: TestBufs;
-    Test(@mutable bufs);
+    mutable buffers: TestBufs;
+    Test(@mutable buffers);
 }
 
 machine require_true(
-    cond: bool
+    condition: bool
 )
     crashes? Trap
 {
-    transition cond {
+    transition condition {
         true -> {
         },
         _ -> {
@@ -43,148 +43,148 @@ machine require_true(
 
 // Test 1: Store disposition, byte-sequence projections, reference view scalars, and record field values.
 public machine operands_and_fields_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies MachineOperationsTests::run
     crashes? Trap
     terminates?
 {
-    require_true(|op|::store_disposition_required_access(|op|::STORE_VACANT) == |op|::ACCESS_MUTABLE_BORROW);
-    require_true(|op|::store_disposition_required_access(|op|::STORE_REPLACE_DISCARDABLE) == |op|::ACCESS_WRITE_ONLY_BORROW);
+    require_true(|operands|::store_disposition_required_access(|operands|::STORE_VACANT) == |operands|::ACCESS_MUTABLE_BORROW);
+    require_true(|operands|::store_disposition_required_access(|operands|::STORE_REPLACE_DISCARDABLE) == |operands|::ACCESS_WRITE_ONLY_BORROW);
 
-    mutable bwhole: |op|::ByteSequenceOperand = |op|::ByteSequenceOperand {
-        kind: |op|::BYTE_SEQ_WHOLE,
+    mutable whole_bytes: |operands|::ByteSequenceOperand = |operands|::ByteSequenceOperand {
+        kind: |operands|::BYTE_SEQ_WHOLE,
         source_place: 7u32,
         field_id: 99u32,
         length_value: 10u64
     };
-    let pw: |op|::OperationProjection = |op|::byte_seq_storage_projection(bwhole);
-    require_true(pw.root_place == 7u32 && !pw.has_field);
-    |op|::byte_seq_remap_length_add(@mutable bwhole, 5u64);
-    require_true(bwhole.length_value == 15u64);
+    let whole_projection: |operands|::OperationProjection = |operands|::byte_seq_storage_projection(whole_bytes);
+    require_true(whole_projection.root_place == 7u32 && !whole_projection.has_field);
+    |operands|::byte_seq_remap_length_add(@mutable whole_bytes, 5u64);
+    require_true(whole_bytes.length_value == 15u64);
 
-    let bfield: |op|::ByteSequenceOperand = |op|::ByteSequenceOperand {
-        kind: |op|::BYTE_SEQ_FIELD,
+    let field_bytes: |operands|::ByteSequenceOperand = |operands|::ByteSequenceOperand {
+        kind: |operands|::BYTE_SEQ_FIELD,
         source_place: 8u32,
         field_id: 3u32,
         length_value: 20u64
     };
-    let pf: |op|::OperationProjection = |op|::byte_seq_storage_projection(bfield);
-    require_true(pf.root_place == 8u32 && pf.has_field && pf.field_id == 3u32);
+    let field_projection: |operands|::OperationProjection = |operands|::byte_seq_storage_projection(field_bytes);
+    require_true(field_projection.root_place == 8u32 && field_projection.has_field && field_projection.field_id == 3u32);
 
     // ReferenceStorageView::projection_scalar: explicit override > primitive fallback > aggregate none.
-    mutable view_stored: |op|::ReferenceStorageView;
-    view_stored.has_stored_scalar = true;
-    view_stored.stored_scalar = 4u8;
-    let s1: |op|::OptionalScalar = |op|::ref_view_projection_scalar(view_stored, |op|::SHAPE_AGGREGATE, 0u8);
-    require_true(s1.present && s1.scalar == 4u8);
+    mutable stored_view: |operands|::ReferenceStorageView;
+    stored_view.has_stored_scalar = true;
+    stored_view.stored_scalar = 4u8;
+    let scalar_from_stored: |operands|::OptionalScalar = |operands|::ref_view_projection_scalar(stored_view, |operands|::SHAPE_AGGREGATE, 0u8);
+    require_true(scalar_from_stored.present && scalar_from_stored.scalar == 4u8);
 
-    mutable view_plain: |op|::ReferenceStorageView;
-    let s2: |op|::OptionalScalar = |op|::ref_view_projection_scalar(view_plain, |op|::SHAPE_PRIMITIVE_SCALAR, 9u8);
-    require_true(s2.present && s2.scalar == 9u8);
-    let s3: |op|::OptionalScalar = |op|::ref_view_projection_scalar(view_plain, |op|::SHAPE_AGGREGATE, 9u8);
-    require_true(!s3.present);
+    mutable plain_view: |operands|::ReferenceStorageView;
+    let scalar_from_primitive: |operands|::OptionalScalar = |operands|::ref_view_projection_scalar(plain_view, |operands|::SHAPE_PRIMITIVE_SCALAR, 9u8);
+    require_true(scalar_from_primitive.present && scalar_from_primitive.scalar == 9u8);
+    let scalar_from_aggregate: |operands|::OptionalScalar = |operands|::ref_view_projection_scalar(plain_view, |operands|::SHAPE_AGGREGATE, 9u8);
+    require_true(!scalar_from_aggregate.present);
 
     // RecordFieldValue range obligation and structural check.
-    mutable fv_scalar: |op|::RecordFieldValue;
-    fv_scalar.kind = |op|::FIELD_VAL_SCALAR;
-    fv_scalar.has_range_obligation = true;
-    fv_scalar.range_obligation = 12u32;
-    let ob1: |op|::OptionalObligation = |op|::record_field_range_obligation(fv_scalar);
-    require_true(ob1.present && ob1.obligation == 12u32 && !|op|::record_field_is_structural(fv_scalar));
+    mutable scalar_field: |operands|::RecordFieldValue;
+    scalar_field.kind = |operands|::FIELD_VAL_SCALAR;
+    scalar_field.has_range_obligation = true;
+    scalar_field.range_obligation = 12u32;
+    let range_obligation: |operands|::OptionalObligation = |operands|::record_field_range_obligation(scalar_field);
+    require_true(range_obligation.present && range_obligation.obligation == 12u32 && !|operands|::record_field_is_structural(scalar_field));
 
-    mutable fv_struct: |op|::RecordFieldValue;
-    fv_struct.kind = |op|::FIELD_VAL_STRUCTURAL;
-    require_true(|op|::record_field_is_structural(fv_struct) && !|op|::record_field_range_obligation(fv_struct).present);
-    bufs.machines[0u64].id = 1u32;
+    mutable structural_field: |operands|::RecordFieldValue;
+    structural_field.kind = |operands|::FIELD_VAL_STRUCTURAL;
+    require_true(|operands|::record_field_is_structural(structural_field) && !|operands|::record_field_range_obligation(structural_field).present);
+    buffers.machines[0u64].id = 1u32;
 }
 
 // Test 2: OperationResult accessors and StructuralOperationResult plainness predicates.
 public machine operation_result_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies MachineOperationsTests::run
     crashes? Trap
     terminates?
 {
-    mutable plain_unr: |ores|::StructuralOperationResult;
-    plain_unr.multiplicity = |ores|::MULT_UNRESTRICTED;
-    require_true(|ores|::structural_result_is_unrestricted_plain(plain_unr));
-    require_true(!|ores|::structural_result_is_affine_plain(plain_unr));
+    mutable plain_unrestricted: |operation_result|::StructuralOperationResult;
+    plain_unrestricted.multiplicity = |operation_result|::MULT_UNRESTRICTED;
+    require_true(|operation_result|::structural_result_is_unrestricted_plain(plain_unrestricted));
+    require_true(!|operation_result|::structural_result_is_affine_plain(plain_unrestricted));
 
-    mutable plain_aff: |ores|::StructuralOperationResult;
-    plain_aff.multiplicity = |ores|::MULT_AFFINE;
-    require_true(|ores|::structural_result_is_affine_plain(plain_aff));
-    require_true(!|ores|::structural_result_is_unrestricted_plain(plain_aff));
+    mutable plain_affine: |operation_result|::StructuralOperationResult;
+    plain_affine.multiplicity = |operation_result|::MULT_AFFINE;
+    require_true(|operation_result|::structural_result_is_affine_plain(plain_affine));
+    require_true(!|operation_result|::structural_result_is_unrestricted_plain(plain_affine));
 
-    mutable qualified_aff: |ores|::StructuralOperationResult = plain_aff;
-    qualified_aff.claims_len = 1u64;
-    require_true(!|ores|::structural_result_is_affine_plain(qualified_aff));
+    mutable qualified_affine: |operation_result|::StructuralOperationResult = plain_affine;
+    qualified_affine.claims_len = 1u64;
+    require_true(!|operation_result|::structural_result_is_affine_plain(qualified_affine));
 
-    mutable r_sc: |ores|::OperationResult;
-    r_sc.kind = |ores|::RESULT_SCALAR;
-    r_sc.scalar_value_id = 42u64;
-    require_true(|ores|::operation_result_is_scalar(r_sc) && !|ores|::operation_result_is_structural(r_sc));
+    mutable scalar_result: |operation_result|::OperationResult;
+    scalar_result.kind = |operation_result|::RESULT_SCALAR;
+    scalar_result.scalar_value_id = 42u64;
+    require_true(|operation_result|::operation_result_is_scalar(scalar_result) && !|operation_result|::operation_result_is_structural(scalar_result));
 
-    mutable r_st: |ores|::OperationResult;
-    r_st.kind = |ores|::RESULT_STRUCTURAL;
-    r_st.structural = plain_unr;
-    require_true(|ores|::operation_result_is_structural(r_st) && !|ores|::operation_result_is_scalar(r_st));
-    bufs.machines[0u64].id = 2u32;
+    mutable structural_result: |operation_result|::OperationResult;
+    structural_result.kind = |operation_result|::RESULT_STRUCTURAL;
+    structural_result.structural = plain_unrestricted;
+    require_true(|operation_result|::operation_result_is_structural(structural_result) && !|operation_result|::operation_result_is_scalar(structural_result));
+    buffers.machines[0u64].id = 2u32;
 }
 
 // Test 3: Entry-rooted process-exit reachability (isolated entries, direct/provider/cleanup chains, cycles, CallMachine).
 public machine process_exit_reach_test(
-    bufs: @mutable TestBufs
+    buffers: @mutable TestBufs
 )
     satisfies MachineOperationsTests::run
     crashes? Trap
     terminates?
 {
-    // M1 (isolated, cycles to M2) -> cannot end process.
-    mutable m1: |inst|::MachineProcessSummary;
-    m1.id = 1u32;
-    m1.direct_callees[0u64] = 2u32;
-    m1.direct_callees_len = 1u64;
+    // Machine 1 (isolated, cycles to Machine 2) -> cannot end process.
+    mutable machine_one: |instructions|::MachineProcessSummary;
+    machine_one.id = 1u32;
+    machine_one.direct_callees[0u64] = 2u32;
+    machine_one.direct_callees_len = 1u64;
 
-    mutable m2: |inst|::MachineProcessSummary;
-    m2.id = 2u32;
-    m2.direct_callees[0u64] = 1u32;
-    m2.direct_callees_len = 1u64;
+    mutable machine_two: |instructions|::MachineProcessSummary;
+    machine_two.id = 2u32;
+    machine_two.direct_callees[0u64] = 1u32;
+    machine_two.direct_callees_len = 1u64;
 
-    // M3 calls boundary 10 -> provider M4 -> cleanup M5 -> ExternalCompletion!
-    mutable m3: |inst|::MachineProcessSummary;
-    m3.id = 3u32;
-    m3.boundary_calls[0u64] = 10u32;
-    m3.boundary_calls_len = 1u64;
+    // Machine 3 calls boundary 10 -> provider Machine 4 -> cleanup Machine 5 -> ExternalCompletion.
+    mutable machine_three: |instructions|::MachineProcessSummary;
+    machine_three.id = 3u32;
+    machine_three.boundary_calls[0u64] = 10u32;
+    machine_three.boundary_calls_len = 1u64;
 
-    mutable m4: |inst|::MachineProcessSummary;
-    m4.id = 4u32;
-    m4.cleanup_callees[0u64] = 5u32;
-    m4.cleanup_callees_len = 1u64;
+    mutable machine_four: |instructions|::MachineProcessSummary;
+    machine_four.id = 4u32;
+    machine_four.cleanup_callees[0u64] = 5u32;
+    machine_four.cleanup_callees_len = 1u64;
 
-    mutable m5: |inst|::MachineProcessSummary;
-    m5.id = 5u32;
-    m5.has_external_completion = true;
+    mutable machine_five: |instructions|::MachineProcessSummary;
+    machine_five.id = 5u32;
+    machine_five.has_external_completion = true;
 
-    // M6 has CallMachine -> falls back conservatively to module-wide can_end_the_process (true because of M5).
-    mutable m6: |inst|::MachineProcessSummary;
-    m6.id = 6u32;
-    m6.has_call_machine = true;
+    // Machine 6 has CallMachine -> falls back conservatively to module-wide can_end_the_process (true because of Machine 5).
+    mutable machine_six: |instructions|::MachineProcessSummary;
+    machine_six.id = 6u32;
+    machine_six.has_call_machine = true;
 
-    bufs.machines[0u64] = m1;
-    bufs.machines[1u64] = m2;
-    bufs.machines[2u64] = m3;
-    bufs.machines[3u64] = m4;
-    bufs.machines[4u64] = m5;
-    bufs.machines[5u64] = m6;
+    buffers.machines[0u64] = machine_one;
+    buffers.machines[1u64] = machine_two;
+    buffers.machines[2u64] = machine_three;
+    buffers.machines[3u64] = machine_four;
+    buffers.machines[4u64] = machine_five;
+    buffers.machines[5u64] = machine_six;
 
-    bufs.providers[0u64] = |inst|::ProviderCandidateRow { boundary: 10u32, candidate: 4u32 };
+    buffers.providers[0u64] = |instructions|::ProviderCandidateRow { boundary: 10u32, candidate: 4u32 };
 
-    require_true(|inst|::psi_can_end_the_process(@bufs.machines[..], 6u64));
-    require_true(!|inst|::psi_can_end_the_process_from(@bufs.machines[..], 6u64, @bufs.providers[..], 1u64, 1u32));
-    require_true(|inst|::psi_can_end_the_process_from(@bufs.machines[..], 6u64, @bufs.providers[..], 1u64, 3u32));
-    require_true(!|inst|::psi_can_end_the_process_from(@bufs.machines[..], 6u64, @bufs.providers[..], 0u64, 3u32));
-    require_true(|inst|::psi_can_end_the_process_from(@bufs.machines[..], 6u64, @bufs.providers[..], 1u64, 6u32));
-    require_true(!|inst|::psi_can_end_the_process_from(@bufs.machines[..], 6u64, @bufs.providers[..], 1u64, 99u32));
+    require_true(|instructions|::psi_can_end_the_process(@buffers.machines[..], 6u64));
+    require_true(!|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 1u32));
+    require_true(|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 3u32));
+    require_true(!|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 0u64, 3u32));
+    require_true(|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 6u32));
+    require_true(!|instructions|::psi_can_end_the_process_from(@buffers.machines[..], 6u64, @buffers.providers[..], 1u64, 99u32));
 }
