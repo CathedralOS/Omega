@@ -104,14 +104,19 @@ fn assert_identical_parse(source: &str, label: &str) {
                 }
                 (Err(e1), Err(e2)) => {
                     assert_eq!(e1.kind, e2.kind, "parse error kind mismatch on {label}");
-                    assert_eq!(e1.message, e2.message, "parse error message mismatch on {label}");
+                    assert_eq!(
+                        e1.message, e2.message,
+                        "parse error message mismatch on {label}"
+                    );
                     assert_eq!(
                         e1.source_span, e2.source_span,
                         "parse error span mismatch on {label}"
                     );
                 }
                 (legacy, compact) => {
-                    panic!("parse outcome mismatch on {label}: legacy={legacy:?} compact={compact:?}");
+                    panic!(
+                        "parse outcome mismatch on {label}: legacy={legacy:?} compact={compact:?}"
+                    );
                 }
             }
         }
@@ -200,8 +205,8 @@ fn bench_compact_vs_legacy_source_corpus() {
         max_file_tokens = max_file_tokens.max(compact_tokens.len());
 
         let mut legacy_syntax = SyntaxTrees::new(SourceId(idx));
-        let legacy_roots = parse_into(&mut legacy_syntax, SourceId(idx), &legacy_tokens)
-            .expect("legacy parse");
+        let legacy_roots =
+            parse_into(&mut legacy_syntax, SourceId(idx), &legacy_tokens).expect("legacy parse");
 
         let mut compact_syntax = SyntaxTrees::new(SourceId(idx));
         let literal_lookup = |i: usize| compact_tokens.literal_bytes(i);
@@ -300,13 +305,9 @@ fn bench_compact_vs_legacy_source_corpus() {
                     tokens.starts(),
                     &literal_lookup,
                 );
-                let roots = parse_compact_into(
-                    &mut syntax,
-                    SourceId(idx),
-                    Some(source.clone()),
-                    &compact,
-                )
-                .unwrap();
+                let roots =
+                    parse_compact_into(&mut syntax, SourceId(idx), Some(source.clone()), &compact)
+                        .unwrap();
                 parse_secs += tp.elapsed().as_secs_f64();
 
                 roots_sum += roots.items.len();
@@ -330,7 +331,11 @@ fn bench_compact_vs_legacy_source_corpus() {
     assert_eq!(legacy_1t_roots, compact_1t_roots);
 
     // Interleaved 10T Parallel Legacy vs Compact
-    let threads = 10usize.min(std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1));
+    let threads = 10usize.min(
+        std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1),
+    );
     let chunk_size = files.len().div_ceil(threads);
 
     let mut legacy_mt_best = f64::INFINITY;
