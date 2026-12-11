@@ -98,7 +98,7 @@ machine selected_prelude(
     let owned: bool = installed_prelude.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && installed_prelude.dependency_scope == |provenance|::DEP_SCOPE_BUILD
         && !installed_prelude.has_package_identity && installed_prelude.resolution_stratum == |custody|::STRATUM_BASE;
     let fresh: bool = !program.build_invocation && program.machine_count == 0 && program.blk_count == 0 && program.op_count == 0;
-    match fresh && owned && root && text.len > 0 && text.start <= source.length && text.len <= source.length - text.start {
+    match declarations.ok && fresh && owned && root && text.len > 0 && text.start <= source.length && text.len <= source.length - text.start {
         true -> indexed_prelude(declarations, row, text, 1, 0),
         _ -> 0
     }

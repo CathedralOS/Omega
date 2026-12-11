@@ -1135,6 +1135,9 @@ machine checked_build_request_dispatch(
     _ = |psi|::push_inst(ir, |psi|::Inst { op: |psi|::OP_RETURN, type_id: |psi|::TY_UNIT, dst: 0, arg0: 0, arg1: 0, imm: 0, src_tok: 0 }, 0);
     _ = |psi|::push_block(ir, |psi|::Block { first_inst: 5, inst_count: 1, term_inst: 5 }, 0);
 
+    prog.ok = false;
+    require_true(!|build_sites|::publish_checked_build_machine(source, prog, @capture, ir, cs, m) && m.op_count == 0);
+    prog.ok = true;
     capture.origin = |source_custody|::SOURCE_ORIGIN_USER;
     require_true(!|build_sites|::publish_checked_build_machine(source, prog, @capture, ir, cs, m) && m.op_count == 0);
     capture.origin = |source_custody|::SOURCE_ORIGIN_TOOLCHAIN;
