@@ -1,6 +1,6 @@
 /* Expected types from calls, returns and receiver paths. */
 use super::super::{
-    ExpressionHandle, ExpressionNode, HashMap, StatementNode, SyntaxTrees, TypeReferenceHandle,
+    ExpressionHandle, ExpressionNode, SortedMap, StatementNode, SyntaxTrees, TypeReferenceHandle,
     TypeReferenceNode,
 };
 use crate::declarations::generic_data::uses::{
@@ -28,9 +28,9 @@ pub(in crate::declarations::generic_data) fn relabel_closed_data_uses_in_exact_c
     selection: Option<&declaration_selection::ConstantSelection>,
     declarations: &[syntax_trees::item::ItemHandle],
 ) {
-    let mut signatures = HashMap::<String, Option<Vec<TypeReferenceHandle>>>::new();
+    let mut signatures = SortedMap::<String, Option<Vec<TypeReferenceHandle>>>::new();
     let mut attached_signatures =
-        HashMap::<(String, String), Option<Vec<TypeReferenceHandle>>>::new();
+        SortedMap::<(String, String), Option<Vec<TypeReferenceHandle>>>::new();
     for item in syntax.root_items() {
         let Some(machine) = item.as_machine() else {
             continue;
@@ -93,7 +93,7 @@ pub(in crate::declarations::generic_data) fn relabel_closed_data_uses_in_exact_c
         let state = syntax.tables.items.state(state_handle).clone();
         let statements = syntax.tables.items.statements(state.statements).to_vec();
         let final_statement = statements.last().copied();
-        let mut local_owner_types = HashMap::<String, String>::new();
+        let mut local_owner_types = SortedMap::<String, String>::new();
         for parameter in syntax.tables.items.state_parameters(state.parameters) {
             let parameter = syntax.tables.items.state_parameter(*parameter);
             if let Some(type_name) = named_type_name(syntax, parameter.type_reference) {
@@ -188,7 +188,7 @@ pub(in crate::declarations::generic_data) fn relabel_closed_data_uses_in_exact_c
 pub(in crate::declarations::generic_data) fn exact_expression_receiver_owner(
     syntax: &SyntaxTrees,
     receiver: ExpressionHandle,
-    local_owner_types: &HashMap<String, String>,
+    local_owner_types: &SortedMap<String, String>,
 ) -> Option<String> {
     match syntax.expressions.expression(receiver) {
         ExpressionNode::Name {

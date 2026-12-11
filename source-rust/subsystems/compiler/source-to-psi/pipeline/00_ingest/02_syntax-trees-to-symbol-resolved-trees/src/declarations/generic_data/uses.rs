@@ -39,7 +39,7 @@ pub(super) fn concrete_state_local_types(
     declarations: &[syntax_trees::item::ItemHandle],
 ) -> Vec<(
     syntax_trees::item::State,
-    super::HashMap<String, super::TypeReferenceHandle>,
+    super::SortedMap<String, super::TypeReferenceHandle>,
     Vec<syntax_trees::statement::StatementHandle>,
 )> {
     use super::StatementNode;
@@ -48,7 +48,7 @@ pub(super) fn concrete_state_local_types(
     let mut states = Vec::with_capacity(concrete_states.len());
     for state_handle in concrete_states {
         let state = syntax.tables.items.state(state_handle).clone();
-        let mut local_types = super::HashMap::<String, super::TypeReferenceHandle>::new();
+        let mut local_types = super::SortedMap::<String, super::TypeReferenceHandle>::new();
         for parameter in syntax.tables.items.state_parameters(state.parameters) {
             let parameter = syntax.tables.items.state_parameter(*parameter);
             local_types.insert(

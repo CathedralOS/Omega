@@ -1,8 +1,8 @@
 use super::BigInt;
 /* Constant evaluation: arguments. */
 use super::super::{
-    BinaryOperator, CanonicalConstValue, Diagnostic, ExpressionHandle, ExpressionNode, HashMap,
-    HashSet, Identifier, SyntaxTrees, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
+    BinaryOperator, CanonicalConstValue, Diagnostic, ExpressionHandle, ExpressionNode, Identifier,
+    SortedMap, SortedSet, SyntaxTrees, TypeParameterKind, TypeReferenceHandle, TypeReferenceNode,
 };
 use crate::declarations::generic_data::eligibility::base_is_fully_monomorphizable;
 use crate::tables::syntax_items;
@@ -250,8 +250,8 @@ pub(in crate::declarations::generic_data) fn prepare_closed_application(
                 syntax,
                 expression,
                 selection,
-                &HashMap::new(),
-                &HashSet::new(),
+                &SortedMap::new(),
+                &SortedSet::new(),
                 const_integer_type(syntax, parameter_type, selection),
                 warnings,
             )
@@ -400,8 +400,8 @@ pub(in crate::declarations::generic_data) fn evaluate_const_argument_expression(
     syntax: &SyntaxTrees,
     expression: ExpressionHandle,
     selection: Option<&crate::declarations::declaration_selection::ConstantSelection>,
-    parameter_values: &HashMap<String, BigInt>,
-    symbolic_parameters: &HashSet<String>,
+    parameter_values: &SortedMap<String, BigInt>,
+    symbolic_parameters: &SortedSet<String>,
     integer_type: Option<LandedIntegerType>,
     warnings: &mut Vec<Diagnostic>,
 ) -> Result<EvaluatedConst, String> {
