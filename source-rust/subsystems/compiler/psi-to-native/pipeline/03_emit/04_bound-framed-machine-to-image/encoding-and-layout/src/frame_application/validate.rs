@@ -100,7 +100,15 @@ fn validate_function(
     )?;
     let source = &source;
     let controls = &resolved_controls;
-    validate_widths(source, candidate, prologue.len(), epilogue.len(), controls)?;
+    let loop_headers = super::branch_patching::x86_64_loop_header_blocks(source, architecture);
+    validate_widths(
+        source,
+        candidate,
+        prologue.len(),
+        epilogue.len(),
+        controls,
+        &loop_headers,
+    )?;
     if prologue.is_empty() != epilogue.is_empty()
         || source.machine != candidate.machine
         || source.machine != application.machine
@@ -134,7 +142,18 @@ fn validate_function(
     }
     let mut expected_epilogues = Vec::new();
     let mut cursor = prologue.len() as u64;
-    for (source_block, candidate_block) in source.blocks.iter().zip(&candidate.blocks) {
+    for (block_index, (source_block, candidate_block)) in
+        source.blocks.iter().zip(&candidate.blocks).enumerate()
+    {
+        if loop_headers.get(block_index).copied().unwrap_or(false) {
+            let pad = ((16 - (cursor % 16)) % 16) as usize;
+            if pad > 0 {
+                let mut expected_pad = Vec::with_capacity(pad);
+                crate::text_placement::append_x86_64_nop_padding(&mut expected_pad, pad);
+                check_bytes(&candidate.bytes, cursor, &expected_pad)?;
+                cursor = advance(cursor, pad)?;
+            }
+        }
         if source_block.block != candidate_block.block
             || source_block.instructions.len() != candidate_block.instructions.len()
             || candidate_block.offset != cursor
@@ -314,6 +333,7 @@ fn validate_widths(
     prologue: usize,
     epilogue: usize,
     controls: &crate::pgo_layout::ResolvedControls,
+    loop_headers: &[bool],
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
     let mut widths = source
         .blocks
@@ -335,7 +355,19 @@ fn validate_widths(
     loop {
         let mut cursor = prologue as u64;
         blocks.clear();
-        for ((block, row_widths), rows) in source.blocks.iter().zip(&widths).zip(&mut offsets) {
+        for (block_index, ((block, row_widths), rows)) in source
+            .blocks
+            .iter()
+            .zip(&widths)
+            .zip(&mut offsets)
+            .enumerate()
+        {
+            if loop_headers.get(block_index).copied().unwrap_or(false) {
+                let pad = (16 - (cursor % 16)) % 16;
+                cursor = cursor
+                    .checked_add(pad)
+                    .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+            }
             blocks.push((block.block, cursor));
             rows.clear();
             for (row, (_, width)) in block.instructions.iter().zip(row_widths) {

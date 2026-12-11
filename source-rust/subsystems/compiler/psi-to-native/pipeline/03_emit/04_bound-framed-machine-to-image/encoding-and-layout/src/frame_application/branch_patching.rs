@@ -29,16 +29,68 @@ fn lookup_block_offset(
         .map(|pos| block_offsets[pos].1)
 }
 
+/// Identify internal blocks (`index > 0`) on x86-64 that are targets of a
+/// backward branch (`target_index <= source_index`) within the same function.
+pub(super) fn x86_64_loop_header_blocks(
+    function: &FunctionFragment,
+    architecture: Architecture,
+) -> Vec<bool> {
+    let n = function.blocks.len();
+    let mut headers = vec![false; n];
+    if architecture != Architecture::X86_64 || n <= 1 {
+        return headers;
+    }
+    let mut id_to_idx: Vec<(SelectedBlockId, usize)> = function
+        .blocks
+        .iter()
+        .enumerate()
+        .map(|(idx, block)| (block.block, idx))
+        .collect();
+    id_to_idx.sort_unstable_by_key(|&(id, _)| id);
+    let index_of = |id: SelectedBlockId| -> Option<usize> {
+        id_to_idx
+            .binary_search_by_key(&id, |&(bid, _)| bid)
+            .ok()
+            .map(|pos| id_to_idx[pos].1)
+    };
+    for (src, block) in function.blocks.iter().enumerate() {
+        for row in &block.instructions {
+            let Some(branch) = row.branch.as_deref() else {
+                continue;
+            };
+            let target = match branch {
+                FunctionFragmentBranchEvidence::Jump(jump) => jump.target_block,
+                FunctionFragmentBranchEvidence::Conditional(cond) => cond.when_taken_block,
+            };
+            if let Some(dst) = index_of(target)
+                && dst > 0
+                && dst <= src
+            {
+                headers[dst] = true;
+            }
+        }
+    }
+    headers
+}
+
 pub(crate) fn patch_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
     architecture: Architecture,
     controls: &crate::pgo_layout::ResolvedControls,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
+    let loop_headers = x86_64_loop_header_blocks(function, architecture);
     let mut block_offsets = Vec::with_capacity(function.blocks.len());
     // `widen_out_of_range_branches` populates `block_offsets` for the final
     // layout on its terminating `out_of_reach_short_rows` pass.
-    widen_out_of_range_branches(function, epilogues, controls, &mut block_offsets)?;
+    widen_out_of_range_branches(
+        function,
+        epilogues,
+        architecture,
+        controls,
+        &loop_headers,
+        &mut block_offsets,
+    )?;
     let function_bytes = &mut function.bytes;
     for block in &mut function.blocks {
         for row in &mut block.instructions {
@@ -49,14 +101,22 @@ pub(crate) fn patch_branches(
                 let FunctionFragmentBranchEvidence::Jump(jump) = branch.as_mut() else {
                     return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
                 };
-                if lookup_block_offset(&block_offsets, jump.target_block) != Some(row.offset) {
+                let target = lookup_block_offset(&block_offsets, jump.target_block).ok_or(
+                    FunctionFragmentFrameApplicationError::MissingTargetBlock(jump.target_block),
+                )?;
+                let valid_fallthrough = target == row.offset
+                    || (architecture == Architecture::X86_64
+                        && target > row.offset
+                        && target - row.offset < 16
+                        && target.is_multiple_of(16));
+                if !valid_fallthrough {
                     return Err(
                         FunctionFragmentFrameApplicationError::BranchFallthroughMismatch(
                             row.instruction,
                         ),
                     );
                 }
-                jump.target_offset = row.offset;
+                jump.target_offset = target;
                 jump.byte_displacement = 0;
                 continue;
             }
@@ -153,7 +213,12 @@ fn rewrite_branch_coordinates(
     let end = row_offset
         .checked_add(row_len)
         .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
-    if fallthrough != end {
+    let valid_fallthrough = fallthrough == end
+        || (architecture == Architecture::X86_64
+            && fallthrough > end
+            && fallthrough - end < 16
+            && fallthrough.is_multiple_of(16));
+    if !valid_fallthrough {
         return Err(FunctionFragmentFrameApplicationError::BranchFallthroughMismatch(instruction));
     }
     branch.when_taken_offset = taken;
@@ -181,16 +246,147 @@ fn checked_delta(
 fn widen_out_of_range_branches(
     function: &mut FunctionFragment,
     epilogues: &mut [FunctionAppliedFrameEpilogue],
+    architecture: Architecture,
     controls: &crate::pgo_layout::ResolvedControls,
+    loop_headers: &[bool],
     block_offsets: &mut Vec<(SelectedBlockId, u64)>,
 ) -> Result<(), FunctionFragmentFrameApplicationError> {
+    let align_loops = architecture == Architecture::X86_64 && loop_headers.iter().any(|&h| h);
     loop {
+        if align_loops {
+            rebuild_with_x86_64_loop_alignment(function, epilogues, loop_headers)?;
+        }
         let rows = out_of_reach_short_rows(function, controls, block_offsets)?;
         if rows.is_empty() {
             return Ok(());
         }
         widen(function, epilogues, &rows)?;
     }
+}
+
+fn rebuild_with_x86_64_loop_alignment(
+    function: &mut FunctionFragment,
+    epilogues: &mut [FunctionAppliedFrameEpilogue],
+    loop_headers: &[bool],
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    let old_bytes = std::mem::take(&mut function.bytes);
+    let prologue_len = function
+        .blocks
+        .first()
+        .map_or(old_bytes.len() as u64, |b| b.offset);
+    let prologue_end = usize::try_from(prologue_len)
+        .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+    let prologue = old_bytes
+        .get(..prologue_end)
+        .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+
+    let mut new_bytes = Vec::with_capacity(old_bytes.len() + loop_headers.len() * 16);
+    new_bytes.extend_from_slice(prologue);
+
+    let mut epilogue_cursor = 0usize;
+    for (block_index, block) in function.blocks.iter_mut().enumerate() {
+        if loop_headers.get(block_index).copied().unwrap_or(false) {
+            let pad = (16 - (new_bytes.len() % 16)) % 16;
+            if pad > 0 {
+                crate::text_placement::append_x86_64_nop_padding(&mut new_bytes, pad);
+            }
+        }
+        let block_start = new_bytes.len() as u64;
+        for row in &mut block.instructions {
+            if let Some(epilogue) = epilogues.get_mut(epilogue_cursor)
+                && epilogue.block == block.block
+                && epilogue.return_instruction == row.instruction
+            {
+                let ep_start = usize::try_from(epilogue.function_offset)
+                    .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                let ep_len = usize::try_from(epilogue.byte_count)
+                    .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                let ep_end = ep_start
+                    .checked_add(ep_len)
+                    .ok_or(FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+                let ep_bytes = old_bytes
+                    .get(ep_start..ep_end)
+                    .ok_or(FunctionFragmentFrameApplicationError::ArtifactMismatch)?;
+                epilogue.function_offset = new_bytes.len() as u64;
+                new_bytes.extend_from_slice(ep_bytes);
+                epilogue_cursor += 1;
+            }
+            let old_offset = row.offset;
+            let new_offset = new_bytes.len() as u64;
+            let delta = i128::from(new_offset) - i128::from(old_offset);
+            if delta != 0 {
+                shift_row_fixups_signed(row, delta)?;
+            }
+            row.offset = new_offset;
+            new_bytes.extend_from_slice(&row.bytes);
+        }
+        block.offset = block_start;
+        block.byte_count = new_bytes.len() as u64 - block_start;
+    }
+
+    if epilogue_cursor != epilogues.len() {
+        return Err(FunctionFragmentFrameApplicationError::ArtifactMismatch);
+    }
+
+    function.byte_count = new_bytes.len() as u64;
+    function.bytes = new_bytes;
+    Ok(())
+}
+
+fn shift_signed(
+    offset: &mut u64,
+    delta: i128,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    let shifted = i128::from(*offset) + delta;
+    *offset = u64::try_from(shifted)
+        .map_err(|_| FunctionFragmentFrameApplicationError::OffsetOverflow)?;
+    Ok(())
+}
+
+fn shift_row_fixups_signed(
+    row: &mut FunctionFragmentInstructionSpan,
+    delta: i128,
+) -> Result<(), FunctionFragmentFrameApplicationError> {
+    if let Some(fixup) = &mut row.internal_machine_fixup {
+        shift_signed(&mut fixup.opcode_function_offset, delta)?;
+        shift_signed(&mut fixup.patch_function_offset, delta)?;
+        shift_signed(&mut fixup.reference_function_offset, delta)?;
+    }
+    if let Some(fixup) = &mut row.normalized_foreign_call_fixup {
+        shift_signed(&mut fixup.opcode_function_offset, delta)?;
+        shift_signed(&mut fixup.patch_function_offset, delta)?;
+        shift_signed(&mut fixup.reference_function_offset, delta)?;
+        for callback in &mut fixup.callbacks {
+            shift_signed(&mut callback.code_function_offset, delta)?;
+            match &mut callback.encoding {
+                machine_code::FunctionFragmentCallbackMaterializationEncoding::X86_64Relative32 {
+                    patch_function_offset,
+                } => shift_signed(patch_function_offset, delta)?,
+                machine_code::FunctionFragmentCallbackMaterializationEncoding::Aarch64PageAddress {
+                    page_patch_function_offset,
+                    page_offset_patch_function_offset,
+                } => {
+                    shift_signed(page_patch_function_offset, delta)?;
+                    shift_signed(page_offset_patch_function_offset, delta)?;
+                }
+            }
+        }
+    }
+    if let Some(fixup) = &mut row.image_address_fixup {
+        match &mut fixup.fields {
+            machine_code::ImageAddressFields::X86_64Relative32 { patch_offset } => {
+                shift_signed(patch_offset, delta)?;
+            }
+            machine_code::ImageAddressFields::Aarch64PageAddress {
+                page_patch_offset,
+                page_offset_patch_offset,
+            } => {
+                shift_signed(page_patch_offset, delta)?;
+                shift_signed(page_offset_patch_offset, delta)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 struct BranchWidening<'forms> {

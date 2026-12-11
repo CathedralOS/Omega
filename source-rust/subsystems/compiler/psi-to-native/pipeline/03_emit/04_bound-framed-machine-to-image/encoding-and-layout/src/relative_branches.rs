@@ -22,7 +22,9 @@ pub(super) struct FrameBranchOrigin {
 }
 
 use published_object::placed_body::issuer::PLACER;
-pub use published_object::placed_body::{CheckedBranchSpan, CheckedFunctionBranches, RelativeBranchError};
+pub use published_object::placed_body::{
+    CheckedBranchSpan, CheckedFunctionBranches, RelativeBranchError,
+};
 
 /// Read each placed branch using the instruction form and target block that belong to it.
 pub(super) fn validate_published_relative_branches(
@@ -230,6 +232,13 @@ pub(super) fn validate_branch_row(
             .get(candidate.instruction)
             .map(|forms| &forms.baseline)
             .ok_or(RelativeBranchError::BranchBytes(candidate.instruction))?;
+        let target = block_offset(placed.target_block)
+            .ok_or(RelativeBranchError::MissingTargetBlock(placed.target_block))?;
+        let valid_fallthrough = target == candidate.offset
+            || (architecture == Architecture::X86_64
+                && target > candidate.offset
+                && target - candidate.offset < 16
+                && target.is_multiple_of(16));
         return if candidate.alternative == form.alternative
             && candidate.alternative.family == MachineAlternativeFamily::Jump
             && source.source_block == placed.source_block
@@ -237,8 +246,8 @@ pub(super) fn validate_branch_row(
             && source.target_block == placed.target_block
             && source.decoded_effects == placed.decoded_effects
             && form.footprint.encoded == placed.decoded_effects
-            && block_offset(placed.target_block) == Some(candidate.offset)
-            && placed.target_offset == candidate.offset
+            && valid_fallthrough
+            && placed.target_offset == target
             && placed.byte_displacement == 0
         {
             Ok(())
@@ -316,7 +325,12 @@ pub(super) fn validate_branch_row(
         .offset
         .checked_add(u64::try_from(bytes.len()).map_err(|_| RelativeBranchError::OffsetOverflow)?)
         .ok_or(RelativeBranchError::OffsetOverflow)?;
-    if fallthrough != end {
+    let valid_fallthrough = fallthrough == end
+        || (architecture == Architecture::X86_64
+            && fallthrough > end
+            && fallthrough - end < 16
+            && fallthrough.is_multiple_of(16));
+    if !valid_fallthrough {
         return Err(RelativeBranchError::BranchFallthroughMismatch(
             candidate.instruction,
         ));
