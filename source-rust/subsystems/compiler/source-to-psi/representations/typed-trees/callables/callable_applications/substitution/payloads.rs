@@ -11,15 +11,23 @@ impl CallableApplication {
         if !original.is_valid() {
             return Ok(original);
         }
-        let obligations = program
-            .type_reference_table
-            .type_alias_applications(original)
-            .cloned()
-            .collect::<Vec<_>>();
+        let obligations = {
+            let mut obligation_iter = program
+                .type_reference_table
+                .type_alias_applications(original);
+            match obligation_iter.next() {
+                None => None,
+                Some(first) => {
+                    let mut list = vec![first.clone()];
+                    list.extend(obligation_iter.cloned());
+                    Some(list)
+                }
+            }
+        };
         let applied = self.type_reference_with_owner(program, original)?;
-        if obligations.is_empty() {
+        let Some(obligations) = obligations else {
             return Ok(applied);
-        }
+        };
         let applied = program.type_reference_table.fresh_occurrence(applied);
         for obligation in obligations {
             let application = self.type_reference(program, obligation.application)?;
@@ -89,6 +97,27 @@ impl CallableApplication {
         program: &mut TypedTrees,
         original: types::TypeReferenceHandle,
     ) -> Result<types::TypeReferenceHandle, &'static str> {
+        if let types::TypeReferenceNode::Named { symbol, .. } =
+            program.type_reference_node(original)
+        {
+            let symbol = *symbol;
+            if let Some((_, argument)) = self
+                .static_arguments
+                .iter()
+                .rev()
+                .find(|(binder, _)| *binder == symbol)
+            {
+                return Self::selected_argument_reference(program, argument);
+            }
+            if let Some((_, argument)) = self
+                .types
+                .iter()
+                .rev()
+                .find(|(binder, _)| *binder == symbol)
+            {
+                return Ok(*argument);
+            }
+        }
         let mut applied_owner = program
             .type_reference_table
             .operand_lifetime_owner(original);
@@ -97,22 +126,6 @@ impl CallableApplication {
         let mut supplied_extent_argument = None;
         let node = match program.type_reference_node(original).clone() {
             types::TypeReferenceNode::Named { symbol, name } => {
-                if let Some((_, argument)) = self
-                    .static_arguments
-                    .iter()
-                    .rev()
-                    .find(|(binder, _)| *binder == symbol)
-                {
-                    return Self::selected_argument_reference(program, argument);
-                }
-                if let Some((_, argument)) = self
-                    .types
-                    .iter()
-                    .rev()
-                    .find(|(binder, _)| *binder == symbol)
-                {
-                    return Ok(*argument);
-                }
                 let count = if self.invocation_elision.is_some() {
                     program
                         .unique_data_definition_by_symbol(symbol)
@@ -411,11 +424,15 @@ impl CallableApplication {
             },
             types::TypeReferenceNode::Unit => types::TypeReferenceNode::Unit,
         };
-        let mut origins = program
-            .type_reference_table
-            .constant_origins(original)?
-            .to_vec();
-        origins.extend(supplied_origins);
+        let original_origins = program.type_reference_table.constant_origins(original)?;
+        let origins = if original_origins.is_empty() && supplied_origins.is_empty() {
+            Vec::new()
+        } else {
+            let mut origins = Vec::with_capacity(original_origins.len() + supplied_origins.len());
+            origins.extend_from_slice(original_origins);
+            origins.extend(supplied_origins);
+            origins
+        };
         let extent_argument = match (&node, supplied_extent_argument) {
             (types::TypeReferenceNode::FixedArray { .. }, Some(argument)) => Some(argument),
             (
@@ -445,12 +462,16 @@ impl CallableApplication {
         program
             .type_reference_table
             .set_operand_origin(applied, origin);
-        program
-            .type_reference_table
-            .attach_constant_origins(applied, origins)?;
-        program
-            .type_reference_table
-            .retain_operand_lifetime_owner(applied, applied_owner)?;
+        if !origins.is_empty() {
+            program
+                .type_reference_table
+                .attach_constant_origins(applied, origins)?;
+        }
+        if applied_owner.is_valid() {
+            program
+                .type_reference_table
+                .retain_operand_lifetime_owner(applied, applied_owner)?;
+        }
         program
             .type_reference_table
             .retain_operand_lifetimes(applied, applied_lifetimes)?;
@@ -532,8 +553,11 @@ impl CallableApplication {
                 }
             }
         }
-        let mut symbols = self.symbols.clone();
-        symbols.extend(self.declaration_symbols.rebinding().iter().copied());
+        let mut symbols = std::borrow::Cow::Borrowed(self.symbols.as_slice());
+        let decl_rebinding = self.declaration_symbols.rebinding();
+        if !decl_rebinding.is_empty() {
+            symbols.to_mut().extend(decl_rebinding.iter().copied());
+        }
         for handle in &rows {
             if let expression::ExpressionNode::Name(path) =
                 program.expression_table.expression(*handle)
@@ -543,12 +567,17 @@ impl CallableApplication {
                     && program.symbols.get(binder).kind == symbols::SymbolKind::ConformanceParameter
                     && !symbols.iter().any(|(source, _)| *source == binder)
                 {
-                    symbols.extend(self.namespace_symbols(program, binder, &rows)?);
+                    let extra = self.namespace_symbols(program, binder, &rows)?;
+                    if !extra.is_empty() {
+                        symbols.to_mut().extend(extra);
+                    }
                 }
             }
         }
         let call_targets = self.expression_call_targets(program, &rows)?;
-        program.expression_table.remap_symbols_in(copied, &symbols);
+        program
+            .expression_table
+            .remap_symbols_in(copied, symbols.as_ref());
         self.apply_expression_rows(program, &rows, call_targets)?;
         Ok(copied)
     }
@@ -632,8 +661,32 @@ impl CallableApplication {
                         expression::ExpressionNode::ZeroValue(updated);
                     false
                 }
-                expression::ExpressionNode::Name(_)
-                | expression::ExpressionNode::StructLiteral(_)
+                expression::ExpressionNode::Name(path) => {
+                    path.static_application.is_valid()
+                        || (!(path.head_symbol.is_valid()
+                            && program.symbols.get(path.head_symbol).kind
+                                == symbols::SymbolKind::ConformanceParameter)
+                            && (self
+                                .static_arguments
+                                .iter()
+                                .any(|(binder, _)| *binder == path.head_symbol)
+                                || self
+                                    .types
+                                    .iter()
+                                    .any(|(binder, _)| *binder == path.head_symbol)))
+                }
+                expression::ExpressionNode::StructLiteral(literal) if literal.package.is_none() => {
+                    let original = literal.application_type;
+                    let updated = self.type_reference(program, original)?;
+                    if updated != original
+                        && let expression::ExpressionNode::StructLiteral(literal) =
+                            program.expression_table.expression_mut(handle)
+                    {
+                        literal.application_type = updated;
+                    }
+                    false
+                }
+                expression::ExpressionNode::StructLiteral(_)
                 | expression::ExpressionNode::Cast(_)
                 | expression::ExpressionNode::Call(_)
                 | expression::ExpressionNode::MachineValue(_) => true,
@@ -1052,9 +1105,10 @@ impl CallableApplication {
         program: &mut TypedTrees,
         application: static_applications::StaticMachineApplicationHandle,
     ) -> Result<(), &'static str> {
-        if !program
-            .static_machine_application_lifetimes(application)
-            .is_empty()
+        if !self.lifetimes.is_empty()
+            && !program
+                .static_machine_application_lifetimes(application)
+                .is_empty()
         {
             let lifetimes = program
                 .static_machine_application_lifetimes(application)

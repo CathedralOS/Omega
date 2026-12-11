@@ -1,0 +1,80 @@
+use callable_substitution_payloads.omg as payloads;
+
+public trait CallableSubstitutionPayloadsTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine require_true(
+    condition: bool
+)
+    crashes? Trap
+    reaches none
+{
+    match condition {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine test_reverse_binding_and_named_substitution()
+    satisfies CallableSubstitutionPayloadsTests::run
+    crashes? Trap
+    terminates?
+{
+    // Shadowing: last binding wins in reverse lookup.
+    let s_binders: [u64; 2] = [10u64, 10u64];
+    let s_vals: [u64; 2] = [100u64, 200u64];
+    let t_binders: [u64; 2] = [10u64, 20u64];
+    let t_vals: [u64; 2] = [300u64, 400u64];
+
+    let hit_static: |payloads|::NamedSubResult = |payloads|::select_named_substitution(10u64, @s_binders[..], @s_vals[..], @t_binders[..], @t_vals[..]);
+    require_true(hit_static.kind == |payloads|::SUB_STATIC && hit_static.value == 200u64);
+
+    let hit_type: |payloads|::NamedSubResult = |payloads|::select_named_substitution(20u64, @s_binders[..], @s_vals[..], @t_binders[..], @t_vals[..]);
+    require_true(hit_type.kind == |payloads|::SUB_TYPE && hit_type.value == 400u64);
+
+    let hit_none: |payloads|::NamedSubResult = |payloads|::select_named_substitution(99u64, @s_binders[..], @s_vals[..], @t_binders[..], @t_vals[..]);
+    require_true(hit_none.kind == |payloads|::SUB_NONE);
+
+    // Owner lifetime masking rule.
+    require_true(|payloads|::should_mask_lifetimes_for_owner(true, false, 1u64, 2u64));
+    require_true(!|payloads|::should_mask_lifetimes_for_owner(true, false, 2u64, 2u64));
+    require_true(!|payloads|::should_mask_lifetimes_for_owner(true, true, 1u64, 2u64));
+    require_true(!|payloads|::should_mask_lifetimes_for_owner(false, false, 1u64, 2u64));
+}
+
+machine test_name_gating_lifetimes_and_extent_resolution()
+    satisfies CallableSubstitutionPayloadsTests::run
+    crashes? Trap
+    terminates?
+{
+    let s_binders: [u64; 1] = [11u64];
+    let t_binders: [u64; 2] = [22u64, 33u64];
+
+    // Ordinary local/function name skips cloning/apply completely.
+    require_true(!|payloads|::name_expression_needs_apply(false, 99u64, false, @s_binders[..], @t_binders[..]));
+    // Conformance param without static_application also skips cloning.
+    require_true(!|payloads|::name_expression_needs_apply(false, 11u64, true, @s_binders[..], @t_binders[..]));
+    // Bound static/type param or static_application requires apply.
+    require_true(|payloads|::name_expression_needs_apply(false, 11u64, false, @s_binders[..], @t_binders[..]));
+    require_true(|payloads|::name_expression_needs_apply(false, 33u64, false, @s_binders[..], @t_binders[..]));
+    require_true(|payloads|::name_expression_needs_apply(true, 99u64, true, @s_binders[..], @t_binders[..]));
+
+    require_true(!|payloads|::needs_lifetime_binding_rewrite(2u64, 0u64));
+    require_true(!|payloads|::needs_lifetime_binding_rewrite(0u64, 2u64));
+    require_true(|payloads|::needs_lifetime_binding_rewrite(2u64, 1u64));
+
+    let e_non: |payloads|::ExtentResolution = |payloads|::resolve_extent_argument_slot(false, true, 5u64, true, 6u64, true, 7u64);
+    require_true(!e_non.has_extent);
+    let e_sup: |payloads|::ExtentResolution = |payloads|::resolve_extent_argument_slot(true, true, 5u64, true, 6u64, true, 7u64);
+    require_true(e_sup.has_extent && !e_sup.needs_apply && e_sup.argument == 5u64);
+    let e_expr: |payloads|::ExtentResolution = |payloads|::resolve_extent_argument_slot(true, false, 0u64, true, 6u64, true, 7u64);
+    require_true(e_expr.has_extent && !e_expr.needs_apply && e_expr.argument == 6u64);
+    let e_orig: |payloads|::ExtentResolution = |payloads|::resolve_extent_argument_slot(true, false, 0u64, false, 0u64, true, 7u64);
+    require_true(e_orig.has_extent && e_orig.needs_apply && e_orig.argument == 7u64);
+}

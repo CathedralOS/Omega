@@ -1,0 +1,8 @@
+use callable_substitution_payloads_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "typed_trees_callable_substitution_payloads" };
+    _ = builder.tests.group::<|tests|::CallableSubstitutionPayloadsTests::run>();
+}
