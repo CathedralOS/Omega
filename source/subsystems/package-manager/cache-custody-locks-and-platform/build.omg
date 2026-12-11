@@ -1,0 +1,8 @@
+use cache_custody_locks_and_platform_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "package_manager_cache_custody_locks_and_platform" };
+    _ = builder.tests.group::<|tests|::CacheCustodyLocksAndPlatformTests::run>();
+}

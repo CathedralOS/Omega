@@ -64,6 +64,12 @@ pub fn open_file_extended_acl_has_allow_entry(file: &File) -> io::Result<bool> {
     platform::open_file_extended_acl_has_allow_entry(file)
 }
 
+pub fn open_directory_extended_acl_has_allow_entry(
+    directory: &capability::fs::Dir,
+) -> io::Result<bool> {
+    platform::open_directory_extended_acl_has_allow_entry(directory)
+}
+
 pub fn filesystem_object_identity(path: &Path) -> io::Result<(u64, u64)> {
     link_custody::filesystem_object_identity(path)
 }
@@ -149,10 +155,20 @@ mod platform {
     }
 
     pub(super) fn open_file_extended_acl_has_allow_entry(file: &File) -> io::Result<bool> {
-        // SAFETY: `file` keeps its live descriptor open for this call. A
+        open_fd_extended_acl_has_allow_entry(file.as_raw_fd())
+    }
+
+    pub(super) fn open_directory_extended_acl_has_allow_entry(
+        directory: &super::capability::fs::Dir,
+    ) -> io::Result<bool> {
+        open_fd_extended_acl_has_allow_entry(directory.as_raw_fd())
+    }
+
+    fn open_fd_extended_acl_has_allow_entry(fd: c_int) -> io::Result<bool> {
+        // SAFETY: the caller holds a live open descriptor for this call. A
         // non-null returned allocation is immediately placed under one
         // `acl_free` guard.
-        let acl = unsafe { acl_get_fd_np(file.as_raw_fd(), ACL_TYPE_EXTENDED) };
+        let acl = unsafe { acl_get_fd_np(fd, ACL_TYPE_EXTENDED) };
         if acl.is_null() {
             let error = io::Error::last_os_error();
             if error.kind() == io::ErrorKind::NotFound {
@@ -216,6 +232,15 @@ mod platform {
     }
 
     pub(super) fn open_file_extended_acl_has_allow_entry(_file: &File) -> io::Result<bool> {
+        Err(io::Error::new(
+            io::ErrorKind::Unsupported,
+            "native extended ACL inspection is not implemented on this platform",
+        ))
+    }
+
+    pub(super) fn open_directory_extended_acl_has_allow_entry(
+        _directory: &super::capability::fs::Dir,
+    ) -> io::Result<bool> {
         Err(io::Error::new(
             io::ErrorKind::Unsupported,
             "native extended ACL inspection is not implemented on this platform",

@@ -1,0 +1,157 @@
+use cache_custody_locks_and_platform.omg as ccp;
+
+public trait CacheCustodyLocksAndPlatformTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_eq_u64(
+    actual: u64,
+    expected: u64
+)
+    crashes? Trap
+    terminates?
+{
+    transition (actual == expected) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+machine assert_true(
+    cond: bool
+)
+    crashes? Trap
+    terminates?
+{
+    transition (cond) {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+public machine test_identity_and_owner_mode_checks()
+    satisfies CacheCustodyLocksAndPlatformTests::run
+    crashes? Trap
+    terminates?
+{
+    let a: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
+    let b: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: true };
+    let c: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 99u64, valid: true };
+    let inv: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 1u64, inode: 42u64, valid: false };
+
+    assert_true(|ccp|::same_file_identity(a, b));
+    assert_true(!|ccp|::same_file_identity(a, c));
+    assert_true(!|ccp|::same_file_identity(a, inv));
+
+    // Owner check outranks group/other write mode bits
+    assert_eq_u64(|ccp|::verify_owner_and_mode(true, 1000u64, 501u64, 511u64, false), |ccp|::OWNER_MODE_ERR_WRONG_OWNER);
+    // Group or other writable non-symlink rejected (0o720 = 464, 0o702 = 450)
+    assert_eq_u64(|ccp|::verify_owner_and_mode(true, 501u64, 501u64, 464u64, false), |ccp|::OWNER_MODE_ERR_WRITABLE);
+    assert_eq_u64(|ccp|::verify_owner_and_mode(true, 501u64, 501u64, 450u64, false), |ccp|::OWNER_MODE_ERR_WRITABLE);
+    // Symlink exempt from mode 0o022 check
+    assert_eq_u64(|ccp|::verify_owner_and_mode(true, 501u64, 501u64, 511u64, true), |ccp|::OWNER_MODE_OK);
+    // Private directory 0o700 (448) and file 0o600 (384) accepted
+    assert_eq_u64(|ccp|::verify_owner_and_mode(true, 501u64, 501u64, 448u64, false), |ccp|::OWNER_MODE_OK);
+    assert_eq_u64(|ccp|::verify_owner_and_mode(true, 501u64, 501u64, 384u64, false), |ccp|::OWNER_MODE_OK);
+    // Non-Unix passes owner/mode check
+    assert_eq_u64(|ccp|::verify_owner_and_mode(false, 999u64, 501u64, 511u64, false), |ccp|::OWNER_MODE_OK);
+}
+
+public machine test_extended_acl_and_lock_identity_verification()
+    satisfies CacheCustodyLocksAndPlatformTests::run
+    crashes? Trap
+    terminates?
+{
+    let deny_only: [u64; 8] = [
+        |ccp|::ACL_TAG_DENY,
+        |ccp|::ACL_TAG_DENY,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let with_allow: [u64; 8] = [
+        |ccp|::ACL_TAG_DENY,
+        |ccp|::ACL_TAG_ALLOW,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let with_unknown: [u64; 8] = [|ccp|::ACL_TAG_DENY, 99u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+
+    assert_eq_u64(|ccp|::verify_extended_acl_tags(@with_allow, 2u64, false), |ccp|::ACL_OK);
+    assert_eq_u64(|ccp|::verify_extended_acl_tags(@deny_only, 2u64, true), |ccp|::ACL_OK);
+    assert_eq_u64(|ccp|::verify_extended_acl_tags(@with_allow, 2u64, true), |ccp|::ACL_ERR_ALLOW_ENTRY);
+    assert_eq_u64(|ccp|::verify_extended_acl_tags(@with_unknown, 2u64, true), |ccp|::ACL_ERR_UNKNOWN_TAG);
+
+    let id1: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 7u64, inode: 100u64, valid: true };
+    let id2: |ccp|::FileIdentity = |ccp|::FileIdentity { volume: 7u64, inode: 101u64, valid: true };
+
+    assert_eq_u64(|ccp|::verify_lock_open_and_identity(true, false, true, id1, id1, true, true, true), |ccp|::LOCK_VERIFY_OK);
+    assert_eq_u64(|ccp|::verify_lock_open_and_identity(true, true, true, id1, id1, true, true, true), |ccp|::LOCK_VERIFY_ERR_NOT_REGULAR);
+    assert_eq_u64(|ccp|::verify_lock_open_and_identity(true, false, true, id1, id2, true, true, true), |ccp|::LOCK_VERIFY_ERR_IDENTITY_MISMATCH);
+    assert_eq_u64(|ccp|::verify_lock_open_and_identity(true, false, true, id1, id1, false, true, true), |ccp|::LOCK_VERIFY_ERR_OWNER_MODE);
+    assert_eq_u64(|ccp|::verify_lock_open_and_identity(true, false, true, id1, id1, true, false, true), |ccp|::LOCK_VERIFY_ERR_ACL);
+    assert_eq_u64(|ccp|::verify_lock_open_and_identity(true, false, true, id1, id1, true, true, false), |ccp|::LOCK_VERIFY_ERR_PARENT_DRIFT);
+}
+
+public machine test_lock_wait_polling_and_timeout_unlock()
+    satisfies CacheCustodyLocksAndPlatformTests::run
+    crashes? Trap
+    terminates?
+{
+    let immediate: [u64; 8] = [|ccp|::TRY_LOCK_OK, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    let ok0: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@immediate, 1u64, 1u64, 100u64, 10u64);
+    assert_eq_u64(ok0.status, |ccp|::LOCK_WAIT_ACQUIRED);
+    assert_eq_u64(ok0.attempts, 1u64);
+    assert_eq_u64(ok0.total_sleep_ms, 0u64);
+    assert_true(!ok0.unlocked_after_timeout);
+
+    let contended: [u64; 8] = [
+        |ccp|::TRY_LOCK_WOULD_BLOCK,
+        |ccp|::TRY_LOCK_WOULD_BLOCK,
+        |ccp|::TRY_LOCK_OK,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let ok2: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@contended, 3u64, 2u64, 50u64, 10u64);
+    assert_eq_u64(ok2.status, |ccp|::LOCK_WAIT_ACQUIRED);
+    assert_eq_u64(ok2.attempts, 3u64);
+    assert_eq_u64(ok2.total_sleep_ms, 20u64);
+
+    // Acquired after timeout elapsed -> unlocks and reports timeout
+    let late_acquire: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@contended, 3u64, 5u64, 25u64, 10u64);
+    assert_eq_u64(late_acquire.status, |ccp|::LOCK_WAIT_TIMED_OUT);
+    assert_true(late_acquire.unlocked_after_timeout);
+
+    // IO error aborts immediately
+    let io_err: [u64; 8] = [
+        |ccp|::TRY_LOCK_WOULD_BLOCK,
+        |ccp|::TRY_LOCK_IO_ERROR,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64,
+        0u64
+    ];
+    let err_out: |ccp|::LockWaitOutcome = |ccp|::plan_lock_wait_within_timeout(@io_err, 2u64, 0u64, 100u64, 10u64);
+    assert_eq_u64(err_out.status, |ccp|::LOCK_WAIT_IO_ERROR);
+    assert_eq_u64(err_out.attempts, 2u64);
+}
