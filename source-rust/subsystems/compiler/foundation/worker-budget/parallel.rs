@@ -195,45 +195,49 @@ pub trait ParallelIterator: Sized {
         }
     }
 
-    fn try_for_each<E, F>(self, f: F) -> Result<(), E>
+    fn try_for_each<E, F>(self, operation: F) -> Result<(), E>
     where
         E: Send,
         F: Fn(Self::Item) -> Result<(), E> + Sync,
     {
         let items = self.collect_vec();
-        let len = items.len();
-        let slots = SlotVec::from_vec(items);
+        let collected_item_count = items.len();
+        let item_slots = SlotVec::from_vec(items);
         let cancelled = AtomicBool::new(false);
-        let errors: SlotVec<Option<E>> = SlotVec::empty(len);
-        execute_indexed(len, 1, |next_item_index, item_count, step| {
-            loop {
-                if cancelled.load(Ordering::Relaxed) {
-                    return;
-                }
-                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
-                if first_item_index >= item_count {
-                    return;
-                }
-                let end_item_index = (first_item_index + step).min(item_count);
-                for item_index in first_item_index..end_item_index {
+        let error_slots: SlotVec<Option<E>> = SlotVec::empty(collected_item_count);
+        execute_indexed(
+            collected_item_count,
+            1,
+            |next_item_index, item_count, chunk_size| {
+                loop {
                     if cancelled.load(Ordering::Relaxed) {
                         return;
                     }
-                    // SAFETY: `item_index` is uniquely claimed by this worker.
-                    let item = unsafe { slots.take(item_index) };
-                    match f(item) {
-                        Ok(()) => unsafe { errors.write(item_index, None) },
-                        Err(item_error) => {
-                            cancelled.store(true, Ordering::Relaxed);
-                            unsafe { errors.write(item_index, Some(item_error)) };
+                    let first_item_index = next_item_index.fetch_add(chunk_size, Ordering::Relaxed);
+                    if first_item_index >= item_count {
+                        return;
+                    }
+                    let end_item_index = (first_item_index + chunk_size).min(item_count);
+                    for item_index in first_item_index..end_item_index {
+                        if cancelled.load(Ordering::Relaxed) {
                             return;
+                        }
+                        // SAFETY: `item_index` is uniquely claimed by this worker.
+                        let item = unsafe { item_slots.take(item_index) };
+                        match operation(item) {
+                            Ok(()) => unsafe { error_slots.write(item_index, None) },
+                            Err(item_error) => {
+                                cancelled.store(true, Ordering::Relaxed);
+                                unsafe { error_slots.write(item_index, Some(item_error)) };
+                                return;
+                            }
                         }
                     }
                 }
-            }
-        });
-        for cell in errors.slots {
-            if let Some(Some(item_error)) = cell.into_inner() {
+            },
+        );
+        for error_slot in error_slots.slots {
+            if let Some(Some(item_error)) = error_slot.into_inner() {
                 return Err(item_error);
             }
         }
@@ -287,50 +291,54 @@ pub trait ParallelIterator: Sized {
         self.collect_vec().into_iter().min_by_key(key)
     }
 
-    fn find_map_first<R, F>(self, op: F) -> Option<R>
+    fn find_map_first<R, F>(self, find_match: F) -> Option<R>
     where
         R: Send,
         F: Fn(Self::Item) -> Option<R> + Sync,
     {
         let items = self.collect_vec();
-        let len = items.len();
-        if len == 0 {
+        let collected_item_count = items.len();
+        if collected_item_count == 0 {
             return None;
         }
-        let slots = SlotVec::from_vec(items);
-        let match_slots: SlotVec<Option<R>> = SlotVec::empty(len);
+        let item_slots = SlotVec::from_vec(items);
+        let match_slots: SlotVec<Option<R>> = SlotVec::empty(collected_item_count);
         let earliest_match_index = std::sync::atomic::AtomicUsize::new(usize::MAX);
-        execute_indexed(len, 1, |next_item_index, item_count, step| {
-            loop {
-                let first_item_index = next_item_index.fetch_add(step, Ordering::Relaxed);
-                if first_item_index >= item_count
-                    || first_item_index >= earliest_match_index.load(Ordering::Relaxed)
-                {
-                    return;
-                }
-                let end_item_index = (first_item_index + step).min(item_count);
-                for item_index in first_item_index..end_item_index {
-                    if item_index >= earliest_match_index.load(Ordering::Relaxed) {
+        execute_indexed(
+            collected_item_count,
+            1,
+            |next_item_index, item_count, chunk_size| {
+                loop {
+                    let first_item_index = next_item_index.fetch_add(chunk_size, Ordering::Relaxed);
+                    if first_item_index >= item_count
+                        || first_item_index >= earliest_match_index.load(Ordering::Relaxed)
+                    {
                         return;
                     }
-                    // SAFETY: `item_index` is uniquely claimed.
-                    let item = unsafe { slots.take(item_index) };
-                    if let Some(found) = op(item) {
-                        earliest_match_index.fetch_min(item_index, Ordering::Relaxed);
+                    let end_item_index = (first_item_index + chunk_size).min(item_count);
+                    for item_index in first_item_index..end_item_index {
+                        if item_index >= earliest_match_index.load(Ordering::Relaxed) {
+                            return;
+                        }
                         // SAFETY: `item_index` is uniquely claimed.
-                        unsafe { match_slots.write(item_index, Some(found)) };
-                        return;
+                        let item = unsafe { item_slots.take(item_index) };
+                        if let Some(found) = find_match(item) {
+                            earliest_match_index.fetch_min(item_index, Ordering::Relaxed);
+                            // SAFETY: `item_index` is uniquely claimed.
+                            unsafe { match_slots.write(item_index, Some(found)) };
+                            return;
+                        }
                     }
                 }
-            }
-        });
+            },
+        );
         let matched_item_index = earliest_match_index.load(Ordering::Relaxed);
-        if matched_item_index < len {
+        if matched_item_index < collected_item_count {
             match_slots
                 .slots
                 .into_iter()
                 .nth(matched_item_index)
-                .and_then(|c| c.into_inner().flatten())
+                .and_then(|match_slot| match_slot.into_inner().flatten())
         } else {
             None
         }

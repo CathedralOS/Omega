@@ -118,25 +118,33 @@ impl PoolState {
     }
 
     fn push_one(&self, task: Task) {
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.queue.push_back(task);
-        self.queued.store(guard.queue.len(), Ordering::Release);
-        drop(guard);
+        let mut queue_guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned_queue| poisoned_queue.into_inner());
+        queue_guard.queue.push_back(task);
+        self.queued
+            .store(queue_guard.queue.len(), Ordering::Release);
+        drop(queue_guard);
         self.cv.notify_one();
     }
 
-    pub(crate) fn push_many(&self, count: usize, mut make_task: impl FnMut() -> Task) {
-        if count == 0 {
+    pub(crate) fn push_many(&self, task_count: usize, mut make_task: impl FnMut() -> Task) {
+        if task_count == 0 {
             return;
         }
-        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
-        guard.queue.reserve(count);
-        for _ in 0..count {
-            guard.queue.push_back(make_task());
+        let mut queue_guard = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned_queue| poisoned_queue.into_inner());
+        queue_guard.queue.reserve(task_count);
+        for _ in 0..task_count {
+            queue_guard.queue.push_back(make_task());
         }
-        self.queued.store(guard.queue.len(), Ordering::Release);
-        drop(guard);
-        if count == 1 {
+        self.queued
+            .store(queue_guard.queue.len(), Ordering::Release);
+        drop(queue_guard);
+        if task_count == 1 {
             self.cv.notify_one();
         } else {
             self.cv.notify_all();
