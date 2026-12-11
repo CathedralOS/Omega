@@ -364,11 +364,9 @@ impl TerminalExecution<'_> {
             .frame_array(depth, place)
             .ok_or_else(|| malformed().in_reference_formation("frame byte array home"))?;
         let types = self.structural_types();
-        let (scalar, count) =
-            terminal_semantics::scalar_array_leaf_shape(types.values(), structural_type)
-                .ok_or_else(|| {
-                    malformed().in_reference_formation("frame byte array scalar shape")
-                })?;
+        let (scalar, count) = types
+            .scalar_array_leaf_shape(structural_type)
+            .ok_or_else(|| malformed().in_reference_formation("frame byte array scalar shape"))?;
         if array.structural_type != structural_type
             || u64::try_from(array.len()).ok() != Some(count)
             || !matches!(scalar, semantic_vocabulary::ScalarType::Integer(integer) if integer.bits() == Some(8) && !integer.is_address() && integer.sign() == IntegerSign::Unsigned)
@@ -382,11 +380,7 @@ impl TerminalExecution<'_> {
                 .map_err(|error| error.in_reference_formation("frame byte array projection"))?;
             let child_count = match types.declaration(&element)?.shape {
                 terminal_psi::StructuralTypeShape::PrimitiveScalar(_) => 1,
-                _ => {
-                    terminal_semantics::scalar_array_leaf_shape(types.values(), element)
-                        .ok_or(malformed())?
-                        .1
-                }
+                _ => types.scalar_array_leaf_shape(element).ok_or(malformed())?.1,
             };
             offset = offset
                 .checked_add(

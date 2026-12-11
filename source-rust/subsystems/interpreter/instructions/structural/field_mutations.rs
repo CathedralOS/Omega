@@ -645,7 +645,10 @@ impl TerminalExecution<'_> {
         if window.aggregate_view
             && (disposition != terminal_psi::StructuralStoreDisposition::ReplaceDiscardable
                 || !copies_storage
-                || scalar_array_leaf_shape(self.structural_types().values(), field_type).is_none())
+                || self
+                    .structural_types()
+                    .scalar_array_leaf_shape(field_type)
+                    .is_none())
         {
             return Err(TerminalInterpretError::UnsupportedSemanticVariant(
                 "non-copy replacement of an aggregate storage interpretation",
@@ -852,7 +855,9 @@ impl TerminalExecution<'_> {
         if let Some(writes) = writes {
             writes.commit(self)?;
         } else if window.aggregate_view {
-            if !scalar_array_leaf_shape(self.structural_types().values(), field_type)
+            if !self
+                .structural_types()
+                .scalar_array_leaf_shape(field_type)
                 .is_some_and(|(_, count)| count == 0)
             {
                 return Err(malformed());
