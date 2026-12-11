@@ -47,7 +47,7 @@ public machine resolve_package_owner_member(
 ) -> OwnerRemapResult {
     transition (owner_count == 0u64) {
         true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-        false -> walk_owner_ancestors(owners, identity, path_depth, public_type, public_field, 4u64)
+        false -> walk_owner_ancestors(owners, identity, path_depth, public_type, public_field)
     }
 }
 
@@ -89,18 +89,17 @@ machine walk_owner_ancestors(
     identity: u64,
     depth: u64,
     public_type: u64,
-    public_field: u64,
-    fuel: u64
+    public_field: u64
 ) -> OwnerRemapResult
-    terminates by fuel
+    terminates by depth
 {
     let hit: OwnerRemapResult = find_owner_at_depth(owners, 0u64, identity, depth, public_type, public_field);
     transition (hit.status != OBS_OUT_OF_BOUNDS) {
         true -> hit,
         false -> {
-            transition (depth == 0u64 || fuel == 0u64) {
+            transition (depth == 0u64) {
                 true -> OwnerRemapResult { status: OBS_OK, field_id: public_field },
-                false -> walk_owner_ancestors(owners, identity, depth - 1u64, public_type, public_field, fuel - 1u64)
+                false -> walk_owner_ancestors(owners, identity, depth - 1u64, public_type, public_field)
             }
         }
     }

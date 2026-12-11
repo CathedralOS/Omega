@@ -73,21 +73,27 @@ public machine classify_leaf_copy_carrier(
 machine lower_bound_identity(
     rows: [ReferentRow; 8],
     lo: u64,
-    hi: u64,
-    identity: u64,
-    fuel: u64
+    span: u64,
+    identity: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= MAX_REFERENTS
-    terminates by fuel
+    requires lo <= MAX_REFERENTS
+    requires span <= MAX_REFERENTS
+    terminates by span
 {
-    transition (lo >= hi || fuel == 0u64) {
+    transition (span == 0u64) {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition (rows[mid].opaque_identity < identity) {
-                true -> lower_bound_identity(rows, mid + 1u64, hi, identity, fuel - 1u64),
-                false -> lower_bound_identity(rows, lo, mid, identity, fuel - 1u64)
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            transition (half <= span_minus_one && mid < MAX_REFERENTS) {
+                true -> {
+                    transition (rows[mid].opaque_identity < identity) {
+                        true -> lower_bound_identity(rows, mid + 1u64, span_minus_one - half, identity),
+                        false -> lower_bound_identity(rows, lo, half, identity)
+                    }
+                },
+                false -> lo
             }
         }
     }
@@ -117,7 +123,7 @@ public machine verify_copied_referents_shared(
     require_exact_referent: bool
 ) -> LeafCopyCheckResult {
     let clamped: u64 = min_u64(table.len, MAX_REFERENTS);
-    let raw_start: u64 = lower_bound_identity(table.rows, 0u64, clamped, identity, MAX_REFERENTS);
+    let raw_start: u64 = lower_bound_identity(table.rows, 0u64, clamped, identity);
     let start: u64 = min_u64(raw_start, MAX_REFERENTS);
     scan_referents_loop(table.rows, start, clamped, identity, filter_by_segment, root_segment, require_exact_referent, false, 0u64)
 }

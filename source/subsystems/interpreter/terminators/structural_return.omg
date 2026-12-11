@@ -31,21 +31,27 @@ machine min_u64(
 machine lower_bound_place(
     rows: [ReturnFrontierRow; 8],
     lo: u64,
-    hi: u64,
-    place_id: u64,
-    fuel: u64
+    span: u64,
+    place_id: u64
 ) -> u64
-    requires lo <= hi
-    requires hi <= MAX_RET_FRONTIER
-    terminates by fuel
+    requires lo <= MAX_RET_FRONTIER
+    requires span <= MAX_RET_FRONTIER
+    terminates by span
 {
-    transition (lo >= hi || fuel == 0u64) {
+    transition (span == 0u64) {
         true -> lo,
         false -> {
-            let mid: u64 = lo + (hi - lo) / 2u64;
-            transition (rows[mid].place_id < place_id) {
-                true -> lower_bound_place(rows, mid + 1u64, hi, place_id, fuel - 1u64),
-                false -> lower_bound_place(rows, lo, mid, place_id, fuel - 1u64)
+            let span_minus_one: u64 = span - 1u64;
+            let half: u64 = span / 2u64;
+            let mid: u64 = lo + half;
+            transition (half <= span_minus_one && mid < MAX_RET_FRONTIER) {
+                true -> {
+                    transition (rows[mid].place_id < place_id) {
+                        true -> lower_bound_place(rows, mid + 1u64, span_minus_one - half, place_id),
+                        false -> lower_bound_place(rows, lo, half, place_id)
+                    }
+                },
+                false -> lo
             }
         }
     }
@@ -59,7 +65,7 @@ public machine destination_frontier_is_vacant(
     place_id: u64
 ) -> bool {
     let clamped: u64 = min_u64(len, MAX_RET_FRONTIER);
-    let raw_start: u64 = lower_bound_place(rows, 0u64, clamped, place_id, MAX_RET_FRONTIER);
+    let raw_start: u64 = lower_bound_place(rows, 0u64, clamped, place_id);
     let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
     transition (start >= clamped || start >= MAX_RET_FRONTIER) {
         true -> true,
@@ -81,7 +87,7 @@ public machine frontier_matches_expected_for_place(
 ) -> FrontierMatchResult {
     let clamped_live: u64 = min_u64(live_len, MAX_RET_FRONTIER);
     let clamped_exp: u64 = min_u64(expected_len, MAX_RET_FRONTIER);
-    let raw_start: u64 = lower_bound_place(live, 0u64, clamped_live, source_place, MAX_RET_FRONTIER);
+    let raw_start: u64 = lower_bound_place(live, 0u64, clamped_live, source_place);
     let start: u64 = min_u64(raw_start, MAX_RET_FRONTIER);
     compare_place_slice(live, start, clamped_live, source_place, expected, 0u64, clamped_exp, 0u64)
 }
