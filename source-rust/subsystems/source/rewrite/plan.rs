@@ -1,0 +1,617 @@
+//! Token-exact, comment-preserving source span planner for `omega source rewrite`.
+
+use super::rules::RewriteRule;
+use source_syntax::Span;
+use source_syntax::tokens::{KeywordKind, PunctuationKind, TokenKind};
+
+/// Exact authored construct targeted for removal by a semantic rewrite rule.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RewriteTarget {
+    /// Remove redundant `suspends`/`suspends?` and/or `blocks`/`blocks?` prefix
+    /// acknowledgements immediately before the call expression at `call_span`.
+    CallMarker {
+        call_span: Span,
+        strip_suspend: bool,
+        strip_block: bool,
+    },
+    /// Remove `terminates?` from the machine header starting at `machine_span`.
+    MachineTerminatesOptOut { machine_span: Span },
+    /// Remove `suspends?` anchored at `keyword_span`.
+    MachineSuspendsOptOut { keyword_span: Span },
+    /// Remove `blocks?` anchored at `keyword_span`.
+    MachineBlocksOptOut { keyword_span: Span },
+    /// Remove `crashes? <Cause> [route guard...]` anchored at `keyword_span`.
+    MachineCrashesOptOut { keyword_span: Span },
+    /// Remove `invokes <handler>` anchored at `clause_span` (may cover either
+    /// `invokes` or the handler target immediately following `invokes`).
+    MachineInvokesClause { clause_span: Span },
+}
+
+/// One semantic finding to convert into a concrete source span edit.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RewriteCandidate {
+    pub rule: RewriteRule,
+    pub target: RewriteTarget,
+    pub description: String,
+}
+
+/// One concrete, validated byte-span edit in a source file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedEdit {
+    pub span: Span,
+    pub replacement: String,
+    pub rule: RewriteRule,
+    pub description: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+#[derive(Clone, Copy)]
+struct CodeTok<'a> {
+    kind: TokenKind,
+    text: &'a str,
+    span: Span,
+}
+
+/// Plan exact, non-overlapping byte-span edits for one source file.
+///
+/// Preserves all comments and untouched text. Rejects ambiguous, missing, or
+/// conflicting edits rather than guessing.
+pub fn plan_file_edits(
+    source: &str,
+    candidates: &[RewriteCandidate],
+) -> Result<Vec<PlannedEdit>, String> {
+    if candidates.is_empty() {
+        return Ok(Vec::new());
+    }
+    let parsed = source_syntax::parse_text(source)
+        .map_err(|error| format!("cannot re-parse source for rewrite planning: {error:?}"))?;
+
+    let code_tokens: Vec<CodeTok<'_>> = parsed
+        .tokens
+        .iter()
+        .filter(|tok| !matches!(tok.kind, TokenKind::Whitespace | TokenKind::Comment(_)))
+        .map(|tok| CodeTok {
+            kind: tok.kind,
+            text: &source[tok.span.start..tok.span.end],
+            span: tok.span,
+        })
+        .collect();
+
+    let mut edits = Vec::new();
+    for candidate in candidates {
+        match &candidate.target {
+            RewriteTarget::CallMarker {
+                call_span,
+                strip_suspend,
+                strip_block,
+            } => {
+                let spans = resolve_call_marker_spans(
+                    source,
+                    &code_tokens,
+                    *call_span,
+                    *strip_suspend,
+                    *strip_block,
+                )?;
+                for del_span in spans {
+                    let (line, column) = line_col(source, del_span.start);
+                    edits.push(PlannedEdit {
+                        span: del_span,
+                        replacement: String::new(),
+                        rule: candidate.rule,
+                        description: candidate.description.clone(),
+                        line,
+                        column,
+                    });
+                }
+            }
+            RewriteTarget::MachineTerminatesOptOut { machine_span } => {
+                let raw_span = resolve_terminates_opt_out(&code_tokens, *machine_span)?;
+                let del_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) = line_col(source, raw_span.start);
+                edits.push(PlannedEdit {
+                    span: del_span,
+                    replacement: String::new(),
+                    rule: candidate.rule,
+                    description: candidate.description.clone(),
+                    line,
+                    column,
+                });
+            }
+            RewriteTarget::MachineSuspendsOptOut { keyword_span } => {
+                let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "suspends")?;
+                let del_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) = line_col(source, raw_span.start);
+                edits.push(PlannedEdit {
+                    span: del_span,
+                    replacement: String::new(),
+                    rule: candidate.rule,
+                    description: candidate.description.clone(),
+                    line,
+                    column,
+                });
+            }
+            RewriteTarget::MachineBlocksOptOut { keyword_span } => {
+                let raw_span = resolve_keyword_question(&code_tokens, *keyword_span, "blocks")?;
+                let del_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) = line_col(source, raw_span.start);
+                edits.push(PlannedEdit {
+                    span: del_span,
+                    replacement: String::new(),
+                    rule: candidate.rule,
+                    description: candidate.description.clone(),
+                    line,
+                    column,
+                });
+            }
+            RewriteTarget::MachineCrashesOptOut { keyword_span } => {
+                let raw_span = resolve_crashes_opt_out(&code_tokens, *keyword_span)?;
+                let del_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) = line_col(source, raw_span.start);
+                edits.push(PlannedEdit {
+                    span: del_span,
+                    replacement: String::new(),
+                    rule: candidate.rule,
+                    description: candidate.description.clone(),
+                    line,
+                    column,
+                });
+            }
+            RewriteTarget::MachineInvokesClause { clause_span } => {
+                let raw_span = resolve_invokes_clause(&code_tokens, *clause_span)?;
+                let del_span = expand_clause_deletion_span(source, raw_span);
+                let (line, column) = line_col(source, raw_span.start);
+                edits.push(PlannedEdit {
+                    span: del_span,
+                    replacement: String::new(),
+                    rule: candidate.rule,
+                    description: candidate.description.clone(),
+                    line,
+                    column,
+                });
+            }
+        }
+    }
+
+    // Deduplicate identical byte edits (e.g. if multiple analysis views reported
+    // the exact same span) and reject any partial overlap.
+    edits.sort_by_key(|edit| (edit.span.start, edit.span.end));
+    edits.dedup_by(|a, b| a.span == b.span && a.replacement == b.replacement);
+    for pair in edits.windows(2) {
+        if pair[0].span.end > pair[1].span.start {
+            return Err(format!(
+                "conflicting rewrite edits at bytes {}..{} and {}..{}",
+                pair[0].span.start, pair[0].span.end, pair[1].span.start, pair[1].span.end
+            ));
+        }
+    }
+    Ok(edits)
+}
+
+/// Apply validated non-overlapping edits to `source`, returning the edited text.
+pub fn apply_edits(source: &str, edits: &[PlannedEdit]) -> Result<String, String> {
+    let mut out = source.to_owned();
+    for edit in edits.iter().rev() {
+        if edit.span.end > out.len() || edit.span.start > edit.span.end {
+            return Err(format!(
+                "rewrite edit span {}..{} is out of bounds for source length {}",
+                edit.span.start,
+                edit.span.end,
+                out.len()
+            ));
+        }
+        out.replace_range(edit.span.start..edit.span.end, &edit.replacement);
+    }
+    Ok(out)
+}
+
+fn line_col(source: &str, byte_offset: usize) -> (usize, usize) {
+    let offset = byte_offset.min(source.len());
+    let prefix = &source.as_bytes()[..offset];
+    let line = 1 + prefix.iter().filter(|&&b| b == b'\n').count();
+    let col = 1 + prefix.rsplit(|&b| b == b'\n').next().map_or(0, <[u8]>::len);
+    (line, col)
+}
+
+fn is_ident(tok: CodeTok<'_>, name: &str) -> bool {
+    tok.kind == TokenKind::Identifier && tok.text == name
+}
+
+fn is_punct(tok: CodeTok<'_>, kind: PunctuationKind) -> bool {
+    tok.kind == TokenKind::Punctuation(kind)
+}
+
+fn is_header_clause_start(tok: CodeTok<'_>) -> bool {
+    tok.kind == TokenKind::Identifier
+        && matches!(
+            tok.text,
+            "requires"
+                | "ensures"
+                | "reaches"
+                | "invokes"
+                | "terminates"
+                | "crashes"
+                | "blocks"
+                | "suspends"
+                | "same_stack"
+                | "registers"
+                | "clobbers"
+                | "outcomes"
+                | "selectors"
+                | "where"
+        )
+}
+
+/// Resolve `suspends`/`suspends?` and/or `blocks`/`blocks?` prefix tokens
+/// attached immediately before (or at the start of) `call_span`.
+fn resolve_call_marker_spans(
+    source: &str,
+    tokens: &[CodeTok<'_>],
+    call_span: Span,
+    strip_suspend: bool,
+    strip_block: bool,
+) -> Result<Vec<Span>, String> {
+    // In Omega, the call expression's span may start AT the acknowledgement
+    // prefix (`suspends? foo()`) OR at the callee (`foo()`), so inspect both
+    // tokens inside the start of `call_span` and tokens immediately preceding it.
+    let start_idx = tokens.partition_point(|t| t.span.start < call_span.start);
+    let mut marker_indices: Vec<(usize, usize, bool)> = Vec::new(); // (start_tok, end_tok_incl, is_suspend)
+
+    // 1. Scan forward from `start_idx` for leading acknowledgement prefixes inside `call_span`.
+    let mut cur = start_idx;
+    while cur < tokens.len() && tokens[cur].span.start < call_span.end {
+        if is_ident(tokens[cur], "suspends") || is_ident(tokens[cur], "blocks") {
+            let is_suspend = tokens[cur].text == "suspends";
+            let end_tok = if cur + 1 < tokens.len()
+                && is_punct(tokens[cur + 1], PunctuationKind::Question)
+                && tokens[cur + 1].span.start == tokens[cur].span.end
+            {
+                cur + 1
+            } else {
+                cur
+            };
+            marker_indices.push((cur, end_tok, is_suspend));
+            cur = end_tok + 1;
+        } else {
+            break;
+        }
+    }
+
+    // 2. If none were inside `call_span`, scan backward immediately before `start_idx`.
+    if marker_indices.is_empty() {
+        let mut back = start_idx;
+        while back > 0 {
+            let prev = back - 1;
+            if is_punct(tokens[prev], PunctuationKind::Question)
+                && prev > 0
+                && (is_ident(tokens[prev - 1], "suspends") || is_ident(tokens[prev - 1], "blocks"))
+                && tokens[prev].span.start == tokens[prev - 1].span.end
+            {
+                let is_suspend = tokens[prev - 1].text == "suspends";
+                marker_indices.push((prev - 1, prev, is_suspend));
+                back = prev - 1;
+            } else if is_ident(tokens[prev], "suspends") || is_ident(tokens[prev], "blocks") {
+                let is_suspend = tokens[prev].text == "suspends";
+                marker_indices.push((prev, prev, is_suspend));
+                back = prev;
+            } else {
+                break;
+            }
+        }
+        marker_indices.reverse();
+    }
+
+    let mut deletions = Vec::new();
+    for (m_start, m_end, is_suspend) in marker_indices {
+        let should_strip = (is_suspend && strip_suspend) || (!is_suspend && strip_block);
+        if !should_strip {
+            continue;
+        }
+        let raw = Span {
+            start: tokens[m_start].span.start,
+            end: tokens[m_end].span.end,
+        };
+        deletions.push(expand_inline_prefix_deletion(source, raw));
+    }
+
+    if deletions.is_empty() {
+        return Err(format!(
+            "cannot locate requested call-site acknowledgement marker around bytes {}..{}",
+            call_span.start, call_span.end
+        ));
+    }
+    Ok(deletions)
+}
+
+/// Delete a prefix marker token (`suspends? `, `blocks `) and any horizontal
+/// spaces immediately after it without touching comments or newlines.
+fn expand_inline_prefix_deletion(source: &str, raw: Span) -> Span {
+    let bytes = source.as_bytes();
+    let mut end = raw.end;
+    while end < bytes.len() && matches!(bytes[end], b' ' | b'\t') {
+        end += 1;
+    }
+    Span {
+        start: raw.start,
+        end,
+    }
+}
+
+/// Resolve `terminates?` inside a machine header starting at or before `machine_span`.
+fn resolve_terminates_opt_out(tokens: &[CodeTok<'_>], machine_span: Span) -> Result<Span, String> {
+    let start_idx = find_machine_header_start(tokens, machine_span)?;
+    let header_end = find_machine_header_end(tokens, start_idx);
+
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut found = None;
+    for i in start_idx..header_end {
+        match tokens[i].kind {
+            TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            TokenKind::Punctuation(PunctuationKind::RightParen) => paren = paren.saturating_sub(1),
+            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+            TokenKind::Punctuation(PunctuationKind::RightBracket) => {
+                bracket = bracket.saturating_sub(1)
+            }
+            _ => {}
+        }
+        if paren == 0
+            && bracket == 0
+            && is_ident(tokens[i], "terminates")
+            && i + 1 < header_end
+            && is_punct(tokens[i + 1], PunctuationKind::Question)
+        {
+            if found.is_some() {
+                return Err(format!(
+                    "ambiguous multiple `terminates?` clauses in machine header at bytes {}..{}",
+                    machine_span.start, machine_span.end
+                ));
+            }
+            found = Some(Span {
+                start: tokens[i].span.start,
+                end: tokens[i + 1].span.end,
+            });
+        }
+    }
+    found.ok_or_else(|| {
+        format!(
+            "cannot locate `terminates?` clause in machine header at bytes {}..{}",
+            machine_span.start, machine_span.end
+        )
+    })
+}
+
+/// Resolve `<keyword>?` anchored at `keyword_span` (rejecting bare guaranteed `<keyword>`).
+fn resolve_keyword_question(
+    tokens: &[CodeTok<'_>],
+    keyword_span: Span,
+    keyword: &str,
+) -> Result<Span, String> {
+    let idx = tokens
+        .iter()
+        .position(|t| t.span.start == keyword_span.start && is_ident(*t, keyword))
+        .ok_or_else(|| {
+            format!(
+                "cannot locate `{keyword}?` keyword at bytes {}..{}",
+                keyword_span.start, keyword_span.end
+            )
+        })?;
+    if idx + 1 >= tokens.len() || !is_punct(tokens[idx + 1], PunctuationKind::Question) {
+        return Err(format!(
+            "refusing to strip guaranteed `{keyword}` clause (missing `?`) at bytes {}..{}",
+            keyword_span.start, keyword_span.end
+        ));
+    }
+    Ok(Span {
+        start: tokens[idx].span.start,
+        end: tokens[idx + 1].span.end,
+    })
+}
+
+/// Resolve `crashes? <Cause> [route guards...]` anchored at `keyword_span`.
+fn resolve_crashes_opt_out(tokens: &[CodeTok<'_>], keyword_span: Span) -> Result<Span, String> {
+    let idx = tokens
+        .iter()
+        .position(|t| t.span.start == keyword_span.start && is_ident(*t, "crashes"))
+        .ok_or_else(|| {
+            format!(
+                "cannot locate `crashes?` keyword at bytes {}..{}",
+                keyword_span.start, keyword_span.end
+            )
+        })?;
+    if idx + 1 >= tokens.len() || !is_punct(tokens[idx + 1], PunctuationKind::Question) {
+        return Err(format!(
+            "refusing to strip guaranteed `crashes` clause (missing `?`) at bytes {}..{}",
+            keyword_span.start, keyword_span.end
+        ));
+    }
+    let clause_end = scan_header_clause_end(tokens, idx + 2);
+    if clause_end <= idx + 2 {
+        return Err(format!(
+            "malformed `crashes?` clause at bytes {}..{}",
+            keyword_span.start, keyword_span.end
+        ));
+    }
+    Ok(Span {
+        start: tokens[idx].span.start,
+        end: tokens[clause_end - 1].span.end,
+    })
+}
+
+/// Resolve `invokes <handler>` anchored at `clause_span` (either on `invokes` or on `<handler>`).
+fn resolve_invokes_clause(tokens: &[CodeTok<'_>], clause_span: Span) -> Result<Span, String> {
+    let pos = tokens.partition_point(|t| t.span.start < clause_span.start);
+    let invokes_idx = if pos < tokens.len() && is_ident(tokens[pos], "invokes") {
+        pos
+    } else if pos > 0 && is_ident(tokens[pos - 1], "invokes") {
+        pos - 1
+    } else {
+        return Err(format!(
+            "cannot locate `invokes` keyword for clause at bytes {}..{}",
+            clause_span.start, clause_span.end
+        ));
+    };
+    let clause_end = scan_header_clause_end(tokens, invokes_idx + 1);
+    if clause_end <= invokes_idx + 1 {
+        return Err(format!(
+            "malformed `invokes` clause at bytes {}..{}",
+            clause_span.start, clause_span.end
+        ));
+    }
+    Ok(Span {
+        start: tokens[invokes_idx].span.start,
+        end: tokens[clause_end - 1].span.end,
+    })
+}
+
+fn find_machine_header_start(tokens: &[CodeTok<'_>], machine_span: Span) -> Result<usize, String> {
+    let idx = tokens.partition_point(|t| t.span.start < machine_span.start);
+    // `machine_span` may point to the machine's name identifier OR to the `machine` keyword.
+    if idx < tokens.len() && tokens[idx].kind == TokenKind::Keyword(KeywordKind::Machine) {
+        return Ok(idx);
+    }
+    // Search backward a few tokens for `machine` keyword (handles name span or modifiers).
+    let search_from = idx.saturating_sub(8);
+    for i in (search_from..idx.min(tokens.len())).rev() {
+        if tokens[i].kind == TokenKind::Keyword(KeywordKind::Machine) {
+            return Ok(i);
+        }
+    }
+    // Or forward a few tokens if `machine_span` started at `public`/`boundary`.
+    let search_to = (idx + 4).min(tokens.len());
+    for (i, tok) in tokens.iter().enumerate().take(search_to).skip(idx) {
+        if tok.kind == TokenKind::Keyword(KeywordKind::Machine) {
+            return Ok(i);
+        }
+    }
+    Err(format!(
+        "cannot locate `machine` header around bytes {}..{}",
+        machine_span.start, machine_span.end
+    ))
+}
+
+fn find_machine_header_end(tokens: &[CodeTok<'_>], start_idx: usize) -> usize {
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut brace = 0usize;
+    for (i, tok) in tokens.iter().enumerate().skip(start_idx) {
+        if paren == 0
+            && bracket == 0
+            && brace == 0
+            && (is_punct(*tok, PunctuationKind::LeftBrace)
+                || is_punct(*tok, PunctuationKind::Semicolon))
+        {
+            return i;
+        }
+        match tok.kind {
+            TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            TokenKind::Punctuation(PunctuationKind::RightParen) => paren = paren.saturating_sub(1),
+            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+            TokenKind::Punctuation(PunctuationKind::RightBracket) => {
+                bracket = bracket.saturating_sub(1)
+            }
+            TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
+            TokenKind::Punctuation(PunctuationKind::RightBrace) => brace = brace.saturating_sub(1),
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// Scan forward from the first token of a header clause's payload until the next
+/// top-level header clause keyword, `{`, or `;`.
+fn scan_header_clause_end(tokens: &[CodeTok<'_>], payload_start: usize) -> usize {
+    let mut paren = 0usize;
+    let mut bracket = 0usize;
+    let mut brace = 0usize;
+    let mut angle = 0usize;
+    for (i, tok) in tokens.iter().enumerate().skip(payload_start) {
+        if paren == 0
+            && bracket == 0
+            && brace == 0
+            && angle == 0
+            && (is_punct(*tok, PunctuationKind::LeftBrace)
+                || is_punct(*tok, PunctuationKind::Semicolon)
+                || is_header_clause_start(*tok))
+        {
+            return i;
+        }
+        match tok.kind {
+            TokenKind::Punctuation(PunctuationKind::LeftParen) => paren += 1,
+            TokenKind::Punctuation(PunctuationKind::RightParen) => paren = paren.saturating_sub(1),
+            TokenKind::Punctuation(PunctuationKind::LeftBracket) => bracket += 1,
+            TokenKind::Punctuation(PunctuationKind::RightBracket) => {
+                bracket = bracket.saturating_sub(1)
+            }
+            TokenKind::Punctuation(PunctuationKind::LeftBrace) => brace += 1,
+            TokenKind::Punctuation(PunctuationKind::RightBrace) => brace = brace.saturating_sub(1),
+            TokenKind::Punctuation(PunctuationKind::Less) => angle += 1,
+            TokenKind::Punctuation(PunctuationKind::Greater) => angle = angle.saturating_sub(1),
+            _ => {}
+        }
+    }
+    tokens.len()
+}
+
+/// Expand a header clause deletion cleanly:
+/// - If the clause is the sole content on its line (only horizontal whitespace
+///   before and after, no comment), delete the entire line including its newline.
+/// - Otherwise, delete the clause plus one adjacent horizontal space (preserving
+///   any trailing comments and surrounding tokens cleanly).
+fn expand_clause_deletion_span(source: &str, raw: Span) -> Span {
+    let bytes = source.as_bytes();
+
+    // Scan left to the start of the line.
+    let mut line_start = raw.start;
+    let mut only_ws_before = true;
+    while line_start > 0 {
+        let prev = bytes[line_start - 1];
+        if prev == b'\n' {
+            break;
+        }
+        if !matches!(prev, b' ' | b'\t' | b'\r') {
+            only_ws_before = false;
+            break;
+        }
+        line_start -= 1;
+    }
+
+    // Scan right to the end of the line.
+    let mut line_end = raw.end;
+    let mut only_ws_after = true;
+    while line_end < bytes.len() {
+        let cur = bytes[line_end];
+        if cur == b'\n' {
+            line_end += 1;
+            break;
+        }
+        if !matches!(cur, b' ' | b'\t' | b'\r') {
+            only_ws_after = false;
+            break;
+        }
+        line_end += 1;
+    }
+
+    if only_ws_before && only_ws_after {
+        return Span {
+            start: line_start,
+            end: line_end,
+        };
+    }
+
+    // Inline clause on a shared line (e.g. `machine f() terminates? {` or
+    // `machine f() terminates? // note`). Strip preceding horizontal spaces
+    // if preceded by a token on the same line, else strip trailing spaces.
+    let mut start = raw.start;
+    let mut end = raw.end;
+    if !only_ws_before {
+        while start > 0 && matches!(bytes[start - 1], b' ' | b'\t') {
+            start -= 1;
+        }
+    } else {
+        while end < bytes.len() && matches!(bytes[end], b' ' | b'\t') {
+            end += 1;
+        }
+    }
+    Span { start, end }
+}

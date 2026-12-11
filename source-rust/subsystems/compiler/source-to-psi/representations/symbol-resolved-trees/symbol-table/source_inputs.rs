@@ -812,6 +812,30 @@ impl SourceMap {
                             })))
     }
 
+    /// Clone this source map with updated bytes for selected authored user files
+    /// (used for staged source-rewrite rechecking before committing edits).
+    pub fn with_replaced_sources(
+        &self,
+        overrides: &[(SourceId, Arc<str>)],
+    ) -> Result<Self, String> {
+        let mut cloned = self.clone();
+        for (id, new_source) in overrides {
+            let Some(file) = cloned.files.get_mut(id.0) else {
+                return Err(format!("unknown source id {} in staged rewrite", id.0));
+            };
+            if file.origin != SourceOrigin::User
+                || file.resolution_stratum != SourceResolutionStratum::Base
+            {
+                return Err(format!(
+                    "refusing to stage rewrite for non-authored file {}",
+                    file.path.display()
+                ));
+            }
+            file.source = Arc::clone(new_source);
+        }
+        Ok(cloned)
+    }
+
     pub fn retain_query_dependencies(
         &mut self,
         root: PathBuf,

@@ -1,0 +1,291 @@
+use super::{
+    FileRewriteCommit, RewriteCandidate, RewriteRule, RewriteTarget, apply_edits,
+    commit_file_edits, pending_recovery_journal, plan_file_edits, rollback_recovery_journal,
+};
+use source_syntax::Span;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+fn temp_dir(label: &str) -> PathBuf {
+    let id = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "omega_source_rewrite_{label}_{}_{id}",
+        std::process::id()
+    ))
+}
+
+#[test]
+fn registry_accepts_only_exact_rule_names() {
+    for &rule in RewriteRule::ALL {
+        assert_eq!(RewriteRule::from_name(rule.name()), Some(rule));
+    }
+    assert_eq!(RewriteRule::from_name("all"), None);
+    assert_eq!(RewriteRule::from_name("redundant-reaches"), None);
+    assert_eq!(RewriteRule::from_name(""), None);
+}
+
+#[test]
+fn strips_terminates_opt_out_on_own_line_and_inline_while_preserving_comments() {
+    let multiline = "\
+// Keep doc comment
+machine add(
+    a: u64,
+    b: u64
+) -> u64
+    terminates?
+{
+    a + b
+}
+";
+    let header_pos = multiline.find("machine add").unwrap();
+    let edits = plan_file_edits(
+        multiline,
+        &[RewriteCandidate {
+            rule: RewriteRule::RedundantTerminates,
+            target: RewriteTarget::MachineTerminatesOptOut {
+                machine_span: Span {
+                    start: header_pos,
+                    end: header_pos + 11,
+                },
+            },
+            description: "redundant `terminates?`".to_owned(),
+        }],
+    )
+    .expect("plan multiline terminates?");
+    let updated = apply_edits(multiline, &edits).expect("apply");
+    assert_eq!(
+        updated,
+        "\
+// Keep doc comment
+machine add(
+    a: u64,
+    b: u64
+) -> u64
+{
+    a + b
+}
+"
+    );
+
+    let inline = "machine f(x: u64) -> u64 terminates? // keep comment\n{ x }\n";
+    let edits = plan_file_edits(
+        inline,
+        &[RewriteCandidate {
+            rule: RewriteRule::RedundantTerminates,
+            target: RewriteTarget::MachineTerminatesOptOut {
+                machine_span: Span { start: 0, end: 9 },
+            },
+            description: "redundant `terminates?`".to_owned(),
+        }],
+    )
+    .expect("plan inline terminates?");
+    let updated = apply_edits(inline, &edits).expect("apply");
+    assert_eq!(updated, "machine f(x: u64) -> u64 // keep comment\n{ x }\n");
+}
+
+#[test]
+fn strips_only_requested_call_marker_and_preserves_the_other_marker() {
+    let source = "\
+machine caller() -> u64 {
+    suspends? blocks? work()
+}
+";
+    let call_start = source.find("work()").unwrap();
+    let call_span = Span {
+        start: call_start,
+        end: call_start + 6,
+    };
+    let edits = plan_file_edits(
+        source,
+        &[RewriteCandidate {
+            rule: RewriteRule::RedundantCallMarkers,
+            target: RewriteTarget::CallMarker {
+                call_span,
+                strip_suspend: true,
+                strip_block: false,
+            },
+            description: "redundant `suspends?` call marker".to_owned(),
+        }],
+    )
+    .expect("plan call marker");
+    let updated = apply_edits(source, &edits).expect("apply");
+    assert_eq!(
+        updated,
+        "\
+machine caller() -> u64 {
+    blocks? work()
+}
+"
+    );
+}
+
+#[test]
+fn strips_opt_out_effect_clauses_and_refuses_guaranteed_bare_clauses() {
+    let source = "\
+machine helper(
+    x: u64
+) -> u64
+    crashes? Trap
+    blocks?
+    suspends?
+    invokes handler
+{
+    x
+}
+";
+    let crashes_pos = source.find("crashes").unwrap();
+    let blocks_pos = source.find("blocks").unwrap();
+    let suspends_pos = source.find("suspends").unwrap();
+    let invokes_pos = source.find("handler").unwrap();
+    let edits = plan_file_edits(
+        source,
+        &[
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineCrashesOptOut {
+                    keyword_span: Span {
+                        start: crashes_pos,
+                        end: crashes_pos + 7,
+                    },
+                },
+                description: "redundant `crashes? Trap`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineBlocksOptOut {
+                    keyword_span: Span {
+                        start: blocks_pos,
+                        end: blocks_pos + 6,
+                    },
+                },
+                description: "redundant `blocks?`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantEffectClauses,
+                target: RewriteTarget::MachineSuspendsOptOut {
+                    keyword_span: Span {
+                        start: suspends_pos,
+                        end: suspends_pos + 8,
+                    },
+                },
+                description: "redundant `suspends?`".to_owned(),
+            },
+            RewriteCandidate {
+                rule: RewriteRule::RedundantInvokes,
+                target: RewriteTarget::MachineInvokesClause {
+                    clause_span: Span {
+                        start: invokes_pos,
+                        end: invokes_pos + 7,
+                    },
+                },
+                description: "redundant `invokes handler`".to_owned(),
+            },
+        ],
+    )
+    .expect("plan clauses");
+    let updated = apply_edits(source, &edits).expect("apply");
+    assert_eq!(
+        updated,
+        "\
+machine helper(
+    x: u64
+) -> u64
+{
+    x
+}
+"
+    );
+
+    // Guaranteed bare `blocks` (without `?`) must be refused.
+    let guaranteed = "machine g() blocks { }\n";
+    let b_pos = guaranteed.find("blocks").unwrap();
+    let err = plan_file_edits(
+        guaranteed,
+        &[RewriteCandidate {
+            rule: RewriteRule::RedundantEffectClauses,
+            target: RewriteTarget::MachineBlocksOptOut {
+                keyword_span: Span {
+                    start: b_pos,
+                    end: b_pos + 6,
+                },
+            },
+            description: "should refuse bare blocks".to_owned(),
+        }],
+    )
+    .expect_err("must refuse guaranteed bare blocks");
+    assert!(err.contains("guaranteed"), "{err}");
+}
+
+#[test]
+fn transaction_detects_concurrent_edits_and_recovers_interrupted_journals() {
+    let dir = temp_dir("txn");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("main.omg");
+    std::fs::write(&file, "machine a() terminates? { }\n").unwrap();
+
+    // Concurrent external modification must be refused without overwriting.
+    let err = commit_file_edits(
+        &dir,
+        &[FileRewriteCommit {
+            path: file.clone(),
+            original_bytes: b"machine stale() { }\n".to_vec(),
+            updated_text: "machine a() { }\n".to_owned(),
+        }],
+    )
+    .expect_err("concurrent edit must fail");
+    assert!(err.contains("concurrent edit"), "{err}");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "machine a() terminates? { }\n"
+    );
+
+    // Valid transactional commit succeeds and removes recovery journal.
+    commit_file_edits(
+        &dir,
+        &[FileRewriteCommit {
+            path: file.clone(),
+            original_bytes: b"machine a() terminates? { }\n".to_vec(),
+            updated_text: "machine a() { }\n".to_owned(),
+        }],
+    )
+    .expect("clean commit");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "machine a() { }\n");
+    assert!(pending_recovery_journal(&dir).is_none());
+
+    // Simulate an interrupted recovery journal: blocks new commits until rolled back.
+    let journal = dir.join(".omega-rewrite-recovery");
+    std::fs::create_dir_all(&journal).unwrap();
+    std::fs::write(
+        journal.join("backup_000000.orig"),
+        b"machine restored() { }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        journal.join("manifest.txt"),
+        format!("backup_000000.orig\t{}\n", file.display()),
+    )
+    .unwrap();
+
+    let blocked = commit_file_edits(
+        &dir,
+        &[FileRewriteCommit {
+            path: file.clone(),
+            original_bytes: b"machine a() { }\n".to_vec(),
+            updated_text: "machine b() { }\n".to_owned(),
+        }],
+    )
+    .expect_err("pending journal must block new rewrites");
+    assert!(blocked.contains("recovery journal"), "{blocked}");
+
+    let restored = rollback_recovery_journal(&dir).expect("rollback journal");
+    assert_eq!(restored, 1);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "machine restored() { }\n"
+    );
+    assert!(pending_recovery_journal(&dir).is_none());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

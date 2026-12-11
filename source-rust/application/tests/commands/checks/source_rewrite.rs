@@ -1,0 +1,429 @@
+//! End-to-end tests for `omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>`.
+
+use platform_custody::temporary_directory::TemporaryDirectory;
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn run_omega(cwd: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_omega"))
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("spawn omega")
+}
+
+#[test]
+fn redundant_terminates_strips_private_terminating_and_preserves_cyclic_callees_and_public() {
+    let dir = TemporaryDirectory::create("source-rewrite-terminates", false).unwrap();
+    let main_path = dir.path().join("main.omg");
+    let original = "\
+// Keep leading comment
+machine leaf(
+    x: u64
+) -> u64
+    terminates?
+{
+    x
+}
+
+machine wrapper(
+    x: u64
+) -> u64
+    terminates?
+{
+    leaf(x)
+}
+
+machine spin(
+    n: u64
+) -> u64
+    terminates?
+{
+    transition n == 0u64 {
+        true -> 0u64,
+        _ -> spin(n)
+    }
+}
+
+machine calls_spin(
+    n: u64
+) -> u64
+    terminates?
+{
+    spin(n)
+}
+
+public machine exported(
+    x: u64
+) -> u64
+    terminates?
+{
+    x
+}
+
+machine main()
+    terminates?
+{
+    let a: u64 = wrapper(1u64);
+    let _b: u64 = exported(a);
+    let _c: u64 = calls_spin(0u64);
+}
+";
+    fs::write(&main_path, original).unwrap();
+
+    // Baseline program checks cleanly.
+    let baseline = run_omega(dir.path(), &["--check", "main.omg"]);
+    assert!(
+        baseline.status.success(),
+        "baseline failed: {}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+
+    // `--check` reports proposed edits, exits 1, and leaves file untouched.
+    let check_before = run_omega(
+        dir.path(),
+        &[
+            "source",
+            "rewrite",
+            "redundant-terminates",
+            "--check",
+            "main.omg",
+        ],
+    );
+    assert_eq!(
+        check_before.status.code(),
+        Some(1),
+        "expected exit 1 on --check with edits:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check_before.stdout),
+        String::from_utf8_lossy(&check_before.stderr)
+    );
+    let check_stdout = String::from_utf8_lossy(&check_before.stdout);
+    assert!(
+        check_stdout.contains("redundant-terminates"),
+        "{check_stdout}"
+    );
+    assert!(check_stdout.contains("`leaf`"), "{check_stdout}");
+    assert!(check_stdout.contains("`wrapper`"), "{check_stdout}");
+    assert_eq!(fs::read_to_string(&main_path).unwrap(), original);
+
+    // Applying the rewrite strips `terminates?` from `leaf` and `wrapper`,
+    // while preserving `spin`, `calls_spin`, `exported`, and `main`.
+    let applied = run_omega(
+        dir.path(),
+        &["source", "rewrite", "redundant-terminates", "main.omg"],
+    );
+    assert!(
+        applied.status.success(),
+        "rewrite apply failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&applied.stdout),
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let updated = fs::read_to_string(&main_path).unwrap();
+    assert!(updated.contains("// Keep leading comment"), "{updated}");
+
+    // `leaf` and `wrapper` lost `terminates?`.
+    let leaf_section = &updated[..updated.find("machine spin").unwrap()];
+    assert!(
+        !leaf_section.contains("terminates?"),
+        "expected leaf and wrapper to drop terminates?:\n{leaf_section}"
+    );
+    // `spin`, `calls_spin`, `exported`, and `main` kept `terminates?` (4 remaining).
+    assert_eq!(
+        updated.matches("terminates?").count(),
+        4,
+        "expected spin, calls_spin, exported, and main to keep terminates?:\n{updated}"
+    );
+
+    // Subsequent `--check` is clean (exit 0) and `omega --check` passes.
+    let check_after = run_omega(
+        dir.path(),
+        &[
+            "source",
+            "rewrite",
+            "redundant-terminates",
+            "--check",
+            "main.omg",
+        ],
+    );
+    assert!(
+        check_after.status.success(),
+        "expected clean --check after apply:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check_after.stdout),
+        String::from_utf8_lossy(&check_after.stderr)
+    );
+    let recheck = run_omega(dir.path(), &["--check", "main.omg"]);
+    assert!(
+        recheck.status.success(),
+        "recheck failed:\n{}",
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+}
+
+#[test]
+fn redundant_effect_clauses_and_call_markers_strip_unused_opt_outs_and_keep_reaches() {
+    let dir = TemporaryDirectory::create("source-rewrite-effects", false).unwrap();
+    let main_path = dir.path().join("main.omg");
+    let original = "\
+// Helper comment
+machine clean_helper(
+    x: u64
+) -> u64
+    reaches none
+    crashes? Trap
+    blocks?
+    suspends?
+{
+    x
+}
+
+machine trapping_helper(
+    a: u64,
+    b: u64
+) -> u64
+    crashes? Trap
+{
+    transition b == 0u64 {
+        true -> { crash Trap; },
+        _ -> a
+    }
+}
+
+machine caller(
+    x: u64
+) -> u64
+    crashes? Trap
+    blocks?
+    suspends?
+{
+    suspends? blocks? clean_helper(x)
+}
+
+machine main()
+    crashes? Trap
+    blocks?
+    suspends?
+{
+    let v: u64 = suspends? blocks? caller(10u64);
+    let _r: u64 = trapping_helper(v, 2u64);
+}
+";
+    fs::write(&main_path, original).unwrap();
+
+    let baseline = run_omega(dir.path(), &["--check", "main.omg"]);
+    assert!(
+        baseline.status.success(),
+        "baseline failed:\n{}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+
+    let applied = run_omega(
+        dir.path(),
+        &[
+            "source",
+            "rewrite",
+            "redundant-effect-clauses",
+            "redundant-call-markers",
+            "main.omg",
+        ],
+    );
+    assert!(
+        applied.status.success(),
+        "rewrite apply failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&applied.stdout),
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let updated = fs::read_to_string(&main_path).unwrap();
+
+    // `reaches none` and comments are preserved.
+    assert!(updated.contains("// Helper comment"), "{updated}");
+    assert!(updated.contains("reaches none"), "{updated}");
+
+    // `clean_helper` dropped `crashes? Trap`, `blocks?`, `suspends?`.
+    let clean_section = &updated[..updated.find("machine trapping_helper").unwrap()];
+    assert!(!clean_section.contains("crashes?"), "{clean_section}");
+    assert!(!clean_section.contains("blocks?"), "{clean_section}");
+    assert!(!clean_section.contains("suspends?"), "{clean_section}");
+
+    // `trapping_helper` kept `crashes? Trap`.
+    let trap_start = updated.find("machine trapping_helper").unwrap();
+    let caller_start = updated.find("machine caller").unwrap();
+    assert!(
+        updated[trap_start..caller_start].contains("crashes? Trap"),
+        "trapping_helper must keep crashes? Trap:\n{}",
+        &updated[trap_start..caller_start]
+    );
+
+    // `caller` dropped redundant `crashes? Trap`/`blocks?`/`suspends?` header clauses and call markers.
+    let main_start = updated.find("machine main").unwrap();
+    let caller_section = &updated[caller_start..main_start];
+    assert!(
+        !caller_section.contains("crashes?")
+            && !caller_section.contains("blocks?")
+            && !caller_section.contains("suspends?"),
+        "caller should strip redundant markers and clauses:\n{caller_section}"
+    );
+    assert!(
+        caller_section.contains("clean_helper(x)"),
+        "{caller_section}"
+    );
+
+    // Re-running `--check` is clean and `omega --check` passes.
+    let check_after = run_omega(
+        dir.path(),
+        &[
+            "source",
+            "rewrite",
+            "redundant-effect-clauses",
+            "redundant-call-markers",
+            "--check",
+            "main.omg",
+        ],
+    );
+    assert!(
+        check_after.status.success(),
+        "expected clean --check after rewrite:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&check_after.stdout),
+        String::from_utf8_lossy(&check_after.stderr)
+    );
+    let recheck = run_omega(dir.path(), &["--check", "main.omg"]);
+    assert!(
+        recheck.status.success(),
+        "recheck failed:\n{}",
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+}
+
+#[test]
+fn invalid_usage_analysis_failure_and_pending_journal_report_distinct_exit_statuses() {
+    let dir = TemporaryDirectory::create("source-rewrite-errors", false).unwrap();
+    let main_path = dir.path().join("main.omg");
+    let invalid = "machine main() -> u64 { true }\n";
+    fs::write(&main_path, invalid).unwrap();
+
+    // Unknown rule -> usage error exit 2.
+    let unknown = run_omega(dir.path(), &["source", "rewrite", "not-a-rule", "main.omg"]);
+    assert_eq!(unknown.status.code(), Some(2), "{unknown:?}");
+
+    // Baseline check failure -> distinct nonzero exit (NOT 0, 1, or 2), writes nothing.
+    let bad_check = run_omega(
+        dir.path(),
+        &[
+            "source",
+            "rewrite",
+            "redundant-terminates",
+            "--check",
+            "main.omg",
+        ],
+    );
+    let code = bad_check.status.code().unwrap_or(0);
+    assert!(
+        code > 2,
+        "analysis failure exit code ({code}) must be distinct from 0/1/2:\n{}",
+        String::from_utf8_lossy(&bad_check.stderr)
+    );
+    assert_eq!(fs::read_to_string(&main_path).unwrap(), invalid);
+
+    // Pending recovery journal blocks non-check rewrites with distinct failure code.
+    fs::write(
+        &main_path,
+        "machine f() -> u64 terminates? { 1u64 }\nmachine main() { let _x: u64 = f(); }\n",
+    )
+    .unwrap();
+    fs::create_dir_all(dir.path().join(".omega-rewrite-recovery")).unwrap();
+    let blocked = run_omega(
+        dir.path(),
+        &["source", "rewrite", "redundant-terminates", "main.omg"],
+    );
+    let blocked_code = blocked.status.code().unwrap_or(0);
+    assert!(blocked_code > 2, "{blocked:?}");
+    assert!(
+        String::from_utf8_lossy(&blocked.stderr).contains("recovery journal"),
+        "{}",
+        String::from_utf8_lossy(&blocked.stderr)
+    );
+}
+
+#[test]
+fn redundant_invokes_strips_unused_handler_clause_and_keeps_live_handler() {
+    let dir = TemporaryDirectory::create("source-rewrite-invokes", false).unwrap();
+    let main_path = dir.path().join("main.omg");
+    let original = "\
+data Callback = machine(v: u64) -> u64 reaches none;
+
+machine bump(
+    x: u64
+) -> u64
+    reaches none
+{
+    x
+}
+
+machine unused_cb(
+    cb: Callback,
+    x: u64
+) -> u64
+    reaches none
+    invokes cb
+{
+    x
+}
+
+machine used_cb(
+    cb: Callback,
+    x: u64
+) -> u64
+    reaches none
+    invokes cb
+{
+    cb(x)
+}
+
+machine main()
+    reaches none
+{
+    let a: u64 = unused_cb(bump, 1u64);
+    let _b: u64 = used_cb(bump, a);
+}
+";
+    fs::write(&main_path, original).unwrap();
+
+    let baseline = run_omega(dir.path(), &["--check", "main.omg"]);
+    assert!(
+        baseline.status.success(),
+        "baseline failed:\n{}",
+        String::from_utf8_lossy(&baseline.stderr)
+    );
+
+    let applied = run_omega(
+        dir.path(),
+        &["source", "rewrite", "redundant-invokes", "main.omg"],
+    );
+    assert!(
+        applied.status.success(),
+        "rewrite apply failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&applied.stdout),
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    let updated = fs::read_to_string(&main_path).unwrap();
+
+    let unused_start = updated.find("machine unused_cb").unwrap();
+    let used_start = updated.find("machine used_cb").unwrap();
+    assert!(
+        !updated[unused_start..used_start].contains("invokes cb"),
+        "unused_cb should drop invokes cb:\n{}",
+        &updated[unused_start..used_start]
+    );
+    assert!(
+        updated[used_start..].contains("invokes cb"),
+        "used_cb must keep invokes cb:\n{}",
+        &updated[used_start..]
+    );
+
+    let recheck = run_omega(dir.path(), &["--check", "main.omg"]);
+    assert!(
+        recheck.status.success(),
+        "recheck failed:\n{}",
+        String::from_utf8_lossy(&recheck.stderr)
+    );
+}

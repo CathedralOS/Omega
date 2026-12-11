@@ -129,6 +129,10 @@ name = "source_parse"
 path = "tests/commands/checks/source_parse.rs"
 
 [[test]]
+name = "source_rewrite"
+path = "tests/commands/checks/source_rewrite.rs"
+
+[[test]]
 name = "stage_validator_requests"
 path = "tests/commands/checks/stage_validator_requests.rs"
 

@@ -16,7 +16,7 @@ omega run [--target <name>] [--run-allow ProgramLaunch] [--run-program <logical-
 omega run [--target <name>] [--max-psi-input-bytes <bytes>] [--run-allow ProgramLaunch] [--run-program <logical-path> <executable> [--run-program-read <path>]... [--run-program-write <path>]... [--run-program-timeout <milliseconds>]]... <program.psi> [-- <guest-arg>...]
 omega source parse [--] <file>
 omega source format [--check] [--] <path>...
-omega source rewrite <ExactRule>... [--check] <root.omg>
+omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>
 omega packages audit --kind <local|git> <locator> [--rev <rev>]
 omega packages audit [--project <dir>] [--target <name>]... [--details] ...
 omega packages install <source> ...
@@ -135,9 +135,16 @@ Pass `omega run --psi-work-budget <positive-u64>` to bound the interpreter's wor
 
 ## Source rewriting
 
-`omega source rewrite <ExactRule>... <root.omg>` applies only the exact named rules (at least one required) and rejects unknown names. Omega has no implicit style tiers, automatic rule bundles, or silent rewrites during compilation. The rule registry defines each rule's applicability and preservation argument—rechecking alone proves validity, not behavioral equivalence.
+`omega source rewrite <ExactRule>... [--target <name>] [--check] <root.omg>` applies only the exact named rules (at least one required) and rejects unknown names. Omega has no implicit style tiers, automatic rule bundles, or silent rewrites during compilation. The rule registry defines each rule's applicability and preservation argument—rechecking alone proves validity, not behavioral equivalence.
 
-The `redundant-call-markers` rule covers `suspend` and `block`. It resolves calls under the [acknowledgement contract](../language/effects.md#call-site-acknowledgements) and deletes a marker only when its axis is absent from that occurrence's checked envelope. Generic bodies use their callback upper bounds, so a currently synchronous instantiation never strips a marker the generic needs; unknown selections keep conservative requirements. The rewrite preserves the other marker, call syntax, obligations, and runtime behavior.
+Registered exact rules:
+
+- `redundant-call-markers`: covers `suspends`/`suspends?` and `blocks`/`blocks?` call-site acknowledgements under the [acknowledgement contract](../language/effects.md#call-site-acknowledgements) and deletes a marker only when its axis is absent from that occurrence's checked envelope. Generic bodies use their callback upper bounds, so a currently synchronous instantiation never strips a marker the generic needs; unknown selections keep conservative requirements. The rewrite preserves the other marker, call syntax, obligations, and runtime behavior.
+- `redundant-terminates`: removes unnecessary `terminates?` clauses on private checked machine bodies when the body is acyclic (no CFG or call-graph cycle, no inline assembly, and no unresolved termination premises) and every callee and callback binder guarantees termination.
+- `redundant-effect-clauses`: removes unnecessary `?` opt-out clauses (`crashes?`, `blocks?`, `suspends?`) on private checked machine bodies when the checked envelope proves that axis or crash cause cannot occur. Bare guaranteed clauses (`crashes`, `blocks`, `suspends`) and `reaches` ceilings are never stripped.
+- `redundant-invokes`: removes unnecessary `invokes <handler>` clauses on private checked machine bodies when `<handler>` is never synchronously invoked on any path.
+
+All machine-clause rules apply strictly to private checked bodies (`!public`, non-`boundary`, non-`asm`, non-conformance, body present) within the requested writable source root—never public exports, trait requirements, conformances, or dependency stores.
 
 Analysis uses the source's declared checking context and required selections, not an optimizer's guess or one convenient run. Edits stay within the requested writable source set—never dependency stores. The rewriter tracks exact source versions and token spans, preserves comments and untouched text, rejects ambiguous or conflicting edits, and checks for intervening file changes before committing so it never overwrites concurrent edits.
 
