@@ -100,9 +100,7 @@ public machine init_wasm_program(
     wprog: @mutable |tp|::WasmProgramTable,
     target_id: u8,
     artifact_kind: u8
-)
-    terminates?
-{
+) {
     wprog.target_id = target_id;
     wprog.addr_bytes = |tp|::target_addr_bytes(target_id);
     wprog.artifact_kind = artifact_kind;
@@ -147,9 +145,7 @@ public machine lower_wasm_function(
     wprog: @mutable |tp|::WasmProgramTable,
     ws: @mutable WasmLowerWorkspace,
     body_bytes: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     let fidx_rel: u32 = wprog.func_count;
     transition !wprog.ok || fidx_rel >= 64 || !ir.ok || ir.block_count == 0 {
         true -> {
@@ -171,7 +167,6 @@ public machine lower_wasm_function(
         fidx_rel: u32
     ) -> bool
         requires fidx_rel < 64
-        terminates?
     {
         let is_m64: bool = |tp|::target_is_wasm64(wprog.target_id);
         let addr_ty: u8 = match is_m64 {
@@ -206,9 +201,7 @@ public machine lower_wasm_function(
         ir: @|psi|::TerminalMachine,
         is_main: bool,
         ws: @mutable WasmLowerWorkspace
-    )
-        terminates?
-    {
+    ) {
         ws.coro_active = false;
         ws.coro_park_count = 0;
         walk_blks(ir, ws, 1);
@@ -218,7 +211,8 @@ public machine lower_wasm_function(
             ws: @mutable WasmLowerWorkspace,
             b: u64
         )
-            terminates?
+            requires b <= |psi|::MAX_BLOCKS
+            terminates by |psi|::MAX_BLOCKS - b
         {
             transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
                 true -> step_blk(ir, ws, b),
@@ -232,7 +226,6 @@ public machine lower_wasm_function(
             b: u64
         )
             requires b < |psi|::MAX_BLOCKS
-            terminates?
         {
             walk_bi(ir, ws, b, ir.blocks[b].first_inst, ir.blocks[b].inst_count, 0);
             transition {
@@ -247,8 +240,8 @@ public machine lower_wasm_function(
             cnt: u64,
             k: u64
         )
-            requires b < |psi|::MAX_BLOCKS
-            terminates?
+            requires b < |psi|::MAX_BLOCKS, k <= 4096
+            terminates by 4096 - k
         {
             transition k < cnt && k < 4096 && first < |psi|::MAX_INSTS && k < |psi|::MAX_INSTS - first {
                 true -> chk_bi(ir, ws, b, first, cnt, k),
@@ -265,7 +258,6 @@ public machine lower_wasm_function(
             k: u64
         )
             requires b < |psi|::MAX_BLOCKS, k < 4096, first < |psi|::MAX_INSTS, k < |psi|::MAX_INSTS - first
-            terminates?
         {
             let iid: u64 = first + k;
             let erased: bool = (ir.inst_flags[iid] & |psi|::INST_ERASED) != 0;
@@ -292,7 +284,8 @@ public machine lower_wasm_function(
         ws: @mutable WasmLowerWorkspace,
         k: u32
     )
-        terminates?
+        requires k <= 32
+        terminates by 32 - k
     {
         transition k <= ws.coro_park_count && k < 32 {
             true -> step_md(ws, k),
@@ -304,7 +297,6 @@ public machine lower_wasm_function(
             k: u32
         )
             requires k < 32
-            terminates?
         {
             let b: u16 = ws.coro_park_blk[k];
             let rp1: u16 = match (b as u64) < 256 {
@@ -334,7 +326,6 @@ public machine lower_wasm_function(
         fidx_rel: u32
     ) -> bool
         requires fidx_rel < 64
-        terminates?
     {
         ws.frame_size = 0;
         ws.n_i32 = 0;
@@ -409,7 +400,6 @@ public machine lower_wasm_function(
         start_off: u64
     ) -> bool
         requires fidx_rel < 64, start_off < body_bytes.length
-        terminates?
     {
         let cap_rem: u64 = body_bytes.length - start_off;
         // Write into a temporary OutputView backed by `body_bytes` starting at `start_off` via helper view.
@@ -466,9 +456,7 @@ public machine lower_wasm_function(
     machine alloc_local(
         ws: @mutable WasmLowerWorkspace,
         ty: u8
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         transition ty {
             127 ->
                 match ws.n_i32 < 4096 {
@@ -530,9 +518,7 @@ public machine lower_wasm_function(
     machine resolve_local(
         ws: @WasmLowerWorkspace,
         tag: u32
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         let ty: u32 = tag >> 16;
         let ord: u32 = tag & 65535;
         let pc: u32 = match ws.param_wasm_cnt <= 4096 {
@@ -592,7 +578,8 @@ public machine lower_wasm_function(
         ws: @mutable WasmLowerWorkspace,
         i: u64
     )
-        terminates?
+        requires i <= 128
+        terminates by 128 - i
     {
         transition i <= ir.place_count && i < 128 {
             true -> clear_at(ir, ws, i),
@@ -604,7 +591,6 @@ public machine lower_wasm_function(
             i: u64
         )
             requires i < 128
-            terminates?
         {
             ws.place_addr_taken[i] = 0;
             transition {
@@ -616,7 +602,8 @@ public machine lower_wasm_function(
             ws: @mutable WasmLowerWorkspace,
             k: u64
         )
-            terminates?
+            requires k <= |psi|::MAX_INSTS
+            terminates by |psi|::MAX_INSTS - k
         {
             transition k <= ir.inst_count && k < |psi|::MAX_INSTS {
                 true -> chk_at(ir, ws, k),
@@ -630,7 +617,6 @@ public machine lower_wasm_function(
             k: u64
         )
             requires k < |psi|::MAX_INSTS
-            terminates?
         {
             let inst: |psi|::Inst = ir.insts[k];
             let p: u64 = inst.arg0;
@@ -666,7 +652,8 @@ public machine lower_wasm_function(
         ft: @mutable |tp|::WasmFuncType,
         pid: u64
     )
-        terminates?
+        requires pid <= 128
+        terminates by 128 - pid
     {
         transition pid <= ir.place_count && pid < 128 {
             true -> step_lp(ir, ws, is_m64, addr_ty, ft, pid),
@@ -683,7 +670,6 @@ public machine lower_wasm_function(
             pid: u64
         )
             requires pid < 128, pid < |psi|::MAX_PLACES
-            terminates?
         {
             let pl: |psi|::Place = ir.places[pid];
             let erased: bool = (ir.place_flags[pid] & |psi|::PLACE_ERASED) != 0 || pl.type_id == |psi|::TY_NONE || pl.type_id == |psi|::TY_UNIT
@@ -770,7 +756,8 @@ public machine lower_wasm_function(
         ws: @mutable WasmLowerWorkspace,
         pid: u64
     )
-        terminates?
+        requires pid <= 128
+        terminates by 128 - pid
     {
         transition pid <= ir.place_count && pid < 128 {
             true -> step_apl(ir, ws, pid),
@@ -783,7 +770,6 @@ public machine lower_wasm_function(
             pid: u64
         )
             requires pid < 128, pid < |psi|::MAX_PLACES
-            terminates?
         {
             let pl: |psi|::Place = ir.places[pid];
             match ws.place_kind[pid] == 1 && (pl.kind != |psi|::PLACE_PARAM || ws.coro_active) {
@@ -806,7 +792,8 @@ public machine lower_wasm_function(
         is_m64: bool,
         vid: u64
     )
-        terminates?
+        requires vid <= 1024
+        terminates by 1024 - vid
     {
         transition vid <= ir.val_count && vid < 1024 {
             true -> step_avl(ir, ws, is_m64, vid),
@@ -820,7 +807,6 @@ public machine lower_wasm_function(
             vid: u64
         )
             requires vid < 1024, vid < |psi|::MAX_VALS
-            terminates?
         {
             let v: |psi|::Val = ir.vals[vid];
             let di: u64 = v.def_inst;
@@ -858,9 +844,7 @@ public machine lower_wasm_function(
     machine align_up64(
         v: u64,
         a: u64
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         transition a > 1 && a <= 64 && v <= 1048576 {
             true -> {
                 ((v + (a - 1)) / a) * a
@@ -874,9 +858,7 @@ public machine lower_wasm_function(
         ob: @mutable [u8],
         is_m64: bool,
         val: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition is_m64 {
             true -> |codec|::emit_i64_const(ov, ob, val),
             _ -> |codec|::emit_i32_const(ov, ob, (val & 4294967295) as u32)
@@ -887,9 +869,7 @@ public machine lower_wasm_function(
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8],
         is_m64: bool
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         |codec|::emit_u8(
             ov,
             ob,
@@ -904,9 +884,7 @@ public machine lower_wasm_function(
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8],
         is_m64: bool
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         |codec|::emit_u8(
             ov,
             ob,
@@ -923,9 +901,7 @@ public machine lower_wasm_function(
         ws: @WasmLowerWorkspace,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let fb: u32 = resolve_local(ws, ws.frame_base_local);
         let ctrl: u32 = resolve_local(ws, ws.coro_ctrl_local);
         transition ws.coro_active {
@@ -982,7 +958,8 @@ public machine lower_wasm_function(
             fb: u32,
             pid: u64
         ) -> bool
-            terminates?
+            requires pid <= 128
+            terminates by 128 - pid
         {
             transition pid <= ir.place_count && pid < 128 {
                 true -> step_sp(ir, is_m64, ws, ov, ob, fb, pid),
@@ -998,7 +975,6 @@ public machine lower_wasm_function(
                 pid: u64
             ) -> bool
                 requires pid < 128, pid < |psi|::MAX_PLACES
-                terminates?
             {
                 let pl: |psi|::Place = ir.places[pid];
                 let ab: u64 = match is_m64 {
@@ -1038,9 +1014,7 @@ public machine lower_wasm_function(
         ws: @WasmLowerWorkspace,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition !ws.coro_active && ws.frame_size > 0 {
             true ->
                 |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, resolve_local(ws, ws.frame_base_local)) && emit_addr_const(ov, ob, is_m64, ws.frame_size)
@@ -1055,9 +1029,7 @@ public machine lower_wasm_function(
         ty: u16,
         is_m64: bool,
         off: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition {
             ty == |psi|::TY_U8 || ty == |psi|::TY_BOOL -> |codec|::emit_mem_op(ov, ob, |codec|::OP_I32_LOAD8_U, 0, off),
             ty == |psi|::TY_I8 -> |codec|::emit_mem_op(ov, ob, |codec|::OP_I32_LOAD8_S, 0, off),
@@ -1077,9 +1049,7 @@ public machine lower_wasm_function(
         ty: u16,
         is_m64: bool,
         off: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition {
             ty == |psi|::TY_U8 || ty == |psi|::TY_I8 || ty == |psi|::TY_BOOL -> |codec|::emit_mem_op(ov, ob, |codec|::OP_I32_STORE8, 0, off),
             ty == |psi|::TY_U16 || ty == |psi|::TY_I16 -> |codec|::emit_mem_op(ov, ob, |codec|::OP_I32_STORE16, 1, off),
@@ -1097,9 +1067,7 @@ public machine lower_wasm_function(
         vid: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition vid >= 1 && vid <= ir.val_count && vid < 1024 && ws.val_ty[vid] != 0 {
             true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, resolve_local(ws, ws.val_loc[vid])),
             _ -> true
@@ -1112,9 +1080,7 @@ public machine lower_wasm_function(
         vid: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition vid >= 1 && vid <= ir.val_count && vid < 1024 && ws.val_ty[vid] != 0 {
             true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, resolve_local(ws, ws.val_loc[vid])),
             _ -> true
@@ -1128,9 +1094,7 @@ public machine lower_wasm_function(
         is_m64: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition pid >= 1 && pid < 128 && ws.place_kind[pid] == 2 {
             true ->
                 |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, resolve_local(ws, ws.frame_base_local)) && emit_addr_const(
@@ -1154,7 +1118,8 @@ public machine lower_wasm_function(
         ob: @mutable [u8],
         idx: u32
     ) -> bool
-        terminates?
+        requires idx <= 2048
+        terminates by 2048 - idx
     {
         transition idx < ws.cfg_plan.op_count && idx < 2048 {
             true -> step_op(prog, ir, wprog, ws, is_m64, addr_ty, ov, ob, idx),
@@ -1172,7 +1137,6 @@ public machine lower_wasm_function(
             idx: u32
         ) -> bool
             requires idx < 2048
-            terminates?
         {
             let op: |cfg|::ReloopOp = ws.cfg_plan.ops[idx];
             let disp: u32 = resolve_local(ws, ws.disp_local);
@@ -1231,9 +1195,7 @@ public machine lower_wasm_function(
             n: u32,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             let ok0: bool = |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, disp) && |codec|::emit_u8(ov, ob, |codec|::OP_BR_TABLE) && |slab|::out_view_push_leb_u32(
                 ov,
                 ob,
@@ -1246,7 +1208,8 @@ public machine lower_wasm_function(
                 ov: @mutable |slab|::OutputView,
                 ob: @mutable [u8]
             ) -> bool
-                terminates?
+                requires i <= 256
+                terminates by 256 - i
             {
                 transition i < n && i < 256 {
                     true -> do_pt(n, i, ov, ob),
@@ -1259,7 +1222,6 @@ public machine lower_wasm_function(
                     ob: @mutable [u8]
                 ) -> bool
                     requires i < 256
-                    terminates?
                 {
                     transition |slab|::out_view_push_leb_u32(ov, ob, i) {
                         true -> push_targets(n, i + 1, ov, ob),
@@ -1275,9 +1237,7 @@ public machine lower_wasm_function(
         is_restore: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ctrl: u32 = resolve_local(ws, ws.coro_ctrl_local);
         let slot0: u64 = 0;
         let ok0: bool = walk_grp(ws, ctrl, is_restore, 127, ws.n_i32 as u32, 0, slot0, ov, ob);
@@ -1299,7 +1259,8 @@ public machine lower_wasm_function(
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
         ) -> bool
-            terminates?
+            requires ord <= 256
+            terminates by 256 - ord
         {
             transition ord < cnt && ord < 256 && ty <= 255 && base_slot <= 4096 {
                 true -> step_lg(ws, ctrl, is_restore, ty, cnt, ord, base_slot, ov, ob),
@@ -1318,7 +1279,6 @@ public machine lower_wasm_function(
             ob: @mutable [u8]
         ) -> bool
             requires ord < 256, ty <= 255, base_slot <= 4096
-            terminates?
         {
             let tag: u32 = (ty << 16) | ord;
             let skip: bool = tag == ws.frame_base_local || tag == ws.disp_local || tag == ws.coro_resume_local;
@@ -1340,9 +1300,7 @@ public machine lower_wasm_function(
             is_restore: bool,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition is_restore {
                 true -> {
                     |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ctrl) && match ty {
@@ -1371,9 +1329,7 @@ public machine lower_wasm_function(
         disp: u32,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ctrl: u32 = resolve_local(ws, ws.coro_ctrl_local);
         let st: u32 = resolve_local(ws, ws.scratch_i32_a);
         let resl: u32 = resolve_local(ws, ws.coro_resume_local);
@@ -1417,7 +1373,8 @@ public machine lower_wasm_function(
             ob: @mutable [u8],
             pid: u64
         ) -> bool
-            terminates?
+            requires pid <= 128
+            terminates by 128 - pid
         {
             transition pid <= ir.place_count && pid < 128 {
                 true -> chk_fp(ir, ws, is_m64, ctrl, ov, ob, pid),
@@ -1433,7 +1390,6 @@ public machine lower_wasm_function(
                 pid: u64
             ) -> bool
                 requires pid < 128, pid < |psi|::MAX_PLACES
-                terminates?
             {
                 let pl: |psi|::Place = ir.places[pid];
                 transition pl.kind == |psi|::PLACE_PARAM && ws.place_kind[pid] != 0 {
@@ -1462,7 +1418,8 @@ public machine lower_wasm_function(
             ob: @mutable [u8],
             k: u32
         ) -> bool
-            terminates?
+            requires k <= 32
+            terminates by 32 - k
         {
             transition k <= ws.coro_park_count && k < 32 {
                 true -> step_spd(ws, st, disp, ov, ob, k),
@@ -1477,7 +1434,6 @@ public machine lower_wasm_function(
                 k: u32
             ) -> bool
                 requires k < 32
-                terminates?
             {
                 let ok: bool = |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, st) && |codec|::emit_i32_const(ov, ob, k) && |codec|::emit_u8(
                     ov,
@@ -1497,9 +1453,7 @@ public machine lower_wasm_function(
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8],
         wty: u8
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         // Expects `ctrl_ptr` already pushed on stack; loads REPLY_SLOT_OFF and converts to `wty`.
         transition wty {
             127 -> {
@@ -1526,9 +1480,7 @@ public machine lower_wasm_function(
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8],
         blk_id: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition blk_id >= 1 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
             true -> dispatch_bi(prog, ir, wprog, ws, is_m64, addr_ty, ov, ob, ir.blocks[blk_id].first_inst, ir.blocks[blk_id].inst_count),
             _ -> true
@@ -1544,9 +1496,7 @@ public machine lower_wasm_function(
             ob: @mutable [u8],
             first: u64,
             cnt: u64
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition ws.coro_active && has_park_from(ir, first, cnt, 0) {
                 true -> walk_coro_bi(prog, ir, wprog, ws, is_m64, addr_ty, ov, ob, first, cnt, 0, false),
                 _ -> walk_bi(prog, ir, wprog, ws, is_m64, addr_ty, ov, ob, first, cnt, 0)
@@ -1558,7 +1508,8 @@ public machine lower_wasm_function(
             cnt: u64,
             k: u64
         ) -> bool
-            terminates?
+            requires k <= 4096
+            terminates by 4096 - k
         {
             transition k < cnt && k < 4096 && first < |psi|::MAX_INSTS && k < |psi|::MAX_INSTS - first {
                 true -> chk_hp(ir, first, cnt, k),
@@ -1571,7 +1522,6 @@ public machine lower_wasm_function(
                 k: u64
             ) -> bool
                 requires k < 4096, first < |psi|::MAX_INSTS, k < |psi|::MAX_INSTS - first
-                terminates?
             {
                 let iid: u64 = first + k;
                 let erased: bool = (ir.inst_flags[iid] & |psi|::INST_ERASED) != 0;
@@ -1586,7 +1536,8 @@ public machine lower_wasm_function(
             iid: u64,
             idx: u32
         ) -> u32
-            terminates?
+            requires idx <= 32
+            terminates by 32 - idx
         {
             transition idx <= ws.coro_park_count && idx < 32 {
                 true -> chk_fpid(ws, iid, idx),
@@ -1598,7 +1549,6 @@ public machine lower_wasm_function(
                 idx: u32
             ) -> u32
                 requires idx < 32
-                terminates?
             {
                 transition ws.coro_park_inst[idx] == iid {
                     true -> idx,
@@ -1620,7 +1570,8 @@ public machine lower_wasm_function(
             k: u64,
             in_guard: bool
         ) -> bool
-            terminates?
+            requires k <= 4096
+            terminates by 4096 - k
         {
             transition k < cnt && k < 4096 && first < |psi|::MAX_INSTS && k < |psi|::MAX_INSTS - first {
                 true -> step_coro_bi(prog, ir, wprog, ws, is_m64, addr_ty, ov, ob, first, cnt, k, in_guard),
@@ -1646,7 +1597,6 @@ public machine lower_wasm_function(
             in_guard: bool
         ) -> bool
             requires k < 4096, first < |psi|::MAX_INSTS, k < |psi|::MAX_INSTS - first
-            terminates?
         {
             let iid: u64 = first + k;
             let inst: |psi|::Inst = ir.insts[iid];
@@ -1700,7 +1650,6 @@ public machine lower_wasm_function(
             g_now: bool
         ) -> bool
             requires k < 4096
-            terminates?
         {
             let pid: u32 = find_park_id(ws, iid, 1);
             let ctrl: u32 = resolve_local(ws, ws.coro_ctrl_local);
@@ -1779,7 +1728,8 @@ public machine lower_wasm_function(
             cnt: u64,
             k: u64
         ) -> bool
-            terminates?
+            requires k <= 4096
+            terminates by 4096 - k
         {
             transition k < cnt && k < 4096 && first < |psi|::MAX_INSTS && k < |psi|::MAX_INSTS - first {
                 true -> step_bi(prog, ir, wprog, ws, is_m64, addr_ty, ov, ob, first, cnt, k),
@@ -1800,7 +1750,6 @@ public machine lower_wasm_function(
             k: u64
         ) -> bool
             requires k < 4096, first < |psi|::MAX_INSTS, k < |psi|::MAX_INSTS - first
-            terminates?
         {
             let iid: u64 = first + k;
             let inst: |psi|::Inst = ir.insts[iid];
@@ -1824,9 +1773,7 @@ public machine lower_wasm_function(
         vid: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let wty: u8 = match vid >= 1 && vid <= ir.val_count && vid < 1024 {
             true -> ws.val_ty[vid],
             _ -> 0u8
@@ -1861,9 +1808,7 @@ public machine lower_wasm_function(
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8],
         blk_id: u64
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition blk_id >= 1 && blk_id <= ir.block_count && blk_id < |psi|::MAX_BLOCKS {
             true -> step_bt(ir, wprog, ws, is_m64, ov, ob, ir.blocks[blk_id].term_inst),
             _ -> true
@@ -1876,9 +1821,7 @@ public machine lower_wasm_function(
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8],
             tid: u64
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition tid >= 1 && tid <= ir.inst_count && tid < |psi|::MAX_INSTS {
                 true -> do_bt(ir, wprog, ws, is_m64, ov, ob, ir.insts[tid]),
                 _ -> emit_ret_term(ir, ws, is_m64, ov, ob, 0)
@@ -1891,9 +1834,7 @@ public machine lower_wasm_function(
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8],
             ret_vid: u64
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition ws.coro_active {
                 true -> {
                     let ctrl: u32 = resolve_local(ws, ws.coro_ctrl_local);
@@ -1930,9 +1871,7 @@ public machine lower_wasm_function(
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8],
             inst: |psi|::Inst
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition inst.op {
                 6 -> emit_ret_term(ir, ws, is_m64, ov, ob, inst.arg0),
                 47 -> |codec|::emit_u8(ov, ob, |codec|::OP_UNREACHABLE),
@@ -1960,9 +1899,7 @@ public machine lower_wasm_function(
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8],
             code_vid: u64
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             // Find `proc_exit` import index (wasi_tag == 1).
             let imp_idx: u32 = find_wasi_imp(wprog, 1, 0);
             transition imp_idx != 4294967295 {
@@ -1983,7 +1920,8 @@ public machine lower_wasm_function(
         tag: u8,
         i: u32
     ) -> u32
-        terminates?
+        requires i <= 32
+        terminates by 32 - i
     {
         transition i < wprog.import_count && i < 32 {
             true -> chk_wi(wprog, tag, i),
@@ -1995,7 +1933,6 @@ public machine lower_wasm_function(
             i: u32
         ) -> u32
             requires i < 32
-            terminates?
         {
             transition wprog.imports[i].wasi_tag == tag {
                 true -> i,
@@ -2009,7 +1946,8 @@ public machine lower_wasm_function(
         decl_id: u32,
         i: u32
     ) -> u32
-        terminates?
+        requires i <= 64
+        terminates by 64 - i
     {
         transition i < wprog.func_count && i < 64 {
             true -> chk_fd(wprog, decl_id, i),
@@ -2021,7 +1959,6 @@ public machine lower_wasm_function(
             i: u32
         ) -> u32
             requires i < 64
-            terminates?
         {
             transition wprog.funcs[i].decl_id == decl_id && wprog.import_count <= 32 {
                 true -> {
@@ -2035,16 +1972,15 @@ public machine lower_wasm_function(
     machine intern_table_slot(
         wprog: @mutable |tp|::WasmProgramTable,
         wasm_fidx: u32
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         find_ts(wprog, wasm_fidx, 0)
         machine find_ts(
             wprog: @mutable |tp|::WasmProgramTable,
             wasm_fidx: u32,
             i: u32
         ) -> u32
-            terminates?
+            requires i <= 64
+            terminates by 64 - i
         {
             transition i < wprog.table_count && i < 64 {
                 true -> chk_ts(wprog, wasm_fidx, i),
@@ -2057,7 +1993,6 @@ public machine lower_wasm_function(
             i: u32
         ) -> u32
             requires i < 64
-            terminates?
         {
             transition wprog.table_funcs[i] == wasm_fidx {
                 true -> {
@@ -2069,9 +2004,7 @@ public machine lower_wasm_function(
         machine add_ts(
             wprog: @mutable |tp|::WasmProgramTable,
             wasm_fidx: u32
-        ) -> u32
-            terminates?
-        {
+        ) -> u32 {
             let idx: u32 = wprog.table_count;
             transition idx < 64 {
                 true -> {
@@ -2094,9 +2027,7 @@ public machine lower_wasm_function(
         lhs: u64,
         rhs: u64,
         imm_v: u64
-    ) -> |wops|::WasmValCtx
-        terminates?
-    {
+    ) -> |wops|::WasmValCtx {
         let dv: bool = dst >= 1 && dst <= ir.val_count && dst < 1024;
         let lv: bool = lhs >= 1 && lhs <= ir.val_count && lhs < 1024;
         let rv: bool = rhs >= 1 && rhs <= ir.val_count && rhs < 1024;
@@ -2173,9 +2104,7 @@ public machine lower_wasm_function(
         ob: @mutable [u8],
         iid: u64,
         inst: |psi|::Inst
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let dst: u64 = inst.dst;
         let dty: u16 = match dst >= 1 && dst <= ir.val_count && dst < 1024 {
             true -> ir.vals[dst].type_id,
@@ -2373,9 +2302,7 @@ public machine lower_wasm_function(
         inst: |psi|::Inst,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition {
             inst.op >= 7 && inst.op <= 10 -> |wops|::emit_cmp_op(pack_val_ctx(prog, ir, ws, is_m64, dst, 0u16, inst.arg0, inst.arg1, 0), inst.op, ov, ob),
             inst.op == 47 -> |codec|::emit_u8(ov, ob, |codec|::OP_UNREACHABLE),
@@ -2394,9 +2321,7 @@ public machine lower_wasm_function(
         imm: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition dw {
             126 -> {
                 |codec|::emit_i64_const(ov, ob, imm) && emit_set_raw(ws, dst, ov, ob)
@@ -2415,9 +2340,7 @@ public machine lower_wasm_function(
         imm: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition dty == |psi|::TY_F32 {
             true -> {
                 |codec|::emit_f32_const_bits(ov, ob, (imm & 4294967295) as u32) && emit_set_raw(ws, dst, ov, ob)
@@ -2433,9 +2356,7 @@ public machine lower_wasm_function(
         dst: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition dst >= 1 && dst < 1024 && ws.val_ty[dst] != 0 {
             true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, resolve_local(ws, ws.val_loc[dst])),
             _ -> true
@@ -2450,9 +2371,7 @@ public machine lower_wasm_function(
         pid: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition pid >= 1 && pid < 128 && dst >= 1 && dst < 1024 && ws.val_ty[dst] != 0 {
             true -> do_rp(ir, ws, is_m64, dst, pid, ov, ob),
             _ -> true
@@ -2467,7 +2386,6 @@ public machine lower_wasm_function(
             ob: @mutable [u8]
         ) -> bool
             requires pid < 128, pid < |psi|::MAX_PLACES, dst < 1024
-            terminates?
         {
             let pl: |psi|::Place = ir.places[pid];
             transition ws.place_kind[pid] {
@@ -2501,9 +2419,7 @@ public machine lower_wasm_function(
         vid: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition pid >= 1 && pid < 128 && vid >= 1 && vid < 1024 {
             true -> do_sp(ir, ws, is_m64, pid, vid, ov, ob),
             _ -> true
@@ -2518,7 +2434,6 @@ public machine lower_wasm_function(
             ob: @mutable [u8]
         ) -> bool
             requires pid < 128, pid < |psi|::MAX_PLACES, vid < 1024
-            terminates?
         {
             let pl: |psi|::Place = ir.places[pid];
             transition ws.place_kind[pid] {
@@ -2544,7 +2459,8 @@ public machine lower_wasm_function(
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
     ) -> bool
-        terminates?
+        requires k <= 512
+        terminates by 512 - k
     {
         transition k < cnt && first_arg < 512 && k < 512 && first_arg + k <= ir.call_arg_count {
             true -> step_a(ir, ws, first_arg, cnt, k, ov, ob),
@@ -2560,7 +2476,6 @@ public machine lower_wasm_function(
             ob: @mutable [u8]
         ) -> bool
             requires first_arg < 512, k < 512
-            terminates?
         {
             let cidx: u64 = first_arg + k;
             let avid: u64 = match cidx < 512 {
@@ -2603,9 +2518,7 @@ public machine lower_wasm_function(
         inst: |psi|::Inst,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let decl32: u32 = match inst.arg0 <= 4294967295 {
             true -> inst.arg0 as u32,
             _ -> 0u32
@@ -2629,9 +2542,7 @@ public machine lower_wasm_function(
         target_decl: u32,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let wfidx: u32 = find_func_by_decl(wprog, target_decl, 0);
         let slot: u32 = match wfidx != 4294967295 {
             true -> intern_table_slot(wprog, wfidx),
@@ -2649,9 +2560,7 @@ public machine lower_wasm_function(
         inst: |psi|::Inst,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let arg_cnt: u64 = inst.imm & 255;
         let first_arg: u64 = inst.arg1;
         // Build FuncType from call_args[first_arg..+arg_cnt] + dw
@@ -2681,7 +2590,8 @@ public machine lower_wasm_function(
             ft: @mutable |tp|::WasmFuncType,
             k: u8
         )
-            terminates?
+            requires k <= 16
+            terminates by 16 - k
         {
             transition k < cnt && k < 16 && base < 512 && (k as u64) < 512 - base {
                 true -> step_fp(ir, ws, base, cnt, ft, k),
@@ -2697,7 +2607,6 @@ public machine lower_wasm_function(
                 k: u8
             )
                 requires k < 16, base < 512
-                terminates?
             {
                 let cidx: u64 = base + (k as u64);
                 let vid: u64 = match cidx < 512 {
@@ -2725,9 +2634,7 @@ public machine lower_wasm_function(
         field_idx: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let foff: u64 = match field_idx <= 4096 {
             true -> field_idx * 8,
             _ -> 0u64
@@ -2744,9 +2651,7 @@ public machine lower_wasm_function(
         field_idx: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let vty: u16 = match vid >= 1 && vid < 1024 {
             true -> ir.vals[vid].type_id,
             _ -> |psi|::TY_U64
@@ -2768,9 +2673,7 @@ public machine lower_wasm_function(
         idx_v: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ab: u64 = match is_m64 {
             true -> 8u64,
             _ -> 4u64
@@ -2789,9 +2692,7 @@ public machine lower_wasm_function(
         val_v: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ab: u64 = match is_m64 {
             true -> 8u64,
             _ -> 4u64
@@ -2813,9 +2714,7 @@ public machine lower_wasm_function(
         esz: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let iw: u8 = match idx_v >= 1 && idx_v < 1024 {
             true -> ws.val_ty[idx_v],
             _ -> |tp|::WASM_VAL_I64
@@ -2847,9 +2746,7 @@ public machine lower_wasm_function(
         pid: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition pid >= 1 && pid < 128 && ws.place_kind[pid] == 1 {
             true ->
                 |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, resolve_local(ws, ws.place_loc[pid])) && emit_load_for_ty(ov, ob, dty, is_m64, 0)
@@ -2866,9 +2763,7 @@ public machine lower_wasm_function(
         vid: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let vty: u16 = match vid >= 1 && vid < 1024 {
             true -> ir.vals[vid].type_id,
             _ -> |psi|::TY_U64
@@ -2891,9 +2786,7 @@ public machine lower_wasm_function(
         fidx: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let foff: u64 = match fidx <= 4096 {
             true -> fidx * 8,
             _ -> 0u64
@@ -2915,9 +2808,7 @@ public machine lower_wasm_function(
         fidx: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let vty: u16 = match vid >= 1 && vid < 1024 {
             true -> ir.vals[vid].type_id,
             _ -> |psi|::TY_U64
@@ -2942,9 +2833,7 @@ public machine lower_wasm_function(
         pid: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ab: u64 = match is_m64 {
             true -> 8u64,
             _ -> 4u64
@@ -2959,9 +2848,7 @@ public machine lower_wasm_function(
         ws: @WasmLowerWorkspace,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let tmp64: u32 = resolve_local(ws, ws.scratch_i64_c);
         |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_TEE, tmp64) && |codec|::emit_i64_const(ov, ob, 4294967295) && |codec|::emit_u8(
             ov,
@@ -2980,9 +2867,7 @@ public machine lower_wasm_function(
         is_m64: bool,
         pid: u64,
         fallback_ty: u16
-    ) -> u64
-        terminates?
-    {
+    ) -> u64 {
         let ab: u64 = match is_m64 {
             true -> 8u64,
             _ -> 4u64
@@ -3022,9 +2907,7 @@ public machine lower_wasm_function(
         is_gt: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ab: u64 = match is_m64 {
             true -> 8u64,
             _ -> 4u64
@@ -3059,9 +2942,7 @@ public machine lower_wasm_function(
         foff_idx: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let stride: u64 = resolve_slice_stride(prog, ir, is_m64, pid, dty);
         let ety: u16 = match pid >= 1 && pid < |psi|::MAX_PLACES {
             true -> ir.places[pid].elem_type,
@@ -3091,9 +2972,7 @@ public machine lower_wasm_function(
         val_v: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let vty: u16 = match val_v >= 1 && val_v < 1024 {
             true -> ir.vals[val_v].type_id,
             _ -> |psi|::TY_U8
@@ -3120,9 +2999,7 @@ public machine lower_wasm_function(
         imm: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let lo_v: u64 = (imm >> 8) & 255;
         let hi_v: u64 = imm & 255;
         let ab: u64 = match is_m64 {
@@ -3187,9 +3064,7 @@ public machine lower_wasm_function(
         slen: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ab: u64 = match is_m64 {
             true -> 8u64,
             _ -> 4u64
@@ -3219,9 +3094,7 @@ public machine lower_wasm_function(
         tag: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ok0: bool = emit_place_addr(ir, ws, pid, is_m64, ov, ob) && |codec|::emit_i32_const(ov, ob, (tag & 255) as u32) && |codec|::emit_mem_op(
             ov,
             ob,
@@ -3241,7 +3114,8 @@ public machine lower_wasm_function(
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
         ) -> bool
-            terminates?
+            requires k <= 512
+            terminates by 512 - k
         {
             transition k < cnt && base < 512 && k < 512 && base + k <= ir.call_arg_count {
                 true -> step_sf(ir, ws, is_m64, pid, base, cnt, k, ov, ob),
@@ -3259,7 +3133,6 @@ public machine lower_wasm_function(
                 ob: @mutable [u8]
             ) -> bool
                 requires base < 512, k < 512
-                terminates?
             {
                 let cidx: u64 = base + k;
                 let vid: u64 = match cidx < 512 {
@@ -3302,9 +3175,7 @@ public machine lower_wasm_function(
         is_deref: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ok0: bool = match is_deref && pid >= 1 && pid < 128 && ws.place_kind[pid] == 1 {
             true -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, resolve_local(ws, ws.place_loc[pid])),
             _ -> emit_place_addr(ir, ws, pid, is_m64, ov, ob)
@@ -3322,9 +3193,7 @@ public machine lower_wasm_function(
         boff: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let safe_off: u64 = match boff <= 65536 {
             true -> 8 + boff,
             _ -> 8u64
@@ -3342,9 +3211,7 @@ public machine lower_wasm_function(
         inst: |psi|::Inst,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let k: u64 = inst.imm;
         let is_write: bool = k == |psi|::IO_CONSOLE_WRITE || k == |psi|::IO_CONSOLE_WRITE_LINE || k == |psi|::IO_ERROR_WRITE || k == |psi|::IO_ERROR_WRITE_LINE;
         let is_line: bool = k == |psi|::IO_CONSOLE_WRITE_LINE || k == |psi|::IO_ERROR_WRITE_LINE;
@@ -3369,9 +3236,7 @@ public machine lower_wasm_function(
             slice_vid: u64,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             // Scratch inside null/scratch region 0x03E0..0x0400 (32B):
             // 0x03E0(992): iov[0].base, 0x03E4(996): iov[0].len
             // 0x03E8(1000): iov[1].base=1016, 0x03EC(1004): iov[1].len=1
@@ -3440,9 +3305,7 @@ public machine lower_wasm_function(
             max_vid: u64,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             let ab: u64 = match is_m64 {
                 true -> 8u64,
                 _ -> 4u64
@@ -3488,9 +3351,7 @@ public machine lower_wasm_function(
         imm: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let is_sl_to_arr: bool = ((imm >> 8) & |psi|::RECAST_FLAG_SLICE_TO_ARR) != 0;
         emit_val_get(ir, ws, arg0, ov, ob) && match is_sl_to_arr {
             true -> emit_load_for_ty(ov, ob, |psi|::TY_ADDRESS, is_m64, 0),
@@ -3508,9 +3369,7 @@ public machine lower_wasm_function(
         hdr_p: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition src_p >= 1 && src_p < |psi|::MAX_PLACES && hdr_p >= 1 && hdr_p < |psi|::MAX_PLACES {
             true -> do_bv_w(prog, ir, ws, is_m64, dst, src_p, hdr_p, ov, ob),
             _ -> false
@@ -3527,7 +3386,6 @@ public machine lower_wasm_function(
             ob: @mutable [u8]
         ) -> bool
             requires src_p < |psi|::MAX_PLACES, hdr_p < |psi|::MAX_PLACES
-            terminates?
         {
             let ab: u64 = match is_m64 {
                 true -> 8u64,
@@ -3596,9 +3454,7 @@ public machine lower_wasm_function(
         w: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ab: u64 = match is_m64 {
             true -> 8u64,
             _ -> 4u64
@@ -3631,9 +3487,7 @@ public machine lower_wasm_function(
         imm: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let w: u64 = imm & 255;
         let bo: u64 = (imm >> 8) & 255;
         let dw: u8 = |wops|::type_to_wasm_val(dty, is_m64);
@@ -3682,9 +3536,7 @@ public machine lower_wasm_function(
         imm: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let w: u64 = imm & 255;
         let bo: u64 = (imm >> 8) & 255;
         let ok_w: bool = w == 1 || w == 2 || w == 4 || w == 8;
@@ -3720,9 +3572,7 @@ public machine lower_wasm_function(
         imm: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let dst_lsb: u64 = (imm >> 16) & 63;
         let w: u64 = imm & 63;
         transition w > 0 && w <= 63 {
@@ -3749,9 +3599,7 @@ public machine lower_wasm_function(
         imm: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let dst_lsb: u64 = (imm >> 16) & 63;
         let w: u64 = imm & 63;
         transition dst_pid >= 1 && dst_pid < 128 && dst_pid < |psi|::MAX_PLACES && w > 0 && w <= 63 && dst_lsb + w <= 64 {
@@ -3770,7 +3618,6 @@ public machine lower_wasm_function(
             ob: @mutable [u8]
         ) -> bool
             requires dst_pid < 128, dst_pid < |psi|::MAX_PLACES, w > 0, w <= 63, lsb <= 63
-            terminates?
         {
             let mask: u64 = (1u64 << w) - 1u64;
             let sh: u64 = shift_bits_mask(lsb, w, 0, 0);
@@ -3806,15 +3653,14 @@ public machine lower_wasm_function(
             };
             ok_upd && match ws.place_kind[dst_pid] {
                 1 -> |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, resolve_local(ws, ws.place_loc[dst_pid])),
-                2 -> {
+                _ -> {
                     |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_SET, tmp) && emit_place_addr(ir, ws, dst_pid, is_m64, ov, ob) && |codec|::emit_u32_op(
                         ov,
                         ob,
                         |codec|::OP_LOCAL_GET,
                         tmp
                     ) && emit_store_for_ty(ov, ob, pl.type_id, is_m64, 0)
-                },
-                _ -> false
+                }
             }
         }
         machine shift_bits_mask(
@@ -3823,8 +3669,8 @@ public machine lower_wasm_function(
             i: u64,
             acc: u64
         ) -> u64
-            requires lsb <= 63, w <= 63
-            terminates?
+            requires lsb <= 63, w <= 63, i <= w
+            terminates by w - i
         {
             transition i < w && lsb + i < 64 {
                 true -> shift_bits_mask(lsb, w, i + 1, acc | |arena|::bit_u64((lsb + i) as u8)),
@@ -3842,9 +3688,7 @@ public machine lower_wasm_function(
         pid: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         transition pid >= 1 && pid < |psi|::MAX_PLACES {
             true -> do_al_w(prog, ir, ws, is_m64, dst, pid, ov, ob),
             _ -> false
@@ -3860,7 +3704,6 @@ public machine lower_wasm_function(
             ob: @mutable [u8]
         ) -> bool
             requires pid < |psi|::MAX_PLACES
-            terminates?
         {
             let p: |psi|::Place = ir.places[pid];
             let raw_ty: u16 = match |psi|::is_borrow_type(p.type_id) {
@@ -3895,9 +3738,7 @@ public machine lower_wasm_function(
         inst: |psi|::Inst,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let pk: u64 = inst.imm & 255;
         let aux: u64 = inst.imm >> 8;
         let sub_bin: u32 = |wops|::simd_pk_wasm_binop(pk);
@@ -3959,9 +3800,7 @@ public machine lower_wasm_function(
             vid: u64,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             emit_val_get(ir, ws, vid, ov, ob) && match vid >= 1 && vid < 1024 && ws.val_ty[vid] != |tp|::WASM_VAL_V128 {
                 true -> |codec|::emit_simd_mem(ov, ob, |codec|::SIMD_V128_LOAD, 4, 0),
                 _ -> true
@@ -3976,9 +3815,7 @@ public machine lower_wasm_function(
         inst: |psi|::Inst,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let pk: u64 = inst.imm & 255;
         let aux: u64 = (inst.imm >> 8) & 65535;
         let load0: bool = emit_val_get(ir, ws, inst.arg0, ov, ob) && |codec|::emit_simd_mem(ov, ob, |codec|::SIMD_V128_LOAD, 4, 0);
@@ -4038,9 +3875,7 @@ public machine lower_wasm_function(
         target_decl: u32,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let wfidx: u32 = find_func_by_decl(wprog, target_decl, 0);
         let slot: u32 = match wfidx != 4294967295 {
             true -> intern_table_slot(wprog, wfidx),
@@ -4058,9 +3893,7 @@ public machine lower_wasm_function(
         inst: |psi|::Inst,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let fr_idx: u32 = find_wasi_imp(wprog, 3, 0);
         transition fr_idx != 4294967295 {
             true -> {
@@ -4095,9 +3928,7 @@ public machine lower_wasm_function(
         inst: |psi|::Inst,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let fid: u64 = inst.arg0;
         let is_sys: bool = (inst.arg1 & 2) != 0;
         let ok_imp: bool = !is_sys && fid < 64 && wprog.import_count > 0;
@@ -4124,9 +3955,7 @@ public machine lower_wasm_function(
         pred: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         // Compute byte observation predicates `(non_empty=8, no_nul=1, ascii=4)` on slice `(ptr, len)` on Wasm.
         let ab: u64 = match is_m64 {
             true -> 8u64,
@@ -4217,9 +4046,7 @@ public machine lower_wasm_function(
         off_v: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         emit_place_addr(ir, ws, pid, is_m64, ov, ob) && match off_v != 0 {
             true -> emit_addr_scaled_idx(ir, ws, is_m64, off_v, 1, ov, ob) && emit_addr_add(ov, ob, is_m64),
             _ -> true
@@ -4235,9 +4062,7 @@ public machine lower_wasm_function(
         vec_v: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         emit_place_addr(ir, ws, pid, is_m64, ov, ob) && match off_v != 0 {
             true -> emit_addr_scaled_idx(ir, ws, is_m64, off_v, 1, ov, ob) && emit_addr_add(ov, ob, is_m64),
             _ -> true
@@ -4255,9 +4080,7 @@ public machine lower_wasm_function(
         static_bound: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let ab: u64 = match is_m64 {
             true -> 8u64,
             _ -> 4u64
@@ -4422,9 +4245,7 @@ public machine lower_wasm_function(
         is_m64: bool,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, cur) && |codec|::emit_i64_const(ov, ob, 0) && |codec|::emit_mem_op(
             ov,
             ob,
@@ -4494,9 +4315,7 @@ public machine lower_wasm_function(
         req_v: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         // Fallback when OP_PARK appears outside coroutine lowering: return request value directly.
         emit_val_get(ir, ws, req_v, ov, ob) && emit_val_set(ir, ws, dst, ov, ob)
     }
@@ -4506,7 +4325,8 @@ public machine lower_wasm_function(
         worker_decl: u32,
         i: u32
     ) -> u32
-        terminates?
+        requires i <= 64
+        terminates by 64 - i
     {
         transition i < wprog.func_count && i < 64 {
             true -> chk_cf(wprog, worker_decl, i),
@@ -4518,7 +4338,6 @@ public machine lower_wasm_function(
             i: u32
         ) -> u32
             requires i < 64
-            terminates?
         {
             let e: |tp|::WasmFuncEntry = wprog.funcs[i];
             let matched: bool = e.is_coro && (worker_decl == 0 || e.decl_id == worker_decl);
@@ -4539,9 +4358,7 @@ public machine lower_wasm_function(
         dst_l: u32,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         // Supports `arg0` passed either as a ValId (pointer/address) or directly as the claim PlaceId.
         let as_val: bool = arg0 >= 1 && arg0 <= ir.val_count && arg0 < 1024 && ws.val_ty[arg0] != 0 && (ir.vals[arg0].type_id == |psi|::TY_ADDRESS
             || ir.vals[arg0].type_id == |psi|::TY_I64 || ir.vals[arg0].type_id == |psi|::TY_U64 || ir.vals[arg0].type_id == |psi|::TY_I32 || ir.vals[arg0].type_id == |psi|::TY_U32);
@@ -4588,9 +4405,7 @@ public machine lower_wasm_function(
         inst: |psi|::Inst,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let tag: u64 = (inst.imm >> 8) & 255;
         let plan: u64 = inst.imm & 255;
         let worker_decl: u32 = ((inst.imm >> 16) & 65535) as u32;
@@ -4632,9 +4447,7 @@ public machine lower_wasm_function(
             dst: u64,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition dst >= 1 && dst < 1024 && dw != 0 {
                 true -> {
                     match dw {
@@ -4655,9 +4468,7 @@ public machine lower_wasm_function(
             dst: u64,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition dst >= 1 && dst < 1024 && dw != 0 {
                 true -> {
                     match dw == |tp|::WASM_VAL_I64 {
@@ -4685,9 +4496,7 @@ public machine lower_wasm_function(
             arg1: u64,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             transition tag {
                 |psi|::ACT_OP_PREPARE -> {
                     |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ctrl) && |codec|::emit_i64_const(ov, ob, 0) && |codec|::emit_mem_op(
@@ -4781,9 +4590,7 @@ public machine lower_wasm_function(
             arg1: u64,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             let ok0: bool = match arg1 != 0 {
                 true ->
                     |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ctrl) && emit_val_as_i64(ir, ws, arg1, ov, ob) && |codec|::emit_mem_op(
@@ -4839,9 +4646,7 @@ public machine lower_wasm_function(
             arg1: u64,
             ov: @mutable |slab|::OutputView,
             ob: @mutable [u8]
-        ) -> bool
-            terminates?
-        {
+        ) -> bool {
             let ok0: bool = |codec|::emit_u32_op(ov, ob, |codec|::OP_LOCAL_GET, ctrl) && emit_val_as_i64(ir, ws, arg1, ov, ob) && |codec|::emit_mem_op(
                 ov,
                 ob,
@@ -4930,9 +4735,7 @@ public machine lower_wasm_function(
         delta_v: u64,
         ov: @mutable |slab|::OutputView,
         ob: @mutable [u8]
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let dw: u8 = match delta_v >= 1 && delta_v < 1024 {
             true -> ws.val_ty[delta_v],
             _ -> |tp|::WASM_VAL_I32
@@ -4951,8 +4754,6 @@ public machine finalize_wasm_wrappers(
     wprog: @mutable |tp|::WasmProgramTable,
     body_bytes: @mutable [u8],
     data_bytes: @mutable [u8]
-) -> bool
-    terminates?
-{
+) -> bool {
     |wops|::finalize_wasm_wrappers(wprog, body_bytes, data_bytes)
 }
