@@ -4789,6 +4789,88 @@ public machine check_divmod_inst(
                 _ -> leaf
             }
         }
+        // Predecessor-local bounds are gone after a join. Recover only facts
+        // inherent in the defining expression, never the current contents of
+        // a place read on another edge. Exact casts have their own fit check.
+        machine stored_residue(
+            ir: @|psi|::TerminalMachine,
+            cs: @|cst|::CheckState,
+            value: u64,
+            modulus: u64,
+            before: u64
+        ) -> |cint|::SmOpt
+            requires modulus > 0
+            terminates?
+        {
+            let known: |cint|::SmOpt = cmr_d2_base(ir, cs, value, modulus, before);
+            let last: u64 = |psi|::defining_inst(ir, value, before);
+            let first: u64 = match last > 31 {
+                true -> last - 31,
+                _ -> 1
+            };
+            mutable residues: [|cint|::SmOpt; 32];
+            transition !known.ok && last > 0 && last < |psi|::MAX_INSTS {
+                true -> visit(ir, modulus, first, first, last, @mutable residues),
+                _ -> known
+            }
+            machine operand(
+                ir: @|psi|::TerminalMachine,
+                value: u64,
+                first: u64,
+                before: u64,
+                residues: @[|cint|::SmOpt; 32]
+            ) -> |cint|::SmOpt
+                terminates?
+            {
+                let definition: u64 = |psi|::defining_inst(ir, value, before);
+                match definition > 0 && definition >= first && definition - first < 32 {
+                    true -> residues[definition - first],
+                    _ -> |cint|::SmOpt { ok: false, .. }
+                }
+            }
+            machine visit(
+                ir: @|psi|::TerminalMachine,
+                modulus: u64,
+                first: u64,
+                index: u64,
+                last: u64,
+                residues: @mutable [|cint|::SmOpt; 32]
+            ) -> |cint|::SmOpt
+                requires modulus > 0
+                terminates?
+            {
+                let unknown: |cint|::SmOpt = |cint|::SmOpt { ok: false, .. };
+                transition index >= first && index - first < 32 && index <= last && index < |psi|::MAX_INSTS {
+                    true -> {
+                        let instruction: |psi|::Inst = ir.insts[index];
+                        let carrier: u16 = instruction.type_id;
+                        let arithmetic: bool = instruction.op == |psi|::OP_ADD_TRAP || instruction.op == |psi|::OP_SUB_TRAP || instruction.op == |psi|::OP_MUL_TRAP;
+                        let residue: |cint|::SmOpt = match {
+                            |psi|::int_bit_width(carrier) <= 1 || |psi|::is_signed_type(carrier) -> unknown,
+                            instruction.op == |psi|::OP_CONST_INT -> |cint|::SmOpt {
+                                    ok: true,
+                                    val: |cint|::SmInt { neg: 0, mag: instruction.imm % modulus }
+                                },
+                            instruction.op == |psi|::OP_CAST -> operand(ir, instruction.arg0, first, index, residues),
+                            arithmetic && instruction.imm == |psi|::ARITH_EXACT ->
+                                cmr_combine(
+                                    instruction,
+                                    operand(ir, instruction.arg0, first, index, residues),
+                                    operand(ir, instruction.arg1, first, index, residues),
+                                    modulus
+                                ),
+                            _ -> unknown
+                        };
+                        residues[index - first] = residue;
+                        transition index == last {
+                            true -> residue,
+                            _ -> visit(ir, modulus, first, index + 1, last, residues)
+                        }
+                    },
+                    _ -> unknown
+                }
+            }
+        }
         machine join_store_mod_leaf(
             ir: @|psi|::TerminalMachine,
             cs: @|cst|::CheckState,
@@ -4860,7 +4942,7 @@ public machine check_divmod_inst(
                     transition {
                         bad_mut -> none_r,
                         is_st -> {
-                            let sr: |cint|::SmOpt = cmr_d2_base(ir, cs, ins.arg0, k, j);
+                            let sr: |cint|::SmOpt = stored_residue(ir, cs, ins.arg0, k, j);
                             match sr.ok && (!has_r || sr.val.mag == res) {
                                 true -> scan_stl(ir, cs, pid, k, lim, j + 1, cnt + 1, true, sr.val.mag),
                                 _ -> none_r
@@ -4942,7 +5024,7 @@ public machine check_divmod_inst(
                     transition {
                         bad_mut -> none_r,
                         is_st -> {
-                            let sr0: |cint|::SmOpt = cmr_d2_base(ir, cs, ins.arg0, k, j);
+                            let sr0: |cint|::SmOpt = stored_residue(ir, cs, ins.arg0, k, j);
                             let sr: |cint|::SmOpt = match !sr0.ok && ins.arg0 > 0 && ins.arg0 < |psi|::MAX_VALS {
                                 true -> join_store_mod_leaf(ir, cs, ins.arg0, k, j),
                                 _ -> sr0
