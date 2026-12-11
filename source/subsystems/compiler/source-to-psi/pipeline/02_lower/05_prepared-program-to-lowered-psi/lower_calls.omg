@@ -1289,10 +1289,8 @@ public machine lower_inline_record_lit_by_did(
                 ),
             _ -> raw_val
         };
-        let val_res: |lcor|::ExprResult = match (is_sub_call || is_sub_fld || is_sl_str) && sc_val.val_id > 0 && sc_val.next_tok < 4093 && |lcor|::tok_kind(
-                ts,
-                sc_val.next_tok
-            ) == |lex|::TOK_AS {
+        let val_res: |lcor|::ExprResult = match (is_sub_call || is_sub_rec || is_sub_fld || is_sl_str) && sc_val.val_id > 0 && sc_val.next_tok < 4093
+                && |lcor|::tok_kind(ts, sc_val.next_tok) == |lex|::TOK_AS {
             true -> |lcst|::apply_cast(src, prog, ts, sc_val, fi.type_id, base, ir),
             _ -> sc_val
         };
@@ -4952,6 +4950,7 @@ public machine lower_call_by_id_ex(
             true -> |mono|::load_subst(mono, d.mono_id),
             _ -> |mono|::empty_subst()
         };
+        let callee_fid: u64 = |lali|::effective_decl_fid(prog, callee_id, prog.mods.active_fid);
         let ret: |lcor|::ParamTypeInfo = resolve_call_return(src, prog, mono, callee_id, @c_sub, expected_ty);
         mutable arg_vals: [u64; 32];
         let is_thm_c: bool = (prog.decl_proof_flags[callee_id] & |arena|::FLAG_IS_THEOREM) != 0;
@@ -4973,7 +4972,7 @@ public machine lower_call_by_id_ex(
                     ts,
                     arg_i,
                     callee_id,
-                    d.file_id,
+                    callee_fid,
                     contract_id,
                     @c_sub,
                     d.first_param,
@@ -5283,7 +5282,7 @@ public machine lower_inferred_generic_call(
         terminates?
     {
         let pid: u64 = inst.arg0;
-        transition (inst.op == |fir|::OP_READ || inst.op == |fir|::OP_MOVE) && pid > 0 && pid < |fir|::MAX_PLACES {
+        transition (inst.op == |fir|::OP_READ || inst.op == |fir|::OP_MOVE || inst.op == |fir|::OP_BORROW) && pid > 0 && pid < |fir|::MAX_PLACES {
             true -> {
                 let p: |fir|::Place = ir.places[pid];
                 match |fir|::strip_domains(prog, p.type_id) == |fir|::TY_ARRAY && p.elem_type != |fir|::TY_NONE && p.field_count <= 1048576 {

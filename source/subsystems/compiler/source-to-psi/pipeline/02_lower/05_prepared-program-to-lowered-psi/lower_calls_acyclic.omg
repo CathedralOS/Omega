@@ -1600,8 +1600,8 @@ public machine lower_acyclic_pratt_from(
             let len: u64 = |lcor|::tok_len(ts, i);
             let ident: bool = |lcor|::tok_kind(ts, i) == |lex|::TOK_IDENT && |lcor|::lookup_place(src, ir, pos, len) == 0;
             let did: u64 = ir.decl_id;
-            let scoped: u64 = match ident && did > 0 && did < |arena|::MAX_DECLS && prog.decls[did].mono_origin_decl > 0 {
-                true -> |arena|::lookup_decl_scoped(src, prog, did, prog.decls[did].file_id, |arena|::DECL_CONST, false, pos, len),
+            let scoped: u64 = match ident && did > 0 && did < |arena|::MAX_DECLS {
+                true -> lookup_specialized_const(src, prog, did, pos, len, 0),
                 _ -> 0
             };
             let cid: u64 = match {
@@ -1612,6 +1612,29 @@ public machine lower_acyclic_pratt_from(
             transition cid > 0 && cid < |arena|::MAX_DECLS && i < |lex|::TOK_LAST {
                 true -> emit_ac(src, prog, i + 1, pos, cid, expected_ty, ir),
                 _ -> |lcor|::ExprResult { val_id: 0, type_id: |fir|::TY_NONE, next_tok: 0 }
+            }
+        }
+        machine lookup_specialized_const(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            did: u64,
+            pos: u64,
+            len: u64,
+            depth: u64
+        ) -> u64
+            requires did < |arena|::MAX_DECLS
+            terminates?
+        {
+            let d: |ptab|::Decl = prog.decls[did];
+            let here: u64 = match d.mono_origin_decl > 0 {
+                true -> |arena|::lookup_decl_scoped(src, prog, did, d.file_id, |arena|::DECL_CONST, false, pos, len),
+                _ -> 0
+            };
+            transition {
+                here > 0 -> here,
+                d.gparam_count == 0 && depth < 32 && d.parent_decl > 0 && d.parent_decl < |arena|::MAX_DECLS && prog.decls[d.parent_decl].kind == |arena|::DECL_MACHINE ->
+                    lookup_specialized_const(src, prog, d.parent_decl, pos, len, depth + 1),
+                _ -> 0
             }
         }
         machine emit_ac(
@@ -3310,10 +3333,19 @@ machine lower_acyclic_call_body(
             _ -> {
             }
         };
-        let a: |lcor|::ExprResult = match {
+        let record: bool = cur < 4092 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_IDENT && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_LBRACE;
+        let qualified_record: bool = cur < 4089 && |lcor|::tok_kind(ts, cur) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 1) == |lex|::TOK_IDENT
+            && |lcor|::tok_kind(ts, cur + 2) == |lex|::TOK_PIPE && |lcor|::tok_kind(ts, cur + 3) == |lex|::TOK_COLON2 && |lcor|::tok_kind(ts, cur + 4) == |lex|::TOK_IDENT
+            && |lcor|::tok_kind(ts, cur + 5) == |lex|::TOK_LBRACE;
+        let raw: |lcor|::ExprResult = match {
             is_sl_p -> lower_slice_call_arg(src, prog, mono, ts, cur, pti, base, ir),
             is_ref_p -> |lcst|::lower_borrow_arg(src, prog, ts, cur, pti.type_id, base, ir),
+            record || qualified_record -> lower_nested_inline_rec(src, prog, mono, ts, cur, base, pti.type_id, ir),
             _ -> lower_acyclic_val_expr(src, prog, ts, cur, base, pti.type_id, ir)
+        };
+        let a: |lcor|::ExprResult = match (record || qualified_record) && raw.val_id > 0 && raw.next_tok < 4093 && |lcor|::tok_kind(ts, raw.next_tok) == |lex|::TOK_AS {
+            true -> |lcst|::apply_cast(src, prog, ts, raw, pti.type_id, base, ir),
+            _ -> raw
         };
         ir.erased_mode = saved_mode;
         let next_i: u64 = match |lcor|::tok_kind(ts, a.next_tok) == |lex|::TOK_COMMA && a.next_tok < |lex|::TOK_LAST {
@@ -3342,8 +3374,22 @@ machine lower_acyclic_call_body(
             pti.elem_type,
             ir
         );
-        vals[k] = a.val_id;
-        transition domains_ok && next_i > cur {
+        vals[k] = match domains_ok {
+            true ->
+                |lcst|::remember_record_argument(
+                    src,
+                    prog,
+                    match contract_id > 0 {
+                        true -> contract_id,
+                        _ -> cid
+                    },
+                    a,
+                    pos,
+                    ir
+                ),
+            _ -> 0
+        };
+        transition vals[k] > 0 && next_i > cur {
             true -> walk_a(src, prog, mono, ts, next_i, cid, contract_id, fp, pc, k + 1, vals, subst, ret, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 132, pos)
         }
