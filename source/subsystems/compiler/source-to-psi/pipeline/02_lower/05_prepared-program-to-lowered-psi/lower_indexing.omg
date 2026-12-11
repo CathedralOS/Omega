@@ -8,6 +8,22 @@ use representations/mono_core.omg as mcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_core.omg as lcor;
 use pipeline/02_lower/05_prepared-program-to-lowered-psi/lower_leaf_path.omg as llfp;
 
+// A substituted clause belongs to its declaration, even when the caller and
+// the active source file are different.
+public machine contract_file(
+    prog: @|pops|::ProgramArena,
+    owner: u64,
+    current: u64
+) -> u64
+    terminates?
+{
+    transition {
+        owner > 0 && owner < |arena|::MAX_DECLS -> prog.decls[owner].file_id,
+        current > 0 && current < |arena|::MAX_DECLS -> prog.decls[current].file_id,
+        _ -> prog.mods.active_fid
+    }
+}
+
 // Lower a plain contract leaf (no qualified calls — keeps `lower_contract_leaf -> try_qual_call` acyclic).
 machine lower_contract_plain_leaf(
     src: @[u8],
@@ -46,10 +62,7 @@ machine lower_contract_plain_leaf(
         ts,
         i + 2
     ) == |lex|::TOK_LT && (|lcor|::span_eq(src, pos, len, "size_of") || |lcor|::span_eq(src, pos, len, "align_of"));
-    let scope_file: u64 = match subst_did > 0 && subst_did < |arena|::MAX_DECLS {
-        true -> prog.decls[subst_did].file_id,
-        _ -> prog.mods.active_fid
-    };
+    let scope_file: u64 = contract_file(prog, subst_did, ir.decl_id);
     transition {
         is_old_call -> resolve_old_snap(prog, ts, i, pos, expected_ty, ir),
         is_lq_call -> resolve_contract_lq(src, prog, ts, i, pos, |lcor|::span_eq(src, pos, len, "size_of"), expected_ty, scope_file, base, ir),
@@ -62,7 +75,9 @@ machine lower_contract_plain_leaf(
             ret_res(prog, i + 1, res_vid, expected_ty, pos, ir),
         domain_owner && k == |lex|::TOK_IDENT && i < |lex|::TOK_LAST ->
             try_dom_const_gp(src, prog, i, pos, len, subst_did, subst_ca, expected_ty, scope_file, ir),
-        k == |lex|::TOK_DOLLAR && subst_did > 0 && i < 4094 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT ->
+        k == |lex|::TOK_DOLLAR && i < 4094 && res_vid > 0 && res_vid < |fir|::MAX_VALS && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::span_eq(src, |lcor|::ctok_abs_start(ts, i + 1, base), |lcor|::ctok_len(ts, i + 1), @kw_res[..]) ->
+            deref_arg_val(prog, i + 2, res_vid, expected_ty, pos, ir),
+        k == |lex|::TOK_DOLLAR && subst_ca > 0 && subst_did > 0 && i < 4094 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT ->
             try_subst_deref(src, prog, ts, i, pos, expected_ty, subst_did, subst_ca, base, ir),
         is_self_dot && subst_ca > 0 && subst_ca < |fir|::MAX_PLACES && i + 3 <= ts.count && (|lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_DOT || |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_LBRACKET) ->
             do_rec_field_chain(
@@ -104,9 +119,9 @@ machine lower_contract_plain_leaf(
             try_result_field_chain(src, prog, ts, i + 1, res_vid, expected_ty, pos, base, ir),
         has_lbrack && res_vid > 0 && res_vid < |fir|::MAX_VALS && |lcor|::span_eq(src, pos, len, @kw_res[..]) ->
             try_val_index(src, prog, ts, i, res_vid, expected_ty, pos, base, subst_did, subst_ca, ir),
-        has_dot && subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind != |arena|::DECL_DATA && |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len) > 0 ->
+        has_dot && subst_ca > 0 && subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind != |arena|::DECL_DATA && |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len) > 0 ->
             try_subst_field(src, prog, ts, i, pos, len, expected_ty, subst_did, subst_ca, base, ir),
-        has_lbrack && subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind != |arena|::DECL_DATA && |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len) > 0 ->
+        has_lbrack && subst_ca > 0 && subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind != |arena|::DECL_DATA && |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len) > 0 ->
             try_val_index(
                 src,
                 prog,
@@ -514,6 +529,7 @@ machine lower_contract_plain_leaf(
     {
         let ins: |fir|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
+        let is_reference: bool = |fir|::is_borrow_type(|fir|::strip_domains(prog, ins.type_id));
         let record_did: u64 = |fir|::data_decl_id(|fir|::strip_domains(prog, ins.type_id));
         let record: bool = record_did > 0 && record_did < |arena|::MAX_DECLS && (prog.decls[record_did].flags & |arena|::FLAG_IS_SUM) == 0;
         let saved: u64 = match di < 1023 && di + 1 <= ir.inst_count {
@@ -533,7 +549,7 @@ machine lower_contract_plain_leaf(
         transition {
             (ins.op == |fir|::OP_ADMIT_DOMAIN || ins.op == |fir|::OP_STRIP_DOMAIN) && ins.arg0 > 0 && ins.arg0 < 1024 ->
                 unwrap_arg_field(src, prog, ts, i, ins.arg0, exp_ty, pos, base, depth + 1, owner, actuals, ir),
-            (loan_field || value_field) && current && pid > 0 && pid < |fir|::MAX_PLACES && ins.arg1 < 256 -> {
+            (loan_field || (value_field && !is_reference)) && current && pid > 0 && pid < |fir|::MAX_PLACES && ins.arg1 < 256 -> {
                 let rec_ty: u16 = match loan_field {
                     true -> ir.field_borrows[di].carrier,
                     false -> ins.type_id
@@ -566,7 +582,7 @@ machine lower_contract_plain_leaf(
             saved > 0 && saved < 128 -> chk_place_field(src, prog, ts, i, saved, exp_ty, pos, base, owner, actuals, ir),
             // The argument value is materialized before the proof reads it.
             // Project that value without reopening the caller's source place.
-            ir.erased_mode != 0 && record && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && (ins.op == |fir|::OP_CALL || observes_value) ->
+            ir.erased_mode != 0 && (record || is_reference) && ins.dst > 0 && ins.dst < |fir|::MAX_VALS && (ins.op == |fir|::OP_CALL || observes_value) ->
                 try_result_field_chain(src, prog, ts, i + 1, ins.dst, exp_ty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
@@ -1734,32 +1750,97 @@ machine lower_contract_plain_leaf(
     {
         let di: u64 = ir.vals[av].def_inst;
         transition di > 0 && di <= ir.inst_count && di < |fir|::MAX_INSTS {
-            true -> deref_arg_inst(prog, next_i, di, exp_ty, pos, ir),
+            true -> deref_arg_inst(prog, next_i, av, di, exp_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }
     machine deref_arg_inst(
         prog: @|pops|::ProgramArena,
         next_i: u64,
+        av: u64,
         di: u64,
         exp_ty: u16,
         pos: u64,
         ir: @mutable |fir|::FlatIR
     ) -> |lcor|::ExprResult
-        requires di < |fir|::MAX_INSTS
+        requires av < |fir|::MAX_VALS, di < |fir|::MAX_INSTS
         terminates?
     {
         let ins: |fir|::Inst = ir.insts[di];
         let pid: u64 = ins.arg0;
         let projected: bool = ins.op == |fir|::OP_BORROW_FIELD || (ins.op == |fir|::OP_REBORROW && ins.arg1 != |fir|::FIELD_WHOLE);
-        let whole: bool = ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || (ins.op == |fir|::OP_REBORROW
-            && ins.arg1 == |fir|::FIELD_WHOLE);
+        let whole: bool = ins.op == |fir|::OP_BORROW || ins.op == |fir|::OP_READ || (ins.op == |fir|::OP_MOVE && ins.arg1 == |fir|::FIELD_WHOLE)
+            || (ins.op == |fir|::OP_REBORROW && ins.arg1 == |fir|::FIELD_WHOLE);
+        let binding_read: bool = ins.op == |fir|::OP_READ || ins.op == |fir|::OP_MOVE || ins.op == |fir|::OP_REBORROW;
+        let stable: bool = pid > 0 && pid < |fir|::MAX_PLACES && !|fir|::can_reassign_binding(ir, pid);
+        let readable: u16 = |fir|::strip_domains(prog, ir.vals[av].type_id);
+        let current: bool = !binding_read || stable || (ir.inst_count < |fir|::MAX_INSTS && |fir|::observed_place_unchanged(ir, di + 1, ir.inst_count + 1));
         transition {
-            projected && pid > 0 && pid < |fir|::MAX_PLACES -> deref_arg_field(prog, next_i, ins, ir.field_borrows[di].carrier, pid, exp_ty, pos, ir),
-            whole && pid > 0 && pid < |fir|::MAX_PLACES -> deref_arg_place(prog, next_i, ins.op, pid, exp_ty, pos, ir),
+            readable != |fir|::TY_BORROW && readable != |fir|::TY_BORROW_MUT -> |lcor|::err_expr_d(ir, 112, pos),
+            projected && current && pid > 0 && pid < |fir|::MAX_PLACES -> deref_arg_field(prog, next_i, ins, ir.field_borrows[di].carrier, pid, exp_ty, pos, ir),
+            whole && current && pid > 0 && pid < |fir|::MAX_PLACES -> deref_arg_place(prog, next_i, ins.op, pid, exp_ty, pos, ir),
+            _ -> deref_captured_reference(prog, next_i, av, exp_ty, pos, ir)
+        }
+    }
+    // Borrow-producing expressions need not have a source place. An erased
+    // binding retains the actual descriptor and its checker-tracked loan.
+    machine spill_contract_reference(
+        prog: @|pops|::ProgramArena,
+        value: u64,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> u64
+        requires value < |fir|::MAX_VALS
+        terminates?
+    {
+        let ty: u16 = ir.vals[value].type_id;
+        let base_ty: u16 = |fir|::strip_domains(prog, ty);
+        let elem: u16 = ir.val_elem_types[value];
+        let place: u64 = match ir.erased_mode != 0 && value > 0 && (base_ty == |fir|::TY_BORROW || base_ty == |fir|::TY_BORROW_MUT) && elem != |fir|::TY_NONE {
+            true ->
+                |fir|::push_place_erased(
+                    ir,
+                    |fir|::Place {
+                        kind: |fir|::PLACE_LOCAL,
+                        copy_kind: |arena|::COPY_COPY,
+                        type_id: ty,
+                        elem_type: elem,
+                        field_count: 1,
+                        ..
+                    },
+                    pos
+                ),
+            _ -> 0
+        };
+        let stored: bool = place > 0 && |fir|::push_inst(ir, |fir|::Inst { op: |fir|::OP_STORE, type_id: ty, dst: place, arg0: value, src_tok: pos,.. }, pos) > 0;
+        match stored {
+            true -> place,
+            _ -> 0
+        }
+    }
+
+    machine deref_captured_reference(
+        prog: @|pops|::ProgramArena,
+        next_i: u64,
+        value: u64,
+        exp_ty: u16,
+        pos: u64,
+        ir: @mutable |fir|::FlatIR
+    ) -> |lcor|::ExprResult
+        requires value < |fir|::MAX_VALS
+        terminates?
+    {
+        let elem: u16 = ir.val_elem_types[value];
+        let place: u64 = match |fir|::scalar_byte_size(|fir|::strip_domains(prog, elem)) > 0 {
+            true -> spill_contract_reference(prog, value, pos, ir),
+            _ -> 0
+        };
+        transition place > 0 && place < |fir|::MAX_PLACES {
+            true -> deref_arg_place(prog, next_i, |fir|::OP_READ, place, exp_ty, pos, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
         }
     }
+
     machine deref_arg_field(
         prog: @|pops|::ProgramArena,
         next_i: u64,
@@ -1896,11 +1977,11 @@ machine lower_contract_plain_leaf(
         requires i < |lex|::TOK_LAST
         terminates?
     {
-        let file: u64 = match subst_did > 0 && subst_did < |arena|::MAX_DECLS {
-            true -> prog.decls[subst_did].file_id,
-            _ -> prog.mods.active_fid
+        let file: u64 = contract_file(prog, subst_did, ir.decl_id);
+        let av: u64 = match subst_ca > 0 {
+            true -> |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len),
+            _ -> 0
         };
-        let av: u64 = |lcor|::lookup_callee_param_arg(src, prog, ir, subst_did, subst_ca, pos, len);
         let pslot: u64 = match av == 0 && subst_ca == 0 && subst_did > 0 && subst_did < |arena|::MAX_DECLS {
             true -> find_param_pos_place(src, prog, subst_did, pos, len, ir.place_count),
             _ -> 0
@@ -1985,6 +2066,13 @@ machine lower_contract_plain_leaf(
             "length"
         );
         transition {
+            |fir|::is_borrow_type(rty) && dot_i > 0 && dot_i < 4094 -> {
+                let place: u64 = spill_contract_reference(prog, rv, pos, ir);
+                transition place > 0 && place < |fir|::MAX_PLACES {
+                    true -> chk_place_field(src, prog, ts, dot_i - 1, place, exp_ty, pos, base, 0, 0, ir),
+                    _ -> |lcor|::err_expr_d(ir, 112, pos)
+                }
+            },
             is_sl_len -> result_slice_len(prog, dot_i + 2, rv, exp_ty, pos, ir),
             did > 0 && did < |arena|::MAX_DECLS -> spill_and_walk(src, prog, ts, dot_i, rv, rty, did, exp_ty, pos, base, ir),
             _ -> |lcor|::err_expr_d(ir, 112, pos)
@@ -3772,10 +3860,7 @@ public machine lower_contract_leaf_sub(
     let len: u64 = |lcor|::ctok_len(ts, i);
     let kw_old: [u8; 3] = "old";
     let domain_owner: bool = subst_did > 0 && subst_did < |arena|::MAX_DECLS && prog.decls[subst_did].kind == |arena|::DECL_DOMAIN;
-    let scope_file: u64 = match subst_did > 0 && subst_did < |arena|::MAX_DECLS {
-        true -> prog.decls[subst_did].file_id,
-        _ -> prog.mods.active_fid
-    };
+    let scope_file: u64 = contract_file(prog, subst_did, ir.decl_id);
     let is_q_hdr: bool = !domain_owner && k == |lex|::TOK_PIPE && i < 4088 && |lcor|::ctok_kind(ts, i + 1) == |lex|::TOK_IDENT && |lcor|::ctok_kind(ts, i + 2) == |lex|::TOK_PIPE
         && |lcor|::ctok_kind(ts, i + 3) == |lex|::TOK_COLON2 && |lcor|::ctok_kind(ts, i + 4) == |lex|::TOK_IDENT;
     let qc_lp: u64 = match {
