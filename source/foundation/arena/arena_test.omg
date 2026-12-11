@@ -285,6 +285,20 @@ public machine test_slot_arena_generations_spans_and_hierarchy(
         @mutable bufs.hier_chain[..]
     );
     require_true(!self_stats.acyclic && self_stats.chain_pushes == 0u64);
+
+    // Storage recovery validation (`Arena::from_storage` 1:1 port).
+    let gens_ok: [u32; 3] = [1u32, 2u32, 1u32];
+    let occ_1hole: [bool; 3] = [true, false, true];
+    let free_1: [u32; 1] = [2u32];
+    let free_dup: [u32; 2] = [2u32, 2u32];
+    let occ_2hole: [bool; 3] = [false, true, false];
+    let free_2: [u32; 2] = [1u32, 3u32];
+    require_true(|sa|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, true) == |sa|::SLOT_STORAGE_OK);
+    require_true(|sa|::slot_arena_validate_storage(3u64, false, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, false) == |sa|::SLOT_STORAGE_ERR_NONUNIFORM_NO_SLOTS);
+    require_true(|sa|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_1hole[..], @free_1[..], 1u32, false) == |sa|::SLOT_STORAGE_OK);
+    require_true(|sa|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_1hole[..], @free_1[0u64..0u64], 1u32, false) == |sa|::SLOT_STORAGE_ERR_FREE_OMITS_VACANT);
+    require_true(|sa|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_2hole[..], @free_2[..], 1u32, false) == |sa|::SLOT_STORAGE_OK);
+    require_true(|sa|::slot_arena_validate_storage(3u64, true, @gens_ok[..], @occ_1hole[..], @free_dup[..], 1u32, false) == |sa|::SLOT_STORAGE_ERR_FREE_DUP_OR_OCCUPIED);
 }
 
 public machine test_id_table_id_set_and_index_hasher(
