@@ -3472,7 +3472,8 @@ public machine check_index_write_inst(
         let vlo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[val_v], mag: cs.val_lo[val_v] };
         let vhi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[val_v], mag: cs.val_hi[val_v] };
         let ebase: u16 = |psi|::strip_domains(prog, eff_ty);
-        let is_agg: bool = |psi|::is_data_type(ebase) || |psi|::is_layout_storage_type(ebase) || ebase == |psi|::TY_ARRAY || |psi|::is_float_type(ebase);
+        let is_agg: bool = |psi|::is_data_type(ebase) || |psi|::is_layout_storage_type(ebase) || ebase == |psi|::TY_ARRAY || |psi|::is_float_type(ebase)
+            || |psi|::is_borrow_type(ebase) || ebase == |psi|::TY_SLICE;
         let val_ok: bool = cs.val_known[val_v] == 1 && (is_agg || (|cint|::sm_le(|cint|::carrier_min_p(prog, eff_ty), vlo) && |cint|::sm_le(
             vhi,
             |cint|::carrier_max_sm_p(prog, eff_ty)

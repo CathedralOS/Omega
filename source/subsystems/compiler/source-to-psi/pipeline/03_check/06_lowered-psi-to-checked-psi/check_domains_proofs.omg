@@ -1480,7 +1480,8 @@ public machine check_deref_field_write_inst(
         let vlo: |cint|::SmInt = |cint|::SmInt { neg: cs.val_lo_neg[vid], mag: cs.val_lo[vid] };
         let vhi: |cint|::SmInt = |cint|::SmInt { neg: cs.val_hi_neg[vid], mag: cs.val_hi[vid] };
         let tbase: u16 = |psi|::strip_domains(prog, ins.type_id);
-        let is_agg: bool = |psi|::is_data_type(tbase) || |psi|::is_layout_storage_type(tbase) || tbase == |psi|::TY_ARRAY || |psi|::is_float_type(tbase);
+        let is_agg: bool = |psi|::is_data_type(tbase) || |psi|::is_layout_storage_type(tbase) || tbase == |psi|::TY_ARRAY || |psi|::is_float_type(tbase)
+            || |psi|::is_borrow_type(tbase) || tbase == |psi|::TY_SLICE;
         let val_ok: bool = cs.val_known[vid] == 1 && (is_agg || (|cint|::sm_le(|cint|::carrier_min_p(prog, ins.type_id), vlo) && |cint|::sm_le(
             vhi,
             |cint|::carrier_max_sm_p(prog, ins.type_id)
@@ -6582,18 +6583,16 @@ machine proves_float_bits_round_trip(
             true -> {
                 let float_ty: u16 = ir.insts[deref_def].type_id;
                 let width_ok: bool = (float_ty == |psi|::TY_F32 && carrier == |psi|::TY_U32) || (float_ty == |psi|::TY_F64 && carrier == |psi|::TY_U64);
-                let ptr_def: u64 = |psi|::defining_inst(ir, ir.insts[deref_def].arg0, deref_def);
-                let recast_def: u64 = match ptr_def > 0 && ptr_def < |psi|::MAX_INSTS && ir.insts[ptr_def].op == |psi|::OP_READ {
-                    true -> find_place_store_value_def(ir, ir.insts[ptr_def].arg0, ptr_def),
-                    _ -> ptr_def
-                };
+                let view_place: u64 = ir.insts[deref_def].arg0;
+                let recast_def: u64 = find_place_store_value_def(ir, view_place, deref_def);
                 match width_ok && recast_def > 0 && recast_def < |psi|::MAX_INSTS && ir.insts[recast_def].op == |psi|::OP_RECAST {
                     true -> {
-                        let borrow_def: u64 = |psi|::defining_inst(ir, ir.insts[recast_def].arg0, recast_def);
-                        match borrow_def > 0 && borrow_def < |psi|::MAX_INSTS && ir.insts[borrow_def].op == |psi|::OP_BORROW {
-                            true -> same_place_bits(ir, cs, ir.insts[borrow_def].arg0, carrier, expected, before),
-                            _ -> false
-                        }
+                        let recast_src: u64 = ir.insts[recast_def].arg0;
+                        let borrow_def: u64 = |psi|::defining_inst(ir, recast_src, recast_def);
+                        let direct_match: bool = same_place_bits(ir, cs, recast_src, carrier, expected, before);
+                        let borrow_match: bool = borrow_def > 0 && borrow_def < |psi|::MAX_INSTS && ir.insts[borrow_def].op == |psi|::OP_BORROW
+                            && same_place_bits(ir, cs, ir.insts[borrow_def].arg0, carrier, expected, before);
+                        direct_match || borrow_match
                     },
                     _ -> false
                 }
