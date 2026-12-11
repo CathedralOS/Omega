@@ -1,7 +1,7 @@
 //! Canonical crash causes and guards shared by callable contracts and native identities.
 use crate::CodecError;
 use crate::fields::{Field, List, wire_enum, wire_record};
-use crate::terms::order::validate_canonical_proposition;
+use crate::terms::order::validate_canonical_proposition_with_scratch;
 use crate::terms::proposition::{decode_proposition, encode_proposition};
 use crate::wire::{Reader, Writer, decode_canonical, strictly_increasing};
 use terminal_psi::{CrashCause, CrashPredicateTerm, CrashRouteBucket, CrashRouteGuard};
@@ -41,6 +41,7 @@ pub fn crash_routes_are_canonical(routes: &[CrashRouteBucket]) -> bool {
 }
 
 pub fn validate_crash_route_predicates(routes: &[CrashRouteBucket]) -> Result<(), CodecError> {
+    let mut scratch = None;
     for predicate in routes
         .iter()
         .flat_map(|bucket| &bucket.alternatives)
@@ -49,7 +50,7 @@ pub fn validate_crash_route_predicates(routes: &[CrashRouteBucket]) -> Result<()
             CrashRouteGuard::Predicate(predicate) => Some(predicate),
         })
     {
-        validate_canonical_proposition(predicate.proposition())?;
+        validate_canonical_proposition_with_scratch(predicate.proposition(), &mut scratch)?;
     }
     Ok(())
 }

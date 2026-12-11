@@ -96,9 +96,7 @@ public machine encode_scalar_type_wire(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     scalar: ScalarTypeWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     match scalar.tag {
         1u8 -> |w|::write_u8(writer, buf, SCALAR_BOOLEAN),
         2u8 -> {
@@ -149,9 +147,7 @@ public machine encode_scalar_type_wire(
 public machine decode_scalar_type_wire(
     reader: @mutable |w|::WireReader,
     bytes: @[u8]
-) -> ReadScalarTypeResult
-    terminates?
-{
+) -> ReadScalarTypeResult {
     let zero: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let rtag: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
     match rtag.status != |err|::CODEC_OK {
@@ -252,9 +248,7 @@ public machine encode_structural_place_kind(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     place: StructuralPlaceWire
-) -> u8
-    terminates?
-{
+) -> u8 {
     match place.tag {
         1u8 -> {
             let s1: u8 = |w|::write_u8(writer, buf, PLACE_PARAMETER);
@@ -367,9 +361,7 @@ public machine encode_structural_place_kind(
 public machine decode_structural_place_kind(
     reader: @mutable |w|::WireReader,
     bytes: @[u8]
-) -> ReadPlaceResult
-    terminates?
-{
+) -> ReadPlaceResult {
     let zero: StructuralPlaceWire = StructuralPlaceWire {
         tag: 0u8,
         ordinal_or_pos: 0u32,
@@ -584,9 +576,7 @@ public machine encode_path_segment(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     seg: StructuralPathSeg
-) -> u8
-    terminates?
-{
+) -> u8 {
     match seg.tag {
         1u8 -> {
             let s1: u8 = |w|::write_u8(writer, buf, SEG_FIELD);
@@ -668,9 +658,7 @@ public machine decode_path_segment_with_tag(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     tag: u8
-) -> ReadSegmentResult
-    terminates?
-{
+) -> ReadSegmentResult {
     let zero_scalar: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     let zero: StructuralPathSeg = StructuralPathSeg {
         tag: 0u8,
@@ -862,7 +850,7 @@ machine pl_check_operand_loop(
     len: u64
 ) -> bool
     requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -882,7 +870,7 @@ machine pl_check_lifetime_loop(
     len: u64
 ) -> bool
     requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -905,7 +893,7 @@ machine pl_encode_segs_loop(
     len: u64
 ) -> u8
     requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -927,7 +915,7 @@ machine pl_decode_segs_loop(
     out: @mutable StructuralPathList
 ) -> u8
     requires idx <= count && count <= PL_MAX_SEGMENTS
-    terminates?
+    terminates by count - idx
 {
     transition idx < count {
         true -> {
@@ -954,9 +942,7 @@ public machine encode_qualification_path(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     path: @StructuralPathList
-) -> u8
-    terminates?
-{
+) -> u8 {
     let len: u64 = path.len;
     match len <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -974,9 +960,7 @@ public machine decode_qualification_path(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     out: @mutable StructuralPathList
-) -> u8
-    terminates?
-{
+) -> u8 {
     out.len = 0u64;
     let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
     match rcnt.status != |err|::CODEC_OK {
@@ -1002,9 +986,7 @@ public machine encode_structural_path(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     path: @StructuralPathList
-) -> u8
-    terminates?
-{
+) -> u8 {
     let len: u64 = path.len;
     match len <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1020,9 +1002,7 @@ public machine decode_structural_path(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     out: @mutable StructuralPathList
-) -> u8
-    terminates?
-{
+) -> u8 {
     let st: u8 = decode_qualification_path(reader, bytes, out);
     match st != |err|::CODEC_OK {
         true -> st,
@@ -1044,9 +1024,7 @@ public machine encode_declared_lifetime_path(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     path: @StructuralPathList
-) -> u8
-    terminates?
-{
+) -> u8 {
     let len: u64 = path.len;
     match len <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1062,9 +1040,7 @@ public machine decode_declared_lifetime_path(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     out: @mutable StructuralPathList
-) -> u8
-    terminates?
-{
+) -> u8 {
     let st: u8 = decode_qualification_path(reader, bytes, out);
     match st != |err|::CODEC_OK {
         true -> st,
@@ -1090,7 +1066,7 @@ machine pl_encode_origin_loop(
     len: u64
 ) -> u8
     requires idx <= len && len <= PL_MAX_SEGMENTS
-    terminates?
+    terminates by len - idx
 {
     transition idx < len {
         true -> {
@@ -1128,7 +1104,7 @@ machine pl_decode_origin_loop(
     out: @mutable StructuralPathList
 ) -> u8
     requires idx <= count && count <= PL_MAX_SEGMENTS
-    terminates?
+    terminates by count - idx
 {
     let zero_scalar: ScalarTypeWire = ScalarTypeWire { tag: 0u8, sub_tag: 0u8, width_bits: 0u16, contract_id: 0u64 };
     transition idx < count {
@@ -1174,9 +1150,7 @@ public machine encode_reference_origin_path(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     path: @StructuralPathList
-) -> u8
-    terminates?
-{
+) -> u8 {
     let len: u64 = path.len;
     match len <= PL_MAX_SEGMENTS {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1194,9 +1168,7 @@ public machine decode_reference_origin_path(
     reader: @mutable |w|::WireReader,
     bytes: @[u8],
     out: @mutable StructuralPathList
-) -> u8
-    terminates?
-{
+) -> u8 {
     out.len = 0u64;
     let rcnt: |w|::ReadU64Result = |w|::read_bounded_count(reader, bytes, 1u64);
     match rcnt.status != |err|::CODEC_OK {

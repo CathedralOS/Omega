@@ -19,6 +19,7 @@ fn encode_projection_path(
     label: &'static str,
     path: &[StructuralPathSegment],
 ) -> Result<(), CodecError> {
+    writer.reserve(4usize.saturating_add(path.len()));
     writer.len(label, path.len())?;
     for segment in path {
         encode_projection(writer, segment)?;
@@ -31,6 +32,7 @@ pub fn encode_reference_origin_path(
     label: &'static str,
     path: &[terminal_psi::ReferenceOriginProjection],
 ) -> Result<(), CodecError> {
+    writer.reserve(4usize.saturating_add(path.len()));
     writer.len(label, path.len())?;
     for projection in path {
         match projection {

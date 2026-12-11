@@ -197,12 +197,21 @@ impl Field<Policy> for DomainAccess {
             ))
         })?;
         let service_count = crate::wire::bounded_count(reader, 8)?;
-        let mut services = Vec::with_capacity(service_count);
-        for _ in 0..service_count {
-            services.push(
-                access_vocabulary::BoundaryServiceReachId::from_normalized_identity(reader.u64()?)
+        let mut services = Vec::new();
+        if service_count > 0 {
+            let raw_bytes = reader.take(service_count * 8)?;
+            services
+                .try_reserve_exact(service_count)
+                .map_err(|_| CodecError::CollectionTooLong("domain reach"))?;
+            for chunk in raw_bytes.as_chunks::<8>().0 {
+                let raw_identity = u64::from_le_bytes(*chunk);
+                services.push(
+                    access_vocabulary::BoundaryServiceReachId::from_normalized_identity(
+                        raw_identity,
+                    )
                     .map_err(|error| CodecError::AccessPlan(error.to_string()))?,
-            );
+                );
+            }
         }
         Ok(access_admission::AccessPlan {
             schema,
