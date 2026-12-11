@@ -3,11 +3,13 @@ use super::{BlockId, index};
 
 pub(super) fn virtual_entries(
     entry: BlockId,
-    predecessors: &[Vec<BlockId>],
-    successors: &[Vec<BlockId>],
+    pred_offsets: &[usize],
+    pred_blocks: &[BlockId],
+    succ_offsets: &[usize],
+    succ_targets: &[BlockId],
     ordered: &[BlockId],
 ) -> Vec<bool> {
-    let count = predecessors.len();
+    let count = pred_offsets.len().saturating_sub(1);
     let mut reachable = vec![false; count];
     let mut pending = vec![entry];
     while let Some(block) = pending.pop() {
@@ -15,7 +17,11 @@ pub(super) fn virtual_entries(
         if std::mem::replace(&mut reachable[slot], true) {
             continue;
         }
-        pending.extend(successors[slot].iter().copied());
+        pending.extend(
+            succ_targets[succ_offsets[slot]..succ_offsets[slot + 1]]
+                .iter()
+                .copied(),
+        );
     }
     // Ordinary lowered bodies have one entry-reachable component. They need
     // no SCC preparation and can reuse the reachability allocation for roots.
@@ -40,16 +46,20 @@ pub(super) fn virtual_entries(
                 continue;
             }
             components[slot] = component_count;
-            pending.extend(predecessors[slot].iter().copied());
+            pending.extend(
+                pred_blocks[pred_offsets[slot]..pred_offsets[slot + 1]]
+                    .iter()
+                    .copied(),
+            );
         }
         component_count += 1;
     }
     let mut source_components = vec![true; component_count];
-    for (block, incoming) in predecessors.iter().enumerate() {
+    for block in 0..count {
         if reachable[block] {
             continue;
         }
-        for source in incoming {
+        for source in &pred_blocks[pred_offsets[block]..pred_offsets[block + 1]] {
             let source = index(source.get());
             if !reachable[source] && components[source] != components[block] {
                 source_components[components[block]] = false;
