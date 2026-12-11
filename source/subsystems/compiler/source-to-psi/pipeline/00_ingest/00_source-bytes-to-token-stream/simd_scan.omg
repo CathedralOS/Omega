@@ -445,26 +445,43 @@ public machine classify_chunk64(
     let v3: |simd|::Lanes<u8, 16> = |u8x16|::from_slice(src, pos + 48u64);
     let m3: ChunkMasks16 = classify_16(src, pos + 48u64, @v3, @lo1, @hi1, @lo2, @hi2, @mask0f, @zero, @v_ws, @v_id, @v_dg, @v_cl, @v_sp, @v_mm);
 
-    let needs_lookahead: u64 = m0.maybe_multi | m1.maybe_multi | m2.maybe_multi | m3.maybe_multi | m0.colon | m1.colon | m2.colon | m3.colon | m0.amp | m1.amp | m2.amp | m3.amp | m0.digit | m1.digit | m2.digit | m3.digit;
-    let operators: OperatorMasks = match needs_lookahead != 0u64 {
-        true -> operator_masks64(src, pos, @v0, @v1, @v2, @v3),
-        _ -> OperatorMasks {
+    let digits: u64 = m0.digit | (m1.digit <<% 16u64) | (m2.digit <<% 32u64) | (m3.digit <<% 48u64);
+    let ws: u64 = m0.ws | (m1.ws <<% 16u64) | (m2.ws <<% 32u64) | (m3.ws <<% 48u64);
+    let ident_cont: u64 = m0.ident_cont | (m1.ident_cont <<% 16u64) | (m2.ident_cont <<% 32u64) | (m3.ident_cont <<% 48u64);
+    let maybe_multi: u64 = m0.maybe_multi | (m1.maybe_multi <<% 16u64) | (m2.maybe_multi <<% 32u64) | (m3.maybe_multi <<% 48u64);
+    let colon: u64 = m0.colon | (m1.colon <<% 16u64) | (m2.colon <<% 32u64) | (m3.colon <<% 48u64);
+    let amp: u64 = m0.amp | (m1.amp <<% 16u64) | (m2.amp <<% 32u64) | (m3.amp <<% 48u64);
+    let possible_first: u64 = maybe_multi | colon | amp;
+    // Pairs and comments need adjacent punctuation, a leading dot needs
+    // a digit, and a radix prefix needs a digit followed by a letter.
+    // Keep lane 63 conservative because its successor is outside the masks.
+    let edge: u64 = 1u64 <<% 63u64;
+    let next_punct_or_digit: u64 = ((~(ws | ident_cont) | digits) >> 1u64) | edge;
+    let next_ident_nondigit: u64 = ((ident_cont & (~digits)) >> 1u64) | edge;
+    let candidates: u64 = (possible_first & next_punct_or_digit) | (digits & next_ident_nondigit);
+    let operators: OperatorMasks = match candidates != 0u64 {
+        true -> operator_masks64(src, pos, @v0, @v1, @v2, @v3, digits),
+        _ ->
+            OperatorMasks {
                 pairs: 0u64,
                 triples: 0u64,
                 comments: 0u64,
                 leading_float: 0u64,
                 short_radix: 0u64,
-                exponents: 0u64
+                exponents: match (possible_first | digits) != 0u64 {
+                    true -> exponent_mask(@v0) | (exponent_mask(@v1) <<% 16u64) | (exponent_mask(@v2) <<% 32u64) | (exponent_mask(@v3) <<% 48u64),
+                    _ -> 0u64
+                }
             }
     };
     ChunkMasks {
-        ws: m0.ws | (m1.ws <<% 16u64) | (m2.ws <<% 32u64) | (m3.ws <<% 48u64),
-        ident_cont: m0.ident_cont | (m1.ident_cont <<% 16u64) | (m2.ident_cont <<% 32u64) | (m3.ident_cont <<% 48u64),
-        digit: m0.digit | (m1.digit <<% 16u64) | (m2.digit <<% 32u64) | (m3.digit <<% 48u64),
+        ws: ws,
+        ident_cont: ident_cont,
+        digit: digits,
         simple_punct: m0.simple_punct | (m1.simple_punct <<% 16u64) | (m2.simple_punct <<% 32u64) | (m3.simple_punct <<% 48u64),
-        maybe_multi: m0.maybe_multi | (m1.maybe_multi <<% 16u64) | (m2.maybe_multi <<% 32u64) | (m3.maybe_multi <<% 48u64),
-        colon: m0.colon | (m1.colon <<% 16u64) | (m2.colon <<% 32u64) | (m3.colon <<% 48u64),
-        amp: m0.amp | (m1.amp <<% 16u64) | (m2.amp <<% 32u64) | (m3.amp <<% 48u64),
+        maybe_multi: maybe_multi,
+        colon: colon,
+        amp: amp,
         operators: operators
     }
 }
@@ -589,11 +606,23 @@ machine operator_classes(
     |u8x16|::select(@pipe, @pipe_values, @b)
 }
 
+machine exponent_mask(
+    current: @|simd|::Lanes<u8, 16>
+) -> u64
+    terminates?
+{
+    let case_bit: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
+    let folded: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(current, @case_bit);
+    let exponents: |mask|::Mask<u8, 16> = eq_byte(@folded, 101u8);
+    |mask|::to_bitmask_u8x16(@exponents) & 65535u64
+}
+
 machine operator_masks16(
     current: @|simd|::Lanes<u8, 16>,
     following: @|simd|::Lanes<u8, 16>,
     current_second: @|simd|::Lanes<u8, 16>,
-    following_second: @|simd|::Lanes<u8, 16>
+    following_second: @|simd|::Lanes<u8, 16>,
+    next_digits: u64
 ) -> OperatorMasks
     terminates?
 {
@@ -617,11 +646,6 @@ machine operator_masks16(
     let comment_next: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@next_slash, @next_star);
     let comments: |mask|::Mask<u8, 16> = |mask|::and_u8x16(@slash, @comment_next);
     let dot: |mask|::Mask<u8, 16> = eq_byte(current, 46u8);
-    let ascii_zero: |simd|::Lanes<u8, 16> = |u8x16|::splat(48u8);
-    let digit_limit: |simd|::Lanes<u8, 16> = |u8x16|::splat(10u8);
-    let digit_index: |simd|::Lanes<u8, 16> = |u8x16|::wrapping_sub(@next, @ascii_zero);
-    let next_digit: |mask|::Mask<u8, 16> = |u8x16|::cmp_lt(@digit_index, @digit_limit);
-    let leading_float: |mask|::Mask<u8, 16> = |mask|::and_u8x16(@dot, @next_digit);
     let zero_byte: |mask|::Mask<u8, 16> = eq_byte(current, 48u8);
     let case_bit: |simd|::Lanes<u8, 16> = |u8x16|::splat(32u8);
     let folded: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(@next, @case_bit);
@@ -629,16 +653,14 @@ machine operator_masks16(
     let octal: |mask|::Mask<u8, 16> = eq_byte(@folded, 111u8);
     let short_base: |mask|::Mask<u8, 16> = |mask|::or_u8x16(@binary, @octal);
     let short_radix: |mask|::Mask<u8, 16> = |mask|::and_u8x16(@zero_byte, @short_base);
-    let current_folded: |simd|::Lanes<u8, 16> = |u8x16|::bit_or(current, @case_bit);
-    let exponents: |mask|::Mask<u8, 16> = eq_byte(@current_folded, 101u8);
     let nonzero: |mask|::Mask<u8, 16> = |u8x16|::cmp_ne(@pair_class, @zero);
     OperatorMasks {
         pairs: |mask|::to_bitmask_u8x16(@nonzero) & 65535u64,
         triples: (ranges & third_equals) | (shifts & third_policy),
         comments: |mask|::to_bitmask_u8x16(@comments) & 65535u64,
-        leading_float: |mask|::to_bitmask_u8x16(@leading_float) & 65535u64,
+        leading_float: |mask|::to_bitmask_u8x16(@dot) & next_digits & 65535u64,
         short_radix: |mask|::to_bitmask_u8x16(@short_radix) & 65535u64,
-        exponents: |mask|::to_bitmask_u8x16(@exponents) & 65535u64
+        exponents: exponent_mask(current)
     }
 }
 
@@ -648,7 +670,8 @@ machine operator_masks64(
     v0: @|simd|::Lanes<u8, 16>,
     v1: @|simd|::Lanes<u8, 16>,
     v2: @|simd|::Lanes<u8, 16>,
-    v3: @|simd|::Lanes<u8, 16>
+    v3: @|simd|::Lanes<u8, 16>,
+    digits: u64
 ) -> OperatorMasks
     requires win.length >= 72u64 && pos <= win.length - 72u64
     terminates?
@@ -660,10 +683,17 @@ machine operator_masks64(
     let s2: |simd|::Lanes<u8, 16> = operator_classes(v2, @OP_SECOND_LOW, @OP_SECOND_HIGH, 130u8);
     let s3: |simd|::Lanes<u8, 16> = operator_classes(v3, @OP_SECOND_LOW, @OP_SECOND_HIGH, 130u8);
     let s4: |simd|::Lanes<u8, 16> = operator_classes(@v4, @OP_SECOND_LOW, @OP_SECOND_HIGH, 130u8);
-    let m0: OperatorMasks = operator_masks16(v0, v1, @s0, @s1);
-    let m1: OperatorMasks = operator_masks16(v1, v2, @s1, @s2);
-    let m2: OperatorMasks = operator_masks16(v2, v3, @s2, @s3);
-    let m3: OperatorMasks = operator_masks16(v3, @v4, @s3, @s4);
+    // Lane 63 reads its successor from the eight-byte lookahead.
+    let after: u8 = win[pos + 64u64];
+    let carry: u64 = match after >= 48u8 && after <= 57u8 {
+        true -> 1u64 <<% 63u64,
+        _ -> 0u64
+    };
+    let next_digits: u64 = (digits >> 1u64) | carry;
+    let m0: OperatorMasks = operator_masks16(v0, v1, @s0, @s1, next_digits);
+    let m1: OperatorMasks = operator_masks16(v1, v2, @s1, @s2, next_digits >> 16u64);
+    let m2: OperatorMasks = operator_masks16(v2, v3, @s2, @s3, next_digits >> 32u64);
+    let m3: OperatorMasks = operator_masks16(v3, @v4, @s3, @s4, next_digits >> 48u64);
     OperatorMasks {
         pairs: m0.pairs | (m1.pairs <<% 16u64) | (m2.pairs <<% 32u64) | (m3.pairs <<% 48u64),
         triples: m0.triples | (m1.triples <<% 16u64) | (m2.triples <<% 32u64) | (m3.triples <<% 48u64),

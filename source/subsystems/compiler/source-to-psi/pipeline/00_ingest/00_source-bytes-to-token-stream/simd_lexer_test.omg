@@ -431,6 +431,13 @@ machine simd_lexer_wave6(
         |lex|::Token { kind: |lex|::TOK_INT, start: 0u64, len: 142u64 },
         |lex|::Token { kind: |lex|::TOK_INT, start: 142u64, len: 1u64 }
     ];
+    let leading_float: [|lex|::Token; 1] = [|lex|::Token { kind: |lex|::TOK_FLOAT, start: 0u64, len: 2u64 }];
+    let dot_ident: [|lex|::Token; 2] = [
+        |lex|::Token { kind: |lex|::TOK_DOT, start: 0u64, len: 1u64 },
+        |lex|::Token { kind: |lex|::TOK_IDENT, start: 1u64, len: 1u64 }
+    ];
+    require_true(check_wave6_lanes(".9", @leading_float[..], 0u64, kinds, starts, lens));
+    require_true(check_wave6_lanes(".e", @dot_ident[..], 0u64, kinds, starts, lens));
     require_true(check_wave6_lanes("0b102", @expected_0[..], 0u64, kinds, starts, lens) && check_wave6_lanes(
         "0O_9e+2",
         @expected_1[..],
