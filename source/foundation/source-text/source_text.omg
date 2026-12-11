@@ -31,6 +31,12 @@ public machine span_len(
     }
 }
 
+public machine span_is_empty(
+    span: Span
+) -> bool {
+    span.end <= span.start
+}
+
 public data SourceId [copy] {
     index: u64;
 }
@@ -103,6 +109,12 @@ public machine source_byte_range_len(
     }
 }
 
+public machine source_byte_range_is_empty(
+    range: SourceByteRange
+) -> bool {
+    range.end <= range.start
+}
+
 // Content-based equality independent of backing storage or offset.
 public machine source_bytes_eq(
     left_storage: @[u8],
@@ -113,9 +125,15 @@ public machine source_bytes_eq(
     transition left.start <= left.end && left.end <= left_storage.length && right.start <= right.end && right.end <= right_storage.length {
         false -> false,
         true -> {
-            transition (left.end - left.start) != (right.end - right.start) {
+            let left_len: u64 = left.end - left.start;
+            let right_len: u64 = right.end - right.start;
+            transition left_len != right_len {
                 true -> false,
-                _ -> compare(left_storage, left.start, left.end, right_storage, right.start, right.end)
+                _ ->
+                    match left_len == 0u64 {
+                        true -> true,
+                        _ -> compare(left_storage, left.start, left.end, right_storage, right.start, right.end)
+                    }
             }
         }
     }
@@ -148,12 +166,13 @@ public machine source_bytes_eq(
 data LineScanResult [copy] {
     newline_count: u64;
     line_start: u64;
+    last_line_or_bits: u8;
 }
 
 // Compute 1-based UTF-8 line and column for `byte_offset` in `source`.
-// Counts `\n` bytes across `source[0..limit]` to find `line` and the start of
-// the final line, then counts UTF-8 scalar lead bytes (`(b & 0xC0) != 0x80`)
-// only on that final line.
+// Counts `\n` bytes and ORs bytes on the final line in one pass: pure-ASCII
+// final lines compute `column` in O(1) (`limit - line_start`) without a second
+// scan; UTF-8 lines count scalar lead bytes (`(b & 0xC0) != 0x80`).
 public machine source_position_of(
     source: @[u8],
     byte_offset: u64
@@ -165,8 +184,11 @@ public machine source_position_of(
     transition limit == 0u64 {
         true -> SourcePosition { line: 1u64, column: 1u64 },
         _ -> {
-            let scanned: LineScanResult = scan_lines(source, limit, 0u64, 0u64, 0u64);
-            let column_count: u64 = count_columns(source, limit, scanned.line_start, 0u64);
+            let scanned: LineScanResult = scan_lines(source, limit, 0u64, 0u64, 0u64, 0u8);
+            let column_count: u64 = match scanned.last_line_or_bits < 128u8 {
+                true -> limit - scanned.line_start,
+                _ -> count_columns(source, limit, scanned.line_start, 0u64)
+            };
             finish(scanned.newline_count, column_count)
         }
     }
@@ -176,7 +198,8 @@ public machine source_position_of(
         limit: u64,
         byte_index: u64,
         newline_count: u64,
-        line_start: u64
+        line_start: u64,
+        last_line_or_bits: u8
     ) -> LineScanResult
         requires limit <= source_bytes.length
         requires byte_index <= limit
@@ -187,12 +210,18 @@ public machine source_position_of(
         terminates by limit - byte_index
     {
         transition byte_index < limit {
-            true ->
-                match source_bytes[byte_index] == 10u8 {
-                    true -> scan_lines(source_bytes, limit, byte_index + 1, newline_count + 1, byte_index + 1),
-                    _ -> scan_lines(source_bytes, limit, byte_index + 1, newline_count, line_start)
-                },
-            _ -> LineScanResult { newline_count: newline_count, line_start: line_start }
+            true -> {
+                let byte: u8 = source_bytes[byte_index];
+                match byte == 10u8 {
+                    true -> scan_lines(source_bytes, limit, byte_index + 1, newline_count + 1, byte_index + 1, 0u8),
+                    _ -> scan_lines(source_bytes, limit, byte_index + 1, newline_count, line_start, last_line_or_bits | byte)
+                }
+            },
+            _ -> LineScanResult {
+                    newline_count: newline_count,
+                    line_start: line_start,
+                    last_line_or_bits: last_line_or_bits
+                }
         }
     }
 

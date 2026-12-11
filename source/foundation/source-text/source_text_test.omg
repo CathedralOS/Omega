@@ -83,7 +83,9 @@ machine test_span_and_source_span_constructors(
     require_true(|st|::span_eq(s1, s2));
     require_true(!|st|::span_eq(s1, s3));
     require_true(|st|::span_len(s1) == 5);
+    require_true(!|st|::span_is_empty(s1));
     require_true(|st|::span_len(s3) == 0);
+    require_true(|st|::span_is_empty(s3));
 
     let id1: |st|::SourceId = |st|::source_id_new(3);
     let id2: |st|::SourceId = |st|::source_id_new(4);
@@ -163,6 +165,10 @@ machine test_byte_view_equality_independent_of_owner_and_offset(
     require_true(view_r.ok && sep_r.ok && other_r.ok);
     require_true(!bad_r.ok && !oob_r.ok);
     require_true(|st|::source_byte_range_len(view_r.range) == 2);
+    require_true(!|st|::source_byte_range_is_empty(view_r.range));
+    let empty_r: |st|::SourceByteRangeResult = |st|::source_byte_range_from_shared(4, 2, 2);
+    require_true(empty_r.ok && |st|::source_byte_range_is_empty(empty_r.range));
+    require_true(|st|::source_bytes_eq(@storage[..], empty_r.range, @separate_buf[..], |st|::SourceByteRange { start: 0, end: 0 }));
 
     require_true(|st|::source_bytes_eq(@storage[..], view_r.range, @separate_buf[..], sep_r.range));
     require_true(!|st|::source_bytes_eq(@storage[..], view_r.range, @storage[..], other_r.range));

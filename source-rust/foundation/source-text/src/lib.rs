@@ -40,8 +40,19 @@ pub struct Span {
 }
 
 impl Span {
-    pub fn new(start: usize, end: usize) -> Self {
+    #[inline]
+    pub const fn new(start: usize, end: usize) -> Self {
         Self { start, end }
+    }
+
+    #[inline]
+    pub const fn len(self) -> usize {
+        self.end.saturating_sub(self.start)
+    }
+
+    #[inline]
+    pub const fn is_empty(self) -> bool {
+        self.end <= self.start
     }
 }
 
@@ -55,7 +66,8 @@ pub struct SourceSpan {
 }
 
 impl SourceSpan {
-    pub fn new(source_id: SourceId, span: Span) -> Self {
+    #[inline]
+    pub const fn new(source_id: SourceId, span: Span) -> Self {
         Self { source_id, span }
     }
 }
@@ -77,19 +89,28 @@ impl SourcePosition {
 
         let mut preceding_newline_count = 0usize;
         let mut line_start_byte_offset = 0usize;
+        let mut last_line_or_bits = 0u8;
         for (byte_index, &byte) in source_prefix.iter().enumerate() {
             if byte == b'\n' {
                 preceding_newline_count += 1;
                 line_start_byte_offset = byte_index + 1;
+                last_line_or_bits = 0;
+            } else {
+                last_line_or_bits |= byte;
             }
         }
 
-        // In valid UTF-8, every scalar starts at a non-continuation byte
-        // (`(b & 0xC0) != 0x80`), and `\n` never appears inside a multibyte scalar.
-        let preceding_scalar_count = source_prefix[line_start_byte_offset..]
-            .iter()
-            .filter(|&&byte| (byte & 0xC0) != 0x80)
-            .count();
+        // Single-pass ASCII fast path: if every byte on the final line is < 0x80,
+        // byte length equals Unicode scalar count with zero second-pass reads.
+        // Otherwise count non-continuation lead bytes (`(b & 0xC0) != 0x80`).
+        let preceding_scalar_count = if last_line_or_bits < 0x80 {
+            source_prefix.len() - line_start_byte_offset
+        } else {
+            source_prefix[line_start_byte_offset..]
+                .iter()
+                .filter(|&&byte| (byte & 0xC0) != 0x80)
+                .count()
+        };
 
         SourcePosition {
             line: preceding_newline_count + 1,
@@ -182,20 +203,28 @@ impl fmt::Debug for SourceBytes {
 }
 
 impl PartialEq for SourceBytes {
+    #[inline]
     fn eq(&self, other: &Self) -> bool {
-        self.as_ref() == other.as_ref()
+        (Arc::ptr_eq(&self.storage, &other.storage)
+            && self.start == other.start
+            && self.end == other.end)
+            || self.as_ref() == other.as_ref()
     }
 }
 
 impl Eq for SourceBytes {}
 
 impl std::hash::Hash for SourceBytes {
+    #[inline]
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
         self.as_ref().hash(state);
     }
 }
 
 pub fn display_literal_bytes(bytes: &[u8]) -> String {
+    if bytes.is_empty() {
+        return "\"\"".to_owned();
+    }
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut escaped_bytes = Vec::with_capacity(bytes.len().saturating_add(2));
     escaped_bytes.push(b'"');
@@ -237,10 +266,16 @@ mod tests {
     fn byte_view_equality_uses_contents_independent_of_owner_and_offset() {
         let storage = Arc::new(vec![9, 0, 255, 8]);
         let view = SourceBytes::from_shared(storage.clone(), 1..3);
+        let view_clone = view.clone();
         let separate = SourceBytes::from(vec![0, 255]);
+        assert_eq!(view, view_clone);
         assert_eq!(view, separate);
         assert_ne!(view, SourceBytes::from_shared(storage, 0..2));
         assert_eq!(format!("{view:?}"), "[0, 255]");
+        assert_eq!(Span::new(7, 12).len(), 5);
+        assert!(!Span::new(7, 12).is_empty());
+        assert_eq!(Span::new(12, 7).len(), 0);
+        assert!(Span::new(12, 7).is_empty());
     }
 
     #[test]
