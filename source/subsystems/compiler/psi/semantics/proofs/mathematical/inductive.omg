@@ -58,15 +58,15 @@ public machine recursor_total_args(
 
 machine zero_seen(
     seen: @mutable [bool],
-    i: u64
+    slot_index: u64
 )
-    requires i <= seen.length
-    terminates?
+    requires slot_index <= seen.length
+    terminates by seen.length - slot_index
 {
-    transition i < seen.length {
+    transition slot_index < seen.length {
         true -> {
-            seen[i] = false;
-            zero_seen(seen, i + 1u64)
+            seen[slot_index] = false;
+            zero_seen(seen, slot_index + 1u64)
         },
         _ -> {
         }
@@ -78,8 +78,8 @@ machine reverse_u32(
     lo: u64,
     hi: u64
 )
-    requires lo <= buf.length && hi <= buf.length
-    terminates?
+    requires lo <= hi && hi <= buf.length
+    terminates by hi - lo
 {
     transition lo < hi {
         true -> {
@@ -87,7 +87,11 @@ machine reverse_u32(
             let tmp: u32 = buf[lo];
             buf[lo] = buf[last];
             buf[last] = tmp;
-            reverse_u32(buf, lo + 1u64, last)
+            transition lo + 1u64 < last {
+                true -> reverse_u32(buf, lo + 1u64, last),
+                _ -> {
+                }
+            }
         },
         _ -> {
         }
@@ -102,9 +106,7 @@ public machine contains_any_inductive(
     root: u32,
     base: u32,
     num_mutual: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
         _ -> arena.length
@@ -114,7 +116,7 @@ public machine contains_any_inductive(
     zero_seen(@mutable seen[..], 0u64);
     mutable pending: [u32; 64];
     pending[0] = root;
-    scan(arena, eff_len, base as u64, end_u64, @mutable seen[..], @mutable pending[..], 1u64)
+    scan(arena, eff_len, base as u64, end_u64, @mutable seen[..], @mutable pending[..], 1u64, 512u64)
 
     machine scan(
         arena: @[|tw|::TermNode],
@@ -123,48 +125,54 @@ public machine contains_any_inductive(
         end_u64: u64,
         seen: @mutable [bool],
         pending: @mutable [u32],
-        sp: u64
+        sp: u64,
+        remaining_steps: u64
     ) -> bool
         requires eff_len <= arena.length
         requires seen.length == 64u64 && pending.length == 64u64 && sp <= 64u64
-        terminates?
+        terminates by remaining_steps
     {
-        transition sp > 0u64 {
-            true -> {
-                let top: u64 = sp - 1u64;
-                let h: u64 = pending[top] as u64;
-                match h >= eff_len || h >= 64u64 || h >= arena.length {
-                    true -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top),
-                    _ ->
-                        match seen[h] {
-                            true -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top),
-                            _ -> {
-                                seen[h] = true;
-                                let node: |tw|::TermNode = arena[h];
-                                match node.tag == |tw|::TERM_CONSTANT {
-                                    true -> {
-                                        let decl_u64: u64 = node.payload as u64;
-                                        match decl_u64 >= base_u64 && decl_u64 < end_u64 {
-                                            true -> true,
-                                            _ -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top)
-                                        }
-                                    },
+        transition remaining_steps == 0u64 {
+            true -> true,
+            _ -> {
+                transition sp > 0u64 {
+                    true -> {
+                        let top: u64 = sp - 1u64;
+                        let h: u64 = pending[top] as u64;
+                        match h >= eff_len || h >= 64u64 || h >= arena.length {
+                            true -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64),
+                            _ ->
+                                match seen[h] {
+                                    true -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64),
                                     _ -> {
-                                        let cc: u64 = |tw|::term_child_count(node.tag);
-                                        match top > 60u64 {
-                                            true -> true,
+                                        seen[h] = true;
+                                        let node: |tw|::TermNode = arena[h];
+                                        match node.tag == |tw|::TERM_CONSTANT {
+                                            true -> {
+                                                let decl_u64: u64 = node.payload as u64;
+                                                match decl_u64 >= base_u64 && decl_u64 < end_u64 {
+                                                    true -> true,
+                                                    _ -> scan(arena, eff_len, base_u64, end_u64, seen, pending, top, remaining_steps - 1u64)
+                                                }
+                                            },
                                             _ -> {
-                                                let next_sp: u64 = push_node_children(node, cc, pending, top);
-                                                scan(arena, eff_len, base_u64, end_u64, seen, pending, next_sp)
+                                                let cc: u64 = |tw|::term_child_count(node.tag);
+                                                match top > 60u64 {
+                                                    true -> true,
+                                                    _ -> {
+                                                        let next_sp: u64 = push_node_children(node, cc, pending, top);
+                                                        scan(arena, eff_len, base_u64, end_u64, seen, pending, next_sp, remaining_steps - 1u64)
+                                                    }
+                                                }
                                             }
                                         }
                                     }
                                 }
-                            }
                         }
+                    },
+                    _ -> false
                 }
-            },
-            _ -> false
+            }
         }
     }
 
@@ -214,7 +222,6 @@ public machine unwind_app(
     out_args: @mutable [u32]
 ) -> UnwindResult
     ensures result.arg_count <= out_args.length
-    terminates?
 {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
@@ -233,7 +240,7 @@ public machine unwind_app(
         requires eff_len <= arena.length
         requires count <= out_args.length && steps <= 64u64
         ensures result.arg_count <= out_args.length
-        terminates?
+        terminates by 64u64 - steps
     {
         let h: u64 = cur as u64;
         match h >= eff_len || h >= arena.length || steps == 64u64 {
@@ -274,9 +281,7 @@ public machine check_inductive_head_shape(
     num_params: u32,
     depth_after_params: u32,
     out_indices: @mutable [u32]
-) -> HeadCheckResult
-    terminates?
-{
+) -> HeadCheckResult {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
         _ -> arena.length
@@ -355,22 +360,22 @@ public machine check_inductive_head_shape(
         args: @[u32],
         np: u64,
         depth_after: u64,
-        p: u64
+        param_index: u64
     ) -> bool
         requires eff_len <= arena.length
-        requires args.length == 32u64 && np <= 32u64 && p <= np && depth_after <= 4294967295u64
-        terminates?
+        requires args.length == 32u64 && np <= 32u64 && param_index <= np && depth_after <= 4294967295u64
+        terminates by np - param_index
     {
-        transition p < np {
+        transition param_index < np {
             true -> {
-                let expected_var: u64 = depth_after + (np - 1u64 - p);
-                let ah: u64 = args[p] as u64;
+                let expected_var: u64 = depth_after + (np - 1u64 - param_index);
+                let ah: u64 = args[param_index] as u64;
                 match ah >= eff_len || ah >= arena.length {
                     true -> false,
                     _ -> {
                         let anode: |tw|::TermNode = arena[ah];
                         match anode.tag == |tw|::TERM_VARIABLE && (anode.payload as u64) == expected_var {
-                            true -> check_params(arena, eff_len, args, np, depth_after, p + 1u64),
+                            true -> check_params(arena, eff_len, args, np, depth_after, param_index + 1u64),
                             _ -> false
                         }
                     }
@@ -389,20 +394,20 @@ public machine check_inductive_head_shape(
         base: u32,
         num_mutual: u32,
         out_indices: @mutable [u32],
-        i: u64
+        index_pos: u64
     ) -> bool
         requires args.length == 32u64 && np <= 32u64 && ni <= 32u64 - np && ni <= out_indices.length
-        requires i <= ni
-        terminates?
+        requires index_pos <= ni
+        terminates by ni - index_pos
     {
-        transition i < ni {
+        transition index_pos < ni {
             true -> {
-                let idx_term: u32 = args[np + i];
+                let idx_term: u32 = args[np + index_pos];
                 match contains_any_inductive(arena, arena_len, idx_term, base, num_mutual) {
                     true -> false,
                     _ -> {
-                        out_indices[i] = idx_term;
-                        check_and_copy_indices(arena, arena_len, args, np, ni, base, num_mutual, out_indices, i + 1u64)
+                        out_indices[index_pos] = idx_term;
+                        check_and_copy_indices(arena, arena_len, args, np, ni, base, num_mutual, out_indices, index_pos + 1u64)
                     }
                 }
             },
@@ -423,7 +428,6 @@ public machine match_constructor(
     out_fields: @mutable [u32]
 ) -> MatchCtorResult
     ensures result.field_count <= out_fields.length
-    terminates?
 {
     let eff_len: u64 = match (arena_len as u64) <= arena.length {
         true -> arena_len as u64,
@@ -434,17 +438,17 @@ public machine match_constructor(
     machine lookup_ctor(
         ctors: @[ConstructorInfo],
         decl_id: u32,
-        i: u64
+        ctor_pos: u64
     ) -> u64
-        requires i <= ctors.length
+        requires ctor_pos <= ctors.length
         ensures result <= ctors.length
-        terminates?
+        terminates by ctors.length - ctor_pos
     {
-        transition i < ctors.length {
+        transition ctor_pos < ctors.length {
             true ->
-                match ctors[i].decl_id == decl_id {
-                    true -> i,
-                    _ -> lookup_ctor(ctors, decl_id, i + 1u64)
+                match ctors[ctor_pos].decl_id == decl_id {
+                    true -> ctor_pos,
+                    _ -> lookup_ctor(ctors, decl_id, ctor_pos + 1u64)
                 },
             _ -> ctors.length
         }
@@ -459,7 +463,7 @@ public machine match_constructor(
     )
         requires eff_len <= arena.length
         requires remaining <= out_fields.length
-        terminates?
+        terminates by remaining
     {
         transition remaining > 0u64 {
             true -> {
@@ -499,7 +503,7 @@ public machine match_constructor(
         requires eff_len <= arena.length
         requires arg_count <= 64u64
         ensures result.field_count <= out_fields.length
-        terminates?
+        terminates by 64u64 - arg_count
     {
         let h: u64 = cur as u64;
         match h >= eff_len || h >= arena.length || arg_count == 64u64 {
@@ -552,9 +556,7 @@ public machine reduce_recursor_first_order(
     ctor_index: u32,
     ctor_fields: @[u32],
     rec_field_indices: @[u32]
-) -> |tw|::TermOpResult
-    terminates?
-{
+) -> |tw|::TermOpResult {
     let ci: u64 = ctor_index as u64;
     match (arena_len as u64) > arena.length || ci >= minors.length {
         true ->
@@ -574,13 +576,13 @@ public machine reduce_recursor_first_order(
         rec_prefix: u32,
         ctor_fields: @[u32],
         rec_field_indices: @[u32],
-        i: u64
+        field_pos: u64
     ) -> |tw|::TermOpResult
         requires (len as u64) <= arena.length
-        requires i <= ctor_fields.length
-        terminates?
+        requires field_pos <= ctor_fields.length
+        terminates by ctor_fields.length - field_pos
     {
-        transition i < ctor_fields.length {
+        transition field_pos < ctor_fields.length {
             true -> {
                 let res: |tw|::TermOpResult = |tw|::term_push(
                     arena,
@@ -589,7 +591,7 @@ public machine reduce_recursor_first_order(
                         tag: |tw|::TERM_APPLY,
                         payload: 0u32,
                         c0: acc,
-                        c1: ctor_fields[i],
+                        c1: ctor_fields[field_pos],
                         c2: 0u32,
                         c3: 0u32
                     }
@@ -598,7 +600,7 @@ public machine reduce_recursor_first_order(
                     true -> res,
                     _ ->
                         match (res.next_len as u64) <= arena.length {
-                            true -> apply_fields(arena, res.next_len, res.handle, rec_prefix, ctor_fields, rec_field_indices, i + 1u64),
+                            true -> apply_fields(arena, res.next_len, res.handle, rec_prefix, ctor_fields, rec_field_indices, field_pos + 1u64),
                             _ -> res
                         }
                 }
@@ -614,15 +616,15 @@ public machine reduce_recursor_first_order(
         rec_prefix: u32,
         ctor_fields: @[u32],
         rec_field_indices: @[u32],
-        q: u64
+        ih_pos: u64
     ) -> |tw|::TermOpResult
         requires (len as u64) <= arena.length
-        requires q <= rec_field_indices.length
-        terminates?
+        requires ih_pos <= rec_field_indices.length
+        terminates by rec_field_indices.length - ih_pos
     {
-        transition q < rec_field_indices.length {
+        transition ih_pos < rec_field_indices.length {
             true -> {
-                let fidx: u64 = rec_field_indices[q] as u64;
+                let fidx: u64 = rec_field_indices[ih_pos] as u64;
                 match fidx >= ctor_fields.length {
                     true ->
                         |tw|::TermOpResult {
@@ -661,7 +663,7 @@ public machine reduce_recursor_first_order(
                                 );
                                 match applied.status != |tw|::KERNEL_OK || (applied.next_len as u64) > arena.length {
                                     true -> applied,
-                                    _ -> apply_ihs(arena, applied.next_len, applied.handle, rec_prefix, ctor_fields, rec_field_indices, q + 1u64)
+                                    _ -> apply_ihs(arena, applied.next_len, applied.handle, rec_prefix, ctor_fields, rec_field_indices, ih_pos + 1u64)
                                 }
                             }
                         }

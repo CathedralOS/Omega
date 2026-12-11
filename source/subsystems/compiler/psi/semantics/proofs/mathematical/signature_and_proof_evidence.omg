@@ -91,9 +91,7 @@ public machine check_signature(
     level_len: u32,
     decls: @[|tw|::Declaration],
     budget: |tw|::Budget
-) -> SignatureCheckResult
-    terminates?
-{
+) -> SignatureCheckResult {
     walk(terms, term_len, levels, level_len, decls, 0u64, budget)
 
     machine walk(
@@ -106,7 +104,7 @@ public machine check_signature(
         budget: |tw|::Budget
     ) -> SignatureCheckResult
         requires pos <= decls.length
-        terminates?
+        terminates by decls.length - pos
     {
         transition pos < decls.length {
             true -> {
@@ -221,7 +219,6 @@ public machine verify_mathematical_proof_evidence(
     budget: |tw|::Budget
 ) -> ProofEvidenceVerificationResult
     requires ctx.length <= 32u64
-    terminates?
 {
     let sig: SignatureCheckResult = check_signature(terms, term_len, levels, level_len, decls, budget);
     match sig.status != PROOF_EVIDENCE_OK {
@@ -245,15 +242,15 @@ public machine verify_mathematical_proof_evidence(
         decls: @[|tw|::Declaration],
         level_arity: u32,
         ctx: @[u32],
-        i: u64,
+        ctx_index: u64,
         term: u32,
         expected: u32,
         budget: |tw|::Budget
     ) -> ProofEvidenceVerificationResult
-        requires ctx.length <= 32u64 && i <= ctx.length
-        terminates?
+        requires ctx.length <= 32u64 && ctx_index <= ctx.length
+        terminates by ctx.length - ctx_index
     {
-        transition i < ctx.length {
+        transition ctx_index < ctx.length {
             true -> {
                 let inf: |tc|::JudgmentResult = |tc|::drive_judgment(
                     terms,
@@ -261,10 +258,10 @@ public machine verify_mathematical_proof_evidence(
                     levels,
                     level_len,
                     decls,
-                    @ctx[0..i],
+                    @ctx[0..ctx_index],
                     level_arity,
                     |tc|::OP_INFER,
-                    ctx[i],
+                    ctx[ctx_index],
                     0u32,
                     0u32,
                     budget
@@ -274,7 +271,7 @@ public machine verify_mathematical_proof_evidence(
                         ProofEvidenceVerificationResult {
                             status: inf.status,
                             failed_stage: STAGE_CONTEXT,
-                            failed_index: i,
+                            failed_index: ctx_index,
                             next_term_len: inf.next_term_len,
                             next_level_len: inf.next_level_len,
                             budget: inf.budget
@@ -286,12 +283,25 @@ public machine verify_mathematical_proof_evidence(
                                 ProofEvidenceVerificationResult {
                                     status: sr.status,
                                     failed_stage: STAGE_CONTEXT,
-                                    failed_index: i,
+                                    failed_index: ctx_index,
                                     next_term_len: sr.next_term_len,
                                     next_level_len: inf.next_level_len,
                                     budget: sr.budget
                                 },
-                            _ -> check_ctx(terms, sr.next_term_len, levels, inf.next_level_len, decls, level_arity, ctx, i + 1u64, term, expected, sr.budget)
+                            _ ->
+                                check_ctx(
+                                    terms,
+                                    sr.next_term_len,
+                                    levels,
+                                    inf.next_level_len,
+                                    decls,
+                                    level_arity,
+                                    ctx,
+                                    ctx_index + 1u64,
+                                    term,
+                                    expected,
+                                    sr.budget
+                                )
                         }
                     }
                 }
@@ -382,7 +392,6 @@ public machine proof_evidence_type_signature_prefix(
     expected: u32
 ) -> PrefixTrimResult
     requires ind_meta.length == decls.length && ctx.length <= 63u64
-    terminates?
 {
     let eff: u64 = match (term_len as u64) <= terms.length {
         true -> term_len as u64,
@@ -397,15 +406,15 @@ public machine proof_evidence_type_signature_prefix(
 
     machine zero_u32_128(
         buf: @mutable [u32],
-        i: u64
+        slot_index: u64
     )
-        requires i <= buf.length
-        terminates?
+        requires slot_index <= buf.length
+        terminates by buf.length - slot_index
     {
-        transition i < buf.length {
+        transition slot_index < buf.length {
             true -> {
-                buf[i] = 0u32;
-                zero_u32_128(buf, i + 1u64)
+                buf[slot_index] = 0u32;
+                zero_u32_128(buf, slot_index + 1u64)
             },
             _ -> {
             }
@@ -415,18 +424,18 @@ public machine proof_evidence_type_signature_prefix(
     machine copy_roots(
         src: @[u32],
         dst: @mutable [u32],
-        i: u64
+        root_index: u64
     ) -> u64
-        requires src.length <= 63u64 && dst.length == 128u64 && i <= src.length
+        requires src.length <= 63u64 && dst.length == 128u64 && root_index <= src.length
         ensures result <= 63u64
-        terminates?
+        terminates by src.length - root_index
     {
-        transition i < src.length {
+        transition root_index < src.length {
             true -> {
-                dst[i] = src[i];
-                copy_roots(src, dst, i + 1u64)
+                dst[root_index] = src[root_index];
+                copy_roots(src, dst, root_index + 1u64)
             },
-            _ -> i
+            _ -> root_index
         }
     }
 
@@ -442,19 +451,19 @@ public machine proof_evidence_type_signature_prefix(
 
     machine push_children(
         n: |tw|::TermNode,
-        idx: u64,
+        child_index: u64,
         cc: u64,
         pending: @mutable [u32],
         top: u64
     ) -> u64
-        requires idx <= cc && cc <= 4u64 && pending.length == 128u64 && top <= 128u64 && top + (cc - idx) <= 128u64
+        requires child_index <= cc && cc <= 4u64 && pending.length == 128u64 && top <= 128u64 && top + (cc - child_index) <= 128u64
         ensures result <= 128u64
-        terminates?
+        terminates by cc - child_index
     {
-        transition idx < cc {
+        transition child_index < cc {
             true -> {
-                pending[top] = |tw|::term_child_at(n, idx);
-                push_children(n, idx + 1u64, cc, pending, top + 1u64)
+                pending[top] = |tw|::term_child_at(n, child_index);
+                push_children(n, child_index + 1u64, cc, pending, top + 1u64)
             },
             _ -> top
         }
@@ -472,7 +481,7 @@ public machine proof_evidence_type_signature_prefix(
         fuel: u32
     ) -> PrefixTrimResult
         requires eff <= terms.length && ind_meta.length == decls.length && pending.length == 128u64 && top <= 128u64 && visited.length == 4u64
-        terminates?
+        terminates by fuel
     {
         transition fuel == 0u32 {
             true -> PrefixTrimResult {
@@ -604,9 +613,7 @@ public machine quotient_family_law(
     family: QuotientFamily,
     declaration: u32,
     args: @[u32]
-) -> |tw|::TermOpResult
-    terminates?
-{
+) -> |tw|::TermOpResult {
     let c: |tw|::TermOpResult = |tw|::term_push(
         terms,
         term_len,
@@ -663,12 +670,12 @@ public machine quotient_family_law(
         term_len: u32,
         head: u32,
         args: @[u32],
-        i: u64
+        arg_index: u64
     ) -> |tw|::TermOpResult
-        requires i <= args.length
-        terminates?
+        requires arg_index <= args.length
+        terminates by args.length - arg_index
     {
-        transition i < args.length {
+        transition arg_index < args.length {
             true -> {
                 let nxt: |tw|::TermOpResult = |tw|::term_push(
                     terms,
@@ -677,14 +684,14 @@ public machine quotient_family_law(
                         tag: |tw|::TERM_APPLY,
                         payload: 0u32,
                         c0: head,
-                        c1: args[i],
+                        c1: args[arg_index],
                         c2: 0u32,
                         c3: 0u32
                     }
                 );
                 match nxt.status != |tw|::KERNEL_OK {
                     true -> nxt,
-                    _ -> apply_rest(terms, nxt.next_len, nxt.handle, args, i + 1u64)
+                    _ -> apply_rest(terms, nxt.next_len, nxt.handle, args, arg_index + 1u64)
                 }
             },
             _ -> |tw|::TermOpResult {
@@ -705,9 +712,7 @@ public machine quotient_effective(
     left: u32,
     right: u32,
     proof: u32
-) -> |tw|::TermOpResult
-    terminates?
-{
+) -> |tw|::TermOpResult {
     let args: [u32; 7] = [
         laws.propositional,
         laws.reflexive,

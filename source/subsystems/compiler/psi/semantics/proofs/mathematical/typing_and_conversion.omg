@@ -248,15 +248,15 @@ machine push_frame_and_next(
 
 machine zero_frames(
     buf: @mutable [JudgmentFrame],
-    i: u64
+    slot_index: u64
 )
-    requires i <= buf.length
-    terminates?
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    transition i < buf.length {
+    transition slot_index < buf.length {
         true -> {
-            buf[i] = empty_frame();
-            zero_frames(buf, i + 1u64)
+            buf[slot_index] = empty_frame();
+            zero_frames(buf, slot_index + 1u64)
         },
         _ -> {
         }
@@ -265,15 +265,15 @@ machine zero_frames(
 
 machine zero_u32_buf(
     buf: @mutable [u32],
-    i: u64
+    slot_index: u64
 )
-    requires i <= buf.length
-    terminates?
+    requires slot_index <= buf.length
+    terminates by buf.length - slot_index
 {
-    transition i < buf.length {
+    transition slot_index < buf.length {
         true -> {
-            buf[i] = 0u32;
-            zero_u32_buf(buf, i + 1u64)
+            buf[slot_index] = 0u32;
+            zero_u32_buf(buf, slot_index + 1u64)
         },
         _ -> {
         }
@@ -338,9 +338,7 @@ public machine terms_structurally_equal(
     level_len: u32,
     left: u32,
     right: u32
-) -> bool
-    terminates?
-{
+) -> bool {
     match left == right {
         true -> true,
         _ -> {
@@ -369,7 +367,7 @@ public machine terms_structurally_equal(
         fuel: u32
     ) -> bool
         requires eff <= terms.length && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64
-        terminates?
+        terminates by fuel
     {
         transition fuel == 0u32 {
             true -> false,
@@ -481,21 +479,21 @@ public machine terms_structurally_equal(
     machine push_rest(
         ln: |tw|::TermNode,
         rn: |tw|::TermNode,
-        idx: u64,
+        child_index: u64,
         cc: u64,
         stack_l: @mutable [u32],
         stack_r: @mutable [u32],
         top: u64
     ) -> u64
-        requires idx <= cc && cc <= 4u64 && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64 && top + (cc - idx) <= 64u64
+        requires child_index <= cc && cc <= 4u64 && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64 && top + (cc - child_index) <= 64u64
         ensures result <= 64u64
-        terminates?
+        terminates by cc - child_index
     {
-        transition idx < cc {
+        transition child_index < cc {
             true -> {
-                stack_l[top] = |tw|::term_child_at(ln, idx);
-                stack_r[top] = |tw|::term_child_at(rn, idx);
-                push_rest(ln, rn, idx + 1u64, cc, stack_l, stack_r, top + 1u64)
+                stack_l[top] = |tw|::term_child_at(ln, child_index);
+                stack_r[top] = |tw|::term_child_at(rn, child_index);
+                push_rest(ln, rn, child_index + 1u64, cc, stack_l, stack_r, top + 1u64)
             },
             _ -> top
         }
@@ -514,9 +512,7 @@ public machine try_delta_congruent(
     left: u32,
     right: u32,
     budget: |tw|::Budget
-) -> JudgmentResult
-    terminates?
-{
+) -> JudgmentResult {
     let eff: u64 = match (term_len as u64) <= terms.length {
         true -> term_len as u64,
         _ -> terms.length
@@ -551,7 +547,6 @@ public machine try_delta_congruent(
         other: u32
     ) -> bool
         requires eff <= terms.length
-        terminates?
     {
         match terms_structurally_equal(terms, term_len, levels, level_len, unfolded, other) {
             true -> true,
@@ -586,7 +581,7 @@ public machine try_delta_congruent(
         fuel: u32
     ) -> JudgmentResult
         requires eff <= terms.length && stack_l.length == 64u64 && stack_r.length == 64u64 && top <= 64u64
-        terminates?
+        terminates by fuel
     {
         transition fuel == 0u32 {
             true -> JudgmentResult {
@@ -820,9 +815,7 @@ public machine check_inferred_sort(
     decls: @[|tw|::Declaration],
     inferred: u32,
     budget: |tw|::Budget
-) -> SortCheckResult
-    terminates?
-{
+) -> SortCheckResult {
     let w: |tw|::TermOpResult = |tw|::weak_head_normalize(terms, term_len, decls, inferred, budget);
     match w.status != |tw|::KERNEL_OK {
         true -> SortCheckResult {
@@ -885,7 +878,6 @@ public machine infer_leaf_type(
     budget: |tw|::Budget
 ) -> JudgmentResult
     requires ctx_len <= ctx.length
-    terminates?
 {
     let ti: u64 = term as u64;
     match ti >= (term_len as u64) || ti >= terms.length {
@@ -1087,7 +1079,6 @@ machine enter_heads_once(
 ) -> DriverStep
     requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
     ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
-    terminates?
 {
     match left == right || terms_structurally_equal(@terms[..], term_len, levels, level_len, left, right) {
         true -> step_val(ValueState { kind: VAL_CONVERTED, term: 0u32, flag: true }, term_len, level_len, ctx_len, top, budget),
@@ -1651,7 +1642,6 @@ machine start_non_strict_once(
 ) -> DriverStep
     requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
     ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
-    terminates?
 {
     let dc: JudgmentResult = try_delta_congruent(@terms[..], term_len, levels, level_len, decls, left, right, budget);
     match dc.status != TYPE_OK {
@@ -1709,7 +1699,6 @@ machine step_op_once(
 ) -> DriverStep
     requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
     ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
-    terminates?
 {
     match op.kind {
         0u8 -> {
@@ -2192,7 +2181,6 @@ machine resume_inferred_once(
 ) -> DriverStep
     requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && nt <= 64u64
     ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
-    terminates?
 {
     match fr.kind {
         1u8 -> {
@@ -2720,7 +2708,6 @@ machine resume_conv_once(
 ) -> DriverStep
     requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && nt <= 64u64
     ensures result.next_ctx_len <= 32u64 && result.next_top <= 64u64
-    terminates?
 {
     match fr.kind {
         20u8 ->
@@ -2901,7 +2888,6 @@ public machine drive_judgment(
     budget: |tw|::Budget
 ) -> JudgmentResult
     requires init_ctx.length <= 32u64
-    terminates?
 {
     mutable frames: [JudgmentFrame; 64];
     zero_frames(@mutable frames[..], 0u64);
@@ -2930,15 +2916,15 @@ public machine drive_judgment(
     machine copy_ctx(
         src: @[u32],
         dst: @mutable [u32],
-        i: u64
+        ctx_index: u64
     )
-        requires src.length <= dst.length && i <= src.length
-        terminates?
+        requires src.length <= dst.length && ctx_index <= src.length
+        terminates by src.length - ctx_index
     {
-        transition i < src.length {
+        transition ctx_index < src.length {
             true -> {
-                dst[i] = src[i];
-                copy_ctx(src, dst, i + 1u64)
+                dst[ctx_index] = src[ctx_index];
+                copy_ctx(src, dst, ctx_index + 1u64)
             },
             _ -> {
             }
@@ -2963,7 +2949,7 @@ public machine drive_judgment(
         fuel: u32
     ) -> JudgmentResult
         requires ctx.length == 32u64 && ctx_len <= 32u64 && frames.length == 64u64 && top <= 64u64
-        terminates?
+        terminates by fuel
     {
         transition fuel == 0u32 {
             true -> err_result(TYPE_ERR_STEP_CEILING, term_len, level_len, budget),
