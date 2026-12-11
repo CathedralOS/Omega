@@ -7911,6 +7911,218 @@ machine main() -> u8 terminates? { (bad(100u64) & 255u64) as u8 }
     )
 
 
+def slice_len_floor_and_endpoint_origin_cases():
+    pos_sum_floor = rb"""
+machine get_cnt(x: u64) -> u64
+    ensures result <= 9u64
+    terminates?
+{
+    match x <= 9u64 { true -> x, _ -> 9u64 }
+}
+machine copy_head(out: @mutable [u8])
+    requires out.length >= 16u64
+    terminates?
+{
+    out[0u64] = 40u8;
+    out[15u64] = 2u8;
+}
+machine write_indirect(x: u64, out: @mutable [u8]) -> u64 terminates? {
+    let count: u64 = get_cnt(x);
+    let total: u64 = 16u64 + count;
+    match out.length >= total {
+        true -> {
+            copy_head(out);
+            total
+        },
+        _ -> 0u64
+    }
+}
+machine write_direct(x: u64, out: @mutable [u8]) -> u64 terminates? {
+    let count: u64 = get_cnt(x);
+    match out.length >= 16u64 + count {
+        true -> {
+            out[8u64] = 7u8;
+            16u64 + count
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? {
+    mutable b: [u8; 32];
+    let n1: u64 = write_indirect(3u64, @mutable b[..]);
+    let n2: u64 = write_direct(4u64, @mutable b[..]);
+    match n1 == 19u64 && n2 == 20u64 && b[0u64] == 40u8 && b[8u64] == 7u8 && b[15u64] == 2u8 {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_endpoint_origin = rb"""
+machine sum_first_last(x: @[u8]) -> u8 terminates? {
+    match x.length >= 2u64 {
+        true -> (x[0u64] +% x[x.length - 1u64]),
+        _ -> 0u8
+    }
+}
+machine slice_window(pool: @[u8], s: u64, l: u64) -> u8 terminates? {
+    match s <= 1048576u64 && l <= 65536u64 && s + l <= pool.length {
+        true -> {
+            let e: u64 = s + l;
+            sum_first_last(@pool[s..e])
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 terminates? {
+    let p: [u8; 5] = [10u8, 20u8, 5u8, 22u8, 99u8];
+    slice_window(@p[..], 1u64, 3u64)
+}
+"""
+    neg_mut_slice_param = rb"""
+machine bad(mutable out: @mutable [u8], short: @mutable [u8]) -> u8 terminates? {
+    match out.length >= 16u64 {
+        true -> {
+            out = short;
+            out[8u64]
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 terminates? {
+    mutable a: [u8; 16];
+    mutable b: [u8; 2];
+    bad(@mutable a[..], @mutable b[..])
+}
+"""
+    neg_rec_offset8 = rb"""
+data Pair { a: u64; b: u64; }
+machine clobber(r: @mutable Pair) terminates? { r.b = 0u64; }
+machine take_big(v: u64) -> u64 requires v >= 16u64 terminates? { v }
+machine bad(r: @mutable Pair) -> u64 terminates? {
+    match r.b >= 16u64 {
+        true -> {
+            clobber(r);
+            take_big(r.b)
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable p: Pair; p.b = 20u64; (bad(@mutable p) & 255u64) as u8 }
+"""
+    neg_mut_total = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(count: u64, out: @mutable [u8]) -> u64 requires count <= 10u64 terminates? {
+    mutable total: u64 = 16u64 + count;
+    total = 0u64;
+    match out.length >= total {
+        true -> { copy_m(out); 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 2]; (bad(1u64, @mutable b[..]) & 255u64) as u8 }
+"""
+    neg_wrap_sum = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(count: u64, out: @mutable [u8]) -> u64 terminates? {
+    let total: u64 = 16u64 +% count;
+    match out.length >= total {
+        true -> { copy_m(out); 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 2]; (bad(1u64, @mutable b[..]) & 255u64) as u8 }
+"""
+    neg_sub_floor = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(count: u64, out: @mutable [u8]) -> u64 requires count <= 16u64 terminates? {
+    let total: u64 = 16u64 - count;
+    match out.length >= total {
+        true -> { copy_m(out); 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 2]; (bad(16u64, @mutable b[..]) & 255u64) as u8 }
+"""
+    neg_off_by_one_floor = rb"""
+machine copy_m(out: @mutable [u8]) requires out.length >= 16u64 terminates? { out[0u64] = 1u8; }
+machine bad(count: u64, out: @mutable [u8]) -> u64 requires count <= 10u64 terminates? {
+    let total: u64 = 15u64 + count;
+    match out.length >= total {
+        true -> { copy_m(out); 1u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { mutable b: [u8; 15]; (bad(0u64, @mutable b[..]) & 255u64) as u8 }
+"""
+    neg_mut_endpoint = rb"""
+machine ok_slice(x: @[u8]) -> bool terminates? { x.length > 0u64 }
+machine bad(pool: @[u8], s: u64, l: u64) -> u64 terminates? {
+    match s <= 100u64 && l <= 100u64 && s + l <= pool.length {
+        true -> {
+            mutable e: u64 = s + l;
+            e = 999u64;
+            match ok_slice(@pool[s..e]) { true -> 1u64, _ -> 0u64 }
+        },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { let p: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; (bad(@p[..], 1u64, 2u64) & 255u64) as u8 }
+"""
+    neg_mut_addend = rb"""
+machine ok_slice(x: @[u8]) -> bool terminates? { x.length > 0u64 }
+machine bad(pool: @[u8], l: u64) -> u64 requires l <= 10u64 terminates? {
+    mutable s: u64 = 100u64;
+    let e: u64 = s + l;
+    s = 0u64;
+    match s + l <= pool.length {
+        true -> match ok_slice(@pool[s..e]) { true -> 1u64, _ -> 0u64 },
+        _ -> 0u64
+    }
+}
+machine main() -> u8 terminates? { let p: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; (bad(@p[..], 2u64) & 255u64) as u8 }
+"""
+    neg_inclusive_strict_read = rb"""
+machine bad(pool: @[u8], s: u64, l: u64) -> u8 terminates? {
+    match s <= 100u64 && l <= 100u64 && s + l <= pool.length {
+        true -> {
+            let e: u64 = s + l;
+            pool[e]
+        },
+        _ -> 0u8
+    }
+}
+machine main() -> u8 terminates? { let p: [u8; 4] = [1u8, 2u8, 3u8, 4u8]; bad(@p[..], 2u64, 2u64) }
+"""
+    return (
+        [
+            ("unsigned-sum-floor-slice-length-and-copy-call",
+             encode([("app", 0)], [], [(0, pos_sum_floor)], 0, b"main", paths=["main.omg"])[0], 42),
+            ("slice-subrange-immutable-sum-local-endpoint",
+             encode([("app", 0)], [], [(0, pos_endpoint_origin)], 0, b"main", paths=["main.omg"])[0], 42),
+        ],
+        [
+            ("mutable-slice-param-rebound-length-refused",
+             encode([("app", 0)], [], [(0, neg_mut_slice_param)], 0, b"main", paths=["main.omg"])[0], 1),
+            ("mutable-record-offset8-field-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_rec_offset8)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-total-clobbered-before-slice-floor-refused",
+             encode([("app", 0)], [], [(0, neg_mut_total)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("wrapping-sum-slice-floor-refused",
+             encode([("app", 0)], [], [(0, neg_wrap_sum)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("subtraction-slice-floor-refused",
+             encode([("app", 0)], [], [(0, neg_sub_floor)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("off-by-one-sum-slice-floor-refused",
+             encode([("app", 0)], [], [(0, neg_off_by_one_floor)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-subrange-endpoint-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_mut_endpoint)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("mutable-subrange-addend-clobbered-refused",
+             encode([("app", 0)], [], [(0, neg_mut_addend)], 0, b"main", paths=["main.omg"])[0], 2),
+            ("inclusive-sum-local-for-strict-slice-read-refused",
+             encode([("app", 0)], [], [(0, neg_inclusive_strict_read)], 0, b"main", paths=["main.omg"])[0], 2),
+        ],
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -8082,4 +8294,7 @@ if __name__ == "__main__":
     ro_pr56_pos, ro_pr56_neg = readonly_call_match_and_guarded_multi_term_sum_cases()
     programs.extend(ro_pr56_pos)
     refusals.extend(ro_pr56_neg)
+    sl_pr57_pos, sl_pr57_neg = slice_len_floor_and_endpoint_origin_cases()
+    programs.extend(sl_pr57_pos)
+    refusals.extend(sl_pr57_neg)
     run_cases(__doc__, programs, refusals)
