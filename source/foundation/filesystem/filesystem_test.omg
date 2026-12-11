@@ -34,10 +34,17 @@ public machine test_remount_attenuation_and_shadowing()
     crashes? Trap
 {
     mutable incoming: |dm|::DirectoryMappings = |dm|::mappings_empty();
+    require_true(|dm|::mappings_is_empty(@incoming));
     require_true(|dm|::mappings_insert(@mutable incoming, "/", 1u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
+    require_true(!|dm|::mappings_is_empty(@incoming));
     require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/headers", 2u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
     require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/bin", 3u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_OK);
     require_true(|dm|::mappings_insert(@mutable incoming, "/sdk-next", 4u64, |dm|::ACCESS_READ_WRITE, false) == |dm|::MAP_OK);
+    // Multi-mount predecessor fast path and hyphenated sibling fallback (`'-' < '/'`).
+    let pred_hit: |dm|::ResolveResult = |dm|::mappings_resolve_file(@incoming, "/sdk/headers/a.h", false);
+    require_true(pred_hit.status == |dm|::MAP_OK && pred_hit.backing_id == 2u64 && pred_hit.rel_start == 13u64 && pred_hit.rel_len == 3u64);
+    let sibling_fallback: |dm|::ResolveResult = |dm|::mappings_resolve_file(@incoming, "/sdk/other/file", false);
+    require_true(sibling_fallback.status == |dm|::MAP_OK && sibling_fallback.backing_id == 1u64 && sibling_fallback.rel_start == 1u64 && sibling_fallback.rel_len == 14u64);
     // Duplicate guest mount rejected.
     require_true(|dm|::mappings_insert(@mutable incoming, "/sdk/bin", 9u64, |dm|::ACCESS_READ_ONLY, false) == |dm|::MAP_ERR_ALREADY_EXISTS);
     // Non-canonical guest mounts rejected.
