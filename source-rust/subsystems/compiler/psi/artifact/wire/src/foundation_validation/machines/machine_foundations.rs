@@ -8,9 +8,9 @@ use crate::semantic_module::structural_result_wire;
 use semantic_vocabulary::StructuralPlaceKind;
 use terminal_psi::Block;
 use terminal_psi::{
-    ByteSequenceCarrier, EntryClaim, StructuralAccess, StructuralMultiplicity,
-    StructuralPathSegment, StructuralTypeShape, TerminalAffineCleanupAction, TerminalMachine,
-    TerminalModule, Terminator, call_structural_argument_variants,
+    ByteSequenceCarrier, StructuralAccess, StructuralMultiplicity, StructuralPathSegment,
+    StructuralTypeShape, TerminalAffineCleanupAction, TerminalMachine, TerminalModule, Terminator,
+    call_structural_argument_variants,
 };
 use terminal_semantics::{
     canonical_static_projection, runtime_structural_path_tip, structural_claim_paths_may_overlap,
@@ -195,22 +195,25 @@ fn validate_block_parameters(
     machine: &TerminalMachine,
     block: &Block,
 ) -> Result<(), CodecError> {
+    if block.structural_parameters.is_empty() {
+        return Ok(());
+    }
     validate_structural_parameters(module, &block.structural_parameters)?;
-    if block.id == machine.entry && !block.structural_parameters.is_empty() {
+    if block.id == machine.entry {
         return malformed("entry block cannot declare structural parameters");
     }
     for (position, parameter) in block.structural_parameters.iter().enumerate() {
         if parameter.position as usize != position {
             return malformed("structural block parameters require dense positions");
         }
-        if !machine.structural_places.iter().any(|place| {
-            place.id == parameter.place
-                && place.kind
-                    == StructuralPlaceKind::BlockParameter {
-                        block: block.id,
-                        position: parameter.position,
-                    }
-        }) {
+        let expected_kind = StructuralPlaceKind::BlockParameter {
+            block: block.id,
+            position: parameter.position,
+        };
+        if machine
+            .structural_place(parameter.place)
+            .is_none_or(|place| place.kind != expected_kind)
+        {
             return malformed("structural block parameter place disagrees with its declaration");
         }
     }
@@ -260,8 +263,7 @@ fn validate_entry_claims(
         }
         validate_structural_path(module, parameter.structural_type, &claim.path)?;
     }
-    let mut block_claim_inputs: Vec<&EntryClaim> = Vec::new();
-    for claim in &machine.block_entry_claims {
+    for (index, claim) in machine.block_entry_claims.iter().enumerate() {
         let Some(parameter) = machine
             .block_structural_parameters()
             .find(|parameter| parameter.place == claim.input)
@@ -282,7 +284,7 @@ fn validate_entry_claims(
         .ok_or(CodecError::MalformedStructuralFoundation(
             "block entry claim path is not static owned storage",
         ))?;
-        for previous in &block_claim_inputs {
+        for previous in &machine.block_entry_claims[..index] {
             if previous.input != claim.input {
                 continue;
             }
@@ -299,7 +301,6 @@ fn validate_entry_claims(
                 return malformed("block entry claims overlap a parameter path");
             }
         }
-        block_claim_inputs.push(claim);
     }
     Ok(())
 }
@@ -343,33 +344,35 @@ fn validate_owned_completion_path(
     root: semantic_vocabulary::StructuralTypeId,
     path: &[StructuralPathSegment],
 ) -> Result<(), CodecError> {
-    if path.iter().any(|segment| {
-        !matches!(
-            segment,
-            StructuralPathSegment::Case(_)
-                | StructuralPathSegment::Field(_)
-                | StructuralPathSegment::FixedIndex(_)
-        )
-    }) {
-        return malformed("loan completion path must retain a static owned subtree");
-    }
-    for (position, segment) in path.iter().enumerate() {
-        if !matches!(segment, StructuralPathSegment::FixedIndex(_)) {
-            continue;
+    let mut has_fixed_index = false;
+    for segment in path {
+        match segment {
+            StructuralPathSegment::Case(_) | StructuralPathSegment::Field(_) => {}
+            StructuralPathSegment::FixedIndex(_) => has_fixed_index = true,
+            _ => return malformed("loan completion path must retain a static owned subtree"),
         }
-        let parent = runtime_structural_path_tip(
-            module.types.structural_types.iter(),
-            root,
-            &path[..position],
-        );
-        if parent.is_none_or(|declaration| {
-            !matches!(
-                declaration.shape,
-                StructuralTypeShape::FixedArray { .. }
-                    | StructuralTypeShape::ByteSequence(ByteSequenceCarrier::BoundedOwned { .. })
-            )
-        }) {
-            return malformed("loan completion index must select inline owned storage");
+    }
+    if has_fixed_index {
+        for (position, segment) in path.iter().enumerate() {
+            if !matches!(segment, StructuralPathSegment::FixedIndex(_)) {
+                continue;
+            }
+            let parent = runtime_structural_path_tip(
+                module.types.structural_types.iter(),
+                root,
+                &path[..position],
+            );
+            if parent.is_none_or(|declaration| {
+                !matches!(
+                    declaration.shape,
+                    StructuralTypeShape::FixedArray { .. }
+                        | StructuralTypeShape::ByteSequence(
+                            ByteSequenceCarrier::BoundedOwned { .. }
+                        )
+                )
+            }) {
+                return malformed("loan completion index must select inline owned storage");
+            }
         }
     }
     validate_structural_path(module, root, path)?;
@@ -377,6 +380,20 @@ fn validate_owned_completion_path(
 }
 
 fn validate_operation_result_places(machine: &TerminalMachine) -> Result<(), CodecError> {
+    if !machine
+        .structural_places
+        .iter()
+        .any(|place| matches!(place.kind, StructuralPlaceKind::OperationResult { .. }))
+    {
+        return Ok(());
+    }
+    let mut operations: Vec<_> = machine
+        .operations()
+        .map(|operation| (operation.id, operation))
+        .collect();
+    if !operations.is_sorted_by_key(|(id, _)| *id) {
+        operations.sort_unstable_by_key(|(id, _)| *id);
+    }
     for place in &machine.structural_places {
         let StructuralPlaceKind::OperationResult {
             producer,
@@ -385,13 +402,17 @@ fn validate_operation_result_places(machine: &TerminalMachine) -> Result<(), Cod
         else {
             continue;
         };
-        let mut producers = machine
-            .operations()
-            .filter(|operation| operation.id == producer);
-        let Some(operation) = producers.next() else {
+        let index = operations.partition_point(|(id, _)| *id < producer);
+        let Some((found_id, operation)) = operations.get(index) else {
             return malformed("structural operation-result place has no producer");
         };
-        if producers.next().is_some() {
+        if *found_id != producer {
+            return malformed("structural operation-result place has no producer");
+        }
+        if operations
+            .get(index + 1)
+            .is_some_and(|(next_id, _)| *next_id == producer)
+        {
             return malformed("structural operation-result place has duplicate producers");
         }
         let Some(result) = operation.result.structural() else {
@@ -406,79 +427,95 @@ fn validate_operation_result_places(machine: &TerminalMachine) -> Result<(), Cod
     Ok(())
 }
 
+fn validate_partial_affine_discard_actions(
+    module: &TerminalModule,
+    machine: &TerminalMachine,
+    actions: &[TerminalAffineCleanupAction],
+) -> Result<(), CodecError> {
+    if actions.is_empty() {
+        return Ok(());
+    }
+    for action in actions {
+        let TerminalAffineCleanupAction::DiscardResidual(discard) = action else {
+            continue;
+        };
+        let root_type =
+            if let Some(parameter) = machine.signature_structural_parameter(discard.place) {
+                if !matches!(
+                    parameter.multiplicity,
+                    StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
+                ) || parameter.access != StructuralAccess::Owned
+                {
+                    return malformed("affine region cleanup does not name an owned custody root");
+                }
+                Some(parameter.structural_type)
+            } else if is_owned_cleanup_operation_result(machine, discard.place) {
+                structural_place_type(machine, discard.place)
+            } else {
+                let block_parameter = machine.structural_place(discard.place).and_then(
+                    |declaration| match declaration.kind {
+                        StructuralPlaceKind::BlockParameter { block, position } => machine
+                            .block(&block)?
+                            .structural_parameters
+                            .get(position as usize)
+                            .filter(|parameter| {
+                                parameter.place == discard.place && parameter.position == position
+                            }),
+                        _ => None,
+                    },
+                );
+                let Some(parameter) = block_parameter else {
+                    return malformed("affine region cleanup does not name an owned custody root");
+                };
+                if !matches!(
+                    parameter.multiplicity,
+                    StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
+                ) || parameter.access != StructuralAccess::Owned
+                {
+                    return malformed("affine region cleanup does not name an owned custody root");
+                }
+                Some(parameter.structural_type)
+            };
+        if actions.iter().any(|candidate| {
+            matches!(candidate, TerminalAffineCleanupAction::DiscardRoot(place) if *place == discard.place)
+        }) {
+            return malformed("affine region cleanup overlaps a whole-root discard");
+        }
+        let Some(root_type) = root_type else {
+            return malformed("partial affine cleanup has no exact structural root type");
+        };
+        if validate_structural_path(module, root_type, &discard.path)? != discard.structural_type {
+            return malformed("partial affine cleanup leaf type does not match its path");
+        }
+    }
+    Ok(())
+}
+
 fn validate_partial_affine_discards(
     module: &TerminalModule,
     machine: &TerminalMachine,
     block: &Block,
 ) -> Result<(), CodecError> {
-    let rosters = match &block.terminator {
+    match &block.terminator {
         Terminator::Jump {
             cleanup_actions, ..
-        } => vec![cleanup_actions],
+        } => validate_partial_affine_discard_actions(module, machine, cleanup_actions),
         Terminator::Conditional {
             when_true,
             when_false,
             ..
-        } => vec![&when_true.cleanup_actions, &when_false.cleanup_actions],
+        } => {
+            validate_partial_affine_discard_actions(module, machine, &when_true.cleanup_actions)?;
+            validate_partial_affine_discard_actions(module, machine, &when_false.cleanup_actions)
+        }
         Terminator::StructuralCase { cases, .. } => {
-            cases.iter().map(|edge| &edge.cleanup_actions).collect()
+            for edge in cases {
+                validate_partial_affine_discard_actions(module, machine, &edge.cleanup_actions)?;
+            }
+            Ok(())
         }
-        _ => return Ok(()),
-    };
-    for actions in rosters {
-        for discard in actions.iter().filter_map(|action| match action {
-            TerminalAffineCleanupAction::DiscardResidual(discard) => Some(discard),
-            _ => None,
-        }) {
-            let parameter = machine.signature_structural_parameter(discard.place);
-            let block_parameter = || {
-                let declaration = machine.structural_place(discard.place)?;
-                let StructuralPlaceKind::BlockParameter { block, position } = declaration.kind
-                else {
-                    return None;
-                };
-                machine
-                    .block(&block)?
-                    .structural_parameters
-                    .get(position as usize)
-                    .filter(|parameter| {
-                        parameter.place == discard.place && parameter.position == position
-                    })
-            };
-            let supported_root = parameter.map_or_else(
-                || {
-                    is_owned_cleanup_operation_result(machine, discard.place)
-                        || block_parameter().is_some_and(|parameter| {
-                            matches!(
-                                parameter.multiplicity,
-                                StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
-                            ) && parameter.access == StructuralAccess::Owned
-                        })
-                },
-                |parameter| {
-                    matches!(
-                        parameter.multiplicity,
-                        StructuralMultiplicity::Affine | StructuralMultiplicity::Linear
-                    ) && parameter.access == StructuralAccess::Owned
-                },
-            );
-            if !supported_root {
-                return malformed("affine region cleanup does not name an owned custody root");
-            }
-            if actions.iter().any(|action| matches!(action, TerminalAffineCleanupAction::DiscardRoot(place) if *place == discard.place)) {
-                return malformed("affine region cleanup overlaps a whole-root discard");
-            }
-            let Some(root_type) = structural_place_type(machine, discard.place) else {
-                return malformed("partial affine cleanup has no exact structural root type");
-            };
-            if validate_structural_path(module, root_type, &discard.path)?
-                != discard.structural_type
-            {
-                return malformed("partial affine cleanup leaf type does not match its path");
-            }
-        }
+        _ => Ok(()),
     }
-    Ok(())
 }
 
 #[cfg(test)]
