@@ -1,13 +1,15 @@
-use super::spelled_declarations::{insert_handle_ordered, remove_handle_ordered};
+use super::flat_handle_index::{
+    FlatHandleIndex, shared_index_get, shared_index_mut, shared_index_remove,
+};
 use crate::source_state::data::TypeParameter;
-use arena::{Arena, Handle, HandleKeyMap, HandleSpan, RootedArena};
+use arena::{Arena, Handle, HandleSpan, RootedArena};
 use std::sync::Arc;
 use symbols::SymbolHandle;
 
 #[derive(Clone, Default)]
 pub struct TypeParameterTable {
     arena: RootedArena<TypeParameter>,
-    by_symbol: Arc<HandleKeyMap<SymbolHandle, Vec<Handle<TypeParameter>>>>,
+    by_symbol: Option<Arc<FlatHandleIndex<SymbolHandle, TypeParameter>>>,
 }
 
 impl PartialEq for TypeParameterTable {
@@ -65,44 +67,37 @@ impl TypeParameterTable {
             return;
         }
         self.arena.reserve(additional);
-        Arc::make_mut(&mut self.by_symbol).reserve(additional);
+        shared_index_mut(&mut self.by_symbol).reserve(additional);
     }
 
     pub fn from_rooted_arena(arena: RootedArena<TypeParameter>) -> Self {
-        let mut by_symbol: HandleKeyMap<SymbolHandle, Vec<Handle<TypeParameter>>> =
-            HandleKeyMap::default();
-        if !arena.is_empty() {
-            by_symbol.reserve(arena.len());
-        }
-        for (handle, parameter) in arena.iter() {
-            if parameter.symbol.is_valid() {
-                by_symbol.entry(parameter.symbol).or_default().push(handle);
+        let by_symbol = if arena.is_empty() {
+            None
+        } else {
+            let mut index = FlatHandleIndex::new();
+            index.reserve(arena.len());
+            for (handle, parameter) in arena.iter() {
+                if parameter.symbol.is_valid() {
+                    index.insert_ordered(parameter.symbol, handle);
+                }
             }
-        }
-        Self {
-            arena,
-            by_symbol: Arc::new(by_symbol),
-        }
+            (!index.is_empty()).then(|| Arc::new(index))
+        };
+        Self { arena, by_symbol }
     }
 
     pub fn handles_for_symbol(&self, symbol: SymbolHandle) -> &[Handle<TypeParameter>] {
         if !symbol.is_valid() {
             return &[];
         }
-        self.by_symbol
-            .get(&symbol)
-            .map(Vec::as_slice)
-            .unwrap_or(&[])
+        shared_index_get(&self.by_symbol, &symbol)
     }
 
     pub fn insert(&mut self, parameter: TypeParameter) -> Handle<TypeParameter> {
         let symbol = parameter.symbol;
         let handle = self.arena.insert(parameter);
         if symbol.is_valid() {
-            let rows = Arc::make_mut(&mut self.by_symbol)
-                .entry(symbol)
-                .or_default();
-            insert_handle_ordered(rows, handle);
+            shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
         }
         handle
     }
@@ -127,10 +122,7 @@ impl TypeParameterTable {
         if added == 1 {
             let symbol = self.arena.get(handle).symbol;
             if symbol.is_valid() {
-                let rows = Arc::make_mut(&mut self.by_symbol)
-                    .entry(symbol)
-                    .or_default();
-                insert_handle_ordered(rows, handle);
+                shared_index_mut(&mut self.by_symbol).insert_ordered(symbol, handle);
             }
         } else if added > 1 {
             self.record_span(*span);
@@ -147,17 +139,11 @@ impl TypeParameterTable {
         let result = edit(self.arena.get_mut(handle));
         let new_symbol = self.arena.get(handle).symbol;
         if old_symbol != new_symbol {
-            let map = Arc::make_mut(&mut self.by_symbol);
-            if old_symbol.is_valid()
-                && let Some(rows) = map.get_mut(&old_symbol)
-            {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(&old_symbol);
-                }
+            if old_symbol.is_valid() {
+                shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
             }
             if new_symbol.is_valid() {
-                insert_handle_ordered(map.entry(new_symbol).or_default(), handle);
+                shared_index_mut(&mut self.by_symbol).insert_ordered(new_symbol, handle);
             }
         }
         result
@@ -174,13 +160,7 @@ impl TypeParameterTable {
         let old_symbol = self.arena.get(handle).symbol;
         let freed = self.arena.free(handle);
         if freed && old_symbol.is_valid() {
-            let map = Arc::make_mut(&mut self.by_symbol);
-            if let Some(rows) = map.get_mut(&old_symbol) {
-                remove_handle_ordered(rows, handle);
-                if rows.is_empty() {
-                    map.remove(&old_symbol);
-                }
-            }
+            shared_index_remove(&mut self.by_symbol, &old_symbol, handle);
         }
         freed
     }
@@ -193,14 +173,11 @@ impl TypeParameterTable {
         if span.is_empty() {
             return;
         }
-        for (parameter_offset, parameter) in self.arena.span_or_empty(span).iter().enumerate() {
+        let rows = self.arena.span_or_empty(span);
+        for (parameter_offset, parameter) in rows.iter().enumerate() {
             if parameter.symbol.is_valid() {
-                insert_handle_ordered(
-                    Arc::make_mut(&mut self.by_symbol)
-                        .entry(parameter.symbol)
-                        .or_default(),
-                    span.handle_at(parameter_offset as u32),
-                );
+                shared_index_mut(&mut self.by_symbol)
+                    .insert_ordered(parameter.symbol, span.handle_at(parameter_offset as u32));
             }
         }
     }

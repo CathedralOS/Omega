@@ -325,6 +325,154 @@ pub(crate) fn shared_index_remove<K: Clone + Eq + Hash, T>(
     }
 }
 
+/// Compact, zero-allocation-when-empty open-addressed single-value map using
+/// 4-byte bucket indices into a flat `entries` vector.
+#[derive(Clone)]
+pub(crate) struct FlatKeyMap<K, V> {
+    entries: Vec<(K, V)>,
+    buckets: Vec<u32>,
+}
+
+impl<K, V> Default for FlatKeyMap<K, V> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<K, V> FlatKeyMap<K, V> {
+    pub(crate) const fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+            buckets: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+impl<K: Eq + Hash, V> FlatKeyMap<K, V> {
+    #[inline]
+    fn hash_key(key: &K) -> usize {
+        arena::BuildIndexHasher.hash_one(key) as usize
+    }
+
+    pub(crate) fn reserve(&mut self, additional: usize) {
+        if additional == 0 {
+            return;
+        }
+        let target_entry_count = self.entries.len().saturating_add(additional);
+        self.entries.reserve(additional);
+        let required_bucket_capacity = required_buckets_for_entries(target_entry_count);
+        if required_bucket_capacity > self.buckets.len() {
+            self.rehash(required_bucket_capacity);
+        }
+    }
+
+    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+        if self.buckets.is_empty() {
+            return None;
+        }
+        let bucket_mask = self.buckets.len() - 1;
+        let mut slot_index = Self::hash_key(key) & bucket_mask;
+        loop {
+            let entry_index = self.buckets[slot_index];
+            if entry_index == EMPTY_BUCKET {
+                return None;
+            }
+            let (existing_key, value) = &self.entries[entry_index as usize];
+            if existing_key == key {
+                return Some(value);
+            }
+            slot_index = (slot_index + 1) & bucket_mask;
+        }
+    }
+
+    pub(crate) fn insert(&mut self, key: K, value: V) -> Option<V> {
+        self.ensure_capacity_for_insert();
+        let bucket_mask = self.buckets.len() - 1;
+        let mut slot_index = Self::hash_key(&key) & bucket_mask;
+        loop {
+            let entry_index = self.buckets[slot_index];
+            if entry_index == EMPTY_BUCKET {
+                let next_entry_index =
+                    u32::try_from(self.entries.len()).expect("flat key map overflow");
+                self.entries.push((key, value));
+                self.buckets[slot_index] = next_entry_index;
+                return None;
+            }
+            let (existing_key, existing_value) = &mut self.entries[entry_index as usize];
+            if existing_key == &key {
+                return Some(std::mem::replace(existing_value, value));
+            }
+            slot_index = (slot_index + 1) & bucket_mask;
+        }
+    }
+
+    pub(crate) fn get_or_insert_with(&mut self, key: K, create: impl FnOnce() -> V) -> &mut V {
+        if !self.buckets.is_empty() {
+            let bucket_mask = self.buckets.len() - 1;
+            let mut slot_index = Self::hash_key(&key) & bucket_mask;
+            loop {
+                let entry_index = self.buckets[slot_index];
+                if entry_index == EMPTY_BUCKET {
+                    break;
+                }
+                if self.entries[entry_index as usize].0 == key {
+                    return &mut self.entries[entry_index as usize].1;
+                }
+                slot_index = (slot_index + 1) & bucket_mask;
+            }
+        }
+        let value = create();
+        self.ensure_capacity_for_insert();
+        let bucket_mask = self.buckets.len() - 1;
+        let mut slot_index = Self::hash_key(&key) & bucket_mask;
+        while self.buckets[slot_index] != EMPTY_BUCKET {
+            slot_index = (slot_index + 1) & bucket_mask;
+        }
+        let next_entry_index = u32::try_from(self.entries.len()).expect("flat key map overflow");
+        self.entries.push((key, value));
+        self.buckets[slot_index] = next_entry_index;
+        &mut self.entries[next_entry_index as usize].1
+    }
+
+    pub(crate) fn get_or_insert_default(&mut self, key: K) -> &mut V
+    where
+        V: Default,
+    {
+        self.get_or_insert_with(key, V::default)
+    }
+
+    fn ensure_capacity_for_insert(&mut self) {
+        if self.buckets.is_empty() || (self.entries.len() + 1) * 10 >= self.buckets.len() * 7 {
+            let next_capacity = (self.buckets.len() * 2).max(INITIAL_BUCKET_CAPACITY);
+            self.rehash(next_capacity);
+        }
+    }
+
+    fn rehash(&mut self, next_bucket_capacity: usize) {
+        debug_assert!(next_bucket_capacity.is_power_of_two());
+        let mut next_buckets = vec![EMPTY_BUCKET; next_bucket_capacity];
+        let bucket_mask = next_bucket_capacity - 1;
+        for (entry_index, (key, _)) in self.entries.iter().enumerate() {
+            let mut slot_index = Self::hash_key(key) & bucket_mask;
+            while next_buckets[slot_index] != EMPTY_BUCKET {
+                slot_index = (slot_index + 1) & bucket_mask;
+            }
+            next_buckets[slot_index] = entry_index as u32;
+        }
+        self.buckets = next_buckets;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -375,5 +523,24 @@ mod tests {
         assert_eq!(index.get(&keys[0]), &[handles[31]]);
         index.remove(&keys[0], handles[31]);
         assert!(index.get(&keys[0]).is_empty());
+    }
+
+    #[test]
+    fn flat_key_map_inserts_replaces_and_grows_cleanly() {
+        let mut map: FlatKeyMap<SymbolHandle, u32> = FlatKeyMap::new();
+        assert!(map.is_empty());
+        for key_slot in 1..=32u32 {
+            let key = SymbolHandle::from_parts(key_slot, 1);
+            assert_eq!(map.insert(key, key_slot * 10), None);
+        }
+        assert_eq!(map.len(), 32);
+        let replaced = SymbolHandle::from_parts(5, 1);
+        assert_eq!(map.insert(replaced, 999), Some(50));
+        assert_eq!(map.get(&replaced), Some(&999));
+        let fresh = SymbolHandle::from_parts(40, 2);
+        let value = *map.get_or_insert_with(fresh, || 777);
+        assert_eq!(value, 777);
+        assert_eq!(map.get(&fresh), Some(&777));
+        assert_eq!(map.len(), 33);
     }
 }
