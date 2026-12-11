@@ -146,10 +146,15 @@ impl Program<'_> {
                 }
                 // Clause reading also judges ordinary pure helper calls. A content
                 // projection only permits an explicit embed of a subject field.
-                let mut terms = vec![cast.value];
-                while let Some(term) = terms.pop() {
-                    match table.expression(term) {
-                        ExpressionNode::Binary(binary) => terms.extend([binary.left, binary.right]),
+                let mut current = cast.value;
+                let mut pending = Vec::new();
+                loop {
+                    match table.expression(current) {
+                        ExpressionNode::Binary(binary) => {
+                            pending.push(binary.right);
+                            current = binary.left;
+                            continue;
+                        }
                         ExpressionNode::Integer(_) => (),
                         ExpressionNode::Call(call)
                             if typed
@@ -158,7 +163,7 @@ impl Program<'_> {
                                 == Some(symbols::BuiltinFunction::IntegerEmbed) =>
                         {
                             let [operand] = table.expression_handles(call.arguments) else {
-                                return Err(invalid(term, "embed requires exactly one operand"));
+                                return Err(invalid(current, "embed requires exactly one operand"));
                             };
                             let mut operand = *operand;
                             while let ExpressionNode::Member(member) = table.expression(operand) {
@@ -166,25 +171,29 @@ impl Program<'_> {
                             }
                             let ExpressionNode::Name(root) = table.expression(operand) else {
                                 return Err(invalid(
-                                    term,
+                                    current,
                                     "content projection embed requires a subject field",
                                 ));
                             };
                             if root.head_symbol != subject || root.static_application.is_valid() {
                                 return Err(invalid(
-                                    term,
+                                    current,
                                     "content projection embed requires a field of the projection subject",
                                 ));
                             }
                         }
                         ExpressionNode::Call(_) => {
                             return Err(invalid(
-                                term,
+                                current,
                                 "content projection cannot call arbitrary helpers",
                             ));
                         }
                         _ => return Err(unsupported()),
                     }
+                    let Some(next) = pending.pop() else {
+                        break;
+                    };
+                    current = next;
                 }
                 let slots = [crate::read::Slot {
                     symbol: subject,
@@ -271,14 +280,20 @@ impl Program<'_> {
                         path,
                         scalar_type,
                         ..
-                    } => (*root, path.to_vec(), *scalar_type),
+                    } => (
+                        *root,
+                        std::borrow::Cow::Borrowed(path.as_slice()),
+                        *scalar_type,
+                    ),
                     ScalarTerm::StructuralRead {
                         root,
                         path,
                         scalar_type: ScalarType::Integer(ty),
                     } => (
                         *root,
-                        crate::read::contracts::static_read_path(path).ok_or_else(missing)?,
+                        std::borrow::Cow::Owned(
+                            crate::read::contracts::static_read_path(path).ok_or_else(missing)?,
+                        ),
                         *ty,
                     ),
                     _ => return Err(missing()),
@@ -301,8 +316,8 @@ impl Program<'_> {
                     ));
                 }
                 let mut value = carrier;
-                let mut names = Vec::new();
-                for step in steps {
+                let mut names = Vec::with_capacity(steps.len());
+                for step in steps.iter().copied() {
                     let (
                         ValueType::Record(record, ..),
                         CanonicalStructuralPathSegment::Field(field),
