@@ -1,0 +1,240 @@
+// Stage 02 static type-predicate operand classification and materialization.
+// Mirrors source-rust/.../02_syntax-trees-to-symbol-resolved-trees/src/names/types/type_predicates.rs.
+
+public const PREDICATE_ABSENT: u32 = 4294967295u32;
+
+public const EXPR_KIND_OTHER: u32 = 0u32;
+public const EXPR_KIND_BINARY_EQUAL: u32 = 1u32;
+public const EXPR_KIND_BINARY_NOT_EQUAL: u32 = 2u32;
+public const EXPR_KIND_TYPE_EXPRESSION: u32 = 3u32;
+public const EXPR_KIND_NAME: u32 = 4u32;
+public const EXPR_KIND_BORROW: u32 = 5u32;
+public const EXPR_KIND_SINGLE_ELEMENT_ARRAY: u32 = 6u32;
+
+public const PREDICATE_SYMBOL_OTHER: u32 = 0u32;
+public const PREDICATE_SYMBOL_BUILTIN_TYPE: u32 = 1u32;
+public const PREDICATE_SYMBOL_DATA: u32 = 2u32;
+public const PREDICATE_SYMBOL_DOMAIN: u32 = 3u32;
+public const PREDICATE_SYMBOL_TYPE_PARAMETER: u32 = 4u32;
+public const PREDICATE_SYMBOL_PARAMETER: u32 = 5u32;
+public const PREDICATE_SYMBOL_LOCAL: u32 = 6u32;
+public const PREDICATE_SYMBOL_CONST: u32 = 7u32;
+
+public const PREDICATE_RETAIN_OK: u32 = 0u32;
+public const PREDICATE_RETAIN_MIXED_TYPE_AND_VALUE: u32 = 1u32;
+public const PREDICATE_RETAIN_BUILTIN_SHADOWED_BY_VALUE: u32 = 2u32;
+
+public data PredicateExpressionRow [copy] {
+    expression_kind: u32;
+    left_child: u32;
+    right_child: u32;
+    symbol: u32;
+    symbol_kind: u32;
+    is_single_builtin_spelling: bool;
+}
+
+public data TypePredicateRetainResult [copy] {
+    status: u32;
+    failing_expression_index: u32;
+    shadowed_value_symbol_kind: u32;
+    materialized_count: u32;
+}
+
+machine clamp_u64_to_u32(
+    value: u64
+) -> u32 {
+    match value <= 4294967295u64 {
+        true -> value as u32,
+        false -> 4294967295u32
+    }
+}
+
+machine bitmap_contains_symbol(
+    type_parameter_bitmap: @[u64],
+    symbol: u32
+) -> bool {
+    let slot: u64 = symbol as u64;
+    let word_index: u64 = slot >> 6u64;
+    let bit_mask: u64 = 1u64 << (slot & 63u64);
+    match word_index >= type_parameter_bitmap.length {
+        true -> false,
+        false -> (type_parameter_bitmap[word_index] & bit_mask) != 0u64
+    }
+}
+
+// Iterative classification mirroring type_predicates.rs::has_type_role
+// using an O(1) dense bitmap for `TypeParameterKind::Type` symbols instead of
+// scanning the entire `data_type_parameters` arena per equality operand.
+public machine has_type_role(
+    expressions: @[PredicateExpressionRow],
+    type_parameter_bitmap: @[u64],
+    expression_index: u32
+) -> bool
+    terminates?
+{
+    walk_role(expressions, type_parameter_bitmap, expression_index, 0u32)
+
+    machine walk_role(
+        expression_table: @[PredicateExpressionRow],
+        bitmap: @[u64],
+        current_index: u32,
+        depth: u32
+    ) -> bool
+        terminates?
+    {
+        let slot: u64 = current_index as u64;
+        transition depth >= 128u32 || current_index == PREDICATE_ABSENT || slot >= expression_table.length {
+            true -> false,
+            false -> {
+                let row: PredicateExpressionRow = expression_table[slot];
+                transition row.expression_kind == EXPR_KIND_TYPE_EXPRESSION {
+                    true -> true,
+                    false -> {
+                        transition row.expression_kind == EXPR_KIND_NAME {
+                            true -> {
+                                match row.symbol == PREDICATE_ABSENT {
+                                    true -> false,
+                                    false -> {
+                                        let is_direct_type: bool = row.symbol_kind == PREDICATE_SYMBOL_BUILTIN_TYPE || row.symbol_kind == PREDICATE_SYMBOL_DATA
+                                            || row.symbol_kind == PREDICATE_SYMBOL_DOMAIN;
+                                        match is_direct_type {
+                                            true -> true,
+                                            false -> row.symbol_kind == PREDICATE_SYMBOL_TYPE_PARAMETER && bitmap_contains_symbol(bitmap, row.symbol)
+                                        }
+                                    }
+                                }
+                            },
+                            false -> {
+                                let is_wrapper: bool = row.expression_kind == EXPR_KIND_BORROW || row.expression_kind == EXPR_KIND_SINGLE_ELEMENT_ARRAY;
+                                transition !is_wrapper {
+                                    true -> false,
+                                    false -> walk_role(expression_table, bitmap, row.left_child, depth +% 1u32)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Mirrors type_predicates.rs::retain_operands.
+public machine retain_type_predicate_operands(
+    expressions: @mutable [PredicateExpressionRow],
+    candidate_expressions: @[u32],
+    type_parameter_bitmap: @[u64]
+) -> TypePredicateRetainResult
+    terminates?
+{
+    retain_loop(expressions, candidate_expressions, 0u64, type_parameter_bitmap, 0u64)
+
+    machine materialize_operand(
+        expression_table: @mutable [PredicateExpressionRow],
+        operand_index: u32
+    ) -> u64 {
+        let slot: u64 = operand_index as u64;
+        match operand_index == PREDICATE_ABSENT || slot >= expression_table.length {
+            true -> 0u64,
+            false -> {
+                let row: PredicateExpressionRow = expression_table[slot];
+                match row.expression_kind == EXPR_KIND_TYPE_EXPRESSION {
+                    true -> 0u64,
+                    false -> {
+                        expression_table[slot] = PredicateExpressionRow {
+                            expression_kind: EXPR_KIND_TYPE_EXPRESSION,
+                            left_child: row.left_child,
+                            right_child: row.right_child,
+                            symbol: row.symbol,
+                            symbol_kind: row.symbol_kind,
+                            is_single_builtin_spelling: row.is_single_builtin_spelling
+                        };
+                        1u64
+                    }
+                }
+            }
+        }
+    }
+
+    machine retain_loop(
+        expression_table: @mutable [PredicateExpressionRow],
+        candidates: @[u32],
+        candidate_index: u64,
+        bitmap: @[u64],
+        materialized_count: u64
+    ) -> TypePredicateRetainResult
+        terminates?
+    {
+        transition candidate_index >= candidates.length {
+            true ->
+                TypePredicateRetainResult {
+                    status: PREDICATE_RETAIN_OK,
+                    failing_expression_index: PREDICATE_ABSENT,
+                    shadowed_value_symbol_kind: PREDICATE_SYMBOL_OTHER,
+                    materialized_count: clamp_u64_to_u32(materialized_count)
+                },
+            false -> {
+                let expression_index: u32 = candidates[candidate_index];
+                let slot: u64 = expression_index as u64;
+                transition slot >= expression_table.length {
+                    true -> retain_loop(expression_table, candidates, candidate_index +% 1u64, bitmap, materialized_count),
+                    false -> {
+                        let row: PredicateExpressionRow = expression_table[slot];
+                        let is_equality: bool = row.expression_kind == EXPR_KIND_BINARY_EQUAL || row.expression_kind == EXPR_KIND_BINARY_NOT_EQUAL;
+                        transition !is_equality {
+                            true -> retain_loop(expression_table, candidates, candidate_index +% 1u64, bitmap, materialized_count),
+                            false -> {
+                                let left_is_type: bool = has_type_role(expression_table, bitmap, row.left_child);
+                                let right_is_type: bool = has_type_role(expression_table, bitmap, row.right_child);
+                                transition !left_is_type && !right_is_type {
+                                    true -> retain_loop(expression_table, candidates, candidate_index +% 1u64, bitmap, materialized_count),
+                                    false -> {
+                                        transition left_is_type && right_is_type {
+                                            true -> {
+                                                let left_added: u64 = materialize_operand(expression_table, row.left_child);
+                                                let right_added: u64 = materialize_operand(expression_table, row.right_child);
+                                                retain_loop(
+                                                    expression_table,
+                                                    candidates,
+                                                    candidate_index +% 1u64,
+                                                    bitmap,
+                                                    materialized_count +% left_added +% right_added
+                                                )
+                                            },
+                                            false -> {
+                                                let value_index: u32 = match left_is_type {
+                                                    true -> row.right_child,
+                                                    false -> row.left_child
+                                                };
+                                                let value_slot: u64 = value_index as u64;
+                                                let is_shadowed_builtin: bool = value_index != PREDICATE_ABSENT && value_slot < expression_table.length
+                                                    && expression_table[value_slot].expression_kind == EXPR_KIND_NAME && expression_table[value_slot].is_single_builtin_spelling
+                                                    && expression_table[value_slot].symbol != PREDICATE_ABSENT;
+                                                match is_shadowed_builtin {
+                                                    true ->
+                                                        TypePredicateRetainResult {
+                                                            status: PREDICATE_RETAIN_BUILTIN_SHADOWED_BY_VALUE,
+                                                            failing_expression_index: expression_index,
+                                                            shadowed_value_symbol_kind: expression_table[value_slot].symbol_kind,
+                                                            materialized_count: 0u32
+                                                        },
+                                                    false ->
+                                                        TypePredicateRetainResult {
+                                                            status: PREDICATE_RETAIN_MIXED_TYPE_AND_VALUE,
+                                                            failing_expression_index: expression_index,
+                                                            shadowed_value_symbol_kind: PREDICATE_SYMBOL_OTHER,
+                                                            materialized_count: 0u32
+                                                        }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

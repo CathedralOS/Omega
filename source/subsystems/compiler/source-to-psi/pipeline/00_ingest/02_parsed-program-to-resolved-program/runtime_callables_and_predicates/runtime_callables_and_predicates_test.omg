@@ -1,0 +1,312 @@
+use runtime_callable_scopes_and_types.omg;
+use type_predicates.omg;
+
+public trait Stage02RuntimeCallablesAndPredicatesTests {
+    machine run()
+        crashes? Trap
+        terminates?;
+}
+
+machine assert_equal_u32(
+    actual: u32,
+    expected: u32
+)
+    crashes? Trap
+{
+    transition actual == expected {
+        true -> {
+        },
+        false -> {
+            crash Trap;
+        }
+    }
+}
+
+// 1. Runtime callable scope binding and defect refusals (missing owner, already bound).
+public machine test_runtime_callable_scope_binding_and_defect_refusal()
+    satisfies Stage02RuntimeCallablesAndPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    mutable scopes: [|runtime_callable_scopes_and_types|::CallableScopeRow; 3];
+    scopes[0u64] = |runtime_callable_scopes_and_types|::CallableScopeRow {
+        parent_scope_index: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT,
+        has_owner: true,
+        owner_symbol: 0u32
+    };
+    scopes[1u64] = |runtime_callable_scopes_and_types|::CallableScopeRow {
+        parent_scope_index: 0u32,
+        has_owner: true,
+        owner_symbol: 2u32
+    };
+    scopes[2u64] = |runtime_callable_scopes_and_types|::CallableScopeRow {
+        parent_scope_index: 1u32,
+        has_owner: false,
+        owner_symbol: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT
+    };
+
+    mutable pending: [|runtime_callable_scopes_and_types|::PendingContractScopeRow; 1];
+    pending[0u64] = |runtime_callable_scopes_and_types|::PendingContractScopeRow { contract_index: 0u32, scope_index: 1u32 };
+    mutable contracts: [|runtime_callable_scopes_and_types|::RuntimeCallableContractRow; 1];
+    contracts[0u64] = |runtime_callable_scopes_and_types|::RuntimeCallableContractRow {
+        signature_symbol: 3u32,
+        lexical_owner_symbol: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT,
+        own_parameter_start: 0u32,
+        own_parameter_count: 0u32,
+        opened_parameter_start: 0u32,
+        opened_parameter_count: 0u32
+    };
+
+    let ok_bind: |runtime_callable_scopes_and_types|::ScopeBindResult = |runtime_callable_scopes_and_types|::bind_runtime_callable_scopes(
+        @scopes[..],
+        @pending[..],
+        @mutable contracts[..]
+    );
+    assert_equal_u32(ok_bind.status, |runtime_callable_scopes_and_types|::SCOPE_BIND_OK);
+    assert_equal_u32(ok_bind.bound_count, 1u32);
+    assert_equal_u32(contracts[0u64].lexical_owner_symbol, 2u32);
+
+    // Rebinding the same already-bound contract must refuse.
+    let duplicate_bind: |runtime_callable_scopes_and_types|::ScopeBindResult = |runtime_callable_scopes_and_types|::bind_runtime_callable_scopes(
+        @scopes[..],
+        @pending[..],
+        @mutable contracts[..]
+    );
+    assert_equal_u32(duplicate_bind.status, |runtime_callable_scopes_and_types|::SCOPE_BIND_ALREADY_BOUND);
+
+    // Binding against an unbound scope must refuse as lost scope owner.
+    pending[0u64] = |runtime_callable_scopes_and_types|::PendingContractScopeRow { contract_index: 0u32, scope_index: 2u32 };
+    let lost_scope: |runtime_callable_scopes_and_types|::ScopeBindResult = |runtime_callable_scopes_and_types|::bind_runtime_callable_scopes(
+        @scopes[..],
+        @pending[..],
+        @mutable contracts[..]
+    );
+    assert_equal_u32(lost_scope.status, |runtime_callable_scopes_and_types|::SCOPE_BIND_LOST_SCOPE_OWNER);
+}
+
+// 2. Nested callable contract parameter inheritance across machine + attached data and cycle refusal.
+public machine test_nested_callable_owner_parameter_inheritance_and_cycle_refusal()
+    satisfies Stage02RuntimeCallablesAndPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Parameter pool: [10 (opened on inner), 20 (outer callable), 30 (machine), 40 (attached data)]
+    mutable parameter_pool: [u32; 4];
+    parameter_pool[0u64] = 10u32;
+    parameter_pool[1u64] = 20u32;
+    parameter_pool[2u64] = 30u32;
+    parameter_pool[3u64] = 40u32;
+
+    // Contracts:
+    //   0: inner callable (opened [10], lexical_owner = symbol 3 (outer callable))
+    //   1: outer callable (own [20], lexical_owner = symbol 2 (machine))
+    mutable contracts: [|runtime_callable_scopes_and_types|::RuntimeCallableContractRow; 2];
+    contracts[0u64] = |runtime_callable_scopes_and_types|::RuntimeCallableContractRow {
+        signature_symbol: 4u32,
+        lexical_owner_symbol: 3u32,
+        own_parameter_start: 0u32,
+        own_parameter_count: 0u32,
+        opened_parameter_start: 0u32,
+        opened_parameter_count: 1u32
+    };
+    contracts[1u64] = |runtime_callable_scopes_and_types|::RuntimeCallableContractRow {
+        signature_symbol: 3u32,
+        lexical_owner_symbol: 2u32,
+        own_parameter_start: 1u32,
+        own_parameter_count: 1u32,
+        opened_parameter_start: 0u32,
+        opened_parameter_count: 0u32
+    };
+
+    // Declarations indexed by symbol:
+    //   0: Root
+    //   1: Attached Data (params [40])
+    //   2: Machine (params [30], attached_data = 1)
+    //   3: Outer CallableContract (contract_index = 1)
+    mutable declarations: [|runtime_callable_scopes_and_types|::DeclarationScopeNode; 4];
+    declarations[0u64] = |runtime_callable_scopes_and_types|::DeclarationScopeNode {
+        declaration_kind: |runtime_callable_scopes_and_types|::DECL_KIND_ROOT,
+        parent_symbol: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT,
+        attached_data_symbol: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT,
+        parameter_start: 0u32,
+        parameter_count: 0u32,
+        contract_index: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT
+    };
+    declarations[1u64] = |runtime_callable_scopes_and_types|::DeclarationScopeNode {
+        declaration_kind: |runtime_callable_scopes_and_types|::DECL_KIND_DATA,
+        parent_symbol: 0u32,
+        attached_data_symbol: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT,
+        parameter_start: 3u32,
+        parameter_count: 1u32,
+        contract_index: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT
+    };
+    declarations[2u64] = |runtime_callable_scopes_and_types|::DeclarationScopeNode {
+        declaration_kind: |runtime_callable_scopes_and_types|::DECL_KIND_MACHINE,
+        parent_symbol: 0u32,
+        attached_data_symbol: 1u32,
+        parameter_start: 2u32,
+        parameter_count: 1u32,
+        contract_index: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT
+    };
+    declarations[3u64] = |runtime_callable_scopes_and_types|::DeclarationScopeNode {
+        declaration_kind: |runtime_callable_scopes_and_types|::DECL_KIND_CALLABLE_CONTRACT,
+        parent_symbol: 2u32,
+        attached_data_symbol: |runtime_callable_scopes_and_types|::CALLABLE_SCOPE_ABSENT,
+        parameter_start: 0u32,
+        parameter_count: 0u32,
+        contract_index: 1u32
+    };
+    mutable visited: [u64; 1];
+    mutable output: [u32; 8];
+
+    let ok_walk: |runtime_callable_scopes_and_types|::OwnerParameterWalkResult = |runtime_callable_scopes_and_types|::collect_callable_inherited_parameters(
+        @contracts[..],
+        0u32,
+        @declarations[..],
+        @parameter_pool[..],
+        @mutable visited[..],
+        @mutable output[..]
+    );
+    assert_equal_u32(ok_walk.status, |runtime_callable_scopes_and_types|::OWNER_WALK_OK);
+    assert_equal_u32(ok_walk.collected_parameter_count, 4u32);
+    assert_equal_u32(output[0u64], 10u32);
+    assert_equal_u32(output[1u64], 20u32);
+    assert_equal_u32(output[2u64], 30u32);
+    assert_equal_u32(output[3u64], 40u32);
+
+    // Cycle in lexical_owner (contract 1 -> owner symbol 3 -> contract 1) must refuse.
+    contracts[1u64] = |runtime_callable_scopes_and_types|::RuntimeCallableContractRow {
+        signature_symbol: 3u32,
+        lexical_owner_symbol: 3u32,
+        own_parameter_start: 1u32,
+        own_parameter_count: 1u32,
+        opened_parameter_start: 0u32,
+        opened_parameter_count: 0u32
+    };
+    let cycle_walk: |runtime_callable_scopes_and_types|::OwnerParameterWalkResult = |runtime_callable_scopes_and_types|::collect_callable_inherited_parameters(
+        @contracts[..],
+        0u32,
+        @declarations[..],
+        @parameter_pool[..],
+        @mutable visited[..],
+        @mutable output[..]
+    );
+    assert_equal_u32(cycle_walk.status, |runtime_callable_scopes_and_types|::OWNER_WALK_CYCLE);
+}
+
+// 3. Static type-predicate operand classification and materialization with O(1) type-parameter bitmap.
+public machine test_type_predicate_operand_materialization_with_bitmap_lookup()
+    satisfies Stage02RuntimeCallablesAndPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Expression 0: Name(symbol 5, TYPE_PARAMETER -- bit 5 set in bitmap -> type!)
+    // Expression 1: Borrow(left_child = 2) -> `@[u64]`
+    // Expression 2: SingleElementArray(left_child = 3) -> `[u64]`
+    // Expression 3: Name(symbol 1, BUILTIN_TYPE)
+    // Expression 4: BinaryEqual(left = 0, right = 1) -> `T == @[u64]`
+    mutable expressions: [|type_predicates|::PredicateExpressionRow; 5];
+    expressions[0u64] = |type_predicates|::PredicateExpressionRow {
+        expression_kind: |type_predicates|::EXPR_KIND_NAME,
+        left_child: |type_predicates|::PREDICATE_ABSENT,
+        right_child: |type_predicates|::PREDICATE_ABSENT,
+        symbol: 5u32,
+        symbol_kind: |type_predicates|::PREDICATE_SYMBOL_TYPE_PARAMETER,
+        is_single_builtin_spelling: false
+    };
+    expressions[1u64] = |type_predicates|::PredicateExpressionRow {
+        expression_kind: |type_predicates|::EXPR_KIND_BORROW,
+        left_child: 2u32,
+        right_child: |type_predicates|::PREDICATE_ABSENT,
+        symbol: |type_predicates|::PREDICATE_ABSENT,
+        symbol_kind: |type_predicates|::PREDICATE_SYMBOL_OTHER,
+        is_single_builtin_spelling: false
+    };
+    expressions[2u64] = |type_predicates|::PredicateExpressionRow {
+        expression_kind: |type_predicates|::EXPR_KIND_SINGLE_ELEMENT_ARRAY,
+        left_child: 3u32,
+        right_child: |type_predicates|::PREDICATE_ABSENT,
+        symbol: |type_predicates|::PREDICATE_ABSENT,
+        symbol_kind: |type_predicates|::PREDICATE_SYMBOL_OTHER,
+        is_single_builtin_spelling: false
+    };
+    expressions[3u64] = |type_predicates|::PredicateExpressionRow {
+        expression_kind: |type_predicates|::EXPR_KIND_NAME,
+        left_child: |type_predicates|::PREDICATE_ABSENT,
+        right_child: |type_predicates|::PREDICATE_ABSENT,
+        symbol: 1u32,
+        symbol_kind: |type_predicates|::PREDICATE_SYMBOL_BUILTIN_TYPE,
+        is_single_builtin_spelling: true
+    };
+    expressions[4u64] = |type_predicates|::PredicateExpressionRow {
+        expression_kind: |type_predicates|::EXPR_KIND_BINARY_EQUAL,
+        left_child: 0u32,
+        right_child: 1u32,
+        symbol: |type_predicates|::PREDICATE_ABSENT,
+        symbol_kind: |type_predicates|::PREDICATE_SYMBOL_OTHER,
+        is_single_builtin_spelling: false
+    };
+    mutable candidates: [u32; 1];
+    candidates[0u64] = 4u32;
+    mutable type_parameter_bitmap: [u64; 1];
+    type_parameter_bitmap[0u64] = 1u64 << 5u64;
+
+    let result: |type_predicates|::TypePredicateRetainResult = |type_predicates|::retain_type_predicate_operands(
+        @mutable expressions[..],
+        @candidates[..],
+        @type_parameter_bitmap[..]
+    );
+    assert_equal_u32(result.status, |type_predicates|::PREDICATE_RETAIN_OK);
+    assert_equal_u32(result.materialized_count, 2u32);
+    assert_equal_u32(expressions[0u64].expression_kind, |type_predicates|::EXPR_KIND_TYPE_EXPRESSION);
+    assert_equal_u32(expressions[1u64].expression_kind, |type_predicates|::EXPR_KIND_TYPE_EXPRESSION);
+}
+
+// 4. Mixed type-vs-value equality refusal including shadowed builtin parameter detection.
+public machine test_mixed_type_value_equality_refusal_and_builtin_shadowing()
+    satisfies Stage02RuntimeCallablesAndPredicatesTests::run
+    crashes? Trap
+    terminates?
+{
+    // Expression 0: TypeParameter `T` (symbol 5, bit 5 set)
+    // Expression 1: Parameter named `i32` (symbol 9, kind PARAMETER, is_single_builtin_spelling = true)
+    // Expression 2: `T == i32` -> refuses as PREDICATE_RETAIN_BUILTIN_SHADOWED_BY_VALUE with PARAMETER kind.
+    mutable expressions: [|type_predicates|::PredicateExpressionRow; 3];
+    expressions[0u64] = |type_predicates|::PredicateExpressionRow {
+        expression_kind: |type_predicates|::EXPR_KIND_NAME,
+        left_child: |type_predicates|::PREDICATE_ABSENT,
+        right_child: |type_predicates|::PREDICATE_ABSENT,
+        symbol: 5u32,
+        symbol_kind: |type_predicates|::PREDICATE_SYMBOL_TYPE_PARAMETER,
+        is_single_builtin_spelling: false
+    };
+    expressions[1u64] = |type_predicates|::PredicateExpressionRow {
+        expression_kind: |type_predicates|::EXPR_KIND_NAME,
+        left_child: |type_predicates|::PREDICATE_ABSENT,
+        right_child: |type_predicates|::PREDICATE_ABSENT,
+        symbol: 9u32,
+        symbol_kind: |type_predicates|::PREDICATE_SYMBOL_PARAMETER,
+        is_single_builtin_spelling: true
+    };
+    expressions[2u64] = |type_predicates|::PredicateExpressionRow {
+        expression_kind: |type_predicates|::EXPR_KIND_BINARY_EQUAL,
+        left_child: 0u32,
+        right_child: 1u32,
+        symbol: |type_predicates|::PREDICATE_ABSENT,
+        symbol_kind: |type_predicates|::PREDICATE_SYMBOL_OTHER,
+        is_single_builtin_spelling: false
+    };
+    mutable candidates: [u32; 1];
+    candidates[0u64] = 2u32;
+    mutable type_parameter_bitmap: [u64; 1];
+    type_parameter_bitmap[0u64] = 1u64 << 5u64;
+
+    let result: |type_predicates|::TypePredicateRetainResult = |type_predicates|::retain_type_predicate_operands(
+        @mutable expressions[..],
+        @candidates[..],
+        @type_parameter_bitmap[..]
+    );
+    assert_equal_u32(result.status, |type_predicates|::PREDICATE_RETAIN_BUILTIN_SHADOWED_BY_VALUE);
+    assert_equal_u32(result.failing_expression_index, 2u32);
+    assert_equal_u32(result.shadowed_value_symbol_kind, |type_predicates|::PREDICATE_SYMBOL_PARAMETER);
+}

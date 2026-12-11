@@ -254,140 +254,210 @@ pub(in crate::names) fn owner_parameters(
     mut owner: SymbolHandle,
     mut parameters: Vec<TypeParameter>,
 ) -> Result<Vec<TypeParameter>, Diagnostic> {
-    let mut entered = Vec::new();
+    let mut entered = arena::HandleSet::new();
     while owner.is_valid() && owner != symbols.root() {
-        if entered.contains(&owner) {
+        if !entered.insert(owner) {
             return Err(
                 Diagnostic::error("runtime callable lexical scopes contain a cycle")
                     .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
             );
         }
-        entered.push(owner);
-        if let Some((enclosing, declaration)) = program
-            .tables
-            .declarations
-            .runtime_callable_contracts
-            .iter()
-            .find(|(_, declaration)| declaration.signature.symbol == owner)
-        {
-            parameters = declaration_type_scope(
-                &parameters,
-                program.data_type_parameters(declaration.signature.type_parameters),
-            );
-            if let Some(opened) = openings.parameters(enclosing) {
-                parameters = declaration_type_scope(&parameters, opened);
-            }
-            owner = declaration.lexical_owner;
-            continue;
-        }
-        if let Some(machine) = program
-            .machines
-            .iter()
-            .find(|machine| machine.symbol == owner)
-        {
-            let local = declaration_type_scope(
-                program.machine_type_parameters(machine),
-                captured.parameters(owner),
-            );
-            let evidence =
-                evidence_type_parameters(&machine.conformance_bounds).collect::<Vec<_>>();
-            let local = declaration_type_scope(&local, &evidence);
-            parameters = declaration_type_scope(&parameters, &local);
-            if let Some(data) = program.data_definition_by_symbol(machine.attached_data_symbol) {
+        let owner_node = symbols.get(owner);
+        match owner_node.kind {
+            SymbolKind::CallableContract => {
+                let Some((enclosing, declaration)) = program
+                    .tables
+                    .declarations
+                    .runtime_callable_contracts
+                    .iter()
+                    .find(|(_, declaration)| declaration.signature.symbol == owner)
+                else {
+                    return Err(Diagnostic::error(
+                        "runtime callable lost its supplying type-parameter scope",
+                    )
+                    .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
+                };
                 parameters = declaration_type_scope(
                     &parameters,
-                    program.data_type_parameters(data.type_parameters),
+                    program.data_type_parameters(declaration.signature.type_parameters),
                 );
+                if let Some(opened) = openings.parameters(enclosing) {
+                    parameters = declaration_type_scope(&parameters, opened);
+                }
+                owner = declaration.lexical_owner;
+                continue;
             }
-            return Ok(parameters);
-        }
-        macro_rules! declaration_parameters {
-            ($($roster:ident),* $(,)?) => {$(
-                if let Some(declaration) = program.$roster.iter().find(|declaration| declaration.symbol == owner) {
+            SymbolKind::Machine => {
+                if let Some(machine) = program.machine(owner) {
+                    let local = declaration_type_scope(
+                        program.machine_type_parameters(machine),
+                        captured.parameters(owner),
+                    );
+                    let evidence =
+                        evidence_type_parameters(&machine.conformance_bounds).collect::<Vec<_>>();
+                    let local = declaration_type_scope(&local, &evidence);
+                    parameters = declaration_type_scope(&parameters, &local);
+                    if let Some(data) =
+                        program.data_definition_by_symbol(machine.attached_data_symbol)
+                    {
+                        parameters = declaration_type_scope(
+                            &parameters,
+                            program.data_type_parameters(data.type_parameters),
+                        );
+                    }
+                    return Ok(parameters);
+                }
+            }
+            SymbolKind::Data => {
+                if let Some(declaration) = program.data_definition_by_symbol(owner) {
                     return Ok(declaration_type_scope(
                         &parameters,
                         program.data_type_parameters(declaration.type_parameters),
                     ));
                 }
-            )*};
-        }
-        declaration_parameters!(
-            data_definitions,
-            type_aliases,
-            domain_definitions,
-            traits,
-            conformances
-        );
-        if let Some(definition) = program
-            .mathematical_definitions
-            .iter()
-            .find(|definition| definition.symbol == owner)
-        {
-            return Ok(declaration_type_scope(
-                &parameters,
-                program.data_type_parameters(definition.binders),
-            ));
-        }
-        if let Some(definition) = program
-            .propositions
-            .iter()
-            .find(|definition| definition.symbol == owner)
-        {
-            let local = program.tables.declarations.proposition_binders.span_or_empty(definition.binders).iter().map(|binder| {
-                use crate::source_resolved::proposition::PropositionBinderKind;
-                TypeParameter {
-                    symbol: binder.symbol,
-                    name: binder.name.clone(),
-                    bounds: binder.bounds,
-                    kind: match &binder.kind {
-                        PropositionBinderKind::Type => TypeParameterKind::Type,
-                        PropositionBinderKind::Const { type_reference } => TypeParameterKind::Const { type_reference: type_reference.clone() },
-                        PropositionBinderKind::Machine => TypeParameterKind::Machine { contract: crate::source_resolved::data::MachineParameterContract::RequirementIdentity },
-                    },
+            }
+            SymbolKind::Domain => {
+                if let Some(declaration) = program.domain_definition_by_symbol(owner) {
+                    return Ok(declaration_type_scope(
+                        &parameters,
+                        program.data_type_parameters(declaration.type_parameters),
+                    ));
                 }
-            }).collect::<Vec<_>>();
-            return Ok(declaration_type_scope(&parameters, &local));
+            }
+            SymbolKind::Trait => {
+                if let Some(declaration) = program.trait_definition(owner) {
+                    return Ok(declaration_type_scope(
+                        &parameters,
+                        program.data_type_parameters(declaration.type_parameters),
+                    ));
+                }
+            }
+            SymbolKind::TypeAlias => {
+                if let Some(declaration) = program
+                    .type_aliases
+                    .iter()
+                    .find(|declaration| declaration.symbol == owner)
+                {
+                    return Ok(declaration_type_scope(
+                        &parameters,
+                        program.data_type_parameters(declaration.type_parameters),
+                    ));
+                }
+            }
+            SymbolKind::Conformance => {
+                if let Some(declaration) = program
+                    .conformances
+                    .iter()
+                    .find(|declaration| declaration.symbol == owner)
+                {
+                    return Ok(declaration_type_scope(
+                        &parameters,
+                        program.data_type_parameters(declaration.type_parameters),
+                    ));
+                }
+            }
+            SymbolKind::MathematicalDefinition => {
+                if let Some(definition) = program
+                    .mathematical_definitions
+                    .iter()
+                    .find(|definition| definition.symbol == owner)
+                {
+                    return Ok(declaration_type_scope(
+                        &parameters,
+                        program.data_type_parameters(definition.binders),
+                    ));
+                }
+            }
+            SymbolKind::Proposition => {
+                if let Some(definition) = program
+                    .propositions
+                    .iter()
+                    .find(|definition| definition.symbol == owner)
+                {
+                    let local = program
+                        .tables
+                        .declarations
+                        .proposition_binders
+                        .span_or_empty(definition.binders)
+                        .iter()
+                        .map(|binder| {
+                            use crate::source_resolved::proposition::PropositionBinderKind;
+                            TypeParameter {
+                                symbol: binder.symbol,
+                                name: binder.name.clone(),
+                                bounds: binder.bounds,
+                                kind: match &binder.kind {
+                                    PropositionBinderKind::Type => TypeParameterKind::Type,
+                                    PropositionBinderKind::Const { type_reference } => {
+                                        TypeParameterKind::Const {
+                                            type_reference: type_reference.clone(),
+                                        }
+                                    }
+                                    PropositionBinderKind::Machine => TypeParameterKind::Machine {
+                                        contract: crate::source_resolved::data::MachineParameterContract::RequirementIdentity,
+                                    },
+                                },
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    return Ok(declaration_type_scope(&parameters, &local));
+                }
+            }
+            SymbolKind::Measure => {
+                if program
+                    .measures
+                    .iter()
+                    .any(|definition| definition.symbol == owner)
+                {
+                    return Ok(parameters);
+                }
+            }
+            SymbolKind::State => {
+                if owner_node.parent.is_valid()
+                    && let Some(trait_definition) = program.trait_definition(owner_node.parent)
+                    && let Some(signature) = program
+                        .trait_machine_signatures(trait_definition.machines)
+                        .iter()
+                        .find(|signature| signature.symbol == owner)
+                {
+                    parameters = declaration_type_scope(
+                        &parameters,
+                        program.data_type_parameters(signature.type_parameters),
+                    );
+                }
+                owner = owner_node.parent;
+                continue;
+            }
+            SymbolKind::Parameter => {
+                owner = owner_node.parent;
+                continue;
+            }
+            SymbolKind::TypeParameter
+            | SymbolKind::MachineParameter
+            | SymbolKind::PropositionParameter
+            | SymbolKind::PropositionMachineParameter => {
+                if let Some((_, parameter)) = program
+                    .tables
+                    .declarations
+                    .data_type_parameters
+                    .iter()
+                    .find(|(_, parameter)| parameter.symbol == owner)
+                    && let Some(signature) = parameter.kind.contract_signature()
+                {
+                    parameters = declaration_type_scope(
+                        &parameters,
+                        program.data_type_parameters(signature.type_parameters),
+                    );
+                    owner = owner_node.parent;
+                    continue;
+                }
+            }
+            _ => {}
         }
-        if program
-            .measures
-            .iter()
-            .any(|definition| definition.symbol == owner)
-        {
-            return Ok(parameters);
-        }
-        if let Some((_, signature)) = program
-            .tables
-            .declarations
-            .trait_machine_signatures
-            .iter()
-            .find(|(_, signature)| signature.symbol == owner)
-        {
-            parameters = declaration_type_scope(
-                &parameters,
-                program.data_type_parameters(signature.type_parameters),
-            );
-        } else if let Some((_, parameter)) = program
-            .tables
-            .declarations
-            .data_type_parameters
-            .iter()
-            .find(|(_, parameter)| parameter.symbol == owner)
-            && let Some(signature) = parameter.kind.contract_signature()
-        {
-            parameters = declaration_type_scope(
-                &parameters,
-                program.data_type_parameters(signature.type_parameters),
-            );
-        } else if !matches!(
-            symbols.get(owner).kind,
-            SymbolKind::State | SymbolKind::Parameter
-        ) {
-            return Err(Diagnostic::error(
-                "runtime callable lost its supplying type-parameter scope",
-            )
-            .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect));
-        }
-        owner = symbols.get(owner).parent;
+        return Err(
+            Diagnostic::error("runtime callable lost its supplying type-parameter scope")
+                .with_refusal_kind(diagnostics::ResolutionRefusalKind::ResolutionStateDefect),
+        );
     }
     if !owner.is_valid() {
         return Err(

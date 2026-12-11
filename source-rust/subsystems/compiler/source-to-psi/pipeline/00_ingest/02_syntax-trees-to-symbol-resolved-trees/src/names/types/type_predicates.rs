@@ -12,14 +12,16 @@ use crate::source_resolved::{
     types::TypeReference,
 };
 use crate::source_selections::AuthoredDeclarationSelectionOccurrenceId;
+use crate::source_symbols::JoinedPath;
 use crate::tables::body_expressions;
 use diagnostics::Diagnostic;
-use symbols::SymbolKind;
+use symbols::{Symbol, SymbolKind};
 
 pub(crate) fn retain_operands(
     program: &mut SymbolResolvedTrees,
     expressions: &[ExpressionHandle],
 ) -> Result<(), Vec<Diagnostic>> {
+    let mut type_parameters: Option<arena::HandleSet<Symbol>> = None;
     for &expression in expressions {
         let ExpressionNode::Binary(binary) =
             program.tables.bodies.expressions.expression(expression)
@@ -33,8 +35,9 @@ pub(crate) fn retain_operands(
             continue;
         }
         let (left, right) = (binary.left, binary.right);
-        let operands = [left, right].map(|operand| has_type_role(program, operand, 0));
-        match operands {
+        let left_is_type = has_type_role_cached(program, left, 0, &mut type_parameters);
+        let right_is_type = has_type_role_cached(program, right, 0, &mut type_parameters);
+        match [left_is_type, right_is_type] {
             [false, false] => continue,
             [true, true] => {
                 for operand in [left, right] {
@@ -44,7 +47,8 @@ pub(crate) fn retain_operands(
                     ) {
                         continue;
                     }
-                    let (reference, occurrences) = materialize_type_operand(program, operand);
+                    let (reference, occurrences) =
+                        materialize_type_operand(program, operand, &mut type_parameters);
                     let reference = program
                         .tables
                         .declarations
@@ -115,16 +119,39 @@ pub(crate) fn is_type_predicate(
     && has_type_role(program, binary.right, 0))
 }
 
-fn is_named_type_operand(program: &SymbolResolvedTrees, expression: ExpressionHandle) -> bool {
+fn type_parameter_symbols(program: &SymbolResolvedTrees) -> arena::HandleSet<Symbol> {
+    let mut set = arena::HandleSet::new();
+    for (_, parameter) in program.tables.declarations.data_type_parameters.iter() {
+        if parameter.symbol.is_valid() && matches!(parameter.kind, TypeParameterKind::Type) {
+            set.insert(parameter.symbol);
+        }
+    }
+    set
+}
+
+fn is_named_type_operand(
+    program: &SymbolResolvedTrees,
+    expression: ExpressionHandle,
+    type_parameters: Option<&mut Option<arena::HandleSet<Symbol>>>,
+) -> bool {
     match program.tables.bodies.expressions.expression(expression) {
         ExpressionNode::TypeExpression(_) => true,
         ExpressionNode::Name(path) if path.symbol.is_valid() => {
             let kind = program.symbols.get(path.symbol).kind;
-            matches!(
+            if matches!(
                 kind,
                 SymbolKind::BuiltinType | SymbolKind::Data | SymbolKind::Domain
-            ) || (kind == SymbolKind::TypeParameter
-                && program
+            ) {
+                return true;
+            }
+            if kind != SymbolKind::TypeParameter {
+                return false;
+            }
+            if let Some(cache) = type_parameters {
+                let set = cache.get_or_insert_with(|| type_parameter_symbols(program));
+                set.contains(&path.symbol)
+            } else {
+                program
                     .tables
                     .declarations
                     .data_type_parameters
@@ -132,7 +159,8 @@ fn is_named_type_operand(program: &SymbolResolvedTrees, expression: ExpressionHa
                     .any(|(_, parameter)| {
                         parameter.symbol == path.symbol
                             && matches!(parameter.kind, TypeParameterKind::Type)
-                    }))
+                    })
+            }
         }
         _ => false,
     }
@@ -141,18 +169,18 @@ fn is_named_type_operand(program: &SymbolResolvedTrees, expression: ExpressionHa
 fn named_type_operand(
     program: &SymbolResolvedTrees,
     expression: ExpressionHandle,
+    type_parameters: &mut Option<arena::HandleSet<Symbol>>,
 ) -> Option<TypeReference> {
     match program.tables.bodies.expressions.expression(expression) {
         ExpressionNode::TypeExpression(reference) => {
             Some(program.child_type_reference(*reference).clone())
         }
-        ExpressionNode::Name(path) if is_named_type_operand(program, expression) => {
+        ExpressionNode::Name(path)
+            if is_named_type_operand(program, expression, Some(type_parameters)) =>
+        {
             let name = body_expressions(program)
                 .name_path_members(path.members)
-                .iter()
-                .map(|member| member.as_str())
-                .collect::<Vec<_>>()
-                .join("::");
+                .joined_path();
             Some(TypeReference::Named {
                 supplied_operand_owner: Default::default(),
                 symbol: path.symbol,
@@ -178,7 +206,7 @@ fn has_type_role(
     if depth >= 128 || !expression.is_valid() {
         return false;
     }
-    if is_named_type_operand(program, expression) {
+    if is_named_type_operand(program, expression, None) {
         return true;
     }
     match program.tables.bodies.expressions.expression(expression) {
@@ -194,9 +222,37 @@ fn has_type_role(
     }
 }
 
+fn has_type_role_cached(
+    program: &SymbolResolvedTrees,
+    expression: ExpressionHandle,
+    depth: usize,
+    type_parameters: &mut Option<arena::HandleSet<Symbol>>,
+) -> bool {
+    if depth >= 128 || !expression.is_valid() {
+        return false;
+    }
+    if is_named_type_operand(program, expression, Some(type_parameters)) {
+        return true;
+    }
+    match program.tables.bodies.expressions.expression(expression) {
+        ExpressionNode::Borrow(borrow) => {
+            has_type_role_cached(program, borrow.target, depth + 1, type_parameters)
+        }
+        ExpressionNode::ArrayLiteral(elements) => {
+            match body_expressions(program).expression_handles(*elements) {
+                [element] => has_type_role_cached(program, *element, depth + 1, type_parameters),
+                _ => false,
+            }
+        }
+
+        _ => false,
+    }
+}
+
 fn materialize_type_operand(
     program: &mut SymbolResolvedTrees,
     expression: ExpressionHandle,
+    type_parameters: &mut Option<arena::HandleSet<Symbol>>,
 ) -> (TypeReference, Vec<AuthoredDeclarationSelectionOccurrenceId>) {
     use crate::source_resolved::types::{
         ReferenceTypeReference, ReferenceTypeReferenceStorage, SliceTypeReference,
@@ -205,12 +261,13 @@ fn materialize_type_operand(
     let mut occurrences = body_expressions(program)
         .authored_selection_occurrences(expression)
         .collect::<Vec<_>>();
-    if let Some(reference) = named_type_operand(program, expression) {
+    if let Some(reference) = named_type_operand(program, expression, type_parameters) {
         return (reference, occurrences);
     }
     let reference = match body_expressions(program).expression(expression).clone() {
         ExpressionNode::Borrow(borrow) => {
-            let (reference, child_occurrences) = materialize_type_operand(program, borrow.target);
+            let (reference, child_occurrences) =
+                materialize_type_operand(program, borrow.target, type_parameters);
             occurrences.extend(child_occurrences);
             let referee = program
                 .tables
@@ -228,7 +285,8 @@ fn materialize_type_operand(
         }
         ExpressionNode::ArrayLiteral(elements) => {
             let element = body_expressions(program).expression_handles(elements)[0];
-            let (reference, child_occurrences) = materialize_type_operand(program, element);
+            let (reference, child_occurrences) =
+                materialize_type_operand(program, element, type_parameters);
             occurrences.extend(child_occurrences);
             let element_type = program
                 .tables
