@@ -651,10 +651,10 @@ fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> 
 
     control_stream.write_all(&launch_payload)?;
 
-    for chunk in descriptors_to_send.chunks(64) {
-        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(64))];
-        let mut control = SendAncillaryBuffer::new(&mut space);
-        if !control.push(SendAncillaryMessage::ScmRights(chunk)) {
+    for descriptor_batch in descriptors_to_send.chunks(64) {
+        let mut ancillary_bytes = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(64))];
+        let mut ancillary_buffer = SendAncillaryBuffer::new(&mut ancillary_bytes);
+        if !ancillary_buffer.push(SendAncillaryMessage::ScmRights(descriptor_batch)) {
             return Err(io::Error::other(
                 "control buffer overflow sending descriptors",
             ));
@@ -663,13 +663,13 @@ fn send_launch_spec(control_stream: &mut UnixStream, spec: &LinuxLaunchSpec) -> 
             match sendmsg(
                 &*control_stream,
                 &[IoSlice::new(b"F")],
-                &mut control,
+                &mut ancillary_buffer,
                 SendFlags::NOSIGNAL,
             ) {
                 Ok(1) => break,
                 Ok(_) => return Err(io::Error::from(io::ErrorKind::WriteZero)),
                 Err(rustix::io::Errno::INTR) => continue,
-                Err(err) => return Err(err.into()),
+                Err(send_error) => return Err(send_error.into()),
             }
         }
     }

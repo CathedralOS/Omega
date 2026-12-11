@@ -328,69 +328,85 @@ struct LaunchRequest {
     private_root: Option<PrivateRootSpec>,
 }
 
-fn recv_fd_batch(expected: usize, out: &mut Vec<c_int>) -> io::Result<()> {
+fn recv_fd_batch(
+    expected_descriptor_count: usize,
+    received_descriptors: &mut Vec<c_int>,
+) -> io::Result<()> {
     #[repr(C)]
-    union ControlBuf {
-        buf: [u8; 512], // > CMSG_SPACE(64 * 4) = 272 bytes
+    union AncillaryBuffer {
+        bytes: [u8; 512], // > CMSG_SPACE(64 * 4) = 272 bytes
         align: usize,
     }
-    while out.len() < expected {
+    while received_descriptors.len() < expected_descriptor_count {
         let mut marker = [0u8; 1];
-        let mut iov = IoVec {
+        let mut marker_vector = IoVec {
             iov_base: marker.as_mut_ptr().cast(),
             iov_len: 1,
         };
-        let mut control = ControlBuf { buf: [0u8; 512] };
-        let mut msg = MsgHdr {
+        let mut ancillary_buffer = AncillaryBuffer { bytes: [0u8; 512] };
+        let mut message_header = MsgHdr {
             msg_name: std::ptr::null_mut(),
             msg_namelen: 0,
-            msg_iov: &raw mut iov,
+            msg_iov: &raw mut marker_vector,
             msg_iovlen: 1,
-            // SAFETY: union `buf` is initialized and sized for control data.
-            msg_control: unsafe { control.buf.as_mut_ptr().cast() },
+            // SAFETY: union `bytes` is initialized and sized for ancillary data.
+            msg_control: unsafe { ancillary_buffer.bytes.as_mut_ptr().cast() },
             msg_controllen: 512,
             msg_flags: 0,
         };
-        // SAFETY: `CTRL_FD` and `msg` point to valid initialized buffers.
-        let n = unsafe { recvmsg(CTRL_FD, &raw mut msg, MSG_CMSG_CLOEXEC) };
-        if n < 0 {
-            let err = last_errno();
-            if err == 4 {
+        // SAFETY: `CTRL_FD` and `message_header` point to valid initialized buffers.
+        let received_byte_count =
+            unsafe { recvmsg(CTRL_FD, &raw mut message_header, MSG_CMSG_CLOEXEC) };
+        if received_byte_count < 0 {
+            let receive_errno = last_errno();
+            if receive_errno == 4 {
                 continue;
             }
-            return Err(io::Error::from_raw_os_error(err));
+            return Err(io::Error::from_raw_os_error(receive_errno));
         }
-        if n != 1 || marker[0] != b'F' {
+        if received_byte_count != 1 || marker[0] != b'F' {
             return Err(io::Error::from_raw_os_error(22));
         }
-        let hdr_size = size_of::<CmsgHdr>();
-        let mut offset = 0usize;
+        let control_header_size = size_of::<CmsgHdr>();
+        let mut control_byte_offset = 0usize;
         // SAFETY: `msg_controllen` bytes were populated by `recvmsg`.
-        let total = msg.msg_controllen;
-        while offset + hdr_size <= total {
-            let hdr_ptr = unsafe { control.buf.as_ptr().add(offset) }.cast::<CmsgHdr>();
-            let hdr = unsafe { std::ptr::read_unaligned(hdr_ptr) };
-            if hdr.cmsg_len < hdr_size || offset + hdr.cmsg_len > total {
+        let control_byte_count = message_header.msg_controllen;
+        while control_byte_offset + control_header_size <= control_byte_count {
+            let control_header_pointer =
+                unsafe { ancillary_buffer.bytes.as_ptr().add(control_byte_offset) }
+                    .cast::<CmsgHdr>();
+            let control_header = unsafe { std::ptr::read_unaligned(control_header_pointer) };
+            if control_header.cmsg_len < control_header_size
+                || control_byte_offset + control_header.cmsg_len > control_byte_count
+            {
                 break;
             }
-            if hdr.cmsg_level == SOL_SOCKET && hdr.cmsg_type == SCM_RIGHTS {
-                let data_len = hdr.cmsg_len - hdr_size;
-                let fd_count = data_len / size_of::<c_int>();
-                let data_ptr = unsafe { control.buf.as_ptr().add(offset + hdr_size) };
-                for i in 0..fd_count {
-                    let fd = unsafe {
+            if control_header.cmsg_level == SOL_SOCKET && control_header.cmsg_type == SCM_RIGHTS {
+                let descriptor_byte_count = control_header.cmsg_len - control_header_size;
+                let descriptor_count = descriptor_byte_count / size_of::<c_int>();
+                let descriptor_data_pointer = unsafe {
+                    ancillary_buffer
+                        .bytes
+                        .as_ptr()
+                        .add(control_byte_offset + control_header_size)
+                };
+                for descriptor_index in 0..descriptor_count {
+                    let received_descriptor = unsafe {
                         std::ptr::read_unaligned(
-                            data_ptr.add(i * size_of::<c_int>()).cast::<c_int>(),
+                            descriptor_data_pointer
+                                .add(descriptor_index * size_of::<c_int>())
+                                .cast::<c_int>(),
                         )
                     };
-                    out.push(fd);
+                    received_descriptors.push(received_descriptor);
                 }
             }
-            let aligned = (hdr.cmsg_len + size_of::<usize>() - 1) & !(size_of::<usize>() - 1);
-            if aligned == 0 {
+            let aligned_message_size =
+                (control_header.cmsg_len + size_of::<usize>() - 1) & !(size_of::<usize>() - 1);
+            if aligned_message_size == 0 {
                 break;
             }
-            offset += aligned;
+            control_byte_offset += aligned_message_size;
         }
     }
     Ok(())
