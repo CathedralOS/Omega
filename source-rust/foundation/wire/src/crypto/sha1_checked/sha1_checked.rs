@@ -18,38 +18,6 @@ const INITIAL_CHAINING_STATE: [u32; STATE_LEN] = [
     0xC3D2_E1F0,
 ];
 
-/// Internal SHA-1DC collision-detection scratch state.
-#[derive(Clone)]
-pub(crate) struct DetectionState {
-    pub(crate) safe_hash: bool,
-    pub(crate) reduced_round_collision: bool,
-    pub(crate) ubc_check: bool,
-    pub(crate) found_collision: bool,
-    pub(crate) ihv1: [u32; STATE_LEN],
-    pub(crate) ihv2: [u32; STATE_LEN],
-    pub(crate) m1: [u32; 80],
-    pub(crate) m2: [u32; 80],
-    pub(crate) state_58: [u32; STATE_LEN],
-    pub(crate) state_65: [u32; STATE_LEN],
-}
-
-impl Default for DetectionState {
-    fn default() -> Self {
-        Self {
-            safe_hash: true,
-            reduced_round_collision: false,
-            ubc_check: true,
-            found_collision: false,
-            ihv1: [0; STATE_LEN],
-            ihv2: [0; STATE_LEN],
-            m1: [0; 80],
-            m2: [0; 80],
-            state_58: [0; STATE_LEN],
-            state_65: [0; STATE_LEN],
-        }
-    }
-}
-
 /// SHA-1 streaming hasher with Marc Stevens collision detection enabled.
 #[derive(Clone)]
 pub struct Sha1 {
@@ -57,7 +25,7 @@ pub struct Sha1 {
     compressed_block_count: u64,
     buffer: [u8; BLOCK_SIZE],
     buffered_byte_count: usize,
-    detection: DetectionState,
+    found_collision: bool,
 }
 
 impl Default for Sha1 {
@@ -106,7 +74,7 @@ impl Sha1 {
             compressed_block_count: 0,
             buffer: [0u8; BLOCK_SIZE],
             buffered_byte_count: 0,
-            detection: DetectionState::default(),
+            found_collision: false,
         }
     }
 
@@ -126,12 +94,11 @@ impl Sha1 {
             self.buffered_byte_count += buffer_fill_byte_count;
             remaining_input = &remaining_input[buffer_fill_byte_count..];
             if self.buffered_byte_count == BLOCK_SIZE {
-                let completed_block = self.buffer;
                 self.compressed_block_count += 1;
                 compress::compress(
                     &mut self.chaining_state,
-                    &mut self.detection,
-                    &[completed_block],
+                    &mut self.found_collision,
+                    core::slice::from_ref(&self.buffer),
                 );
                 self.buffered_byte_count = 0;
             }
@@ -142,7 +109,7 @@ impl Sha1 {
             self.compressed_block_count += complete_blocks.len() as u64;
             compress::compress(
                 &mut self.chaining_state,
-                &mut self.detection,
+                &mut self.found_collision,
                 complete_blocks,
             );
         }
@@ -160,7 +127,7 @@ impl Sha1 {
             &mut self.chaining_state,
             (BLOCK_SIZE as u64) * self.compressed_block_count,
             &self.buffer[..self.buffered_byte_count],
-            &mut self.detection,
+            &mut self.found_collision,
         );
 
         let mut digest_bytes = [0u8; 20];
@@ -173,7 +140,7 @@ impl Sha1 {
             *digest_word_bytes = chaining_word.to_be_bytes();
         }
 
-        if self.detection.found_collision {
+        if self.found_collision {
             CollisionResult::Mitigated(digest_bytes)
         } else {
             CollisionResult::Ok(digest_bytes)

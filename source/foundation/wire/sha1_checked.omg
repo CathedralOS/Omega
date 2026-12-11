@@ -28,12 +28,6 @@ public data Sha1 {
     buffer: [u8; 64];
     buffer_len: u64;
     found_collision: bool;
-    ihv1: [u32; 5];
-    ihv2: [u32; 5];
-    m1: [u32; 80];
-    m2: [u32; 80];
-    state_58: [u32; 5];
-    state_65: [u32; 5];
 }
 
 data State5 [copy] {
@@ -42,6 +36,11 @@ data State5 [copy] {
     c: u32;
     d: u32;
     e: u32;
+}
+
+data SavedStates [copy] {
+    s58: State5;
+    s65: State5;
 }
 
 machine wadd(
@@ -168,17 +167,6 @@ machine state5_from_arr(
     State5 { a: arr[0], b: arr[1], c: arr[2], d: arr[3], e: arr[4] }
 }
 
-machine state5_store(
-    arr: @mutable [u32; 5],
-    s: State5
-) {
-    arr[0] = s.a;
-    arr[1] = s.b;
-    arr[2] = s.c;
-    arr[3] = s.d;
-    arr[4] = s.e;
-}
-
 machine state5_add_assign(
     arr: @mutable [u32; 5],
     s: State5
@@ -262,15 +250,15 @@ machine compress_w(
 }
 
 machine compress_with_states(
-    sha: @mutable Sha1
-) {
-    let init_s: State5 = state5_from_arr(@sha.h);
-    let s58: State5 = run_range(init_s, @sha.m1, 0u64, 58u64);
-    state5_store(@mutable sha.state_58, s58);
-    let s65: State5 = run_range(s58, @sha.m1, 58u64, 65u64);
-    state5_store(@mutable sha.state_65, s65);
-    let s80: State5 = run_range(s65, @sha.m1, 65u64, 80u64);
-    state5_add_assign(@mutable sha.h, s80);
+    h: @mutable [u32; 5],
+    m1: @[u32; 80]
+) -> SavedStates {
+    let init_s: State5 = state5_from_arr(h);
+    let s58: State5 = run_range(init_s, m1, 0u64, 58u64);
+    let s65: State5 = run_range(s58, m1, 58u64, 65u64);
+    let s80: State5 = run_range(s65, m1, 65u64, 80u64);
+    state5_add_assign(h, s80);
+    SavedStates { s58: s58, s65: s65 }
 
     machine run_range(
         s: State5,
@@ -294,13 +282,11 @@ machine recompress_matches(
     me2: @[u32; 80],
     saved_state: State5,
     step_t: u64,
-    target_h: @[u32; 5],
-    ihv2: @mutable [u32; 5]
+    target_h: @[u32; 5]
 ) -> bool
     requires step_t == 58u64 || step_t == 65u64
 {
     let ihvin: State5 = run_bwd(saved_state, me2, step_t);
-    state5_store(ihv2, ihvin);
     let end_s: State5 = run_fwd(saved_state, me2, step_t);
     let o0: u32 = wadd(ihvin.a, end_s.a);
     let o1: u32 = wadd(ihvin.b, end_s.b);
@@ -342,31 +328,21 @@ machine recompress_matches(
     }
 }
 
-machine compress_one_block(
+// Cold collision-verification path: allocates `m2` only when `ubc_mask != 0`.
+machine verify_dvs_cold(
     sha: @mutable Sha1,
-    block: @[u8],
-    base: u64
-)
-    requires base <= block.length && 64u64 <= block.length - base
-{
-    sha.ihv1[0] = sha.h[0];
-    sha.ihv1[1] = sha.h[1];
-    sha.ihv1[2] = sha.h[2];
-    sha.ihv1[3] = sha.h[3];
-    sha.ihv1[4] = sha.h[4];
-
-    expand_m1_from_block(@mutable sha.m1, block, base);
-    compress_with_states(sha);
-
-    let ubc_mask: u32 = |ubc|::ubc_check(@sha.m1);
-    match ubc_mask != 0u32 {
-        true -> check_dvs(sha, ubc_mask, 0u64),
-        _ -> {
-        }
-    };
+    m1: @[u32; 80],
+    saved_states: SavedStates,
+    ubc_mask: u32
+) {
+    mutable m2: [u32; 80];
+    check_dvs(sha, m1, @mutable m2, saved_states, ubc_mask, 0u64)
 
     machine check_dvs(
         sha: @mutable Sha1,
+        m1: @[u32; 80],
+        m2: @mutable [u32; 80],
+        saved_states: SavedStates,
         mask: u32,
         dv: u64
     )
@@ -379,7 +355,7 @@ machine compress_one_block(
                 match (mask & bit) != 0u32 {
                     true -> {
                         let rem_mask: u32 = mask ^ bit;
-                        xor_dm(@mutable sha.m2, @sha.m1, dv * 80u64, 0u64);
+                        xor_dm(m2, m1, dv * 80u64, 0u64);
                         let testt_u8: u8 = |ubc|::SHA1_DV_TESTT[dv];
                         let is_t58: bool = testt_u8 == 58u8;
                         let step_t: u64 = match is_t58 {
@@ -387,19 +363,19 @@ machine compress_one_block(
                             _ -> 65u64
                         };
                         let saved: State5 = match is_t58 {
-                            true -> state5_from_arr(@sha.state_58),
-                            _ -> state5_from_arr(@sha.state_65)
+                            true -> saved_states.s58,
+                            _ -> saved_states.s65
                         };
-                        match recompress_matches(@sha.m2, saved, step_t, @sha.h, @mutable sha.ihv2) {
+                        match recompress_matches(m2, saved, step_t, @sha.h) {
                             true -> {
                                 sha.found_collision = true;
-                                compress_w(@mutable sha.h, @sha.m1);
-                                compress_w(@mutable sha.h, @sha.m1);
+                                compress_w(@mutable sha.h, m1);
+                                compress_w(@mutable sha.h, m1);
                             },
-                            _ -> check_dvs(sha, rem_mask, dv + 1u64)
+                            _ -> check_dvs(sha, m1, m2, saved_states, rem_mask, dv + 1u64)
                         }
                     },
-                    _ -> check_dvs(sha, mask, dv + 1u64)
+                    _ -> check_dvs(sha, m1, m2, saved_states, mask, dv + 1u64)
                 }
             },
             _ -> {
@@ -426,6 +402,40 @@ machine compress_one_block(
             }
         }
     }
+}
+
+machine compress_one_block(
+    sha: @mutable Sha1,
+    block: @[u8],
+    base: u64
+)
+    requires base <= block.length && 64u64 <= block.length - base
+{
+    mutable m1: [u32; 80];
+    expand_m1_from_block(@mutable m1, block, base);
+    let saved_states: SavedStates = compress_with_states(@mutable sha.h, @m1);
+
+    let ubc_mask: u32 = |ubc|::ubc_check(@m1);
+    match ubc_mask != 0u32 {
+        true -> verify_dvs_cold(sha, @m1, saved_states, ubc_mask),
+        _ -> {
+        }
+    };
+}
+
+machine compress_buffered(
+    sha: @mutable Sha1
+) {
+    mutable m1: [u32; 80];
+    expand_m1_from_block(@mutable m1, @sha.buffer[..], 0u64);
+    let saved_states: SavedStates = compress_with_states(@mutable sha.h, @m1);
+
+    let ubc_mask: u32 = |ubc|::ubc_check(@m1);
+    match ubc_mask != 0u32 {
+        true -> verify_dvs_cold(sha, @m1, saved_states, ubc_mask),
+        _ -> {
+        }
+    };
 }
 
 public machine sha1_init(
@@ -477,9 +487,8 @@ public machine sha1_update(
                                 let next_blen: u64 = blen + 1u64;
                                 match next_blen == 64u64 {
                                     true -> {
-                                        let block_copy: [u8; 64] = sha.buffer;
                                         sha.buffer_len = 0u64;
-                                        compress_one_block(sha, @block_copy[..], 0u64);
+                                        compress_buffered(sha);
                                         match sha.block_count < 18446744073709551615u64 {
                                             true -> {
                                                 sha.block_count = sha.block_count + 1u64;
