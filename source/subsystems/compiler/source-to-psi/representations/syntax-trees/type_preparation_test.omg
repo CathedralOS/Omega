@@ -1,6 +1,7 @@
 // Unit & parity tests for `type_preparation.omg`.
 
 use type_preparation.omg as tp;
+use type_preparation_index.omg as prep_index;
 
 public data TypePrepTestBufs {
     prep: |tp|::TypePreparation;
@@ -173,4 +174,186 @@ public machine test_replace_occurrence_const_norm_and_rewind(
     assert_check(bufs.prep.operand_owner_count == ckpt.operand_owner_count);
     assert_check(bufs.prep.generic_origin_count == ckpt.generic_origin_count);
     assert_check(bufs.prep.const_norm_count == ckpt.const_norm_count);
+}
+
+public machine test_flat_preparation_index_targets_origins_and_visibility(
+    bufs: @mutable TypePrepTestBufs
+)
+    satisfies TypePreparationTests::run
+    crashes? Trap
+    terminates?
+{
+    |tp|::tp_init(@mutable bufs.prep);
+    let empty_target: |prep_index|::TargetCountEntry = |prep_index|::empty_target_count_entry();
+    let empty_origin: |prep_index|::OriginPairEntry = |prep_index|::empty_origin_pair_entry();
+
+    mutable alias_header_entries: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable alias_header_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable generic_target_entries: [|prep_index|::TargetCountEntry; 8] = [
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target
+    ];
+    mutable generic_target_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable alias_target_entries: [|prep_index|::TargetCountEntry; 8] = [
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target,
+        empty_target
+    ];
+    mutable alias_target_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+    mutable origin_entries: [|prep_index|::OriginPairEntry; 8] = [
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin,
+        empty_origin
+    ];
+    mutable origin_buckets: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
+
+    |prep_index|::clear_index_buckets(@mutable alias_header_buckets[..]);
+    |prep_index|::clear_index_buckets(@mutable generic_target_buckets[..]);
+    |prep_index|::clear_index_buckets(@mutable alias_target_buckets[..]);
+    |prep_index|::clear_index_buckets(@mutable origin_buckets[..]);
+
+    // Insert alias header references (including duplicate idempotence).
+    let header_count_1: u64 = |prep_index|::flat_set_insert(@mutable alias_header_entries[..], @mutable alias_header_buckets[..], 0u64, 20u32);
+    let header_count_2: u64 = |prep_index|::flat_set_insert(@mutable alias_header_entries[..], @mutable alias_header_buckets[..], header_count_1, 20u32);
+    assert_check(header_count_2 == 1u64);
+    assert_check(|prep_index|::flat_set_contains(@alias_header_entries[..], @alias_header_buckets[..], header_count_2, 20u32));
+
+    // Record both ClosedInstance and NestedData origin slots on instance 50.
+    let origin_count_1: u64 = |prep_index|::record_origin_slot(
+        @mutable origin_entries[..],
+        @mutable origin_buckets[..],
+        0u64,
+        50u32,
+        |prep_index|::ORIGIN_SLOT_CLOSED_INSTANCE,
+        51u32
+    );
+    let origin_count_2: u64 = |prep_index|::record_origin_slot(
+        @mutable origin_entries[..],
+        @mutable origin_buckets[..],
+        origin_count_1,
+        50u32,
+        |prep_index|::ORIGIN_SLOT_NESTED_DATA,
+        52u32
+    );
+    assert_check(origin_count_2 == 1u64);
+    let pair: |prep_index|::OriginPairLookup = |prep_index|::lookup_origin_pair(@origin_entries[..], @origin_buckets[..], origin_count_2, 50u32);
+    assert_check(pair.found && pair.closed_instance_origin == 51u32 && pair.nested_data_origin == 52u32);
+
+    // Increment target counts, verify refcount merging and visibility hiding, then decrement to 0.
+    let g_count_1: u64 = |prep_index|::increment_target_count(@mutable generic_target_entries[..], @mutable generic_target_buckets[..], 0u64, 51u32, 1u32);
+    let g_count_2: u64 = |prep_index|::increment_target_count(@mutable generic_target_entries[..], @mutable generic_target_buckets[..], g_count_1, 51u32, 1u32);
+    let g_count_3: u64 = |prep_index|::increment_target_count(@mutable generic_target_entries[..], @mutable generic_target_buckets[..], g_count_2, 52u32, 1u32);
+    assert_check(g_count_3 == 2u64);
+    assert_check(|prep_index|::target_reference_count(@generic_target_entries[..], @generic_target_buckets[..], g_count_3, 51u32) == 2u32);
+
+    let a_count_1: u64 = |prep_index|::increment_target_count(@mutable alias_target_entries[..], @mutable alias_target_buckets[..], 0u64, 61u32, 1u32);
+    assert_check(!|prep_index|::is_unexpanded_generic_node(
+        @alias_header_entries[..],
+        @alias_header_buckets[..],
+        header_count_2,
+        @generic_target_entries[..],
+        @generic_target_buckets[..],
+        g_count_3,
+        @alias_target_entries[..],
+        @alias_target_buckets[..],
+        a_count_1,
+        20u32
+    ));
+    assert_check(!|prep_index|::is_unexpanded_generic_node(
+        @alias_header_entries[..],
+        @alias_header_buckets[..],
+        header_count_2,
+        @generic_target_entries[..],
+        @generic_target_buckets[..],
+        g_count_3,
+        @alias_target_entries[..],
+        @alias_target_buckets[..],
+        a_count_1,
+        51u32
+    ));
+    assert_check(!|prep_index|::is_unexpanded_generic_node(
+        @alias_header_entries[..],
+        @alias_header_buckets[..],
+        header_count_2,
+        @generic_target_entries[..],
+        @generic_target_buckets[..],
+        g_count_3,
+        @alias_target_entries[..],
+        @alias_target_buckets[..],
+        a_count_1,
+        61u32
+    ));
+    assert_check(|prep_index|::is_unexpanded_generic_node(
+        @alias_header_entries[..],
+        @alias_header_buckets[..],
+        header_count_2,
+        @generic_target_entries[..],
+        @generic_target_buckets[..],
+        g_count_3,
+        @alias_target_entries[..],
+        @alias_target_buckets[..],
+        a_count_1,
+        99u32
+    ));
+
+    // Decrement 51 twice: still hidden at 1, becomes visible again at 0 while 52 stays hidden!
+    let g_after_first_dec: u64 = |prep_index|::decrement_target_count(
+        @mutable generic_target_entries[..],
+        @mutable generic_target_buckets[..],
+        g_count_3,
+        51u32
+    );
+    assert_check(g_after_first_dec == 2u64 && |prep_index|::target_reference_count(
+        @generic_target_entries[..],
+        @generic_target_buckets[..],
+        g_after_first_dec,
+        51u32
+    ) == 1u32);
+    let g_after_second_dec: u64 = |prep_index|::decrement_target_count(
+        @mutable generic_target_entries[..],
+        @mutable generic_target_buckets[..],
+        g_after_first_dec,
+        51u32
+    );
+    assert_check(g_after_second_dec == 1u64);
+    assert_check(|prep_index|::is_unexpanded_generic_node(
+        @alias_header_entries[..],
+        @alias_header_buckets[..],
+        header_count_2,
+        @generic_target_entries[..],
+        @generic_target_buckets[..],
+        g_after_second_dec,
+        @alias_target_entries[..],
+        @alias_target_buckets[..],
+        a_count_1,
+        51u32
+    ));
+    assert_check(!|prep_index|::is_unexpanded_generic_node(
+        @alias_header_entries[..],
+        @alias_header_buckets[..],
+        header_count_2,
+        @generic_target_entries[..],
+        @generic_target_buckets[..],
+        g_after_second_dec,
+        @alias_target_entries[..],
+        @alias_target_buckets[..],
+        a_count_1,
+        52u32
+    ));
 }
