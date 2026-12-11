@@ -51,14 +51,4 @@ impl<'a> PolicySource<'a> {
     pub(super) fn build(&self) -> &crate::build_evaluation_result::ComputedBuildConfig {
         &self.evaluation.configuration
     }
-
-    pub(super) fn selected_build_symbol(
-        &self,
-    ) -> Result<Option<symbols::SymbolHandle>, Vec<Diagnostic>> {
-        self.build()
-            .executed_entry
-            .as_ref()
-            .map(|entry| entry.rejoin(self.typed()))
-            .transpose()
-    }
 }

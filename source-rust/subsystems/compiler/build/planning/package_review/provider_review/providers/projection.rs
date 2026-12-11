@@ -274,6 +274,7 @@ impl PolicySource<'_> {
         let module = accepted.module();
         let mut review = ReviewedProviders {
             slots: Vec::new(),
+            bodies: Vec::new(),
             callables: Vec::new(),
             plans: Vec::new(),
             public_traits: Vec::new(),
@@ -292,7 +293,6 @@ impl PolicySource<'_> {
             self.project_declared_services(package, &mut review)?;
             return Ok(review);
         }
-        crate::planning::package_review::callables::validate_body_effect_inventory(module)?;
         if accepted.closure().elaboration().boundaries.len() != declarations.boundaries.len() {
             return Err(unavailable(
                 "the source declaration for every boundary in the accepted module",
@@ -416,6 +416,9 @@ impl PolicySource<'_> {
                 }
             }
         }
+        review.bodies.clone_from(&provider_bodies);
+        review.bodies.sort_unstable();
+        review.bodies.dedup();
         // Canonical numeric declarations obtain execution from the target,
         // independently of the Build's authored provider selections.
         let numeric =

@@ -57,6 +57,7 @@ pub(super) fn project(
         package,
         services,
         input.public_traits(package)?,
+        &providers.bodies,
     )?;
     providers.validate_service_inventory(
         &census,
@@ -71,6 +72,7 @@ pub(super) fn project(
         .traits
         .sort_by(|left, right| left.identity.cmp(&right.identity));
     let mut callables = source.callables;
+    callables.extend(input.build_callables(package)?);
     callables.extend(providers.callables);
     callables.sort_by(|left, right| left.identity.cmp(&right.identity));
     input.populate_domain_uses(package, &mut public_api.domains, &callables)?;
@@ -162,6 +164,7 @@ fn declaration_policy(
     package: PackageKeyIdentity,
     services: &[super::services::ReviewedService],
     ordinary_traits: Vec<review_evidence::record::PackagePolicyTraitShape>,
+    provider_bodies: &[semantic_vocabulary::MachineId],
 ) -> Result<PolicyDeclarations, Vec<Diagnostic>> {
     // The owned declaration census above refuses unserved admission claims,
     // including unused private claims. The provider inventory's separate
@@ -205,24 +208,6 @@ fn declaration_policy(
             "the accepted module's boundary and physical authority inventory",
         ));
     }
-    // Register operations with no service coordinate still require an audit;
-    // they cannot evade the nonempty service inventory check above.
-    if module
-        .machines
-        .iter()
-        .flat_map(|machine| machine.operations())
-        .any(|operation| {
-            matches!(
-                operation.kind,
-                terminal_psi::OperationKind::RegisterAccess {
-                    service: Some(_),
-                    ..
-                }
-            )
-        })
-    {
-        return Err(unavailable("register-operation authority"));
-    }
     let public_api = PackagePolicyPublicApi {
         traits: ordinary_traits,
         conformances: declarations.public_conformances(package)?,
@@ -234,7 +219,7 @@ fn declaration_policy(
         data: declarations.public_data(package)?,
         type_aliases: Some(declarations.public_type_aliases(package)?),
     };
-    let callables = declarations.callables(package, services)?;
+    let callables = declarations.callables(package, services, provider_bodies)?;
     let representation = representation_target(target)?;
     let restricted_build_requests = declarations
         .restricted_build_requests
@@ -383,25 +368,6 @@ fn check_declaration_inventory(
     for declaration in typed.wire_schemas().iter().filter(|row| row.is_public) {
         if owned(declaration.symbol)? {
             return Err(unavailable("public wire-schema contracts"));
-        }
-    }
-    let selected_build = declarations.selected_build_symbol()?;
-    for declaration in typed.machines() {
-        if Some(declaration.symbol) == selected_build
-            || (!declaration.is_public && declaration.supplies_checked_body())
-        {
-            continue;
-        }
-        if !declarations.owns(declaration.symbol, package)?
-            && in_scope(
-                declaration.symbol,
-                source_provenance::DependencyScope::Build,
-            )?
-        {
-            return Err(unavailable(format!(
-                "the Build-scope public or bodyless callable contract of `{}`",
-                declaration.symbol_spelling()
-            )));
         }
     }
     opaque_declarations.sort();

@@ -759,6 +759,7 @@ fn read_computed_config<Context>(
         Ok(ComputedBuildConfig {
             enabled_unsafe_atoms,
             accepted_builds: Vec::new(),
+            accepted_build_bodies: Default::default(),
             dependency_preparations,
             config,
             root_binding_requests,

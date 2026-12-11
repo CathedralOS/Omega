@@ -28,6 +28,39 @@ pub(in crate::planning::package_review) fn exposes_machine_interface(
     machine.interface_exposure == AuthoredDeclarationSelectionExposure::PublicInterface
 }
 
+fn callable_role(
+    declaration: &source_compiler::representations::source_state::machine::Machine,
+) -> Result<(PackagePolicyCallableRole, PackageReviewCallableSupply), Vec<Diagnostic>> {
+    let role = match declaration.supply_mode {
+        source_declarations::MachineSupplyMode::CheckedBody => (
+            PackagePolicyCallableRole::Public,
+            PackageReviewCallableSupply::CheckedBody,
+        ),
+        source_declarations::MachineSupplyMode::Requirement => (
+            PackagePolicyCallableRole::Public,
+            PackageReviewCallableSupply::Requirement,
+        ),
+        source_declarations::MachineSupplyMode::TopLevelRequirement => (
+            PackagePolicyCallableRole::Boundary,
+            PackageReviewCallableSupply::TopLevelRequirement,
+        ),
+        // An admission claim is an axiom the package states until a
+        // consumer grants it (contracts.md, "Axioms and receiving
+        // policy"): a public claim is part of the boundary, and a
+        // private one is the package's own assumption.
+        source_declarations::MachineSupplyMode::AdmissionClaim => (
+            if exposes_machine_interface(declaration) {
+                PackagePolicyCallableRole::Boundary
+            } else {
+                PackagePolicyCallableRole::PrivateAssumption
+            },
+            PackageReviewCallableSupply::AdmissionClaim,
+        ),
+        _ => return Err(unavailable("this callable's supply and authority contract")),
+    };
+    Ok(role)
+}
+
 struct CallableInventory<'a> {
     source: &'a source_compiler::representations::source_state::TypedTrees,
     module: &'a TerminalModule,
@@ -37,12 +70,14 @@ struct CallableInventory<'a> {
 }
 
 impl PolicySource<'_> {
-    pub(in crate::planning::package_review) fn build_callable(
+    pub(in crate::planning::package_review) fn build_callables(
         &self,
         package: PackageKeyIdentity,
-    ) -> Result<Option<PackagePolicyCallable>, Vec<Diagnostic>> {
+    ) -> Result<Vec<PackagePolicyCallable>, Vec<Diagnostic>> {
         let Some(selected) = &self.build().executed_entry else {
-            return Ok(None);
+            return Err(unavailable(
+                "the checked Build declarations without an executed entry",
+            ));
         };
         let symbol = selected.rejoin(self.typed())?;
         let (module, entry) = super::super::preparations::checked_program(self.build(), selected)?;
@@ -52,36 +87,89 @@ impl PolicySource<'_> {
                 "a selected Build owned by the reviewed package",
             ));
         }
-        validate_body_effect_inventory(module)?;
+        validate_body_effect_inventory(module, |_| false)?;
         let names = services::identities(
             self.typed(),
             module,
             self.sources().exact_toolchain_sources(),
             source_provenance::DependencyScope::Build,
         )?;
-        self.callable(
-            &CallableInventory {
-                source: self.typed(),
-                module,
-                exact_sources: self.sources().exact_toolchain_sources(),
-                service_names: &names,
-                rigid_value_parameters: 0,
-            },
+        let inventory = CallableInventory {
+            source: self.typed(),
+            module,
+            exact_sources: self.sources().exact_toolchain_sources(),
+            service_names: &names,
+            rigid_value_parameters: 0,
+        };
+        let mut rows = vec![self.callable(
+            &inventory,
             symbol,
             identity,
             PackagePolicyCallableRole::Build,
             PackageReviewCallableSupply::CheckedBody,
             Some(entry),
-        )
-        .map(Some)
+        )?];
+        for declaration in self.typed().machines() {
+            if declaration.symbol == symbol
+                || (!declaration.is_public && declaration.supplies_checked_body())
+                || !self.owns_in_scope(
+                    declaration.symbol,
+                    package,
+                    source_provenance::DependencyScope::Build,
+                )?
+            {
+                continue;
+            }
+            if self
+                .typed()
+                .machine_instantiation(declaration.symbol)
+                .map_err(|_| unavailable("a Build callable's authenticated generic application"))?
+                .is_some()
+            {
+                continue;
+            }
+            let (role, supply) = callable_role(declaration)?;
+            let body =
+                if declaration.supplies_checked_body() {
+                    let mut bodies = self.build().accepted_build_bodies.iter().filter(
+                        |(retained, _)| {
+                            source_compiler::representations::source_symbols::rejoin_declaration(
+                                retained,
+                                &self.typed().symbols,
+                                [declaration.symbol],
+                            )
+                            .is_ok()
+                        },
+                    );
+                    let (Some((_, body)), None) = (bodies.next(), bodies.next()) else {
+                        return Err(unavailable(format!(
+                            "one checked Build body for `{}`",
+                            declaration.symbol_spelling(),
+                        )));
+                    };
+                    Some(*body)
+                } else {
+                    None
+                };
+            rows.push(self.callable(
+                &inventory,
+                declaration.symbol,
+                self.nominal(declaration.symbol)?,
+                role,
+                supply,
+                body,
+            )?);
+        }
+        Ok(rows)
     }
 
     pub(in crate::planning::package_review) fn callables(
         &self,
         package: PackageKeyIdentity,
         service_names: &[ReviewedService],
+        provider_bodies: &[MachineId],
     ) -> Result<Vec<PackagePolicyCallable>, Vec<Diagnostic>> {
-        let mut rows: Vec<_> = self.build_callable(package)?.into_iter().collect();
+        let mut rows = Vec::new();
         let accepted = self.accepted();
         let exact_sources = self.sources().exact_toolchain_sources();
         let inventory = CallableInventory {
@@ -91,7 +179,7 @@ impl PolicySource<'_> {
             service_names,
             rigid_value_parameters: 0,
         };
-        let mut effects_validated = false;
+        let mut reviewed_bodies = provider_bodies.to_vec();
         let mut bodies: Vec<_> = accepted
             .closure()
             .elaboration()
@@ -102,8 +190,23 @@ impl PolicySource<'_> {
         let key = |symbol: symbols::SymbolHandle| (symbol.arena_index(), symbol.generation());
         bodies.sort_unstable_by_key(|(original, _)| key(*original));
         for declaration in self.typed().machines() {
-            if !self.owns(declaration.symbol, package)?
-                || (!exposes_machine_interface(declaration) && declaration.supplies_checked_body())
+            if !self.owns(declaration.symbol, package)? {
+                continue;
+            }
+            let first =
+                bodies.partition_point(|(original, _)| key(*original) < key(declaration.symbol));
+            let end =
+                bodies.partition_point(|(original, _)| key(*original) <= key(declaration.symbol));
+            let private_body =
+                !exposes_machine_interface(declaration) && declaration.supplies_checked_body();
+            if private_body
+                && !bodies[first..end].iter().any(|&(_, machine)| {
+                    provider_bodies.binary_search(&machine).is_err()
+                        && inventory
+                            .module
+                            .unoptimized_machine_behavior(machine)
+                            .is_some_and(|body| instruction_services(body).next().is_some())
+                })
             {
                 continue;
             }
@@ -127,33 +230,10 @@ impl PolicySource<'_> {
                 // replace the check of its template under arbitrary arguments.
                 continue;
             }
-            let (role, supply) = match declaration.supply_mode {
-                source_declarations::MachineSupplyMode::CheckedBody => (
-                    PackagePolicyCallableRole::Public,
-                    PackageReviewCallableSupply::CheckedBody,
-                ),
-                source_declarations::MachineSupplyMode::Requirement => (
-                    PackagePolicyCallableRole::Public,
-                    PackageReviewCallableSupply::Requirement,
-                ),
-                source_declarations::MachineSupplyMode::TopLevelRequirement => (
-                    PackagePolicyCallableRole::Boundary,
-                    PackageReviewCallableSupply::TopLevelRequirement,
-                ),
-                // An admission claim is an axiom the package states until a
-                // consumer grants it (contracts.md, "Axioms and receiving
-                // policy"): a public claim is part of the boundary, and a
-                // private one is the package's own assumption.
-                source_declarations::MachineSupplyMode::AdmissionClaim => (
-                    if exposes_machine_interface(declaration) {
-                        PackagePolicyCallableRole::Boundary
-                    } else {
-                        PackagePolicyCallableRole::PrivateAssumption
-                    },
-                    PackageReviewCallableSupply::AdmissionClaim,
-                ),
-                _ => return Err(unavailable("this callable's supply and authority contract")),
-            };
+            let (mut role, supply) = callable_role(declaration)?;
+            if private_body {
+                role = PackagePolicyCallableRole::PrivateChecked;
+            }
             let identity = self.nominal(declaration.symbol)?;
             let generic = self
                 .generic_callable(declaration.symbol, &identity)
@@ -174,10 +254,6 @@ impl PolicySource<'_> {
                 continue;
             }
             let body = if declaration.supplies_checked_body() {
-                let first = bodies
-                    .partition_point(|(original, _)| key(*original) < key(declaration.symbol));
-                let end = bodies
-                    .partition_point(|(original, _)| key(*original) <= key(declaration.symbol));
                 let [(original, entry)] = &bodies[first..end] else {
                     let mut diagnostic = Diagnostic::error(format!(
                         "package review expected one checked body for public callable `{}`, found {}",
@@ -195,10 +271,7 @@ impl PolicySource<'_> {
             } else {
                 None
             };
-            if body.is_some() && !effects_validated {
-                validate_body_effect_inventory(accepted.module())?;
-                effects_validated = true;
-            }
+            reviewed_bodies.extend(body);
             rows.push(self.callable(
                 &inventory,
                 declaration.symbol,
@@ -208,6 +281,10 @@ impl PolicySource<'_> {
                 body,
             )?);
         }
+        reviewed_bodies.sort_unstable();
+        validate_body_effect_inventory(inventory.module, |id| {
+            reviewed_bodies.binary_search(&id).is_ok()
+        })?;
         rows.sort_by(|a, b| a.identity.cmp(&b.identity));
         Ok(rows)
     }
@@ -227,7 +304,7 @@ impl PolicySource<'_> {
             if form.entry_owner != Some(declaration) {
                 return Err(unavailable("the generic check form's exact source owner"));
             }
-            validate_body_effect_inventory(module)?;
+            validate_body_effect_inventory(module, |id| id == entry)?;
             let services = services::identities(
                 self.typed(),
                 module,
@@ -762,37 +839,47 @@ pub(in crate::planning::package_review) fn referenced_services(
         .chain(invocations.filter_map(PackageReviewSynchronousInvocation::service))
 }
 
-// These authority inventories belong to the accepted module, so inspect them
-// once before projecting its checked bodies rather than once per public helper.
-pub(in crate::planning::package_review) fn validate_body_effect_inventory(
-    module: &TerminalModule,
-) -> Result<(), Vec<Diagnostic>> {
-    if module
-        .execution
-        .unoptimized_behavior
+fn instruction_services(
+    original: &terminal_psi::UnoptimizedMachineBehavior,
+) -> impl Iterator<Item = ServiceId> + '_ {
+    original
+        .operations
         .iter()
-        .flat_map(|body| &body.operations)
-        .any(|operation| {
-            matches!(
-                operation,
-                terminal_psi::UnoptimizedBehaviorOperation::InstructionService { .. }
-            )
+        .filter_map(|operation| match *operation {
+            terminal_psi::UnoptimizedBehaviorOperation::InstructionService { service, .. } => {
+                Some(service)
+            }
+            _ => None,
         })
-        || module
-            .machines
-            .iter()
-            .flat_map(|body| body.operations())
-            .any(|operation| {
-                matches!(
-                    operation.kind,
-                    terminal_psi::OperationKind::RegisterAccess {
-                        service: Some(_),
-                        ..
-                    }
-                )
-            })
-    {
-        return Err(unavailable("the accepted module's instruction authority"));
+}
+
+/// Every instruction service must have checked body evidence in this review.
+/// The original inventory retains effects even when optimization removed code.
+fn validate_body_effect_inventory(
+    module: &TerminalModule,
+    retained: impl Fn(MachineId) -> bool,
+) -> Result<(), Vec<Diagnostic>> {
+    for body in &module.execution.unoptimized_behavior {
+        if instruction_services(body).next().is_some() && !retained(body.machine) {
+            return Err(unavailable("the accepted module's instruction authority"));
+        }
+    }
+    for body in &module.machines {
+        for operation in body.operations() {
+            if let Some(terminal_psi::ExternalReach::InstructionService(Some(service))) =
+                operation.kind.external_reach()
+                && !(retained(body.id)
+                    && module
+                        .unoptimized_machine_behavior(body.id)
+                        .is_some_and(|original| {
+                            instruction_services(original).any(|named| named == service)
+                        }))
+            {
+                return Err(unavailable(
+                    "instruction authority without its original checked body",
+                ));
+            }
+        }
     }
     Ok(())
 }
@@ -802,6 +889,20 @@ pub(in crate::planning::package_review) fn body_effects(
     body: &terminal_psi::TerminalMachine,
     original: &terminal_psi::UnoptimizedMachineBehavior,
 ) -> Result<([Vec<ServiceId>; 2], [bool; 2]), Vec<Diagnostic>> {
+    // Instructions reach their service and its parents without making a
+    // synchronous entry. Keep the original checked effects through optimization.
+    let mut instruction_reach = Vec::new();
+    let mut pending: Vec<_> = instruction_services(original).collect();
+    while let Some(service) = pending.pop() {
+        let Err(position) = instruction_reach.binary_search(&service) else {
+            continue;
+        };
+        let declaration = module
+            .service(service)
+            .ok_or_else(|| unavailable("an instruction's exact service declaration"))?;
+        instruction_reach.insert(position, service);
+        pending.extend_from_slice(&declaration.parents);
+    }
     let calls_parameterized_helper = body
         .module_invocations()
         .map(|call| call.inputs.callee)
@@ -822,6 +923,7 @@ pub(in crate::planning::package_review) fn body_effects(
         && let Some(envelope) = module.execution.callables.machine_envelope(body.id)
     {
         let mut reach = envelope.service_reach.clone();
+        reach.extend(instruction_reach);
         let mut entries = envelope
             .invocations
             .iter()
@@ -833,7 +935,7 @@ pub(in crate::planning::package_review) fn body_effects(
         entries.dedup();
         return Ok(([reach, entries], [envelope.suspends, envelope.blocks]));
     }
-    let mut rows = [Vec::new(), Vec::new()];
+    let mut rows = [instruction_reach, Vec::new()];
     let mut operational = [false; 2];
     for call in body.callable_invocations() {
         let envelope = &module

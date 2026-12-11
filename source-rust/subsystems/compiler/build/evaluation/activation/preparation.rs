@@ -250,6 +250,40 @@ impl PreparedBuildExecution {
             self.machine.symbol,
         )
         .map_err(|reason| self.refuse(reason))?;
+        // Keep the authored source coordinate from the judgment itself. A
+        // later acquisition can qualify its owner and allocate new symbols.
+        let source = self.accepted.source();
+        let accepted_build_bodies = self
+            .accepted
+            .closure()
+            .elaboration()
+            .machines
+            .iter()
+            .filter_map(|(body, &symbol)| {
+                let machine = source.machine(symbol)?;
+                if !machine.is_public
+                    || !machine.supplies_checked_body()
+                    || !source
+                        .machine_instantiation(symbol)
+                        .is_ok_and(|application| application.is_none())
+                {
+                    return None;
+                }
+                let declaration =
+                    source_compiler::representations::source_symbols::retain_declaration(
+                        &source.symbols,
+                        symbol,
+                    )
+                    .ok()?;
+                let file = declaration.source();
+                let entry_file = activation.source();
+                (file.package_root == entry_file.package_root
+                    && file.package_identity == entry_file.package_identity
+                    && file.dependency_scope == entry_file.dependency_scope)
+                    .then_some((declaration, body))
+            })
+            .collect::<Vec<_>>()
+            .into();
         let selected_build_declaration =
             source_admission::RetainedDeclaration::from_retained_parts(
                 activation.source().clone(),
@@ -262,6 +296,7 @@ impl PreparedBuildExecution {
         Ok(ComputedBuildConfig {
             dependency_preparations: preparations,
             accepted_builds: vec![self.produced.retain_code()],
+            accepted_build_bodies,
             config,
             root_binding_requests: completed.root_bindings,
             declared_product_selections: completed.declared_product_selections,

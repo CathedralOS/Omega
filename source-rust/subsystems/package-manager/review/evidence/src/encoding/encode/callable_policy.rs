@@ -117,6 +117,7 @@ pub(in crate::encoding) fn encode_callable(
             PackagePolicyCallableRole::Build => encoder.tag("build", 2),
             PackagePolicyCallableRole::PrivateAssumption => encoder.tag("private_assumption", 3),
             PackagePolicyCallableRole::PrivateExternal => encoder.tag("private_external", 4),
+            PackagePolicyCallableRole::PrivateChecked => encoder.tag("private_checked", 5),
         }
         Ok(())
     })?;

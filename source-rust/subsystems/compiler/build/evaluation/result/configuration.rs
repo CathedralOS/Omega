@@ -61,6 +61,14 @@ pub struct ComputedBuildConfig {
     /// Published programs in execution order. Review can read their checked
     /// contracts without keeping the compiler's source trees alive.
     pub accepted_builds: Vec<terminal_codec::RetainedTerminalCode>,
+    /// Authored Build declarations and their checked bodies in the final activation.
+    /// Source acquisition may name the original capture after the Build has run.
+    pub(crate) accepted_build_bodies: std::sync::Arc<
+        [(
+            source_admission::RetainedDeclaration,
+            semantic_vocabulary::MachineId,
+        )],
+    >,
     /// The dependencies this checked Build activation waited for, in execution order.
     pub dependency_preparations: std::sync::Arc<build_model::receipts::DependencyPreparations>,
     pub config: BuildConfig,
@@ -99,6 +107,7 @@ impl ComputedBuildConfig {
         let Self {
             enabled_unsafe_atoms,
             accepted_builds: _,
+            accepted_build_bodies: _,
             dependency_preparations,
             config,
             root_binding_requests,

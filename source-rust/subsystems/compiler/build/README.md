@@ -15,3 +15,10 @@ To give a Build a live UDP sender, pass `--allow Network --network-peer 127.0.0.
 | [providers](providers) | Record the receiver’s [acceptance](providers/acceptance.rs), the provider’s [plan](providers/plans.rs) and the [selected plans](providers/selections). |
 | [planning](planning/mod.rs) | Prepare build sources, open products, review package policies (`authority_review`, `declaration_review`, `provider_review`), record observations, and plan registered tests. A selected generic boundary method called at several instances stays one plan row: [provider review](planning/package_review/provider_review/providers/preparation.rs) checks every instance and records the method once, with its declared signature. |
 | [publication](publication/publication.rs) | Publish the selected product to an [owned output directory](publication/output_directory.rs) and retain the native output with its canonical Psi artifact. |
+
+[Package review](planning/package_review/policy.rs) joins Build callable
+declarations to the checked activation and Product callable declarations to the
+checked Product. Alias contracts follow the declaration's source scope. The
+original checked behavior supplies instruction-service reach, including effects
+optimization removed, and every service-bearing instruction needs a reviewed
+body.

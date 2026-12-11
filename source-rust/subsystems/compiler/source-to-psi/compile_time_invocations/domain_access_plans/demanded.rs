@@ -1257,6 +1257,34 @@ pub(super) fn demanded_policy_domains(
         return Ok(Vec::new());
     }
 
+    // Explicit metadata includes the effective issuance of inherited and alias
+    // constituents, even when no executable access uses their policies.
+    let mut described = request.declaration_metadata.to_vec();
+    let mut seen = Vec::new();
+    while let Some(symbol) = described.pop() {
+        let Some(domain) = program.domain_definition(symbol) else {
+            continue;
+        };
+        let key = symbol_key(symbol);
+        match seen.binary_search(&key) {
+            Ok(_) => continue,
+            Err(position) => seen.insert(position, key),
+        }
+        collector.demand_domain(symbol);
+        if domain.alias.is_some() {
+            described.extend(
+                crate::source_state::domain::expanded_alias_members(program, symbol)?
+                    .into_iter()
+                    .map(|(member, _)| member.symbol),
+            );
+        }
+        described.extend(
+            crate::source_state::domain::inherited_domain_applications(program, domain)
+                .into_iter()
+                .map(|(parent, _)| parent),
+        );
+    }
+
     let mut initial = Vec::with_capacity(
         request.entries.len()
             + request.selected.len()

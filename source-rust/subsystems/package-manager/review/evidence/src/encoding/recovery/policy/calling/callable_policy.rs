@@ -74,6 +74,7 @@ pub(in crate::encoding::recovery) fn callable(
             2 => PackagePolicyCallableRole::Build,
             3 => PackagePolicyCallableRole::PrivateAssumption,
             4 => PackagePolicyCallableRole::PrivateExternal,
+            5 => PackagePolicyCallableRole::PrivateChecked,
         }),
         identity: nominal(reader)?,
         target_context: super::identity::target_context(reader)?,
