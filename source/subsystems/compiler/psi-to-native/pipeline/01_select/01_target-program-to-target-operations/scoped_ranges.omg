@@ -137,9 +137,7 @@ public machine i128_from_const_bits(
 
 public machine carrier_range_for_flat_type(
     ty: u16
-) -> |vr|::OptValueRange
-    terminates?
-{
+) -> |vr|::OptValueRange {
     match ty {
         2u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_BOOL, 1u8),
         3u16 -> |vr|::value_range_from_scalar_type(|vr|::SCALAR_UINT, 8u8),
@@ -157,9 +155,7 @@ public machine carrier_range_for_flat_type(
 
     machine width_carrier(
         ty: u16
-    ) -> |vr|::OptValueRange
-        terminates?
-    {
+    ) -> |vr|::OptValueRange {
         let w: u64 = |psi|::int_bit_width(ty);
         match w >= 1u64 && w <= 64u64 {
             true ->
@@ -182,9 +178,7 @@ public machine scoped_range_at_block(
     s: @ScopedValueRanges,
     block_id: u64,
     vid: u64
-) -> |vr|::OptValueRange
-    terminates?
-{
+) -> |vr|::OptValueRange {
     match !s.ok || vid == 0u64 || vid >= SR_MAX_VALS {
         true -> opt_none(),
         _ -> {
@@ -217,9 +211,7 @@ public machine scoped_def_range(
 machine lookup_in_block_refs(
     br: @BlockRefs,
     vid: u64
-) -> |vr|::OptValueRange
-    terminates?
-{
+) -> |vr|::OptValueRange {
     let n: u64 = br.count;
     match n <= SR_MAX_REFS {
         true -> scan(br, vid, 0u64, n),
@@ -233,7 +225,7 @@ machine lookup_in_block_refs(
         n: u64
     ) -> |vr|::OptValueRange
         requires i <= n && n <= SR_MAX_REFS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -249,9 +241,7 @@ machine lookup_in_block_refs(
 machine copy_block_refs(
     dst: @mutable BlockRefs,
     src: @BlockRefs
-)
-    terminates?
-{
+) {
     let n: u64 = match src.count <= SR_MAX_REFS {
         true -> src.count,
         _ -> SR_MAX_REFS
@@ -266,7 +256,7 @@ machine copy_block_refs(
         n: u64
     )
         requires i <= n && n <= SR_MAX_REFS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -282,9 +272,7 @@ machine copy_block_refs(
 machine copy_place_state(
     dst: @mutable PlaceState,
     src: @PlaceState
-)
-    terminates?
-{
+) {
     loop_cp(dst, src, 0u64);
 
     machine loop_cp(
@@ -293,7 +281,7 @@ machine copy_place_state(
         i: u64
     )
         requires i <= SR_MAX_TRACKED_PLACES
-        terminates?
+        terminates by SR_MAX_TRACKED_PLACES - i
     {
         transition i < SR_MAX_TRACKED_PLACES {
             true -> {
@@ -310,9 +298,7 @@ machine copy_place_state(
 machine block_refs_eq(
     a: @BlockRefs,
     b: @BlockRefs
-) -> bool
-    terminates?
-{
+) -> bool {
     match a.count != b.count || a.count > SR_MAX_REFS {
         true -> false,
         _ -> cmp_loop(a, b, 0u64, a.count)
@@ -325,7 +311,7 @@ machine block_refs_eq(
         n: u64
     ) -> bool
         requires i <= n && n <= SR_MAX_REFS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -342,9 +328,7 @@ machine upsert_ref(
     br: @mutable BlockRefs,
     vid: u64,
     r: |vr|::ValueRange
-)
-    terminates?
-{
+) {
     let n: u64 = br.count;
     match n <= SR_MAX_REFS {
         true -> scan_or_insert(br, vid, r, 0u64, n),
@@ -360,7 +344,7 @@ machine upsert_ref(
         n: u64
     )
         requires i <= n && n <= SR_MAX_REFS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -394,9 +378,7 @@ machine place_state_eq(
     a: @PlaceState,
     b: @PlaceState,
     n: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     match n <= SR_MAX_TRACKED_PLACES {
         true -> cmp_p(a, b, 0u64, n),
         _ -> true
@@ -409,7 +391,7 @@ machine place_state_eq(
         n: u64
     ) -> bool
         requires i <= n && n <= SR_MAX_TRACKED_PLACES
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true ->
@@ -426,9 +408,7 @@ machine lookup_effective(
     br: @BlockRefs,
     out: @ScopedValueRanges,
     vid: u64
-) -> |vr|::OptValueRange
-    terminates?
-{
+) -> |vr|::OptValueRange {
     match vid == 0u64 || vid >= SR_MAX_VALS {
         true -> opt_none(),
         _ -> {
@@ -448,9 +428,7 @@ machine lookup_effective(
 // Reset `ScopedValueRanges` to empty.
 public machine reset_scoped_ranges(
     out: @mutable ScopedValueRanges
-)
-    terminates?
-{
+) {
     out.ok = false;
     out.val_count = 0u64;
     out.block_count = 0u64;
@@ -462,7 +440,7 @@ public machine reset_scoped_ranges(
         i: u64
     )
         requires i <= SR_MAX_VALS
-        terminates?
+        terminates by SR_MAX_VALS - i
     {
         transition i < SR_MAX_VALS {
             true -> {
@@ -479,7 +457,7 @@ public machine reset_scoped_ranges(
         b: u64
     )
         requires b <= SR_MAX_BLOCKS
-        terminates?
+        terminates by SR_MAX_BLOCKS - b
     {
         transition b < SR_MAX_BLOCKS {
             true -> {
@@ -494,9 +472,7 @@ public machine reset_scoped_ranges(
 
 machine reset_scratch(
     sc: @mutable ScopedScratch
-)
-    terminates?
-{
+) {
     sc.rpo_len = 0u64;
     sc.tracked_count = 0u64;
     clear_b(sc, 0u64);
@@ -508,7 +484,7 @@ machine reset_scratch(
         b: u64
     )
         requires b <= SR_MAX_BLOCKS
-        terminates?
+        terminates by SR_MAX_BLOCKS - b
     {
         transition b < SR_MAX_BLOCKS {
             true -> {
@@ -531,7 +507,7 @@ machine reset_scratch(
         e: u64
     )
         requires e <= SR_MAX_EDGES
-        terminates?
+        terminates by SR_MAX_EDGES - e
     {
         transition e < SR_MAX_EDGES {
             true -> {
@@ -553,7 +529,7 @@ machine reset_scratch(
         k: u64
     )
         requires k <= SR_MAX_TRACKED_PLACES
-        terminates?
+        terminates by SR_MAX_TRACKED_PLACES - k
     {
         transition k < SR_MAX_TRACKED_PLACES {
             true -> {
@@ -570,7 +546,7 @@ machine reset_scratch(
         p: u64
     )
         requires p <= |psi|::MAX_PLACES
-        terminates?
+        terminates by |psi|::MAX_PLACES - p
     {
         transition p < |psi|::MAX_PLACES {
             true -> {
@@ -589,9 +565,7 @@ machine reset_scratch(
 machine scan_aliased_places(
     ir: @|psi|::TerminalMachine,
     sc: @mutable ScopedScratch
-)
-    terminates?
-{
+) {
     walk(ir, sc, 1u64)
 
     machine walk(
@@ -599,51 +573,41 @@ machine scan_aliased_places(
         sc: @mutable ScopedScratch,
         i: u64
     )
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
-            true -> step(ir, sc, i),
-            _ -> {
-            }
-        }
-    }
-
-    machine step(
-        ir: @|psi|::TerminalMachine,
-        sc: @mutable ScopedScratch,
-        i: u64
-    )
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0u8;
-        let ins: |psi|::Inst = ir.insts[i];
-        match !erased {
             true -> {
-                let p_arg0: bool = ins.op == |psi|::OP_BORROW || ins.op == |psi|::OP_ATOMIC_LOAD || ins.op == |psi|::OP_ATOMIC_STORE || ins.op == |psi|::OP_ATOMIC_SWAP
-                    || ins.op == |psi|::OP_ATOMIC_CAS || ins.op == |psi|::OP_ATOMIC_RMW;
-                let p_dst: bool = ins.op == |psi|::OP_FIELD_WRITE || ins.op == |psi|::OP_INDEX_WRITE || ins.op == |psi|::OP_DEREF_FIELD_WRITE
-                    || ins.op == |psi|::OP_SLICE_WRITE || ins.op == |psi|::OP_WIRE_STORE || ins.op == |psi|::OP_BITS_INSERT;
-                match p_arg0 && ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_PLACES {
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0u8;
+                let ins: |psi|::Inst = ir.insts[i];
+                match !erased {
                     true -> {
-                        sc.place_aliased[ins.arg0] = true;
+                        let p_arg0: bool = ins.op == |psi|::OP_BORROW || ins.op == |psi|::OP_ATOMIC_LOAD || ins.op == |psi|::OP_ATOMIC_STORE || ins.op == |psi|::OP_ATOMIC_SWAP
+                            || ins.op == |psi|::OP_ATOMIC_CAS || ins.op == |psi|::OP_ATOMIC_RMW;
+                        let p_dst: bool = ins.op == |psi|::OP_FIELD_WRITE || ins.op == |psi|::OP_INDEX_WRITE || ins.op == |psi|::OP_DEREF_FIELD_WRITE
+                            || ins.op == |psi|::OP_SLICE_WRITE || ins.op == |psi|::OP_WIRE_STORE || ins.op == |psi|::OP_BITS_INSERT;
+                        match p_arg0 && ins.arg0 > 0u64 && ins.arg0 < |psi|::MAX_PLACES {
+                            true -> {
+                                sc.place_aliased[ins.arg0] = true;
+                            },
+                            _ -> {
+                            }
+                        };
+                        match p_dst && ins.dst > 0u64 && ins.dst < |psi|::MAX_PLACES {
+                            true -> {
+                                sc.place_aliased[ins.dst] = true;
+                            },
+                            _ -> {
+                            }
+                        };
                     },
                     _ -> {
                     }
                 };
-                match p_dst && ins.dst > 0u64 && ins.dst < |psi|::MAX_PLACES {
-                    true -> {
-                        sc.place_aliased[ins.dst] = true;
-                    },
-                    _ -> {
-                    }
-                };
+                walk(ir, sc, i + 1u64)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> walk(ir, sc, i + 1u64)
         }
     }
 }
@@ -654,9 +618,7 @@ machine scan_aliased_places(
 machine collect_tracked_places(
     ir: @|psi|::TerminalMachine,
     sc: @mutable ScopedScratch
-)
-    terminates?
-{
+) {
     walk(ir, sc, 1u64)
 
     machine walk(
@@ -664,45 +626,35 @@ machine collect_tracked_places(
         sc: @mutable ScopedScratch,
         pid: u64
     )
-        terminates?
+        requires pid <= |psi|::MAX_PLACES
+        terminates by |psi|::MAX_PLACES - pid
     {
         transition pid <= ir.place_count && pid < |psi|::MAX_PLACES {
-            true -> step(ir, sc, pid),
-            _ -> {
-            }
-        }
-    }
-
-    machine step(
-        ir: @|psi|::TerminalMachine,
-        sc: @mutable ScopedScratch,
-        pid: u64
-    )
-        requires pid < |psi|::MAX_PLACES
-        terminates?
-    {
-        let p: |psi|::Place = ir.places[pid];
-        let eligible: bool = p.kind == |psi|::PLACE_LOCAL && p.mutable_flag == 0u8 && !sc.place_aliased[pid] && sc.tracked_count < SR_MAX_TRACKED_PLACES;
-        match eligible {
             true -> {
-                let car: |vr|::OptValueRange = carrier_range_for_flat_type(p.type_id);
-                match car.some {
+                let p: |psi|::Place = ir.places[pid];
+                let eligible: bool = p.kind == |psi|::PLACE_LOCAL && p.mutable_flag == 0u8 && !sc.place_aliased[pid] && sc.tracked_count < SR_MAX_TRACKED_PLACES;
+                match eligible {
                     true -> {
-                        let slot: u64 = sc.tracked_count;
-                        sc.tracked_place_ids[slot] = pid;
-                        sc.tracked_carriers[slot] = car.value;
-                        sc.place_to_slot[pid] = slot as u8;
-                        sc.tracked_count = slot + 1u64;
+                        let car: |vr|::OptValueRange = carrier_range_for_flat_type(p.type_id);
+                        match car.some {
+                            true -> {
+                                let slot: u64 = sc.tracked_count;
+                                sc.tracked_place_ids[slot] = pid;
+                                sc.tracked_carriers[slot] = car.value;
+                                sc.place_to_slot[pid] = slot as u8;
+                                sc.tracked_count = slot + 1u64;
+                            },
+                            _ -> {
+                            }
+                        };
                     },
                     _ -> {
                     }
                 };
+                walk(ir, sc, pid + 1u64)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> walk(ir, sc, pid + 1u64)
         }
     }
 }
@@ -711,9 +663,7 @@ machine collect_tracked_places(
 machine build_cfg_edges(
     ir: @|psi|::TerminalMachine,
     sc: @mutable ScopedScratch
-)
-    terminates?
-{
+) {
     walk_b(ir, sc, 1u64)
 
     machine add_edge(
@@ -725,7 +675,6 @@ machine build_cfg_edges(
         g_exp: bool
     )
         requires src > 0u64 && src < SR_MAX_BLOCKS
-        terminates?
     {
         let ok_t: bool = tgt > 0u64 && tgt < SR_MAX_BLOCKS;
         let ec: u64 = sc.out_count[src];
@@ -760,43 +709,32 @@ machine build_cfg_edges(
         sc: @mutable ScopedScratch,
         b: u64
     )
-        requires b > 0u64
-        terminates?
+        requires b > 0u64 && b <= SR_MAX_BLOCKS
+        terminates by SR_MAX_BLOCKS - b
     {
         transition b <= ir.block_count && b < SR_MAX_BLOCKS && b < |psi|::MAX_BLOCKS {
-            true -> step_b(ir, sc, b),
-            _ -> {
-            }
-        }
-    }
-
-    machine step_b(
-        ir: @|psi|::TerminalMachine,
-        sc: @mutable ScopedScratch,
-        b: u64
-    )
-        requires b > 0u64 && b < SR_MAX_BLOCKS && b < |psi|::MAX_BLOCKS
-        terminates?
-    {
-        let ti: u64 = ir.blocks[b].term_inst;
-        match ti > 0u64 && ti <= ir.inst_count && ti < |psi|::MAX_INSTS {
             true -> {
-                let ins: |psi|::Inst = ir.insts[ti];
-                match ins.op {
-                    12u8 -> add_edge(sc, b, ins.arg0, false, 0u64, false),
-                    11u8 -> {
-                        add_edge(sc, b, ins.arg1, true, ins.arg0, true);
-                        add_edge(sc, b, ins.imm, true, ins.arg0, false);
+                let ti: u64 = ir.blocks[b].term_inst;
+                match ti > 0u64 && ti <= ir.inst_count && ti < |psi|::MAX_INSTS {
+                    true -> {
+                        let ins: |psi|::Inst = ir.insts[ti];
+                        match ins.op {
+                            12u8 -> add_edge(sc, b, ins.arg0, false, 0u64, false),
+                            11u8 -> {
+                                add_edge(sc, b, ins.arg1, true, ins.arg0, true);
+                                add_edge(sc, b, ins.imm, true, ins.arg0, false);
+                            },
+                            _ -> {
+                            }
+                        };
                     },
                     _ -> {
                     }
                 };
+                walk_b(ir, sc, b + 1u64)
             },
             _ -> {
             }
-        };
-        transition {
-            _ -> walk_b(ir, sc, b + 1u64)
         }
     }
 }
@@ -804,9 +742,7 @@ machine build_cfg_edges(
 // Compute RPO, reachability, and back-edge loop headers via iterative DFS from block 1.
 machine compute_rpo(
     sc: @mutable ScopedScratch
-)
-    terminates?
-{
+) {
     zero_state(sc, 0u64);
     sc.rpo_state[1] = 1u8;
     sc.reachable[1] = true;
@@ -827,7 +763,7 @@ machine compute_rpo(
         i: u64
     )
         requires i <= SR_MAX_BLOCKS
-        terminates?
+        terminates by SR_MAX_BLOCKS - i
     {
         transition i < SR_MAX_BLOCKS {
             true -> {
@@ -846,7 +782,7 @@ machine compute_rpo(
         steps: u64
     ) -> u64
         requires sp <= SR_MAX_BLOCKS && plen <= SR_MAX_BLOCKS && steps <= 512u64
-        terminates?
+        terminates by 512u64 - steps
     {
         transition sp > 0u64 && steps < 512u64 {
             true -> {
@@ -913,7 +849,7 @@ machine compute_rpo(
         n: u64
     )
         requires i <= n && n <= SR_MAX_BLOCKS
-        terminates?
+        terminates by n - i
     {
         transition i < n {
             true -> {
@@ -934,9 +870,7 @@ machine apply_edge_guard(
     cond_val: u64,
     expected: bool,
     sc: @mutable ScopedScratch
-)
-    terminates?
-{
+) {
     sc.guard_val[0] = cond_val;
     sc.guard_exp[0] = expected;
     work(ir, out, sc, 1u64, 0u64);
@@ -949,7 +883,7 @@ machine apply_edge_guard(
         steps: u64
     )
         requires sp <= 16u64 && steps <= 32u64
-        terminates?
+        terminates by 32u64 - steps
     {
         transition sp > 0u64 && steps < 32u64 {
             true -> {
@@ -993,7 +927,6 @@ machine apply_edge_guard(
     ) -> u64
         requires sp <= 16u64
         ensures result <= 16u64
-        terminates?
     {
         match cv == 0u64 || cv >= |psi|::MAX_VALS {
             true -> sp,
@@ -1016,7 +949,6 @@ machine apply_edge_guard(
     ) -> u64
         requires sp <= 16u64
         ensures result <= 16u64
-        terminates?
     {
         match ins.op {
             30u8 -> push_wl(sc, sp, ins.arg0, !expected),
@@ -1079,9 +1011,7 @@ machine apply_edge_guard(
         rv: u64,
         expected: bool,
         refined: @mutable BlockRefs
-    )
-        terminates?
-    {
+    ) {
         let lr: |vr|::OptValueRange = lookup_effective(refined, out, lv);
         let rr: |vr|::OptValueRange = lookup_effective(refined, out, rv);
         match lr.some && rr.some {
@@ -1113,9 +1043,7 @@ machine apply_edge_guard(
 machine prune_redundant_refs(
     out: @ScopedValueRanges,
     br: @mutable BlockRefs
-)
-    terminates?
-{
+) {
     let n: u64 = br.count;
     match n <= SR_MAX_REFS {
         true -> {
@@ -1135,7 +1063,7 @@ machine prune_redundant_refs(
         n: u64
     ) -> u64
         requires r <= n && w <= r && n <= SR_MAX_REFS
-        terminates?
+        terminates by n - r
     {
         transition r < n {
             true -> {
@@ -1214,9 +1142,7 @@ machine transfer_inst(
     sc: @mutable ScopedScratch,
     out: @mutable ScopedValueRanges,
     ins: @|psi|::Inst
-) -> bool
-    terminates?
-{
+) -> bool {
     match ins.op == |psi|::OP_STORE {
         true -> {
             match ins.dst > 0u64 && ins.dst < |psi|::MAX_PLACES {
@@ -1258,9 +1184,7 @@ machine transfer_inst(
         sc: @ScopedScratch,
         out: @mutable ScopedValueRanges,
         ins: @|psi|::Inst
-    ) -> bool
-        terminates?
-    {
+    ) -> bool {
         let vid: u64 = ins.dst;
         match vid == 0u64 || vid >= SR_MAX_VALS {
             true -> false,
@@ -1294,9 +1218,7 @@ machine transfer_inst(
         out: @ScopedValueRanges,
         ins: @|psi|::Inst,
         car_ref: @|vr|::ValueRange
-    ) -> |vr|::ValueRange
-        terminates?
-    {
+    ) -> |vr|::ValueRange {
         let car: |vr|::ValueRange = |vr|::ValueRange { min: car_ref.min, max: car_ref.max };
         let b_refs: @BlockRefs = @sc.tmp_b_refs;
         match ins.op {
@@ -1480,9 +1402,7 @@ machine transfer_inst(
         sc: @ScopedScratch,
         pid: u64,
         car_ref: @|vr|::ValueRange
-    ) -> |vr|::ValueRange
-        terminates?
-    {
+    ) -> |vr|::ValueRange {
         let car: |vr|::ValueRange = |vr|::ValueRange { min: car_ref.min, max: car_ref.max };
         let cur_places: @PlaceState = @sc.tmp_cur_places;
         match pid > 0u64 && pid <= ir.place_count && pid < |psi|::MAX_PLACES {
@@ -1537,9 +1457,7 @@ machine transfer_inst(
         out: @ScopedValueRanges,
         ins: @|psi|::Inst,
         car: |vr|::ValueRange
-    ) -> |vr|::ValueRange
-        terminates?
-    {
+    ) -> |vr|::ValueRange {
         let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
         let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
         match lr.some && rr.some {
@@ -1564,9 +1482,7 @@ machine transfer_inst(
         out: @ScopedValueRanges,
         ins: @|psi|::Inst,
         car: |vr|::ValueRange
-    ) -> |vr|::ValueRange
-        terminates?
-    {
+    ) -> |vr|::ValueRange {
         let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
         let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
         match lr.some && rr.some {
@@ -1591,9 +1507,7 @@ machine transfer_inst(
         out: @ScopedValueRanges,
         ins: @|psi|::Inst,
         car: |vr|::ValueRange
-    ) -> |vr|::ValueRange
-        terminates?
-    {
+    ) -> |vr|::ValueRange {
         let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
         let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
         match lr.some && rr.some {
@@ -1625,9 +1539,7 @@ machine transfer_inst(
         out: @ScopedValueRanges,
         ins: @|psi|::Inst,
         car: |vr|::ValueRange
-    ) -> |vr|::ValueRange
-        terminates?
-    {
+    ) -> |vr|::ValueRange {
         let cr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
         let tr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
         let fr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.imm);
@@ -1673,9 +1585,7 @@ machine transfer_inst(
         out: @ScopedValueRanges,
         ins: @|psi|::Inst,
         car: |vr|::ValueRange
-    ) -> |vr|::ValueRange
-        terminates?
-    {
+    ) -> |vr|::ValueRange {
         let lr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg0);
         let rr: |vr|::OptValueRange = lookup_effective(b_refs, out, ins.arg1);
         let z: |vr|::I128 = |vr|::i128_from_u64(0u64);
@@ -1703,7 +1613,6 @@ machine join_block_entry(
     narrow_only: bool
 ) -> bool
     requires b > 0u64 && b < SR_MAX_BLOCKS
-    terminates?
 {
     let ch_p: bool = join_places(sc, b, widen_here, narrow_only);
     let ch_r: bool = join_refs(sc, out, b, widen_here);
@@ -1716,7 +1625,6 @@ machine join_block_entry(
         narrow_only: bool
     ) -> bool
         requires b > 0u64 && b < SR_MAX_BLOCKS
-        terminates?
     {
         sc.join_widen = widen_here;
         sc.join_narrow = narrow_only;
@@ -1734,7 +1642,7 @@ machine join_block_entry(
         changed: bool
     ) -> bool
         requires b > 0u64 && b < SR_MAX_BLOCKS && slot <= SR_MAX_TRACKED_PLACES
-        terminates?
+        terminates by SR_MAX_TRACKED_PLACES - slot
     {
         let tc: u64 = sc.tracked_count;
         transition slot < tc && slot < SR_MAX_TRACKED_PLACES {
@@ -1756,7 +1664,6 @@ machine join_block_entry(
         narrow_only: bool
     ) -> bool
         requires b > 0u64 && b < SR_MAX_BLOCKS && slot < SR_MAX_TRACKED_PLACES
-        terminates?
     {
         let car: |vr|::ValueRange = sc.tracked_carriers[slot];
         let ic: u64 = sc.in_count[b];
@@ -1825,7 +1732,7 @@ machine join_block_entry(
         ic: u64
     )
         requires b > 0u64 && b < SR_MAX_BLOCKS && slot < SR_MAX_TRACKED_PLACES && k <= ic && ic <= SR_MAX_IN_EDGES
-        terminates?
+        terminates by ic - k
     {
         transition k < ic {
             true -> {
@@ -1870,7 +1777,6 @@ machine join_block_entry(
         widen_here: bool
     ) -> bool
         requires b > 0u64 && b < SR_MAX_BLOCKS
-        terminates?
     {
         sc.tmp_join_refs.count = 0u64;
         let ic: u64 = sc.in_count[b];
@@ -1909,7 +1815,7 @@ machine join_block_entry(
         ic: u64
     ) -> u64
         requires b > 0u64 && b < SR_MAX_BLOCKS && k <= ic && ic <= SR_MAX_IN_EDGES
-        terminates?
+        terminates by ic - k
     {
         transition k < ic {
             true -> {
@@ -1934,7 +1840,7 @@ machine join_block_entry(
         idx: u64
     )
         requires b > 0u64 && b < SR_MAX_BLOCKS && first_eslot < SR_MAX_EDGES && idx <= SR_MAX_REFS
-        terminates?
+        terminates by SR_MAX_REFS - idx
     {
         let fn_cnt: u64 = sc.edge_refs[first_eslot].count;
         transition idx < fn_cnt && idx < SR_MAX_REFS {
@@ -1980,7 +1886,7 @@ machine join_block_entry(
         k: u64
     )
         requires b > 0u64 && b < SR_MAX_BLOCKS && k <= SR_MAX_IN_EDGES
-        terminates?
+        terminates by SR_MAX_IN_EDGES - k
     {
         let ic: u64 = sc.in_count[b];
         transition k < ic && k < SR_MAX_IN_EDGES && sc.tmp_rjoin.all_present {
@@ -2025,9 +1931,7 @@ machine run_rpo_pass(
     ranges: @|vr|::MachineValueRanges,
     sc: @mutable ScopedScratch,
     out: @mutable ScopedValueRanges
-) -> bool
-    terminates?
-{
+) -> bool {
     let n: u64 = sc.rpo_len;
     match n <= SR_MAX_BLOCKS {
         true -> walk_rpo(ir, ranges, sc, out, 0u64, false),
@@ -2043,7 +1947,7 @@ machine run_rpo_pass(
         changed: bool
     ) -> bool
         requires idx <= SR_MAX_BLOCKS
-        terminates?
+        terminates by SR_MAX_BLOCKS - idx
     {
         let n: u64 = sc.rpo_len;
         transition idx < n && idx < SR_MAX_BLOCKS {
@@ -2067,7 +1971,6 @@ machine run_rpo_pass(
         b: u64
     ) -> bool
         requires b > 0u64 && b < SR_MAX_BLOCKS && b < |psi|::MAX_BLOCKS
-        terminates?
     {
         let cj: bool = match b != 1u64 {
             true -> {
@@ -2078,10 +1981,14 @@ machine run_rpo_pass(
             _ -> false
         };
         copy_place_state(@mutable sc.tmp_cur_places, @sc.block_places[b]);
-        let start_i: u64 = ir.blocks[b].first_inst;
+        let raw_start_i: u64 = ir.blocks[b].first_inst;
         let b_cnt: u64 = ir.blocks[b].inst_count;
-        let end_excl: u64 = match start_i <= |psi|::MAX_INSTS && b_cnt <= |psi|::MAX_INSTS && start_i + b_cnt <= |psi|::MAX_INSTS {
-            true -> start_i + b_cnt,
+        let start_i: u64 = match raw_start_i <= |psi|::MAX_INSTS {
+            true -> raw_start_i,
+            _ -> 0u64
+        };
+        let end_excl: u64 = match raw_start_i <= |psi|::MAX_INSTS && b_cnt <= |psi|::MAX_INSTS && raw_start_i + b_cnt <= |psi|::MAX_INSTS {
+            true -> raw_start_i + b_cnt,
             _ -> 0u64
         };
         sc.pass_end = end_excl;
@@ -2117,7 +2024,8 @@ machine run_rpo_pass(
         i: u64,
         changed: bool
     ) -> bool
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         let end_excl: u64 = sc.pass_end;
         transition i > 0u64 && i < end_excl && i <= ir.inst_count && i < |psi|::MAX_INSTS {
@@ -2141,7 +2049,6 @@ machine run_rpo_pass(
         e: u64
     ) -> bool
         requires b > 0u64 && b < SR_MAX_BLOCKS && e < 2u64
-        terminates?
     {
         let eslot: u64 = b * 2u64 + e;
         copy_block_refs(@mutable sc.tmp_refined, @sc.tmp_b_refs);
@@ -2172,9 +2079,7 @@ public machine analyze_scoped_ranges(
     ir: @|psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     out: @mutable ScopedValueRanges
-)
-    terminates?
-{
+) {
     reset_scoped_ranges(out);
     match !ir.ok || ir.block_count == 0u64 || ir.block_count >= SR_MAX_BLOCKS || ir.block_count >= |psi|::MAX_BLOCKS {
         true -> {
@@ -2186,9 +2091,7 @@ public machine analyze_scoped_ranges(
         ir: @|psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
         out: @mutable ScopedValueRanges
-    )
-        terminates?
-    {
+    ) {
         mutable sc: ScopedScratch;
         run_analysis_with_scratch(ir, ranges, @mutable sc, out);
     }
@@ -2198,9 +2101,7 @@ public machine analyze_scoped_ranges(
         ranges: @|vr|::MachineValueRanges,
         sc: @mutable ScopedScratch,
         out: @mutable ScopedValueRanges
-    )
-        terminates?
-    {
+    ) {
         reset_scratch(sc);
         scan_aliased_places(ir, sc);
         collect_tracked_places(ir, sc);
@@ -2231,7 +2132,7 @@ public machine analyze_scoped_ranges(
         iter: u64
     ) -> bool
         requires iter <= MAX_WIDEN_ITERS
-        terminates?
+        terminates by MAX_WIDEN_ITERS - iter
     {
         transition iter < MAX_WIDEN_ITERS {
             true -> {
@@ -2256,7 +2157,7 @@ public machine analyze_scoped_ranges(
         iter: u64
     )
         requires iter <= MAX_NARROW_ITERS
-        terminates?
+        terminates by MAX_NARROW_ITERS - iter
     {
         transition iter < MAX_NARROW_ITERS {
             true -> {
@@ -2281,7 +2182,7 @@ public machine analyze_scoped_ranges(
         b: u64
     )
         requires b <= SR_MAX_BLOCKS
-        terminates?
+        terminates by SR_MAX_BLOCKS - b
     {
         transition b < SR_MAX_BLOCKS {
             true -> {
@@ -2306,7 +2207,7 @@ public machine analyze_scoped_ranges(
         s: u64
     )
         requires b < SR_MAX_BLOCKS && s <= SR_MAX_TRACKED_PLACES
-        terminates?
+        terminates by SR_MAX_TRACKED_PLACES - s
     {
         transition s < sc.tracked_count && s < SR_MAX_TRACKED_PLACES {
             true -> {

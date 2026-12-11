@@ -11,15 +11,13 @@ public trait AutoVecTests {
     machine run(
         ir: @mutable |psi|::TerminalMachine
     )
-        crashes? Trap
-        terminates?;
+        crashes? Trap;
 }
 
-public data AutoVecTestFn = machine(ir: @mutable |psi|::TerminalMachine) crashes? Trap terminates?;
+public data AutoVecTestFn = machine(ir: @mutable |psi|::TerminalMachine) crashes? Trap;
 
 public machine with_autovec_arena<const Test: AutoVecTestFn>()
     crashes? Trap
-    terminates?
 {
     mutable ir: |psi|::TerminalMachine;
     Test(@mutable ir);
@@ -44,9 +42,7 @@ machine av_require_true(
 }
 
 machine arm64_header(
-) -> |tp|::TargetProgramHeader
-    terminates?
-{
+) -> |tp|::TargetProgramHeader {
     |tp|::TargetProgramHeader {
         ok: true,
         err_code: |tp|::NATIVE_OK,
@@ -64,9 +60,7 @@ machine arm64_header(
 }
 
 machine x64_header(
-) -> |tp|::TargetProgramHeader
-    terminates?
-{
+) -> |tp|::TargetProgramHeader {
     |tp|::TargetProgramHeader {
         ok: true,
         err_code: |tp|::NATIVE_OK,
@@ -84,9 +78,7 @@ machine x64_header(
 }
 
 machine no_simd_header(
-) -> |tp|::TargetProgramHeader
-    terminates?
-{
+) -> |tp|::TargetProgramHeader {
     |tp|::TargetProgramHeader {
         ok: true,
         err_code: |tp|::NATIVE_OK,
@@ -108,9 +100,7 @@ machine add_slice_place(
     kind: u8,
     elem_ty: u16,
     mut_flag: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi|::push_place(
         ir,
         |psi|::Place {
@@ -135,9 +125,7 @@ machine add_scalar_place(
     kind: u8,
     ty: u16,
     mut_flag: u8
-) -> u64
-    terminates?
-{
+) -> u64 {
     |psi|::push_place(
         ir,
         |psi|::Place {
@@ -160,9 +148,7 @@ machine add_scalar_place(
 machine av_emit_raw(
     ir: @mutable |psi|::TerminalMachine,
     ins: |psi|::Inst
-) -> u64
-    terminates?
-{
+) -> u64 {
     let id: u64 = |psi|::push_inst(ir, ins, 0u64);
     match id > 0u64 && id < |psi|::MAX_INSTS {
         true -> {
@@ -181,9 +167,7 @@ machine av_emit_val(
     arg0: u64,
     arg1: u64,
     imm: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     let next_i: u64 = match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1u64,
         _ -> 0u64
@@ -195,9 +179,7 @@ machine av_emit_val(
 
 machine av_next_inst_id(
     ir: @|psi|::TerminalMachine
-) -> u64
-    terminates?
-{
+) -> u64 {
     match ir.inst_count < |psi|::MAX_INSTS {
         true -> ir.inst_count + 1u64,
         _ -> 0u64
@@ -209,9 +191,7 @@ machine av_set_block(
     b: u64,
     first: u64,
     last: u64
-)
-    terminates?
-{
+) {
     match b > 0u64 && b < |psi|::MAX_BLOCKS && last >= first && last < |psi|::MAX_INSTS {
         true -> {
             ir.blocks[b] = |psi|::Block {
@@ -237,9 +217,7 @@ machine has_inst_op_imm(
     ir: @|psi|::TerminalMachine,
     op: u8,
     imm: u64
-) -> bool
-    terminates?
-{
+) -> bool {
     scan_op_imm(ir, op, imm, 1u64)
 
     machine scan_op_imm(
@@ -248,7 +226,8 @@ machine has_inst_op_imm(
         imm: u64,
         i: u64
     ) -> bool
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS {
             true ->
@@ -265,9 +244,7 @@ machine has_inst_op_imm(
 machine count_op(
     ir: @|psi|::TerminalMachine,
     op: u8
-) -> u32
-    terminates?
-{
+) -> u32 {
     scan_op_cnt(ir, op, 1u64, 0u32)
 
     machine scan_op_cnt(
@@ -276,7 +253,8 @@ machine count_op(
         i: u64,
         acc: u32
     ) -> u32
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS && acc < 10000u32 {
             true -> {
@@ -303,9 +281,7 @@ machine build_canonical_binary_loop(
     bin_imm: u64,
     dst_mut: u8,
     alias_dst_a: bool
-)
-    terminates?
-{
+) {
     |psi|::reset_terminal_machine(ir);
     ir.ok = true;
     let p_dst: u64 = add_slice_place(ir, |psi|::PLACE_PARAM, elem_ty, dst_mut);
@@ -379,7 +355,6 @@ machine t1_positive_u8_vectorization(
 )
     satisfies AutoVecTests::run
     crashes? Trap
-    terminates?
 {
     let hdr: |tp|::TargetProgramHeader = arm64_header();
 
@@ -416,7 +391,6 @@ machine t2_positive_i16_vectorization(
 )
     satisfies AutoVecTests::run
     crashes? Trap
-    terminates?
 {
     let hdr: |tp|::TargetProgramHeader = arm64_header();
 
@@ -443,7 +417,6 @@ machine t3_positive_i32_and_f32_vectorization(
 )
     satisfies AutoVecTests::run
     crashes? Trap
-    terminates?
 {
     let hdr_arm: |tp|::TargetProgramHeader = arm64_header();
     let hdr_x64: |tp|::TargetProgramHeader = x64_header();
@@ -479,7 +452,6 @@ machine t4_negative_aliasing_and_unproved_dst(
 )
     satisfies AutoVecTests::run
     crashes? Trap
-    terminates?
 {
     let hdr: |tp|::TargetProgramHeader = arm64_header();
 
@@ -508,7 +480,6 @@ machine t5_negative_recurrence_stride_call_and_policy(
 )
     satisfies AutoVecTests::run
     crashes? Trap
-    terminates?
 {
     let hdr: |tp|::TargetProgramHeader = arm64_header();
 

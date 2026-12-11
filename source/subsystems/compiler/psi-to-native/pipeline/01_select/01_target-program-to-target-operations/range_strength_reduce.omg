@@ -38,18 +38,14 @@ public data StrengthReduceCounts [copy] {
 
 public machine vr_is_non_negative(
     r: |vr|::ValueRange
-) -> bool
-    terminates?
-{
+) -> bool {
     !|vr|::i128_lt(r.min, |vr|::i128_from_u64(0u64))
 }
 
 public machine vr_compare_equal(
     lhs: |vr|::ValueRange,
     rhs: |vr|::ValueRange
-) -> u8
-    terminates?
-{
+) -> u8 {
     let lhs_single: bool = |vr|::i128_eq(lhs.min, lhs.max);
     let rhs_single: bool = |vr|::i128_eq(rhs.min, rhs.max);
     transition {
@@ -62,9 +58,7 @@ public machine vr_compare_equal(
 public machine vr_compare_less_than(
     lhs: |vr|::ValueRange,
     rhs: |vr|::ValueRange
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition {
         |vr|::i128_lt(lhs.max, rhs.min) -> CMP_TRUE,
         !|vr|::i128_lt(lhs.min, rhs.max) -> CMP_FALSE,
@@ -75,9 +69,7 @@ public machine vr_compare_less_than(
 public machine vr_compare_less_or_equal(
     lhs: |vr|::ValueRange,
     rhs: |vr|::ValueRange
-) -> u8
-    terminates?
-{
+) -> u8 {
     transition {
         |vr|::i128_le(lhs.max, rhs.min) -> CMP_TRUE,
         |vr|::i128_lt(rhs.max, lhs.min) -> CMP_FALSE,
@@ -87,9 +79,7 @@ public machine vr_compare_less_or_equal(
 
 machine pow2_log2_pos(
     v: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     transition v == 0 || (v & (v - 1)) != 0 {
         true -> 64,
         _ -> log2_loop(v, 0)
@@ -100,7 +90,7 @@ machine pow2_log2_pos(
         k: u64
     ) -> u64
         requires k <= 64
-        terminates?
+        terminates by 64 - k
     {
         transition rem > 1 && k < 64 {
             true -> log2_loop(rem >> 1, k + 1),
@@ -114,9 +104,7 @@ machine resolve_val_range(
     scoped: @|sr|::ScopedValueRanges,
     block_id: u64,
     vid: u64
-) -> |vr|::OptValueRange
-    terminates?
-{
+) -> |vr|::OptValueRange {
     |sr|::scoped_range_at_block(scoped, block_id, vid)
 }
 
@@ -124,9 +112,7 @@ machine resolve_val_range(
 machine count_val_uses(
     ir: @|psi|::TerminalMachine,
     target_v: u64
-) -> u32
-    terminates?
-{
+) -> u32 {
     walk_u(ir, target_v, 1, 0)
 
     machine walk_u(
@@ -135,39 +121,28 @@ machine count_val_uses(
         i: u64,
         acc: u32
     ) -> u32
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i <= ir.inst_count && i < |psi|::MAX_INSTS && acc < 10000u32 {
-            true -> step_u(ir, tv, i, acc),
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let add_raw: u32 = match erased {
+                    true -> 0u32,
+                    _ -> inst_uses_val(ir, ir.insts[i], tv)
+                };
+                let add: u32 = match add_raw <= 1004u32 {
+                    true -> add_raw,
+                    _ -> 1004u32
+                };
+                let sum_u: u32 = acc + add;
+                let nacc: u32 = match sum_u < 10000u32 {
+                    true -> sum_u,
+                    _ -> 10000u32
+                };
+                walk_u(ir, tv, i + 1, nacc)
+            },
             _ -> acc
-        }
-    }
-
-    machine step_u(
-        ir: @|psi|::TerminalMachine,
-        tv: u64,
-        i: u64,
-        acc: u32
-    ) -> u32
-        requires i < |psi|::MAX_INSTS, acc < 10000u32
-        terminates?
-    {
-        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
-        let add_raw: u32 = match erased {
-            true -> 0u32,
-            _ -> inst_uses_val(ir, ir.insts[i], tv)
-        };
-        let add: u32 = match add_raw <= 1004u32 {
-            true -> add_raw,
-            _ -> 1004u32
-        };
-        let sum_u: u32 = acc + add;
-        let nacc: u32 = match sum_u < 10000u32 {
-            true -> sum_u,
-            _ -> 10000u32
-        };
-        transition {
-            _ -> walk_u(ir, tv, i + 1, nacc)
         }
     }
 
@@ -175,9 +150,7 @@ machine count_val_uses(
         ir: @|psi|::TerminalMachine,
         ins: |psi|::Inst,
         tv: u64
-    ) -> u32
-        terminates?
-    {
+    ) -> u32 {
         let ops: |intr|::InstOperands = |intr|::extract_operands(ins);
         let c0: u32 = match ops.val_count >= 1 && (ops.vals[0] as u64) == tv {
             true -> 1u32,
@@ -211,31 +184,18 @@ machine count_val_uses(
         k: u64,
         acc: u32
     ) -> u32
-        terminates?
+        requires k <= |psi|::MAX_CALL_ARGS
+        terminates by |psi|::MAX_CALL_ARGS - k
     {
         transition k < cnt && first < |psi|::MAX_CALL_ARGS && k < |psi|::MAX_CALL_ARGS && first + k < |psi|::MAX_CALL_ARGS && acc < 1000u32 {
-            true -> step_ca(ir, first, cnt, tv, k, acc),
+            true -> {
+                let nacc: u32 = match ir.call_args[first + k] == tv {
+                    true -> acc + 1u32,
+                    _ -> acc
+                };
+                count_call_args(ir, first, cnt, tv, k + 1, nacc)
+            },
             _ -> acc
-        }
-    }
-
-    machine step_ca(
-        ir: @|psi|::TerminalMachine,
-        first: u64,
-        cnt: u64,
-        tv: u64,
-        k: u64,
-        acc: u32
-    ) -> u32
-        requires first < |psi|::MAX_CALL_ARGS, k < |psi|::MAX_CALL_ARGS, first + k < |psi|::MAX_CALL_ARGS, acc < 1000u32
-        terminates?
-    {
-        let nacc: u32 = match ir.call_args[first + k] == tv {
-            true -> acc + 1u32,
-            _ -> acc
-        };
-        transition {
-            _ -> count_call_args(ir, first, cnt, tv, k + 1, nacc)
         }
     }
 }
@@ -245,9 +205,7 @@ machine find_const_before(
     ir: @|psi|::TerminalMachine,
     limit: u64,
     want: u64
-) -> u64
-    terminates?
-{
+) -> u64 {
     scan(ir, limit, want, 1)
 
     machine scan(
@@ -256,28 +214,19 @@ machine find_const_before(
         want: u64,
         i: u64
     ) -> u64
-        terminates?
+        requires i <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i < limit && i <= ir.inst_count && i < |psi|::MAX_INSTS {
-            true -> step(ir, limit, want, i),
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
+                transition !erased && ins.op == |psi|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
+                    true -> ins.dst,
+                    _ -> scan(ir, limit, want, i + 1)
+                }
+            },
             _ -> 0
-        }
-    }
-
-    machine step(
-        ir: @|psi|::TerminalMachine,
-        limit: u64,
-        want: u64,
-        i: u64
-    ) -> u64
-        requires i < |psi|::MAX_INSTS
-        terminates?
-    {
-        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
-        let ins: |psi|::Inst = ir.insts[i];
-        transition !erased && ins.op == |psi|::OP_CONST_INT && ins.imm == want && ins.dst > 0 {
-            true -> ins.dst,
-            _ -> scan(ir, limit, want, i + 1)
         }
     }
 }
@@ -290,9 +239,7 @@ public machine strength_reduce_from_proved_ranges(
     ir: @mutable |psi|::TerminalMachine,
     ranges: @|vr|::MachineValueRanges,
     disable_opt: bool
-) -> StrengthReduceCounts
-    terminates?
-{
+) -> StrengthReduceCounts {
     let zero_c: StrengthReduceCounts = StrengthReduceCounts {
         div_rem_reduced: 0u32,
         static_cmp_folded: 0u32,
@@ -307,9 +254,7 @@ public machine strength_reduce_from_proved_ranges(
         ir: @mutable |psi|::TerminalMachine,
         ranges: @|vr|::MachineValueRanges,
         zero_c: StrengthReduceCounts
-    ) -> StrengthReduceCounts
-        terminates?
-    {
+    ) -> StrengthReduceCounts {
         mutable scoped: |sr|::ScopedValueRanges;
         |sr|::analyze_scoped_ranges(ir, ranges, @mutable scoped);
         walk_blocks(ir, @scoped, 1u64, zero_c)
@@ -321,32 +266,24 @@ public machine strength_reduce_from_proved_ranges(
         b: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        terminates?
+        requires b <= |psi|::MAX_BLOCKS
+        terminates by |psi|::MAX_BLOCKS - b
     {
         transition b <= ir.block_count && b < |psi|::MAX_BLOCKS {
-            true -> step_block(ir, scoped, b, counts),
+            true -> {
+                let blk: |psi|::Block = ir.blocks[b];
+                let start_i: u64 = match blk.first_inst <= |psi|::MAX_INSTS {
+                    true -> blk.first_inst,
+                    _ -> 0u64
+                };
+                let end_excl: u64 = match blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
+                    true -> blk.first_inst + blk.inst_count,
+                    _ -> 0u64
+                };
+                let next_c: StrengthReduceCounts = walk_block_insts(ir, scoped, b, start_i, end_excl, counts);
+                walk_blocks(ir, scoped, b + 1u64, next_c)
+            },
             _ -> counts
-        }
-    }
-
-    machine step_block(
-        ir: @mutable |psi|::TerminalMachine,
-        scoped: @|sr|::ScopedValueRanges,
-        b: u64,
-        counts: StrengthReduceCounts
-    ) -> StrengthReduceCounts
-        requires b < |psi|::MAX_BLOCKS
-        terminates?
-    {
-        let blk: |psi|::Block = ir.blocks[b];
-        let start_i: u64 = blk.first_inst;
-        let end_excl: u64 = match blk.first_inst <= |psi|::MAX_INSTS && blk.inst_count <= |psi|::MAX_INSTS && blk.first_inst + blk.inst_count <= |psi|::MAX_INSTS {
-            true -> blk.first_inst + blk.inst_count,
-            _ -> 0u64
-        };
-        let next_c: StrengthReduceCounts = walk_block_insts(ir, scoped, b, start_i, end_excl, counts);
-        transition {
-            _ -> walk_blocks(ir, scoped, b + 1u64, next_c)
         }
     }
 
@@ -358,34 +295,20 @@ public machine strength_reduce_from_proved_ranges(
         end_excl: u64,
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
-        requires end_excl <= |psi|::MAX_INSTS
-        terminates?
+        requires i <= |psi|::MAX_INSTS, end_excl <= |psi|::MAX_INSTS
+        terminates by |psi|::MAX_INSTS - i
     {
         transition i > 0u64 && i < end_excl && i <= ir.inst_count {
-            true -> step(ir, scoped, b, i, end_excl, counts),
+            true -> {
+                let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
+                let ins: |psi|::Inst = ir.insts[i];
+                let next_c: StrengthReduceCounts = match erased {
+                    true -> counts,
+                    _ -> dispatch_inst(ir, scoped, b, i, ins, counts)
+                };
+                walk_block_insts(ir, scoped, b, i + 1, end_excl, next_c)
+            },
             _ -> counts
-        }
-    }
-
-    machine step(
-        ir: @mutable |psi|::TerminalMachine,
-        scoped: @|sr|::ScopedValueRanges,
-        b: u64,
-        i: u64,
-        end_excl: u64,
-        counts: StrengthReduceCounts
-    ) -> StrengthReduceCounts
-        requires i < |psi|::MAX_INSTS, end_excl <= |psi|::MAX_INSTS
-        terminates?
-    {
-        let erased: bool = (ir.inst_flags[i] & |psi|::INST_ERASED) != 0;
-        let ins: |psi|::Inst = ir.insts[i];
-        let next_c: StrengthReduceCounts = match erased {
-            true -> counts,
-            _ -> dispatch_inst(ir, scoped, b, i, ins, counts)
-        };
-        transition {
-            _ -> walk_block_insts(ir, scoped, b, i + 1, end_excl, next_c)
         }
     }
 
@@ -398,7 +321,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         transition ins.op {
             20 -> try_div_mod(ir, scoped, b, i, ins, true, counts),
@@ -425,7 +347,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let pol_ok: bool = ins.imm == |psi|::ARITH_EXACT || ins.imm == |psi|::ARITH_WRAP;
         let sig: bool = |psi|::is_signed_type(ins.type_id);
@@ -447,7 +368,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let rhs_v: u64 = ins.arg1;
         transition rhs_v > 0 && rhs_v < |psi|::MAX_VALS {
@@ -465,7 +385,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS, rhs_v < |psi|::MAX_VALS
-        terminates?
     {
         let c_di: u64 = ir.vals[rhs_v].def_inst;
         transition c_di > 0 && c_di < i && c_di < |psi|::MAX_INSTS {
@@ -483,7 +402,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS, c_di < |psi|::MAX_INSTS
-        terminates?
     {
         let w: u64 = |psi|::int_bit_width(ins.type_id);
         let c_ins: |psi|::Inst = ir.insts[c_di];
@@ -507,7 +425,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS, c_di < |psi|::MAX_INSTS, k < 64
-        terminates?
     {
         let rhs_v: u64 = ins.arg1;
         let nd: u32 = match counts.div_rem_reduced < 4294967295u32 {
@@ -611,7 +528,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let lr: |vr|::OptValueRange = resolve_val_range(scoped, b, ins.arg0);
         let rr: |vr|::OptValueRange = resolve_val_range(scoped, b, ins.arg1);
@@ -669,7 +585,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let av: u64 = ins.arg0;
         transition av > 0 && av <= ir.val_count && av < |psi|::MAX_VALS {
@@ -686,7 +601,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS, av < |psi|::MAX_VALS
-        terminates?
     {
         let di: u64 = ir.vals[av].def_inst;
         transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
@@ -703,7 +617,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS, di < |psi|::MAX_INSTS
-        terminates?
     {
         let src: |psi|::Inst = ir.insts[di];
         transition src.op == |psi|::OP_CONST_INT {
@@ -743,7 +656,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let cv: u64 = ins.arg0;
         transition cv > 0 && cv <= ir.val_count && cv < |psi|::MAX_VALS {
@@ -760,7 +672,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS, cv < |psi|::MAX_VALS
-        terminates?
     {
         let di: u64 = ir.vals[cv].def_inst;
         transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
@@ -777,7 +688,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS, di < |psi|::MAX_INSTS
-        terminates?
     {
         let c_ins: |psi|::Inst = ir.insts[di];
         transition c_ins.op == |psi|::OP_CONST_INT {
@@ -817,7 +727,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS
-        terminates?
     {
         let cv: u64 = ins.arg0;
         transition cv > 0 && cv <= ir.val_count && cv < |psi|::MAX_VALS {
@@ -834,7 +743,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS, cv < |psi|::MAX_VALS
-        terminates?
     {
         let di: u64 = ir.vals[cv].def_inst;
         transition di > 0 && di <= ir.inst_count && di < |psi|::MAX_INSTS {
@@ -851,7 +759,6 @@ public machine strength_reduce_from_proved_ranges(
         counts: StrengthReduceCounts
     ) -> StrengthReduceCounts
         requires i < |psi|::MAX_INSTS, di < |psi|::MAX_INSTS
-        terminates?
     {
         let c_ins: |psi|::Inst = ir.insts[di];
         transition c_ins.op == |psi|::OP_CONST_INT {
