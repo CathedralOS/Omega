@@ -244,12 +244,14 @@ pub(crate) fn transport(
         None
     };
     let mut registers = Vec::new();
-    let vector256_indirect_keys = (builder.allow_vector128_copy
-        && indirect.is_some()
+    let copy_bytes_stack_key =
+        (outgoing.is_some() && pointer.is_some() && descriptor_words.is_none())
+            .then_some(builder.constraints.keys.copy_bytes)
+            .flatten();
+    let vector256_stack_keys = (builder.allow_vector128_copy
+        && outgoing.is_some()
         && pointer.is_some()
         && descriptor_words.is_none()
-        && target.shape.byte_size
-            >= crate::instruction_selection::selection::extent_copy::VECTOR128_MIN_BYTES
         && builder.environment.target().architecture == target::Architecture::X86_64)
         .then(|| {
             Some((
@@ -258,12 +260,10 @@ pub(crate) fn transport(
             ))
         })
         .flatten();
-    let vector128_indirect_keys = (builder.allow_vector128_copy
-        && indirect.is_some()
+    let vector128_stack_keys = (builder.allow_vector128_copy
+        && outgoing.is_some()
         && pointer.is_some()
         && descriptor_words.is_none()
-        && target.shape.byte_size
-            >= crate::instruction_selection::selection::extent_copy::VECTOR128_MIN_BYTES
         && matches!(
             builder.environment.target().architecture,
             target::Architecture::Aarch64 | target::Architecture::X86_64
@@ -275,43 +275,91 @@ pub(crate) fn transport(
         ))
     })
     .flatten();
-    let fragments = if indirect.is_some() {
-        let mut indirect_fragments = Vec::new();
+    let push_stack_chunks = |out: &mut Vec<(u32, u32, Option<_>, Option<u32>)>,
+                             value_base: u32,
+                             stack_base_off: u32,
+                             byte_size: u32|
+     -> Result<(), SelectedInstructionError> {
+        if byte_size > crate::instruction_selection::selection::extent_copy::INLINE_MAX_BYTES
+            && copy_bytes_stack_key.is_some()
+        {
+            out.push((value_base, byte_size, None, Some(stack_base_off)));
+            return Ok(());
+        }
         let mut offset = 0_u32;
-        if vector256_indirect_keys.is_some() {
-            while offset + 32 <= target.shape.byte_size {
-                indirect_fragments.push((offset, 32_u32, None, Some(offset)));
+        let use_vec =
+            byte_size >= crate::instruction_selection::selection::extent_copy::VECTOR128_MIN_BYTES;
+        if use_vec && vector256_stack_keys.is_some() {
+            while offset + 32 <= byte_size {
+                out.push((
+                    value_base
+                        .checked_add(offset)
+                        .ok_or_else(SelectedInstructionError::custody)?,
+                    32_u32,
+                    None,
+                    Some(
+                        stack_base_off
+                            .checked_add(offset)
+                            .ok_or_else(SelectedInstructionError::custody)?,
+                    ),
+                ));
                 offset += 32;
             }
         }
-        if vector128_indirect_keys.is_some() {
-            while offset + 16 <= target.shape.byte_size {
-                indirect_fragments.push((offset, 16_u32, None, Some(offset)));
+        if use_vec && vector128_stack_keys.is_some() {
+            while offset + 16 <= byte_size {
+                out.push((
+                    value_base
+                        .checked_add(offset)
+                        .ok_or_else(SelectedInstructionError::custody)?,
+                    16_u32,
+                    None,
+                    Some(
+                        stack_base_off
+                            .checked_add(offset)
+                            .ok_or_else(SelectedInstructionError::custody)?,
+                    ),
+                ));
                 offset += 16;
             }
         }
-        while offset < target.shape.byte_size {
-            let width = (target.shape.byte_size - offset).min(8);
-            indirect_fragments.push((offset, width, None, Some(offset)));
+        while offset < byte_size {
+            let width = (byte_size - offset).min(8);
+            out.push((
+                value_base
+                    .checked_add(offset)
+                    .ok_or_else(SelectedInstructionError::custody)?,
+                width,
+                None,
+                Some(
+                    stack_base_off
+                        .checked_add(offset)
+                        .ok_or_else(SelectedInstructionError::custody)?,
+                ),
+            ));
             offset += width;
         }
+        Ok(())
+    };
+    let fragments = if indirect.is_some() {
+        let mut indirect_fragments = Vec::new();
+        push_stack_chunks(&mut indirect_fragments, 0, 0, target.shape.byte_size)?;
         indirect_fragments
     } else {
-        target
-            .destination
-            .locations
-            .iter()
-            .map(|location| match location {
+        let mut loc_fragments = Vec::new();
+        let mut pending_stack: Option<(u32, u32, u32)> = None;
+        for location in &target.destination.locations {
+            match location {
                 ValueLocation::Register {
                     register,
                     value_byte_offset,
                     byte_size,
-                } => Ok(vec![(
-                    *value_byte_offset,
-                    *byte_size,
-                    Some(*register),
-                    None,
-                )]),
+                } => {
+                    if let Some((v_base, s_base, len)) = pending_stack.take() {
+                        push_stack_chunks(&mut loc_fragments, v_base, s_base, len)?;
+                    }
+                    loc_fragments.push((*value_byte_offset, *byte_size, Some(*register), None));
+                }
                 ValueLocation::Stack {
                     value_byte_offset,
                     byte_size,
@@ -319,32 +367,32 @@ pub(crate) fn transport(
                     ..
                 } => {
                     let stack_offset = stack_byte_offset
-                        .checked_sub(stack_base.ok_or_else(|| SelectedInstructionError::custody())?)
-                        .ok_or_else(|| SelectedInstructionError::custody())?;
-                    (0..*byte_size)
-                        .step_by(8)
-                        .map(|offset| {
-                            Ok((
-                                value_byte_offset
-                                    .checked_add(offset)
-                                    .ok_or_else(|| SelectedInstructionError::custody())?,
-                                (*byte_size - offset).min(8),
-                                None,
-                                Some(
-                                    stack_offset
-                                        .checked_add(offset)
-                                        .ok_or_else(|| SelectedInstructionError::custody())?,
-                                ),
-                            ))
-                        })
-                        .collect::<Result<Vec<_>, SelectedInstructionError>>()
+                        .checked_sub(stack_base.ok_or_else(SelectedInstructionError::custody)?)
+                        .ok_or_else(SelectedInstructionError::custody)?;
+                    if let Some((v_base, s_base, len)) = pending_stack
+                        && v_base.checked_add(len) == Some(*value_byte_offset)
+                        && s_base.checked_add(len) == Some(stack_offset)
+                    {
+                        pending_stack = Some((
+                            v_base,
+                            s_base,
+                            len.checked_add(*byte_size)
+                                .ok_or_else(SelectedInstructionError::custody)?,
+                        ));
+                    } else {
+                        if let Some((v_base, s_base, len)) = pending_stack.take() {
+                            push_stack_chunks(&mut loc_fragments, v_base, s_base, len)?;
+                        }
+                        pending_stack = Some((*value_byte_offset, stack_offset, *byte_size));
+                    }
                 }
-                _ => Err(SelectedInstructionError::custody()),
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .into_iter()
-            .flatten()
-            .collect::<Vec<_>>()
+                _ => return Err(SelectedInstructionError::custody()),
+            }
+        }
+        if let Some((v_base, s_base, len)) = pending_stack {
+            push_stack_chunks(&mut loc_fragments, v_base, s_base, len)?;
+        }
+        loc_fragments
     };
     for (value_byte_offset, byte_size, register, stack_offset) in fragments {
         let offset = value_byte_offset;
@@ -352,6 +400,92 @@ pub(crate) fn transport(
             .source_byte_offset
             .checked_add(offset)
             .ok_or_else(|| SelectedInstructionError::custody())?;
+        if byte_size > crate::instruction_selection::selection::extent_copy::INLINE_MAX_BYTES
+            && let Some(copy_bytes_key) = copy_bytes_stack_key
+            && let Some(base_ptr) = pointer.filter(|_| descriptor_words.is_none())
+            && let Some(stack_offset) = stack_offset
+        {
+            let pointer_offset = source_offset
+                .checked_sub(pointer_byte_offset)
+                .ok_or_else(SelectedInstructionError::custody)?;
+            let src_ptr = if pointer_offset == 0 {
+                base_ptr
+            } else {
+                let shifted =
+                    super::super::structural::transport_register(builder, place, source_offset)?;
+                builder.emit_address_offset(
+                    pointer_offset,
+                    base_ptr,
+                    shifted,
+                    Default::default(),
+                )?;
+                shifted
+            };
+            let (slot, out_addr) = outgoing.ok_or_else(SelectedInstructionError::custody)?;
+            let dst_ptr = if stack_offset == 0 {
+                out_addr
+            } else {
+                let shifted =
+                    super::super::structural::transport_register(builder, place, stack_offset)?;
+                builder.emit_address_offset(stack_offset, out_addr, shifted, Default::default())?;
+                shifted
+            };
+            let count = super::super::structural::transport_register(builder, place, 0)?;
+            builder.emit_materialize_i64(
+                semantic_vocabulary::IntegerValue::Unsigned(u128::from(byte_size)),
+                count,
+                Default::default(),
+            )?;
+            let instruction = selected_instructions::SelectedInstructionId(
+                builder
+                    .instructions
+                    .len()
+                    .try_into()
+                    .map_err(|_| SelectedInstructionError::custody())?,
+            );
+            let operands = crate::instruction_selection::selection::extent_copy::bulk_operands(
+                instruction,
+                [src_ptr, dst_ptr, count],
+                copy_bytes_key,
+                builder.catalog,
+                &mut builder.registers,
+            )?;
+            if indices.is_empty() {
+                super::super::structural_case::memory(
+                    builder,
+                    block,
+                    place,
+                    source_offset,
+                    byte_size,
+                    SelectedMemoryAccessRole::ReadPlace,
+                )?;
+            } else {
+                super::super::structural::runtime_address::footprint(
+                    builder,
+                    operation,
+                    place,
+                    source_offset,
+                    byte_size,
+                    indices,
+                    super::super::structural::runtime_address::Written::None,
+                )?;
+            }
+            super::super::structural::memory_at_origin(
+                builder,
+                super::super::call_arguments::invocation_memory_origin(operation),
+                place,
+                stack_offset,
+                byte_size,
+                SelectedMemoryAccessRole::WriteOutgoing { slot },
+            )?;
+            builder.emit(
+                selected_instructions::SelectedInstructionKind::CopyBytes,
+                copy_bytes_key,
+                &operands,
+                Default::default(),
+            )?;
+            continue;
+        }
         let prepared_pointer = if let Some(pointer) = pointer.filter(|_| descriptor_words.is_none())
         {
             let pointer_offset = source_offset
@@ -449,7 +583,7 @@ pub(crate) fn transport(
             continue;
         }
         if byte_size == 32
-            && let Some((load256_key, store256_key)) = vector256_indirect_keys
+            && let Some((load256_key, store256_key)) = vector256_stack_keys
             && let Some((src_ptr, src_disp)) = prepared_pointer
             && let Some(stack_offset) = stack_offset
         {
@@ -516,7 +650,7 @@ pub(crate) fn transport(
             continue;
         }
         if byte_size == 16
-            && let Some((load128_key, store128_key)) = vector128_indirect_keys
+            && let Some((load128_key, store128_key)) = vector128_stack_keys
             && let Some((src_ptr, src_disp)) = prepared_pointer
             && let Some(stack_offset) = stack_offset
         {
