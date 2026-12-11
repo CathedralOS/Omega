@@ -344,32 +344,51 @@ fn array_extent_carrier(
         return Some(carrier);
     }
 
-    let mut landing = None;
-    let unsupported = program.subtree_any(expression, SubtreeEdges::VALUES, |_, node| match node {
-        ExpressionNode::Binary(binary) if Operators::WithQuotients.accepts(binary) => {
-            SubtreeVisit::Descend
-        }
-        ExpressionNode::Integer(literal) => {
-            if let Some(stated) = literal.landing() {
-                if landing.is_some_and(|previous| previous != stated) {
-                    return SubtreeVisit::Found;
-                }
-                landing = Some(stated);
+    let types = &program.type_reference_table;
+    let mut operand_carrier = None;
+    let unsupported = program.subtree_any(expression, SubtreeEdges::VALUES, |_, node| {
+        let carrier = match node {
+            ExpressionNode::Binary(binary) if Operators::WithQuotients.accepts(binary) => {
+                return SubtreeVisit::Descend;
             }
-            SubtreeVisit::Prune
+            ExpressionNode::Integer(literal) => {
+                let Some(landing) = literal.landing() else {
+                    return SubtreeVisit::Prune;
+                };
+                let atom = crate::source_state::types::builtin_type_atom(landing.landed_type);
+                program
+                    .symbols
+                    .builtin_atom_symbol(atom)
+                    .map(|symbol| (symbol, landing.domain))
+            }
+            // A specialized signature can contain a copied expression with
+            // no result type. Its captured constant still has an exact symbol.
+            ExpressionNode::Name(path) => program
+                .const_declaration_by_symbol(path.symbol)
+                .and_then(|constant| {
+                    let carrier = constant.declared_type;
+                    let base = types.unconstrained_type_reference(carrier);
+                    let symbol = types.type_head_symbol(base)?;
+                    Some((symbol, types.arithmetic_domain(carrier)))
+                }),
+            _ => None,
+        };
+        let Some(carrier) = carrier else {
+            return SubtreeVisit::Found;
+        };
+        if operand_carrier
+            .replace(carrier)
+            .is_some_and(|previous| previous != carrier)
+        {
+            return SubtreeVisit::Found;
         }
-        _ => SubtreeVisit::Found,
+        SubtreeVisit::Prune
     });
     if unsupported {
         return None;
     }
-    let types = &program.type_reference_table;
-    match landing {
-        Some(landing) => {
-            let atom = crate::source_state::types::builtin_type_atom(landing.landed_type);
-            let symbol = program.symbols.builtin_atom_symbol(atom)?;
-            types.find_arithmetic_result_type_reference(symbol, landing.domain)
-        }
+    match operand_carrier {
+        Some((symbol, domain)) => types.find_arithmetic_result_type_reference(symbol, domain),
         None => {
             let count = program
                 .symbols
