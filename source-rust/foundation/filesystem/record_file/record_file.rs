@@ -146,11 +146,11 @@ impl RecordFileRoot {
                 maximum: limits.maximum_bytes,
             });
         }
-        let reserve_hint = usize::try_from(metadata.len())
+        let initial_byte_capacity = usize::try_from(metadata.len())
             .unwrap_or(limits.maximum_bytes)
             .min(limits.maximum_bytes);
-        let bytes = read_bytes_bounded(&file, &display_path, limits, reserve_hint)?;
-        let mut read = RootRecordRead {
+        let bytes = read_bytes_bounded(&file, &display_path, limits, initial_byte_capacity)?;
+        let mut record_read = RootRecordRead {
             bytes,
             permissions: metadata.permissions(),
             file,
@@ -158,8 +158,8 @@ impl RecordFileRoot {
             file_name: file_name.to_os_string(),
             display_path,
         };
-        read.verify_current(limits)?;
-        Ok(Some(read))
+        record_read.verify_current(limits)?;
+        Ok(Some(record_read))
     }
 
     pub fn write_new(
@@ -294,7 +294,7 @@ impl RootRecordRead<'_> {
     }
 
     pub fn verify_current(&mut self, limits: RecordFileLimits) -> Result<(), RecordFileError> {
-        replay_exact(&mut self.file, &self.display_path, &self.bytes, limits)?;
+        verify_exact_file_bytes(&mut self.file, &self.display_path, &self.bytes, limits)?;
         self.root.verify_regular(&self.file_name, &self.file)
     }
 }
@@ -369,29 +369,29 @@ fn read_bytes_bounded(
     mut reader: impl Read,
     path: &Path,
     limits: RecordFileLimits,
-    reserve_hint: usize,
+    initial_byte_capacity: usize,
 ) -> Result<Vec<u8>, RecordFileError> {
     let mut bytes = Vec::new();
-    if reserve_hint > 0 {
+    if initial_byte_capacity > 0 {
         bytes
-            .try_reserve_exact(reserve_hint.min(limits.maximum_bytes))
+            .try_reserve_exact(initial_byte_capacity.min(limits.maximum_bytes))
             .map_err(|_| RecordFileError::AllocationFailed)?;
     }
-    let mut chunk = [0_u8; 8192];
+    let mut read_buffer = [0_u8; 8192];
     loop {
-        let count = io_at(reader.read(&mut chunk), path)?;
-        if count == 0 {
+        let bytes_read = io_at(reader.read(&mut read_buffer), path)?;
+        if bytes_read == 0 {
             break;
         }
-        let next_length = bytes
+        let total_byte_count = bytes
             .len()
-            .checked_add(count)
+            .checked_add(bytes_read)
             .ok_or(RecordFileError::LengthOverflow)?;
-        enforce_byte_limit(next_length, limits)?;
+        enforce_byte_limit(total_byte_count, limits)?;
         bytes
-            .try_reserve(count)
+            .try_reserve(bytes_read)
             .map_err(|_| RecordFileError::AllocationFailed)?;
-        bytes.extend_from_slice(&chunk[..count]);
+        bytes.extend_from_slice(&read_buffer[..bytes_read]);
     }
     Ok(bytes)
 }
@@ -413,37 +413,37 @@ fn unconfirmed_at(path: &Path) -> impl FnOnce(RecordFileError) -> RecordFileErro
     }
 }
 
-fn replay_exact(
+fn verify_exact_file_bytes(
     file: &mut CapabilityFile,
     path: &Path,
-    expected: &[u8],
+    expected_bytes: &[u8],
     limits: RecordFileLimits,
 ) -> Result<(), RecordFileError> {
     io_at(file.seek(SeekFrom::Start(0)), path)?;
-    enforce_byte_limit(expected.len(), limits)?;
-    let changed = || RecordFileError::ContentsChanged {
+    enforce_byte_limit(expected_bytes.len(), limits)?;
+    let contents_changed = || RecordFileError::ContentsChanged {
         path: path.to_owned(),
     };
-    let length = io_at(file.metadata(), path)?.len();
-    if length > limits.maximum_bytes as u64 {
+    let file_byte_count = io_at(file.metadata(), path)?.len();
+    if file_byte_count > limits.maximum_bytes as u64 {
         return Err(RecordFileError::ByteLimitExceeded {
-            actual: length,
+            actual: file_byte_count,
             maximum: limits.maximum_bytes,
         });
     }
-    if length != expected.len() as u64 {
-        return Err(changed());
+    if file_byte_count != expected_bytes.len() as u64 {
+        return Err(contents_changed());
     }
-    let mut buffer = [0; 8192];
-    for chunk in expected.chunks(buffer.len()) {
-        let read = &mut buffer[..chunk.len()];
-        io_at(file.read_exact(read), path)?;
-        if read != chunk {
-            return Err(changed());
+    let mut read_buffer = [0; 8192];
+    for expected_chunk in expected_bytes.chunks(read_buffer.len()) {
+        let read_chunk = &mut read_buffer[..expected_chunk.len()];
+        io_at(file.read_exact(read_chunk), path)?;
+        if read_chunk != expected_chunk {
+            return Err(contents_changed());
         }
     }
-    if io_at(file.read(&mut buffer[..1]), path)? != 0 {
-        return Err(changed());
+    if io_at(file.read(&mut read_buffer[..1]), path)? != 0 {
+        return Err(contents_changed());
     }
     Ok(())
 }
