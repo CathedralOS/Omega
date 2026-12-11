@@ -84,6 +84,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
             OmegaBinaryOperatorKind::And -> conjunction(row)
             OmegaBinaryOperatorKind::Or -> return self.decode_literal_disjunction(source, state_index, row, site)
             OmegaBinaryOperatorKind::Equal -> equality(row)
+            OmegaBinaryOperatorKind::NotEqual -> subject(row)
             OmegaBinaryOperatorKind::Less -> subject(row)
             OmegaBinaryOperatorKind::LessEqual -> subject(row)
             OmegaBinaryOperatorKind::Greater -> subject(row)
@@ -187,6 +188,7 @@ machine OmegaScalarCompiler::decode_entry_predicate(
             OmegaBinaryOperatorKind::Greater -> flip_apply(flipped, OmegaBinaryOperatorKind::Less)
             OmegaBinaryOperatorKind::GreaterEqual -> flip_apply(flipped, OmegaBinaryOperatorKind::LessEqual)
             OmegaBinaryOperatorKind::Equal -> flip_apply(flipped, OmegaBinaryOperatorKind::Equal)
+            OmegaBinaryOperatorKind::NotEqual -> flip_apply(flipped, OmegaBinaryOperatorKind::NotEqual)
             _ -> unsupported()
         }
     }
@@ -599,10 +601,17 @@ machine OmegaScalarCompiler::decode_entry_predicate(
     machine relation(row: OmegaBinaryExpressionSyntax, value: i32) {
         transition row.operator {
             OmegaBinaryOperatorKind::Equal -> retain(row, value, value)
+            OmegaBinaryOperatorKind::NotEqual -> nonzero(row, value)
             OmegaBinaryOperatorKind::Less -> strict_ceiling(row, value)
             OmegaBinaryOperatorKind::LessEqual -> ceiling(row, value)
             OmegaBinaryOperatorKind::Greater -> strict_floor(row, value)
             OmegaBinaryOperatorKind::GreaterEqual -> retain(row, value, -1)
+            _ -> unsupported()
+        }
+    }
+    machine nonzero(row: OmegaBinaryExpressionSyntax, value: i32) {
+        transition value == 0 {
+            true -> retain(row, 1, -1)
             _ -> unsupported()
         }
     }

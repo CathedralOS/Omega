@@ -30,8 +30,41 @@ machine OmegaScalarCompiler::emit_transition_body(@mutable self, first: i32, end
         }
     }
     machine nested(index: i32, base: i32) {
-        transition self.emit_dynamic_transition(self.emit_current_state, index - base, index - base + 2) {
-            1 -> statement(index + 3, base)
+        let first_off: i32 = index - base;
+        let row: OmegaTransitionStatementSyntax =
+            self.parser.transition_statements[self.parser.statements[index].item_index];
+        transition true {
+            true -> nested_end(base, first_off,
+                self.next_transition_offset(self.emit_current_state, first_off),
+                row.has_subject, row.subject)
+        }
+    }
+    machine nested_end(base: i32, first_off: i32, cursor: i32, has_subject: i32, subject: i32) {
+        transition base + cursor < end {
+            true -> nested_kind(base, first_off, cursor, has_subject, subject,
+                self.parser.statements[base + cursor])
+            _ -> nested_emit(base, first_off, cursor)
+        }
+    }
+    machine nested_kind(base: i32, first_off: i32, cursor: i32, has_subject: i32, subject: i32,
+        next_stmt: OmegaStatementSyntax) {
+        transition next_stmt.kind {
+            OmegaStatementKind::Transition -> nested_same(base, first_off, cursor, has_subject, subject,
+                self.parser.transition_statements[next_stmt.item_index])
+            _ -> nested_emit(base, first_off, cursor)
+        }
+    }
+    machine nested_same(base: i32, first_off: i32, cursor: i32, has_subject: i32, subject: i32,
+        next_row: OmegaTransitionStatementSyntax) {
+        transition (next_row.has_subject == has_subject) && (next_row.subject == subject) {
+            true -> nested_end(base, first_off,
+                self.next_transition_offset(self.emit_current_state, cursor), has_subject, subject)
+            _ -> nested_emit(base, first_off, cursor)
+        }
+    }
+    machine nested_emit(base: i32, first_off: i32, run_end: i32) {
+        transition self.emit_dynamic_transition(self.emit_current_state, first_off, run_end) {
+            1 -> statement(base + run_end + 1, base)
             _ -> return 0
         }
     }

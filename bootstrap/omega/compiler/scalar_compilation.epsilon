@@ -382,6 +382,8 @@ data OmegaScalarCompiler {
     // 0 = Descending, 1 = IncreasingTo(const), 2 = IncreasingTo(param).
     rank_kinds: [i32; 16384];
     rank_limits: [i32; 16384];
+    rank_scales: [i32; 16384];
+    rank_offsets: [i32; 16384];
     // -1 = omitted, 0 = blocks false, 1 = blocks. A private omitted
     // bound infers. The published envelope is distinct from its call marker.
     block_bounds: [i32; 4096];
@@ -3774,28 +3776,8 @@ machine OmegaScalarCompiler::check_transition_target(
         }
     }
     machine contract(row: OmegaTransitionStatementSyntax, target: i32) {
-        transition row.guard.kind {
-            OmegaTransitionGuardKind::Predicate -> prove(row, target, row.guard.expression, 1)
-            _ -> subject_contract(row, target)
-        }
-    }
-    machine subject_contract(row: OmegaTransitionStatementSyntax, target: i32) {
-        transition row.has_subject {
-            1 -> guard(row, target)
-            _ -> prove(row, target, self.value_guard.condition, self.value_guard.truth)
-        }
-    }
-    machine guard(row: OmegaTransitionStatementSyntax, target: i32) {
-        transition row.guard.kind {
-            OmegaTransitionGuardKind::Boolean -> prove(row, target, row.subject, row.guard.boolean)
-            OmegaTransitionGuardKind::Always -> default_contract(row, target)
-            _ -> prove(row, target, -1, 0)
-        }
-    }
-    machine default_contract(row: OmegaTransitionStatementSyntax, target: i32) {
-        transition (self.value_guard.condition >= 0) && (self.value_guard.condition == row.subject) {
-            true -> prove(row, target, row.subject, self.value_guard.truth)
-            _ -> prove(row, target, -1, 0)
+        transition true {
+            true -> prove(row, target, self.value_guard.condition, self.value_guard.truth)
         }
     }
     machine prove(row: OmegaTransitionStatementSyntax, target: i32, guard: i32, truth: i32) {
@@ -5044,6 +5026,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
         self.rank_slots[index] = -1;
         self.rank_kinds[index] = 0;
         self.rank_limits[index] = -1;
+        self.rank_scales[index] = 1;
+        self.rank_offsets[index] = 0;
         self.result_bound_min[index] = -1;
         self.result_bound_max[index] = -1;
         self.result_bound_flags[index] = 0;
@@ -5179,7 +5163,8 @@ machine OmegaScalarCompiler::compile_closed_units(@mutable self, source: @[u8], 
     machine loaded_entry_bounds(state_index: i32) {
         let row: OmegaMachineStateSyntax = self.parser.machine_states[self.local_state_row(state_index)];
         transition (self.construction.compact_parameters == 1) && (row.lexical_parent >= 0) &&
-            ((row.requirement_count > 0) || (self.rank_kinds[state_index] >= 3)) {
+            ((row.requirement_count > 0) || (self.rank_kinds[state_index] >= 3) ||
+             (self.rank_scales[state_index] > 1) || (self.rank_offsets[state_index] > 0)) {
             true -> bound_parameters(state_index, row.first_parameter, row.parameter_count)
             _ -> checked_entry_bounds(state_index)
         }

@@ -9193,6 +9193,232 @@ public machine main() -> u8 terminates? {
     )
 
 
+def nested_transitions_linear_ranking_and_nonzero_entry_cases():
+    bp_src = (ROOT / "source/subsystems/compiler/foundation/language-core/byte_predicates.omg").read_bytes()
+    bp_driver = b"""
+use byte_predicates.omg as bp;
+
+public machine main() -> u8 reaches none {
+    let hello: [u8; 5] = [104u8, 101u8, 108u8, 108u8, 111u8];
+    let with_nul: [u8; 3] = [97u8, 0u8, 98u8];
+    let empty: [u8; 1] = [0u8];
+    let ok_ascii: bool = |bp|::pred_holds_for(|bp|::PRED_VALID_UTF8, @hello[0..5]) &&
+        |bp|::pred_holds_for(|bp|::PRED_ASCII_ONLY, @hello[0..5]) &&
+        |bp|::pred_holds_for(|bp|::PRED_NO_NUL, @hello[0..5]) &&
+        !|bp|::pred_holds_for(|bp|::PRED_NO_NUL, @with_nul[0..3]) &&
+        |bp|::pred_holds_for(|bp|::PRED_NON_EMPTY, @hello[0..5]) &&
+        !|bp|::pred_holds_for(|bp|::PRED_NON_EMPTY, @empty[0..0]);
+    let utf8_2: [u8; 2] = [0xC3u8, 0xA9u8];
+    let utf8_3: [u8; 3] = [0xE2u8, 0x82u8, 0xACu8];
+    let utf8_4: [u8; 4] = [0xF0u8, 0x9Fu8, 0x98u8, 0x80u8];
+    let bad_overlong: [u8; 2] = [0xC0u8, 0xAFu8];
+    let bad_surr: [u8; 3] = [0xEDu8, 0xA0u8, 0x80u8];
+    let bad_trunc: [u8; 2] = [0xE2u8, 0x82u8];
+    let ok_u: bool = |bp|::pred_is_valid_utf8(@utf8_2[0..2]) &&
+        |bp|::pred_is_valid_utf8(@utf8_3[0..3]) &&
+        |bp|::pred_is_valid_utf8(@utf8_4[0..4]) &&
+        !|bp|::pred_is_valid_utf8(@bad_overlong[0..2]) &&
+        !|bp|::pred_is_valid_utf8(@bad_surr[0..3]) &&
+        !|bp|::pred_is_valid_utf8(@bad_trunc[0..2]);
+    let ok_meta: bool = |bp|::pred_is_concat_preserving(|bp|::PRED_VALID_UTF8) &&
+        |bp|::pred_is_subslice_preserving(|bp|::PRED_NO_NUL) &&
+        |bp|::pred_implies(|bp|::PRED_ASCII_ONLY, |bp|::PRED_VALID_UTF8) &&
+        |bp|::pred_in_mask(|bp|::pred_mask_bit(|bp|::PRED_NO_NUL), |bp|::PRED_NO_NUL);
+    transition ok_ascii && ok_u && ok_meta { true -> 42u8, _ -> 1u8 }
+}
+"""
+    bp_pkt = encode(
+        [("app", 0)],
+        [],
+        [(0, bp_src), (0, bp_driver)],
+        1,
+        b"main",
+        paths=["byte_predicates.omg", "main.omg"],
+    )[0]
+
+    pos_linear_src = b"""
+data Tag [copy] { case A; case B; }
+
+machine nonzero_left(x: u64) -> u64 requires x != 0u64 reaches none { x - 1u64 }
+machine nonzero_right(x: u64) -> u64 requires 0u64 != x reaches none { x - 1u64 }
+
+machine trim_sum(n: u64) -> u64
+    requires n <= 16u64
+    reaches none
+    terminates by n + n + 1
+{
+    transition n == 0u64 { true -> 0u64, _ -> check_top(n) }
+    machine check_top(k: u64) -> u64
+        requires k >= 1u64, k <= 16u64
+        reaches none
+        terminates by k + k
+    {
+        transition k == 3u64 { true -> k, _ -> trim_sum(k - 1u64) }
+    }
+}
+
+machine walk3(n: u64) -> u64
+    requires n <= 16u64
+    reaches none
+    terminates by n + n + n
+{
+    transition n == 0u64 { true -> 10u64, _ -> step(n - 1u64) }
+    machine step(idx: u64) -> u64
+        requires idx < 16u64
+        reaches none
+        terminates by idx + idx + idx + 2
+    {
+        cmp2(idx)
+    }
+    machine cmp2(idx: u64) -> u64
+        requires idx < 16u64
+        reaches none
+        terminates by idx + idx + idx + 1
+    {
+        walk3(idx)
+    }
+}
+
+machine diff_scaled(i: u64, lim: u64) -> u64
+    requires i <= lim, lim <= 16u64
+    reaches none
+    terminates by 2 * (lim - i) + 1
+{
+    transition i == lim { true -> i, _ -> diff_body(i, lim) }
+    machine diff_body(i: u64, lim: u64) -> u64
+        requires i < lim, lim <= 16u64
+        reaches none
+        terminates by 2 * (lim - i)
+    {
+        diff_scaled(i + 1u64, lim)
+    }
+}
+
+machine u8_tight(n: u8) -> u8
+    requires n <= 127u8
+    reaches none
+    terminates by 2 * n + 1
+{
+    transition n == 0u8 { true -> 7u8, _ -> u8_tight(n - 1u8) }
+}
+
+machine nested_dispatch(x: u8, t: Tag) -> u8 reaches none {
+    transition x > 0u8 {
+        true -> {
+            let y: u8 = x - 1u8;
+            transition y {
+                0u8 -> 10u8,
+                1u8 -> {
+                    transition t {
+                        Tag::A -> 20u8,
+                        Tag::B -> 30u8
+                    }
+                },
+                _ -> 40u8
+            }
+        },
+        _ -> 0u8
+    }
+}
+
+public machine main() -> u8 reaches none {
+    let nz1: u64 = nonzero_left(5u64);
+    let nz2: u64 = nonzero_right(4u64);
+    let a: u64 = trim_sum(5u64);
+    let b: u64 = walk3(4u64);
+    let c: u64 = diff_scaled(1u64, 5u64);
+    let d: u8 = u8_tight(10u8);
+    let e: u8 = nested_dispatch(2u8, Tag::B);
+    transition (nz1 == 4u64) && (nz2 == 3u64) && (a == 3u64) && (b == 10u64) && (c == 5u64) && (d == 7u8) && (e == 30u8) {
+        true -> 42u8,
+        _ -> 1u8
+    }
+}
+"""
+    pos_linear_pkt = encode([("app", 0)], [], [(0, pos_linear_src)], 0, b"main", paths=["main.omg"])[0]
+
+    def neg_case(name, code, status, needle):
+        pkt, _, _, rows = encode([("app", 0)], [], [(0, code)], 0, b"main", paths=["main.omg"])
+        return (name, pkt, (status, rows[0][1] + code.index(needle)))
+
+    neg_cases = [
+        neg_case(
+            "nested-pred-transition-missing-default-refused",
+            b"public machine main() -> u8 reaches none {\n    let x: u8 = 5u8;\n    transition x > 0u8 {\n        true -> {\n            transition {\n                x == 1u8 -> 1u8,\n                x == 2u8 -> 2u8\n            }\n        },\n        _ -> 0u8\n    }\n}\n",
+            2,
+            b"-> 1u8",
+        ),
+        neg_case(
+            "nested-bool-transition-nonexhaustive-refused",
+            b"public machine main() -> u8 reaches none {\n    let x: u8 = 5u8;\n    transition x > 0u8 {\n        true -> {\n            transition x == 1u8 {\n                true -> 1u8\n            }\n        },\n        _ -> 0u8\n    }\n}\n",
+            1,
+            b"-> 1u8",
+        ),
+        neg_case(
+            "nested-int-transition-nonexhaustive-refused",
+            b"public machine main() -> u8 reaches none {\n    let x: u8 = 5u8;\n    transition x > 0u8 {\n        true -> {\n            transition x {\n                1u8 -> 1u8,\n                2u8 -> 2u8\n            }\n        },\n        _ -> 0u8\n    }\n}\n",
+            1,
+            b"-> 1u8",
+        ),
+        neg_case(
+            "chained-zero-step-slice-rank-refused",
+            b"machine loop_bad(bytes: @[u8], idx: u64) -> bool\n    requires idx <= bytes.length\n    reaches none\n    terminates by bytes.length - idx\n{\n    transition idx >= bytes.length {\n        true -> true,\n        _ -> {\n            let i1: u64 = idx + 0u64;\n            let i2: u64 = i1 + 0u64;\n            transition i2 <= bytes.length {\n                true -> loop_bad(bytes, i2),\n                _ -> false\n            }\n        }\n    }\n}\npublic machine main() -> u8 reaches none {\n    transition loop_bad(\"a\", 0u64) { true -> 42u8, _ -> 1u8 }\n}\n",
+            2,
+            b"loop_bad(bytes, i2)",
+        ),
+        neg_case(
+            "linear-rank-unbounded-u64-refused",
+            b"machine bad(n: u64) -> u64\n    reaches none\n    terminates by n + n + 1\n{\n    transition n == 0u64 { true -> 0u64, _ -> bad(n - 1u64) }\n}\npublic machine main() -> u8 reaches none {\n    transition bad(1u64) == 0u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "linear-rank-u8-overflow-128-refused",
+            b"machine bad(n: u8) -> u8\n    requires n <= 128u8\n    reaches none\n    terminates by 2 * n + 1\n{\n    transition n == 0u8 { true -> 0u8, _ -> bad(n - 1u8) }\n}\npublic machine main() -> u8 reaches none {\n    transition bad(1u8) == 0u8 { true -> 42u8, _ -> 1u8 }\n}\n",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "linear-rank-diff-unbounded-lim-refused",
+            b"machine bad(i: u64, lim: u64) -> u64\n    requires i <= lim\n    reaches none\n    terminates by 2 * (lim - i) + 1\n{\n    transition i == lim { true -> 0u64, _ -> bad(i + 1u64, lim) }\n}\npublic machine main() -> u8 reaches none {\n    transition bad(0u64, 1u64) == 0u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "linear-rank-const-u8-overflow-refused",
+            b"machine bad(g: u8) -> u8\n    requires g <= 100u8\n    reaches none\n    terminates by 3 * (100 - g) + 2\n{\n    transition g == 100u8 { true -> 0u8, _ -> bad(g + 1u8) }\n}\npublic machine main() -> u8 reaches none {\n    transition bad(100u8) == 0u8 { true -> 42u8, _ -> 1u8 }\n}\n",
+            1,
+            b"machine bad",
+        ),
+        neg_case(
+            "linear-rank-nondecreasing-mutual-refused",
+            b"machine a(n: u64) -> u64\n    requires n <= 16u64\n    reaches none\n    terminates by n + n + 1\n{\n    transition n == 0u64 { true -> 0u64, _ -> b(n) }\n    machine b(k: u64) -> u64\n        requires k <= 16u64\n        reaches none\n        terminates by k + k\n    {\n        a(k)\n    }\n}\npublic machine main() -> u8 reaches none {\n    transition a(1u64) == 0u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+            2,
+            b"a(k)",
+        ),
+        neg_case(
+            "linear-rank-overshoot-offset-refused",
+            b"machine a(n: u64) -> u64\n    requires n <= 16u64\n    reaches none\n    terminates by n + n\n{\n    transition n == 0u64 { true -> 0u64, _ -> b(n - 1u64) }\n    machine b(k: u64) -> u64\n        requires k <= 16u64\n        reaches none\n        terminates by k + k + 3\n    {\n        a(k)\n    }\n}\npublic machine main() -> u8 reaches none {\n    transition a(1u64) == 0u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+            2,
+            b"b(n - 1u64)",
+        ),
+        neg_case(
+            "nonzero-entry-zero-call-refused",
+            b"machine nz(x: u64) -> u64 requires x != 0u64 reaches none { x - 1u64 }\npublic machine main() -> u8 reaches none {\n    transition nz(0u64) == 0u64 { true -> 42u8, _ -> 1u8 }\n}\n",
+            2,
+            b"nz(0u64)",
+        ),
+    ]
+
+    return (
+        [
+            ("unmodified-byte-predicates-live", bp_pkt, 42),
+            ("linear-ranking-nested-transitions-and-nonzero-entry", pos_linear_pkt, 42),
+        ],
+        neg_cases,
+    )
+
+
 if __name__ == "__main__":
     programs, refusals = fixture_cases(ROOT / "tests/fixtures/bootstrap/compiler_cases/transitive_orders")
     programs.insert(0, ("kernel-frame-copy", kernel_frame_copy(), 42))
@@ -9382,5 +9608,8 @@ if __name__ == "__main__":
     ds_pr62_pos, ds_pr62_neg = disjunctive_sum_diff_readd_widened_litset_and_scalar_slice_exit_cases()
     programs.extend(ds_pr62_pos)
     refusals.extend(ds_pr62_neg)
+    nt_pr63_pos, nt_pr63_neg = nested_transitions_linear_ranking_and_nonzero_entry_cases()
+    programs.extend(nt_pr63_pos)
+    refusals.extend(nt_pr63_neg)
     run_cases(__doc__, programs, refusals)
 

@@ -288,7 +288,10 @@ machine OmegaScalarCompiler::check_predicate_arms(@mutable self, source: @[u8], 
         }
     }
     machine target(offset: i32, covered: i32, index: i32, expression: i32) {
-        transition self.check_guarded_transition(source, owner, state, first, index, -1, stable_start) {
+        let effects: i32 = self.call_effects.count;
+        let checked: i32 = self.check_guarded_transition(source, owner, state, first, index, -1, stable_start);
+        self.call_effects.rewind_arm(effects);
+        transition checked {
             1 -> remaining(offset, covered, expression)
             _ -> return -1
         }
