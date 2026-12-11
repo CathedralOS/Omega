@@ -1,0 +1,8 @@
+use assembly_and_rejections_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "stage05_assembly_and_rejections" };
+    _ = builder.tests.group::<|tests|::Stage05AssemblyAndRejectionsTests::run>();
+}

@@ -1,0 +1,241 @@
+// Stage 05 inline-assembly service authority resolution, register-operation
+// catalog validation, and sealed MSR entry-stub classification
+// (mirroring read/bodies/assembly.rs).
+
+public const ASM_OK: u64 = 0u64;
+public const ASM_REJECT: u64 = 1u64;
+public const ASM_FOREIGN: u64 = 2u64;
+public const ASM_UNSERVED: u64 = 3u64;
+public const ASM_NOT_STUB: u64 = 4u64;
+
+public const AUTH_NONE: u64 = 0u64;
+public const AUTH_PORT_IO: u64 = 1u64;
+public const AUTH_MACHINE_OWNER: u64 = 2u64;
+public const AUTH_MACHINE_AND_INTERRUPT: u64 = 3u64;
+public const AUTH_IDT_CONTROL: u64 = 4u64;
+
+public const VOCAB_NONE: u64 = 0u64;
+public const VOCAB_PORT_IO: u64 = 1u64;
+public const VOCAB_MACHINE_CONTROL: u64 = 2u64;
+public const VOCAB_INTERRUPT_CONTROL: u64 = 3u64;
+
+public const SYM_MACHINE_OR_STATE: u64 = 1u64;
+public const SYM_DATA_OR_PROOF: u64 = 2u64;
+public const SYM_OTHER: u64 = 0u64;
+
+public data TraitServiceEntry [copy] {
+    symbol: u64;
+    vocabulary: u64;
+    has_scope: bool;
+    dep_scope: u64;
+    service_reach_id: u64;
+}
+
+public data ServiceResolveResult [copy] {
+    status: u64;
+    has_service: bool;
+    service_reach_id: u64;
+}
+
+machine scan_service_providers(
+    traits: @[TraitServiceEntry],
+    vocab: u64,
+    has_machine_scope: bool,
+    machine_scope: u64,
+    idx: u64,
+    found_count: u64,
+    found_reach: u64
+) -> ServiceResolveResult
+    requires idx <= traits.length
+    terminates?
+{
+    match idx < traits.length {
+        false ->
+            match found_count == 0u64 {
+                true -> ServiceResolveResult {
+                        status: ASM_REJECT,
+                        has_service: false,
+                        service_reach_id: 0u64
+                    },
+                false ->
+                    match found_count > 1u64 {
+                        true -> ServiceResolveResult {
+                                status: ASM_FOREIGN,
+                                has_service: false,
+                                service_reach_id: 0u64
+                            },
+                        false ->
+                            match found_reach == 0u64 {
+                                true -> ServiceResolveResult {
+                                        status: ASM_FOREIGN,
+                                        has_service: false,
+                                        service_reach_id: 0u64
+                                    },
+                                false -> ServiceResolveResult {
+                                        status: ASM_OK,
+                                        has_service: true,
+                                        service_reach_id: found_reach
+                                    }
+                            }
+                    }
+            },
+        true -> {
+            let t: TraitServiceEntry = traits[idx];
+            let scope_ok: bool = !has_machine_scope || (t.has_scope && t.dep_scope == machine_scope);
+            match t.vocabulary == vocab && scope_ok {
+                false -> scan_service_providers(traits, vocab, has_machine_scope, machine_scope, idx + 1u64, found_count, found_reach),
+                true -> {
+                    let next_count: u64 = match found_count < 2u64 {
+                        true -> found_count + 1u64,
+                        false -> 2u64
+                    };
+                    let next_reach: u64 = match found_count == 0u64 {
+                        true -> t.service_reach_id,
+                        false -> found_reach
+                    };
+                    scan_service_providers(traits, vocab, has_machine_scope, machine_scope, idx + 1u64, next_count, next_reach)
+                }
+            }
+        }
+    }
+}
+
+machine ceiling_contains(
+    ceiling: @[u64],
+    target: u64,
+    idx: u64
+) -> bool
+    requires idx <= ceiling.length
+    terminates?
+{
+    match idx < ceiling.length {
+        false -> false,
+        true ->
+            match ceiling[idx] == target {
+                true -> true,
+                false -> ceiling_contains(ceiling, target, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors assembly.rs::resolve_assembly_service + resolve_service_vocabulary.
+public machine resolve_service_authority(
+    authority: u64,
+    traits: @[TraitServiceEntry],
+    has_machine_scope: bool,
+    machine_scope: u64,
+    has_written_ceiling: bool,
+    written_ceiling: @[u64]
+) -> ServiceResolveResult
+    terminates?
+{
+    match authority {
+        0u64 -> ServiceResolveResult { status: ASM_OK, has_service: false, service_reach_id: 0u64 },
+        1u64 -> {
+            let res: ServiceResolveResult = scan_service_providers(traits, VOCAB_PORT_IO, has_machine_scope, machine_scope, 0u64, 0u64, 0u64);
+            match res.status != ASM_OK {
+                true -> res,
+                false ->
+                    match has_written_ceiling && !ceiling_contains(written_ceiling, res.service_reach_id, 0u64) {
+                        true -> ServiceResolveResult {
+                                status: ASM_REJECT,
+                                has_service: false,
+                                service_reach_id: 0u64
+                            },
+                        false -> res
+                    }
+            }
+        },
+        2u64 -> {
+            let res: ServiceResolveResult = scan_service_providers(traits, VOCAB_MACHINE_CONTROL, has_machine_scope, machine_scope, 0u64, 0u64, 0u64);
+            match res.status != ASM_OK {
+                true -> res,
+                false ->
+                    match has_written_ceiling && !ceiling_contains(written_ceiling, res.service_reach_id, 0u64) {
+                        true -> ServiceResolveResult {
+                                status: ASM_REJECT,
+                                has_service: false,
+                                service_reach_id: 0u64
+                            },
+                        false -> res
+                    }
+            }
+        },
+        _ -> ServiceResolveResult {
+                status: ASM_UNSERVED,
+                has_service: false,
+                service_reach_id: 0u64
+            }
+    }
+}
+
+machine widths_match_loop(
+    actual_bits: @[u64],
+    expected_bits: @[u64],
+    idx: u64
+) -> bool
+    requires actual_bits.length == expected_bits.length
+    requires idx <= actual_bits.length
+    terminates?
+{
+    match idx < actual_bits.length {
+        false -> true,
+        true ->
+            match actual_bits[idx] == expected_bits[idx] {
+                false -> false,
+                true -> widths_match_loop(actual_bits, expected_bits, idx + 1u64)
+            }
+    }
+}
+
+// Mirrors assembly.rs::assembly_register_operation validation.
+public machine validate_register_operation(
+    admitted_by_catalog: bool,
+    has_contract: bool,
+    actual_bits: @[u64],
+    expected_bits: @[u64],
+    resolved_has_service: bool,
+    op_requires_service: bool
+) -> u64
+    terminates?
+{
+    match !admitted_by_catalog || !has_contract {
+        true -> ASM_FOREIGN,
+        false ->
+            match actual_bits.length != expected_bits.length {
+                true -> ASM_REJECT,
+                false ->
+                    match !widths_match_loop(actual_bits, expected_bits, 0u64) {
+                        true -> ASM_REJECT,
+                        false ->
+                            match resolved_has_service != op_requires_service {
+                                true -> ASM_FOREIGN,
+                                false -> ASM_OK
+                            }
+                    }
+            }
+    }
+}
+
+// Mirrors assembly.rs::assembly_sealed_msr_entry_write operand classification.
+public machine classify_msr_entry_stub(
+    is_name_node: bool,
+    symbol_valid: bool,
+    symbol_class: u64,
+    has_static_app: bool,
+    has_machine_decl: bool
+) -> u64 {
+    match !is_name_node || !symbol_valid {
+        true -> ASM_NOT_STUB,
+        false ->
+            match symbol_class {
+                1u64 ->
+                    match has_static_app || !has_machine_decl {
+                        true -> ASM_REJECT,
+                        false -> ASM_OK
+                    },
+                2u64 -> ASM_REJECT,
+                _ -> ASM_NOT_STUB
+            }
+    }
+}
