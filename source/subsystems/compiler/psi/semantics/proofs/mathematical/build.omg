@@ -1,6 +1,7 @@
 use mathematical_test.omg as mtest;
 use signature_tables_test.omg as sttest;
 use structural_equality_test.omg as seqtest;
+use inferred_types_test.omg as ittest;
 
 machine build(
     builder: @mutable BuildPlan
@@ -9,4 +10,5 @@ machine build(
     _ = builder.tests.group::<|mtest|::PsiMathematicalKernelTests::run>();
     _ = builder.tests.group::<|sttest|::SignatureTablesTests::run, |sttest|::with_sig_tables_bufs>();
     _ = builder.tests.group::<|seqtest|::StructuralEqualityTests::run, |seqtest|::with_seq_bufs>();
+    _ = builder.tests.group::<|ittest|::InferredTypesTests::run, |ittest|::with_inferred_types_bufs>();
 }

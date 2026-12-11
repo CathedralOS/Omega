@@ -1,0 +1,120 @@
+// Unit & parity tests for `inferred_types.omg`.
+
+use inferred_types.omg as it;
+
+public data InferredTypesTestBufs {
+    cache: |it|::InferredTypes;
+    bindings: [|it|::GenHandle; 16];
+}
+
+public trait InferredTypesTests {
+    machine run(
+        bufs: @mutable InferredTypesTestBufs
+    )
+        crashes? Trap
+        terminates?;
+}
+
+public data InferredTypesTestFn = machine(bufs: @mutable InferredTypesTestBufs) crashes? Trap terminates?;
+
+public machine with_inferred_types_bufs<const Test: InferredTypesTestFn>()
+    crashes? Trap
+    terminates?
+{
+    mutable bufs: InferredTypesTestBufs;
+    Test(@mutable bufs);
+}
+
+machine assert_check(
+    cond: bool
+)
+    ensures cond
+    crashes? Trap
+{
+    match cond {
+        true -> {
+        },
+        _ -> {
+            crash Trap;
+        }
+    }
+}
+
+// Mirrors `only_binders_introduced_during_inference_receive_scope_keys` 1:1.
+public machine test_initial_bindings_and_scope_trie_sharing(
+    bufs: @mutable InferredTypesTestBufs
+)
+    satisfies InferredTypesTests::run
+    crashes? Trap
+    terminates?
+{
+    let two: |it|::GenHandle = |it|::GenHandle { index: 1u32, generation: 1u32 };
+    let empty: |it|::GenHandle = |it|::GenHandle { index: 2u32, generation: 1u32 };
+    bufs.bindings[0u64] = two;
+    bufs.bindings[1u64] = two;
+    bufs.bindings[2u64] = two;
+
+    // 3 initial bindings receive scope 0 with 0 scope edges allocated.
+    |it|::it_init(@mutable bufs.cache, 3u64, 0u32);
+    let base: |it|::ScopeResult = |it|::it_scope(@mutable bufs.cache, @bufs.bindings[..], 3u64);
+    assert_check(base.status == |it|::IT_OK && base.scope == 0u32);
+    assert_check(bufs.cache.scope_edge_count == 0u64);
+
+    // Extending with `two` vs `empty` yields distinct scopes; revisiting `two` reuses `first`.
+    bufs.bindings[3u64] = two;
+    let first: |it|::ScopeResult = |it|::it_scope(@mutable bufs.cache, @bufs.bindings[..], 4u64);
+    bufs.bindings[3u64] = empty;
+    let second: |it|::ScopeResult = |it|::it_scope(@mutable bufs.cache, @bufs.bindings[..], 4u64);
+    assert_check(first.status == |it|::IT_OK && second.status == |it|::IT_OK);
+    assert_check(first.scope != second.scope);
+
+    bufs.bindings[3u64] = two;
+    let first_again: |it|::ScopeResult = |it|::it_scope(@mutable bufs.cache, @bufs.bindings[..], 4u64);
+    assert_check(first_again.status == |it|::IT_OK && first_again.scope == first.scope);
+
+    let back_to_base: |it|::ScopeResult = |it|::it_scope(@mutable bufs.cache, @bufs.bindings[..], 3u64);
+    assert_check(back_to_base.status == |it|::IT_OK && back_to_base.scope == base.scope);
+    assert_check(bufs.cache.scope_edge_count == 2u64);
+}
+
+// Tests prefix vs dense scope_zero, generation mismatch rejection, scoped isolation, and clear_scoped.
+public machine test_prefix_dense_generation_and_clear_scoped(
+    bufs: @mutable InferredTypesTestBufs
+)
+    satisfies InferredTypesTests::run
+    crashes? Trap
+    terminates?
+{
+    let base_term: |it|::GenHandle = |it|::GenHandle { index: 5u32, generation: 1u32 };
+    let local_term_g1: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 1u32 };
+    let local_term_stale: |it|::GenHandle = |it|::GenHandle { index: 12u32, generation: 2u32 };
+    let ty_a: |it|::GenHandle = |it|::GenHandle { index: 20u32, generation: 1u32 };
+    let ty_b: |it|::GenHandle = |it|::GenHandle { index: 21u32, generation: 1u32 };
+
+    // base_len = 10: index 5 goes to prefix_scope_zero, index 12 goes to dense scope_zero[2].
+    |it|::it_init(@mutable bufs.cache, 0u64, 10u32);
+    assert_check(|it|::it_insert(@mutable bufs.cache, 0u32, base_term, ty_a) == |it|::IT_OK);
+    assert_check(|it|::it_insert(@mutable bufs.cache, 0u32, local_term_g1, ty_b) == |it|::IT_OK);
+
+    let hit_base: |it|::TypeLookup = |it|::it_get(@bufs.cache, 0u32, base_term);
+    let hit_local: |it|::TypeLookup = |it|::it_get(@bufs.cache, 0u32, local_term_g1);
+    let miss_stale: |it|::TypeLookup = |it|::it_get(@bufs.cache, 0u32, local_term_stale);
+    assert_check(hit_base.found && |it|::handle_eq(hit_base.ty, ty_a));
+    assert_check(hit_local.found && |it|::handle_eq(hit_local.ty, ty_b));
+    // Negative twin: stale generation at the same dense slot must not hit!
+    assert_check(!miss_stale.found);
+
+    // Scoped entry is isolated from scope 0 and cleared by `it_clear_scoped`, while scope 0 survives.
+    bufs.bindings[0u64] = ty_a;
+    let sc1: |it|::ScopeResult = |it|::it_scope(@mutable bufs.cache, @bufs.bindings[..], 1u64);
+    assert_check(sc1.status == |it|::IT_OK && sc1.scope == 1u32);
+    assert_check(|it|::it_insert(@mutable bufs.cache, sc1.scope, base_term, ty_b) == |it|::IT_OK);
+    let hit_sc1: |it|::TypeLookup = |it|::it_get(@bufs.cache, sc1.scope, base_term);
+    assert_check(hit_sc1.found && |it|::handle_eq(hit_sc1.ty, ty_b));
+
+    |it|::it_clear_scoped(@mutable bufs.cache);
+    assert_check(bufs.cache.scope_edge_count == 0u64 && bufs.cache.scoped_type_count == 0u64);
+    assert_check(!|it|::it_get(@bufs.cache, sc1.scope, base_term).found);
+    assert_check(|it|::it_get(@bufs.cache, 0u32, base_term).found);
+    assert_check(|it|::it_get(@bufs.cache, 0u32, local_term_g1).found);
+}
