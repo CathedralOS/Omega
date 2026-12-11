@@ -425,33 +425,37 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         match self.stream {
             TokenSource::Compact(compact) => {
                 let kinds = compact.kinds;
-                let mut first = consumed_start;
-                while first < consumed_end && is_trivia_code(kinds[first as usize]) {
-                    first += 1;
+                let mut first_token_index = consumed_start;
+                while first_token_index < consumed_end
+                    && is_trivia_code(kinds[first_token_index as usize])
+                {
+                    first_token_index += 1;
                 }
                 assert!(
-                    first < consumed_end,
+                    first_token_index < consumed_end,
                     "a consumed source span requires one semantic token"
                 );
-                let mut last = consumed_end - 1;
-                while last > first && is_trivia_code(kinds[last as usize]) {
-                    last -= 1;
+                let mut last_token_index = consumed_end - 1;
+                while last_token_index > first_token_index
+                    && is_trivia_code(kinds[last_token_index as usize])
+                {
+                    last_token_index -= 1;
                 }
-                let span_start = compact.starts[first as usize] as usize;
-                let span_end = compact.starts[last as usize + 1] as usize;
+                let span_start = compact.starts[first_token_index as usize] as usize;
+                let span_end = compact.starts[last_token_index as usize + 1] as usize;
                 SourceSpan::new(self.source_id, Span::new(span_start, span_end))
             }
             TokenSource::Legacy(stream) => {
                 let consumed = &stream.as_slice()[consumed_start as usize..consumed_end as usize];
-                let first = match consumed.first() {
+                let first_token = match consumed.first() {
                     Some(token) if !token.is_trivia() => token,
                     _ => consumed
                         .iter()
                         .find(|token| !token.is_trivia())
                         .expect("a consumed source span requires one semantic token"),
                 };
-                let last = if consumed.len() == 1 {
-                    first
+                let last_token = if consumed.len() == 1 {
+                    first_token
                 } else {
                     consumed
                         .iter()
@@ -459,7 +463,10 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
                         .find(|token| !token.is_trivia())
                         .expect("a consumed source span requires one semantic token")
                 };
-                SourceSpan::new(self.source_id, Span::new(first.span.start, last.span.end))
+                SourceSpan::new(
+                    self.source_id,
+                    Span::new(first_token.span.start, last_token.span.end),
+                )
             }
         }
     }
