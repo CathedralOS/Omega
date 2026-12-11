@@ -7824,6 +7824,13 @@ machine lower_content_identity(
             },
         _ -> 0
     };
+    match predicate_value > 0 {
+        true -> {
+            ir.has_content_identity = 1;
+        },
+        _ -> {
+        }
+    };
     ir.erased_mode = saved_erasure;
     transition predicate_value > 0 && right_term.next_token < 4095 {
         true -> |lcor|::ExprResult {

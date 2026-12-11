@@ -138,9 +138,41 @@ public machine check_admit_domain_inst(
                 |cint|::reject(cs, |cst|::CHK_FLOAT_NOT_FINITE, idx, ins.src_tok),
             (src_mask & add_m) != 0 -> |cint|::reject(cs, |cst|::CHK_DOMAIN_MISMATCH, idx, ins.src_tok),
             |arena|::has_policy_conflict(src_mask | add_m) -> |cint|::reject(cs, |cst|::CHK_DOMAIN_CONFLICT, idx, ins.src_tok),
-            !|cown|::check_issuance_policy(prog, ir.decl_id, add_m) && !|cown|::val_issued_by_authorized_call(prog, ir, cs, a0, add_m) ->
+            !|cown|::check_issuance_policy(prog, ir.decl_id, add_m) && !|cown|::val_issued_by_authorized_call(prog, ir, cs, a0, add_m) && !content_conservation_admits(prog, ir, add_m) ->
                 |cint|::reject(cs, |cst|::CHK_ACCESS_POLICY_DENIED, idx, ins.src_tok),
             _ -> copy_facts(dst, a0, add_m, cs)
+        }
+    }
+    machine content_conservation_admits(
+        prog: @|pops|::ProgramArena,
+        ir: @|psi|::TerminalMachine,
+        add_mask: u64
+    ) -> bool
+        terminates?
+    {
+        transition ir.has_content_identity != 0 && add_mask != 0 {
+            true -> scan_param(prog, ir, add_mask, 1),
+            _ -> false
+        }
+        machine scan_param(
+            prog: @|pops|::ProgramArena,
+            ir: @|psi|::TerminalMachine,
+            add_mask: u64,
+            place_index: u64
+        ) -> bool
+            terminates?
+        {
+            transition place_index <= ir.place_count && place_index < |psi|::MAX_PLACES {
+                true -> {
+                    let place: |psi|::Place = ir.places[place_index];
+                    let carries_domain: bool = place.kind == |psi|::PLACE_PARAM && (|psi|::type_domain_mask(prog, place.type_id) & add_mask) == add_mask;
+                    transition carries_domain {
+                        true -> true,
+                        _ -> scan_param(prog, ir, add_mask, place_index + 1)
+                    }
+                },
+                _ -> false
+            }
         }
     }
     machine copy_facts(

@@ -668,8 +668,9 @@ machine count_data_leaves_rec(
                     _ -> |psi|::TY_NONE
                 }
         };
-        let sub_did: u64 = match |psi|::is_data_type(fty) {
-            true -> |psi|::data_decl_id(fty),
+        let base_fty: u16 = |psi|::strip_domains(prog, fty);
+        let sub_did: u64 = match |psi|::is_data_type(base_fty) {
+            true -> |psi|::data_decl_id(base_fty),
             _ -> 0
         };
         transition sp < 32 && sub_did > 0 && sub_did <= prog.decl_count && sub_did < |arena|::MAX_DECLS && prog.decls[sub_did].kind == |arena|::DECL_DATA
@@ -1243,11 +1244,14 @@ public machine find_data_field(
         requires fm < |arena|::MAX_MEMBERS, mc < |arena|::MAX_MEMBERS, k < |arena|::MAX_MEMBERS, slot < |arena|::MAX_MEMBERS, leaf_acc < 512
         terminates?
     {
-        let fast_one: bool = mc > 16 || ((is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |psi|::TY_NONE && !|psi|::is_data_type(m.type_id));
+        let fast_one: bool = mc > 16 || ((is_mono || (m.type_len == 0 && m.type_start == 0)) && m.type_id != |psi|::TY_NONE && !|psi|::is_data_type(|psi|::strip_domains(
+            prog,
+            m.type_id
+        )));
         let sub_leaves: u64 = match fast_one {
             true -> 1,
             _ -> {
-                let fty: u16 = resolve_member_fty(src, prog, owner_fid, is_mono, slot, m);
+                let fty: u16 = |psi|::strip_domains(prog, resolve_member_fty(src, prog, owner_fid, is_mono, slot, m));
                 let raw_sub: u64 = match |psi|::is_data_type(fty) {
                     true -> count_data_leaves(src, prog, |psi|::data_decl_id(fty)),
                     _ -> 1

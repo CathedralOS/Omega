@@ -2910,6 +2910,7 @@ public data TerminalMachine {
     has_act_claim: u8;
     has_run_op: u8;
     has_device_op: u8;
+    has_content_identity: u8;
     has_content_op: u8;
     has_bounded_growth: u8;
     // M18 single-byte fast-path flag (adds no arrays to TerminalMachine):
@@ -3225,6 +3226,7 @@ public machine reset_terminal_machine(
     body.has_act_claim = 0;
     body.has_run_op = 0;
     body.has_device_op = 0;
+    body.has_content_identity = 0;
     body.has_content_op = 0;
     body.has_bounded_growth = 0;
     body.has_m18_ops = 0;
