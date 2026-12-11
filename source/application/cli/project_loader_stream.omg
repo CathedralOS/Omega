@@ -3490,8 +3490,11 @@ public machine stream_project_passes(
     {
         let src_len: u64 = |pl_pool|::META_CAP + win_len;
         let fin_ok: bool = finish_and_validate_stream_batch(pool, fidx, pkg_id, @pool.buf[0..src_len], fid, ts, prog, sidx, true, true);
-        transition fin_ok {
-            true -> {
+        transition {
+            !fin_ok -> fail_p2(stats, fidx, |pl_pool|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos),
+            !|s2p_drv|::check_boundary_retained_custody(@pool.buf[0..src_len], prog, cs) ->
+                fail_p2(stats, fidx, |pl_pool|::STREAM_FAIL_CHECK, cs.err_kind, cs.err_pos),
+            _ -> {
                 let orig_decls: u64 = prepare_stream_batch_stubs(pool, src_len, prog, sidx, ts, pkg_id, fhash);
                 blocks? do_batch_machines(
                     pool,
@@ -3516,8 +3519,7 @@ public machine stream_project_passes(
                     fix_pos,
                     fix_target
                 )
-            },
-            _ -> fail_p2(stats, fidx, |pl_pool|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
+            }
         }
     }
 

@@ -669,7 +669,7 @@ machine neg_term_512(
     mutable ir: |psi|::TerminalMachine;
     mutable cs: |cst|::CheckState;
     let p0: u64 = fill_c520(@mutable src, 0, 0, 520);
-    let tail: [u8; 68] = "machine nt() -> u64 terminates? { 1 } machine main() -> u64 { nt() }";
+    let tail: [u8; 75] = "public machine nt() -> u64 terminates? { 1 } machine main() -> u64 { nt() }";
     let slen: u64 = match p0 <= 11000 {
         true -> copy_tail_12k(@mutable src, p0, @tail[..], 0),
         _ -> 0

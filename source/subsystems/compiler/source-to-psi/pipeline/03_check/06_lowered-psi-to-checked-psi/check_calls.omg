@@ -2539,7 +2539,8 @@ public machine check_call_inst(
                 },
             _ -> base_mask
         };
-        let eff_mask: u16 = match eff_mask0 == 0 && is_br_data {
+        let has_decl_lt: bool = prog.decls[cid].lifetime_count > 0 || prog.decls[orig_cid].lifetime_count > 0;
+        let eff_mask: u16 = match eff_mask0 == 0 && is_br_data && !has_decl_lt {
             true -> collect_loaned_arg_bits(ir, first_a, argc, 0, 0, cs),
             _ -> eff_mask0
         };

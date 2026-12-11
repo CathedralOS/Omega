@@ -1,5 +1,6 @@
 // CLI live runner streaming build/check/run orchestration.
 use {compiler_source_to_psi}/pipeline/03_check/06_lowered-psi-to-checked-psi/check.omg as chk;
+use {compiler_source_to_psi}/driver/driver.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 use {omega_source}/lexer.omg as lex;
 use {compiler_foundation}/program.omg as arena;
@@ -1942,8 +1943,11 @@ machine run_batch_p234(
 {
     let src_len: u64 = 32768 + win_len;
     let fin_ok: bool = |loader|::finish_and_validate_stream_batch(pool, fidx, pkg_id, @pool.buf[0..src_len], fid, ts, prog, sidx, true, true);
-    transition fin_ok {
-        true -> {
+    transition {
+        !fin_ok -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos),
+        !|driver|::check_boundary_retained_custody(@pool.buf[0..src_len], prog, cs) ->
+            |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_CHECK, cs.err_kind, cs.err_pos),
+        _ -> {
             let orig_decls: u64 = |loader|::prepare_stream_batch_stubs(pool, src_len, prog, sidx, ts, pkg_id, fhash);
             blocks? do_batch_machines(
                 pool,
@@ -1974,8 +1978,7 @@ machine run_batch_p234(
                 fp,
                 ft
             )
-        },
-        _ -> |lr_hlp|::fail_p2(stats, fidx, |loader|::STREAM_FAIL_INDEX, prog.err_kind, prog.err_pos)
+        }
     }
 }
 machine refill_p2(

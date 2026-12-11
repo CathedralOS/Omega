@@ -3395,8 +3395,10 @@ public machine resolve_machine_lifetimes(
         _ -> d.lifetime_count
     };
     let ret_is_ref: bool = d.ret_type_len > 0 && d.ret_type_start < src.length && src[d.ret_type_start] == 64;
-    let ret_lt_id: u8 = match ret_is_ref {
-        true -> |icor|::match_span_lifetime_id(src, prog, eff_flt, eff_ltc, d.ret_type_start, d.ret_type_len),
+    let ret_lt_id: u8 = match {
+        ret_is_ref -> |icor|::match_span_lifetime_id(src, prog, eff_flt, eff_ltc, d.ret_type_start, d.ret_type_len),
+        eff_ltc > 0 && d.ret_type_len > 0 && d.ret_type_start < src.length && d.ret_type_len <= src.length - d.ret_type_start ->
+            match_agg_ret_lifetime_id(src, prog, eff_flt, eff_ltc, d.ret_type_start, d.ret_type_start + d.ret_type_len),
         _ -> 0
     };
     transition d.first_param <= |arena|::MAX_PARAMS && d.param_count <= 255 && d.first_param + d.param_count <= |arena|::MAX_PARAMS {
@@ -3471,8 +3473,10 @@ public machine resolve_machine_lifetimes(
     {
         let p: |ptab|::Param = prog.params[p_slot];
         let is_ref: bool = p.type_len > 0 && p.type_start < src.length && src[p.type_start] == 64;
-        let plt: u8 = match is_ref {
-            true -> |icor|::match_span_lifetime_id(src, prog, flt, ltc, p.type_start, p.type_len),
+        let plt: u8 = match {
+            is_ref -> |icor|::match_span_lifetime_id(src, prog, flt, ltc, p.type_start, p.type_len),
+            ltc > 0 && p.type_len > 0 && p.type_start < src.length && p.type_len <= src.length - p.type_start ->
+                match_agg_ret_lifetime_id(src, prog, flt, ltc, p.type_start, p.type_start + p.type_len),
             _ -> 0
         };
         prog.params[p_slot].lifetime_id = plt;
@@ -3515,6 +3519,7 @@ public machine resolve_machine_lifetimes(
             _ -> 0
         };
         transition {
+            !ret_is_ref && ret_lt_id > 0 && match_p > 0 -> set_orig(prog, did, match_p, match_mask),
             !ret_is_ref -> true,
             ret_lt_id > 0 && match_p > 0 -> set_orig(prog, did, match_p, match_mask),
             ret_lt_id > 0 -> set_orig(prog, did, 255, 0),
@@ -3535,6 +3540,96 @@ public machine resolve_machine_lifetimes(
         prog.decls[did].ret_lifetime_origin = orig;
         prog.ret_lifetime_mask[did] = mask;
         true
+    }
+    machine match_agg_ret_lifetime_id(
+        src: @[u8],
+        prog: @|pops|::ProgramArena,
+        first_lifetime: u64,
+        lifetime_count: u64,
+        span_start: u64,
+        span_end: u64
+    ) -> u8
+        requires span_start <= span_end, span_end <= src.length
+        terminates?
+    {
+        let open_pos: u64 = find_angle(src, span_start, span_end);
+        let tick_pos: u64 = match open_pos < span_end {
+            true -> find_tick(src, open_pos + 1, span_end),
+            _ -> span_end
+        };
+        let ident_end: u64 = match tick_pos < span_end {
+            true -> scan_ident(src, tick_pos + 1, span_end),
+            _ -> tick_pos
+        };
+        transition tick_pos < span_end && ident_end > tick_pos + 1 && first_lifetime < 128 && lifetime_count <= 8 {
+            true -> find_lt_slot(src, prog, first_lifetime, lifetime_count, tick_pos, ident_end - tick_pos, 0),
+            _ -> 0
+        }
+        machine find_angle(
+            src: @[u8],
+            cursor: u64,
+            limit: u64
+        ) -> u64
+            requires limit <= src.length
+            terminates?
+        {
+            transition {
+                cursor >= limit -> limit,
+                src[cursor] == 60 -> cursor,
+                _ -> find_angle(src, cursor + 1, limit)
+            }
+        }
+        machine find_tick(
+            src: @[u8],
+            cursor: u64,
+            limit: u64
+        ) -> u64
+            requires limit <= src.length
+            terminates?
+        {
+            transition {
+                cursor >= limit -> limit,
+                src[cursor] == 39 -> cursor,
+                _ -> find_tick(src, cursor + 1, limit)
+            }
+        }
+        machine scan_ident(
+            src: @[u8],
+            cursor: u64,
+            limit: u64
+        ) -> u64
+            requires limit <= src.length
+            terminates?
+        {
+            transition cursor < limit && ((src[cursor] >= 97 && src[cursor] <= 122) || (src[cursor] >= 65 && src[cursor] <= 90) || (src[cursor] >= 48
+                    && src[cursor] <= 57) || src[cursor] == 95) {
+                true -> scan_ident(src, cursor + 1, limit),
+                _ -> cursor
+            }
+        }
+        machine find_lt_slot(
+            src: @[u8],
+            prog: @|pops|::ProgramArena,
+            first_lifetime: u64,
+            lifetime_count: u64,
+            name_start: u64,
+            name_len: u64,
+            offset: u64
+        ) -> u8
+            requires first_lifetime < 128, lifetime_count <= 8
+            terminates?
+        {
+            transition offset < lifetime_count && first_lifetime + offset < 128 {
+                true -> {
+                    let binder: |ptab|::LifetimeParam = prog.lifetimes[first_lifetime + offset];
+                    transition binder.name_len == name_len && |icor|::spans_eq(src, binder.name_start, binder.name_len, name_start, name_len) {
+                        true -> ((offset + 1) as u8),
+                        _ -> find_lt_slot(src, prog, first_lifetime, lifetime_count, name_start, name_len, offset + 1)
+                    }
+                },
+                _ -> 0
+            }
+        }
     }
 }
 
