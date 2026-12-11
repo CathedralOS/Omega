@@ -118,26 +118,23 @@ machine decode_hex_pairs_loop(
     hex: @[u8; 64],
     out: @mutable [u8; 32],
     pair_idx: u64,
-    rem: u64
+    pair_count: u64
 ) -> bool
-    terminates by rem
+    requires pair_count <= 32u64
+    requires pair_idx <= pair_count
+    terminates by pair_count - pair_idx
 {
-    transition (rem == 0u64) {
+    transition (pair_idx >= pair_count) {
         true -> true,
         false -> {
-            transition (pair_idx < 32u64) {
+            let hi_pos: u64 = pair_idx * 2u64;
+            let lo_pos: u64 = hi_pos + 1u64;
+            let hi: u8 = hex_val(hex[hi_pos]);
+            let lo: u8 = hex_val(hex[lo_pos]);
+            transition (hi < 16u8 && lo < 16u8) {
                 true -> {
-                    let hi_pos: u64 = pair_idx * 2u64;
-                    let lo_pos: u64 = hi_pos + 1u64;
-                    let hi: u8 = hex_val(hex[hi_pos]);
-                    let lo: u8 = hex_val(hex[lo_pos]);
-                    transition (hi < 16u8 && lo < 16u8) {
-                        true -> {
-                            out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
-                            decode_hex_pairs_loop(hex, out, pair_idx + 1u64, rem - 1u64)
-                        },
-                        false -> false
-                    }
+                    out[pair_idx] = ((hi & 15u8) * 16u8) | (lo & 15u8);
+                    decode_hex_pairs_loop(hex, out, pair_idx + 1u64, pair_count)
                 },
                 false -> false
             }
@@ -314,19 +311,21 @@ machine mix_byte_safe(
 machine hash_tree_hex_loop(
     bytes: @[u8; 32],
     idx: u64,
-    acc: u64,
-    rem: u64
+    len: u64,
+    acc: u64
 ) -> u64
-    terminates by rem
+    requires len <= 32u64
+    requires idx <= len
+    terminates by len - idx
 {
-    transition (rem > 0u64 && idx < 32u64) {
+    transition (idx < len) {
         true -> {
             let b: u8 = bytes[idx];
             let h0: u8 = lower_hex_digit(b >> 4u8);
             let h1: u8 = lower_hex_digit(b);
             let acc1: u64 = mix_byte_safe(acc, h0);
             let acc2: u64 = mix_byte_safe(acc1, h1);
-            hash_tree_hex_loop(bytes, idx + 1u64, acc2, rem - 1u64)
+            hash_tree_hex_loop(bytes, idx + 1u64, len, acc2)
         },
         false -> acc
     }
@@ -356,7 +355,7 @@ public machine derive_git_tree_content_digest(
     let alg_tag: u8 = alg_tag_byte(tree.algorithm);
     let seed: u64 = mix_byte_safe(2166136261u64, alg_tag);
     transition (tree.byte_len <= 32u64) {
-        true -> hash_tree_hex_loop(@tree.bytes, 0u64, seed, tree.byte_len),
+        true -> hash_tree_hex_loop(@tree.bytes, 0u64, tree.byte_len, seed),
         false -> seed
     }
 }
