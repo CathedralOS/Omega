@@ -10,12 +10,13 @@ use crate::storage::provider_storage::{
 use crate::storage::structural_storage::{StorageKey, cells};
 use arena::{Handle, HandleSet};
 use build_model::contracts::{EvaluationAccountingError, EvaluationResource};
+use std::collections::HashSet;
 use std::marker::PhantomData;
 
 pub(crate) struct ResultCustody<'storage> {
     cells: u64,
     payload_bytes: u64,
-    byte_backing_identities: Vec<usize>,
+    byte_backing_identities: HashSet<usize>,
     allocations: HandleSet<ProviderStorageSlot>,
     residents: HandleSet<ResidentStorageSlot>,
     _storage_lifetime: PhantomData<&'storage ByteSequenceView>,
@@ -32,7 +33,7 @@ impl<'storage> ResultCustody<'storage> {
         Self {
             cells: 1,
             payload_bytes: 0,
-            byte_backing_identities: Vec::new(),
+            byte_backing_identities: HashSet::new(),
             allocations: HandleSet::new(),
             residents: HandleSet::new(),
             _storage_lifetime: PhantomData,
@@ -73,18 +74,13 @@ impl<'storage> ResultCustody<'storage> {
         view: &'storage ByteSequenceView,
     ) -> Result<(), TerminalInterpretError> {
         let backing_identity = view.backing_identity();
-        if let Err(insert_index) = self
-            .byte_backing_identities
-            .binary_search(&backing_identity)
-        {
+        if self.byte_backing_identities.insert(backing_identity) {
             self.payload_bytes = self
                 .payload_bytes
                 .checked_add(
                     u64::try_from(view.retained_payload_bytes()).map_err(|_| count_overflow())?,
                 )
                 .ok_or_else(count_overflow)?;
-            self.byte_backing_identities
-                .insert(insert_index, backing_identity);
         }
         Ok(())
     }

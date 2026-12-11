@@ -104,7 +104,9 @@ impl TerminalExecution<'_> {
             for &(result, scalar_type) in request.results {
                 expected_by_value.push((result, scalar_type, false));
             }
-            expected_by_value.sort_unstable_by_key(|(value, _, _)| *value);
+            if !expected_by_value.is_sorted_by_key(|(value, _, _)| *value) {
+                expected_by_value.sort_unstable_by_key(|(value, _, _)| *value);
+            }
             if expected_by_value
                 .windows(2)
                 .any(|pair| pair[0].0 == pair[1].0)
@@ -131,15 +133,12 @@ impl TerminalExecution<'_> {
                     }
                 }
             }
-            for &(result, scalar_type) in request.results {
-                let entry_index = expected_by_value
-                    .binary_search_by_key(&result, |(value, _, _)| *value)
-                    .expect("requested result present in sorted index");
-                if !expected_by_value[entry_index].2 {
-                    return Err(failure(
-                        "entry result observation lacks its exact operation and carrier",
-                    ));
-                }
+            if remaining != 0 {
+                return Err(failure(
+                    "entry result observation lacks its exact operation and carrier",
+                ));
+            }
+            for &(result, scalar_type, _) in &expected_by_value {
                 rows.insert_vacant(result, (scalar_type, None))?;
             }
         }
