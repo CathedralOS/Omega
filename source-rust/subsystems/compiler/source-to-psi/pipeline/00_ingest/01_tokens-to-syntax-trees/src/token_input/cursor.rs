@@ -92,10 +92,10 @@ impl<'tokens, 'source> TokenSource<'tokens, 'source> {
     fn span_at(self, index: u32) -> Span {
         match self {
             Self::Compact(compact) => {
-                let idx = index as usize;
+                let token_index = index as usize;
                 Span::new(
-                    compact.starts[idx] as usize,
-                    compact.starts[idx + 1] as usize,
+                    compact.starts[token_index] as usize,
+                    compact.starts[token_index + 1] as usize,
                 )
             }
             Self::Legacy(stream) => stream.as_slice()[index as usize].span,
@@ -1244,29 +1244,29 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
             && self.stream.spelling_at(self.start) == name
             && self
                 .peek_semantic_index(1)
-                .is_some_and(|idx| match self.stream {
+                .is_some_and(|token_index| match self.stream {
                     TokenSource::Compact(compact) => {
-                        compact.kinds[idx as usize] == KIND_STRING_LITERAL
+                        compact.kinds[token_index as usize] == KIND_STRING_LITERAL
                     }
                     TokenSource::Legacy(stream) => {
-                        stream.as_slice()[idx as usize].is_string_literal()
+                        stream.as_slice()[token_index as usize].is_string_literal()
                     }
                 })
     }
 
     pub(crate) fn at_identifier_then_contextual(&self, name: &str) -> bool {
         self.at_identifier()
-            && self.peek_semantic_index(1).is_some_and(|idx| {
+            && self.peek_semantic_index(1).is_some_and(|token_index| {
                 let is_word = match self.stream {
                     TokenSource::Compact(compact) => {
-                        is_identifier_or_keyword_code(compact.kinds[idx as usize])
+                        is_identifier_or_keyword_code(compact.kinds[token_index as usize])
                     }
                     TokenSource::Legacy(stream) => matches!(
-                        stream.as_slice()[idx as usize].kind,
+                        stream.as_slice()[token_index as usize].kind,
                         TokenKind::Identifier | TokenKind::Keyword(_)
                     ),
                 };
-                is_word && self.stream.spelling_at(idx) == name
+                is_word && self.stream.spelling_at(token_index) == name
             })
     }
 
@@ -1311,12 +1311,12 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         self.at_contextual(name)
             && self
                 .peek_semantic_index(1)
-                .is_some_and(|idx| match self.stream {
+                .is_some_and(|token_index| match self.stream {
                     TokenSource::Compact(compact) => {
-                        is_identifier_for_parser_code(compact.kinds[idx as usize])
+                        is_identifier_for_parser_code(compact.kinds[token_index as usize])
                     }
                     TokenSource::Legacy(stream) => {
-                        is_identifier_token_kind(stream.as_slice()[idx as usize].kind)
+                        is_identifier_token_kind(stream.as_slice()[token_index as usize].kind)
                     }
                 })
     }
@@ -1353,23 +1353,25 @@ impl<'tokens, 'source> Input<'tokens, 'source> {
         self.at_contextual("stack")
             && self
                 .peek_semantic_index(1)
-                .is_some_and(|idx| match self.stream {
-                    TokenSource::Compact(compact) => is_integer_code(compact.kinds[idx as usize]),
-                    TokenSource::Legacy(stream) => stream.as_slice()[idx as usize]
+                .is_some_and(|token_index| match self.stream {
+                    TokenSource::Compact(compact) => {
+                        is_integer_code(compact.kinds[token_index as usize])
+                    }
+                    TokenSource::Legacy(stream) => stream.as_slice()[token_index as usize]
                         .integer_literal_kind()
                         .is_some(),
                 })
-            && self.peek_semantic_index(2).is_some_and(|idx| {
+            && self.peek_semantic_index(2).is_some_and(|token_index| {
                 let is_word = match self.stream {
                     TokenSource::Compact(compact) => {
-                        is_identifier_or_keyword_code(compact.kinds[idx as usize])
+                        is_identifier_or_keyword_code(compact.kinds[token_index as usize])
                     }
                     TokenSource::Legacy(stream) => matches!(
-                        stream.as_slice()[idx as usize].kind,
+                        stream.as_slice()[token_index as usize].kind,
                         TokenKind::Identifier | TokenKind::Keyword(_)
                     ),
                 };
-                is_word && self.stream.spelling_at(idx) == "bytes"
+                is_word && self.stream.spelling_at(token_index) == "bytes"
             })
     }
 
