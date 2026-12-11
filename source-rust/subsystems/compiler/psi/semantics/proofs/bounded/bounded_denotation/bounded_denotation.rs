@@ -1245,12 +1245,12 @@ mod tier_tests {
         assert!(set.contains(0));
         assert!(set.insert(u64::MAX));
         assert!(!set.insert(u64::MAX));
-        for i in 1u64..80u64 {
-            let packed = i | ((i * 7) << 32);
-            assert!(!set.contains(packed));
-            assert!(set.insert(packed));
-            assert!(!set.insert(packed));
-            assert!(set.contains(packed));
+        for key_index in 1u64..80u64 {
+            let packed_key = key_index | ((key_index * 7) << 32);
+            assert!(!set.contains(packed_key));
+            assert!(set.insert(packed_key));
+            assert!(!set.insert(packed_key));
+            assert!(set.contains(packed_key));
         }
         assert!(set.contains(0));
         assert!(set.contains(u64::MAX));
